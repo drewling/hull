@@ -2,8 +2,8 @@ use super::bounded_process::{ProcessRunConfig, run_bounded_process};
 use super::hook_runtime::PreToolUseRejection;
 use super::project_shell::validate_project_shell_arguments;
 use super::{
-    MAX_PROJECT_FILE_BYTES, NativeSearchContext, PreToolUseSpec, Runtime, RuntimeError, StoreError,
-    ToolExecutionContext, ToolFailure, tool_outcome_class,
+    NativeSearchContext, PreToolUseSpec, Runtime, RuntimeError, StoreError, ToolExecutionContext,
+    ToolFailure, tool_outcome_class,
 };
 use crate::team_composition;
 use crate::{
@@ -700,7 +700,7 @@ impl Runtime {
             )
             .await
         } else if let ToolBackend::ProjectListSeats { project } = &registration.backend {
-            team_composition::list_project_seats(self, *project, cancellation.clone()).await
+            team_composition::list_project_seats(self, *project, &call, cancellation.clone()).await
         } else if let ToolBackend::ProjectListMissions { project } = &registration.backend {
             team_composition::list_project_missions(self, *project, cancellation.clone()).await
         } else if let ToolBackend::ProjectCreateMission { project } = &registration.backend {
@@ -1321,10 +1321,8 @@ fn validate_tool_backend(
     if matches!(backend, ToolBackend::ProjectEdit { .. })
         && (call.arguments()["old_string"]
             .as_str()
-            .is_none_or(|value| value.is_empty() || value.len() > MAX_PROJECT_FILE_BYTES)
-            || call.arguments()["new_string"]
-                .as_str()
-                .is_none_or(|value| value.len() > MAX_PROJECT_FILE_BYTES)
+            .is_none_or(str::is_empty)
+            || call.arguments()["new_string"].as_str().is_none()
             || call
                 .arguments()
                 .get("replace_all")
@@ -1340,6 +1338,35 @@ mod validation_tests {
     use super::*;
     use hull_core::{Generation, OwnerFence, RunId, Scope, SeatId, TaskId, ToolCallId};
     use serde_json::json;
+
+    #[test]
+    fn project_edit_accepts_old_and_new_strings_above_one_mebibyte() {
+        let project = ProjectId::new();
+        let context = RunContext::new(
+            RunId::new(),
+            TaskId::new(),
+            Scope::new(project, None, None).expect("valid project scope"),
+            OwnerFence::new(SeatId::new(), Generation::FIRST),
+            Vec::new(),
+        );
+        let large_text = "x".repeat(1024 * 1024 + 1);
+        let call = ToolCall::new(
+            ToolCallId::new(),
+            "project.edit",
+            json!({
+                "path": "large.txt",
+                "old_string": large_text.clone(),
+                "new_string": large_text
+            }),
+        )
+        .expect("valid edit tool call");
+        let backend = ToolBackend::ProjectEdit {
+            project,
+            root: PathBuf::from("project"),
+        };
+
+        assert!(validate_tool_backend(&backend, &context, &call).is_ok());
+    }
 
     #[test]
     fn own_routine_backend_is_scoped_to_its_project() {

@@ -1,9 +1,10 @@
 use super::run_state::execution_source_queue_item_id;
 use super::{
     Actor, AggregateId, AttemptId, CommandId, CommitReceipt, ContentHash, DomainEvent, EffectId,
-    Generation, OwnerFence, ProjectId, RunContext, RunId, SeatId, Store, StoreError, Timestamp,
-    ToolCallId, ToolOutcome, append_event, load_run_context, next_aggregate_version, parse_id,
-    payload_hash, replay_receipt, save_receipt, validate_run_owner,
+    EffectSettlementProgress, Generation, OwnerFence, ProjectId, RunContext, RunId, SeatId, Store,
+    StoreError, Timestamp, ToolCallId, ToolOutcome, append_event, load_run_context,
+    next_aggregate_version, parse_id, payload_hash, replay_receipt, save_receipt,
+    validate_run_owner,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
@@ -15,20 +16,22 @@ impl Store {
     /// A definitive late receipt wins a race with this reconciliation and is never downgraded to
     /// unknown.
     ///
+    /// Settles at most `max_records` effects. Repeating the call resumes from unsettled effects
+    /// because settled rows are no longer eligible for this scan.
+    ///
     /// # Errors
     ///
-    /// Returns an error when the bounded effect set is too large, a persisted dispatch fence is
+    /// Returns an error when the per-call bound is invalid, a persisted dispatch fence is
     /// malformed, or a settlement fails.
     pub fn settle_abandoned_effects_for_project(
         &self,
         project: ProjectId,
         max_records: usize,
-    ) -> Result<(), StoreError> {
+    ) -> Result<EffectSettlementProgress, StoreError> {
         if max_records == 0 || max_records > 10_000 {
             return Err(StoreError::LimitExceeded);
         }
-        let query_limit =
-            i64::try_from(max_records.saturating_add(1)).map_err(|_| StoreError::LimitExceeded)?;
+        let query_limit = i64::try_from(max_records).map_err(|_| StoreError::LimitExceeded)?;
         let effects = self.with_connection(|connection| {
             let mut statement = connection.prepare(
                 "SELECT e.effect_id,e.dispatch_seat,e.dispatch_generation
@@ -43,16 +46,11 @@ impl Store {
                     row.get::<_, Option<i64>>(2)?,
                 ))
             })?;
-            let mut effects = Vec::new();
-            for row in rows {
-                if effects.len() == max_records {
-                    return Err(StoreError::LimitExceeded);
-                }
-                effects.push(row?);
-            }
-            Ok(effects)
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(StoreError::from)
         })?;
 
+        let scanned = effects.len();
         for (effect, seat, generation) in effects {
             let generation = u64::try_from(generation.ok_or(StoreError::MalformedRecord)?)
                 .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
@@ -74,7 +72,17 @@ impl Store {
                 Err(error) => return Err(error),
             }
         }
-        Ok(())
+        let remaining = self.with_connection(|connection| {
+            let remaining: i64 = connection.query_row(
+                "SELECT COUNT(*) FROM effects e JOIN runs r ON r.id=e.run_id
+                 WHERE r.project_id=?1 AND r.state='running' AND e.state IN ('dispatched','unknown')",
+                [project.to_string()],
+                |row| row.get(0),
+            )?;
+            usize::try_from(remaining)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
+        })?;
+        Ok(EffectSettlementProgress { scanned, remaining })
     }
 
     /// Records a tool-effect intent before any external dispatch is authorized.

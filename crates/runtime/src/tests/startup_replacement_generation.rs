@@ -209,6 +209,109 @@ async fn startup_recovery_replaces_expired_owner_generation_before_interrupting_
 }
 
 #[tokio::test]
+async fn startup_recovery_reports_and_resumes_bounded_effect_pages() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(root.path());
+    let RunningAttemptFixture {
+        project,
+        seat,
+        run,
+        attempt,
+        owner,
+        ..
+    } = create_running_attempt_fixture(&runtime, chrono::Duration::seconds(OWNER_LEASE_SECONDS))
+        .await;
+    let effects = [EffectId::new(), EffectId::new()];
+    let expected_effects = effects.iter().map(ToString::to_string).collect::<Vec<_>>();
+    runtime
+        .store_call(move |store| {
+            for effect in effects {
+                store.record_effect_intent(
+                    CommandId::new(),
+                    run,
+                    attempt,
+                    effect,
+                    ToolCallId::new(),
+                    "fixture.tool",
+                    ContentHash::sha256(b"fixture arguments"),
+                    owner,
+                )?;
+                store.mark_effect_dispatched(CommandId::new(), effect, owner)?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    super::expire_owner_lease_for_test(&root.path().join("store.sqlite"), &seat);
+
+    let runtime = test_runtime(root.path());
+    assert!(matches!(
+        runtime.reconcile_startup(project, 1).await,
+        Err(RuntimeError::StartupReconciliationIncomplete {
+            scanned: 1,
+            remaining: 1,
+        })
+    ));
+    let first_page_events = runtime
+        .events_after(project, EventCursor::ZERO)
+        .await
+        .unwrap();
+    assert_eq!(
+        first_page_events
+            .events
+            .iter()
+            .filter(|event| matches!(&event.event, hull_core::DomainEvent::EffectSettled { .. }))
+            .count(),
+        1
+    );
+    assert_eq!(
+        runtime
+            .startup_snapshot(project, 10)
+            .await
+            .unwrap()
+            .runs
+            .iter()
+            .find(|record| record.context.run == run)
+            .unwrap()
+            .state,
+        RunState::Running,
+        "recovery must not interrupt the run while another effect page remains"
+    );
+
+    runtime.reconcile_startup(project, 1).await.unwrap();
+    let completed = runtime
+        .startup_snapshot(project, 10)
+        .await
+        .unwrap()
+        .runs
+        .into_iter()
+        .find(|record| record.context.run == run)
+        .unwrap();
+    assert_eq!(completed.state, RunState::Interrupted);
+    let mut settled_effects = runtime
+        .events_after(project, EventCursor::ZERO)
+        .await
+        .unwrap()
+        .events
+        .iter()
+        .filter_map(|event| match &event.event {
+            hull_core::DomainEvent::EffectSettled { effect, .. } => Some(effect.to_string()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let mut expected_effects = expected_effects;
+    settled_effects.sort();
+    expected_effects.sort();
+    assert_eq!(
+        settled_effects, expected_effects,
+        "resuming must settle each dispatched effect exactly once"
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn startup_leaves_a_running_attempt_with_a_live_owner_untouched() {
     let root = tempfile::tempdir().unwrap();
     let runtime = test_runtime(root.path());

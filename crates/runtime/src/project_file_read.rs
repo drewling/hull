@@ -134,7 +134,7 @@ pub(super) fn read_project_text(
         return Err(RuntimeError::ArtifactWrite);
     }
     let metadata = fs::metadata(&resolved).map_err(project_read_cause)?;
-    if !metadata.is_file() || metadata.len() > MAX_PROJECT_FILE_BYTES as u64 {
+    if !metadata.is_file() {
         return Err(RuntimeError::ArtifactWrite);
     }
     let Ok(capacity) = usize::try_from(metadata.len()) else {
@@ -142,14 +142,8 @@ pub(super) fn read_project_text(
     };
     let mut bytes = Vec::with_capacity(capacity);
     File::open(resolved)
-        .and_then(|file| {
-            file.take((MAX_PROJECT_FILE_BYTES + 1) as u64)
-                .read_to_end(&mut bytes)
-        })
+        .and_then(|mut file| file.read_to_end(&mut bytes))
         .map_err(project_read_cause)?;
-    if bytes.len() > MAX_PROJECT_FILE_BYTES {
-        return Err(RuntimeError::ArtifactWrite);
-    }
     String::from_utf8(bytes).map_err(project_read_cause)
 }
 
@@ -183,6 +177,19 @@ mod tests {
                 .source()
                 .and_then(|cause| cause.downcast_ref::<std::io::Error>())
                 .is_some()
+        );
+    }
+
+    #[test]
+    fn internal_project_text_read_is_not_capped_at_public_page_threshold() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = ProjectRelativePath::new("large.txt".to_owned()).unwrap();
+        let contents = "x".repeat(MAX_PROJECT_FILE_BYTES + 1);
+        fs::write(directory.path().join(path.as_str()), &contents).unwrap();
+
+        assert_eq!(
+            read_project_text(directory.path(), &path).unwrap(),
+            contents
         );
     }
 
