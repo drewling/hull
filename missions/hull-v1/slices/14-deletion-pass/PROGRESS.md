@@ -34,8 +34,9 @@ Buckets are non-overlapping and sum to the total. The tests bucket includes file
 
 ## Batch 1 (est. lines)
 
-- [ ] 1. Runtime and provider mirror tests, core-impl-3 (12k)
-- Provider sub-audit (2026-11-03): removed `provider_trait_is_object_safe` from `crates/providers/src/lib.rs`. Runtime already compiles multiple `dyn Provider` uses, so the compile-time mirror added no coverage. No send, draft-persistence, restart-replay, or redaction tests were removed; provider routing, auth, streaming, and concurrency coverage remains. Item 1's Runtime audit remains with core-impl-3.
+- [ ] 1. Runtime and provider mirror tests, core-impl-3 and core-lint-and-panics (provider Responses request mirror audit, 2026-11-06; avoiding the just-merged project-file cut) (12k)
+- Provider sub-audit (2026-11-03): removed `provider_trait_is_object_safe` from `crates/providers/src/lib.rs`. Runtime already compiles multiple `dyn Provider` uses, so the compile-time mirror added no coverage. No send, draft-persistence, restart-replay, or redaction tests were removed; provider routing, auth, streaming, and concurrency coverage remains. The item 1 Runtime audit remains with core-impl-3.
+- OpenAI Responses request sub-audit (2026-11-06): removed the SIWC test's duplicated effort assertion and setup, and moved the `stream=true` assertion to the generic request test (2 net Rust lines removed). The generic test covers shared effort and streaming fields; SIWC-specific instructions, input conversion, and output-cap behavior remain. `cargo test -p hull-providers --lib responses_request` passed (2 tests); workspace fmt and diff checks passed. Item 1 remains open.
 - [ ] 2. Store mirror tests, core-impl-2 (9k target; #1223 removed 811 lines from `away.rs`; #1280 and #1284 merged; remaining mirror-test audit is open)
 - [ ] 3. App mirror tests, ui-impl and ui-impl-2 (8k; active, shell cuts and decisions/bootstrap cuts in progress; ui-impl-2 removed the internal seat-view refresh-backoff assertion, keeping the send-guard and held-delivery replay tests)
 - [ ] 4. Non-send receipts and payload hashes, core-store-split (6k)
