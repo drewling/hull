@@ -296,10 +296,14 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
         estimated_receipt,
         "same command replays its original receipt after a later usage revision"
     );
-    assert!(matches!(
-        store.record_usage(CommandId::new(), reported.clone(), newer_lease.fence,),
-        Err(StoreError::WrongOwner)
-    ));
+    assert!(
+        store
+            .record_usage(CommandId::new(), reported.clone(), newer_lease.fence,)
+            .unwrap()
+            .first_cursor
+            .is_none(),
+        "the same seat's newer lease generation does not replace attempt identity"
+    );
     let duplicate = store
         .record_usage(CommandId::new(), reported.clone(), fence)
         .unwrap();
