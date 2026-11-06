@@ -1,3 +1,4 @@
+use crate::project_mutation::ProjectMutationWriteError;
 use crate::{ProjectMutationContext, Runtime, RuntimeError};
 use hull_core::{
     ContentBlock, ContentHash, ProjectId, ProjectRelativePath, RunContext, RunId, SeatId, ToolCall,
@@ -233,7 +234,7 @@ pub(super) async fn edit(
         )
         .await
     {
-        Ok(Some(result)) if result.record.status == hull_core::FileWriteStatus::Installed => {
+        Ok(Some(result)) => {
             invalidate_read(runtime, project, run.owner.seat, run.run, path.as_str());
             ToolOutcome::Success {
                 content: vec![ContentBlock::Text {
@@ -251,22 +252,33 @@ pub(super) async fn edit(
                 }],
             }
         }
-        Ok(Some(_) | None) => {
+        Ok(None) => {
             invalidate_read(runtime, project, run.owner.seat, run.run, path.as_str());
             error(
                 "edit_conflict",
                 "project file changed before the edit could be installed",
             )
         }
-        Err(RuntimeError::Provider(hull_providers::ProviderError::Cancelled)) => {
+        Err(ProjectMutationWriteError::Runtime(RuntimeError::Provider(
+            hull_providers::ProviderError::Cancelled,
+        ))) => ToolOutcome::Unknown {
+            reason: "edit was admitted but did not start".into(),
+        },
+        Err(ProjectMutationWriteError::Runtime(RuntimeError::EffectOutcomeUncertain)) => {
             ToolOutcome::Unknown {
-                reason: "edit was admitted but did not start".into(),
+                reason: "project edit may have been installed; read the file before retrying"
+                    .into(),
             }
         }
-        Err(RuntimeError::EffectOutcomeUncertain) => ToolOutcome::Unknown {
-            reason: "project edit installation outcome requires reconciliation".into(),
-        },
-        Err(_) => error("edit_failed", "project edit could not be staged"),
+        Err(ProjectMutationWriteError::InvalidPath) => {
+            error("edit_failed", "project edit target is no longer valid")
+        }
+        Err(ProjectMutationWriteError::Io) => {
+            error("edit_failed", "edited project file could not be installed")
+        }
+        Err(ProjectMutationWriteError::Runtime(_)) => {
+            error("edit_failed", "project edit could not be installed")
+        }
     }
 }
 

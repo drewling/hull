@@ -29,3 +29,7 @@ Live in-app delegation (3 Nov 2026, shared dev `hull-app` 17:22 CST sha `eefd0b2
 Tool-alias retest (4 Nov 2026, requested main commit `b459f69084`, product-partner report): offscreen Hull App on a copied store with Haiku 5.5 low called `project.list_dir`, `project.list_seats`, and `project.read_seat_plan` once each; all succeeded, with no unknown/aliased-tool rejection or retry loop. It then called `project.ask_user` instead of creating the routine, so that action was not reached. The final screenshot did not save; the calls were verified from the seat transcript read through the CLI. This proves the lead seat-read tool path at the merged alias commit only. It does not prove CreateSeat, delegation, a worker reply, or the full Slice 04 acceptance, so the broad SPEC proof box remains open.
 
 Post-merge review of #1819 (5 Nov 2026, merged `9435ff7f`): Store and Core only, none blocking, tests not run by the reviewer. Open: `acquire_hull_lead_owner` and `renew_hull_lead_owner` repeat the lease logic of `acquire_owner` and `renew_owner`, so share one helper later. Runtime and App wiring, chat behaviour and real lead acceptance are not covered and not claimed.
+
+## Spec sections for UI proof (design-designer, 6 Nov 2026)
+
+- Live team changes in the sidebar: `docs/design/screens/sidebar.md` "Tree", "Counts", "States". Model picker as the only manual control: `docs/design/screens/seat-view.md` "Screen header".

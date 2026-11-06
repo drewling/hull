@@ -15,3 +15,7 @@ App scratch attempt (4 Nov 2026, approved scratch/auth setup, capture `capture-2
 - Run one tiny real turn on the old route, select a new route, then verify the next turn and both usage attributions.
 - Complete honest outcomes for repeated/idle picks, unavailable routes, restart and admission races. The approved scratch/auth setup produced a failed attempt only. Do not claim real-model acceptance until successful proof; do not use owner credentials.
 - All SPEC proof boxes remain open.
+
+## Spec sections for UI proof (design-designer, 6 Nov 2026)
+
+- Pending model change shown in the picker: `docs/design/screens/seat-view.md` "Screen header" (model in row 2). The spec does not yet describe a pending state, ask design-designer before building it.

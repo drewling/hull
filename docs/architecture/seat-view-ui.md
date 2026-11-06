@@ -1,6 +1,6 @@
 # Seat view integration boundaries
 
-Job: watch a seat, take over, hand back. The approved [seat screen](../design/screens/seat-view.md) is one chat with inline tool output.
+Job: watch a seat and talk to it. The approved [seat screen](../design/screens/seat-view.md) is one chat with inline tool output.
 
 ## Presentation and identity
 
@@ -9,12 +9,10 @@ Job: watch a seat, take over, hand back. The approved [seat screen](../design/sc
 - SeatView composes the header, saved plan, conversation and composer. Transcript paging, follow-latest, focus and scroll state belong to retained view entities. A status refresh must not recreate the conversation.
 - Consume Runtime transcript DTOs and cursors rather than inventing another message schema. Durable cursor order and artifact verification stay Runtime-owned. Tool output appears in the conversation, not a separate terminal screen.
 
-## Control and delivery
+## Seat messages
 
-`SeatDeliveryControl`, `SeatControlAcquisition` and `ControlLease` describe different facts. Requesting takeover is not acquiring it. Only the control owner holds the lease in memory, never shell/sidebar snapshots, Debug output or persistence. Unknown or pending control does not authorize protected input.
+Seat chat is ordinary conversation. There is no takeover, hand-back, control lease or separate held-delivery path. The composer remains available while a seat is working; a message sent mid-run is delivered on the next turn. Automatic messages update the transcript without replacing the user's unsent draft.
 
-Handback and target changes close local input admission immediately. Runtime validates actual release, current control revision, owner generation and each delivery. A queued message is not a sent message. Exact replay and partial flush results must remain visible. Typing into the chat drafts a message, it is not proof that takeover succeeded.
-
-View attachment observes existing work. It does not start a process, wake a seat, clear a hold or resurrect an old lease. Detach cancels view tasks and forgets local capability without pretending Runtime handback succeeded.
+Changing seats cancels view tasks and rejects stale results. Viewing a seat does not start work; sending a message follows the ordinary seat-chat path.
 
 Concrete module registrations and signatures live in [the App source](../../crates/app/README.md). Feature proof remains in slice 04, not this integration note.
