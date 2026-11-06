@@ -51,7 +51,7 @@ impl ProjectRecoveryIssue {
     pub(crate) fn wake_admission_message(self) -> &'static str {
         match self {
             Self::StartupRecoveryPaused => {
-                "Hull is getting this project ready. Scheduled work starts again shortly."
+                "Hull is getting this project ready. Scheduled work is paused while Hull retries."
             }
             Self::MissingRoot | Self::RootUnavailable | Self::ContextUnavailable => {
                 "This project is unavailable. Scheduled work is on hold."
@@ -545,7 +545,7 @@ mod tests {
         );
         assert_eq!(
             ProjectRecoveryIssue::StartupRecoveryPaused.wake_admission_message(),
-            "Hull is getting this project ready. Scheduled work starts again shortly."
+            "Hull is getting this project ready. Scheduled work is paused while Hull retries."
         );
     }
 

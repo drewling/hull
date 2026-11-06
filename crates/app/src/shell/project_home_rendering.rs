@@ -489,6 +489,34 @@ fn needs_you_heading(visible_count: usize, total_count: usize, expanded: bool) -
     }
 }
 
+fn needs_you_heading_for_page(
+    visible_count: usize,
+    exact_total: Option<usize>,
+    expanded: bool,
+) -> String {
+    exact_total.map_or_else(
+        || format!("Needs you · {visible_count} shown"),
+        |total| needs_you_heading(visible_count, total, expanded),
+    )
+}
+
+fn needs_you_toggle_label(
+    exact_total: Option<usize>,
+    loaded_count: usize,
+    expanded: bool,
+) -> Option<String> {
+    let count = exact_total.unwrap_or(loaded_count);
+    (count > NEEDS_YOU_PREVIEW_COUNT).then(|| {
+        if expanded {
+            "Show fewer".to_owned()
+        } else if let Some(total) = exact_total {
+            format!("Show all {total}")
+        } else {
+            "Show all loaded".to_owned()
+        }
+    })
+}
+
 #[allow(
     clippy::too_many_lines,
     reason = "Composes independent project sections into one ordered view."
@@ -714,34 +742,22 @@ fn project_home_sections(
                         ),
                 );
             }
-            if needs_you.next.is_some() {
-                let weak = shell.clone();
-                rows = rows.child(
-                    Button::new("project-home-more-decisions")
-                        .label("See all in Inbox")
-                        .ghost()
-                        .on_click(move |_, window, cx| {
-                            let _ = weak.update(cx, |shell, cx| {
-                                shell.enter_project_inbox(project, window, cx);
-                                cx.notify();
-                            });
-                        }),
-                );
-            }
             let exact_count = model.exact_visible_needs_you_count();
-            let heading = exact_count.map_or_else(
-                || "Needs you".to_owned(),
-                |count| needs_you_heading(visible_rows.len(), count, model.needs_you_expanded),
+            let heading = needs_you_heading_for_page(
+                visible_rows.len(),
+                exact_count,
+                model.needs_you_expanded,
             );
-            let toggle = exact_count
-                .filter(|count| *count > NEEDS_YOU_PREVIEW_COUNT)
-                .map(|count| {
-                    let weak = shell.clone();
-                    let label = if model.needs_you_expanded {
-                        "Show fewer".to_owned()
-                    } else {
-                        format!("Show all {count}")
-                    };
+            let toggle_label = needs_you_toggle_label(
+                exact_count,
+                all_visible_rows.len(),
+                model.needs_you_expanded,
+            );
+            let has_heading_actions = toggle_label.is_some() || needs_you.next.is_some();
+            let mut heading_actions = h_flex().items_center().gap(px(spacing::XS));
+            if let Some(label) = toggle_label {
+                let weak = shell.clone();
+                heading_actions = heading_actions.child(
                     Button::new("project-home-toggle-needs-you")
                         .label(label)
                         .small()
@@ -754,15 +770,31 @@ fn project_home_sections(
                                 }
                                 cx.notify();
                             });
-                        })
-                        .into_any_element()
-                });
+                        }),
+                );
+            }
+            if needs_you.next.is_some() {
+                let weak = shell.clone();
+                heading_actions = heading_actions.child(
+                    Button::new("project-home-more-decisions")
+                        .label("See all in Inbox")
+                        .small()
+                        .ghost()
+                        .on_click(move |_, window, cx| {
+                            let _ = weak.update(cx, |shell, cx| {
+                                shell.enter_project_inbox(project, window, cx);
+                                cx.notify();
+                            });
+                        }),
+                );
+            }
+            let trailing = has_heading_actions.then(|| heading_actions.into_any_element());
             let section = div()
                 .flex()
                 .flex_col()
                 .w_full()
                 .gap(px(spacing::XS))
-                .child(section_heading(heading, toggle, theme))
+                .child(section_heading(heading, trailing, theme))
                 .child(rows);
             sections = sections.child(section);
         }
@@ -897,8 +929,8 @@ fn project_cost_label_for(cost: &ProjectCostSummary) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        ProjectCostCoverage, ProjectCostSummary, needs_you_heading, project_cost_label_for,
-        should_show_needs_you_empty_state,
+        ProjectCostCoverage, ProjectCostSummary, needs_you_heading, needs_you_heading_for_page,
+        needs_you_toggle_label, project_cost_label_for, should_show_needs_you_empty_state,
     };
 
     #[test]
@@ -932,5 +964,39 @@ mod tests {
     fn needs_you_heading_shows_visible_preview_and_exact_total() {
         assert_eq!(needs_you_heading(5, 12, false), "Needs you · 5 of 12");
         assert_eq!(needs_you_heading(12, 12, true), "Needs you · 12");
+    }
+
+    #[test]
+    fn paginated_needs_you_expands_loaded_rows_without_inventing_a_total() {
+        assert_eq!(
+            needs_you_heading_for_page(5, None, false),
+            "Needs you · 5 shown"
+        );
+        assert_eq!(
+            needs_you_toggle_label(None, 9, false).as_deref(),
+            Some("Show all loaded")
+        );
+        assert_eq!(
+            needs_you_heading_for_page(9, None, true),
+            "Needs you · 9 shown"
+        );
+        assert_eq!(
+            needs_you_toggle_label(None, 9, true).as_deref(),
+            Some("Show fewer")
+        );
+        assert_eq!(needs_you_toggle_label(None, 5, false), None);
+    }
+
+    #[test]
+    fn fully_loaded_needs_you_keeps_exact_count_controls() {
+        assert_eq!(
+            needs_you_heading_for_page(5, Some(12), false),
+            "Needs you · 5 of 12"
+        );
+        assert_eq!(
+            needs_you_toggle_label(Some(12), 12, false).as_deref(),
+            Some("Show all 12")
+        );
+        assert_eq!(needs_you_toggle_label(Some(5), 5, false), None);
     }
 }
