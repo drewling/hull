@@ -22,7 +22,7 @@ The header chip label is one word. Its tooltip and accessible name say the same 
 | Stale | "This seat hasn't checked in recently." | waiting |
 | Unknown | "Hull can't tell what this seat is doing right now." | muted |
 
-There is no "Human" or "You have control" state: take-control was removed (Tayo, 2026-11-06). If the runtime still reports it, show the seat as Idle or Running by its run state and never claim the user has control.
+Target: no "Human" or "You have control" state, because Tayo decided on 2026-11-06 that take-control goes away. It is not shipped yet: #1875 is still open and the current take-control controls and the Human chip remain until that removal lands (see #1950). Once it lands, if the runtime still reports Human, show the seat as Idle or Running by its run state and never claim the user has control.
 
 There is no footer and no tab bar.
 
