@@ -131,6 +131,49 @@ fn finish_run_without_attempt(store: &Store, run: RunId, fence: OwnerFence) {
         .unwrap();
 }
 
+#[cfg(unix)]
+#[test]
+fn new_project_files_use_normal_permissions_and_replacements_preserve_mode() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = TempDir::new().unwrap();
+    let project_root = directory.path().join("project");
+    std::fs::create_dir_all(&project_root).unwrap();
+
+    let ordinary_file = project_root.join("ordinary.txt");
+    std::fs::write(&ordinary_file, b"ordinary").unwrap();
+    let ordinary_mode = std::fs::metadata(&ordinary_file)
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o777;
+    let new_path = ProjectRelativePath::new("new.txt").unwrap();
+    atomic_replace_project_file(&project_root, &new_path, None, Some(&b"new"[..])).unwrap();
+    assert_eq!(
+        std::fs::metadata(project_root.join("new.txt"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        ordinary_mode
+    );
+
+    let existing = project_root.join("existing.txt");
+    std::fs::write(&existing, b"before").unwrap();
+    std::fs::set_permissions(&existing, std::fs::Permissions::from_mode(0o640)).unwrap();
+    atomic_replace_project_file(
+        &project_root,
+        &ProjectRelativePath::new("existing.txt").unwrap(),
+        Some(&ContentHash::sha256(b"before")),
+        Some(&b"after"[..]),
+    )
+    .unwrap();
+    assert_eq!(
+        std::fs::metadata(existing).unwrap().permissions().mode() & 0o777,
+        0o640
+    );
+}
+
 #[test]
 fn multiple_file_before_images_are_retained_for_the_same_tool_round() {
     let directory = TempDir::new().unwrap();
