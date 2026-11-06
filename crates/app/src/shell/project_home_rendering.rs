@@ -343,7 +343,7 @@ fn project_home_metadata(
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .child(notice),
-                )
+            )
         })
 }
 
@@ -535,11 +535,8 @@ fn project_home_sections(
     {
         sections = sections.child(recovery);
     }
-    sections = sections.child(
-        super::project_active_work_rendering::project_home_active_work(
-            model, theme, shell, window, cx,
-        ),
-    );
+    sections = sections
+        .child(super::project_active_work_rendering::project_home_active_work(model, theme, shell));
     let needs_you = match &model.needs_you {
         ProjectHomeSection::Ready(needs_you) => Some(needs_you),
         _ => None,

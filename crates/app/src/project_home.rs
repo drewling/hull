@@ -67,14 +67,12 @@ pub(crate) const NEEDS_YOU_PREVIEW_COUNT: usize = 5;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ProjectHomeRow {
-    ActiveWork(hull_core::TaskId),
     NeedsYou(hull_core::DecisionId),
 }
 
 impl ProjectHomeRow {
     pub(crate) fn focus_key(self) -> String {
         match self {
-            Self::ActiveWork(task) => format!("project-home-task-{}", task.as_uuid()),
             Self::NeedsYou(decision) => format!("project-home-decision-{}", decision.as_uuid()),
         }
     }
@@ -444,27 +442,16 @@ impl ProjectHomeModel {
     }
 
     pub(crate) fn selectable_rows(&self) -> Vec<ProjectHomeRow> {
-        let mut rows = match &self.active_work {
-            ProjectHomeSection::Ready(snapshot) => snapshot
-                .items
-                .iter()
-                .map(|item| ProjectHomeRow::ActiveWork(item.task))
-                .collect(),
-            ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => Vec::new(),
-        };
-        if let Some(needs_you) = self.visible_needs_you_rows() {
-            rows.extend(
-                needs_you
-                    .into_iter()
-                    .take(if self.needs_you_expanded {
-                        usize::MAX
-                    } else {
-                        NEEDS_YOU_PREVIEW_COUNT
-                    })
-                    .map(|row| ProjectHomeRow::NeedsYou(row.decision.request.id)),
-            );
-        }
-        rows
+        self.visible_needs_you_rows()
+            .unwrap_or_default()
+            .into_iter()
+            .take(if self.needs_you_expanded {
+                usize::MAX
+            } else {
+                NEEDS_YOU_PREVIEW_COUNT
+            })
+            .map(|row| ProjectHomeRow::NeedsYou(row.decision.request.id))
+            .collect()
     }
 
     pub(crate) fn move_selected_row(&mut self, delta: i8) -> Option<ProjectHomeRow> {

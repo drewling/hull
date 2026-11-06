@@ -1,6 +1,6 @@
 use super::{
     ActionId, AppDestination, AppShell, Context, KeymapState, PaletteEffect, PaletteFocusTarget,
-    PaletteKey, ProjectHomeRow, ProjectHomeSection, WideFocusTarget, WideSidebarVisibility, Window,
+    PaletteKey, ProjectHomeRow, WideFocusTarget, WideSidebarVisibility, Window,
     app_palette_results_with_control, apply_keymap_shortcuts, consume_palette_enter_key_up,
     focus_narrow_detail, keymap, move_narrow_focus_for_tab, px, roster_handles_vertical_navigation,
     schedule_composer_on_next_frame, set_keyboard_navigation_active, sidebar_is_visible,
@@ -312,25 +312,6 @@ impl AppShell {
                     return false;
                 };
                 self.open_inbox_decision(project, decision_id, window, cx);
-            }
-            ProjectHomeRow::ActiveWork(task) => {
-                let scope = self.project_home.as_ref().and_then(|home| {
-                    let ProjectHomeSection::Ready(snapshot) = &home.active_work else {
-                        return None;
-                    };
-                    snapshot
-                        .items
-                        .iter()
-                        .find(|item| item.task == task)
-                        .and_then(|item| match &item.scope {
-                            hull_core::ViewAvailability::Available(scope) => Some(*scope),
-                            _ => None,
-                        })
-                });
-                let Some(scope) = scope else {
-                    return false;
-                };
-                self.open_project_scope(scope, cx);
             }
         }
         window.prevent_default();
