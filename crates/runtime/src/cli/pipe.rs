@@ -314,16 +314,8 @@ pub(super) async fn process_foreground_tick(
             .pending_wakes_due_page(project, now, after, hull_store::MAX_DUE_WAKE_PAGE_SIZE)
             .await?;
         had_foreground_activity |= !page.wakes.is_empty();
-        dispatch_due_foreground_wakes(
-            runtime,
-            project,
-            host_routes,
-            holder,
-            now,
-            page.wakes,
-            wake_retry_after,
-        )
-        .await?;
+        dispatch_due_foreground_wakes(runtime, project, host_routes, page.wakes, wake_retry_after)
+            .await?;
         after = page.next_cursor;
         if after.is_none() {
             break;
@@ -351,8 +343,6 @@ async fn dispatch_due_foreground_wakes(
     runtime: &Runtime,
     project: ProjectId,
     host_routes: &crate::HostProviderRoutes,
-    holder: &str,
-    now: Timestamp,
     due_wakes: Vec<hull_store::WakeIntent>,
     wake_retry_after: &mut HashMap<crate::WakeId, tokio::time::Instant>,
 ) -> Result<(), CliError> {
@@ -365,18 +355,11 @@ async fn dispatch_due_foreground_wakes(
             continue;
         }
         wake_retry_after.remove(&wake_id);
-        let expires_at = Timestamp::from_utc(
-            now.as_utc() + chrono::Duration::seconds(crate::OWNER_LEASE_SECONDS),
-        );
         if let Err(error) = runtime
             .dispatch_wake(crate::WakeDispatchInput {
                 project,
                 wake,
-                claim_command_id: CommandId::new(),
                 generate_command_id: CommandId::new(),
-                holder: holder.to_owned(),
-                now,
-                expires_at,
                 route: host_routes.default_route.clone(),
                 route_source: host_routes.route_source.clone(),
                 effort: None,
@@ -387,12 +370,14 @@ async fn dispatch_due_foreground_wakes(
             if error.is_revision_conflict()
                 || matches!(
                     &error,
-                    crate::RuntimeError::Store(hull_store::StoreError::WakeAlreadyClaimed)
+                    crate::RuntimeError::Store(
+                        hull_store::StoreError::WakeNotEligible | hull_store::StoreError::OwnerBusy
+                    )
                 )
             {
-                // Selection conflicts can leave the durable wake claimed. Cool down only this
-                // wake while servicing other work; the pending wake is retried after claim expiry.
-                tracing::debug!(%error, "wake dispatch will be retried after claim recovery");
+                // A concurrent admission may have consumed the wake, or the target may still
+                // have an active owner. Cool down only this wake while servicing other work.
+                tracing::debug!(%error, "wake dispatch raced with a concurrent admission");
                 wake_retry_after.insert(wake_id, retry_deadline);
                 continue;
             }
