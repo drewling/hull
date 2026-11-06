@@ -268,6 +268,13 @@ async fn seed(
             fixture == CaptureFixture::SavedSummary,
         )?;
     }
+    let questions = if todo_fixture {
+        Vec::new()
+    } else if review_links_fixture {
+        seed_review_links_question(&store, root, &artifacts, project, &seat_ids)?
+    } else {
+        seed_questions(&store, project, &seat_ids)?
+    };
     if fixture == CaptureFixture::ProjectHome {
         let designer = seat_ids
             .iter()
@@ -293,13 +300,6 @@ async fn seed(
         })?;
         seed_failed_project_run(&store, designer, failed_task, scope, source_revision)?;
     }
-    let questions = if todo_fixture {
-        Vec::new()
-    } else if review_links_fixture {
-        seed_review_links_question(&store, root, &artifacts, project, &seat_ids)?
-    } else {
-        seed_questions(&store, project, &seat_ids)?
-    };
     if matches!(fixture, CaptureFixture::RevokedLead) {
         seed_revoked_lead_fixture(&runtime, project).await?;
     }
