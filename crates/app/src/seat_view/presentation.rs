@@ -178,10 +178,6 @@ impl SeatView {
         .collect::<Vec<_>>()
         .join(" · ");
         let seat_status = crate::fixtures::app_seat_status_for_view(&self.seat);
-        let stale_explanation = matches!(
-            self.control,
-            ControlPresentation::Observing | ControlPresentation::ControlReady
-        ) && matches!(&seat_status, &crate::fixtures::AppSeatStatus::Stale);
         let status = match self.control {
             ControlPresentation::Observing | ControlPresentation::ControlReady => {
                 let chip = crate::components::status_chip(
@@ -189,24 +185,7 @@ impl SeatView {
                     format!("seat-view-status-{}", self.target.seat),
                     &self.theme,
                 );
-                if stale_explanation {
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(spacing::XS))
-                        .child(chip)
-                        .child(
-                            div()
-                                .min_w_0()
-                                .text_size(px(META_SIZE))
-                                .text_color(self.theme.text_muted)
-                                .text_ellipsis()
-                                .child("This seat hasn't checked in recently."),
-                        )
-                        .into_any_element()
-                } else {
-                    div().flex().justify_center().child(chip).into_any_element()
-                }
+                div().flex().justify_center().child(chip).into_any_element()
             }
             ControlPresentation::TakingControl => self.control_status("Taking control"),
             ControlPresentation::YouHaveControl => self.control_status("You have control"),
