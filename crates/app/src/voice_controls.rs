@@ -342,7 +342,9 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         control = control.text_color(color);
     }
     let tooltip_id = format!("{id}.tooltip");
-    let control = if spec.suffix == "voice-record" && !props.record_enabled {
+    let control = if props.preview.is_simulated()
+        || (spec.suffix == "voice-record" && !props.record_enabled)
+    {
         div()
             .id(tooltip_id)
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))

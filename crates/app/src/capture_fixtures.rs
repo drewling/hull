@@ -156,7 +156,7 @@ impl Render for NewWorkRecordingFixture {
             input_label: "Describe the work".to_owned(),
             send_label: "Send work".to_owned(),
             empty_send_label: "Send work unavailable: Write a task to start".to_owned(),
-            project: Some("Hull".to_owned()),
+            project: None,
             max_width: COMPOSER_MAX_WIDTH,
             show_schedule: false,
             show_routine: true,
