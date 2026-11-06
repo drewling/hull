@@ -85,6 +85,27 @@ impl SeatView {
         }
     }
 
+    fn voice_composer_handlers(cx: &mut Context<Self>) -> ComposerPillHandlers {
+        ComposerPillHandlers {
+            voice_record: Some(Rc::new(cx.listener(|this, _, _, cx| {
+                this.begin_voice_capture(cx);
+            }))),
+            voice_stop: Some(Rc::new(cx.listener(|this, _, _, cx| {
+                this.stop_voice_capture(cx);
+            }))),
+            voice_cancel: Some(Rc::new(cx.listener(|this, _, _, cx| {
+                this.cancel_voice_capture(cx);
+            }))),
+            voice_discard: Some(Rc::new(cx.listener(|this, _, window, cx| {
+                this.discard_voice_draft(window, cx);
+            }))),
+            capture_key_down: Some(Rc::new(cx.listener(|this, event, window, cx| {
+                this.handle_voice_key_down(event, window, cx);
+            }))),
+            ..Self::composer_handlers(cx)
+        }
+    }
+
     fn sync_recovery_focus(
         &mut self,
         notice: Option<&ComposerRecoveryNotice>,
@@ -429,24 +450,7 @@ impl SeatView {
         .voice_record_enabled(crate::voice_controls::voice_record_enabled(
             voice_unavailable,
         ))
-        .handlers(ComposerPillHandlers {
-            voice_record: Some(Rc::new(cx.listener(|this, _, _, cx| {
-                this.begin_voice_capture(cx);
-            }))),
-            voice_stop: Some(Rc::new(cx.listener(|this, _, _, cx| {
-                this.stop_voice_capture(cx);
-            }))),
-            voice_cancel: Some(Rc::new(cx.listener(|this, _, _, cx| {
-                this.cancel_voice_capture(cx);
-            }))),
-            voice_discard: Some(Rc::new(cx.listener(|this, _, window, cx| {
-                this.discard_voice_draft(window, cx);
-            }))),
-            capture_key_down: Some(Rc::new(cx.listener(|this, event, window, cx| {
-                this.handle_voice_key_down(event, window, cx);
-            }))),
-            ..Self::composer_handlers(cx)
-        })
+        .handlers(Self::voice_composer_handlers(cx))
     }
 }
 
