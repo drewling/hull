@@ -287,7 +287,6 @@ impl Store {
                 "UPDATE effects SET state='dispatched',dispatch_seat=?2,dispatch_generation=?3 WHERE effect_id=?1 AND state='intent'",
                 params![effect.to_string(), fence.seat.to_string(), i64::try_from(fence.generation.get()).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?],
             )?;
-            let context = load_run_context(&transaction, run)?;
             let cursor = append_event(
                 &transaction,
                 &context.scope,
