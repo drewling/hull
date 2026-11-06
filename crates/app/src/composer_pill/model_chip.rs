@@ -213,10 +213,9 @@ impl ComposerPill {
             let mut row = div().flex().items_center().gap(px(spacing::XS)).child(chip);
             if self.props.model_chip_state == ModelChipState::Unavailable
                 && self.props.reserve_model_status_line
+                && let Some(sign_in) = self.provider_settings_control(window, theme, true)
             {
-                if let Some(sign_in) = self.provider_settings_control(window, theme, true) {
-                    row = row.child(sign_in);
-                }
+                row = row.child(sign_in);
             }
             return row.into_any_element();
         }
@@ -259,7 +258,6 @@ impl ComposerPill {
         };
         let editor = self.props.editor.clone();
         let row_theme = *theme;
-        let keyboard_open = open_handler.clone();
         let content_menu = self.props.model_menu.clone();
         let open_menu = content_menu.clone();
         let popover = Popover::new(format!("{id}.popover"))
@@ -325,6 +323,20 @@ impl ComposerPill {
                 *content_menu.borrow_mut() = Some(menu.clone());
                 menu
             });
+        self.model_menu_keyboard_wrapper(id, can_open, popover, &focus, window, theme)
+    }
+
+    fn model_menu_keyboard_wrapper(
+        &self,
+        id: &str,
+        can_open: bool,
+        popover: Popover,
+        focus: &gpui::FocusHandle,
+        window: &Window,
+        theme: &Theme,
+    ) -> AnyElement {
+        let open = self.props.model_menu_open;
+        let keyboard_open = self.handlers.model_menu_open.clone();
         div()
             .id(format!("{id}.keyboard"))
             .min_w_0()
@@ -339,7 +351,7 @@ impl ComposerPill {
                     cx,
                 );
             })
-            .child(crate::theme::focus_ring(popover, &focus, window, theme))
+            .child(crate::theme::focus_ring(popover, focus, window, theme))
             .into_any_element()
     }
 
@@ -359,8 +371,8 @@ impl ComposerPill {
             .accessibility_label("Sign in")
             .label("Sign in")
             .small()
-            .when(outline, |this| this.outline())
-            .when(!outline, |this| this.ghost())
+            .when(outline, gpui_component::button::Button::outline)
+            .when(!outline, gpui_component::button::ButtonVariants::ghost)
             .rounded(px(CONTROL_RADIUS))
             .h(px(CONTROL_HEIGHT_SM))
             .px(px(spacing::SM))
