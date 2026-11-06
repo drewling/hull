@@ -63,6 +63,8 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
         provider_settings_opened: false,
         props: ComposerPillProps {
             id_prefix: "model-menu-test".to_owned(),
+            title: None,
+            show_examples: false,
             editor: cx.new(|cx| TextareaState::new(window, cx)),
             input_label: "Work".to_owned(),
             send_label: "Send".to_owned(),
@@ -116,6 +118,7 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
             schedule_focus: focus.clone(),
             routine_focus: focus.clone(),
             focus_handles: ComposerPillFocusHandles {
+                close: focus.clone(),
                 project: cx.focus_handle(),
                 seat: cx.focus_handle(),
                 model: focus,
@@ -126,6 +129,7 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
                 voice_stop: cx.focus_handle(),
                 voice_discard: cx.focus_handle(),
                 send: cx.focus_handle(),
+                examples: Vec::new(),
                 recovery_actions: Vec::new(),
             },
             focus_mode: ComposerFocusMode::Inline,

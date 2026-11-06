@@ -123,6 +123,7 @@ impl NewWorkRecordingFixture {
         let editor = cx.new(|cx| TextareaState::new(window, cx).placeholder("Describe the work"));
         let focus = cx.focus_handle();
         let focus_handles = ComposerPillFocusHandles {
+            close: focus.clone(),
             project: focus.clone(),
             seat: focus.clone(),
             model: focus.clone(),
@@ -133,6 +134,7 @@ impl NewWorkRecordingFixture {
             voice_stop: focus.clone(),
             voice_discard: focus.clone(),
             send: focus.clone(),
+            examples: vec![focus.clone(); 3],
             recovery_actions: Vec::new(),
         };
         Self {
@@ -152,6 +154,8 @@ impl Render for NewWorkRecordingFixture {
         let focus = self.focus_handles.project.clone();
         let pill = ComposerPill::new(ComposerPillProps {
             id_prefix: "new-work-recording-capture".to_owned(),
+            title: Some("New work".to_owned()),
+            show_examples: true,
             editor: self.editor.clone(),
             input_label: "Describe the work".to_owned(),
             send_label: "Send work".to_owned(),

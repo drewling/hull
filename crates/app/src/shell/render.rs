@@ -274,6 +274,17 @@ impl AppShell {
             .font_family(".AppleSystemUIFont");
 
         if layout.sidebar_visible {
+            let selected_project = self
+                .runtime_data
+                .as_ref()
+                .map(RuntimeProjectData::project)
+                .or_else(|| {
+                    if self.capture_mode {
+                        self.project_items.first().map(|project| project.id)
+                    } else {
+                        None
+                    }
+                });
             body = body.child(sidebar(
                 window,
                 cx,
@@ -281,7 +292,7 @@ impl AppShell {
                 layout.narrow,
                 &self.snapshot,
                 &self.project_items,
-                self.runtime_data.as_ref().map(RuntimeProjectData::project),
+                selected_project,
                 self.project_home.as_ref(),
                 self.project_list_loading,
                 self.project_list_error,
@@ -310,7 +321,7 @@ impl AppShell {
                 project_switcher_header(
                     self.snapshot.project_name.as_deref().unwrap_or("Hull"),
                     &self.project_items,
-                    self.runtime_data.as_ref().map(RuntimeProjectData::project),
+                    selected_project,
                     layout.sidebar_width,
                     self.project_command_task.is_some(),
                     self.ui.switcher_open,
