@@ -584,8 +584,13 @@ impl Store {
             let wake_row: Option<(String, String, i64, String)> = transaction
                 .query_row(
                     "SELECT task_id,target_seat,revision,state FROM wake_intents
-                     WHERE id=?1 AND project_id=?2 AND stop_reason IS NULL",
-                    params![wake.wake.to_string(), scope.project().to_string()],
+                     WHERE id=?1 AND project_id=?2 AND stop_reason IS NULL
+                       AND (next_attempt_at IS NULL OR next_attempt_at<=?3)",
+                    params![
+                        wake.wake.to_string(),
+                        scope.project().to_string(),
+                        Timestamp::now().as_utc().to_rfc3339(),
+                    ],
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
                 )
                 .optional()?;

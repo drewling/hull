@@ -351,6 +351,18 @@ async fn explicit_seat_route_with_stale_source_is_rejected_before_generation() {
 async fn public_wake_backoff_is_durable_and_delivery_clears_pending_wake() {
     let root = tempfile::tempdir().unwrap();
     let runtime = test_runtime(root.path());
+    let route_source = SourceRevision::new(
+        ProjectRelativePath::new("routes/test.toml").unwrap(),
+        ContentHash::sha256(b"wake backoff route"),
+    );
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(RouteId::from("scripted-route")),
+            route_source: Some(route_source.clone()),
+            configured_routes: vec![RouteId::from("scripted-route")],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
     let project = ProjectId::new();
     let task = TaskId::new();
     let source = SeatId::new();
@@ -369,13 +381,43 @@ async fn public_wake_backoff_is_durable_and_delivery_clears_pending_wake() {
     create_test_seat(&runtime, project, source).await;
     create_test_seat(&runtime, project, target).await;
     runtime
-        .submit(RuntimeCommand::CreateTask {
+        .submit(RuntimeCommand::CreateWork {
+            input: hull_store::CreateWorkInput {
+                command_id: CommandId::new(),
+                task,
+                scope: Scope::new(project, None, None).unwrap(),
+                title: "wake target".into(),
+                outcome: "A generated result".into(),
+                done_condition: "The generated result is available".into(),
+                first_obligation: source_item,
+                owner: source,
+                source_revision: None,
+            },
+        })
+        .await
+        .unwrap();
+    let work_input = runtime
+        .write_work_execution_input_artifact(
+            project,
+            task,
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Continue the approved work.".into(),
+                }],
+            )],
+        )
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::SetWorkExecutionInput {
             command_id: CommandId::new(),
             project,
             task,
-            title: "wake target".into(),
-            queue_item: source_item,
-            owner: source,
+            actor: Actor::User,
+            expected_revision: 0,
+            input: work_input,
         })
         .await
         .unwrap();
@@ -404,8 +446,8 @@ async fn public_wake_backoff_is_durable_and_delivery_clears_pending_wake() {
 
     let wake = runtime.pending_wakes_due(project, now, 16).await.unwrap()[0].clone();
     let backoff = WakeBackoffPolicy {
-        base_delay: chrono::Duration::seconds(5),
-        max_delay: chrono::Duration::seconds(30),
+        base_delay: chrono::Duration::minutes(5),
+        max_delay: chrono::Duration::minutes(10),
         max_attempts: 3,
     };
     let retry_command = CommandId::new();
@@ -431,6 +473,49 @@ async fn public_wake_backoff_is_durable_and_delivery_clears_pending_wake() {
     assert_eq!(due[0].attempts, 1);
     assert_eq!(due[0].revision, 1);
     assert_eq!(due[0].last_failure, Some(WakeFailure::Transient));
+
+    let backed_off_wake = runtime
+        .wake_history(project, 16)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|pending| pending.id == wake.id)
+        .unwrap();
+    assert_eq!(backed_off_wake.next_attempt_at, Some(retry_at));
+    assert!(matches!(
+        runtime
+            .dispatch_wake(WakeDispatchInput {
+                project,
+                wake: backed_off_wake.clone(),
+                generate_command_id: CommandId::new(),
+                route: Some(RouteId::from("scripted-route")),
+                route_source: Some(route_source.clone()),
+                effort: None,
+                max_output_tokens: Some(16),
+            })
+            .await,
+        Ok(WakeDispatchOutcome::Unavailable {
+            reason: WakeUnavailableReason::Backoff,
+            ..
+        })
+    ));
+
+    let mut stale_due_time = backed_off_wake;
+    stale_due_time.next_attempt_at = None;
+    assert!(matches!(
+        runtime
+            .dispatch_wake(WakeDispatchInput {
+                project,
+                wake: stale_due_time,
+                generate_command_id: CommandId::new(),
+                route: Some(RouteId::from("scripted-route")),
+                route_source: Some(route_source),
+                effort: None,
+                max_output_tokens: Some(16),
+            })
+            .await,
+        Err(RuntimeError::Store(StoreError::WakeNotEligible))
+    ));
 
     runtime.mark_wake_delivered(project, wake.id).await.unwrap();
     assert_eq!(
