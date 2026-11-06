@@ -326,7 +326,10 @@ impl SeatView {
             self.composer_send_generation = self.composer_send_generation.wrapping_add(1);
             self.pending_sent_draft = None;
             self.target = target;
-            self.message_task = None;
+            if let Some(message_task) = self.message_task.take() {
+                message_task.detach();
+            }
+            self.composer_sending = false;
             self.stop_requested_for = None;
             self.stop_error = None;
             self.provider_recovery_busy = false;
@@ -1039,6 +1042,77 @@ mod tests {
                 assert!(view.message_task.is_none());
             });
         });
+
+        executor
+            .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn switching_seats_detaches_pending_send_and_resets_composer(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.executor().allow_parking();
+        test_cx.update(gpui_kit::init);
+        let root = tempfile::tempdir().unwrap();
+        let executor = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let (runtime, data, target, seat) = send_test_fixture(root.path(), &executor);
+        let next_seat_id = hull_core::SeatId::new();
+        executor
+            .block_on(runtime.submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project: target.project,
+                seat: next_seat_id,
+                name: "Reviewer".into(),
+                role: "reviewer".into(),
+            }))
+            .unwrap();
+        let next_seat = executor
+            .block_on(runtime.seat_view_snapshot(target.project, 10))
+            .unwrap()
+            .seats
+            .into_iter()
+            .find(|seat| seat.seat == next_seat_id)
+            .unwrap();
+        let next_target = SeatViewTarget {
+            project: target.project,
+            seat: next_seat_id,
+            epoch: target.epoch + 1,
+        };
+        let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
+        let (harness, window) = test_cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| {
+                SeatView::new(data.clone(), None, target, seat.clone(), &theme, window, cx)
+            });
+            SeatViewFocusHarness { view }
+        });
+        let view = window.update(|_, cx| harness.read(cx).view.clone());
+        let completed = Arc::new(AtomicUsize::new(0));
+        let completed_task = completed.clone();
+        let (release, wait) = tokio::sync::oneshot::channel();
+
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.composer_sending = true;
+                view.message_task = Some(cx.spawn(async move |_, _| {
+                    let _ = wait.await;
+                    completed_task.fetch_add(1, Ordering::SeqCst);
+                }));
+                view.set_target(data.clone(), next_target, next_seat, window, cx);
+
+                assert!(!view.composer_sending);
+                assert!(view.message_task.is_none());
+                assert!(!release.is_closed());
+            });
+        });
+
+        release.send(()).unwrap();
+        window.run_until_parked();
+        assert_eq!(completed.load(Ordering::SeqCst), 1);
 
         executor
             .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
