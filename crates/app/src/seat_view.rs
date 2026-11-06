@@ -24,7 +24,6 @@ use crate::{
 
 const CONTROL_REFRESH_INTERVAL: Duration = Duration::from_millis(100);
 const CONTROL_REFRESH_MAX_INTERVAL: Duration = Duration::from_secs(2);
-const CONTROL_CHIP_WIDTH: f32 = 156.;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct SeatViewTarget {

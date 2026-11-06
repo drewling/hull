@@ -14,8 +14,8 @@ use crate::{
     seat_view::SeatViewTarget,
     shell::runtime_data::{ProjectLoadError, RuntimeProjectData, TodoPlanLoadState},
     theme::{
-        BODY_SIZE, CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE, TODO_PLAN_ITEM_ROW_HEIGHT,
-        TODO_PLAN_SCROLL_MAX_HEIGHT, Theme, spacing,
+        BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE,
+        TODO_PLAN_ITEM_ROW_HEIGHT, TODO_PLAN_SCROLL_MAX_HEIGHT, Theme, spacing,
     },
 };
 
@@ -258,6 +258,8 @@ impl SeatTodoView {
         let has_more_steps = should_show_more_steps(self.plan_scroll.offset().y, max_scroll);
         div()
             .w_full()
+            .max_w(px(CHAT_COLUMN_MAX_WIDTH))
+            .mx_auto()
             .flex()
             .flex_col()
             .child(match &self.state {
