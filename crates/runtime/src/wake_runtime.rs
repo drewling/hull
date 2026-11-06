@@ -197,6 +197,7 @@ pub struct WakeDispatchInput {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WakeUnavailableReason {
     ExecutorUnavailable,
+    Backoff,
     MissingWorkInput,
     InvalidWorkInput,
     RouteUnavailable,
@@ -272,6 +273,16 @@ impl Runtime {
             return Ok(WakeDispatchOutcome::Unavailable {
                 wake: wake_id,
                 reason: WakeUnavailableReason::ExecutorUnavailable,
+            });
+        }
+        if input
+            .wake
+            .next_attempt_at
+            .is_some_and(|next_attempt_at| next_attempt_at > Timestamp::now())
+        {
+            return Ok(WakeDispatchOutcome::Unavailable {
+                wake: wake_id,
+                reason: WakeUnavailableReason::Backoff,
             });
         }
 
