@@ -4,26 +4,22 @@ mod presentation;
 mod provider_recovery;
 mod voice;
 
-use std::{path::PathBuf, time::Duration};
+use std::path::PathBuf;
 
 use crate::voice_capture::VoiceHost;
 
 use gpui::{Context, Entity, FocusHandle, Focusable, Subscription, Task, Window, prelude::*};
 use gpui_component::input::{InputEvent, TextareaState};
 use hull_core::{
-    CommandId, ControlHolderId, RunId, RunState, SeatUsage, SeatView as RuntimeSeatView,
-    UsageCoverage, ViewAvailability,
+    CommandId, RunId, RunState, SeatUsage, SeatView as RuntimeSeatView, UsageCoverage,
+    ViewAvailability,
 };
-use hull_runtime::ControlLease;
 
 use crate::{
     composer_pill::{ComposerPillFocusHandles, Listener},
-    shell::runtime_data::{ProjectSelection, RuntimeProjectData},
+    shell::runtime_data::RuntimeProjectData,
     theme::Theme,
 };
-
-const CONTROL_REFRESH_INTERVAL: Duration = Duration::from_millis(100);
-const CONTROL_REFRESH_MAX_INTERVAL: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct SeatViewTarget {
@@ -41,42 +37,12 @@ struct PendingSentDraft {
     send_generation: u64,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) enum ControlPresentation {
-    #[default]
-    Observing,
-    TakingControl,
-    ControlReady,
-    YouHaveControl,
-    HandingBack,
-    Blocked,
-}
-
 fn unknown_run_send_message(seat_name: &str) -> String {
     format!("Can't tell if {seat_name} is busy right now. Sending is paused.")
 }
 
 fn unknown_run_blocks_send(current_run: &ViewAvailability<Option<RunId>>) -> bool {
     matches!(current_run, ViewAvailability::Unknown)
-}
-
-fn next_control_refresh_interval(current: Duration) -> Duration {
-    current.saturating_mul(2).min(CONTROL_REFRESH_MAX_INTERVAL)
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct ControlActionState {
-    pub presentation: ControlPresentation,
-    pub can_take_control: bool,
-    pub can_hand_back_control: bool,
-}
-
-#[derive(Clone, Copy)]
-struct PendingControlRequest {
-    command: CommandId,
-    acquire_command: CommandId,
-    request_id: Option<CommandId>,
-    input: crate::shell::runtime_data::SeatControlRequest,
 }
 
 pub(crate) struct SeatView {
@@ -86,12 +52,6 @@ pub(crate) struct SeatView {
     seat: RuntimeSeatView,
     role: Option<String>,
     overflow_focus: FocusHandle,
-    control: ControlPresentation,
-    control_error: Option<String>,
-    control_request: Option<PendingControlRequest>,
-    control_lease: Option<ControlLease>,
-    handback_command: Option<CommandId>,
-    control_task: Option<Task<()>>,
     message_task: Option<Task<()>>,
     transcript: Entity<crate::transcript::TranscriptView>,
     todo_view: Entity<crate::seat_todo_view::SeatTodoView>,
@@ -179,39 +139,6 @@ impl SeatView {
             });
         })
         .detach();
-    }
-
-    pub(crate) fn control_action_state(&self) -> ControlActionState {
-        ControlActionState {
-            presentation: self.control,
-            can_take_control: match self.control {
-                ControlPresentation::Observing => self.control_request_input().is_some(),
-                ControlPresentation::ControlReady => {
-                    self.control_request.is_some() || self.control_request_input().is_some()
-                }
-                ControlPresentation::Blocked => self.control_request.is_some(),
-                ControlPresentation::TakingControl
-                | ControlPresentation::YouHaveControl
-                | ControlPresentation::HandingBack => false,
-            },
-            can_hand_back_control: self.control == ControlPresentation::YouHaveControl
-                && self.control_lease.is_some(),
-        }
-    }
-
-    pub(crate) fn control_action_state_for(
-        &self,
-        project: hull_core::ProjectId,
-        seat: hull_core::SeatId,
-    ) -> Option<ControlActionState> {
-        (self.target.project == project && self.target.seat == seat)
-            .then(|| self.control_action_state())
-    }
-
-    pub(crate) fn control_feedback_state(
-        &self,
-    ) -> (SeatViewTarget, ControlPresentation, Option<String>) {
-        (self.target, self.control, self.control_error.clone())
     }
 
     pub(crate) fn new(
@@ -304,24 +231,17 @@ impl SeatView {
                 ) {
                     tracing::warn!(%error, project = %view.target.project, seat = %view.target.seat, "failed to save seat composer draft");
                 }
-                let text = raw_text.trim();
-                if !text.is_empty()
-                    && view.control == ControlPresentation::Observing
-                    && matches!(
-                        &view.seat.current_task,
-                        ViewAvailability::Available(Some(_))
-                    )
-                {
-                    view.take_control(cx);
-                }
                 cx.notify();
             }
+            InputEvent::Focus | InputEvent::Blur => cx.notify(),
             InputEvent::PressEnter {
                 secondary: false, ..
             } => {
                 view.send_message(cx);
             }
-            _ => {}
+            InputEvent::PressEnter {
+                secondary: true, ..
+            } => {}
         });
         let composer_focus = editor.read(cx).focus_handle(cx);
         composer_focus.focus(window, cx);
@@ -335,12 +255,6 @@ impl SeatView {
             seat,
             role: None,
             overflow_focus,
-            control: ControlPresentation::Observing,
-            control_error: None,
-            control_request: None,
-            control_lease: None,
-            handback_command: None,
-            control_task: None,
             message_task: None,
             transcript,
             todo_view,
@@ -417,13 +331,10 @@ impl SeatView {
             self.composer_send_generation = self.composer_send_generation.wrapping_add(1);
             self.pending_sent_draft = None;
             self.target = target;
-            self.control = ControlPresentation::Observing;
-            self.control_error = None;
-            self.control_request = None;
-            self.control_lease = None;
-            self.handback_command = None;
-            self.control_task = None;
-            self.message_task = None;
+            if let Some(message_task) = self.message_task.take() {
+                message_task.detach();
+            }
+            self.composer_sending = false;
             self.stop_requested_for = None;
             self.stop_error = None;
             self.provider_recovery_busy = false;
@@ -470,7 +381,6 @@ impl SeatView {
         if refresh_provider_recovery && !self.provider_recovery_busy {
             self.provider_recovery = provider_recovery::load(&self.data);
         }
-        self.refresh_control_presentation();
         cx.notify();
     }
 
@@ -537,27 +447,6 @@ impl SeatView {
         self.todo_view.update(cx, |todo_view, cx| {
             todo_view.apply_projection(target, plan, cx);
         });
-    }
-
-    fn refresh_control_presentation(&mut self) {
-        if self.control_lease.is_some() {
-            self.control = ControlPresentation::YouHaveControl;
-        } else if let Some(request) = self.control_request {
-            if matches!(self.seat.current_run, ViewAvailability::Available(None)) {
-                if request.input.generation.is_some() {
-                    // The original run has drained. Keep the persisted request protected,
-                    // but require an explicit confirmation against the now-idle seat.
-                    self.control_request = None;
-                }
-                self.control = ControlPresentation::ControlReady;
-            } else {
-                self.control = match self.seat.delivery.quiescence {
-                    hull_core::QuiescenceState::Quiescent => ControlPresentation::ControlReady,
-                    hull_core::QuiescenceState::Blocked => ControlPresentation::Blocked,
-                    _ => ControlPresentation::TakingControl,
-                };
-            }
-        }
     }
 
     pub(crate) fn attach_started_run(
@@ -677,237 +566,6 @@ impl SeatView {
         cx.notify();
     }
 
-    pub(crate) fn take_control(&mut self, cx: &mut Context<Self>) {
-        if let Some(pending) = self.control_request {
-            self.control_error = None;
-            if let Some(request_id) = pending.request_id {
-                self.acquire_control(request_id, pending.acquire_command, pending.input, cx);
-            } else {
-                self.send_control_request(pending, cx);
-            }
-            return;
-        }
-        let Some(request) = self.control_request_input() else {
-            self.control = ControlPresentation::Blocked;
-            self.control_error = Some("Seat control is unavailable for this seat.".to_owned());
-            cx.notify();
-            return;
-        };
-        let pending = PendingControlRequest {
-            command: CommandId::new(),
-            acquire_command: CommandId::new(),
-            request_id: None,
-            input: request,
-        };
-        self.control_request = Some(pending);
-        self.send_control_request(pending, cx);
-    }
-
-    fn send_control_request(&mut self, pending: PendingControlRequest, cx: &mut Context<Self>) {
-        let data = self.data.clone();
-        let target = self.target;
-        self.control = ControlPresentation::TakingControl;
-        self.control_error = None;
-        self.control_task = Some(cx.spawn(async move |this, cx| {
-            let result = data
-                .request_seat_control(pending.command, pending.input)
-                .await;
-            let should_watch_drain = this.update(cx, |this, cx| {
-                if this.target != target {
-                    return false;
-                }
-                let request_id = match result {
-                    Ok(request_id) => request_id,
-                    Err(error) => {
-                        this.control = ControlPresentation::Blocked;
-                        this.control_error = Some(format!(
-                            "Could not start the control request. Try again. {error}"
-                        ));
-                        cx.notify();
-                        return false;
-                    }
-                };
-                this.control_request = Some(PendingControlRequest {
-                    request_id: Some(request_id),
-                    ..pending
-                });
-                this.refresh_control_presentation();
-                cx.notify();
-                pending.input.generation.is_some()
-                    && this.control == ControlPresentation::TakingControl
-                    && this.control_request.is_some()
-            });
-            if !should_watch_drain.unwrap_or(false) {
-                return;
-            }
-            let mut refresh_interval = CONTROL_REFRESH_INTERVAL;
-            loop {
-                cx.background_executor().timer(refresh_interval).await;
-                let outcome = data
-                    .load_project(ProjectSelection::new(target.project, CommandId::new()))
-                    .await;
-                let seat = match outcome.result {
-                    Ok(snapshot) => snapshot
-                        .seats
-                        .into_iter()
-                        .find(|seat| seat.seat == target.seat),
-                    Err(error) => {
-                        let _ = this.update(cx, |this, cx| {
-                            if this.target == target
-                                && this.control_request.is_some()
-                                && this.control == ControlPresentation::TakingControl
-                            {
-                                this.control_error = Some(format!(
-                                    "Could not check whether {} has finished. Retrying. {error}",
-                                    this.seat.display_name
-                                ));
-                                cx.notify();
-                            }
-                        });
-                        refresh_interval = next_control_refresh_interval(refresh_interval);
-                        continue;
-                    }
-                };
-                let Some(seat) = seat else {
-                    let _ = this.update(cx, |this, cx| {
-                        if this.target == target {
-                            this.control = ControlPresentation::Blocked;
-                            this.control_error =
-                                Some("This seat is no longer available in the project.".to_owned());
-                            cx.notify();
-                        }
-                    });
-                    break;
-                };
-                let keep_watching = this
-                    .update(cx, |this, cx| {
-                        if this.target != target || this.control_request.is_none() {
-                            return false;
-                        }
-                        let previous = this.control;
-                        let had_control_error = this.control_error.take().is_some();
-                        this.seat = seat;
-                        this.refresh_control_presentation();
-                        if this.control != previous || had_control_error {
-                            cx.notify();
-                        }
-                        this.control == ControlPresentation::TakingControl
-                    })
-                    .unwrap_or(false);
-                if !keep_watching {
-                    break;
-                }
-                refresh_interval = next_control_refresh_interval(refresh_interval);
-            }
-        }));
-        cx.notify();
-    }
-
-    pub(crate) fn hand_back(&mut self, cx: &mut Context<Self>) {
-        let Some(lease) = self.control_lease.take() else {
-            return;
-        };
-        let data = self.data.clone();
-        let target = self.target;
-        self.control = ControlPresentation::HandingBack;
-        self.control_error = None;
-        let command = self.handback_command.unwrap_or_else(CommandId::new);
-        self.handback_command = Some(command);
-        self.control_task = Some(cx.spawn(async move |this, cx| {
-            let result = data.handback_seat_control(command, lease.clone()).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.target != target {
-                    return;
-                }
-                match result {
-                    Ok(()) => {
-                        this.control_lease = None;
-                        this.control_request = None;
-                        this.handback_command = None;
-                        this.control = ControlPresentation::Observing;
-                    }
-                    Err(error) => {
-                        this.control_lease = Some(lease);
-                        this.control = ControlPresentation::YouHaveControl;
-                        this.control_error = Some(format!(
-                            "Could not hand back control. You still have control of this seat. {error}"
-                        ));
-                    }
-                }
-                cx.notify();
-            });
-        }));
-        cx.notify();
-    }
-
-    fn control_request_input(&self) -> Option<crate::shell::runtime_data::SeatControlRequest> {
-        let generation = match (&self.seat.current_run, &self.seat.generation) {
-            (ViewAvailability::Available(Some(_)), ViewAvailability::Available(generation)) => {
-                *generation
-            }
-            (ViewAvailability::Available(None), _) => None,
-            _ => return None,
-        };
-        let control_revision = match &self.seat.delivery.control_revision {
-            ViewAvailability::Available(revision) => *revision,
-            _ => return None,
-        };
-        Some(crate::shell::runtime_data::SeatControlRequest {
-            project: self.target.project,
-            seat: self.target.seat,
-            generation,
-            control_revision,
-            holder: ControlHolderId::new(),
-        })
-    }
-
-    fn acquire_control(
-        &mut self,
-        request_id: CommandId,
-        command: CommandId,
-        request: crate::shell::runtime_data::SeatControlRequest,
-        cx: &mut Context<Self>,
-    ) {
-        let data = self.data.clone();
-        let target = self.target;
-        self.control = ControlPresentation::TakingControl;
-        self.control_error = None;
-        self.control_task = Some(cx.spawn(async move |this, cx| {
-            let result = data
-                .acquire_seat_control(command, request_id, request)
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                if this.target != target {
-                    return;
-                }
-                match result {
-                    Ok(acquisition) => {
-                        this.control_lease = acquisition.lease;
-                        this.control_error = None;
-                        this.control = if this.control_lease.is_some() {
-                            this.composer_error = None;
-                            ControlPresentation::YouHaveControl
-                        } else {
-                            if let Some(mut pending) = this.control_request {
-                                pending.acquire_command = CommandId::new();
-                                this.control_request = Some(pending);
-                            }
-                            ControlPresentation::Blocked
-                        };
-                    }
-                    Err(error) => {
-                        this.control = ControlPresentation::Blocked;
-                        this.control_error = Some(format!(
-                            "Could not take control. The seat remains protected. Try again. {error}"
-                        ));
-                    }
-                }
-                cx.notify();
-            });
-        }));
-        cx.notify();
-    }
-
     fn task_title(&self) -> &str {
         match &self.seat.current_task {
             ViewAvailability::Available(Some(task)) => &task.title,
@@ -940,11 +598,6 @@ impl SeatView {
         if let Some(reason) = model_blocker {
             self.composer_error = Some(reason.to_owned());
             cx.notify();
-            return;
-        }
-        if matches!(self.seat.current_task, ViewAvailability::Available(Some(_)))
-            && self.control != ControlPresentation::YouHaveControl
-        {
             return;
         }
         let run = RunId::new();
@@ -1119,10 +772,8 @@ mod tests {
     use futures_util::{StreamExt, stream};
     use gpui::{Modifiers, Render, div};
     use hull_core::{
-        Actor, AttemptId, ContentBlock, ContentHash, DeliveryGuardState, DeliveryPolicy,
-        HeldDeliveryDisposition, HeldDeliveryId, HeldDeliveryReason, Message, MessageId,
-        ProjectRelativePath, QueueItemId, Role, RunId, RunState, Scope, SourceRevision,
-        ViewAvailability,
+        AttemptId, ContentHash, ProjectRelativePath, QueueItemId, RunId, RunState, Scope,
+        SourceRevision, ViewAvailability,
     };
     use hull_runtime::Store;
     use hull_runtime::{
@@ -1130,15 +781,12 @@ mod tests {
         ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route,
         RouteCapabilities, RouteId,
     };
-    use hull_runtime::{
-        DeliverSeatMessageInput, ProviderRegistration, Runtime, RuntimeCommand,
-        SeatMessageDelivery, SeatMessageExecution, ShutdownMode, SubmitHeldDeliveryInput,
-    };
+    use hull_runtime::{ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode};
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     };
-    use std::{cell::RefCell, rc::Rc};
+    use std::{cell::RefCell, rc::Rc, time::Duration};
     use tempfile::TempDir;
     use tokio::sync::Notify;
     use tokio_util::sync::CancellationToken;
@@ -1406,6 +1054,77 @@ mod tests {
     }
 
     #[gpui::test]
+    fn switching_seats_detaches_pending_send_and_resets_composer(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.executor().allow_parking();
+        test_cx.update(gpui_kit::init);
+        let root = tempfile::tempdir().unwrap();
+        let executor = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let (runtime, data, target, seat) = send_test_fixture(root.path(), &executor);
+        let next_seat_id = hull_core::SeatId::new();
+        executor
+            .block_on(runtime.submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project: target.project,
+                seat: next_seat_id,
+                name: "Reviewer".into(),
+                role: "reviewer".into(),
+            }))
+            .unwrap();
+        let next_seat = executor
+            .block_on(runtime.seat_view_snapshot(target.project, 10))
+            .unwrap()
+            .seats
+            .into_iter()
+            .find(|seat| seat.seat == next_seat_id)
+            .unwrap();
+        let next_target = SeatViewTarget {
+            project: target.project,
+            seat: next_seat_id,
+            epoch: target.epoch + 1,
+        };
+        let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
+        let (harness, window) = test_cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| {
+                SeatView::new(data.clone(), None, target, seat.clone(), &theme, window, cx)
+            });
+            SeatViewFocusHarness { view }
+        });
+        let view = window.update(|_, cx| harness.read(cx).view.clone());
+        let completed = Arc::new(AtomicUsize::new(0));
+        let completed_task = completed.clone();
+        let (release, wait) = tokio::sync::oneshot::channel();
+
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.composer_sending = true;
+                view.message_task = Some(cx.spawn(async move |_, _| {
+                    let _ = wait.await;
+                    completed_task.fetch_add(1, Ordering::SeqCst);
+                }));
+                view.set_target(data.clone(), next_target, next_seat, window, cx);
+
+                assert!(!view.composer_sending);
+                assert!(view.message_task.is_none());
+                assert!(!release.is_closed());
+            });
+        });
+
+        release.send(()).unwrap();
+        window.run_until_parked();
+        assert_eq!(completed.load(Ordering::SeqCst), 1);
+
+        executor
+            .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+            .unwrap();
+    }
+
+    #[gpui::test]
     fn seat_send_waits_for_initial_model_selection(test_cx: &mut gpui::TestAppContext) {
         test_cx.executor().allow_parking();
         test_cx.update(gpui_kit::init);
@@ -1524,10 +1243,10 @@ mod tests {
         }
     }
 
-    fn takeover_test_route() -> Route {
+    fn active_run_test_route() -> Route {
         Route::new(
-            RouteId::from("seat-takeover-test-route"),
-            ProviderId::from("seat-takeover-test-provider"),
+            RouteId::from("seat-active-run-test-route"),
+            ProviderId::from("seat-active-run-test-provider"),
             "https://example.invalid",
             "fixture-model",
             None,
@@ -1541,9 +1260,9 @@ mod tests {
     #[gpui::test]
     #[allow(
         clippy::too_many_lines,
-        reason = "This verifies rendered seat actions against durable Runtime control and delivery behavior."
+        reason = "This verifies active-run rendering, keyboard behavior, and Stop cancellation."
     )]
-    async fn taking_control_protects_held_delivery_until_handback_and_replays_once(
+    async fn active_seat_run_preserves_composer_and_can_be_stopped(
         test_cx: &mut gpui::TestAppContext,
     ) {
         test_cx.executor().allow_parking();
@@ -1559,7 +1278,6 @@ mod tests {
         let project = hull_core::ProjectId::new();
         let seat_id = hull_core::SeatId::new();
         let task = hull_core::TaskId::new();
-        let delivery = HeldDeliveryId::new();
         let provider_calls = Arc::new(AtomicUsize::new(0));
         let provider_started = Arc::new(Notify::new());
         let provider_release = Arc::new(Notify::new());
@@ -1568,10 +1286,10 @@ mod tests {
         let runtime = Runtime::new(
             store.clone(),
             &artifact_root,
-            vec![takeover_test_route()],
+            vec![active_run_test_route()],
             vec![ProviderRegistration {
-                id: ProviderId::from("seat-takeover-test-provider"),
-                name: "seat-takeover-fixture".into(),
+                id: ProviderId::from("seat-active-run-test-provider"),
+                name: "seat-active-run-fixture".into(),
                 adapter: Arc::new(GatedSeatProvider {
                     started: provider_started.clone(),
                     release: provider_release.clone(),
@@ -1585,7 +1303,7 @@ mod tests {
             .block_on(runtime.submit(RuntimeCommand::CreateProject {
                 command_id: CommandId::new(),
                 project,
-                name: "Control proof".into(),
+                name: "Seat chat".into(),
                 root: Some(directory.path().to_owned()),
             }))
             .unwrap();
@@ -1608,27 +1326,6 @@ mod tests {
                 owner: seat_id,
             }))
             .unwrap();
-        tokio_runtime
-            .block_on(runtime.set_seat_delivery_policy(
-                CommandId::new(),
-                project,
-                seat_id,
-                None,
-                0,
-                DeliveryPolicy::Paused,
-            ))
-            .unwrap();
-        tokio_runtime
-            .block_on(runtime.set_seat_delivery_policy(
-                CommandId::new(),
-                project,
-                seat_id,
-                None,
-                1,
-                DeliveryPolicy::Automatic,
-            ))
-            .unwrap();
-
         let run = hull_core::RunId::new();
         let initial_generate = {
             let runtime = runtime.clone();
@@ -1641,10 +1338,10 @@ mod tests {
                         task,
                         scope: Scope::new(project, None, None).unwrap(),
                         owner: seat_id,
-                        route: RouteId::from("seat-takeover-test-route"),
+                        route: RouteId::from("seat-active-run-test-route"),
                         route_source: SourceRevision::new(
-                            ProjectRelativePath::new("routes/takeover.toml").unwrap(),
-                            ContentHash::sha256(b"seat takeover fixture route"),
+                            ProjectRelativePath::new("routes/active-run.toml").unwrap(),
+                            ContentHash::sha256(b"seat active-run fixture route"),
                         ),
                         messages: Vec::new(),
                         effort: None,
@@ -1680,7 +1377,7 @@ mod tests {
             runtime.clone(),
             tokio_runtime.handle().clone(),
             project,
-            "Control proof",
+            "Active seat run",
         );
         let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
         let seat_view_slot = Rc::new(RefCell::new(None));
@@ -1705,7 +1402,7 @@ mod tests {
                     revision: 1,
                     items: vec![hull_core::TodoItem {
                         id: hull_core::TodoItemId::new(),
-                        title: "Verify handback".into(),
+                        title: "Review current task".into(),
                         status: hull_core::TodoStatus::Pending,
                         blocked_reason: None,
                     }],
@@ -1719,14 +1416,7 @@ mod tests {
             "an active seat run exposes its Stop control"
         );
         assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
-        // Ordinary message typing still requests control.
         test_cx.simulate_input("hello");
-        test_cx
-            .condition(&view, |view, _| {
-                view.control_request
-                    .is_some_and(|request| request.request_id.is_some())
-            })
-            .await;
         view.update_in(test_cx, |view, window, cx| {
             view.editor.update(cx, |editor, cx| {
                 editor.set_value("hello", window, cx);
@@ -1736,27 +1426,10 @@ mod tests {
             assert_eq!(
                 view.read(cx).editor.read(cx).value(),
                 "hello",
-                "typing into the focused composer preserves the unsent draft"
+                "typing a draft into the seat composer preserves it"
             );
         });
 
-        view.update_in(test_cx, |view, window, cx| {
-            view.editor.read(cx).focus_handle(cx).focus(window, cx);
-        });
-        test_cx.simulate_keystrokes("enter");
-        test_cx.update(|_, cx| {
-            let draft = view.read(cx).editor.read(cx).value();
-            assert_eq!(
-                draft.trim(),
-                "hello",
-                "pending-control Enter keeps the typed draft and newline semantics"
-            );
-            assert_eq!(
-                provider_calls.load(Ordering::SeqCst),
-                1,
-                "pending-control Enter does not submit another message"
-            );
-        });
         let editor_focus = test_cx.update(|_, cx| view.read(cx).editor.read(cx).focus_handle(cx));
         test_cx.update(|window, _| {
             assert!(
@@ -1886,14 +1559,6 @@ mod tests {
             );
         });
 
-        let protected = tokio_runtime
-            .block_on(runtime.seat_view_snapshot(project, 10))
-            .unwrap();
-        assert_eq!(
-            protected.seats[0].delivery.effective_guard,
-            DeliveryGuardState::Protected,
-            "the rendered takeover request immediately protects delivery"
-        );
         let stop_bounds = test_cx
             .debug_bounds("seat-view-stop-run")
             .expect("an active seat run exposes its Stop control");
@@ -1923,154 +1588,6 @@ mod tests {
             None,
             "the durable task still exists and this fixture has no pinned input artifact"
         );
-        test_cx
-            .condition(&view, |view, _| {
-                view.control == ControlPresentation::ControlReady
-            })
-            .await;
-        assert!(test_cx.update(|_, cx| view.read(cx).control_action_state().can_take_control));
-        view.update_in(test_cx, |view, window, cx| {
-            view.set_target(data.clone(), target, stopped.seats[0].clone(), window, cx);
-        });
-        view.update_in(test_cx, |view, _, cx| view.take_control(cx));
-        test_cx
-            .condition(&view, |view, _| {
-                view.control == ControlPresentation::ControlReady
-            })
-            .await;
-        view.update_in(test_cx, |view, _, cx| view.take_control(cx));
-        test_cx
-            .condition(&view, |view, _| {
-                view.control == ControlPresentation::YouHaveControl
-            })
-            .await;
-
-        let controlled = tokio_runtime
-            .block_on(runtime.seat_view_snapshot(project, 10))
-            .unwrap();
-        assert_eq!(
-            controlled.seats[0].delivery.effective_guard,
-            DeliveryGuardState::Protected
-        );
-        let ViewAvailability::Available(control_revision) =
-            controlled.seats[0].delivery.control_revision
-        else {
-            panic!("control lease persists a control revision");
-        };
-        let held_record = match tokio_runtime
-            .block_on(runtime.deliver_seat_message(DeliverSeatMessageInput {
-                command_id: CommandId::new(),
-                delivery,
-                project,
-                seat: seat_id,
-                expected_generation: None,
-                expected_control_revision: control_revision,
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "send after handback".into(),
-                    }],
-                ),
-                execution: SeatMessageExecution {
-                    run: hull_core::RunId::new(),
-                    attempt: AttemptId::new(),
-                    task,
-                    scope: Scope::new(project, None, None).unwrap(),
-                    route: RouteId::from("seat-takeover-test-route"),
-                    route_source: SourceRevision::new(
-                        ProjectRelativePath::new("routes/takeover.toml").unwrap(),
-                        ContentHash::sha256(b"seat takeover fixture route"),
-                    ),
-                    max_output_tokens: Some(32),
-                },
-            }))
-            .unwrap()
-        {
-            SeatMessageDelivery::Held { record, .. } => record,
-            SeatMessageDelivery::Submitted { .. } => {
-                panic!("message sent while the user controls the seat must be held")
-            }
-            SeatMessageDelivery::Queued { .. } => {
-                panic!("message sent while the user controls the seat must not be queued")
-            }
-        };
-        assert_eq!(held_record.id, delivery);
-        assert_eq!(held_record.reason, HeldDeliveryReason::DeliveryPaused);
-        assert_eq!(held_record.disposition, HeldDeliveryDisposition::Held);
-        assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
-        let submit_command = CommandId::new();
-        let submit = SubmitHeldDeliveryInput {
-            command_id: submit_command,
-            delivery: held_record.id,
-            seat: seat_id,
-            expected_delivery_revision: held_record.revision,
-            expected_generation: None,
-            expected_control_revision: control_revision,
-            actor: Actor::User,
-            run: hull_core::RunId::new(),
-            attempt: AttemptId::new(),
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            route: RouteId::from("seat-takeover-test-route"),
-            route_source: SourceRevision::new(
-                ProjectRelativePath::new("routes/takeover.toml").unwrap(),
-                ContentHash::sha256(b"seat takeover fixture route"),
-            ),
-            max_output_tokens: Some(32),
-        };
-        assert!(matches!(
-            tokio_runtime.block_on(runtime.submit_held_delivery(submit.clone())),
-            Err(hull_runtime::RuntimeError::Store(
-                hull_runtime::StoreError::ControlBlocked
-            ))
-        ));
-        assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
-        assert!(matches!(
-            store
-                .held_delivery(project, seat_id, delivery)
-                .unwrap()
-                .disposition,
-            HeldDeliveryDisposition::Held
-        ));
-
-        assert!(test_cx.update(|_, cx| view.read(cx).control_action_state().can_hand_back_control));
-        view.update_in(test_cx, |view, _, cx| view.hand_back(cx));
-        test_cx
-            .condition(&view, |view, _| {
-                view.control == ControlPresentation::Observing
-            })
-            .await;
-        let after_handback = tokio_runtime
-            .block_on(runtime.seat_view_snapshot(project, 10))
-            .unwrap();
-        let ViewAvailability::Available(released_control_revision) =
-            after_handback.seats[0].delivery.control_revision
-        else {
-            panic!("handback persists a control revision");
-        };
-        let released_submit = SubmitHeldDeliveryInput {
-            expected_control_revision: released_control_revision,
-            ..submit.clone()
-        };
-        let receipt = tokio_runtime
-            .block_on(runtime.submit_held_delivery(released_submit.clone()))
-            .unwrap();
-        assert_eq!(receipt.command_id, submit_command);
-        assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
-        assert_eq!(
-            tokio_runtime
-                .block_on(runtime.submit_held_delivery(released_submit.clone()))
-                .unwrap(),
-            receipt,
-            "replaying the same held message returns its original receipt"
-        );
-        assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
-        assert!(matches!(
-            store.held_delivery(project, seat_id, delivery).unwrap().disposition,
-            HeldDeliveryDisposition::Submitted { new_command, .. } if new_command == submit_command
-        ));
-
         tokio_runtime
             .block_on(runtime.shutdown(ShutdownMode::Drain))
             .unwrap();
@@ -2210,7 +1727,6 @@ mod tests {
         reopened_window.update(|_, cx| {
             let view = reopened_view.read(cx);
             assert_eq!(view.editor.read(cx).value(), draft_text);
-            assert_eq!(view.control, ControlPresentation::Observing);
         });
     }
 

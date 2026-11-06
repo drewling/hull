@@ -21,8 +21,6 @@ mod provider_connection;
 #[path = "routines.rs"]
 pub(crate) mod routines;
 mod runtime_host;
-#[path = "seat_control.rs"]
-mod seat_control;
 #[path = "bootstrap/seat_message.rs"]
 mod seat_message;
 #[cfg(test)]
@@ -43,7 +41,6 @@ pub(crate) use decisions::{AnswerSubmissionError, InboxCountOutcome};
 pub(crate) use portable_project::PortableProjectFolderOutcome;
 pub(crate) use project_home::ProjectHomeLoadOutcome;
 pub use runtime_host::RuntimeHost;
-pub(crate) use seat_control::SeatControlRequest;
 pub(crate) use todo::TodoPlanLoadState;
 #[cfg(target_os = "macos")]
 pub(crate) use voice::VoiceTaskError;

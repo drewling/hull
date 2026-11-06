@@ -17,7 +17,7 @@ use crate::{
     theme::{CHAT_COLUMN_MAX_WIDTH, COMPOSER_INPUT_SIZE, META_SIZE, TITLE_SIZE, spacing},
 };
 
-use super::{ControlPresentation, SeatView};
+use super::SeatView;
 use crate::voice_capture::VoiceHost;
 
 impl SeatView {
@@ -135,23 +135,12 @@ impl SeatView {
         .flatten()
         .collect::<Vec<_>>()
         .join(" · ");
-        let seat_status = crate::fixtures::app_seat_status_for_view(&self.seat);
-        let status = match self.control {
-            ControlPresentation::Observing | ControlPresentation::ControlReady => {
-                let chip = crate::components::status_chip(
-                    seat_status,
-                    format!("seat-view-status-{}", self.target.seat),
-                    &self.theme,
-                );
-                div().flex().justify_center().child(chip).into_any_element()
-            }
-            ControlPresentation::TakingControl => self.control_status("Taking control"),
-            ControlPresentation::YouHaveControl => self.control_status("You have control"),
-            ControlPresentation::HandingBack => self.control_status("Handing back"),
-            ControlPresentation::Blocked => self.control_status("Control protected"),
-        };
+        let status = crate::components::status_chip(
+            crate::fixtures::app_seat_status_for_view(&self.seat),
+            format!("seat-view-status-{}", self.target.seat),
+            &self.theme,
+        );
         let stop_action = self.stop_action(cx);
-        let action = self.control_action(cx);
         let overflow = self.render_seat_overflow(window);
 
         div()
@@ -182,7 +171,6 @@ impl SeatView {
                     )
                     .child(status)
                     .when_some(stop_action, gpui::ParentElement::child)
-                    .when_some(action, gpui::ParentElement::child)
                     .child(overflow),
             )
             .child(
@@ -194,92 +182,6 @@ impl SeatView {
                     .text_color(self.theme.text_muted)
                     .child(metadata),
             )
-    }
-
-    fn control_action(&self, cx: &Context<Self>) -> Option<Button> {
-        match self.control {
-            ControlPresentation::YouHaveControl => Some(
-                Button::new("seat-control-action")
-                    .accessibility_id("seat-control-action")
-                    .debug_selector(|| "seat-control-action".into())
-                    .label("Hand back")
-                    .small()
-                    .primary()
-                    .on_click(cx.listener(|this, _, _, cx| this.hand_back(cx))),
-            ),
-            ControlPresentation::ControlReady => Some(
-                Button::new("seat-control-action")
-                    .accessibility_id("seat-control-action")
-                    .debug_selector(|| "seat-control-action".into())
-                    .label("Take control")
-                    .small()
-                    .primary()
-                    .on_click(cx.listener(|this, _, _, cx| this.take_control(cx))),
-            ),
-            ControlPresentation::Blocked => Some(
-                Button::new("seat-control-action")
-                    .accessibility_id("seat-control-action")
-                    .debug_selector(|| "seat-control-action".into())
-                    .label("Retry")
-                    .small()
-                    .primary()
-                    .on_click(cx.listener(|this, _, _, cx| this.take_control(cx))),
-            ),
-            ControlPresentation::HandingBack => Some(
-                Button::new("seat-control-action")
-                    .accessibility_id("seat-control-action")
-                    .debug_selector(|| "seat-control-action".into())
-                    .label("Hand back")
-                    .small()
-                    .primary()
-                    .disabled(true),
-            ),
-            ControlPresentation::Observing | ControlPresentation::TakingControl => None,
-        }
-    }
-
-    fn control_status(&self, fallback_label: &'static str) -> gpui::AnyElement {
-        let (status, label, description, accent) = match self.control {
-            ControlPresentation::TakingControl => (
-                crate::fixtures::AppSeatStatus::Unknown,
-                "Taking control",
-                "Control request is in progress.",
-                false,
-            ),
-            ControlPresentation::YouHaveControl => (
-                crate::fixtures::AppSeatStatus::Human,
-                "You have control",
-                "You have control of this seat.",
-                true,
-            ),
-            ControlPresentation::HandingBack => (
-                crate::fixtures::AppSeatStatus::Human,
-                "Handing back",
-                "Control is being handed back to the seat.",
-                false,
-            ),
-            ControlPresentation::Blocked => (
-                crate::fixtures::AppSeatStatus::Waiting,
-                "Control protected",
-                "Control could not be acquired. Protected input is unavailable.",
-                false,
-            ),
-            ControlPresentation::Observing | ControlPresentation::ControlReady => (
-                crate::fixtures::AppSeatStatus::Unknown,
-                fallback_label,
-                "Seat status is unavailable.",
-                false,
-            ),
-        };
-        crate::components::status_chip_with_label(
-            status,
-            label,
-            description,
-            format!("seat-view-status-{}", self.target.seat),
-            &self.theme,
-            accent,
-        )
-        .into_any_element()
     }
 }
 

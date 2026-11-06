@@ -203,13 +203,7 @@ fn palette_result_row(
             .text_ellipsis()
             .child(palette_result_label(result, query, theme)),
     );
-    let detail = match (&result.id, &result.availability) {
-        (
-            PaletteResultId::Command(PaletteCommandId::TakeControl),
-            Availability::Unavailable(reason),
-        ) => reason,
-        _ => &result.detail,
-    };
+    let detail = &result.detail;
     row = row.child(
         div()
             .flex_1()
@@ -224,11 +218,7 @@ fn palette_result_row(
         row = row.child(palette_retry_button(shell));
     } else if let Availability::Unavailable(reason) = &result.availability
         && result.detail.as_str() != reason.as_str()
-        && !matches!(
-            &result.id,
-            PaletteResultId::Command(PaletteCommandId::TakeControl)
-                | PaletteResultId::PromptCommandDiagnostics
-        )
+        && !matches!(&result.id, PaletteResultId::PromptCommandDiagnostics)
     {
         row = row.child(
             div()

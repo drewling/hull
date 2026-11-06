@@ -354,7 +354,11 @@ impl Render for SeatTodoView {
         if self.expanded {
             panel = panel.child(self.render_expanded_plan(cx));
         }
-        panel
+        div()
+            .w_full()
+            .flex()
+            .justify_center()
+            .child(div().w_full().max_w(px(CHAT_COLUMN_MAX_WIDTH)).child(panel))
     }
 }
 

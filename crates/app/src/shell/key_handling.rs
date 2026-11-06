@@ -1,6 +1,6 @@
 use super::{
     ActionId, AppDestination, AppShell, Context, KeymapState, PaletteEffect, PaletteFocusTarget,
-    PaletteKey, WideFocusTarget, WideSidebarVisibility, Window, app_palette_results_with_control,
+    PaletteKey, WideFocusTarget, WideSidebarVisibility, Window, app_palette_results,
     apply_keymap_shortcuts, consume_palette_enter_key_up, focus_narrow_detail, keymap,
     move_narrow_focus_for_tab, px, roster_handles_vertical_navigation,
     schedule_composer_on_next_frame, set_keyboard_navigation_active, sidebar_is_visible,
@@ -27,9 +27,6 @@ impl AppShell {
             set_keyboard_navigation_active(&mut self.ui.roster, true);
         }
         if self.swallow_palette_enter_repeat(event, window) {
-            return;
-        }
-        if self.handle_seat_control_shortcut(event, window, cx) {
             return;
         }
         if self.handle_named_shortcut(event, window, cx) {
@@ -167,12 +164,7 @@ impl AppShell {
                     .map_or(Some("Open New work first"), |composer| {
                         composer.read(cx).palette_start_reason()
                     });
-                let mut items = app_palette_results_with_control(
-                    &self.snapshot,
-                    selected_id,
-                    start_work_reason,
-                    self.selected_control_action_state(cx),
-                );
+                let mut items = app_palette_results(&self.snapshot, selected_id, start_work_reason);
                 if let Some(keymap) = cx.try_global::<KeymapState>() {
                     apply_keymap_shortcuts(&mut items, keymap);
                 }

@@ -933,15 +933,7 @@ mod accessibility_tests {
             .collect::<Vec<_>>();
         assert_eq!(
             section_names,
-            vec![
-                "General",
-                "Work",
-                "Composer",
-                "Seat",
-                "Inbox",
-                "Navigation",
-                "Chat"
-            ]
+            vec!["General", "Work", "Composer", "Inbox", "Navigation", "Chat"]
         );
 
         let work = sections

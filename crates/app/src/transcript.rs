@@ -2432,20 +2432,17 @@ fn render_tool_call_card(
     } else {
         tool_name
     };
-    let preview = file_details
-        .as_ref()
-        .and_then(|details| details.preview.as_deref());
-    let summary_button = render_tool_call_summary_button(
-        id, &name, preview, status, expanded, theme,
-    )
-    .on_click(move |_, _, cx| {
-        let _ = weak.update(cx, |this, cx| {
-            if !this.expanded_tool_calls.remove(&call_key) {
-                this.expanded_tool_calls.insert(call_key);
-            }
-            cx.notify();
-        });
-    });
+    let preview = tool_call_card_preview(result, file_details.as_ref());
+    let summary_button =
+        render_tool_call_summary_button(id, &name, preview.as_deref(), status, expanded, theme)
+            .on_click(move |_, _, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    if !this.expanded_tool_calls.remove(&call_key) {
+                        this.expanded_tool_calls.insert(call_key);
+                    }
+                    cx.notify();
+                });
+            });
     let mut card = div()
         .w_full()
         .py(px(crate::theme::spacing::XXXS))
@@ -2566,7 +2563,7 @@ fn tool_call_status(result: Option<&ToolResult>, theme: &Theme) -> (&'static str
             ("Unavailable", theme.status_error)
         }
         Some(hull_core::ToolOutcome::Error { .. }) => ("Failed", theme.status_error),
-        Some(hull_core::ToolOutcome::Denied { .. }) => ("Blocked", theme.status_human),
+        Some(hull_core::ToolOutcome::Denied { .. }) => ("Blocked", theme.status_waiting),
         Some(hull_core::ToolOutcome::Unknown { .. }) => ("Unavailable", theme.status_waiting),
         Some(hull_core::ToolOutcome::Cancelled) => ("Cancelled", theme.text_muted),
         None => ("Running", theme.status_waiting),
@@ -2668,7 +2665,7 @@ fn hook_tool_result_details_text(result: Option<&ToolResult>) -> String {
             if reason.trim().is_empty() {
                 return String::new();
             }
-            format!("Tool denied: {reason}")
+            reason.to_owned()
         }
         hull_core::ToolOutcome::Unknown { reason } => {
             if reason.trim().is_empty() {
@@ -2688,7 +2685,8 @@ fn hook_tool_result_details_text(result: Option<&ToolResult>) -> String {
 fn tool_denial_message(result: &ToolResult) -> Option<String> {
     match result.outcome() {
         hull_core::ToolOutcome::Denied { reason } => {
-            Some(format!("Tool denied: {}", redact_embedded_urls(reason)))
+            let reason = redact_embedded_urls(reason);
+            (!reason.trim().is_empty()).then_some(reason)
         }
         _ => None,
     }
@@ -2725,6 +2723,15 @@ fn tool_call_card_name(name: &str) -> (String, Option<String>) {
 struct ToolFileCardDetails {
     title: String,
     preview: Option<String>,
+}
+
+fn tool_call_card_preview(
+    result: Option<&ToolResult>,
+    file_details: Option<&ToolFileCardDetails>,
+) -> Option<String> {
+    result
+        .and_then(tool_denial_message)
+        .or_else(|| file_details.and_then(|details| details.preview.clone()))
 }
 
 fn tool_file_card_details(
@@ -3839,7 +3846,8 @@ pub(crate) mod tests {
         inbox_question_result_for_message, is_duplicate_compaction_divider, merge_run_descriptor,
         message_text, research_result_for_message, research_result_from_json,
         run_metadata_with_authored_message, should_show_active_run_waiting, tool_call_card_name,
-        tool_denial_message, tool_file_card_details, tool_name_display, tool_result_details_text,
+        tool_call_card_preview, tool_denial_message, tool_file_card_details, tool_name_display,
+        tool_result_details_text,
         transcript_blocks_without_repeated_hook_configuration_diagnostics,
         transcript_display_message, transcript_hook_call_ids, transcript_message_for_display,
         transcript_message_without_paired_results, transcript_segments, transcript_tool_pairs,
@@ -4758,7 +4766,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn denied_tool_call_shows_its_reason_as_a_tool_denied_line() {
+    fn denied_tool_call_shows_its_reason_in_collapsed_and_expanded_details() {
         let result = ToolResult::new(
             ToolCallId::new(),
             None,
@@ -4767,14 +4775,13 @@ pub(crate) mod tests {
             },
         );
 
+        let expected = "configured hook refused this write";
+        assert_eq!(tool_denial_message(&result).as_deref(), Some(expected));
         assert_eq!(
-            tool_denial_message(&result).as_deref(),
-            Some("Tool denied: configured hook refused this write")
+            tool_call_card_preview(Some(&result), None).as_deref(),
+            Some(expected)
         );
-        assert_eq!(
-            tool_result_details_text(Some(&result)),
-            "Tool denied: configured hook refused this write"
-        );
+        assert_eq!(tool_result_details_text(Some(&result)), expected);
     }
 
     #[test]

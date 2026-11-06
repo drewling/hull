@@ -11,7 +11,7 @@ pub(crate) use list_state::{
     empty_state, empty_state_note, error_state, error_state_with_debug_selector, loading_state,
 };
 pub(crate) use markdown::markdown_text;
-pub(crate) use status_chip::{status_chip, status_chip_with_label};
+pub(crate) use status_chip::status_chip;
 
 pub(crate) fn page_title(text: impl IntoElement) -> gpui::Div {
     div()

@@ -14,6 +14,13 @@ pub enum AppScreen {
     Loading,
     LoadError,
     NoSeats,
+    #[cfg_attr(
+        not(any(test, feature = "offscreen-capture")),
+        expect(
+            dead_code,
+            reason = "Constructed only by offscreen-capture and test fixtures"
+        )
+    )]
     Disconnected,
     Populated,
 }
@@ -25,9 +32,6 @@ pub enum AppSeatStatus {
     Idle,
     Failed,
     Stale,
-    // Used by capture fixtures and palette tests, but not live seat snapshots.
-    #[allow(dead_code)]
-    Human,
     Unknown,
 }
 
@@ -39,7 +43,6 @@ impl AppSeatStatus {
             Self::Idle => "Idle",
             Self::Failed => "Failed",
             Self::Stale => "Stale",
-            Self::Human => "You",
             Self::Unknown => "Unknown",
         }
     }
