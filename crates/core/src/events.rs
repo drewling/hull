@@ -471,33 +471,6 @@ pub enum DomainEvent {
         wake: crate::WakeId,
         task: crate::TaskId,
     },
-    FileWriteIntent {
-        path: ProjectRelativePath,
-        expected_hash: Option<crate::ContentHash>,
-        new_hash: crate::ContentHash,
-    },
-    FileWriteSettled {
-        command: CommandId,
-        project: crate::ProjectId,
-        run: RunId,
-        path: ProjectRelativePath,
-        new_hash: crate::ContentHash,
-        status: FileWriteStatus,
-        observed_hash: Option<crate::ContentHash>,
-        conflict_reason: Option<FileWriteConflictReason>,
-    },
-    FileWriteBatchIntent {
-        batch: CommandId,
-        member: CommandId,
-        path: ProjectRelativePath,
-        expected_hash: Option<crate::ContentHash>,
-        new_hash: Option<crate::ContentHash>,
-    },
-    FileWriteBatchSettled {
-        batch: CommandId,
-        outcome: FileWriteBatchOutcome,
-        members: Vec<FileWriteBatchMemberOutcome>,
-    },
     DecisionCreated {
         snapshot: DecisionSnapshot,
     },
@@ -645,41 +618,6 @@ mod journal_scope_tests {
         );
         assert_eq!(JournalScope::OwnerGlobal.project(), None);
     }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FileWriteStatus {
-    Installed,
-    Conflict,
-    MissingStage,
-    CorruptStage,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FileWriteBatchOutcome {
-    Installed,
-    RolledBack,
-    Conflict,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct FileWriteBatchMemberOutcome {
-    pub command: CommandId,
-    pub path: ProjectRelativePath,
-    pub new_hash: Option<crate::ContentHash>,
-    pub observed_hash: Option<crate::ContentHash>,
-    pub conflict_reason: Option<FileWriteConflictReason>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FileWriteConflictReason {
-    TargetChanged,
-    PostInstallHashMismatch,
-    ProjectRootChanged,
-    SourceRevisionChanged,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
