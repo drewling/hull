@@ -235,11 +235,15 @@ async fn user_seat_message_is_artifact_backed_and_held_replay_never_dispatches()
         .await
         .unwrap();
     let replay = runtime.deliver_seat_message(input.clone()).await.unwrap();
-    assert_eq!(
-        replay,
-        SeatMessageDelivery::Held { record, receipt },
-        "retry must return the original held disposition even after policy changes"
-    );
+    let SeatMessageDelivery::Held {
+        record: replay_record,
+        receipt: replay_receipt,
+    } = replay
+    else {
+        panic!("retry must return the original held disposition even after policy changes");
+    };
+    assert_eq!(replay_record, record);
+    assert_eq!(replay_receipt, receipt);
     assert_eq!(provider_calls.load(Ordering::SeqCst), 0);
 
     let mut admitted_input = input;

@@ -42,4 +42,4 @@ A second agent engine, general plugins, browser automation, mandatory service in
 
 ## Done means
 
-All seven slice proof contracts, including 03b, are evidenced and accepted in order, with no acceptance gaps concealed as completed work. The [documentation checklist](PROGRESS.md#documentation-pass) is updated against shipped behavior and current screenshots after polish, not filled from this planned spec.
+The seven product slice proof contracts, 01 through 06 including 03b, are evidenced and accepted in order, with no acceptance gaps concealed as completed work. The [documentation checklist](PROGRESS.md#documentation-pass) is updated against shipped behavior and current screenshots after polish, not filled from this planned spec.
