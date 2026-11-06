@@ -82,6 +82,7 @@ When a seat finishes a piece of work it takes the next open box in its own slice
   - **Bugs:** a defect the reviewer can show.
 - Review findings go in one PR comment, not in review files.
 - On UI PRs, design-researcher scores the whole touched screen cold, seeing only the running dev build and the reference, never the PR text, self-score or earlier review rounds, per [docs/design/ui-review-rubric.md](docs/design/ui-review-rubric.md). If it is busy, any seat that has not touched the PR can score; never the author or the designer who guided it. design-designer guides fixes during the PR and does not give the merge score. The first cold score lists every gap keeping any measure under 9 and the author fixes them in one push; a later round adds a gap only if the fix caused it. Re-review only on a new commit; the same head gets no new comment. A touched screen must reach 9, and the PR does not merge without that scored comment. Authors answer honestly; the scorer is hyper critical. A slice-named test file is a note, not a block.
+- Before taking a new box, an idle seat that has not touched the PR takes the oldest PR labeled `needs-score`; after posting a score on that head, the scorer removes the label.
 - Write new PR and review comments in concise plain English: lead with the finding or decision and its impact, include essential evidence and the next step, and link details when useful.
 - Replacement designs delete the old code, UI, tests and docs in the same PR.
 

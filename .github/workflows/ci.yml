@@ -1,10 +1,9 @@
 name: Rust CI
 
-# PRs get a fast fmt check. Every push to staging runs fmt, Clippy and tests on
-# the new head. Red files one rig queue item to the seat that landed the head commit
-# and the next green run closes it. Green fast-forwards main to the exact SHA that was tested; every push is queued
-# and tested, so main lands on the newest SHA that passed.
-# workflow_dispatch reruns the full check by hand (no promotion).
+# Docs-only PRs and staging pushes skip Rust checks after confirming the changed
+# paths. Other PRs and every non-docs staging push run fmt, Clippy and tests.
+# Red staging runs file one rig queue item; green runs fast-forward main to the
+# exact tested SHA. workflow_dispatch reruns the full check without promotion.
 on:
   pull_request:
   push:
@@ -37,12 +36,72 @@ jobs:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          fetch-depth: 1
+
+      - name: Confirm docs-only changes
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          case "$EVENT_NAME" in
+            pull_request)
+              base_sha="$PR_BASE_SHA"
+              ;;
+            push)
+              if [[ "$PUSH_BEFORE_SHA" =~ ^0+$ ]]; then
+                echo "New branch push; running full Rust checks."
+                echo "docs_only=false" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              base_sha="$PUSH_BEFORE_SHA"
+              ;;
+            *)
+              echo "Manual run; running full Rust checks."
+              echo "docs_only=false" >> "$GITHUB_OUTPUT"
+              exit 0
+              ;;
+          esac
+
+          if [[ ! "$base_sha" =~ ^[[:xdigit:]]{40}$ ]]; then
+            echo "Could not identify the comparison base; running full Rust checks."
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if ! git fetch --no-tags --depth=1 origin "$base_sha"; then
+            echo "Could not fetch the comparison base; running full Rust checks."
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          changed_files="$RUNNER_TEMP/ci-changed-files"
+          if ! git diff --no-renames --name-only -z "$base_sha" "$HEAD_SHA" > "$changed_files"; then
+            echo "Could not compare the changes; running full Rust checks."
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          docs_only=true
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              *.md|docs/*|missions/*) ;;
+              *) docs_only=false; break ;;
+            esac
+          done < "$changed_files"
+
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+          echo "Docs-only change: $docs_only"
 
       # The setup-rust-toolchain action runs `brew install bash` on macOS, which
       # fails on a self-hosted Mac. Use the runner's own rustup instead. sccache
       # (brew) is the rustc wrapper from .cargo/config.toml.
       - name: Install Rust (rust-toolchain.toml)
+        if: steps.scope.outputs.docs_only != 'true'
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
         run: |
@@ -55,16 +114,30 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           rustc --version && cargo --version && sccache --version
 
+      - name: Fetch full history for Rust checks and promotion
+        if: steps.scope.outputs.docs_only != 'true'
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            git fetch --no-tags --unshallow origin \
+              refs/heads/staging:refs/remotes/origin/staging \
+              refs/heads/main:refs/remotes/origin/main
+          else
+            git fetch --no-tags --unshallow origin "$GITHUB_REF"
+          fi
+
       - name: Check formatting
+        if: steps.scope.outputs.docs_only != 'true'
         run: cargo fmt --all -- --check
 
-      # PRs and staging pushes run fmt, strict Clippy and tests.
+      # Non-doc changes run fmt, strict Clippy and tests.
       - name: Run Clippy
+        if: steps.scope.outputs.docs_only != 'true'
         run: |
           set -o pipefail
           cargo clippy --locked --workspace --all-targets -- -D warnings 2>&1 | tee "$RUNNER_TEMP/clippy.log"
 
       - name: Run tests
+        if: steps.scope.outputs.docs_only != 'true'
         run: |
           set -o pipefail
           # Two test threads, as seats run them: at machine load 40+ process-spawn
@@ -74,8 +147,37 @@ jobs:
 
       - name: Promote main to the tested commit
         if: github.event_name == 'push'
+        env:
+          DOCS_ONLY: ${{ steps.scope.outputs.docs_only }}
         run: |
           scripts/ci-notify-red clear "$GITHUB_SHA"
+
+          if [[ "$DOCS_ONLY" == true ]]; then
+            for attempt in 1 2 3; do
+              main_sha=$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)
+              relation=$(gh api "repos/$GITHUB_REPOSITORY/compare/$main_sha...$GITHUB_SHA" --jq .status)
+              case "$relation" in
+                identical|behind)
+                  echo "main already contains $GITHUB_SHA"
+                  exit 0
+                  ;;
+                ahead) ;;
+                *)
+                  echo "main is not an ancestor of $GITHUB_SHA (compare status: $relation)"
+                  exit 1
+                  ;;
+              esac
+              # This short path has a shallow checkout, so update the existing
+              # fast-forward ref through the Mac's gh login.
+              if gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/main" \
+                -f sha="$GITHUB_SHA" -F force=false >/dev/null; then
+                exit 0
+              fi
+              [ "$attempt" -lt 3 ] && sleep 10
+            done
+            exit 1
+          fi
+
           git fetch origin main
           # A newer green run may already have moved main past this commit.
           if git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
