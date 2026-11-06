@@ -6,10 +6,10 @@ use super::{
     consume_palette_enter_key_up, focus_narrow_detail, focus_ring_visibility, focus_roster_seat,
     inbox_count_project_ids, increase_contrast_override, is_schedule_shortcut,
     is_seat_control_shortcut, keyboard_row_is_focused, move_narrow_focus_for_tab,
-    roster_handles_vertical_navigation, seat_accessibility_label, selected_seat_position,
-    selected_seat_unavailability, set_keyboard_navigation_active, sidebar_is_visible,
-    step_roster_index, step_wide_focus_target, swallow_held_palette_enter, toggle_sidebar_state,
-    truncate_seat_name,
+    roster_handles_vertical_navigation, seat_accessibility_label, seat_task_label,
+    selected_seat_position, selected_seat_unavailability, set_keyboard_navigation_active,
+    sidebar_is_visible, step_roster_index, step_wide_focus_target, swallow_held_palette_enter,
+    toggle_sidebar_state, truncate_seat_name,
 };
 use crate::fixtures::{AppScreen, AppSeat, AppSeatStatus, fixture_snapshot};
 use crate::palette::app_palette_results;
@@ -2076,16 +2076,23 @@ fn long_ordinary_names_are_end_ellipsized_without_splitting_unicode() {
 fn accessibility_label_helper_preserves_full_name_and_status_details() {
     assert_eq!(
         seat_accessibility_label(
+            "Review the task",
             "helper-123456",
             "Waiting",
             Some(2),
             "Last active 2026-10-23 11:20 UTC"
         ),
-        "helper-123456, Waiting, 2 messages waiting, Last active 2026-10-23 11:20 UTC"
+        "Review the task, helper-123456, Waiting, 2 messages waiting, Last active 2026-10-23 11:20 UTC"
     );
     assert_eq!(
-        seat_accessibility_label("worker", "Idle", None, "Never active"),
-        "worker, Idle, Never active"
+        seat_accessibility_label("No current task", "worker", "Idle", None, "Never active"),
+        "No current task, worker, Idle, Never active"
+    );
+    assert_eq!(seat_task_label(None), "No current task");
+    assert_eq!(seat_task_label(Some("  ".to_owned())), "No current task");
+    assert_eq!(
+        seat_task_label(Some("Review task".to_owned())),
+        "Review task"
     );
 }
 

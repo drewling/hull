@@ -177,17 +177,42 @@ impl SeatView {
         .flatten()
         .collect::<Vec<_>>()
         .join(" · ");
+        let seat_status = crate::fixtures::app_seat_status_for_view(&self.seat);
+        let stale_explanation = matches!(
+            self.control,
+            ControlPresentation::Observing | ControlPresentation::ControlReady
+        ) && matches!(&seat_status, &crate::fixtures::AppSeatStatus::Stale);
         let status = match self.control {
-            ControlPresentation::Observing | ControlPresentation::ControlReady => div()
-                .w(px(CONTROL_CHIP_WIDTH))
-                .flex()
-                .justify_center()
-                .child(crate::components::status_chip(
-                    crate::fixtures::app_seat_status_for_view(&self.seat),
+            ControlPresentation::Observing | ControlPresentation::ControlReady => {
+                let chip = crate::components::status_chip(
+                    seat_status,
                     format!("seat-view-status-{}", self.target.seat),
                     &self.theme,
-                ))
-                .into_any_element(),
+                );
+                if stale_explanation {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(spacing::XS))
+                        .child(chip)
+                        .child(
+                            div()
+                                .min_w_0()
+                                .text_size(px(META_SIZE))
+                                .text_color(self.theme.text_muted)
+                                .text_ellipsis()
+                                .child("This seat hasn't checked in recently."),
+                        )
+                        .into_any_element()
+                } else {
+                    div()
+                        .w(px(CONTROL_CHIP_WIDTH))
+                        .flex()
+                        .justify_center()
+                        .child(chip)
+                        .into_any_element()
+                }
+            }
             ControlPresentation::TakingControl => self.control_status("Taking control"),
             ControlPresentation::YouHaveControl => self.control_status("You have control"),
             ControlPresentation::HandingBack => self.control_status("Handing back"),
