@@ -135,11 +135,13 @@ Advisory only. This audit changes no code or authority document and is not autho
 - **Completed outcome landing: KEEP.** The transaction binds completion evidence, current attempt, outcome revision, queue closure, events, and receipt. Exact replay must not create another completion, and stale or unrelated receipts must be rejected. Tests: `landing_admission_is_durable_and_exact_replay_is_not_new`, `landing_admission_rejects_stale_revision_and_wrong_attempt_owner`, `landing_admission_rejects_a_noncurrent_attempt`, and `completed_work_no_dispatch_rejects_stale_or_unrelated_receipts` in `crates/store/src/completed_outcome_landing.rs`.
 - **Startup snapshots: KEEP.** Recovery and retry inputs come from bounded consistent reads; separate queries could observe a mixed state while startup is reconciling. Keep long-history, retry-selection, and concurrent snapshot consistency checks in `crates/store/src/startup_snapshot.rs`, with recovery ordering in `crates/runtime/src/startup_reconciliation.rs`. The retained regression is `startup_and_generation_snapshots_handle_long_history_and_retry_state`.
 
-### Simpler wording proposals for advisor review
+### Rulings (advisor approved, 6 Nov 2026)
 
-Proposals only. Apply them in the authority documents only if approved.
+The earlier wording proposals for GOAL.md, PRODUCT.md and DECISIONS.md are rejected and removed. PRODUCT.md line 18 and DECISIONS.md line 21 now carry the approved wording. GOAL.md line 11 and DECISIONS.md line 22 are unchanged, and alpha makes no crash-proof guarantees. Kept regardless: tool-effect intent and uncertain-effect no-replay, the kernel file lock, the cancellation token with attempt ID, and kill, restart and lost-result behavior. Each box needs the owner's own proof before it is ticked.
 
-- **GOAL.md:40:** Replace the “at most the turn in flight is lost” and “no crash-proof guarantees” wording with: “After restart, resume work from persisted state when it is safe. If an external action may have run but its result is unknown, leave it unresolved rather than repeating it. Idle seats can shut down and wake on demand with their state intact.”
-- **PRODUCT.md:18,21:** Replace the two operational-history bullets with: “Authored instructions and compact context stay readable; SQLite records operational state and whether external effects are pending, complete, or uncertain.” “Resume durable work after restart or handoff. Do not repeat an external action when its outcome is uncertain.”
-- **DECISIONS.md:7:** Clarify scope: “No user-facing take-control or hand-back mode, typing lock, or held-message queue. A mid-run chat send waits for the seat’s next turn, and automatic messages leave unsent drafts untouched. Runtime ownership leases remain a separate recovery mechanism.”
-- **DECISIONS.md:21-22:** Simplify without dropping guarantees: “SQLite is operational truth; WAL, full synchronous commits, and an interprocess lock protect persisted state. Authored files remain readable, and Runtime owns async execution.” “Record tool intent before dispatch. Provider fallback may retry generation, but never repeats a completed or uncertain tool effect.”
+- [ ] R1. Mirror tests: Runtime and providers core-impl-3, Store core-impl-2, App ui-impl, decisions ui-impl-2.
+- [ ] R2. Seat start eligibility and `WorkStartError`: core-runtime-split.
+- [ ] R3. Owner generations, leases and fences: core-impl, Store first, then Runtime.
+- [ ] R4. Receipts, admission and payload digests: core-store-split, after the take-control deletion lands.
+- [ ] R5. Staged writes: core-impl-2.
+- [ ] R6. Completed-outcome landing and startup snapshots: core-impl, after the owner-generation and cancel cuts and the receipt cuts.
