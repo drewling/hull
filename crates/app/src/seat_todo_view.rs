@@ -1,12 +1,12 @@
 //! Compact presentation of the persisted plan shared by a seat and its project lead.
 
 use gpui::{
-    AnyElement, Context, MouseButton, Render, ScrollHandle, StatefulInteractiveElement, Task, Window,
-    div, prelude::*, px,
+    AnyElement, Context, MouseButton, Render, ScrollHandle, StatefulInteractiveElement, Task,
+    Window, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::scroll::ScrollableElement;
-use gpui_component::{Icon, Sizable, h_flex};
+use gpui_component::{Disableable, Icon, Sizable, h_flex};
 use gpui_kit::assets::IconName;
 use hull_core::{TodoItem, TodoPlan, TodoStatus};
 
@@ -254,8 +254,7 @@ impl SeatTodoView {
             .tooltip(label)
             .on_click(cx.listener(|this, _, _, cx| this.load(cx)));
         if retry {
-            button
-                .ghost()
+            button.ghost()
         } else {
             button.outline()
         }
