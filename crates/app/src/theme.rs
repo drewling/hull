@@ -115,7 +115,7 @@ impl Theme {
                 disabled_surface: rgb(0x0023_2327),
                 disabled_border: rgb(0x003f_3f46),
                 text: rgb(0x00ec_ecef),
-                text_muted: rgb(0x00a1_a1aa),
+                text_muted: rgb(0x00b0_b0b8),
                 disabled_text: rgb(0x00a1_a1aa),
                 text_faint: rgb(0x00a1_a1aa),
                 accent: rgb(0x008a_a0ff),
