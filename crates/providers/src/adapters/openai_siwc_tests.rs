@@ -16,6 +16,17 @@ fn memory_store() -> KeychainOpenAiSiwcStore {
     KeychainOpenAiSiwcStore::with_store(backend)
 }
 
+#[test]
+fn disabled_policy_blocks_entry_creation_on_an_existing_store() {
+    let backend: Arc<CredentialStore> =
+        mock::Store::new().expect("create in-memory Keychain store");
+
+    assert!(matches!(
+        super::entry_with_policy(&backend, "profile:route", false),
+        Err(OpenAiSiwcError::Other)
+    ));
+}
+
 fn manager(store: KeychainOpenAiSiwcStore, token_endpoint: Url) -> OpenAiSiwcSessionManager {
     manager_with_discovery(
         store,
