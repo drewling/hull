@@ -98,7 +98,13 @@ fn project_home_active_work_row(
     });
     let meta = active_work_meta(&scope, &pending, &running);
     let recovery_issue = project_recovery_issue_for_item(item, model.recovery_issue);
-    let status = active_work_status_label(item, recovery_issue, status_unconfirmed);
+    let last_seen_age = recorded_running_last_seen_age(item, model);
+    let status = active_work_status_label(
+        item,
+        recovery_issue,
+        status_unconfirmed,
+        last_seen_age.as_deref(),
+    );
     let cancellation_declaration = cancellation_declaration_label(item.cancellation.as_ref());
     let status_color = if matches!(
         &item.observed_active_seat_ids,
@@ -280,22 +286,27 @@ fn active_work_status_label(
     item: &hull_runtime::ProjectActiveWorkItem,
     recovery_issue: Option<crate::shell::runtime_data::ProjectRecoveryIssue>,
     status_unconfirmed: bool,
-) -> &'static str {
+    last_seen_age: Option<&str>,
+) -> String {
     let observed_running = matches!(
         &item.observed_active_seat_ids,
         hull_core::ViewAvailability::Available(seats) if !seats.is_empty()
     );
     if observed_running {
-        return "Running";
+        return "Running".to_owned();
     }
     if matches!(
         &item.recorded_running_seat_ids,
         hull_core::ViewAvailability::Available(seats) if !seats.is_empty()
     ) {
-        return "Running";
+        return match last_seen_age {
+            Some("now") => "Running (last seen just now)".to_owned(),
+            Some(age) => format!("Running (last seen {age} ago)"),
+            None => "Running (last seen time unavailable)".to_owned(),
+        };
     }
     if recovery_issue.is_some() {
-        return "Paused";
+        return "Paused".to_owned();
     }
     if status_unconfirmed
         || matches!(
@@ -306,15 +317,43 @@ fn active_work_status_label(
         )
         || item.observed_active_seat_ids_coverage != hull_core::ViewAvailability::Available(())
     {
-        return "Unknown";
+        return "Unknown".to_owned();
     }
     if matches!(
         &item.pending_obligations,
         hull_core::ViewAvailability::Available(pending) if pending.count > 0
     ) {
-        return "Pending";
+        return "Pending".to_owned();
     }
-    "Unknown"
+    "Unknown".to_owned()
+}
+
+fn recorded_running_last_seen_age(
+    item: &hull_runtime::ProjectActiveWorkItem,
+    model: &ProjectHomeModel,
+) -> Option<String> {
+    let hull_core::ViewAvailability::Available(recorded_seat_ids) = &item.recorded_running_seat_ids
+    else {
+        return None;
+    };
+    let ProjectHomeSection::Ready(seats) = &model.seats else {
+        return None;
+    };
+
+    let latest_activity = recorded_seat_ids
+        .iter()
+        .filter_map(|seat_id| {
+            seats
+                .iter()
+                .find(|seat| seat.view.seat == *seat_id)
+                .and_then(|seat| match seat.view.last_activity {
+                    hull_core::LastActivity::At(timestamp) => Some(timestamp),
+                    hull_core::LastActivity::NeverActive | hull_core::LastActivity::Unknown => None,
+                })
+        })
+        .max_by_key(|timestamp| timestamp.as_utc())?;
+
+    Some(crate::format::relative_age_since(latest_activity))
 }
 
 fn scope_kind_label(scope: &hull_core::Scope) -> String {
@@ -452,15 +491,15 @@ mod tests {
         let unknown_seat_issue = project_recovery_issue_for_item(&seat_state_unknown, issue);
 
         assert_eq!(
-            active_work_status_label(&pending, pending_issue, false),
+            active_work_status_label(&pending, pending_issue, false, None),
             "Paused"
         );
         assert_eq!(
-            active_work_status_label(&admitted, admitted_issue, false),
+            active_work_status_label(&admitted, admitted_issue, false, None),
             "Running"
         );
         assert_eq!(
-            active_work_status_label(&admitted, admitted_issue, true),
+            active_work_status_label(&admitted, admitted_issue, true, Some("5m")),
             "Running"
         );
         let recorded_seat = SeatId::new();
@@ -470,14 +509,21 @@ mod tests {
             ..pending_item(ViewAvailability::Unknown)
         };
         assert_eq!(
-            active_work_status_label(&recorded_only, None, false),
-            "Running"
+            active_work_status_label(&recorded_only, None, false, Some("5m")),
+            "Running (last seen 5m ago)"
         );
         assert_eq!(
-            active_work_status_label(&seat_state_unknown, unknown_seat_issue, false),
+            active_work_status_label(&recorded_only, None, false, None),
+            "Running (last seen time unavailable)"
+        );
+        assert_eq!(
+            active_work_status_label(&seat_state_unknown, unknown_seat_issue, false, None),
             "Unknown"
         );
-        assert_eq!(active_work_status_label(&pending, None, false), "Pending");
+        assert_eq!(
+            active_work_status_label(&pending, None, false, None),
+            "Pending"
+        );
         assert_eq!(
             running_seats_label(&recorded_only, |seat_id| {
                 (seat_id == recorded_seat).then(|| "Builder".to_owned())
@@ -550,7 +596,10 @@ mod tests {
             cancellation_declaration_label(item.cancellation.as_ref()),
             Some("Cancellation declared: The requested scope is no longer needed".to_owned())
         );
-        assert_eq!(active_work_status_label(&item, None, false), "Running");
+        assert_eq!(
+            active_work_status_label(&item, None, false, None),
+            "Running"
+        );
         assert_eq!(
             pending_obligations_label(&item.pending_obligations),
             "1 queued request"
@@ -575,8 +624,8 @@ mod tests {
         };
 
         assert_eq!(
-            active_work_status_label(&item, None, false),
-            "Running locally"
+            active_work_status_label(&item, None, false, Some("3m")),
+            "Running"
         );
         assert_eq!(
             running_seats_label(&item, |seat_id| {
