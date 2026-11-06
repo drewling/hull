@@ -1,9 +1,9 @@
 //! Seeds a scratch Hull data directory with real Runtime records for native UI captures.
 //!
 //! Run `cargo run -p hull-runtime --example capture_seed -- <empty-scratch-dir>`, then launch the
-//! app with `--data-dir <dir>`. It writes one project, several seats with task titles, and one
-//! seat whose task has a committed transcript. Nothing is faked in the app: every row comes from
-//! the Store through the Runtime, the same path a real workspace uses.
+//! app with `--data-dir <dir>`. The Project Home mode writes a synthetic named project with seats,
+//! active work and open questions. Its loading/error capture states are injected only by the
+//! offscreen-capture app and are not Runtime-backed failures.
 
 #[path = "capture_seed/root_preflight.rs"]
 mod root_preflight;
@@ -27,6 +27,7 @@ use std::{fs, path::PathBuf, process::ExitCode};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CaptureFixture {
     Standard,
+    ProjectHome,
     Sidebar,
     RootlessProject,
     RevokedLead,
@@ -152,6 +153,10 @@ fn parse_args(
 ) -> Result<(CaptureFixture, PathBuf), ()> {
     let first = args.next().ok_or(())?;
     let (fixture, root) = match first.to_str() {
+        Some("--project-home-fixture") => (
+            CaptureFixture::ProjectHome,
+            args.next().map(PathBuf::from).ok_or(())?,
+        ),
         Some("--sidebar-fixture") => (
             CaptureFixture::Sidebar,
             args.next().map(PathBuf::from).ok_or(())?,
@@ -191,7 +196,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--sidebar-fixture|--rootless-project-fixture|--revoked-lead-fixture|--review-links-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--project-home-fixture|--sidebar-fixture|--rootless-project-fixture|--revoked-lead-fixture|--review-links-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -217,7 +222,11 @@ async fn seed(
         .submit(RuntimeCommand::CreateProject {
             command_id: CommandId::new(),
             project,
-            name: "Hull".into(),
+            name: if fixture == CaptureFixture::ProjectHome {
+                "Capture project".into()
+            } else {
+                "Hull".into()
+            },
             root: if fixture == CaptureFixture::RootlessProject {
                 None
             } else {
@@ -308,7 +317,9 @@ fn format_seed_summary(
                 CaptureFixture::AskUserResult | CaptureFixture::SavedSummary
             )),
         question_count,
-        if matches!(fixture, CaptureFixture::ReviewLinks) {
+        if matches!(fixture, CaptureFixture::ProjectHome) {
+            ", synthetic Project Home capture data"
+        } else if matches!(fixture, CaptureFixture::ReviewLinks) {
             " with typed review links"
         } else if matches!(fixture, CaptureFixture::AskUserResult) {
             ", simulated ask_user result"
