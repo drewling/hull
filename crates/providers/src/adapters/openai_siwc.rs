@@ -33,6 +33,10 @@ const IDENTITY_SCOPES: &str =
 const KEYCHAIN_SERVICE: &str = "com.hull.desktop.openai-siwc";
 const HOST_ID_ACCOUNT: &str = "ext-agent-host-id";
 
+fn siwc_keychain_disabled() -> bool {
+    std::env::var_os("HULL_DISABLE_OPENAI_SIWC_KEYCHAIN").is_some()
+}
+
 /// A redacted failure from Hull's Sign in with `ChatGPT` flow.
 #[derive(Clone, Error)]
 pub enum OpenAiSiwcError {
@@ -112,7 +116,7 @@ impl KeychainOpenAiSiwcStore {
     /// Returns an error when the Keychain service cannot be opened or the target platform
     /// does not provide the macOS Keychain backend.
     pub fn new() -> Result<Self, OpenAiSiwcError> {
-        if std::env::var_os("HULL_DISABLE_OPENAI_SIWC_KEYCHAIN").is_some() {
+        if siwc_keychain_disabled() {
             return Err(OpenAiSiwcError::Other);
         }
         #[cfg(target_os = "macos")]
@@ -134,12 +138,8 @@ impl KeychainOpenAiSiwcStore {
     }
 
     fn entry(&self, account: &str) -> Result<keyring_core::Entry, OpenAiSiwcError> {
-        if account.is_empty() {
-            return Err(OpenAiSiwcError::Other);
-        }
-        self.store
-            .build(KEYCHAIN_SERVICE, account, None)
-            .map_err(OpenAiSiwcError::from_keyring_error)
+        // Recheck at the operation boundary so an existing manager cannot bypass the flag.
+        entry_with_policy(&self.store, account, !siwc_keychain_disabled())
     }
 
     fn load_host_id(&self) -> Result<Option<String>, OpenAiSiwcError> {
@@ -190,6 +190,19 @@ impl fmt::Debug for KeychainOpenAiSiwcStore {
 
 fn profile_account(reference: &CredentialRef) -> String {
     format!("profile:{}", reference.as_str())
+}
+
+fn entry_with_policy(
+    store: &Arc<keyring_core::api::CredentialStore>,
+    account: &str,
+    allow_keychain: bool,
+) -> Result<keyring_core::Entry, OpenAiSiwcError> {
+    if !allow_keychain || account.is_empty() {
+        return Err(OpenAiSiwcError::Other);
+    }
+    store
+        .build(KEYCHAIN_SERVICE, account, None)
+        .map_err(OpenAiSiwcError::from_keyring_error)
 }
 
 /// Provider-owned SIWC sign-in, token refresh and Keychain persistence.
@@ -261,7 +274,7 @@ impl OpenAiSiwcSessionManager {
     /// # Errors
     /// Returns an error when the Keychain store or HTTP client cannot be initialized.
     pub fn new_with_lock_root(lock_root: impl Into<PathBuf>) -> Result<Self, OpenAiSiwcError> {
-        if std::env::var_os("HULL_DISABLE_OPENAI_SIWC_KEYCHAIN").is_some() {
+        if siwc_keychain_disabled() {
             return Err(OpenAiSiwcError::Other);
         }
         let store = KeychainOpenAiSiwcStore::new()?;
