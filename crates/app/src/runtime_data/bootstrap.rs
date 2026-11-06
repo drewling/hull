@@ -109,7 +109,6 @@ pub(crate) enum WorkStartOutcome {
 pub(crate) enum SeatMessageResult {
     Started(StartedRun),
     Compacted,
-    Held,
 }
 
 fn message_blocks(instruction: Option<String>, text: String) -> Vec<ContentBlock> {

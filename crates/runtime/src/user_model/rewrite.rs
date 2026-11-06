@@ -225,7 +225,6 @@ impl Runtime {
             false,
             None,
             None,
-            None,
             crate::ToolDispatchMode::Disabled,
             Some(pin.clone()),
             None,

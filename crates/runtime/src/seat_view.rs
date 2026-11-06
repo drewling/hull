@@ -1,24 +1,19 @@
 use hull_core::{
     Actor, ArtifactRef, AttemptId, CommandId, ContentHash, ControlHolderId, DeliveryGuardState,
-    DeliveryPolicy, EventCursor, ExecutionState, Generation, HeldDeliveryDisposition,
-    HeldDeliveryId, HeldDeliveryRecord, HeldDeliverySource, Message, ProjectId, QuiescenceState,
+    DeliveryPolicy, EventCursor, ExecutionState, Generation, Message, ProjectId, QuiescenceState,
     Role, RunId, Scope, SeatControlOutcome, SeatId, SeatViewSnapshot, SourceRevision, TaskId,
     Timestamp, TranscriptCursor, TranscriptPage, ViewAvailability,
 };
 use hull_providers::RouteId;
 use hull_store::{
     AcquireSeatControlInput, EnsureNativeSeatInput as StoreEnsureNativeSeatInput,
-    EnsureNativeSeatReceipt, HeldDeliveryCursor, HeldDeliveryInput, HeldDeliveryPage,
-    HeldGenerateAdmission, ReleaseSeatControlInput, RequestSeatControlInput,
-    RetireHeldDeliveryInput, SeatControlStatus,
+    EnsureNativeSeatReceipt, ReleaseSeatControlInput, RequestSeatControlInput, SeatControlStatus,
 };
 
-use crate::{CommandReceipt, Runtime, RuntimeError, write_artifact};
+use crate::{CommandReceipt, Runtime, RuntimeError};
 use serde::{Deserialize, Serialize};
 use std::{collections::VecDeque, fs::File, io::Read, sync::Arc};
 use tokio::sync::{broadcast, oneshot};
-
-const MAX_HELD_DELIVERY_ARTIFACT_BYTES: usize = 1_048_576;
 
 /// Request to reuse or provision the seat for one Start request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -61,27 +56,6 @@ pub struct SeatTranscriptRun {
     pub user_messages: Vec<Message>,
 }
 
-/// Explicit selection of a held message for a new Generate command. Call only after an
-/// acknowledged handback; Store rechecks the current generation, control revision and guard in
-/// the same transaction that admits Generate and changes the held record to Submitted.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SubmitHeldDeliveryInput {
-    pub command_id: CommandId,
-    pub delivery: HeldDeliveryId,
-    pub seat: SeatId,
-    pub expected_delivery_revision: u64,
-    pub expected_generation: Option<Generation>,
-    pub expected_control_revision: u64,
-    pub actor: Actor,
-    pub run: RunId,
-    pub attempt: AttemptId,
-    pub task: TaskId,
-    pub scope: Scope,
-    pub route: RouteId,
-    pub route_source: SourceRevision,
-    pub max_output_tokens: Option<u32>,
-}
-
 /// Frozen Generate pins used by a user-initiated seat message.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SeatMessageExecution {
@@ -98,23 +72,15 @@ pub struct SeatMessageExecution {
 #[derive(Clone, Debug, PartialEq)]
 pub struct DeliverSeatMessageInput {
     pub command_id: CommandId,
-    pub delivery: HeldDeliveryId,
     pub project: ProjectId,
     pub seat: SeatId,
-    pub expected_generation: Option<Generation>,
-    pub expected_control_revision: u64,
     pub message: Message,
     pub execution: SeatMessageExecution,
 }
 
 /// Result of a seat-message send.
 pub enum SeatMessageDelivery {
-    Held {
-        record: Box<HeldDeliveryRecord>,
-        receipt: crate::CommandReceipt,
-    },
     Submitted {
-        delivery: HeldDeliveryId,
         run: RunId,
         receipt: crate::CommandReceipt,
     },
@@ -231,15 +197,16 @@ impl Runtime {
         .await
     }
 
-    /// Atomically retains a user message or admits its Generate command.
+    /// Submits a user message through the ordinary Generate admission path.
     ///
     /// Runtime owns the sender identity. Callers cannot submit a seat/system actor label through
-    /// this host API. The message artifact is immutable and written before the Store transaction;
-    /// Store admission remains the authoritative hold-or-run decision.
+    /// this host API. A message sent during an active run is queued in process memory and admitted
+    /// through Generate after that run completes. Queued messages are not persisted if Hull stops
+    /// before admission.
     ///
     /// # Errors
-    /// Returns an error for invalid user message content, stale seat/control pins, an unavailable
-    /// execution route, or a Store/Generate admission failure.
+    /// Returns an error for invalid user message content, an unavailable execution route, or a
+    /// Store/Generate admission failure.
     pub async fn deliver_seat_message(
         &self,
         input: DeliverSeatMessageInput,
@@ -247,11 +214,10 @@ impl Runtime {
         self.deliver_seat_message_inner(input, false).await
     }
 
-    /// Atomically records a user message and admits it using the seat's saved model selection.
+    /// Submits a user message using the seat's saved model selection.
     ///
     /// Unlike [`Runtime::deliver_seat_message`], the route pins supplied in `execution` are
-    /// replaced by the current or pending seat selection during Runtime admission. This keeps
-    /// the selected route and message delivery in the same Store transaction.
+    /// replaced by the current or pending seat selection during Runtime admission.
     ///
     /// # Errors
     /// Returns the same errors as [`Runtime::deliver_seat_message`], including when the selected
@@ -282,8 +248,6 @@ impl Runtime {
             return Err(RuntimeError::InvalidSeatMessage);
         }
 
-        let admission = self.prepare_seat_message_admission(&input).await?;
-        let delivery = input.delivery;
         let run = input.execution.run;
         let attempt = input.execution.attempt;
         let task = input.execution.task;
@@ -314,7 +278,6 @@ impl Runtime {
                     });
                 queue.messages.push_back(super::QueuedSeatMessage {
                     input,
-                    admission,
                     use_seat_model_selection,
                     started,
                     completion,
@@ -338,48 +301,10 @@ impl Runtime {
                 });
             }
         }
-        match self
-            .generate_for_seat_message(input, admission, use_seat_model_selection)
-            .await?
-        {
-            super::GenerateOutcome::Held { record, receipt } => {
-                Ok(SeatMessageDelivery::Held { record, receipt })
-            }
-            super::GenerateOutcome::Submitted(receipt) => Ok(SeatMessageDelivery::Submitted {
-                delivery,
-                run,
-                receipt,
-            }),
-        }
-    }
-
-    async fn prepare_seat_message_admission(
-        &self,
-        input: &DeliverSeatMessageInput,
-    ) -> Result<hull_store::SeatMessageAdmissionInput, RuntimeError> {
-        let relative =
-            hull_core::ProjectRelativePath::new(format!("seat-messages/{}.json", input.delivery))
-                .map_err(|_| RuntimeError::InvalidSeatMessage)?;
-        let bytes =
-            serde_json::to_vec(&input.message).map_err(|_| RuntimeError::CommandPayloadEncoding)?;
-        let payload = ArtifactRef {
-            path: relative,
-            content_hash: ContentHash::sha256(&bytes),
-            media_type: Some("application/json".to_owned()),
-        };
-        let artifact_path = self.inner.artifact_root.join(payload.path.as_str());
-        self.blocking_call(move || write_artifact(&artifact_path, &bytes))
+        let receipt = self
+            .generate_for_seat_message(input, use_seat_model_selection)
             .await?;
-        Ok(hull_store::SeatMessageAdmissionInput {
-            delivery: input.delivery,
-            expected_generation: input.expected_generation,
-            expected_control_revision: input.expected_control_revision,
-            source: HeldDeliverySource {
-                actor: Actor::User,
-                command: input.command_id,
-            },
-            payload,
-        })
+        Ok(SeatMessageDelivery::Submitted { run, receipt })
     }
 
     async fn drain_queued_seat_messages(&self, key: super::SeatControlKey) {
@@ -430,7 +355,6 @@ impl Runtime {
     async fn run_queued_seat_message(&self, queued: super::QueuedSeatMessage) {
         let super::QueuedSeatMessage {
             input,
-            admission,
             use_seat_model_selection,
             started: started_sender,
             completion,
@@ -438,7 +362,7 @@ impl Runtime {
         let run = input.execution.run;
         let mut started = Some(started_sender);
         let mut admitted = self.subscribe_run_admitted();
-        let generation = self.generate_for_seat_message(input, admission, use_seat_model_selection);
+        let generation = self.generate_for_seat_message(input, use_seat_model_selection);
         tokio::pin!(generation);
         let mut generation_result = None;
         let mut start_notified = false;
@@ -484,17 +408,11 @@ impl Runtime {
             }
         }
         match result {
-            Ok(super::GenerateOutcome::Submitted(receipt)) => {
+            Ok(receipt) => {
                 if !start_notified && let Some(started) = started.take() {
                     let _ = started.send(Err(RuntimeError::RunNotActive));
                 }
                 let _ = completion.send(Ok(receipt));
-            }
-            Ok(super::GenerateOutcome::Held { record, receipt }) => {
-                if let Some(started) = started.take() {
-                    let _ =
-                        started.send(Ok(super::QueuedSeatMessageStart::Held { record, receipt }));
-                }
             }
             Err(error) => {
                 if start_notified {
@@ -857,25 +775,6 @@ impl Runtime {
         Ok(snapshot)
     }
 
-    /// Reads one bounded page of currently held deliveries for a project seat.
-    ///
-    /// Retired deliveries are retained in the event history, not returned in this page. Reading
-    /// does not wake the seat or submit an item.
-    ///
-    /// # Errors
-    /// Returns a Store error for invalid membership, cursor, limit, or persisted data.
-    pub async fn held_delivery_page(
-        &self,
-        project: ProjectId,
-        seat: SeatId,
-        after: Option<HeldDeliveryCursor>,
-        limit: usize,
-    ) -> Result<HeldDeliveryPage, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.held_delivery_page(project, seat, after, limit))
-            .await
-    }
-
     /// Changes the desired delivery policy using the caller's expected generation and control
     /// revision. This is a durable preference, not proof that the effective runtime guard changed.
     ///
@@ -917,110 +816,6 @@ impl Runtime {
             None,
         )?;
         Ok(receipt)
-    }
-
-    /// Records metadata for an input that Runtime has elected to hold instead of dispatching.
-    /// Payload bytes remain in the immutable artifact referenced by `input`.
-    ///
-    /// # Errors
-    /// Returns a Store error if project membership or the expected control preconditions changed.
-    pub async fn record_held_delivery(
-        &self,
-        command_id: CommandId,
-        input: HeldDeliveryInput,
-    ) -> Result<CommandReceipt, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.record_held_delivery(command_id, input))
-            .await
-    }
-
-    /// Retires one held delivery with the actual initiating actor and an auditable command.
-    /// This does not submit, deliver, or execute the held payload.
-    ///
-    /// # Errors
-    /// Returns a Store error if the delivery is missing, no longer held, or its revision conflicts.
-    pub async fn retire_held_delivery(
-        &self,
-        input: RetireHeldDeliveryInput,
-    ) -> Result<CommandReceipt, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.retire_held_delivery(input))
-            .await
-    }
-
-    /// Explicitly admits a selected held artifact as a new Generate after acknowledged handback.
-    /// This never flushes held items automatically. Artifact bytes are verified before admission;
-    /// the Store atomically revalidates the guard/revision/generation and records both admissions.
-    ///
-    /// # Errors
-    /// Returns an error if the held record or artifact is unavailable/invalid, handback or control
-    /// preconditions changed, or Store rejects the Generate admission.
-    pub async fn submit_held_delivery(
-        &self,
-        input: SubmitHeldDeliveryInput,
-    ) -> Result<CommandReceipt, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        let SubmitHeldDeliveryInput {
-            command_id,
-            delivery,
-            seat,
-            expected_delivery_revision,
-            expected_generation,
-            expected_control_revision,
-            actor,
-            run,
-            attempt,
-            task,
-            scope,
-            route,
-            route_source,
-            max_output_tokens,
-        } = input;
-        let project = scope.project();
-        let record = self
-            .store_call(move |store| store.held_delivery(project, seat, delivery))
-            .await?;
-        match &record.disposition {
-            HeldDeliveryDisposition::Held if record.revision == expected_delivery_revision => {}
-            HeldDeliveryDisposition::Submitted { new_command, .. }
-                if *new_command == command_id
-                    && record.revision == expected_delivery_revision.saturating_add(1) => {}
-            _ => return Err(hull_store::StoreError::HeldDeliveryConflict.into()),
-        }
-        let held = HeldGenerateAdmission {
-            project,
-            seat,
-            delivery,
-            expected_delivery_revision,
-            expected_generation,
-            expected_control_revision,
-            payload: record.payload,
-            actor,
-        };
-        self.generate(
-            command_id,
-            run,
-            attempt,
-            task,
-            scope,
-            seat,
-            route,
-            route_source,
-            Vec::new(),
-            max_output_tokens,
-            None,
-            false,
-            None,
-            Some(held),
-            None,
-            crate::ToolDispatchMode::Enabled,
-            None,
-            None,
-            None,
-            false,
-            None,
-        )
-        .await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1102,32 +897,4 @@ fn decode_transcript_content_page(
         blocks,
         next_cursor: page.next_cursor,
     })
-}
-
-pub(super) fn load_held_delivery_message(
-    artifact_root: &std::path::Path,
-    artifact: &ArtifactRef,
-) -> Result<Message, RuntimeError> {
-    let root = artifact_root
-        .canonicalize()
-        .map_err(|_| RuntimeError::TranscriptRead)?;
-    let path = artifact_root.join(artifact.path.as_str());
-    let resolved = path
-        .canonicalize()
-        .map_err(|_| RuntimeError::TranscriptRead)?;
-    if !resolved.starts_with(root) {
-        return Err(RuntimeError::TranscriptRead);
-    }
-    let mut bytes = Vec::new();
-    File::open(resolved)
-        .map_err(|_| RuntimeError::TranscriptRead)?
-        .take((MAX_HELD_DELIVERY_ARTIFACT_BYTES + 1) as u64)
-        .read_to_end(&mut bytes)
-        .map_err(|_| RuntimeError::TranscriptRead)?;
-    if bytes.len() > MAX_HELD_DELIVERY_ARTIFACT_BYTES
-        || ContentHash::sha256(&bytes) != artifact.content_hash
-    {
-        return Err(RuntimeError::TranscriptRead);
-    }
-    serde_json::from_slice(&bytes).map_err(|_| RuntimeError::TranscriptRead)
 }

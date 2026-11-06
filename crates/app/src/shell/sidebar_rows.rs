@@ -299,12 +299,11 @@ pub(super) fn seat_row(
         status,
         age,
         activity_detail,
-        held,
         pod: _,
     } = seat;
     let task = current_task.filter(|task| !task.trim().is_empty());
     let has_task = task.is_some();
-    let tooltip_text = seat_accessibility_label(&name, status.label(), held, &activity_detail);
+    let tooltip_text = seat_accessibility_label(&name, status.label(), &activity_detail);
     let age = if status == AppSeatStatus::Running {
         age
     } else {
@@ -415,14 +414,9 @@ pub(super) fn seat_name_has_id_suffix(name: &str) -> bool {
 pub(super) fn seat_accessibility_label(
     name: &str,
     primary_status: &str,
-    held: Option<u64>,
     activity_detail: &str,
 ) -> String {
-    if let Some(held) = held.filter(|count| *count > 0) {
-        format!("{name}, {primary_status}, {held} messages waiting, {activity_detail}")
-    } else {
-        format!("{name}, {primary_status}, {activity_detail}")
-    }
+    format!("{name}, {primary_status}, {activity_detail}")
 }
 
 pub(super) fn keyboard_row_is_focused(
