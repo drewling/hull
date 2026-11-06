@@ -117,7 +117,9 @@ pub enum AuthCommand {
         provider: AuthProvider,
         route: Option<String>,
     },
-    Status,
+    Status {
+        check: bool,
+    },
     Logout {
         provider: AuthProvider,
         route: Option<String>,
@@ -136,7 +138,8 @@ pub fn parse_args(args: &[String]) -> Result<AuthCommand, AuthError> {
         .collect::<Vec<_>>()
         .as_slice()
     {
-        ["auth", "status"] => Ok(AuthCommand::Status),
+        ["auth", "status"] => Ok(AuthCommand::Status { check: false }),
+        ["auth", "status", "--check"] => Ok(AuthCommand::Status { check: true }),
         ["auth", "login"] => Err(AuthError::MissingProvider { command: "login" }),
         ["auth", "login", provider] => Ok(AuthCommand::Login {
             provider: AuthProvider::parse(provider)?,
@@ -162,7 +165,7 @@ pub fn parse_args(args: &[String]) -> Result<AuthCommand, AuthError> {
 #[derive(Debug, Error)]
 pub enum AuthError {
     #[error(
-        "Usage: hull auth login PROVIDER [--route ID] | auth logout PROVIDER [--route ID] | auth status"
+        "Usage: hull auth login PROVIDER [--route ID] | auth logout PROVIDER [--route ID] | auth status [--check]"
     )]
     Usage,
     #[error("missing provider for `hull auth {command}`; choose `openai` or `anthropic`")]
@@ -258,6 +261,21 @@ pub(crate) fn route_credential_reference(
     route_profile: &str,
 ) -> Result<Option<CredentialRef>, AuthError> {
     credential_snapshot(data_dir, provider, route_profile).map(|(credential, _)| credential)
+}
+
+/// Checks whether local route metadata contains an opaque credential reference.
+///
+/// This does not access the provider's credential store or Keychain.
+///
+/// # Errors
+/// Returns an error if the local credential metadata is invalid or unavailable.
+pub fn credential_reference_configured(
+    data_dir: &Path,
+    provider: AuthProvider,
+    route_profile: &str,
+) -> Result<bool, AuthError> {
+    route_credential_reference(data_dir, provider, route_profile)
+        .map(|reference| reference.is_some())
 }
 
 fn credential_snapshot(
@@ -856,10 +874,10 @@ mod tests {
     use super::{
         AuthCommand, AuthError, AuthProvider, CredentialLookupUnavailable, CredentialUninspectable,
         OAuthCredentialObservationState, OAuthProfileCredentialObservation, classify_auth_error,
-        classify_lookup_error, credential_for_async, metadata_worker,
-        observe_oauth_profile_credentials, open_browser_with, parse_args, read_metadata,
-        remove_credential_async, route_credential_reference, session_state, set_credential,
-        set_credential_async, set_credential_if_unchanged, spawn_logout_operation,
+        classify_lookup_error, credential_for_async, credential_reference_configured,
+        metadata_worker, observe_oauth_profile_credentials, open_browser_with, parse_args,
+        read_metadata, remove_credential_async, route_credential_reference, session_state,
+        set_credential, set_credential_async, set_credential_if_unchanged, spawn_logout_operation,
     };
     use hull_providers::CredentialRef;
 
@@ -881,7 +899,7 @@ mod tests {
         let usage = parse_args(&["auth".into()]).unwrap_err();
         assert_eq!(
             usage.to_string(),
-            "Usage: hull auth login PROVIDER [--route ID] | auth logout PROVIDER [--route ID] | auth status"
+            "Usage: hull auth login PROVIDER [--route ID] | auth logout PROVIDER [--route ID] | auth status [--check]"
         );
         assert!(crate::cli::is_usage_error(&usage.to_string()));
 
@@ -1112,10 +1130,35 @@ mod tests {
         );
         assert_eq!(
             parse_args(&["auth".into(), "status".into()]).unwrap(),
-            AuthCommand::Status
+            AuthCommand::Status { check: false }
+        );
+        assert_eq!(
+            parse_args(&["auth".into(), "status".into(), "--check".into()]).unwrap(),
+            AuthCommand::Status { check: true }
         );
         assert!(parse_args(&["auth".into(), "login".into(), "unknown".into()]).is_err());
         assert!(parse_args(&["auth".into(), "status".into(), "openai".into()]).is_err());
+    }
+
+    #[test]
+    fn credential_reference_status_reads_only_local_metadata() {
+        let directory = tempfile::tempdir().unwrap();
+        assert!(
+            !credential_reference_configured(directory.path(), AuthProvider::OpenAi, "route-a")
+                .unwrap()
+        );
+
+        set_credential(
+            directory.path(),
+            AuthProvider::OpenAi,
+            "route-a",
+            &CredentialRef::from("opaque-client-ref"),
+        )
+        .unwrap();
+        assert!(
+            credential_reference_configured(directory.path(), AuthProvider::OpenAi, "route-a")
+                .unwrap()
+        );
     }
 
     #[test]
