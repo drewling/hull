@@ -28,7 +28,7 @@ use crate::{
     launch::AppLaunch,
     palette::{
         Availability, PaletteCommandId, PaletteEffect, PaletteKey, PaletteResultId, PaletteState,
-        app_palette_results, app_palette_results_with_control, append_prompt_command_diagnostics,
+        app_palette_results, append_prompt_command_diagnostics,
         append_prompt_command_retry, append_prompt_commands, apply_keymap_shortcuts,
         label_match_ranges,
     },
@@ -86,7 +86,6 @@ mod project_lead_recovery;
 mod project_list_events;
 mod project_root_recovery;
 mod project_scope_slices;
-mod seat_control_feedback;
 mod sidebar_project_menu;
 mod sidebar_rendering;
 mod sidebar_rows;
@@ -239,8 +238,6 @@ pub struct AppShell {
     pending_run_stream: Option<PendingRunStream>,
     started_seat_to_select: Option<String>,
     seat_view: Option<gpui::Entity<SeatViewEntity>>,
-    seat_control_notice: Option<seat_control_feedback::SeatControlNotice>,
-    seat_control_subscription: Option<Subscription>,
     seat_view_target: Option<SeatViewTarget>,
     seat_view_dto: Option<hull_core::SeatView>,
     seat_view_theme_key: Option<(bool, bool)>,
@@ -452,8 +449,6 @@ impl AppShell {
             pending_run_stream: None,
             started_seat_to_select: None,
             seat_view: None,
-            seat_control_notice: None,
-            seat_control_subscription: None,
             seat_view_target: None,
             seat_view_dto: None,
             seat_view_theme_key: None,
@@ -1054,18 +1049,16 @@ impl AppShell {
             .map_or(Some("Open New work first"), |composer| {
                 composer.read(cx).palette_start_reason()
             });
-        let control_state = self.selected_control_action_state(cx);
         cx.spawn(async move |this, cx| {
             let registry = data.discover_commands().await;
             let _ = this.update(cx, |shell, cx| {
                 if shell.palette_command_epoch != epoch || !shell.palette.is_open() {
                     return;
                 }
-                let mut items = app_palette_results_with_control(
+                let mut items = app_palette_results(
                     &snapshot,
                     selected_id.as_deref(),
                     start_work_reason,
-                    control_state,
                 );
                 if let Some(keymap) = cx.try_global::<KeymapState>() {
                     apply_keymap_shortcuts(&mut items, keymap);
@@ -1139,16 +1132,6 @@ fn inbox_count_project_ids(projects: &[hull_runtime::ProjectListItem]) -> Vec<Pr
 #[cfg(test)]
 fn is_schedule_shortcut(platform_modifier: bool, shift: bool, key: &str, is_held: bool) -> bool {
     platform_modifier && shift && key.eq_ignore_ascii_case("s") && !is_held
-}
-
-#[cfg(test)]
-fn is_seat_control_shortcut(
-    platform_modifier: bool,
-    shift: bool,
-    key: &str,
-    is_held: bool,
-) -> bool {
-    platform_modifier && shift && key.eq_ignore_ascii_case("t") && !is_held
 }
 
 fn selected_seat_unavailability(snapshot: &AppSnapshot, seat_id: &str) -> Option<&'static str> {

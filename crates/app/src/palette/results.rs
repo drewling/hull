@@ -1,5 +1,4 @@
 use crate::fixtures::{AppSeat, AppSnapshot};
-use crate::seat_view::{ControlActionState, ControlPresentation};
 use hull_runtime::commands::{CommandDiagnostic, CommandDiagnosticKind};
 use std::{collections::HashMap, ops::Range};
 
@@ -13,11 +12,6 @@ pub enum PaletteCommandId {
     FocusSeatList,
     ToggleSidebar,
     OpenSelectedSeat,
-    TakeControl,
-    HandBackControl,
-    PauseDelivery,
-    ResumeDelivery,
-    ReviewHeldMessages,
     StopWork,
     NextSeatNeedingYou,
     OpenProjectSwitcher,
@@ -75,9 +69,6 @@ pub(crate) fn apply_keymap_shortcuts(results: &mut [PaletteResult], keymap: &Key
         let action = match command {
             PaletteCommandId::ToggleSidebar => Some(ActionId::ToggleSidebar),
             PaletteCommandId::OpenProjectSwitcher => Some(ActionId::SwitchProject),
-            PaletteCommandId::TakeControl | PaletteCommandId::HandBackControl => {
-                Some(ActionId::SeatControl)
-            }
             PaletteCommandId::OpenInbox => Some(ActionId::OpenInbox),
             PaletteCommandId::OpenSettings | PaletteCommandId::OpenShortcuts => {
                 Some(ActionId::OpenSettings)
@@ -123,39 +114,15 @@ pub fn app_palette_results(
     selected_seat_id: Option<&str>,
     start_work_reason: Option<&str>,
 ) -> Vec<PaletteResult> {
-    app_palette_results_with_control(snapshot, selected_seat_id, start_work_reason, None)
-}
-
-pub(crate) fn app_palette_results_with_control(
-    snapshot: &AppSnapshot,
-    selected_seat_id: Option<&str>,
-    start_work_reason: Option<&str>,
-    control_state: Option<ControlActionState>,
-) -> Vec<PaletteResult> {
     let selected_seat_exists =
         selected_seat_id.is_some_and(|id| snapshot.seats.iter().any(|seat| seat.id == id));
-    let selected_seat =
-        selected_seat_id.and_then(|id| snapshot.seats.iter().find(|seat| seat.id == id));
-    let no_seat =
-        Availability::Unavailable(if snapshot.screen == crate::fixtures::AppScreen::NoSeats {
-            "No seats in this project".to_owned()
-        } else {
-            "Select a seat first".to_owned()
-        });
     let runtime_unavailable = Availability::Unavailable("Connect Hull to use actions".to_owned());
-    let disconnected = snapshot.screen == crate::fixtures::AppScreen::Disconnected;
-    let mut results = control_actions(
-        selected_seat,
-        &no_seat,
-        &runtime_unavailable,
-        disconnected,
-        control_state,
-    );
+    let mut results = global_actions(&runtime_unavailable);
     results.extend(project_actions());
     results.extend(navigation_actions(
         snapshot,
         selected_seat_exists,
-        selected_seat,
+        selected_seat_id.and_then(|id| snapshot.seats.iter().find(|seat| seat.id == id)),
     ));
     results.extend(work_actions(start_work_reason));
     results.extend(snapshot.seats.iter().map(palette_seat_result));
@@ -328,13 +295,7 @@ fn work_actions(start_work_reason: Option<&str>) -> Vec<PaletteResult> {
     ]
 }
 
-fn control_actions(
-    selected_seat: Option<&AppSeat>,
-    no_seat: &Availability,
-    runtime_unavailable: &Availability,
-    disconnected: bool,
-    control_state: Option<ControlActionState>,
-) -> Vec<PaletteResult> {
+fn global_actions(runtime_unavailable: &Availability) -> Vec<PaletteResult> {
     vec![
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::OpenProjectSwitcher),
@@ -346,54 +307,6 @@ fn control_actions(
             Availability::Available,
         ),
         PaletteResult::new(
-            PaletteResultId::Command(PaletteCommandId::TakeControl),
-            "Actions",
-            "Take control".to_owned(),
-            selected_seat.map_or_else(
-                || "Select a seat first".to_owned(),
-                |seat| seat.name.clone(),
-            ),
-            &["control", "take over"],
-            keymap::chord(ActionId::SeatControl).map(str::to_owned),
-            take_control_availability(selected_seat, no_seat, disconnected, control_state),
-        ),
-        PaletteResult::new(
-            PaletteResultId::Command(PaletteCommandId::HandBackControl),
-            "Actions",
-            "Hand back control".to_owned(),
-            "Return control to the agent".to_owned(),
-            &["release", "control"],
-            keymap::chord(ActionId::SeatControl).map(str::to_owned),
-            hand_back_control_availability(selected_seat, no_seat, control_state),
-        ),
-        PaletteResult::new(
-            PaletteResultId::Command(PaletteCommandId::PauseDelivery),
-            "Actions",
-            "Pause automatic delivery".to_owned(),
-            "Pause new work for this project".to_owned(),
-            &["hold", "stop sending"],
-            None,
-            runtime_unavailable.to_owned(),
-        ),
-        PaletteResult::new(
-            PaletteResultId::Command(PaletteCommandId::ResumeDelivery),
-            "Actions",
-            "Resume automatic delivery".to_owned(),
-            "Resume queued work for this project".to_owned(),
-            &["continue", "unpause"],
-            None,
-            runtime_unavailable.to_owned(),
-        ),
-        PaletteResult::new(
-            PaletteResultId::Command(PaletteCommandId::ReviewHeldMessages),
-            "Actions",
-            "Review waiting messages…".to_owned(),
-            "Inspect messages waiting for review".to_owned(),
-            &["waiting", "approval", "review"],
-            None,
-            runtime_unavailable.to_owned(),
-        ),
-        PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::StopWork),
             "Actions",
             "Stop work…".to_owned(),
@@ -403,63 +316,6 @@ fn control_actions(
             runtime_unavailable.clone(),
         ),
     ]
-}
-
-fn take_control_availability(
-    selected_seat: Option<&AppSeat>,
-    no_seat: &Availability,
-    disconnected: bool,
-    control_state: Option<ControlActionState>,
-) -> Availability {
-    match selected_seat.map(|seat| seat.status) {
-        None => no_seat.to_owned(),
-        Some(crate::fixtures::AppSeatStatus::Stale) => Availability::Unavailable(if disconnected {
-            "Hull is disconnected".to_owned()
-        } else {
-            "Seat is offline".to_owned()
-        }),
-        Some(crate::fixtures::AppSeatStatus::Human) => {
-            Availability::Unavailable("You already have control".to_owned())
-        }
-        Some(_) if disconnected => Availability::Unavailable("Hull is disconnected".to_owned()),
-        Some(_) => match control_state {
-            Some(state) if state.can_take_control => Availability::Available,
-            Some(state) if state.presentation == ControlPresentation::TakingControl => {
-                Availability::Unavailable("Control request is in progress".to_owned())
-            }
-            Some(state) if state.presentation == ControlPresentation::YouHaveControl => {
-                Availability::Unavailable("You already have control".to_owned())
-            }
-            Some(state) if state.presentation == ControlPresentation::HandingBack => {
-                Availability::Unavailable("Handing back control".to_owned())
-            }
-            Some(_) => {
-                Availability::Unavailable("Seat control is not available right now".to_owned())
-            }
-            None => Availability::Unavailable("Open this seat first".to_owned()),
-        },
-    }
-}
-
-fn hand_back_control_availability(
-    selected_seat: Option<&AppSeat>,
-    no_seat: &Availability,
-    control_state: Option<ControlActionState>,
-) -> Availability {
-    if selected_seat.is_none() {
-        return no_seat.to_owned();
-    }
-    match control_state {
-        Some(state) if state.can_hand_back_control => Availability::Available,
-        Some(state) if state.presentation == ControlPresentation::TakingControl => {
-            Availability::Unavailable("You don't have control yet".to_owned())
-        }
-        Some(state) if state.presentation == ControlPresentation::HandingBack => {
-            Availability::Unavailable("Handing back control".to_owned())
-        }
-        Some(_) => Availability::Unavailable("You don't have control".to_owned()),
-        None => Availability::Unavailable("Seat control is not available right now".to_owned()),
-    }
 }
 
 fn project_actions() -> Vec<PaletteResult> {
@@ -785,9 +641,6 @@ pub(super) fn visible_results(
 ) -> Vec<PaletteResult> {
     if query.trim().is_empty() {
         let priority = [
-            PaletteCommandId::ReviewHeldMessages,
-            PaletteCommandId::HandBackControl,
-            PaletteCommandId::TakeControl,
             PaletteCommandId::OpenSelectedSeat,
             PaletteCommandId::NextSeatNeedingYou,
             PaletteCommandId::ToggleSidebar,
@@ -798,15 +651,7 @@ pub(super) fn visible_results(
             .filter_map(|id| {
                 items.iter().find(|item| {
                     item.id == PaletteResultId::Command(*id)
-                        && (item.availability.is_available()
-                            || (id == &PaletteCommandId::TakeControl
-                                && items.iter().any(|candidate| {
-                                    candidate.id
-                                        == PaletteResultId::Command(
-                                            PaletteCommandId::OpenSelectedSeat,
-                                        )
-                                        && candidate.availability.is_available()
-                                })))
+                        && item.availability.is_available()
                 })
             })
             .take(5)

@@ -18,7 +18,7 @@ use crate::{
     theme::{META_SIZE, TITLE_SIZE, spacing},
 };
 
-use super::{CONTROL_CHIP_WIDTH, ControlPresentation, SeatView, control_send_feedback};
+use super::SeatView;
 use crate::voice_capture::VoiceHost;
 
 impl SeatView {
@@ -95,48 +95,6 @@ impl SeatView {
             .collect();
     }
 
-    fn control_action(&self, cx: &Context<Self>) -> Option<Button> {
-        match self.control {
-            ControlPresentation::YouHaveControl => Some(
-                Button::new("seat-control-action")
-                    .accessibility_id("seat-control-action")
-                    .debug_selector(|| "seat-control-action".into())
-                    .label("Hand back")
-                    .small()
-                    .primary()
-                    .on_click(cx.listener(|this, _, _, cx| this.hand_back(cx))),
-            ),
-            ControlPresentation::ControlReady => Some(
-                Button::new("seat-control-action")
-                    .accessibility_id("seat-control-action")
-                    .debug_selector(|| "seat-control-action".into())
-                    .label("Take control")
-                    .small()
-                    .primary()
-                    .on_click(cx.listener(|this, _, _, cx| this.take_control(cx))),
-            ),
-            ControlPresentation::Blocked => Some(
-                Button::new("seat-control-action")
-                    .accessibility_id("seat-control-action")
-                    .debug_selector(|| "seat-control-action".into())
-                    .label("Retry")
-                    .small()
-                    .primary()
-                    .on_click(cx.listener(|this, _, _, cx| this.take_control(cx))),
-            ),
-            ControlPresentation::HandingBack => Some(
-                Button::new("seat-control-action")
-                    .accessibility_id("seat-control-action")
-                    .debug_selector(|| "seat-control-action".into())
-                    .label("Hand back")
-                    .small()
-                    .primary()
-                    .disabled(true),
-            ),
-            ControlPresentation::Observing | ControlPresentation::TakingControl => None,
-        }
-    }
-
     fn render_seat_overflow(&self, window: &Window) -> impl IntoElement {
         let seat_id = self.target.seat.to_string();
         let overflow = Button::new("seat-overflow")
@@ -177,24 +135,12 @@ impl SeatView {
         .flatten()
         .collect::<Vec<_>>()
         .join(" · ");
-        let status = match self.control {
-            ControlPresentation::Observing | ControlPresentation::ControlReady => div()
-                .w(px(CONTROL_CHIP_WIDTH))
-                .flex()
-                .justify_center()
-                .child(crate::components::status_chip(
-                    crate::fixtures::app_seat_status_for_view(&self.seat),
-                    format!("seat-view-status-{}", self.target.seat),
-                    &self.theme,
-                ))
-                .into_any_element(),
-            ControlPresentation::TakingControl => self.control_status("Taking control"),
-            ControlPresentation::YouHaveControl => self.control_status("You have control"),
-            ControlPresentation::HandingBack => self.control_status("Handing back"),
-            ControlPresentation::Blocked => self.control_status("Control protected"),
-        };
+        let status = crate::components::status_chip(
+            crate::fixtures::app_seat_status_for_view(&self.seat),
+            format!("seat-view-status-{}", self.target.seat),
+            &self.theme,
+        );
         let stop_action = self.stop_action(cx);
-        let action = self.control_action(cx);
         let overflow = self.render_seat_overflow(window);
 
         div()
@@ -225,7 +171,6 @@ impl SeatView {
                     )
                     .child(status)
                     .when_some(stop_action, gpui::ParentElement::child)
-                    .when_some(action, gpui::ParentElement::child)
                     .child(overflow),
             )
             .child(
@@ -239,61 +184,6 @@ impl SeatView {
             )
     }
 
-    fn control_status(&self, label: &'static str) -> gpui::AnyElement {
-        let (status, label, description, accent) = match self.control {
-            ControlPresentation::TakingControl => (
-                crate::fixtures::AppSeatStatus::Unknown,
-                "Taking control",
-                "Control request is in progress.",
-                false,
-            ),
-            ControlPresentation::YouHaveControl => (
-                crate::fixtures::AppSeatStatus::Human,
-                "You have control",
-                "You have control of this seat.",
-                true,
-            ),
-            ControlPresentation::HandingBack => (
-                crate::fixtures::AppSeatStatus::Human,
-                "Handing back",
-                "Control is being handed back to the seat.",
-                false,
-            ),
-            ControlPresentation::Blocked => (
-                crate::fixtures::AppSeatStatus::Waiting,
-                "Control protected",
-                "Control could not be acquired. Protected input is unavailable.",
-                false,
-            ),
-            ControlPresentation::Observing | ControlPresentation::ControlReady => (
-                crate::fixtures::AppSeatStatus::Unknown,
-                label,
-                "Seat status is unavailable.",
-                false,
-            ),
-        };
-        crate::components::status_chip_with_label(
-            status,
-            label,
-            description,
-            format!("seat-view-status-{}", self.target.seat),
-            &self.theme,
-            accent,
-        )
-        .into_any_element()
-    }
-
-    fn held_delivery_notice(&self, count: u64) -> impl IntoElement {
-        div()
-            .px(px(spacing::MD))
-            .py(px(spacing::XS))
-            .text_size(px(META_SIZE))
-            .text_color(self.theme.text_muted)
-            .child(format!(
-                "Automatic messages wait while you have control · {count} {} waiting",
-                if count == 1 { "message" } else { "messages" }
-            ))
-    }
 }
 
 impl SeatView {
@@ -332,18 +222,6 @@ impl SeatView {
             .map(|(_, _, message)| message.clone())
     }
 
-    fn composer_control_feedback(&self) -> super::ControlSendFeedback {
-        control_send_feedback(
-            self.control,
-            matches!(
-                &self.seat.current_task,
-                ViewAvailability::Available(Some(_))
-            ),
-            super::unknown_run_blocks_send(&self.seat.current_run),
-            &self.seat.display_name,
-        )
-    }
-
     fn model_load_disabled_reason(
         model_picker: &crate::shell::runtime_data::model_picker::ModelPicker,
     ) -> Option<String> {
@@ -354,7 +232,6 @@ impl SeatView {
     }
 
     fn composer_pill(&mut self, window: &mut Window, cx: &mut Context<Self>) -> ComposerPill {
-        let feedback = self.composer_control_feedback();
         let (voice_state, voice_status) = self.voice_presentation(cx);
         let voice_unavailable = self.voice_model_availability.is_missing();
         self.model_picker.update(cx, |picker, cx| {
@@ -390,14 +267,15 @@ impl SeatView {
                 .or_else(|| model_picker.credential_notice.clone()),
             recovery_notice,
             error: self
-                .control_error
+                .composer_error
                 .clone()
-                .or(feedback.inline_notice)
-                .or_else(|| self.composer_error.clone())
                 .or_else(|| self.active_stop_error())
                 .or_else(|| model_picker.error.clone()),
             send_disabled_reason: Self::model_load_disabled_reason(model_picker)
-                .or(feedback.disabled_reason)
+                .or_else(|| {
+                    super::unknown_run_blocks_send(&self.seat.current_run)
+                        .then(|| super::unknown_run_send_message(&self.seat.display_name))
+                })
                 .or_else(|| {
                     self.provider_recovery
                         .as_ref()
@@ -408,12 +286,7 @@ impl SeatView {
             notice: self
                 .composer_notice
                 .clone()
-                .or_else(|| model_picker.notice())
-                .or_else(|| {
-                    (!matches!(&self.seat.current_run, ViewAvailability::Unknown))
-                        .then_some(feedback.notice)
-                        .flatten()
-                }),
+                .or_else(|| model_picker.notice()),
             progress: None,
             sending: self.composer_sending,
             model_picker_enabled: true,
@@ -454,10 +327,6 @@ impl SeatView {
 impl Render for SeatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let composer = self.composer_pill(window, cx);
-        let held_count = match self.seat.delivery.held_delivery_count {
-            ViewAvailability::Available(count) if count > 0 => Some(count),
-            _ => None,
-        };
         div()
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
                 if event.keystroke.key.eq_ignore_ascii_case("escape")
@@ -477,9 +346,6 @@ impl Render for SeatView {
             .child(self.render_header(window, cx))
             .child(self.todo_view.clone())
             .child(self.transcript.clone())
-            .when_some(held_count, |this, count| {
-                this.child(self.held_delivery_notice(count))
-            })
             .child(
                 div()
                     .w_full()

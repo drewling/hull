@@ -203,13 +203,7 @@ fn palette_result_row(
             .text_ellipsis()
             .child(palette_result_label(result, query, theme)),
     );
-    let detail = match (&result.id, &result.availability) {
-        (
-            PaletteResultId::Command(PaletteCommandId::TakeControl),
-            Availability::Unavailable(reason),
-        ) => reason,
-        _ => &result.detail,
-    };
+    let detail = &result.detail;
     row = row.child(
         div()
             .flex_1()
@@ -226,8 +220,7 @@ fn palette_result_row(
         && result.detail.as_str() != reason.as_str()
         && !matches!(
             &result.id,
-            PaletteResultId::Command(PaletteCommandId::TakeControl)
-                | PaletteResultId::PromptCommandDiagnostics
+            PaletteResultId::PromptCommandDiagnostics
         )
     {
         row = row.child(

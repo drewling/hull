@@ -4,27 +4,22 @@ mod presentation;
 mod provider_recovery;
 mod voice;
 
-use std::{path::PathBuf, time::Duration};
+use std::path::PathBuf;
 
 use crate::voice_capture::VoiceHost;
 
 use gpui::{Context, Entity, FocusHandle, Focusable, Subscription, Task, Window, prelude::*};
 use gpui_component::input::{InputEvent, TextareaState};
 use hull_core::{
-    CommandId, ControlHolderId, RunId, RunState, SeatUsage, SeatView as RuntimeSeatView,
-    UsageCoverage, ViewAvailability,
+    CommandId, RunId, RunState, SeatUsage, SeatView as RuntimeSeatView, UsageCoverage,
+    ViewAvailability,
 };
-use hull_runtime::ControlLease;
 
 use crate::{
     composer_pill::{ComposerPillFocusHandles, Listener},
-    shell::runtime_data::{ProjectSelection, RuntimeProjectData},
+    shell::runtime_data::RuntimeProjectData,
     theme::Theme,
 };
-
-const CONTROL_REFRESH_INTERVAL: Duration = Duration::from_millis(100);
-const CONTROL_REFRESH_MAX_INTERVAL: Duration = Duration::from_secs(2);
-const CONTROL_CHIP_WIDTH: f32 = 156.;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct SeatViewTarget {
@@ -42,77 +37,14 @@ struct PendingSentDraft {
     send_generation: u64,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) enum ControlPresentation {
-    #[default]
-    Observing,
-    TakingControl,
-    ControlReady,
-    YouHaveControl,
-    HandingBack,
-    Blocked,
-}
-
-fn pending_control_send_message(seat_name: &str) -> String {
-    format!("{seat_name} is finishing its turn. Send again once you have control.")
-}
-
 fn unknown_run_send_message(seat_name: &str) -> String {
     format!("Can't tell if {seat_name} is busy right now. Sending is paused.")
-}
-
-struct ControlSendFeedback {
-    disabled_reason: Option<String>,
-    inline_notice: Option<String>,
-    notice: Option<String>,
 }
 
 fn unknown_run_blocks_send(current_run: &ViewAvailability<Option<RunId>>) -> bool {
     matches!(current_run, ViewAvailability::Unknown)
 }
 
-fn control_send_feedback(
-    control: ControlPresentation,
-    is_active_task: bool,
-    is_run_unknown: bool,
-    seat_name: &str,
-) -> ControlSendFeedback {
-    let notice = is_run_unknown.then(|| unknown_run_send_message(seat_name));
-    let inline_notice = (control == ControlPresentation::TakingControl && is_active_task)
-        .then(|| pending_control_send_message(seat_name));
-    let disabled_reason = notice.clone().or_else(|| {
-        (is_active_task && control != ControlPresentation::YouHaveControl).then(|| {
-            inline_notice.clone().unwrap_or_else(|| match control {
-                ControlPresentation::Blocked => "Control is protected".to_owned(),
-                _ => "Type a message to request control".to_owned(),
-            })
-        })
-    });
-    ControlSendFeedback {
-        disabled_reason,
-        inline_notice,
-        notice,
-    }
-}
-
-fn next_control_refresh_interval(current: Duration) -> Duration {
-    current.saturating_mul(2).min(CONTROL_REFRESH_MAX_INTERVAL)
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct ControlActionState {
-    pub presentation: ControlPresentation,
-    pub can_take_control: bool,
-    pub can_hand_back_control: bool,
-}
-
-#[derive(Clone, Copy)]
-struct PendingControlRequest {
-    command: CommandId,
-    acquire_command: CommandId,
-    request_id: Option<CommandId>,
-    input: crate::shell::runtime_data::SeatControlRequest,
-}
 
 pub(crate) struct SeatView {
     data: RuntimeProjectData,
@@ -121,12 +53,6 @@ pub(crate) struct SeatView {
     seat: RuntimeSeatView,
     role: Option<String>,
     overflow_focus: FocusHandle,
-    control: ControlPresentation,
-    control_error: Option<String>,
-    control_request: Option<PendingControlRequest>,
-    control_lease: Option<ControlLease>,
-    handback_command: Option<CommandId>,
-    control_task: Option<Task<()>>,
     message_task: Option<Task<()>>,
     transcript: Entity<crate::transcript::TranscriptView>,
     todo_view: Entity<crate::seat_todo_view::SeatTodoView>,
@@ -214,39 +140,6 @@ impl SeatView {
             });
         })
         .detach();
-    }
-
-    pub(crate) fn control_action_state(&self) -> ControlActionState {
-        ControlActionState {
-            presentation: self.control,
-            can_take_control: match self.control {
-                ControlPresentation::Observing => self.control_request_input().is_some(),
-                ControlPresentation::ControlReady => {
-                    self.control_request.is_some() || self.control_request_input().is_some()
-                }
-                ControlPresentation::Blocked => self.control_request.is_some(),
-                ControlPresentation::TakingControl
-                | ControlPresentation::YouHaveControl
-                | ControlPresentation::HandingBack => false,
-            },
-            can_hand_back_control: self.control == ControlPresentation::YouHaveControl
-                && self.control_lease.is_some(),
-        }
-    }
-
-    pub(crate) fn control_action_state_for(
-        &self,
-        project: hull_core::ProjectId,
-        seat: hull_core::SeatId,
-    ) -> Option<ControlActionState> {
-        (self.target.project == project && self.target.seat == seat)
-            .then(|| self.control_action_state())
-    }
-
-    pub(crate) fn control_feedback_state(
-        &self,
-    ) -> (SeatViewTarget, ControlPresentation, Option<String>) {
-        (self.target, self.control, self.control_error.clone())
     }
 
     pub(crate) fn new(
@@ -339,16 +232,6 @@ impl SeatView {
                 ) {
                     tracing::warn!(%error, project = %view.target.project, seat = %view.target.seat, "failed to save seat composer draft");
                 }
-                let text = raw_text.trim();
-                if !text.is_empty()
-                    && view.control == ControlPresentation::Observing
-                    && matches!(
-                        &view.seat.current_task,
-                        ViewAvailability::Available(Some(_))
-                    )
-                {
-                    view.take_control(cx);
-                }
                 cx.notify();
             }
             InputEvent::PressEnter {
@@ -370,12 +253,6 @@ impl SeatView {
             seat,
             role: None,
             overflow_focus,
-            control: ControlPresentation::Observing,
-            control_error: None,
-            control_request: None,
-            control_lease: None,
-            handback_command: None,
-            control_task: None,
             message_task: None,
             transcript,
             todo_view,
@@ -450,12 +327,6 @@ impl SeatView {
             self.composer_send_generation = self.composer_send_generation.wrapping_add(1);
             self.pending_sent_draft = None;
             self.target = target;
-            self.control = ControlPresentation::Observing;
-            self.control_error = None;
-            self.control_request = None;
-            self.control_lease = None;
-            self.handback_command = None;
-            self.control_task = None;
             self.message_task = None;
             self.stop_requested_for = None;
             self.stop_error = None;
@@ -503,7 +374,6 @@ impl SeatView {
         if refresh_provider_recovery && !self.provider_recovery_busy {
             self.provider_recovery = provider_recovery::load(&self.data);
         }
-        self.refresh_control_presentation();
         cx.notify();
     }
 
@@ -570,27 +440,6 @@ impl SeatView {
         self.todo_view.update(cx, |todo_view, cx| {
             todo_view.apply_projection(target, plan, cx);
         });
-    }
-
-    fn refresh_control_presentation(&mut self) {
-        if self.control_lease.is_some() {
-            self.control = ControlPresentation::YouHaveControl;
-        } else if let Some(request) = self.control_request {
-            if matches!(self.seat.current_run, ViewAvailability::Available(None)) {
-                if request.input.generation.is_some() {
-                    // The original run has drained. Keep the persisted request protected,
-                    // but require an explicit confirmation against the now-idle seat.
-                    self.control_request = None;
-                }
-                self.control = ControlPresentation::ControlReady;
-            } else {
-                self.control = match self.seat.delivery.quiescence {
-                    hull_core::QuiescenceState::Quiescent => ControlPresentation::ControlReady,
-                    hull_core::QuiescenceState::Blocked => ControlPresentation::Blocked,
-                    _ => ControlPresentation::TakingControl,
-                };
-            }
-        }
     }
 
     pub(crate) fn attach_started_run(
@@ -710,237 +559,6 @@ impl SeatView {
         cx.notify();
     }
 
-    pub(crate) fn take_control(&mut self, cx: &mut Context<Self>) {
-        if let Some(pending) = self.control_request {
-            self.control_error = None;
-            if let Some(request_id) = pending.request_id {
-                self.acquire_control(request_id, pending.acquire_command, pending.input, cx);
-            } else {
-                self.send_control_request(pending, cx);
-            }
-            return;
-        }
-        let Some(request) = self.control_request_input() else {
-            self.control = ControlPresentation::Blocked;
-            self.control_error = Some("Seat control is unavailable for this seat.".to_owned());
-            cx.notify();
-            return;
-        };
-        let pending = PendingControlRequest {
-            command: CommandId::new(),
-            acquire_command: CommandId::new(),
-            request_id: None,
-            input: request,
-        };
-        self.control_request = Some(pending);
-        self.send_control_request(pending, cx);
-    }
-
-    fn send_control_request(&mut self, pending: PendingControlRequest, cx: &mut Context<Self>) {
-        let data = self.data.clone();
-        let target = self.target;
-        self.control = ControlPresentation::TakingControl;
-        self.control_error = None;
-        self.control_task = Some(cx.spawn(async move |this, cx| {
-            let result = data
-                .request_seat_control(pending.command, pending.input)
-                .await;
-            let should_watch_drain = this.update(cx, |this, cx| {
-                if this.target != target {
-                    return false;
-                }
-                let request_id = match result {
-                    Ok(request_id) => request_id,
-                    Err(error) => {
-                        this.control = ControlPresentation::Blocked;
-                        this.control_error = Some(format!(
-                            "Could not start the control request. Try again. {error}"
-                        ));
-                        cx.notify();
-                        return false;
-                    }
-                };
-                this.control_request = Some(PendingControlRequest {
-                    request_id: Some(request_id),
-                    ..pending
-                });
-                this.refresh_control_presentation();
-                cx.notify();
-                pending.input.generation.is_some()
-                    && this.control == ControlPresentation::TakingControl
-                    && this.control_request.is_some()
-            });
-            if !should_watch_drain.unwrap_or(false) {
-                return;
-            }
-            let mut refresh_interval = CONTROL_REFRESH_INTERVAL;
-            loop {
-                cx.background_executor().timer(refresh_interval).await;
-                let outcome = data
-                    .load_project(ProjectSelection::new(target.project, CommandId::new()))
-                    .await;
-                let seat = match outcome.result {
-                    Ok(snapshot) => snapshot
-                        .seats
-                        .into_iter()
-                        .find(|seat| seat.seat == target.seat),
-                    Err(error) => {
-                        let _ = this.update(cx, |this, cx| {
-                            if this.target == target
-                                && this.control_request.is_some()
-                                && this.control == ControlPresentation::TakingControl
-                            {
-                                this.control_error = Some(format!(
-                                    "Could not check whether {} has finished. Retrying. {error}",
-                                    this.seat.display_name
-                                ));
-                                cx.notify();
-                            }
-                        });
-                        refresh_interval = next_control_refresh_interval(refresh_interval);
-                        continue;
-                    }
-                };
-                let Some(seat) = seat else {
-                    let _ = this.update(cx, |this, cx| {
-                        if this.target == target {
-                            this.control = ControlPresentation::Blocked;
-                            this.control_error =
-                                Some("This seat is no longer available in the project.".to_owned());
-                            cx.notify();
-                        }
-                    });
-                    break;
-                };
-                let keep_watching = this
-                    .update(cx, |this, cx| {
-                        if this.target != target || this.control_request.is_none() {
-                            return false;
-                        }
-                        let previous = this.control;
-                        let had_control_error = this.control_error.take().is_some();
-                        this.seat = seat;
-                        this.refresh_control_presentation();
-                        if this.control != previous || had_control_error {
-                            cx.notify();
-                        }
-                        this.control == ControlPresentation::TakingControl
-                    })
-                    .unwrap_or(false);
-                if !keep_watching {
-                    break;
-                }
-                refresh_interval = next_control_refresh_interval(refresh_interval);
-            }
-        }));
-        cx.notify();
-    }
-
-    pub(crate) fn hand_back(&mut self, cx: &mut Context<Self>) {
-        let Some(lease) = self.control_lease.take() else {
-            return;
-        };
-        let data = self.data.clone();
-        let target = self.target;
-        self.control = ControlPresentation::HandingBack;
-        self.control_error = None;
-        let command = self.handback_command.unwrap_or_else(CommandId::new);
-        self.handback_command = Some(command);
-        self.control_task = Some(cx.spawn(async move |this, cx| {
-            let result = data.handback_seat_control(command, lease.clone()).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.target != target {
-                    return;
-                }
-                match result {
-                    Ok(()) => {
-                        this.control_lease = None;
-                        this.control_request = None;
-                        this.handback_command = None;
-                        this.control = ControlPresentation::Observing;
-                    }
-                    Err(error) => {
-                        this.control_lease = Some(lease);
-                        this.control = ControlPresentation::YouHaveControl;
-                        this.control_error = Some(format!(
-                            "Could not hand back control. You still have control of this seat. {error}"
-                        ));
-                    }
-                }
-                cx.notify();
-            });
-        }));
-        cx.notify();
-    }
-
-    fn control_request_input(&self) -> Option<crate::shell::runtime_data::SeatControlRequest> {
-        let generation = match (&self.seat.current_run, &self.seat.generation) {
-            (ViewAvailability::Available(Some(_)), ViewAvailability::Available(generation)) => {
-                *generation
-            }
-            (ViewAvailability::Available(None), _) => None,
-            _ => return None,
-        };
-        let control_revision = match &self.seat.delivery.control_revision {
-            ViewAvailability::Available(revision) => *revision,
-            _ => return None,
-        };
-        Some(crate::shell::runtime_data::SeatControlRequest {
-            project: self.target.project,
-            seat: self.target.seat,
-            generation,
-            control_revision,
-            holder: ControlHolderId::new(),
-        })
-    }
-
-    fn acquire_control(
-        &mut self,
-        request_id: CommandId,
-        command: CommandId,
-        request: crate::shell::runtime_data::SeatControlRequest,
-        cx: &mut Context<Self>,
-    ) {
-        let data = self.data.clone();
-        let target = self.target;
-        self.control = ControlPresentation::TakingControl;
-        self.control_error = None;
-        self.control_task = Some(cx.spawn(async move |this, cx| {
-            let result = data
-                .acquire_seat_control(command, request_id, request)
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                if this.target != target {
-                    return;
-                }
-                match result {
-                    Ok(acquisition) => {
-                        this.control_lease = acquisition.lease;
-                        this.control_error = None;
-                        this.control = if this.control_lease.is_some() {
-                            this.composer_error = None;
-                            ControlPresentation::YouHaveControl
-                        } else {
-                            if let Some(mut pending) = this.control_request {
-                                pending.acquire_command = CommandId::new();
-                                this.control_request = Some(pending);
-                            }
-                            ControlPresentation::Blocked
-                        };
-                    }
-                    Err(error) => {
-                        this.control = ControlPresentation::Blocked;
-                        this.control_error = Some(format!(
-                            "Could not take control. The seat remains protected. Try again. {error}"
-                        ));
-                    }
-                }
-                cx.notify();
-            });
-        }));
-        cx.notify();
-    }
-
     fn task_title(&self) -> &str {
         match &self.seat.current_task {
             ViewAvailability::Available(Some(task)) => &task.title,
@@ -973,11 +591,6 @@ impl SeatView {
         if let Some(reason) = model_blocker {
             self.composer_error = Some(reason.to_owned());
             cx.notify();
-            return;
-        }
-        if matches!(self.seat.current_task, ViewAvailability::Available(Some(_)))
-            && self.control != ControlPresentation::YouHaveControl
-        {
             return;
         }
         let run = RunId::new();
