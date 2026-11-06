@@ -57,7 +57,7 @@ fn inactive_model_chip(
     let icon = if state == ModelChipState::Loading {
         Spinner::new()
             .xsmall()
-            .color(theme.text_muted)
+            .color(theme.text_muted.into())
             .into_any_element()
     } else if unavailable {
         Icon::new(IconName::TriangleAlert)
@@ -73,7 +73,7 @@ fn inactive_model_chip(
     div()
         .id(id)
         .debug_selector(|| "model-menu-trigger-button".to_owned())
-        .accessibility_label(label.to_owned())
+        .aria_label(label.to_owned())
         .role(gpui::Role::Status)
         .h(px(CONTROL_HEIGHT_SM))
         .max_w(px(CHIP_MAX_WIDTH))
