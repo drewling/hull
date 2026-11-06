@@ -218,7 +218,7 @@ use hull_providers::{
 use hull_store::GeneratePayloadHashV1;
 #[cfg(test)]
 use hull_store::{HumanControlLease, SeatLifecycleState};
-use hull_store::{SnapshotWithCursor, StartupSnapshot, WakeClaim, WakeState, WakeStopReason};
+use hull_store::{SnapshotWithCursor, StartupSnapshot, WakeState, WakeStopReason};
 #[cfg(test)]
 use lifecycle::{IdleDecision, IdlePolicy};
 use project_mutation::ProjectMutationContext;
@@ -694,7 +694,7 @@ struct RuntimeInner {
     voice: voice::VoiceRuntime,
     #[cfg(test)]
     #[cfg(test)]
-    wake_after_claim_hook: Mutex<Option<WakeAfterClaimHook>>,
+    wake_before_admission_hook: Mutex<Option<WakeBeforeAdmissionHook>>,
     #[cfg(test)]
     cli_task_created_hook: Mutex<Option<CliTaskCreatedHook>>,
     #[cfg(test)]
@@ -710,10 +710,8 @@ type RuntimeTestGate = (
 );
 
 #[cfg(test)]
-type WakeAfterClaimHook = Box<
-    dyn FnOnce(ProjectId, hull_core::OwnerFence) -> futures_util::future::BoxFuture<'static, ()>
-        + Send,
->;
+type WakeBeforeAdmissionHook =
+    Box<dyn FnOnce(ProjectId, SeatId) -> futures_util::future::BoxFuture<'static, ()> + Send>;
 
 #[cfg(test)]
 type CliTaskCreatedHook = Box<dyn FnOnce(TaskId) + Send>;
@@ -2217,7 +2215,7 @@ impl Runtime {
                 };
                 if let Err(error) = self
                     .store_call(move |store| {
-                        store.record_usage(CommandId::new(), usage, lease.fence)
+                        store.record_usage(CommandId::new(), usage, lease.fence.seat)
                     })
                     .await
                 {
@@ -2401,7 +2399,7 @@ impl Runtime {
                 };
                 if let Err(error) = self
                     .store_call(move |store| {
-                        store.record_usage(CommandId::new(), usage, lease.fence)
+                        store.record_usage(CommandId::new(), usage, lease.fence.seat)
                     })
                     .await
                 {

@@ -5,7 +5,7 @@ use super::{
     TransactionBehavior, WakeId, append_event, current_control_revision,
     current_human_control_revision, execution, is_unexpired, load_run_context, params, parse_id,
     payload_hash, replay_receipt, routine, save_receipt, seat_message_hold_reason, seat_view,
-    timestamp_text, validate_expected_generation, validate_fence, validate_project_seat,
+    timestamp_text, validate_expected_generation, validate_project_seat,
 };
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
@@ -112,7 +112,7 @@ impl Store {
     }
 }
 
-/// Existing wake claim and pinned input required to admit its linked work without a new lease.
+/// Pinned wake input required to admit its linked work and consume the wake atomically.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct WakeGenerateAdmission {
     pub wake: WakeId,
@@ -120,8 +120,6 @@ pub struct WakeGenerateAdmission {
     pub input_revision: u64,
     pub input: ArtifactRef,
     pub expected_source_queue_item: Option<hull_core::QueueItemId>,
-    pub fence: OwnerFence,
-    pub holder: String,
 }
 
 /// Optional delivery controls that must commit together with a seat-model selection.
@@ -234,12 +232,11 @@ impl Store {
         .and_then(expect_generate_admission)
     }
 
-    /// Admits generation under an existing wake claim and consumes the wake atomically with the
-    /// run admission. The claim fence is validated and reused, never replaced by a new generation.
+    /// Admits generation and consumes the wake atomically with the run admission.
     ///
     /// # Errors
-    /// Returns an error if the wake, claim, fence, task input pin, project, or automatic admission
-    /// state is stale or ineligible, or if the command conflicts or persistence fails.
+    /// Returns an error if the wake, task input pin, project, or automatic admission state is stale
+    /// or ineligible, or if the command conflicts or persistence fails.
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub fn admit_wake_generate(
         &self,
@@ -251,6 +248,7 @@ impl Store {
         scope: &Scope,
         sources: Vec<SourceRevision>,
         owner: SeatId,
+        holder: &str,
         expires_at: Timestamp,
         held: &WakeGenerateAdmission,
     ) -> Result<GenerateAdmission, StoreError> {
@@ -263,7 +261,7 @@ impl Store {
             scope,
             sources,
             owner,
-            &held.holder,
+            holder,
             expires_at,
             None,
             Some(held),
@@ -602,28 +600,6 @@ impl Store {
             {
                 return Err(StoreError::WakeNotEligible);
             }
-            let claim: Option<(String, i64, String)> = transaction
-                .query_row(
-                    "SELECT holder,generation,expires_at FROM wake_claims
-                     WHERE project_id=?1 AND wake_id=?2 AND seat_id=?3",
-                    params![
-                        scope.project().to_string(),
-                        wake.wake.to_string(),
-                        owner.to_string(),
-                    ],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-                )
-                .optional()?;
-            let Some((holder, generation, claim_expiry)) = claim else {
-                return Err(StoreError::WakeNotEligible);
-            };
-            if holder != wake.holder
-                || generation != i64::try_from(wake.fence.generation.get()).unwrap_or(i64::MAX)
-                || !is_unexpired(&claim_expiry, chrono::Utc::now())
-            {
-                return Err(StoreError::StaleFence);
-            }
-            validate_fence(&transaction, wake.fence)?;
             let pin: Option<(i64, String)> = transaction
                 .query_row(
                     "SELECT revision,artifact_json FROM work_execution_inputs
@@ -672,21 +648,7 @@ impl Store {
             )?;
         }
 
-        let fence = if let Some(wake) = wake {
-            let changed = transaction.execute(
-                "UPDATE owner_leases SET expires_at=?3 WHERE seat_id=?1 AND generation=?2 AND holder=?4",
-                params![
-                    owner.to_string(),
-                    i64::try_from(wake.fence.generation.get()).unwrap_or(i64::MAX),
-                    expires_at.as_utc().to_rfc3339(),
-                    wake.holder,
-                ],
-            )?;
-            if changed != 1 {
-                return Err(StoreError::StaleFence);
-            }
-            wake.fence
-        } else {
+        let fence = {
             let existing_lease: Option<(i64, String)> = transaction
                 .query_row(
                     "SELECT generation, expires_at FROM owner_leases WHERE seat_id=?1",

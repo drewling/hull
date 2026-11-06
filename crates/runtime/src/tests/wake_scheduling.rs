@@ -160,23 +160,16 @@ async fn wake_marks_unavailable_pending_route_failed_then_uses_current_route() {
         })
         .unwrap();
 
-    let dispatch = |wake: WakeIntent, now: Timestamp| WakeDispatchInput {
+    let dispatch = |wake: WakeIntent| WakeDispatchInput {
         project,
         wake,
-        claim_command_id: CommandId::new(),
         generate_command_id: CommandId::new(),
-        holder: "failed-pending-wake-route".into(),
-        now,
-        expires_at: Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(5)),
         route: None,
         route_source: None,
         effort: None,
         max_output_tokens: Some(32),
     };
-    let busy_wake = runtime
-        .dispatch_wake(dispatch(wake.clone(), Timestamp::now()))
-        .await
-        .unwrap();
+    let busy_wake = runtime.dispatch_wake(dispatch(wake.clone())).await.unwrap();
     assert!(matches!(
         busy_wake,
         WakeDispatchOutcome::Unavailable {
@@ -196,10 +189,7 @@ async fn wake_marks_unavailable_pending_route_failed_then_uses_current_route() {
 
     release.notify_one();
     blocker.await.unwrap().unwrap();
-    let unavailable_wake = runtime
-        .dispatch_wake(dispatch(wake.clone(), Timestamp::now()))
-        .await
-        .unwrap();
+    let unavailable_wake = runtime.dispatch_wake(dispatch(wake.clone())).await.unwrap();
     assert!(matches!(
         unavailable_wake,
         WakeDispatchOutcome::Unavailable {
@@ -217,7 +207,7 @@ async fn wake_marks_unavailable_pending_route_failed_then_uses_current_route() {
     assert_eq!(routes.lock().unwrap().as_slice(), ["scripted-route"]);
 
     let fallback_runtime = runtime.clone();
-    let fallback_input = dispatch(wake, Timestamp::now());
+    let fallback_input = dispatch(wake);
     let fallback =
         tokio::spawn(async move { fallback_runtime.dispatch_wake(fallback_input).await });
     tokio::time::timeout(Duration::from_secs(5), started.notified())
@@ -236,7 +226,7 @@ async fn wake_marks_unavailable_pending_route_failed_then_uses_current_route() {
 }
 
 #[tokio::test]
-async fn explicit_seat_route_with_stale_source_is_rejected_before_wake_claim() {
+async fn explicit_seat_route_with_stale_source_is_rejected_before_generation() {
     let root = tempfile::tempdir().unwrap();
     let provider_calls = Arc::new(AtomicUsize::new(0));
     let runtime = test_runtime_with(
@@ -310,11 +300,7 @@ async fn explicit_seat_route_with_stale_source_is_rejected_before_wake_claim() {
         .dispatch_wake(WakeDispatchInput {
             project,
             wake: wake.clone(),
-            claim_command_id: CommandId::new(),
             generate_command_id: CommandId::new(),
-            holder: "stale-route-test".to_owned(),
-            now: Timestamp::from_utc(chrono::Utc::now()),
-            expires_at: Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
             route: Some(RouteId::from("scripted-route")),
             route_source: Some(route_source),
             effort: None,
@@ -336,9 +322,9 @@ async fn explicit_seat_route_with_stale_source_is_rejected_before_wake_claim() {
 #[tokio::test]
 #[allow(
     clippy::too_many_lines,
-    reason = "This public Runtime journey checks durable wake backoff, human-control gating, concurrent claim exclusion, and delivery as one acceptance flow."
+    reason = "This public Runtime journey checks durable wake backoff and delivery as one acceptance flow."
 )]
-async fn public_wake_backoff_is_durable_and_human_control_gates_claim() {
+async fn public_wake_backoff_is_durable_and_delivery_clears_pending_wake() {
     let root = tempfile::tempdir().unwrap();
     let runtime = test_runtime(root.path());
     let project = ProjectId::new();
@@ -392,13 +378,6 @@ async fn public_wake_backoff_is_durable_and_human_control_gates_claim() {
         .await
         .unwrap();
 
-    let now = Timestamp::from_utc(chrono::Utc::now());
-    let target_expiry = Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(1_200));
-    let target_holder = "f5b-wake-target".to_owned();
-    let target_lease = runtime
-        .acquire_owner(project, target, target_holder.clone(), target_expiry)
-        .await
-        .unwrap();
     let wake = runtime.pending_wakes_due(project, now, 16).await.unwrap()[0].clone();
     let backoff = WakeBackoffPolicy {
         base_delay: chrono::Duration::seconds(5),
@@ -429,79 +408,10 @@ async fn public_wake_backoff_is_durable_and_human_control_gates_claim() {
     assert_eq!(due[0].revision, 1);
     assert_eq!(due[0].last_failure, Some(WakeFailure::Transient));
 
-    let control_expiry = Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(600));
-    runtime
-        .set_human_control_lease(
-            CommandId::new(),
-            project,
-            target,
-            0,
-            Some(HumanControlLease {
-                project,
-                seat: target,
-                generation: target_lease.fence.generation,
-                control_revision: 1,
-                expires_at: control_expiry,
-            }),
-        )
-        .await
-        .unwrap();
-    let claim_time = Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(400));
-    let claim_expiry = Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(700));
-    let claim_command = CommandId::new();
-    assert!(matches!(
-        runtime
-            .claim_wake(
-                claim_command,
-                project,
-                wake.id,
-                "f5b-wake-delivery".into(),
-                claim_time,
-                claim_expiry,
-            )
-            .await,
-        Err(RuntimeError::Store(StoreError::HumanControlActive))
-    ));
-    runtime
-        .set_human_control_lease(CommandId::new(), project, target, 1, None)
-        .await
-        .unwrap();
-    runtime
-        .release_owner(project, target_lease.fence, target_holder)
-        .await
-        .unwrap();
-    let (first_claim, second_claim) = tokio::join!(
-        runtime.claim_wake(
-            claim_command,
-            project,
-            wake.id,
-            "f5b-wake-delivery-a".into(),
-            claim_time,
-            claim_expiry,
-        ),
-        runtime.claim_wake(
-            CommandId::new(),
-            project,
-            wake.id,
-            "f5b-wake-delivery-b".into(),
-            claim_time,
-            claim_expiry,
-        ),
-    );
-    let claims = [first_claim, second_claim];
-    let successful_claims = claims.iter().filter(|result| result.is_ok()).count();
-    assert_eq!(
-        successful_claims, 1,
-        "one wake must have one occupant; results: {claims:?}"
-    );
-    assert!(claims.iter().any(|result| matches!(
-        result,
-        Err(RuntimeError::Store(StoreError::WakeAlreadyClaimed))
-    )));
     runtime.mark_wake_delivered(project, wake.id).await.unwrap();
     assert_eq!(
         runtime
-            .pending_wakes_due(project, claim_time, 16)
+            .pending_wakes_due(project, retry_at, 16)
             .await
             .unwrap()
             .len(),
