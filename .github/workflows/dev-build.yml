@@ -1,20 +1,105 @@
 name: Dev build
 
-# Keeps the shared dev app and CLI in ~/.hull-target-dev current: every push to `dev` rebuilds them.
-# A started build always finishes, so a usable binary is always there. GitHub keeps only the
-# newest waiting run, so after a build finishes the next one builds the latest `dev`.
+# Keeps the shared dev app and CLI in ~/.hull-target-dev current. Pushes build after five
+# unbuilt PR/staging merges; a 30-minute check builds any merge that remains unbuilt.
+# Started builds finish, and only the newest waiting run is kept.
 on:
   push:
     branches: [dev]
   workflow_dispatch:
+  schedule:
+    - cron: '*/30 * * * *'
+
+permissions:
+  actions: write
+  contents: read
 
 concurrency:
   group: dev-build
   cancel-in-progress: false
 
 jobs:
+  decide:
+    name: decide whether a dev build is due
+    runs-on: [self-hosted, macOS, ARM64, hull-local]
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.due.outputs.build }}
+    steps:
+      - name: Count unbuilt PR and staging merges
+        id: due
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          if [[ "$EVENT_NAME" == workflow_dispatch ]]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [[ "$EVENT_NAME" == schedule ]]; then
+            target_sha=$(gh api "repos/$GITHUB_REPOSITORY/branches/dev" --jq .commit.sha)
+            threshold=1
+          else
+            target_sha="$EVENT_SHA"
+            threshold=5
+          fi
+
+          # A successful build job's head SHA is the last dev commit actually built.
+          # Successful workflow runs whose build job was skipped do not advance it.
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/dev-build.yml/runs?branch=dev&status=success&per_page=100" --jq '.workflow_runs[] | select(.conclusion == "success") | [.id, .head_sha] | @tsv')
+          last_built_sha=
+          while IFS=$'\t' read -r run_id head_sha; do
+            [[ -n "$run_id" && -n "$head_sha" ]] || continue
+            build_result=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs?per_page=100" --jq '[.jobs[] | select(.name | startswith("build shared dev app")) | .conclusion] | first // ""')
+            if [[ "$build_result" == success ]]; then
+              last_built_sha="$head_sha"
+              break
+            fi
+          done <<< "$runs"
+
+          merges=0
+          page=1
+          count_complete=false
+          while [[ "$count_complete" != true ]]; do
+            commits=$(gh api "repos/$GITHUB_REPOSITORY/commits?sha=$target_sha&per_page=100&page=$page" --jq '.[] | [.sha, (.commit.message | split("\n")[0])] | @tsv')
+            [[ -n "$commits" ]] || break
+
+            while IFS=$'\t' read -r commit_sha subject; do
+              if [[ -n "$last_built_sha" && "$commit_sha" == "$last_built_sha" ]]; then
+                count_complete=true
+                break
+              fi
+              if [[ "$subject" == "Merge PR #"* || "$subject" == "Merge staging into dev" ]]; then
+                merges=$((merges + 1))
+                if (( merges >= threshold )); then
+                  count_complete=true
+                  break
+                fi
+              fi
+            done <<< "$commits"
+            page=$((page + 1))
+          done
+
+          if (( merges < threshold )); then
+            echo "Found $merges unbuilt PR/staging merge(s); skipping the build."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          elif [[ "$EVENT_NAME" == schedule ]]; then
+            echo "Found $merges unbuilt PR/staging merge(s); dispatching a dev build."
+            gh api --method POST "repos/$GITHUB_REPOSITORY/actions/workflows/dev-build.yml/dispatches" -f ref=dev
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Found $merges unbuilt PR/staging merge(s); building this push."
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
     name: build shared dev app and CLI
+    needs: decide
+    if: needs.decide.outputs.build == 'true'
     runs-on: [self-hosted, macOS, ARM64, hull-local]
     timeout-minutes: 90
     steps:

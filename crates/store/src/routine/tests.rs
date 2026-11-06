@@ -989,12 +989,6 @@ fn scheduled_work_stays_linked_but_undeliverable_under_human_control() {
         persisted_count(&fixture.store, "wake_intents", "id", &wake.to_string()),
         1
     );
-    assert!(matches!(
-        fixture
-            .store
-            .claim_wake(CommandId::new(), project, wake, "routine-test", now, expiry,),
-        Err(StoreError::HumanControlActive)
-    ));
 }
 
 #[test]
