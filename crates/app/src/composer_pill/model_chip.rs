@@ -102,6 +102,7 @@ fn inactive_model_chip(
                 .text_ellipsis()
                 .child(label.to_owned()),
         )
+        .into_any_element()
 }
 
 fn model_chip_label(state: ModelChipState, model: &str) -> String {

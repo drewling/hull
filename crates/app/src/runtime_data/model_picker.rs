@@ -322,6 +322,7 @@ impl ModelPicker {
                 SeatModelRouteStatus::Unavailable { reason } => Some(reason),
                 SeatModelRouteStatus::Configured { .. } => None,
             })
+            .copied()
     }
 
     pub fn label(&self) -> String {
