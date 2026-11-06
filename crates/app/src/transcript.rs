@@ -3639,8 +3639,13 @@ fn transcript_display_message(message: &Message) -> Option<(&'static str, String
         return None;
     }
     let text = message_text(message);
-    if let Some(summary) = hook_event_summary(message.role(), &text) {
+    if message.role() == Role::System
+        && let Some(summary) = hook_diagnostic_summary(&text)
+    {
         return Some(("Hook", summary));
+    }
+    if hook_event_summary(message.role(), &text).is_some() {
+        return None;
     }
     if message.role() == Role::Tool
         && let Some(summary) = file_tool_result_summary(&text)
@@ -4541,7 +4546,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn transcript_rows_summarize_hook_events_and_hide_file_hashes() {
+    fn transcript_rows_hide_hook_events_and_file_hashes() {
         let hash = "ab".repeat(32);
         let hook_call = Message::new(
             MessageId::new(),
@@ -4555,10 +4560,7 @@ pub(crate) mod tests {
                 .unwrap(),
             )],
         );
-        assert_eq!(
-            transcript_display_message(&hook_call),
-            Some(("Hook", "PreToolUse".to_owned()))
-        );
+        assert_eq!(transcript_display_message(&hook_call), None);
 
         let hook = Message::new(
             MessageId::new(),
@@ -4567,10 +4569,7 @@ pub(crate) mod tests {
                 text: "Hook diagnostic from project hooks.json: PreToolUse hook 'policy gate' failed (exit 1)".to_owned(),
             }],
         );
-        assert_eq!(
-            transcript_display_message(&hook),
-            Some(("Hook", "Blocked: policy gate".to_owned()))
-        );
+        assert_eq!(transcript_display_message(&hook), None);
 
         let hook_exit = Message::new(
             MessageId::new(),
@@ -4580,10 +4579,7 @@ pub(crate) mod tests {
                     .to_owned(),
             }],
         );
-        assert_eq!(
-            transcript_display_message(&hook_exit),
-            Some(("Hook", "Exited with code 2".to_owned()))
-        );
+        assert_eq!(transcript_display_message(&hook_exit), None);
         assert!(transcript_message_for_display(&hook, &std::collections::HashSet::new()).is_none());
         assert!(
             transcript_message_for_display(&hook_exit, &std::collections::HashSet::new()).is_none()
