@@ -80,10 +80,19 @@ jobs:
             refspecs+=("refs/pull/$number/head:refs/remotes/origin/pr/$number")
           done < <(jq -r '.[] | [.number, .sha] | @tsv' <<< "$prs_json")
 
-          # The checkout starts shallow. Fetch the target refs and their ancestry before merging.
+          # The checkout starts shallow. Fetch full history before merging the target refs.
           git fetch --no-tags --unshallow origin "${refspecs[@]}"
           expected_dev_sha=$(git rev-parse origin/dev)
-          git reset --hard origin/staging
+          git reset --hard origin/dev
+          reset_dev=false
+
+          if ! git -c core.hooksPath=/dev/null merge --no-ff \
+            -m "Merge staging into dev" origin/staging; then
+            git merge --abort
+            git reset --hard origin/staging
+            reset_dev=true
+            echo "Dev conflicted while merging staging; reset to staging before merging eligible PR heads."
+          fi
 
           while IFS=$'\t' read -r number head_sha; do
             git fetch --no-tags origin "refs/pull/$number/head:refs/remotes/origin/pr/$number"
@@ -94,12 +103,17 @@ jobs:
             if ! git -c core.hooksPath=/dev/null merge --no-ff \
               -m "Merge PR #$number into dev" "$head_sha"; then
               git merge --abort
-              echo "Skipping PR #$number because it conflicts with staging-based dev."
+              echo "Skipping PR #$number because it conflicts with dev."
             fi
           done < <(jq -r '.[] | [.number, .sha] | @tsv' <<< "$prs_json")
 
-          # Reset dev to staging plus green PR heads with one guarded push.
+          push_args=()
+          if [[ "$reset_dev" == true ]]; then
+            push_args+=(--force-with-lease="refs/heads/dev:$expected_dev_sha")
+          fi
+
+          # Normal updates stay fast-forward only; force is limited to the messy-dev reset above.
           git -c http.https://github.com/.extraheader= -c credential.helper= \
             -c credential.helper='!gh auth git-credential' \
-            push --force-with-lease="refs/heads/dev:$expected_dev_sha" \
+            push "${push_args[@]}" \
             "https://github.com/$GITHUB_REPOSITORY.git" HEAD:refs/heads/dev
