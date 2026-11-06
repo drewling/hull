@@ -43,6 +43,7 @@ No raw `px(11.)`, `px(12.)` or `px(16.)` in the view. Spacing uses `spacing::*` 
 - **Unknown run:** keep the draft editable. Show “Can't tell if {seat} is busy right now. Sending is paused.” with an inline Refresh action that reloads the project seat snapshot. Do not submit on Enter or Send. Local context and explicit recovery commands remain available.
 - **Chat error:** an inline line in the column with Retry. The header and composer stay.
 - **Plan error:** the strip row says "Couldn't load the plan", with the ghost "Retry" button.
+- **Provider check failure:** the composer says exactly "Couldn't check your providers. Open Settings > Providers." Do not say provider settings are unavailable or imply missing sign-in when Hull could not inspect provider state.
 - **900 wide:** the column and composer fill the width with 16 px padding. The overflow menu stays and the meta line truncates from the end.
 - **Light and dark:** all colours come from `Theme`. Check both before opening the PR.
 

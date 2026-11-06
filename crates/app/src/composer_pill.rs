@@ -590,7 +590,7 @@ impl ComposerPill {
     ) -> gpui::AnyElement {
         let id = |suffix: &str| format!("{}.{}", self.props.id_prefix, suffix);
         let send_button = self.send_control(window, theme, presentation);
-        div()
+        let mut actions = div()
             .flex()
             .items_center()
             .justify_end()
@@ -598,28 +598,47 @@ impl ComposerPill {
             .gap(px(spacing::ICON_GAP))
             .when_some(self.props.progress.clone(), |this, progress| {
                 this.child(progress_indicator(progress, theme))
-            })
-            .when(self.props.show_routine, |this| {
-                this.child(Self::routine_button(
-                    id("routine"),
-                    !self.props.routine_selected,
-                    self.handlers.routine.clone(),
-                    self.handlers.routine_key.clone(),
-                    &self.props.routine_focus,
-                    window,
-                    theme,
-                ))
-                .when(self.props.show_schedule, |this| {
-                    this.child(Self::schedule_button(
+            });
+        if self.props.show_routine && self.props.show_schedule {
+            actions = actions.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(spacing::XXS))
+                    .p(px(spacing::XXS))
+                    .rounded(px(CONTROL_RADIUS))
+                    .border_1()
+                    .border_color(theme.border)
+                    .child(Self::routine_button(
+                        id("routine"),
+                        !self.props.routine_selected,
+                        self.handlers.routine.clone(),
+                        self.handlers.routine_key.clone(),
+                        &self.props.routine_focus,
+                        window,
+                        theme,
+                    ))
+                    .child(Self::schedule_button(
                         id("schedule"),
                         self.props.routine_selected,
                         self.handlers.schedule.clone(),
                         self.handlers.schedule_key.clone(),
                         &self.props.schedule_focus,
                         theme,
-                    ))
-                })
-            })
+                    )),
+            );
+        } else if self.props.show_routine {
+            actions = actions.child(Self::routine_button(
+                id("routine"),
+                !self.props.routine_selected,
+                self.handlers.routine.clone(),
+                self.handlers.routine_key.clone(),
+                &self.props.routine_focus,
+                window,
+                theme,
+            ));
+        }
+        actions
             .when_some(
                 self.voice_control_group(&id, dictate_shortcut, window, theme),
                 gpui::ParentElement::child,
@@ -665,7 +684,7 @@ impl ComposerPill {
                 ))
             })
             .when_some(self.props.seat.clone(), |this, seat| {
-                this.child(Self::chip(
+                this.child(div().flex_shrink_0().child(Self::chip(
                     id("seat"),
                     seat,
                     IconName::User,
@@ -673,7 +692,7 @@ impl ComposerPill {
                     seat_focus,
                     window,
                     theme,
-                ))
+                )))
             });
         if self.props.show_model_chip {
             selectors = selectors.child(if self.props.model_picker_enabled {

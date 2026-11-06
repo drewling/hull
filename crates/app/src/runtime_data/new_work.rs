@@ -36,7 +36,7 @@ use hull_core::{AttemptId, ContentBlock, RunId, TaskId};
 #[cfg(target_os = "macos")]
 use hull_core::{DraftRevision, VoiceTargetId};
 use hull_core::{ProjectId, SeatId};
-use hull_runtime::{ProjectListItem, SeatModelUnavailableReason};
+use hull_runtime::{PROVIDER_CHECK_FAILED_MESSAGE, ProjectListItem, SeatModelUnavailableReason};
 
 use crate::{
     composer_pill::{
@@ -62,7 +62,7 @@ fn unavailable_model_status(picker: &model_picker::ModelPicker) -> String {
 fn unavailable_model_reason(reason: Option<SeatModelUnavailableReason>) -> &'static str {
     match reason {
         Some(SeatModelUnavailableReason::HostRouteSettingsUnavailable) => {
-            "Provider settings are unavailable."
+            PROVIDER_CHECK_FAILED_MESSAGE
         }
         Some(SeatModelUnavailableReason::NoHostDefault) => {
             "No default provider route is configured."
@@ -842,6 +842,12 @@ mod tests {
     use super::*;
     #[test]
     fn unavailable_route_copy_names_the_issue_without_claiming_a_fallback() {
+        assert_eq!(
+            unavailable_model_reason(Some(
+                SeatModelUnavailableReason::HostRouteSettingsUnavailable
+            )),
+            PROVIDER_CHECK_FAILED_MESSAGE
+        );
         assert_eq!(
             unavailable_model_reason(Some(SeatModelUnavailableReason::NoHostDefault)),
             "No default provider route is configured."
