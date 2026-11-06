@@ -10,6 +10,14 @@ Real-model proof of the portable instruction updater (3 Nov 2026, candidate `4a5
 
 Host Store persistence is implemented for the fixed Hull lead: lease fencing, project-free Host run context, atomic initial run/event/receipt, idempotent replay, and separation from legacy Host chat are covered by `fixed_lead_host_run_is_project_free_and_separate_from_legacy_chat`. Runtime/App wiring and real lead/worker App acceptance remain open; this Store change does not claim them.
 
+## Proposed acceptance scenario: lead delegates once
+
+Draft for design-architect review, not acceptance evidence. In a fresh scratch project on the shared dev build, configure the project Lead for Claude Haiku 5.5 or GPT-6 Luna at low effort. From the running App, give the Lead one short request: “Create a helper to reply ok, then report back.” If needed, set the new worker to the same low-effort model through its provider/model picker after it appears. Do not manually create or start the worker.
+
+Observe the Lead create the seat and delegate, the seat appear in the sidebar, the worker run and reply “ok”, and the Lead report the actual result. Capture the build SHA, model and effort, the relevant App frame, and the Lead and worker transcript or event evidence linking the delegation to that reply. Report a failed or interrupted run as such, without claiming success from tool calls alone.
+
+This single scenario demonstrates only the observed lead-to-worker path. It does not prove reusable seat-purpose prompts, worker authority denial, handoff/retry, briefing, restart recovery or the full Slice 04 contract. Keep those proof boxes open until separately demonstrated.
+
 ## Open gaps
 
 - Run one real Haiku-low Lead turn after merge to verify `project.create_seat`, seat visibility in the sidebar, and the first delegated task; this remains open alongside real lead/worker App acceptance.
