@@ -663,51 +663,8 @@ impl NewWorkComposer {
             key_down: None,
         }
     }
-}
 
-fn model_status(
-    picker: &model_picker::ModelPicker,
-    seat_name: Option<&str>,
-    explicit_seat: bool,
-) -> Option<String> {
-    match picker.chip_state() {
-        ModelChipState::Loading => Some(
-            picker
-                .status
-                .clone()
-                .unwrap_or_else(|| "Loading saved model selection…".to_owned()),
-        ),
-        ModelChipState::Unavailable => Some(unavailable_model_status(seat_name, explicit_seat)),
-        ModelChipState::Ready => picker.notice(),
-    }
-}
-
-fn unavailable_model_send_blocker(
-    chip_state: ModelChipState,
-    routine_selected: bool,
-    explicit_seat_selected: bool,
-) -> Option<&'static str> {
-    (!routine_selected && explicit_seat_selected && chip_state == ModelChipState::Unavailable)
-        .then_some(MODEL_ROUTE_UNAVAILABLE_MESSAGE)
-}
-
-fn model_menu_status(picker: &model_picker::ModelPicker) -> Option<String> {
-    picker
-        .error
-        .clone()
-        .or_else(|| picker.status.clone())
-        .or_else(|| picker.credential_notice.clone())
-}
-
-impl Render for NewWorkComposer {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !self.open {
-            return div().into_any_element();
-        }
-        let theme = Theme::for_appearance(
-            crate::theme::effective_appearance(window.appearance()),
-            false,
-        );
+    fn composer_pill(&mut self, theme: &Theme, cx: &mut Context<Self>) -> ComposerPill {
         let seat = self.model_picker_seat();
         let data = self.data.for_project(
             self.status.selected_project.unwrap_or(self.data.project()),
@@ -770,7 +727,7 @@ impl Render for NewWorkComposer {
             progress: presentation.progress,
             sending: self.status.submitting,
             model_picker_enabled: true,
-            theme,
+            theme: *theme,
             schedule_focus: self.schedule_focus.clone(),
             routine_focus: self.routine_focus.clone(),
             focus_handles: self.focus_handles.clone(),
@@ -785,6 +742,54 @@ impl Render for NewWorkComposer {
                     crate::voice_controls::RecordingCancelVisibility::Hidden,
                 )
         };
+        pill
+    }
+}
+
+fn model_status(
+    picker: &model_picker::ModelPicker,
+    seat_name: Option<&str>,
+    explicit_seat: bool,
+) -> Option<String> {
+    match picker.chip_state() {
+        ModelChipState::Loading => Some(
+            picker
+                .status
+                .clone()
+                .unwrap_or_else(|| "Loading saved model selection…".to_owned()),
+        ),
+        ModelChipState::Unavailable => Some(unavailable_model_status(seat_name, explicit_seat)),
+        ModelChipState::Ready => picker.notice(),
+    }
+}
+
+fn unavailable_model_send_blocker(
+    chip_state: ModelChipState,
+    routine_selected: bool,
+    explicit_seat_selected: bool,
+) -> Option<&'static str> {
+    (!routine_selected && explicit_seat_selected && chip_state == ModelChipState::Unavailable)
+        .then_some(MODEL_ROUTE_UNAVAILABLE_MESSAGE)
+}
+
+fn model_menu_status(picker: &model_picker::ModelPicker) -> Option<String> {
+    picker
+        .error
+        .clone()
+        .or_else(|| picker.status.clone())
+        .or_else(|| picker.credential_notice.clone())
+}
+
+impl Render for NewWorkComposer {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.open {
+            return div().into_any_element();
+        }
+        let theme = Theme::for_appearance(
+            crate::theme::effective_appearance(window.appearance()),
+            false,
+        );
+        let pill = self.composer_pill(&theme, cx);
         div()
             .absolute()
             .top(px(0.))
