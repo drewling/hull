@@ -1041,31 +1041,19 @@ fn loading_main(
                                     .gap(px(spacing::MD))
                                     .child(page_title(project_name.to_owned()).min_w_0().truncate())
                                     .child(
-                                        h_flex()
-                                            .items_center()
-                                            .gap(px(spacing::XS))
-                                            .child(
-                                                Button::new("project-loading-routines")
-                                                    .label("Routines")
-                                                    .small()
-                                                    .ghost()
-                                                    .h(px(CONTROL_HEIGHT))
-                                                    .rounded(px(CONTROL_RADIUS))
-                                                    .disabled(true),
-                                            )
-                                            .child(
-                                                Button::new("project-loading-new-work")
-                                                    .label("New work")
-                                                    .small()
-                                                    .primary()
-                                                    .h(px(CONTROL_HEIGHT))
-                                                    .rounded(px(CONTROL_RADIUS))
-                                                    .on_click(move |_, window, cx| {
-                                                        let _ = weak.update(cx, |shell, cx| {
-                                                            shell.open_new_work(window, cx);
-                                                        });
-                                                    }),
-                                            ),
+                                        h_flex().items_center().gap(px(spacing::XS)).child(
+                                            Button::new("project-loading-new-work")
+                                                .label("New work")
+                                                .small()
+                                                .primary()
+                                                .h(px(CONTROL_HEIGHT))
+                                                .rounded(px(CONTROL_RADIUS))
+                                                .on_click(move |_, window, cx| {
+                                                    let _ = weak.update(cx, |shell, cx| {
+                                                        shell.open_new_work(window, cx);
+                                                    });
+                                                }),
+                                        ),
                                     ),
                             )
                             .child(
