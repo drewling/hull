@@ -65,6 +65,7 @@ pub(crate) struct TranscriptView {
     copy_generation: u64,
     copy_task: Option<Task<()>>,
     code_scroll_controls: HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>,
+    summary_scroll_controls: HashMap<TranscriptMessageKey, TranscriptSummaryScrollControl>,
     expanded_message_details: HashSet<TranscriptMessageKey>,
     expanded_tool_calls: HashSet<(TranscriptMessageKey, ToolCallId)>,
     provisional_text: String,
@@ -423,6 +424,13 @@ struct TranscriptCodeScrollControl {
     focus: FocusHandle,
 }
 
+#[derive(Clone)]
+struct TranscriptSummaryScrollControl {
+    scroll: ScrollHandle,
+    focus: FocusHandle,
+    toggle_focus: FocusHandle,
+}
+
 impl TranscriptPageLoadState {
     fn is_loading(self) -> bool {
         matches!(self, Self::LoadingFirstPage | Self::LoadingNextPage)
@@ -480,6 +488,7 @@ impl TranscriptView {
             copy_generation: 0,
             copy_task: None,
             code_scroll_controls: HashMap::new(),
+            summary_scroll_controls: HashMap::new(),
             expanded_message_details: HashSet::new(),
             expanded_tool_calls: HashSet::new(),
             provisional_text: String::new(),
@@ -535,6 +544,7 @@ impl TranscriptView {
         self.copy_task = None;
         self.copy_generation = self.copy_generation.wrapping_add(1);
         self.code_scroll_controls.clear();
+        self.summary_scroll_controls.clear();
         self.expanded_message_details.clear();
         self.expanded_tool_calls.clear();
         self.data = data;
@@ -559,6 +569,7 @@ impl TranscriptView {
         self.provisional_sequence = 0;
         self.stream_task = None;
         self.code_scroll_controls.clear();
+        self.summary_scroll_controls.clear();
         self.active_run_waiting = false;
         self.tool_activity = None;
         self.tool_activity_task = None;
@@ -1129,6 +1140,8 @@ impl TranscriptView {
         self.loaded_runs.retain(|loaded| loaded.metadata.run != run);
         self.code_scroll_controls
             .retain(|target, _| target.run() != run);
+        self.summary_scroll_controls
+            .retain(|key, _| key.run() != run);
         self.expanded_message_details.retain(|key| key.run() != run);
         self.expanded_tool_calls.retain(|(key, _)| key.run() != run);
         self.recalculate_loaded_run_count();
@@ -1292,6 +1305,8 @@ impl TranscriptView {
         }
         self.code_scroll_controls
             .retain(|target, _| target.run() != run);
+        self.summary_scroll_controls
+            .retain(|key, _| key.run() != run);
         self.expanded_message_details.retain(|key| key.run() != run);
         self.expanded_tool_calls.retain(|(key, _)| key.run() != run);
         if let Some(loaded) = self
@@ -1655,6 +1670,7 @@ impl TranscriptView {
         let weak = weak.clone();
         let copied_target = self.copied_target;
         let code_scroll_controls = self.code_scroll_controls.clone();
+        let summary_scroll_controls = self.summary_scroll_controls.clone();
         let expanded_message_details = self.expanded_message_details.clone();
         let expanded_tool_calls = self.expanded_tool_calls.clone();
         let tool_pairs = transcript_tool_pairs(&rows);
@@ -1672,6 +1688,7 @@ impl TranscriptView {
                             weak: &weak,
                             copied_target,
                             code_scroll_controls: &code_scroll_controls,
+                            summary_scroll_controls: &summary_scroll_controls,
                             expanded_message_details: &expanded_message_details,
                             expanded_tool_calls: &expanded_tool_calls,
                             tool_pairs: &tool_pairs,
@@ -1741,14 +1758,11 @@ impl TranscriptView {
         cx: &mut Context<Self>,
     ) {
         for block in blocks {
-            self.prepare_message_code_controls(
-                TranscriptMessageKey::Block {
-                    run,
-                    sequence: block.sequence,
-                },
-                &block.message,
-                cx,
-            );
+            let key = TranscriptMessageKey::Block {
+                run,
+                sequence: block.sequence,
+            };
+            self.prepare_message_code_controls(key, &block.message, cx);
         }
     }
 
@@ -1758,6 +1772,15 @@ impl TranscriptView {
         body: &Message,
         cx: &mut Context<Self>,
     ) {
+        if body.covered_up_to().is_some() {
+            self.summary_scroll_controls
+                .entry(message)
+                .or_insert_with(|| TranscriptSummaryScrollControl {
+                    scroll: ScrollHandle::new(),
+                    focus: cx.focus_handle().tab_stop(true),
+                    toggle_focus: cx.focus_handle().tab_stop(true),
+                });
+        }
         let mut code_index = 0;
         for segment in transcript_segments(&message_text(body)) {
             if matches!(segment, TranscriptSegment::Code(_)) {
@@ -2054,8 +2077,9 @@ fn render_compaction_summary_row(
     render_context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
     let theme = render_context.theme;
+    let summary_control = render_context.summary_scroll_controls.get(&key);
     let id = format!("transcript-compaction-summary-toggle-{}", key.suffix());
-    let toggle = Button::new(id.clone())
+    let mut toggle = Button::new(id.clone())
         .debug_selector(move || id.clone())
         .w_full()
         .accessibility_label(if expanded {
@@ -2067,8 +2091,6 @@ fn render_compaction_summary_row(
         .text_size(px(crate::theme::META_SIZE))
         .ghost()
         .toggled(expanded)
-        .selected(expanded)
-        .when(expanded, |button| button.bg(theme.selected))
         .child(
             div()
                 .w_full()
@@ -2088,28 +2110,42 @@ fn render_compaction_summary_row(
         )
         .on_click({
             let weak = render_context.weak.clone();
-            move |event, _, cx| {
+            move |event, window, cx| {
                 let _ = weak.update(cx, |this, cx| {
                     if event.click_count() == 0 {
                         return;
                     }
                     let was_expanded = this.expanded_message_details.contains(&key);
+                    if let Some(control) = this.summary_scroll_controls.get(&key) {
+                        control.toggle_focus.focus(window, cx);
+                    }
                     if was_expanded {
                         this.expanded_message_details.remove(&key);
                     } else {
+                        if let Some(control) = this.summary_scroll_controls.get(&key) {
+                            control.scroll.set_offset(point(px(0.), px(0.)));
+                        }
                         this.expanded_message_details.insert(key);
                     }
                     cx.notify();
+                    cx.on_next_frame(window, |_, _, cx| cx.notify());
                 });
             }
         });
+    if let Some(control) = summary_control {
+        toggle = toggle.track_focus(&control.toggle_focus);
+    }
     let mut row = div()
         .w_full()
         .flex()
         .flex_col()
         .gap(px(crate::theme::spacing::XS))
         .px(px(crate::theme::spacing::MD))
-        .py(px(crate::theme::spacing::SM));
+        .py(px(crate::theme::spacing::SM))
+        .rounded(px(crate::theme::SURFACE_RADIUS))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.surface);
     if divider != CompactionDivider::Hidden {
         row = row.child(render_compaction_divider(
             compaction_divider_text(committed_at, divider == CompactionDivider::Again),
@@ -2119,30 +2155,79 @@ fn render_compaction_summary_row(
     row = row.child(div().w_full().flex().items_center().child(toggle));
     if let Some(summary) = summary {
         let summary_content_id = format!("transcript-compaction-summary-content-{}", key.suffix());
-        row = row.child(
-            div()
+        let mut note = div()
+            .w_full()
+            .px(px(crate::theme::spacing::SM))
+            .pb(px(crate::theme::spacing::SM))
+            .flex()
+            .flex_col();
+        if let Some(control) = summary_control {
+            let scroll = control.scroll.clone();
+            let weak = render_context.weak.clone();
+            let focus_border = if control.focus.is_focused(render_context.window) {
+                theme.focus
+            } else {
+                theme.border
+            };
+            let has_more = should_show_summary_continuation(
+                control.scroll.offset().y,
+                control.scroll.max_offset().y,
+            );
+            let wheel_weak = weak.clone();
+            let drag_weak = weak.clone();
+            let release_weak = weak.clone();
+            let viewport = div()
+                .id(summary_content_id)
                 .w_full()
-                .rounded(px(crate::theme::SURFACE_RADIUS))
+                .max_h(px(crate::theme::BODY_SIZE * 12.0))
+                .track_scroll(&control.scroll)
+                .track_focus(&control.focus)
+                .tab_stop(true)
+                .role(gpui::Role::Group)
+                .aria_label("Saved conversation summary")
+                .aria_description(
+                    "Use Up and Down Arrow, Page Up and Page Down, Home, or End to scroll the summary.",
+                )
                 .border_1()
-                .border_color(theme.border)
-                .bg(theme.surface)
-                .px(px(crate::theme::spacing::SM))
-                .py(px(crate::theme::spacing::SM))
-                .flex()
-                .flex_col()
-                .child(
+                .border_color(focus_border)
+                .overflow_y_scrollbar()
+                .on_key_down(move |event, window, cx| {
+                    scroll_compaction_summary_viewport(event, &scroll, &weak, window, cx);
+                })
+                .on_scroll_wheel(move |_, window, _| {
+                    notify_transcript_after_scroll(window, wheel_weak.clone());
+                })
+                .on_mouse_move(move |event, window, _| {
+                    if event.dragging() {
+                        notify_transcript_after_scroll(window, drag_weak.clone());
+                    }
+                })
+                .on_mouse_up(gpui::MouseButton::Left, move |_, window, _| {
+                    notify_transcript_after_scroll(window, release_weak.clone());
+                })
+                .child(render_compaction_summary_content(
+                    key,
+                    &summary,
+                    render_context,
+                ));
+            note = note.child(viewport);
+            if has_more {
+                note = note.child(
                     div()
-                        .id(summary_content_id)
-                        .w_full()
-                        .max_h(px(crate::theme::BODY_SIZE * 12.0))
-                        .overflow_y_scrollbar()
-                        .child(render_compaction_summary_content(
-                            key,
-                            &summary,
-                            render_context,
-                        )),
-                ),
-        );
+                        .pt(px(crate::theme::spacing::XXS))
+                        .text_size(px(crate::theme::META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("More of this summary below"),
+                );
+            }
+        } else {
+            note = note.child(render_compaction_summary_content(
+                key,
+                &summary,
+                render_context,
+            ));
+        }
+        row = row.child(note);
     }
     row
 }
@@ -2690,6 +2775,7 @@ struct TranscriptRenderContext<'a> {
     weak: &'a gpui::WeakEntity<TranscriptView>,
     copied_target: Option<TranscriptCopyTarget>,
     code_scroll_controls: &'a HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>,
+    summary_scroll_controls: &'a HashMap<TranscriptMessageKey, TranscriptSummaryScrollControl>,
     expanded_message_details: &'a HashSet<TranscriptMessageKey>,
     expanded_tool_calls: &'a HashSet<(TranscriptMessageKey, ToolCallId)>,
     tool_pairs: &'a TranscriptToolPairs,
@@ -3292,6 +3378,76 @@ fn scroll_code_viewport(
     cx.stop_propagation();
 }
 
+fn should_show_summary_continuation(offset: gpui::Pixels, max_offset: gpui::Pixels) -> bool {
+    max_offset > px(0.) && offset > -max_offset
+}
+
+fn notify_transcript_after_scroll(window: &mut Window, weak: gpui::WeakEntity<TranscriptView>) {
+    window.on_next_frame(move |_, cx| {
+        let _ = weak.update(cx, |_, cx| cx.notify());
+    });
+}
+
+fn scroll_compaction_summary_viewport(
+    event: &gpui::KeyDownEvent,
+    scroll: &ScrollHandle,
+    weak: &gpui::WeakEntity<TranscriptView>,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    let max_offset = scroll.max_offset().y;
+    let line_step = px(crate::theme::BODY_SIZE * 1.5);
+    let viewport_height = scroll.bounds().size.height;
+    let page_step = if viewport_height > line_step {
+        viewport_height - line_step
+    } else {
+        line_step
+    };
+    let current = scroll.offset();
+    let Some(next_y) = next_compaction_summary_scroll_offset(
+        event.keystroke.key.as_str(),
+        current.y,
+        max_offset,
+        line_step,
+        page_step,
+    ) else {
+        return;
+    };
+    scroll.set_offset(point(current.x, next_y));
+    window.prevent_default();
+    cx.stop_propagation();
+    let _ = weak.update(cx, |_, cx| cx.notify());
+}
+
+fn next_compaction_summary_scroll_offset(
+    key: &str,
+    current: gpui::Pixels,
+    max_offset: gpui::Pixels,
+    line_step: gpui::Pixels,
+    page_step: gpui::Pixels,
+) -> Option<gpui::Pixels> {
+    if max_offset <= px(0.) {
+        return None;
+    }
+    let bottom = -max_offset;
+    let next = match key {
+        "up" => current + line_step,
+        "down" => current - line_step,
+        "pageup" => current + page_step,
+        "pagedown" | "space" => current - page_step,
+        "home" => px(0.),
+        "end" => bottom,
+        _ => return None,
+    };
+    Some(if next > px(0.) {
+        px(0.)
+    } else if next < bottom {
+        bottom
+    } else {
+        next
+    })
+}
+
 fn next_code_scroll_offset(
     key: &str,
     current: gpui::Pixels,
@@ -3491,7 +3647,7 @@ fn compaction_summary_display_text(message: &Message, expanded: bool) -> Option<
 
 #[derive(Debug, Eq, PartialEq)]
 enum CompactionSummaryPart {
-    Heading(&'static str),
+    Heading(String),
     Body(String),
     ListItem(String),
 }
@@ -3508,15 +3664,19 @@ fn compaction_summary_view(summary: &str) -> Option<CompactionSummaryView> {
     })
 }
 
-fn compaction_summary_heading(line: &str) -> Option<&'static str> {
+fn compaction_summary_heading(line: &str) -> Option<String> {
+    let line = line.trim();
+    let marker_count = line.bytes().take_while(|byte| *byte == b'#').count();
+    if (1..=6).contains(&marker_count) && line.as_bytes().get(marker_count) == Some(&b' ') {
+        let heading = line[marker_count..].trim();
+        if !heading.is_empty() {
+            return Some(heading.to_owned());
+        }
+    }
+
     match line {
-        "Objective" => Some("Objective"),
-        "Decisions" => Some("Decisions"),
-        "Done" => Some("Done"),
-        "In progress" => Some("In progress"),
-        "Blockers" => Some("Blockers"),
-        "Next steps" => Some("Next steps"),
-        "Relevant files" => Some("Relevant files"),
+        "Objective" | "Decisions" | "Done" | "In progress" | "Blockers" | "Next steps"
+        | "Relevant files" => Some(line.to_owned()),
         _ => None,
     }
 }
@@ -3918,14 +4078,14 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn compaction_summary_styles_only_known_standalone_sections() {
+    fn compaction_summary_styles_standalone_and_markdown_headings() {
         let summary = "Objective\nKeep the current task.\n\nDecisions\n- Preserve saved text.\nAdditional note\nNext steps:\nContinue";
         assert_eq!(
             super::compaction_summary_parts(summary),
             Some(vec![
-                super::CompactionSummaryPart::Heading("Objective"),
+                super::CompactionSummaryPart::Heading("Objective".to_owned()),
                 super::CompactionSummaryPart::Body("Keep the current task.".to_owned()),
-                super::CompactionSummaryPart::Heading("Decisions"),
+                super::CompactionSummaryPart::Heading("Decisions".to_owned()),
                 super::CompactionSummaryPart::ListItem("Preserve saved text.".to_owned()),
                 super::CompactionSummaryPart::Body(
                     "Additional note\nNext steps:\nContinue".to_owned()
@@ -3952,6 +4112,50 @@ pub(crate) mod tests {
             super::compaction_summary_parts("Ordinary summary text\n- a body item"),
             None
         );
+        assert_eq!(
+            super::compaction_summary_parts("## Objective\nKeep going.\n\n# Context\nPrior work."),
+            Some(vec![
+                super::CompactionSummaryPart::Heading("Objective".to_owned()),
+                super::CompactionSummaryPart::Body("Keep going.".to_owned()),
+                super::CompactionSummaryPart::Heading("Context".to_owned()),
+                super::CompactionSummaryPart::Body("Prior work.".to_owned()),
+            ])
+        );
+    }
+
+    #[test]
+    fn saved_summary_scroll_keys_clamp_and_continuation_tracks_remaining_content() {
+        let step = px(20.);
+        let page = px(80.);
+        let max = px(100.);
+        assert_eq!(
+            super::next_compaction_summary_scroll_offset("down", px(0.), max, step, page),
+            Some(px(-20.))
+        );
+        assert_eq!(
+            super::next_compaction_summary_scroll_offset("pagedown", px(-40.), max, step, page),
+            Some(px(-100.))
+        );
+        assert_eq!(
+            super::next_compaction_summary_scroll_offset("home", px(-40.), max, step, page),
+            Some(px(0.))
+        );
+        assert_eq!(
+            super::next_compaction_summary_scroll_offset("end", px(-40.), max, step, page),
+            Some(px(-100.))
+        );
+        assert_eq!(
+            super::next_compaction_summary_scroll_offset("left", px(-40.), max, step, page),
+            None
+        );
+        assert_eq!(
+            super::next_compaction_summary_scroll_offset("down", px(0.), px(0.), step, page),
+            None
+        );
+        assert!(super::should_show_summary_continuation(px(0.), max));
+        assert!(super::should_show_summary_continuation(px(-40.), max));
+        assert!(!super::should_show_summary_continuation(px(-100.), max));
+        assert!(!super::should_show_summary_continuation(px(0.), px(0.)));
     }
 
     #[test]
@@ -3995,9 +4199,9 @@ pub(crate) mod tests {
         assert_eq!(
             super::compaction_summary_parts(stored_text),
             Some(vec![
-                super::CompactionSummaryPart::Heading("Objective"),
+                super::CompactionSummaryPart::Heading("Objective".to_owned()),
                 super::CompactionSummaryPart::Body("Keep the current task.".to_owned()),
-                super::CompactionSummaryPart::Heading("Decisions"),
+                super::CompactionSummaryPart::Heading("Decisions".to_owned()),
                 super::CompactionSummaryPart::ListItem("Preserve saved text.".to_owned()),
             ])
         );
