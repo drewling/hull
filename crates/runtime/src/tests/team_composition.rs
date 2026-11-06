@@ -618,13 +618,7 @@ async fn create_seat_first_instructions_are_durable_and_dispatchable() {
         .dispatch_wake(WakeDispatchInput {
             project,
             wake,
-            claim_command_id: CommandId::new(),
             generate_command_id: CommandId::new(),
-            holder: "create-seat-first-work-test".into(),
-            now,
-            expires_at: hull_core::Timestamp::from_utc(
-                now.as_utc() + chrono::Duration::seconds(WAKE_OWNER_LEASE_SECONDS),
-            ),
             route: Some(RouteId::from("scripted-route")),
             route_source: Some(SourceRevision::new(
                 ProjectRelativePath::new("routes/test.toml").unwrap(),

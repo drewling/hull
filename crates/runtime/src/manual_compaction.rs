@@ -119,7 +119,7 @@ impl Runtime {
 
         let source_attempt_owner = prepared.source.source_attempt_owner();
         self.store_call(move |store| {
-            store.record_usage(CommandId::new(), usage, source_attempt_owner)
+            store.record_usage(CommandId::new(), usage, source_attempt_owner.seat)
         })
         .await?;
         Ok(covered_message_count)
