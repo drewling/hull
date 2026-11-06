@@ -356,6 +356,28 @@ impl AppShell {
         } else {
             None
         };
+        #[cfg(feature = "offscreen-capture")]
+        let project_items = if capture_new_work_recording.is_some() {
+            snapshot
+                .project_name
+                .as_ref()
+                .map(|name| {
+                    vec![hull_runtime::ProjectListItem {
+                        id: ProjectId::new(),
+                        name: name.clone(),
+                        root: None,
+                        created_at: None,
+                        order: 0,
+                        archived_at: None,
+                    }]
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        #[cfg(not(feature = "offscreen-capture"))]
+        let project_items = Vec::new();
+        let destination = initial_destination(&launch);
         let appearance_subscription =
             cx.observe_window_appearance(window, |_this, _window, cx| cx.notify());
         let activation_subscription = cx.observe_window_activation(window, |shell, window, cx| {
@@ -434,7 +456,7 @@ impl AppShell {
             capture_new_work_recording,
             new_work_subscription: None,
             new_work_notice: None,
-            destination: initial_destination(&launch),
+            destination,
             destination_generation: 0,
             window_title_is_settings: false,
             snapshot,
@@ -444,7 +466,7 @@ impl AppShell {
             runtime_host: None,
             runtime_startup_error: None,
             runtime_data: None,
-            project_items: Vec::new(),
+            project_items,
             project_list_next_offset: None,
             project_list_loading: false,
             project_list_refreshing: false,

@@ -365,6 +365,8 @@ impl SeatView {
         let model_picker = self.model_picker.read(cx);
         ComposerPill::new(ComposerPillProps {
             id_prefix: "seat-chat".to_owned(),
+            title: None,
+            show_examples: false,
             editor: self.editor.clone(),
             input_label: format!("Message {}", self.seat.display_name),
             send_label: "Send message".to_owned(),

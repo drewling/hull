@@ -41,7 +41,7 @@ use hull_runtime::ProjectListItem;
 use crate::{
     composer_pill::{
         ComposerFocusMode, ComposerPill, ComposerPillFocusHandles, ComposerPillHandlers,
-        ComposerPillProps, ModelChipState,
+        ComposerPillProps, ModelChipState, NEW_WORK_EXAMPLES,
     },
     keymap::KeymapState,
     shell::{
@@ -184,6 +184,35 @@ impl NewWorkComposer {
 
     pub(crate) fn focus_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editor.read(cx).focus_handle(cx).focus(window, cx);
+    }
+
+    fn fill_example(&mut self, ask: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.status.submitting {
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        if self.voice.state.is_active() {
+            return;
+        }
+        if let Some(project) = self.status.selected_project {
+            let draft = self.drafts.entry(project).or_insert_with(|| WorkDraft {
+                project: Some(project),
+                ..WorkDraft::default()
+            });
+            draft.ask = ask.to_owned();
+            draft.command_instruction = None;
+        }
+        self.status.pending = None;
+        self.status.error = None;
+        self.status.seat_ready_for_pending = false;
+        self.status.progress = None;
+        self.submit_attempted = false;
+        self.editor.update(cx, |editor, cx| {
+            editor.set_value(ask.to_owned(), window, cx);
+            editor.set_selected_range(ask.len()..ask.len(), cx);
+        });
+        self.focus_editor(window, cx);
+        cx.notify();
     }
 
     pub(crate) fn toggle_routine(&mut self, cx: &mut Context<Self>) {
@@ -372,6 +401,7 @@ impl NewWorkComposer {
             window_handle: window.window_handle(),
             routine_focus: cx.focus_handle(),
             focus_handles: ComposerPillFocusHandles {
+                close: cx.focus_handle(),
                 project: cx.focus_handle(),
                 seat: cx.focus_handle(),
                 model: model_focus.clone(),
@@ -382,6 +412,9 @@ impl NewWorkComposer {
                 voice_stop: cx.focus_handle(),
                 voice_discard: cx.focus_handle(),
                 send: cx.focus_handle(),
+                examples: (0..NEW_WORK_EXAMPLES.len())
+                    .map(|_| cx.focus_handle())
+                    .collect(),
                 recovery_actions: Vec::new(),
             },
             _editor_subscription: subscription,
@@ -509,6 +542,18 @@ impl NewWorkComposer {
             .try_global::<crate::voice_preferences::VoicePreferences>()
             .is_none_or(|preferences| preferences.hold_to_talk);
         ComposerPillHandlers {
+            close: Some(Rc::new(cx.listener(|this, _, window, cx| {
+                this.close(window, cx);
+            }))),
+            examples: NEW_WORK_EXAMPLES
+                .iter()
+                .map(|example| {
+                    let ask = (*example).to_owned();
+                    Rc::new(cx.listener(move |this, _, window, cx| {
+                        this.fill_example(&ask, window, cx);
+                    })) as crate::composer_pill::Listener
+                })
+                .collect(),
             project: Some(Rc::new(
                 cx.listener(|this, _, window, cx| this.next_project(window, cx)),
             )),
@@ -630,6 +675,8 @@ impl Render for NewWorkComposer {
         let model_status = model_status(model_picker);
         let pill = ComposerPill::new(ComposerPillProps {
             id_prefix: "new-work".to_owned(),
+            title: Some("New work".to_owned()),
+            show_examples: true,
             editor: self.editor.clone(),
             input_label: "Describe the work".to_owned(),
             send_label: "Send work".to_owned(),
@@ -803,6 +850,27 @@ mod tests {
                     .focus_handle
                     .contains_focused(window, cx)
             );
+        });
+    }
+
+    #[gpui::test]
+    fn example_fills_the_selected_project_draft(test_cx: &mut gpui::TestAppContext) {
+        test_cx.update(gpui_kit::init);
+        let (_root, _executor, data) = close_test_data();
+        let project = data.project();
+        let (harness, window) = close_test_harness(test_cx, &data);
+        let composer = window.update(|_, cx| harness.read(cx).composer.clone());
+
+        window.update(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.status.selected_project = Some(project);
+                composer.fill_example("Fix a bug", window, cx);
+                assert_eq!(composer.editor.read(cx).value(), "Fix a bug");
+                let draft = composer.drafts.get(&project).expect("selected draft");
+                assert_eq!(draft.ask, "Fix a bug");
+                assert!(draft.command_instruction.is_none());
+                assert!(!composer.status.submitting);
+            });
         });
     }
 

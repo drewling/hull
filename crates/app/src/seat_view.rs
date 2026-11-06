@@ -383,8 +383,9 @@ impl SeatView {
             restoring_draft: None,
             send_blocked_placeholder: false,
             _editor_subscription: editor_subscription,
-            schedule_focus: composer_focus,
+            schedule_focus: composer_focus.clone(),
             composer_focus_handles: ComposerPillFocusHandles {
+                close: composer_focus.clone(),
                 project: cx.focus_handle(),
                 seat: cx.focus_handle(),
                 model: cx.focus_handle(),
@@ -397,6 +398,7 @@ impl SeatView {
                 voice_stop: cx.focus_handle(),
                 voice_discard: cx.focus_handle(),
                 send: cx.focus_handle(),
+                examples: Vec::new(),
                 recovery_actions: Vec::new(),
             },
             window_handle,

@@ -232,4 +232,72 @@ mod tests {
             ));
         });
     }
+
+    #[gpui::test]
+    fn escape_stops_recording_without_discarding_partial_text(test_cx: &mut gpui::TestAppContext) {
+        test_cx.executor().allow_parking();
+        test_cx.update(gpui_kit::init);
+        test_cx.update(|cx| cx.set_global(KeymapState::default()));
+        let (_root, _executor, data, project) = voice_monitor_test_data();
+        let session = VoiceSessionId::new();
+        let partial_text = "partial transcript";
+        let (harness, window) = test_cx.add_window_view(|window, cx| {
+            let shell = cx.new(|cx| {
+                AppShell::new(
+                    window,
+                    cx,
+                    crate::launch::AppLaunch {
+                        data_dir: None,
+                        fixture: Some(crate::fixtures::fixture_snapshot(
+                            crate::fixtures::AppScreen::NoSeats,
+                        )),
+                        capture_decision: None,
+                        capture_answered: false,
+                    },
+                )
+            });
+            let shell_ref = shell.downgrade();
+            let composer = cx.new(|cx| {
+                let mut composer =
+                    NewWorkComposer::new_closed_for_test(data.clone(), shell_ref, window, cx);
+                composer.open = true;
+                composer.status.selected_project = Some(project);
+                composer.voice.attempt = 1;
+                composer.voice.context = Some(crate::voice_capture::VoiceContext {
+                    attempt: 1,
+                    target: VoiceTarget::new_work(
+                        project,
+                        None,
+                        composer.voice_target_id,
+                        composer.draft_revision,
+                    ),
+                    cancellation: VoiceCancellation::new(),
+                    selection: 0..0,
+                    previous_text: partial_text.to_owned(),
+                });
+                composer.voice.state = VoiceState::Recording {
+                    session,
+                    started: Instant::now(),
+                };
+                composer.editor.update(cx, |editor, cx| {
+                    editor.set_value(partial_text.to_owned(), window, cx);
+                });
+                composer.focus_editor(window, cx);
+                composer
+            });
+            VoiceMonitorHarness { composer }
+        });
+
+        window.simulate_keystrokes("escape");
+
+        window.update(|_, cx| {
+            let composer = harness.read(cx).composer.read(cx);
+            assert!(composer.is_open());
+            assert!(matches!(
+                &composer.voice.state,
+                VoiceState::Transcribing { .. } | VoiceState::Failed
+            ));
+            assert_eq!(composer.editor.read(cx).value(), partial_text);
+        });
+    }
 }

@@ -19,7 +19,7 @@ use hull_core::SeatModelTarget;
 use crate::hull_spinner::{hull_spinner, hull_spinner_inked};
 use crate::keymap::{self, ActionId, KeymapState};
 use crate::theme::{
-    COMPOSER_ACTION_SIZE, COMPOSER_INPUT_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS,
+    BODY_SIZE, COMPOSER_ACTION_SIZE, COMPOSER_INPUT_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS,
     HULL_SPINNER_INLINE_SIZE, ICON_SIZE_SM, META_SIZE, RECOVERY_NOTICE_MIN_MESSAGE_WIDTH,
     SURFACE_RADIUS, Theme, spacing,
 };
@@ -37,6 +37,8 @@ const APPROX_CHARS_PER_LINE: usize = 72;
 const CHIP_LABEL_MAX_CHARS: usize = 29;
 const CHIP_MAX_WIDTH: f32 = 240.0;
 const CHIP_LABEL_MAX_WIDTH: f32 = 184.0;
+pub(crate) const NEW_WORK_EXAMPLES: [&str; 3] =
+    ["Fix a bug", "Review a change", "Explain this project"];
 
 fn progress_indicator(progress: String, theme: &Theme) -> impl IntoElement {
     div()
@@ -68,6 +70,7 @@ pub(crate) struct ModelPickerChoice {
 
 #[derive(Clone)]
 pub(crate) struct ComposerPillFocusHandles {
+    pub close: FocusHandle,
     pub project: FocusHandle,
     pub seat: FocusHandle,
     pub model: FocusHandle,
@@ -78,6 +81,7 @@ pub(crate) struct ComposerPillFocusHandles {
     pub voice_stop: FocusHandle,
     pub voice_discard: FocusHandle,
     pub send: FocusHandle,
+    pub examples: Vec<FocusHandle>,
     pub recovery_actions: Vec<FocusHandle>,
 }
 
@@ -169,6 +173,8 @@ fn move_composer_focus(
 #[allow(clippy::struct_excessive_bools)] // Independent control visibility and state belong to the parent.
 pub(crate) struct ComposerPillProps {
     pub id_prefix: String,
+    pub title: Option<String>,
+    pub show_examples: bool,
     pub editor: Entity<TextareaState>,
     pub input_label: String,
     pub send_label: String,
@@ -204,6 +210,8 @@ pub(crate) struct ComposerPillProps {
 /// Parent-owned actions keep runtime and store access outside this presentation component.
 #[derive(Clone, Default)]
 pub(crate) struct ComposerPillHandlers {
+    pub close: Option<Listener>,
+    pub examples: Vec<Listener>,
     pub project: Option<Listener>,
     pub seat: Option<Listener>,
     pub model: Option<Listener>,
@@ -241,6 +249,7 @@ pub(crate) struct ComposerPill {
 #[derive(Debug, Eq, PartialEq)]
 struct ComposerPillPresentation {
     lines: usize,
+    ask_is_empty: bool,
     send_disabled: bool,
     send_accessibility_label: String,
 }
@@ -276,6 +285,7 @@ fn presentation(
     };
     ComposerPillPresentation {
         lines,
+        ask_is_empty,
         send_disabled,
         send_accessibility_label,
     }
@@ -782,9 +792,14 @@ impl ComposerPill {
         &self,
         presentation: &ComposerPillPresentation,
         recovery_focus: &[FocusHandle],
+        examples_visible: bool,
+        examples_interactive: bool,
         cx: &mut App,
     ) -> Vec<FocusHandle> {
         let mut order = Vec::new();
+        if self.props.title.is_some() && self.handlers.close.is_some() {
+            order.push(self.props.focus_handles.close.clone());
+        }
         if self
             .props
             .recovery_notice
@@ -841,6 +856,17 @@ impl ComposerPill {
         }
         if !presentation.send_disabled && self.handlers.send.is_some() {
             order.push(self.props.focus_handles.send.clone());
+        }
+        if examples_visible && examples_interactive {
+            order.extend(
+                self.props
+                    .focus_handles
+                    .examples
+                    .iter()
+                    .take(NEW_WORK_EXAMPLES.len())
+                    .zip(self.handlers.examples.iter())
+                    .map(|(focus, _)| focus.clone()),
+            );
         }
         order
     }
@@ -1216,7 +1242,9 @@ fn composer_container(
     id: String,
     max_width: f32,
     recovery_notice: Option<gpui::AnyElement>,
+    title: Option<gpui::AnyElement>,
     pill: impl IntoElement,
+    examples: Vec<gpui::AnyElement>,
     focus_order: Vec<FocusHandle>,
     focus_mode: ComposerFocusMode,
     capture_handler: Option<KeyListener>,
@@ -1229,8 +1257,10 @@ fn composer_container(
         .flex()
         .flex_col()
         .gap(px(spacing::XS))
+        .when_some(title, gpui::ParentElement::child)
         .when_some(recovery_notice, gpui::ParentElement::child)
-        .child(pill);
+        .child(pill)
+        .children(examples);
     ComposerPill::attach_focus_handlers(composer, focus_order, focus_mode, capture_handler)
         .into_any_element()
 }
@@ -1264,6 +1294,8 @@ impl RenderOnce for ComposerPill {
         self.configure_send_accessibility_label(&ask, &mut presentation);
         let editor_height =
             px(std::iter::repeat_n(LINE_HEIGHT, presentation.lines).sum::<f32>() + 12.0);
+        let examples_visible = self.props.show_examples && presentation.ask_is_empty;
+        let examples_interactive = examples_visible && !voice_busy && !self.props.sending;
         let id = |suffix: &str| format!("{}.{}", self.props.id_prefix, suffix);
         let (schedule_shortcut, dictate_shortcut) = toolbar_shortcuts(cx);
         let toolbar = self.toolbar(
@@ -1276,10 +1308,101 @@ impl RenderOnce for ComposerPill {
         let focus_order = self.focus_order(
             &presentation,
             &self.props.focus_handles.recovery_actions,
+            examples_visible,
+            examples_interactive,
             cx,
         );
         let status_messages = self.status_messages(window, &theme, cx.reduce_motion());
         let recovery_notice = Self::recovery_notice_element(&self.props, &theme);
+        let title = self.props.title.clone().map(|title| {
+            let close_focus = &self.props.focus_handles.close;
+            let close_handler = self.handlers.close.clone();
+            let close_id = id("close");
+            let close_click_handler = close_handler.clone();
+            let close = Button::new(close_id.clone())
+                .accessibility_id(close_id)
+                .accessibility_label("Close New work")
+                .icon(IconName::Close)
+                .small()
+                .ghost()
+                .tooltip("Close (Esc)")
+                .tab_stop(false)
+                .on_click(move |event, window, cx| {
+                    if let Some(handler) = &close_click_handler {
+                        handler(event, window, cx);
+                    }
+                });
+            let close = if close_handler.is_some() {
+                Self::focusable_control(
+                    close.into_any_element(),
+                    close_focus,
+                    window,
+                    &theme,
+                    close_handler,
+                )
+            } else {
+                close.into_any_element()
+            };
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_size(px(BODY_SIZE))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.text)
+                        .child(title),
+                )
+                .child(close)
+                .into_any_element()
+        });
+        let examples = if examples_visible {
+            NEW_WORK_EXAMPLES
+                .iter()
+                .enumerate()
+                .map(|(index, label)| {
+                    let handler = self.handlers.examples.get(index).cloned();
+                    let click_handler = handler.clone();
+                    let button_id = id(&format!("example-{index}"));
+                    let button = Button::new(button_id.clone())
+                        .accessibility_id(button_id)
+                        .label(*label)
+                        .small()
+                        .ghost()
+                        .rounded(px(CONTROL_RADIUS))
+                        .h(px(CONTROL_HEIGHT_SM))
+                        .px(px(spacing::SM))
+                        .border_1()
+                        .border_color(theme.border)
+                        .text_color(theme.text_muted)
+                        .tab_stop(false)
+                        .disabled(!examples_interactive || handler.is_none())
+                        .on_click(move |event, window, cx| {
+                            if let Some(handler) = &click_handler {
+                                handler(event, window, cx);
+                            }
+                        });
+                    if examples_interactive
+                        && handler.is_some()
+                        && let Some(focus) = self.props.focus_handles.examples.get(index)
+                    {
+                        Self::focusable_control(
+                            button.into_any_element(),
+                            focus,
+                            window,
+                            &theme,
+                            self.handlers.examples.get(index).cloned(),
+                        )
+                    } else {
+                        button.into_any_element()
+                    }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
 
         let mut pill = div()
             .id(id("surface"))
@@ -1336,7 +1459,9 @@ impl RenderOnce for ComposerPill {
             id("composer"),
             self.props.max_width,
             recovery_notice,
+            title,
             pill,
+            examples,
             focus_order,
             self.props.focus_mode,
             self.handlers.capture_key_down,
