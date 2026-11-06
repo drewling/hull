@@ -51,7 +51,7 @@ jobs:
 
             conclusion=$(gh api \
               "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$head_sha&event=pull_request&per_page=100" \
-              | jq --arg sha "$head_sha" --argjson number "$number" \
+              | jq -r --arg sha "$head_sha" --argjson number "$number" \
                 '[.workflow_runs[] | select(.head_sha == $sha and .event == "pull_request" and any(.pull_requests[]?; .number == $number and .head.sha == $sha and .base.ref == "staging"))] | sort_by([.run_number, .run_attempt]) | last | [.status // "", .conclusion // ""] | @tsv')
             IFS=$'\t' read -r run_status conclusion <<< "$conclusion"
             [[ "$run_status" == completed && "$conclusion" == success ]] || continue
