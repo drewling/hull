@@ -15,7 +15,7 @@ use crate::{
         ComposerFocusMode, ComposerPill, ComposerPillFocusHandles, ComposerPillHandlers,
         ComposerPillProps, ModelChipState,
     },
-    theme::{COMPOSER_MAX_WIDTH, Theme},
+    theme::{COMPOSER_MAX_WIDTH, TITLE_SIZE, Theme},
     voice_controls::{RecordingCancelVisibility, VoiceControlState},
 };
 
@@ -158,6 +158,7 @@ impl Render for NewWorkRecordingFixture {
             show_examples: true,
             editor: self.editor.clone(),
             input_label: "Describe the work".to_owned(),
+            input_size: TITLE_SIZE,
             send_label: "Send work".to_owned(),
             empty_send_label: "Send work unavailable: Write a task to start".to_owned(),
             project: Some("Hull".to_owned()),
