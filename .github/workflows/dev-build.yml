@@ -110,4 +110,4 @@ jobs:
         run: |
           export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
           scripts/ui-capture/dev.sh build
-          cargo build -p hull-runtime --example capture_seed
+          CARGO_TARGET_DIR="${HULL_DEV_TARGET:-$HOME/.hull-target-dev}" cargo build -p hull-runtime --example capture_seed
