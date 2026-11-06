@@ -1003,10 +1003,7 @@ impl RuntimeProjectData {
             None,
         )
         .await
-        .map_err(|error| {
-            error.report(self.project);
-            error.to_string()
-        })
+        .map_err(|error| error.to_string())
         .map(SeatMessageResult::Started)
     }
 
