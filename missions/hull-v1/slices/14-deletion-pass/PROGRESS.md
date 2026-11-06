@@ -138,7 +138,7 @@ Advisory only. This audit changes no code or authority document and is not autho
 
 The earlier wording proposals for GOAL.md, PRODUCT.md and DECISIONS.md are rejected and removed. PRODUCT.md line 18 and DECISIONS.md line 21 now carry the approved wording. GOAL.md line 11 and DECISIONS.md line 22 are unchanged, and alpha makes no crash-proof guarantees. Kept regardless: tool-effect intent and uncertain-effect no-replay, the kernel file lock, the cancellation token with attempt ID, and kill, restart and lost-result behavior. Each box needs the owner's own proof before it is ticked.
 
-- [ ] R1. Mirror tests: Runtime and providers core-impl-3, Store core-impl-2, App ui-impl, decisions ui-impl-2.
+- [x] R1. Mirror tests: Runtime and providers core-impl-3, Store core-impl-2, App ui-impl, decisions ui-impl-2. Audit closed with merged PR #1851 (Runtime) and #1852 (App); the distinct Waiting-tab label coverage remains.
 - [ ] R2. Seat start eligibility and `WorkStartError`: core-runtime-split.
 - [ ] R3. Owner generations, leases and fences: core-impl, Store first, then Runtime.
 - [ ] R4. Receipts, admission and payload digests: core-store-split, after the take-control deletion lands.
