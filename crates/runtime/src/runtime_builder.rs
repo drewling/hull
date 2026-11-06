@@ -277,7 +277,7 @@ impl Runtime {
                 #[cfg(test)]
                 #[cfg(test)]
                 #[cfg(test)]
-                wake_after_claim_hook: Mutex::new(None),
+                wake_before_admission_hook: Mutex::new(None),
                 #[cfg(test)]
                 cli_task_created_hook: Mutex::new(None),
                 #[cfg(test)]
