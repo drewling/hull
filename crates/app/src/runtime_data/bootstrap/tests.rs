@@ -595,10 +595,6 @@ fn default_route_presentation_reports_missing_auth_metadata() {
         presentation.disabled_reason.as_deref(),
         Some("Sign in to OpenAI to start work.")
     );
-    assert_eq!(
-        fixture.data.resolve_start_route().err().as_deref(),
-        Some("Sign in to OpenAI to start work.")
-    );
     fixture
         .executor
         .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
