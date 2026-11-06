@@ -121,6 +121,7 @@ pub(crate) enum ComposerFocusMode {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ModelChipState {
     Ready,
+    Quiet,
     Loading,
     Unavailable,
 }
@@ -154,7 +155,10 @@ fn model_focus_target(
         } else {
             has_provider_settings_handler.then_some(ModelFocusTarget::ProviderSettings)
         }
-    } else if state == ModelChipState::Ready && model_picker_enabled && has_model_menu_handler {
+    } else if matches!(state, ModelChipState::Ready | ModelChipState::Quiet)
+        && model_picker_enabled
+        && has_model_menu_handler
+    {
         Some(ModelFocusTarget::Picker)
     } else {
         None
@@ -1681,6 +1685,16 @@ mod tests {
         assert_eq!(
             model_focus_target(
                 ModelChipState::Ready,
+                true,
+                true,
+                true,
+                UnavailablePickerPolicy::PreferProviderSettings,
+            ),
+            Some(ModelFocusTarget::Picker)
+        );
+        assert_eq!(
+            model_focus_target(
+                ModelChipState::Quiet,
                 true,
                 true,
                 true,

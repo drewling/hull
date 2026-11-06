@@ -335,6 +335,8 @@ impl SeatView {
     }
 
     fn composer_pill(&mut self, window: &mut Window, cx: &mut Context<Self>) -> ComposerPill {
+        let feedback = self.composer_control_feedback();
+        let is_run_unknown = super::unknown_run_blocks_send(&self.seat.current_run);
         let (voice_state, voice_status) = self.voice_presentation(cx);
         let voice_unavailable = self.voice_model_availability.is_missing();
         self.model_picker.update(cx, |picker, cx| {
@@ -342,6 +344,8 @@ impl SeatView {
         });
         let recovery_notice = self.recovery_notice(cx);
         let has_recovery_notice = recovery_notice.is_some();
+        let provider_recovery_primary =
+            !is_run_unknown && self.provider_recovery_blocks_send_now(cx);
         self.sync_recovery_focus(recovery_notice.as_ref(), window, cx);
         self.sync_send_blocked_placeholder(window, cx);
         let model_picker = self.model_picker.read(cx);
@@ -362,7 +366,11 @@ impl SeatView {
             seat: None,
             show_model_chip: true,
             model: model_picker.label(),
-            model_chip_state: model_picker.chip_state(),
+            model_chip_state: if provider_recovery_primary {
+                crate::composer_pill::ModelChipState::Quiet
+            } else {
+                model_picker.chip_state()
+            },
             model_status_quiet: false,
             model_status: None,
             reserve_model_status_line: false,
@@ -376,30 +384,34 @@ impl SeatView {
                 .or_else(|| model_picker.credential_notice.clone()),
             recovery_notice,
             error: self
-                .composer_error
+                .control_error
                 .clone()
+                .or(feedback.inline_notice)
+                .or_else(|| self.composer_error.clone())
                 .or_else(|| self.active_stop_error())
                 .or_else(|| {
                     (!has_recovery_notice)
                         .then(|| model_picker.error.clone())
                         .flatten()
                 }),
-            send_disabled_reason: Self::model_load_disabled_reason(model_picker)
-                .or_else(|| {
-                    super::unknown_run_blocks_send(&self.seat.current_run)
-                        .then(|| super::unknown_run_send_message(&self.seat.display_name))
-                })
-                .or_else(|| {
-                    self.provider_recovery
-                        .as_ref()
-                        .filter(|_| !model_picker.is_loading())
-                        .filter(|recovery| recovery.blocks_send || self.provider_recovery_busy)
-                        .map(|recovery| recovery.message.clone())
-                }),
+            send_disabled_reason: if is_run_unknown {
+                feedback.disabled_reason.clone()
+            } else {
+                Self::model_load_disabled_reason(model_picker)
+                    .or_else(|| feedback.disabled_reason.clone())
+                    .or_else(|| {
+                        self.provider_recovery
+                            .as_ref()
+                            .filter(|_| !model_picker.is_loading())
+                            .filter(|recovery| recovery.blocks_send || self.provider_recovery_busy)
+                            .map(|recovery| recovery.message.clone())
+                    })
+            },
             notice: self.composer_notice.clone().or_else(|| {
                 (!has_recovery_notice)
                     .then(|| model_picker.notice())
                     .flatten()
+                    .or(feedback.notice)
             }),
             progress: None,
             sending: self.composer_sending,
@@ -476,7 +488,8 @@ impl Render for SeatView {
 impl SeatView {
     /// Typing stays possible so drafts keep saving, but the placeholder says what to do first.
     fn sync_send_blocked_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let send_blocked = self.provider_recovery_blocks_send_now(cx);
+        let send_blocked = !super::unknown_run_blocks_send(&self.seat.current_run)
+            && self.provider_recovery_blocks_send_now(cx);
         if send_blocked == self.send_blocked_placeholder {
             return;
         }
@@ -497,15 +510,14 @@ impl SeatView {
             && self
                 .provider_recovery
                 .as_ref()
-                .is_some_and(|recovery| recovery.blocks_send)
+                .is_some_and(|recovery| recovery.blocks_send || self.provider_recovery_busy)
     }
 
     fn recovery_notice(&self, cx: &mut Context<Self>) -> Option<ComposerRecoveryNotice> {
         let is_run_unknown = matches!(&self.seat.current_run, hull_core::ViewAvailability::Unknown);
         // The route is unknown until the saved model selection loads, so say nothing yet.
         let model_loading = self.model_picker.read(cx).is_loading();
-        let mut notice = self
-            .provider_recovery
+        let mut notice = self.provider_recovery
             .as_ref()
             .filter(|_| !model_loading)
             .map(|recovery| ComposerRecoveryNotice {

@@ -923,6 +923,10 @@ impl SeatView {
         cost_label(&self.seat.usage)
     }
 
+    pub(crate) fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor.read(cx).focus_handle(cx).focus(window, cx);
+    }
+
     fn send_message(&mut self, cx: &mut Context<Self>) {
         let submitted_draft = self.editor.read(cx).value().to_string();
         let message = submitted_draft.trim().to_owned();
@@ -1205,6 +1209,40 @@ mod tests {
             epoch: 1,
         };
         (runtime, data, target, seat)
+    }
+
+    #[gpui::test]
+    fn focusing_a_seat_opens_keyboard_focus_in_the_composer(test_cx: &mut gpui::TestAppContext) {
+        test_cx.update(gpui_kit::init);
+        let root = tempfile::tempdir().expect("test data directory");
+        let executor = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("test executor starts");
+        let (runtime, data, target, seat) = send_test_fixture(root.path(), &executor);
+        let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
+        let (harness, window) = test_cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| SeatView::new(data, None, target, seat, &theme, window, cx));
+            SeatViewFocusHarness { view }
+        });
+        let view = window.update(|_, cx| harness.read(cx).view.clone());
+
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            view.update(cx, |view, cx| view.focus_composer(window, cx));
+            assert!(
+                view.read(cx)
+                    .editor
+                    .read(cx)
+                    .focus_handle(cx)
+                    .is_focused(window),
+                "the composer editor owns focus after opening a seat"
+            );
+        });
+
+        drop(view);
+        drop(runtime);
+        drop(executor);
     }
 
     #[gpui::test]
@@ -1785,11 +1823,10 @@ mod tests {
             work_plan_focused,
             "Reverse tab order reaches the semantic Work plan button"
         );
-        let work_plan_focused = test_cx.update(|window, _| {
+        let ready_plan_has_no_refresh = test_cx.update(|window, _| {
             gpui_kit::base::test_support::snapshots(window)
                 .into_iter()
-                .find(|snapshot| snapshot.focused() == Some(true))
-                .map(|snapshot| (snapshot.label().map(str::to_owned), snapshot.role()))
+                .all(|snapshot| snapshot.label() != Some("Retry loading saved steps"))
         });
         assert_eq!(
             work_plan_focused,
@@ -1798,6 +1835,10 @@ mod tests {
                 Some(gpui::Role::Button)
             )),
             "the Work plan control remains a semantic button"
+        );
+        assert!(
+            ready_plan_has_no_refresh,
+            "a successfully loaded plan does not expose Retry"
         );
         let space = gpui::Keystroke::parse("space").expect("valid Space key");
         test_cx.simulate_event(gpui::KeyDownEvent {
