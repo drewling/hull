@@ -1,7 +1,5 @@
 //! Bounded, virtualized transcript for one selected seat run.
 mod activity;
-#[cfg(feature = "offscreen-capture")]
-pub(crate) mod capture;
 #[cfg(test)]
 mod copy_tests;
 mod toolbar;
@@ -499,10 +497,6 @@ impl TranscriptView {
                 let _ = weak.update(cx, TranscriptView::request_older_run);
             }
         });
-        #[cfg(feature = "offscreen-capture")]
-        if capture::install(&mut view, cx) {
-            return view;
-        }
         view.load_history(cx);
         view
     }

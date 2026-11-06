@@ -47,9 +47,7 @@ pub(super) fn initial_destination(launch: &AppLaunch) -> AppDestination {
     let fixture_mode = launch.fixture.is_some();
     #[cfg(not(any(test, feature = "offscreen-capture")))]
     let fixture_mode = false;
-    if launch.capture_decision.is_some() {
-        AppDestination::Inbox
-    } else if fixture_mode {
+    if fixture_mode {
         AppDestination::Seats
     } else {
         AppDestination::ProjectHome
@@ -217,11 +215,7 @@ impl AppShell {
             && let Some(data) = self.runtime_data.clone()
         {
             let project_scope = self.destination.project_inbox_scope();
-            let filter = if self.capture_answered && project_scope.is_none() {
-                hull_runtime::DecisionInboxFilter::Answered
-            } else {
-                hull_runtime::DecisionInboxFilter::WaitingOnYou
-            };
+            let filter = hull_runtime::DecisionInboxFilter::WaitingOnYou;
             let inbox = cx.new(|cx| {
                 let mut view = match project_scope {
                     Some(project) => crate::decisions_view::DecisionsView::new_scoped(
@@ -259,9 +253,6 @@ impl AppShell {
                 },
             ));
             self.inbox = Some(inbox);
-            if let (Some(inbox), Some(decision)) = (&self.inbox, self.capture_decision.take()) {
-                inbox.update(cx, |inbox, cx| inbox.open_decision(None, decision, cx));
-            }
             self.refresh_inbox_count(cx);
         }
     }
