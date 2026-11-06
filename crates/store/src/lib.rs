@@ -108,10 +108,9 @@ pub use manual_context_compaction::{
     ManualContextCheckpointRequestInput, ManualContextCheckpointSourceSnapshot,
     ManualContextCheckpointTranscriptSummary,
 };
-/// Bounded project-scoped Active-work candidates and their durable read cursor.
+/// Complete project-scoped Active-work candidates and their durable read cursor.
 pub use project_active_work::{
-    MAX_PROJECT_ACTIVE_WORK_ITEMS, PendingWorkObligations, ProjectActiveWorkCandidate,
-    ProjectActiveWorkPage,
+    PendingWorkObligations, ProjectActiveWorkCandidate, ProjectActiveWorkPage,
 };
 pub use project_definition::{
     ImportProjectDefinition, ImportProjectDefinitionMission, ImportProjectDefinitionPod,
