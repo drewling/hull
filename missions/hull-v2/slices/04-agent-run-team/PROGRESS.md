@@ -22,11 +22,14 @@ The earlier launch on the same shared app displayed “Hull could not start” a
 
 ## Proposed acceptance scenario: lead delegates once
 
-Draft for design-architect review, not acceptance evidence. In a fresh scratch project on the shared dev build, configure the project Lead for Claude Haiku 5.5 or GPT-6 Luna at low effort. From the running App, give the Lead one short request: “Create a helper to reply ok, then report back.” If needed, set the new worker to the same low-effort model through its provider/model picker after it appears. Do not manually create or start the worker.
+Draft recipe for advisor or Tayo. This is not permission to run a model or acceptance evidence. It exercises one Lead-to-worker path, not the full Slice 04 contract.
 
-Observe the Lead create the seat and delegate, the seat appear in the sidebar, the worker run and reply “ok”, and the Lead report the actual result. Capture the build SHA, model and effort, the relevant App frame, and the Lead and worker transcript or event evidence linking the delegation to that reply. Report a failed or interrupted run as such, without claiming success from tool calls alone.
+1. Confirm the installed shared dev App's build SHA and that it contains the candidate changes. Use that App, not a newly built binary. Use a disposable project in the approved normal data directory; do not copy credentials, modify or downgrade existing data, or run CLI authentication checks against the real Keychain. If a Keychain prompt appears, do not click or retry. Leave it for Tayo and record the interruption.
+2. In the App, select Claude Haiku 5.5 or GPT-6 Luna for the project Lead, with low effort if the App exposes and confirms it. Record the displayed provider, model and effort; if effort is not visible, say it was not verified. Send exactly one short request: **“Create a helper to reply ok, then report back.”** Do not manually create or start the worker. If the worker appears but needs a model selection, use its provider/model picker and record the selection.
+3. Observe the Lead create the seat and delegate, the new seat appear in the sidebar, the worker run and actually reply “ok”, and the Lead report that result. Capture the full App frame and Lead and worker transcript or event evidence that connects the delegated work to the worker reply and Lead report. Record the build SHA, project, provider/model, effort visibility and exact observed output. A tool call or queued task alone is not a completed delegation.
+4. Record success, failure or interruption without retrying the prompt unless separately authorized. Leave the disposable project intact and close the proof App when finished. Do not claim success if any link in the sequence is missing.
 
-This single scenario demonstrates only the observed lead-to-worker path. It does not prove reusable seat-purpose prompts, worker authority denial, handoff/retry, briefing, restart recovery or the full Slice 04 contract. Keep those proof boxes open until separately demonstrated.
+This scenario does not prove reusable seat-purpose prompts, worker authority denial, handoff/retry, briefing, restart recovery or the full Slice 04 contract. The deterministic worker-denial check is recorded above. Keep the composite proof box open unless all of its separate requirements are demonstrated.
 
 ## Open gaps
 
