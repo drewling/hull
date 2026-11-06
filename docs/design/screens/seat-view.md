@@ -58,3 +58,5 @@ No raw `px(11.)`, `px(12.)` or `px(16.)` in the view. Spacing uses `spacing::*` 
 ## Keyboard
 
 Opening a seat focuses the composer. ⌘⇧T takes control or hands back. Tab order: Hand back (when shown), overflow, plan strip, chat, recovery actions (including Refresh when run status is unknown), composer editor and controls. Escape in the composer moves focus to the chat, where J and K move between messages and Escape again returns to the sidebar. The overflow menu opens with Enter or Space and closes with Escape, returning focus to its button.
+
+**Saved summary note (opened).** The opened summary sits under its "Context compacted" divider in a contained note: `surface` fill (not `raised`, which equals `bg` in light), 1 px `border`, `SURFACE_RADIUS`, `spacing::SM` padding, indented to the chat column, body text in `text_muted` at `BODY_SIZE`. The "Hide summary" toggle stays above it, outside the box. No "System" label and no model prompt line (hide "Earlier conversation summary..." and any "Summarize the conversation..." line before display). A long summary scrolls inside the note after about 12 lines. Check light and dark: the box edge must be visible in both.
