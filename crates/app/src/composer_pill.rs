@@ -190,8 +190,10 @@ pub(crate) struct ComposerPillProps {
     pub routine_selected: bool,
     pub project: Option<String>,
     pub seat: Option<String>,
+    pub show_model_chip: bool,
     pub model: String,
     pub model_chip_state: ModelChipState,
+    pub model_status_quiet: bool,
     pub model_status: Option<String>,
     pub reserve_model_status_line: bool,
     pub model_choices: Vec<ModelPickerChoice>,
@@ -456,9 +458,8 @@ impl ComposerPill {
     ) -> impl IntoElement {
         let button = Button::new(id.clone())
             .accessibility_id(id)
-            .accessibility_label("Routine")
-            .label("Routine")
-            .icon(IconName::Calendar)
+            .accessibility_label("Run now")
+            .label("Run now")
             .small()
             .ghost()
             .rounded(px(CONTROL_RADIUS))
@@ -470,10 +471,17 @@ impl ComposerPill {
             .when(selected, |button| {
                 button
                     .bg(theme.selected)
-                    .border_color(theme.accent)
-                    .text_color(theme.accent)
+                    .border_color(theme.border)
+                    .text_color(theme.text)
             })
-            .tooltip("Send this prompt to the project lead as routine intent")
+            .hover(|style| {
+                style.bg(if selected {
+                    theme.selected
+                } else {
+                    theme.hover
+                })
+            })
+            .tooltip("Run now")
             .disabled(handler.is_none())
             .tab_stop(false)
             .when_some(handler, |button, handler| {
@@ -507,6 +515,7 @@ impl ComposerPill {
 
     fn schedule_button(
         id: String,
+        selected: bool,
         handler: Option<Listener>,
         key_handler: Option<KeyListener>,
         focus: &FocusHandle,
@@ -514,13 +523,30 @@ impl ComposerPill {
     ) -> impl IntoElement {
         let button = Button::new(id.clone())
             .accessibility_id(id)
-            .accessibility_label("Schedule this work")
-            .icon(IconName::Calendar)
-            .size(px(COMPOSER_ACTION_SIZE))
+            .accessibility_label("Schedule")
+            .label("Schedule")
+            .small()
+            .rounded(px(CONTROL_RADIUS))
+            .h(px(CONTROL_HEIGHT_SM))
+            .toggled(selected)
+            .selected(selected)
             .ghost()
-            .rounded_full()
-            .focus(|style| style.border_1().border_color(theme.focus))
-            .tooltip("Create a routine from this work")
+            .border_1()
+            .border_color(theme.border.opacity(0.))
+            .when(selected, |button| {
+                button
+                    .bg(theme.selected)
+                    .border_color(theme.border)
+                    .text_color(theme.text)
+            })
+            .hover(|style| {
+                style.bg(if selected {
+                    theme.selected
+                } else {
+                    theme.hover
+                })
+            })
+            .tooltip("Run on a schedule")
             .disabled(handler.is_none())
             .tab_stop(false)
             .when_some(handler, |button, handler| {
@@ -529,7 +555,12 @@ impl ComposerPill {
         div()
             .track_focus(focus)
             .tab_stop(true)
-            .focus(|style| style.border_1().border_color(theme.focus).rounded_full())
+            .focus(|style| {
+                style
+                    .border_1()
+                    .border_color(theme.focus)
+                    .rounded(px(CONTROL_RADIUS))
+            })
             .on_key_down(move |event, window, cx| {
                 if !event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
                     if let Some(handler) = &key_handler {
@@ -585,7 +616,7 @@ impl ComposerPill {
         let seat_focus = seat_handler.as_ref().map(|_| &focus_handles.seat);
         let send_button = self.send_control(window, theme, presentation);
 
-        let selectors = div()
+        let mut selectors = div()
             .flex()
             .items_center()
             .gap(px(spacing::ICON_GAP))
@@ -612,8 +643,9 @@ impl ComposerPill {
                     window,
                     theme,
                 ))
-            })
-            .child(if self.props.model_picker_enabled {
+            });
+        if self.props.show_model_chip {
+            selectors = selectors.child(if self.props.model_picker_enabled {
                 self.model_chip(window, theme)
             } else {
                 Self::chip(
@@ -627,6 +659,7 @@ impl ComposerPill {
                 )
                 .into_any_element()
             });
+        }
         let actions = div()
             .flex()
             .items_center()
@@ -636,25 +669,26 @@ impl ComposerPill {
             .when_some(self.props.progress.clone(), |this, progress| {
                 this.child(progress_indicator(progress, theme))
             })
-            .when(self.props.show_schedule, |this| {
-                this.child(Self::schedule_button(
-                    id("schedule"),
-                    self.handlers.schedule.clone(),
-                    self.handlers.schedule_key.clone(),
-                    &self.props.schedule_focus,
-                    theme,
-                ))
-            })
             .when(self.props.show_routine, |this| {
                 this.child(Self::routine_button(
                     id("routine"),
-                    self.props.routine_selected,
+                    !self.props.routine_selected,
                     self.handlers.routine.clone(),
                     self.handlers.routine_key.clone(),
                     &self.props.routine_focus,
                     window,
                     theme,
                 ))
+                .when(self.props.show_schedule, |this| {
+                    this.child(Self::schedule_button(
+                        id("schedule"),
+                        self.props.routine_selected,
+                        self.handlers.schedule.clone(),
+                        self.handlers.schedule_key.clone(),
+                        &self.props.schedule_focus,
+                        theme,
+                    ))
+                })
             })
             .when_some(
                 self.voice_control_group(&id, dictate_shortcut, window, theme),
@@ -814,11 +848,11 @@ impl ComposerPill {
             order.extend(recovery_focus.iter().cloned());
         }
         order.push(self.props.editor.read(cx).focus_handle(cx));
-        if self.props.show_schedule && self.handlers.schedule.is_some() {
-            order.push(self.props.schedule_focus.clone());
-        }
         if self.props.show_routine && self.handlers.routine.is_some() {
             order.push(self.props.routine_focus.clone());
+        }
+        if self.props.show_schedule && self.handlers.schedule.is_some() {
+            order.push(self.props.schedule_focus.clone());
         }
         if self.handlers.project.is_some() {
             order.push(self.props.focus_handles.project.clone());
@@ -947,7 +981,8 @@ impl ComposerPill {
 
     fn model_status_message(&self, window: &Window, theme: &Theme) -> Option<gpui::AnyElement> {
         if self.props.reserve_model_status_line || self.props.model_status.is_some() {
-            let warning = self.props.model_chip_state == ModelChipState::Unavailable;
+            let warning = self.props.model_chip_state == ModelChipState::Unavailable
+                && !self.props.model_status_quiet;
             let mut row = div()
                 .id(format!("{}.model-status", self.props.id_prefix))
                 .debug_selector(|| "model-status-row".to_owned())
@@ -977,7 +1012,9 @@ impl ComposerPill {
             } else {
                 row = row.child(div().flex_1().min_w_0());
             }
-            if warning && let Some(handler) = self.handlers.open_provider_settings.clone() {
+            if self.props.model_chip_state == ModelChipState::Unavailable
+                && let Some(handler) = self.handlers.open_provider_settings.clone()
+            {
                 let key_handler = handler.clone();
                 let focus = &self.props.focus_handles.provider_settings;
                 let button_id = format!("{}.provider-sign-in", self.props.id_prefix);
@@ -992,7 +1029,11 @@ impl ComposerPill {
                     .h(px(CONTROL_HEIGHT_SM))
                     .px(px(spacing::SM))
                     .text_size(px(META_SIZE))
-                    .text_color(theme.status_waiting)
+                    .text_color(if self.props.model_status_quiet {
+                        theme.text_muted
+                    } else {
+                        theme.status_waiting
+                    })
                     .tab_stop(false)
                     .on_click(move |event, window, cx| handler(event, window, cx));
                 let sign_in = div()
@@ -1156,7 +1197,6 @@ impl ComposerPill {
         }
         messages
     }
-
     pub(crate) fn recovery_notice_view(
         notice: ComposerRecoveryNotice,
         focus_handles: &[FocusHandle],
@@ -1515,7 +1555,7 @@ impl RenderOnce for ComposerPill {
             pill = pill.border_2().border_color(theme.focus);
         }
 
-        pill = pill.children(status_messages).child(toolbar);
+        pill = pill.child(toolbar).children(status_messages);
         pill = pill.when_some(
             Self::error_view(
                 self.props.error.clone(),
@@ -1550,7 +1590,6 @@ fn composer_focus_border_active(
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn actionless_recovery_notice_does_not_render_a_blank_control() {
         let notice = ComposerRecoveryNotice {
