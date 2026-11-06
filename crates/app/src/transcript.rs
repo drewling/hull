@@ -2143,11 +2143,7 @@ fn render_compaction_summary_row(
         .flex_col()
         .gap(px(crate::theme::spacing::XS))
         .px(px(crate::theme::spacing::MD))
-        .py(px(crate::theme::spacing::SM))
-        .rounded(px(crate::theme::SURFACE_RADIUS))
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.surface);
+        .py(px(crate::theme::spacing::SM));
     if divider != CompactionDivider::Hidden {
         row = row.child(render_compaction_divider(
             compaction_divider_text(committed_at, divider == CompactionDivider::Again),
@@ -2159,8 +2155,12 @@ fn render_compaction_summary_row(
         let summary_content_id = format!("transcript-compaction-summary-content-{}", key.suffix());
         let mut note = div()
             .w_full()
+            .rounded(px(crate::theme::SURFACE_RADIUS))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.surface)
             .px(px(crate::theme::spacing::SM))
-            .pb(px(crate::theme::spacing::SM))
+            .py(px(crate::theme::spacing::SM))
             .flex()
             .flex_col();
         if let Some(control) = summary_control {
@@ -3665,16 +3665,16 @@ fn compaction_summary_view(summary: &str) -> Option<CompactionSummaryView> {
 fn compaction_summary_heading(line: &str) -> Option<String> {
     let line = line.trim();
     let marker_count = line.bytes().take_while(|byte| *byte == b'#').count();
-    if (1..=6).contains(&marker_count) && line.as_bytes().get(marker_count) == Some(&b' ') {
-        let heading = line[marker_count..].trim();
-        if !heading.is_empty() {
-            return Some(heading.to_owned());
-        }
-    }
+    let heading =
+        if (1..=6).contains(&marker_count) && line.as_bytes().get(marker_count) == Some(&b' ') {
+            line[marker_count..].trim()
+        } else {
+            line
+        };
 
-    match line {
+    match heading {
         "Objective" | "Decisions" | "Done" | "In progress" | "Blockers" | "Next steps"
-        | "Relevant files" => Some(line.to_owned()),
+        | "Relevant files" => Some(heading.to_owned()),
         _ => None,
     }
 }
@@ -4111,12 +4111,27 @@ pub(crate) mod tests {
             None
         );
         assert_eq!(
-            super::compaction_summary_parts("## Objective\nKeep going.\n\n# Context\nPrior work."),
+            super::compaction_summary_parts(
+                "## Objective\nKeep going.\n\n# Next steps\nPrior work."
+            ),
             Some(vec![
                 super::CompactionSummaryPart::Heading("Objective".to_owned()),
                 super::CompactionSummaryPart::Body("Keep going.".to_owned()),
-                super::CompactionSummaryPart::Heading("Context".to_owned()),
+                super::CompactionSummaryPart::Heading("Next steps".to_owned()),
                 super::CompactionSummaryPart::Body("Prior work.".to_owned()),
+            ])
+        );
+        assert_eq!(
+            super::compaction_summary_parts("# Context\nPrior work."),
+            None
+        );
+        assert_eq!(
+            super::compaction_summary_parts("## Objective\nKeep going.\n# Context\nPrior work."),
+            Some(vec![
+                super::CompactionSummaryPart::Heading("Objective".to_owned()),
+                super::CompactionSummaryPart::Body(
+                    "Keep going.\n# Context\nPrior work.".to_owned()
+                ),
             ])
         );
     }
