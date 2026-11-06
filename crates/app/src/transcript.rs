@@ -36,10 +36,38 @@ use crate::{
 };
 
 const LIST_OVERDRAW: f32 = 180.0;
+const TRANSCRIPT_SKELETON_WIDTHS: [(f32, f32); 3] = [
+    (CHAT_COLUMN_MAX_WIDTH * 0.72, CHAT_COLUMN_MAX_WIDTH * 0.48),
+    (CHAT_COLUMN_MAX_WIDTH * 0.61, CHAT_COLUMN_MAX_WIDTH * 0.39),
+    (CHAT_COLUMN_MAX_WIDTH * 0.82, CHAT_COLUMN_MAX_WIDTH * 0.55),
+];
 
 /// The centred chat column every transcript renders into.
 fn chat_column() -> gpui::Div {
     div().w(px(CHAT_COLUMN_MAX_WIDTH)).max_w_full().h_full()
+}
+
+fn render_transcript_skeleton_message(
+    first_width: f32,
+    second_width: f32,
+    theme: &Theme,
+) -> gpui::Div {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(crate::theme::spacing::XS))
+        .child(transcript_skeleton_line(first_width, theme))
+        .child(transcript_skeleton_line(second_width, theme))
+}
+
+fn transcript_skeleton_line(width: f32, theme: &Theme) -> gpui::Div {
+    div()
+        .w(px(width))
+        .max_w_full()
+        .h(px(crate::theme::BODY_SIZE))
+        .rounded(px(crate::theme::CONTROL_RADIUS))
+        .bg(theme.hover)
 }
 
 pub(crate) struct TranscriptView {
@@ -59,6 +87,8 @@ pub(crate) struct TranscriptView {
     history_reload_pending: bool,
     list: ListState,
     load_task: Option<Task<()>>,
+    slow_load_task: Option<Task<()>>,
+    slow_load_state: SlowLoadState,
     request_generation: u64,
     error: Option<&'static str>,
     copied_target: Option<TranscriptCopyTarget>,
@@ -101,6 +131,13 @@ enum OlderRunLoadState {
     Loading(RunId),
     Pending,
     Retry,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum SlowLoadState {
+    #[default]
+    Hidden,
+    Visible,
 }
 
 #[derive(Clone)]
@@ -473,6 +510,8 @@ impl TranscriptView {
             history_reload_pending: false,
             list: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW)),
             load_task: None,
+            slow_load_task: None,
+            slow_load_state: SlowLoadState::Hidden,
             request_generation: 0,
             error: (!selection_matches)
                 .then_some("Selected seat data does not match this transcript."),
@@ -531,6 +570,7 @@ impl TranscriptView {
 
         self.request_generation = self.request_generation.wrapping_add(1);
         self.load_task = None;
+        self.clear_slow_load();
         self.copied_target = None;
         self.copy_task = None;
         self.copy_generation = self.copy_generation.wrapping_add(1);
@@ -628,6 +668,7 @@ impl TranscriptView {
     ) {
         self.request_generation = self.request_generation.wrapping_add(1);
         self.load_task = None;
+        self.clear_slow_load();
         self.run = Some(started.run);
         self.history_lookup_allowed = true;
         self.older_run_load_state = OlderRunLoadState::Idle;
@@ -821,6 +862,7 @@ impl TranscriptView {
         let data = self.data.clone();
         self.history_load_state = TranscriptHistoryLoadState::Loading;
         self.error = None;
+        self.start_slow_load_timer(cx);
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = data.load_seat_transcript_runs(target.seat).await;
             let _ = this.update(cx, |this, cx| {
@@ -857,6 +899,7 @@ impl TranscriptView {
                             this.load_run_page(run, None, cx);
                         }
                         this.history_load_state = TranscriptHistoryLoadState::Loaded;
+                        this.clear_slow_load_if_idle();
                         if let Some(run) = this.pending_run_refresh.take() {
                             let page_is_loading = this
                                 .loaded_runs
@@ -871,6 +914,7 @@ impl TranscriptView {
                     Err(error) => {
                         this.error = Some(transcript_error_copy(&error));
                         this.history_load_state = TranscriptHistoryLoadState::NotLoaded;
+                        this.clear_slow_load();
                     }
                 }
                 if std::mem::take(&mut this.history_reload_pending) {
@@ -1167,6 +1211,8 @@ impl TranscriptView {
         cursor: Option<TranscriptCursor>,
         cx: &mut Context<Self>,
     ) {
+        let starts_initial_page =
+            cursor.is_none() && self.rows.is_empty() && self.provisional_text.is_empty();
         let Some(loaded) = self
             .loaded_runs
             .iter_mut()
@@ -1185,6 +1231,9 @@ impl TranscriptView {
         let request_generation = self.request_generation;
         let data = self.data.clone();
         self.error = None;
+        if starts_initial_page {
+            self.start_slow_load_timer(cx);
+        }
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = data.load_transcript_content_page(run, cursor).await;
             let _ = this.update(cx, |this, cx| {
@@ -1235,6 +1284,7 @@ impl TranscriptView {
                         this.error = Some(transcript_error_copy(&error));
                     }
                 }
+                this.clear_slow_load_if_idle();
                 if this.older_run_load_state == OlderRunLoadState::Pending {
                     this.older_run_load_state = OlderRunLoadState::Idle;
                     this.request_older_run(cx);
@@ -1326,13 +1376,65 @@ impl TranscriptView {
     }
 
     fn retry_load(&mut self, cx: &mut Context<Self>) {
-        if self.older_run_load_state == OlderRunLoadState::Retry {
+        if self.initial_load_is_active() {
+            self.request_generation = self.request_generation.wrapping_add(1);
+            self.load_task = None;
+            self.history_load_state = TranscriptHistoryLoadState::NotLoaded;
+            for loaded in &mut self.loaded_runs {
+                if loaded.page_load_state == TranscriptPageLoadState::LoadingFirstPage {
+                    loaded.page_load_state = TranscriptPageLoadState::NotLoaded;
+                }
+            }
+            self.clear_slow_load();
+            self.error = None;
+            self.load_history(cx);
+        } else if self.older_run_load_state == OlderRunLoadState::Retry {
             self.older_run_load_state = OlderRunLoadState::Idle;
             self.request_older_run(cx);
         } else if self.history_load_state != TranscriptHistoryLoadState::Loaded {
             self.load_history(cx);
         } else {
             self.load_next_page(cx);
+        }
+    }
+
+    fn initial_load_is_active(&self) -> bool {
+        self.rows.is_empty()
+            && self.provisional_text.is_empty()
+            && (self.history_load_state == TranscriptHistoryLoadState::Loading
+                || self.current_page_state() == TranscriptPageLoadState::LoadingFirstPage)
+    }
+
+    fn start_slow_load_timer(&mut self, cx: &mut Context<Self>) {
+        if !self.rows.is_empty()
+            || !self.provisional_text.is_empty()
+            || self.slow_load_task.is_some()
+        {
+            return;
+        }
+        let generation = self.request_generation;
+        self.slow_load_state = SlowLoadState::Hidden;
+        self.slow_load_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_secs(10))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.request_generation == generation && this.initial_load_is_active() {
+                    this.slow_load_state = SlowLoadState::Visible;
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    fn clear_slow_load(&mut self) {
+        self.slow_load_task.take();
+        self.slow_load_state = SlowLoadState::Hidden;
+    }
+
+    fn clear_slow_load_if_idle(&mut self) {
+        if !self.initial_load_is_active() {
+            self.clear_slow_load();
         }
     }
 
@@ -1500,18 +1602,14 @@ impl TranscriptView {
             return self.render_no_run_content(theme, cx);
         }
         if self.rows.is_empty() {
+            if self.initial_load_is_active() {
+                return self.render_initial_loading_content(theme, cx);
+            }
             if self.run_waiting() {
                 return Self::render_run_waiting(theme);
             }
             if self.tool_activity_active() {
                 return Self::render_tool_waiting(theme);
-            }
-            if self.current_page_state().is_loading() && self.provisional_text.is_empty() {
-                return div()
-                    .flex_1()
-                    .p_4()
-                    .text_color(theme.text_muted)
-                    .child("Loading transcript entries…");
             }
             if self.provisional_text.is_empty() {
                 return self.render_empty_content(theme, cx);
@@ -1522,14 +1620,7 @@ impl TranscriptView {
 
     fn render_no_run_content(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         if self.history_load_state == TranscriptHistoryLoadState::Loading {
-            return div()
-                .flex_1()
-                .p_4()
-                .text_size(px(crate::theme::META_SIZE))
-                .child(crate::components::loading_state(
-                    "Loading transcript history…",
-                    theme,
-                ));
+            return self.render_initial_loading_content(theme, cx);
         }
         if self.run.is_none() {
             if self.error.is_none() {
@@ -1576,6 +1667,53 @@ impl TranscriptView {
             return failed;
         }
         div()
+    }
+
+    fn render_initial_loading_content(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let mut content = div()
+            .flex_1()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(crate::theme::spacing::LG))
+            .px(px(crate::theme::spacing::MD))
+            .py(px(crate::theme::spacing::LG));
+        if self.slow_load_state == SlowLoadState::Visible {
+            content = content.child(
+                gpui_component::h_flex()
+                    .id("transcript-slow-load-status")
+                    .debug_selector(|| "transcript-slow-load-status".into())
+                    .items_center()
+                    .gap(px(crate::theme::spacing::SM))
+                    .text_size(px(crate::theme::META_SIZE))
+                    .text_color(theme.text_muted)
+                    .role(gpui::Role::Status)
+                    .aria_label("Still loading this seat's saved transcript")
+                    .child("Taking longer than usual")
+                    .child(
+                        Button::new("transcript-slow-load-retry")
+                            .debug_selector(|| "transcript-slow-load-retry".into())
+                            .label("Retry")
+                            .accessibility_label("Retry loading this seat's saved transcript")
+                            .small()
+                            .ghost()
+                            .on_click(cx.listener(|this, _, _, cx| this.retry_load(cx))),
+                    ),
+            );
+        } else {
+            content = content.child(crate::components::loading_state(
+                "Loading this seat…",
+                theme,
+            ));
+        }
+        for (first_width, second_width) in TRANSCRIPT_SKELETON_WIDTHS {
+            content = content.child(render_transcript_skeleton_message(
+                first_width,
+                second_width,
+                theme,
+            ));
+        }
+        content
     }
 
     fn render_run_waiting(theme: &Theme) -> gpui::Div {
