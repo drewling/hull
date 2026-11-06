@@ -24,8 +24,8 @@ Hull is a fast, lightweight Rust and GPUI desktop app for teams of AI agents. Ag
 
 1. Own throughput, progress, and quality for the assigned outcome. Take the next step from the slice `PROGRESS.md`; keep independent work moving when blocked.
 2. Work in your own `.worktrees/<seat>` worktree. Your seat worktree is permanent.
-3. Merge feature branches into shared `dev` at any time without review or a gate. Each push to `dev` rebuilds the shared app in CI. A started build always finishes, so a build is always ready. Use it for UI review and screenshots, and never build it by hand. After Rust CI passes, each same-repo PR update targeting `staging` is merged into `dev`; failed, stale, fork, and other-target updates are skipped. A conflict is reported on the PR and must be resolved against `dev` before its next update can land. Conflicts in `dev`: fix them, or reset `dev` to `staging` and re-merge the open heads. Resetting `dev` to `staging` is the only allowed force-push.
-4. Open PRs against `staging`, not `main`. The merge rule is in Pull requests below. Once a PR meets it, the reviewer (or the author, if the reviewer is busy) merges it right away. Merge each PR independently; do not batch merges.
+3. Merge feature branches into shared `dev` at any time without review or a gate. Each push to `dev` rebuilds the shared app in CI. A started build always finishes, so a build is always ready. Use it for UI review and screenshots, and never build it by hand. After Rust CI passes, each same-repo PR update targeting `staging` is merged into `dev`; failed, stale, fork, and other-target updates are skipped. A conflict is reported on the PR and must be resolved against `dev` before its next update can land. Conflicts in `dev`: fix them, or reset `dev` to `staging` and re-merge the open heads.
+4. Target `staging`, not `main`, for standalone PRs and the bottom of each stack. The merge rule is in Pull requests below. review-reviewer merges ready layers bottom-up.
 5. PR CI confirms the changed paths. Docs-only PRs skip Rust checks, and other PRs run fmt, strict Clippy and tests. The reviewer does not re-run checks CI ran. Do not re-test integrated trees per PR. If the merge reports a conflict, the owner merges `staging` in and pushes. Every non-docs push to `staging` runs fmt, Clippy and tests automatically. Green fast-forwards `main` to that exact SHA. Red files one rig queue item to main-lead with the run URL, head author and failing tests; main-lead routes the fix as a normal PR. Nobody dispatches or promotes by hand. Staging PRs use merge commits, never squash or rebase.
 6. Every pushed branch ends as a merged PR or is deleted. Never push review checkouts. Seats clean up their own merged unused branches.
 7. After merging a PR, remove its disposable seat target with `scripts/cleanup-merged-target.sh <PR> <.hull-target-suffix>`. The script verifies the merge and protects `dev`, `staging`, `runner-2`, and the current seat's permanent target.
@@ -35,6 +35,14 @@ Hull is a fast, lightweight Rust and GPUI desktop app for teams of AI agents. Ag
 When a seat finishes a piece of work it takes the next open box in its own slice PROGRESS, or the nearest open slice if its own has none. To claim a box, put your seat name on that line in the same PR, as slice 14 does. Do not wait to be assigned work.
 
 `rig queue handoff` is for real transfers of work to a successor, including research handed to an implementation owner. Check pickup when it matters and report pending delivery honestly. Use `rig queue create` for unrelated follow-ons, and never invent a successor relationship.
+
+### Stacked PRs
+
+- Use `gh stack` and `~/.jcode/skills/gh-stack` for dependent work. One slice is one stack; its PROGRESS links the stack, not a PR list.
+- Split mixed logic and screen changes into a logic layer and a UI layer. Logic merges on green CI and code review; UI also needs a cold 9.
+- Never wait for review or score: once a layer is up, run `gh stack add <branch>` and start the next. Fix review findings in the lower layer, then run `gh stack rebase --upstack`.
+- review-reviewer merges bottom-up with `gh stack merge` or auto-merge. Seats then run `gh stack sync --prune`.
+- Force-push is allowed on feature branches, not `dev`, `staging` or `main`. Resetting `dev` to `staging` remains the only allowed force-push on those branches.
 
 ### Worktrees
 
@@ -67,7 +75,7 @@ When a seat finishes a piece of work it takes the next open box in its own slice
 
 - Keep each PR to one behavior change. For new behavior aim for about 300 changed lines. Deletion and simplification PRs have no size cap: one PR can remove a whole area, as large as it needs to be, so long as it keeps GOAL capabilities and send/persist/secret safety.
 - **Merge rule:** a PR merges when CI is green, it leaks no secret, it passes the reviewer's code review (below), and, for UI PRs, the cold rubric score passes (design-researcher, see the rubric). Nothing else blocks. A bug the reviewer can show (a failing input, a broken path) blocks; a speculative crash, race or data-loss worry is a note.
-- Target `staging`. Always pass `--base staging` to `gh pr create` and verify the PR base before merging. For any `app` PR that changes visuals, attach one full-screen after frame from the shared `dev` build (add a before frame only when it replaces visible UI), and state honestly what still looks rough.
+- Target `staging` for standalone PRs and stack bottoms; upper layers target the branch below. Always pass `--base staging` when creating a standalone or bottom PR and verify its base before merging. For any `app` PR that changes visuals, attach one full-screen after frame from the shared `dev` build (add a before frame only when it replaces visible UI), and state honestly what still looks rough.
 - Label every PR with its conventional-commit type (`fix`, `feat`, `docs`, `refactor`, `test`, `perf`) and, when one applies, its area (`app`, `runtime`, `store`, `providers`, `voice`, `mcp`). The type and area come from the PR title prefix. Add the labels when you open the PR.
 - Include code, tests, and docs together when they deliver the same change. Owner-directed project or workflow guidance updates may be docs-only.
 - Findings outside the PR's scope go as a line in that screen's or area's slice PROGRESS, not into the PR and not the queue. Post-merge findings do the same within the hour. The queue is only for hand-offs.
