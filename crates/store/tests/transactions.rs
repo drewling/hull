@@ -259,7 +259,7 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
     };
     let estimated_command = CommandId::new();
     let estimated_receipt = store
-        .record_usage(estimated_command, estimated.clone(), fence)
+        .record_usage(estimated_command, estimated.clone(), fence.seat)
         .unwrap();
     assert!(estimated_receipt.first_cursor.is_some());
     let mut reported = estimated.clone();
@@ -272,19 +272,19 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
     });
     reported.status = hull_core::UsageStatus::ProviderReported;
     let reported_receipt = store
-        .record_usage(CommandId::new(), reported.clone(), fence)
+        .record_usage(CommandId::new(), reported.clone(), fence.seat)
         .unwrap();
     assert!(reported_receipt.first_cursor > estimated_receipt.first_cursor);
 
     assert_eq!(
         store
-            .record_usage(estimated_command, estimated, fence)
+            .record_usage(estimated_command, estimated, fence.seat)
             .unwrap(),
         estimated_receipt,
         "same command replays its original receipt after a later usage revision"
     );
     let duplicate = store
-        .record_usage(CommandId::new(), reported.clone(), fence)
+        .record_usage(CommandId::new(), reported.clone(), fence.seat)
         .unwrap();
     assert!(duplicate.first_cursor.is_none());
     assert!(matches!(
@@ -295,7 +295,7 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
                 downgraded.status = hull_core::UsageStatus::Estimated;
                 downgraded
             },
-            fence,
+            fence.seat,
         ),
         Err(StoreError::UsageConflict)
     ));
@@ -307,7 +307,7 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
                 invalid_unknown.status = hull_core::UsageStatus::Unknown;
                 invalid_unknown
             },
-            fence,
+            fence.seat,
         ),
         Err(StoreError::UsageConflict)
     ));
@@ -318,12 +318,12 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
     unknown.cost = None;
     unknown.status = hull_core::UsageStatus::Unknown;
     let unknown_receipt = store
-        .record_usage(CommandId::new(), unknown.clone(), fence)
+        .record_usage(CommandId::new(), unknown.clone(), fence.seat)
         .unwrap();
     assert!(unknown_receipt.first_cursor.is_some());
     assert!(
         store
-            .record_usage(CommandId::new(), unknown.clone(), fence,)
+            .record_usage(CommandId::new(), unknown.clone(), fence.seat,)
             .unwrap()
             .first_cursor
             .is_none()
@@ -338,7 +338,7 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
     unknown.status = hull_core::UsageStatus::Estimated;
     assert!(
         store
-            .record_usage(CommandId::new(), unknown, fence)
+            .record_usage(CommandId::new(), unknown, fence.seat)
             .unwrap()
             .first_cursor
             .is_some()
@@ -956,112 +956,6 @@ fn cancelling_without_an_active_attempt_prevents_a_later_attempt_start() {
         ),
         Err(StoreError::InvalidTransition)
     ));
-}
-
-#[test]
-#[allow(
-    clippy::too_many_lines,
-    reason = "One concurrency scenario proves wake claims are project-scoped, idempotent, and exclusive while live."
-)]
-fn wake_claim_is_project_scoped_idempotent_and_blocks_a_second_live_claim() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let project = create_project(&store);
-    let task = TaskId::new();
-    let source_owner = SeatId::new();
-    let target_owner = SeatId::new();
-    let source = QueueItemId::new();
-    let successor = QueueItemId::new();
-    store
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "Wake claim",
-            source,
-            source_owner,
-        )
-        .unwrap();
-    let lease = acquire_owner(
-        &store,
-        project,
-        source_owner,
-        "source-holder",
-        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-    );
-    store
-        .handoff(
-            CommandId::new(),
-            task,
-            source,
-            successor,
-            source_owner,
-            target_owner,
-            lease.fence,
-        )
-        .unwrap();
-    let wake = store.pending_wakes(project).unwrap()[0].id;
-    let command = CommandId::new();
-    let now = Timestamp::from_utc(chrono::Utc::now() - chrono::Duration::days(365));
-    let expiry = Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(60));
-
-    let claim =
-        super::test_claim_wake(&store, command, project, wake, "target-holder", now, expiry)
-            .unwrap();
-    assert!(claim.newly_claimed);
-    assert_eq!(claim.lease.fence.seat, target_owner);
-    assert_eq!(claim.lease.fence.generation.get(), 1);
-    assert_eq!(
-        super::test_claim_wake(&store, command, project, wake, "target-holder", now, expiry,)
-            .unwrap(),
-        claim
-    );
-    assert!(matches!(
-        super::test_claim_wake(
-            &store,
-            CommandId::new(),
-            project,
-            wake,
-            "other-holder",
-            now,
-            expiry,
-        ),
-        Err(StoreError::WakeAlreadyClaimed)
-    ));
-    assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
-
-    drop(store);
-    let store = open_store(&directory);
-    assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
-    assert!(matches!(
-        super::test_claim_wake(
-            &store,
-            CommandId::new(),
-            project,
-            wake,
-            "restarted-active-holder",
-            now,
-            expiry,
-        ),
-        Err(StoreError::WakeAlreadyClaimed)
-    ));
-
-    let retry_now = Timestamp::from_utc(expiry.as_utc() + chrono::Duration::seconds(1));
-    let retry_expiry = Timestamp::from_utc(retry_now.as_utc() + chrono::Duration::seconds(60));
-    let reclaimed = super::test_claim_wake(
-        &store,
-        CommandId::new(),
-        project,
-        wake,
-        "restarted-target-holder",
-        retry_now,
-        retry_expiry,
-    )
-    .unwrap();
-    assert!(!reclaimed.newly_claimed);
-    assert_eq!(reclaimed.lease.fence.seat, target_owner);
-    assert_eq!(reclaimed.lease.fence.generation.get(), 2);
-    assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
 }
 
 #[test]

@@ -58,11 +58,9 @@ pub(super) fn has_lifecycle_blockers(
     transaction: &Transaction<'_>,
     project: ProjectId,
     seat: SeatId,
-    fence: OwnerFence,
     now: Timestamp,
 ) -> Result<bool, StoreError> {
-    // The caller's own live lease is required to authorize this transition. A claimed wake for
-    // the seat, however, is active work and blocks dormancy until it is delivered or expires.
+    // The caller's own live lease is required to authorize this transition.
     let now_text = now.as_utc().to_rfc3339();
     let seat_text = seat.to_string();
     let project_text = project.to_string();
@@ -96,17 +94,6 @@ pub(super) fn has_lifecycle_blockers(
         params![project_text, seat_text, now_text],
         |row| row.get(0),
     )?;
-    let active_wake_claim: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM wake_claims
-         WHERE seat_id=?1 AND generation=?2 AND expires_at>?3)",
-        params![
-            seat_text,
-            i64::try_from(fence.generation.get())
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-            now_text,
-        ],
-        |row| row.get(0),
-    )?;
     let human_control: bool = transaction.query_row(
         "SELECT EXISTS(SELECT 1 FROM human_control_state
          WHERE project_id=?1 AND seat_id=?2 AND expires_at>?3)",
@@ -124,7 +111,6 @@ pub(super) fn has_lifecycle_blockers(
         || unsettled_effect
         || pending_obligation
         || pending_wake
-        || active_wake_claim
         || human_control
         || pending_staged_write)
 }
@@ -612,7 +598,7 @@ impl Store {
                 return Err(StoreError::RevisionConflict);
             }
             if state == SeatLifecycleState::Dormant
-                && has_lifecycle_blockers(&transaction, project, seat, fence, now)?
+                && has_lifecycle_blockers(&transaction, project, seat, now)?
             {
                 return Err(StoreError::LifecycleBlocked);
             }

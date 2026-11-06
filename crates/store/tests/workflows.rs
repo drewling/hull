@@ -717,64 +717,6 @@ fn blocker_cas_gates_run_admission_and_noop_replay_keeps_queue_version() {
 }
 
 #[test]
-fn blocked_handoff_successor_cannot_claim_its_wake() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(database(&directory)).unwrap();
-    let (project, owner) = create_project_and_owner(&store);
-    let target = SeatId::new();
-    store
-        .create_seat(CommandId::new(), project, target, "Target", "worker")
-        .unwrap();
-    let (task, source) = create_work(&store, project, owner);
-    let source_fence = owner_fence(&store, project, owner);
-    let successor = QueueItemId::new();
-    store
-        .handoff(
-            CommandId::new(),
-            task,
-            source,
-            successor,
-            owner,
-            target,
-            source_fence,
-        )
-        .unwrap();
-    let wake = store
-        .pending_wakes(project)
-        .unwrap()
-        .into_iter()
-        .find(|wake| wake.task == task && wake.target == target)
-        .unwrap();
-    let target_fence = owner_fence(&store, project, target);
-    store
-        .set_obligation_blocked(
-            CommandId::new(),
-            task,
-            successor,
-            1,
-            target_fence,
-            Some("Wait for review".to_owned()),
-        )
-        .unwrap();
-    let before_claim = store.events_after(project, EventCursor::ZERO, 50).unwrap();
-    let result = super::test_claim_wake(
-        &store,
-        CommandId::new(),
-        project,
-        wake.id,
-        "blocked-wake-test",
-        Timestamp::now(),
-        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
-    );
-    assert!(matches!(result, Err(StoreError::WorkBlocked)));
-    assert_eq!(
-        store.events_after(project, EventCursor::ZERO, 50).unwrap(),
-        before_claim
-    );
-    assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
-}
-
-#[test]
 fn completed_work_can_be_user_accepted_after_reopen_and_replayed() {
     let directory = TempDir::new().unwrap();
     let path = database(&directory);
