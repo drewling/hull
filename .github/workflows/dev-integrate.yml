@@ -76,12 +76,13 @@ jobs:
           conflict_prs='[]'
 
           if [[ "$prs_json" == '[]' ]]; then
-            echo "No open staging PR heads have successful Rust CI."
-            echo "conflict_prs=[]" >> "$GITHUB_OUTPUT"
-            exit 0
+            echo "No open staging PR heads have successful Rust CI; syncing staging into dev."
           fi
 
-          refspecs=(refs/heads/dev:refs/remotes/origin/dev)
+          refspecs=(
+            refs/heads/dev:refs/remotes/origin/dev
+            refs/heads/staging:refs/remotes/origin/staging
+          )
           while IFS=$'\t' read -r number _; do
             refspecs+=("refs/pull/$number/head:refs/remotes/origin/pr/$number")
           done < <(jq -r '.[] | [.number, .sha] | @tsv' <<< "$prs_json")
@@ -90,9 +91,16 @@ jobs:
           # branches retain their common ancestry with dev for merge-base and merge.
           git fetch --no-tags --unshallow origin "${refspecs[@]}"
 
+          push_succeeded=false
           for attempt in 1 2 3; do
-            git fetch --no-tags origin refs/heads/dev:refs/remotes/origin/dev
+            git fetch --no-tags origin \
+              refs/heads/dev:refs/remotes/origin/dev \
+              refs/heads/staging:refs/remotes/origin/staging
             git reset --hard origin/dev
+            if ! git merge-base --is-ancestor origin/staging HEAD; then
+              git -c core.hooksPath=/dev/null merge --no-ff \
+                -m "Merge staging into dev" origin/staging
+            fi
             merged_pr_numbers=()
             conflict_prs='[]'
 
@@ -116,7 +124,8 @@ jobs:
               merged_pr_numbers+=("$number")
             done < <(jq -r '.[] | [.number, .sha] | @tsv' <<< "$prs_json")
 
-            if [[ ${#merged_pr_numbers[@]} -eq 0 ]]; then
+            if [[ ${#merged_pr_numbers[@]} -eq 0 && \
+              "$(git rev-parse HEAD)" == "$(git rev-parse origin/dev)" ]]; then
               break
             fi
 
@@ -146,8 +155,9 @@ jobs:
             [ "$attempt" -lt 3 ] && sleep 10
           done
 
-          if [[ ${#merged_pr_numbers[@]} -gt 0 && "${push_succeeded:-false}" != true ]]; then
-            echo "::error::Could not push the PR merge batch to dev after three attempts."
+          if [[ "$(git rev-parse HEAD)" != "$(git rev-parse origin/dev)" && \
+            "$push_succeeded" != true ]]; then
+            echo "::error::Could not push the staging and PR merge batch to dev after three attempts."
             exit 1
           fi
 
