@@ -20,7 +20,7 @@ pub(crate) fn status_chip(
         AppSeatStatus::Waiting => "Seat is waiting.",
         AppSeatStatus::Idle => "Seat is idle.",
         AppSeatStatus::Failed => "The seat's latest run failed.",
-        AppSeatStatus::Stale => "The seat's status may be out of date.",
+        AppSeatStatus::Stale => "This seat hasn't checked in recently.",
         AppSeatStatus::Human => "You have control of this seat.",
         AppSeatStatus::Unknown => "Seat status is unavailable.",
     };
@@ -60,5 +60,6 @@ pub(crate) fn status_chip_with_label(
                 .bg(mark_color),
         )
         .child(label)
+        .accessibility_label(format!("{label}. {description}"))
         .tooltip(move |window, cx| Tooltip::new(description).build(window, cx))
 }
