@@ -1001,7 +1001,9 @@ fn loading_main(
     snapshot: &AppSnapshot,
     theme: &Theme,
     scroll_handle: &gpui::ScrollHandle,
+    cx: &mut Context<AppShell>,
 ) -> impl IntoElement {
+    let weak = cx.entity().downgrade();
     let project_name = snapshot
         .project_name
         .as_deref()
@@ -1058,7 +1060,11 @@ fn loading_main(
                                                     .primary()
                                                     .h(px(CONTROL_HEIGHT))
                                                     .rounded(px(CONTROL_RADIUS))
-                                                    .disabled(true),
+                                                    .on_click(move |_, window, cx| {
+                                                        let _ = weak.update(cx, |shell, cx| {
+                                                            shell.open_new_work(window, cx);
+                                                        });
+                                                    }),
                                             ),
                                     ),
                             )
@@ -1066,9 +1072,13 @@ fn loading_main(
                                 h_flex()
                                     .w_full()
                                     .items_center()
+                                    .pt(px(spacing::SM))
                                     .gap(px(spacing::MD))
                                     .children([96., 72., 64.].into_iter().map(|width| {
-                                        div().w(px(width)).h(px(META_SIZE)).bg(theme.hover)
+                                        div()
+                                            .w(px(width))
+                                            .h(px(META_SIZE))
+                                            .bg(theme.skeleton_fill())
                                     })),
                             ),
                     )
@@ -1099,7 +1109,9 @@ fn loading_section_placeholder(
         .overflow_hidden();
     for index in 0..row_count {
         // Same anatomy and padding as a loaded row: dot, title and meta lines, age.
-        let bar = |width: gpui::Length, height: f32| div().w(width).h(px(height)).bg(theme.hover);
+        let bar = |width: gpui::Length, height: f32| {
+            div().w(width).h(px(height)).bg(theme.skeleton_fill())
+        };
         list = list.child(
             h_flex()
                 .w_full()
@@ -1118,7 +1130,7 @@ fn loading_section_placeholder(
                         })
                         .size(px(spacing::XS))
                         .rounded(px(SURFACE_RADIUS))
-                        .bg(theme.hover),
+                        .bg(theme.skeleton_fill()),
                 )
                 .child(
                     div()
@@ -1138,7 +1150,7 @@ fn loading_section_placeholder(
             div()
                 .w(px(16.))
                 .h(px(META_SIZE))
-                .bg(theme.hover)
+                .bg(theme.skeleton_fill())
                 .into_any_element(),
         ),
         theme,
@@ -1198,7 +1210,7 @@ pub(super) fn main_region(
             div()
                 .flex_1()
                 .h_full()
-                .child(loading_main(snapshot, theme, loading_scroll_handle))
+                .child(loading_main(snapshot, theme, loading_scroll_handle, cx))
         }
         AppScreen::LoadError => div()
             .flex_1()
