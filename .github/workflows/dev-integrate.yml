@@ -112,6 +112,7 @@ jobs:
               fi
               if git merge-base --is-ancestor "$head_sha" HEAD; then
                 echo "dev already contains PR #$number ($head_sha)"
+                [[ "$touches_app" != true ]] || app_pr_numbers+=("$number")
                 continue
               fi
               if ! git -c core.hooksPath=/dev/null merge --no-ff -m "Merge PR #$number into dev" "$head_sha"; then
@@ -162,16 +163,15 @@ jobs:
 
           if [[ ${#merged_pr_numbers[@]} -gt 0 ]]; then
             merged_numbers=$(IFS=,; printf '%s' "${merged_pr_numbers[*]}")
-            app_numbers=$(IFS=,; printf '%s' "${app_pr_numbers[*]}")
             echo "merged_pr_numbers=$merged_numbers" >> "$GITHUB_OUTPUT"
-            echo "app_pr_numbers=$app_numbers" >> "$GITHUB_OUTPUT"
           else
             echo "merged_pr_numbers=" >> "$GITHUB_OUTPUT"
-            echo "app_pr_numbers=" >> "$GITHUB_OUTPUT"
           fi
+          app_numbers=$(IFS=,; printf '%s' "${app_pr_numbers[*]}")
+          echo "app_pr_numbers=$app_numbers" >> "$GITHUB_OUTPUT"
           echo "conflict_prs=$conflict_prs" >> "$GITHUB_OUTPUT"
 
-      - name: Add needs-score label for merged app PRs
+      - name: Label integrated app PRs for scoring
         if: steps.merge.outputs.app_pr_numbers != ''
         env:
           GH_TOKEN: ${{ github.token }}
