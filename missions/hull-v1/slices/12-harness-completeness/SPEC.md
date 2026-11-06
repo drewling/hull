@@ -36,7 +36,7 @@ Primary implementation references, inspected on 2026-10-25: Jcode's [todo tool](
 
 These are observable acceptance outcomes under the existing build, review and designer workflow, not new gates or a request for new test files.
 
-- [ ] OPEN: user and lead see the same plan after restart. A real seat creates and updates a plan, keeps one active item, and the user and lead see the same saved progress after restart. Not shown: compaction and restart continuation in a real run.
+- [ ] OPEN: user and lead see the same plan after restart. Owner: core-runtime-split. A real seat creates and updates a plan, keeps one active item, and the user and lead see the same saved progress after restart. Not shown: compaction and restart continuation in a real run.
 - [x] An unfinished plan causes the open-todos nudge from saved state; finishing the plan removes it. A blocker is reported honestly, and cancellation, held control and harness stops are not bypassed.
 - [x] An ordinary command completes with visible output and exit status. A long command can be observed and cancelled without duplicate execution, and restart shows an honest interrupted result where applicable.
 - [x] App and CLI demonstrate the essential built-ins and one configured MCP tool through the real Runtime, including an explicit failure result. Existing slice 10 evidence is reused where it already covers the path. Model paths use one tiny real cheap-model run per AGENTS.md.
