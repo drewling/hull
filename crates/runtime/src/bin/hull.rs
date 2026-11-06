@@ -166,7 +166,7 @@ async fn run_auth(args: &[String], json_output: bool) -> Result<(), (String, boo
         .cloned()
         .collect::<Vec<_>>();
     let command = auth::parse_args(&auth_args).map_err(|error| (error.to_string(), json_output))?;
-    let human_auth_status = matches!(&command, AuthCommand::Status) && !json_output;
+    let human_auth_status = matches!(&command, AuthCommand::Status { .. }) && !json_output;
     let data_dir = env::var_os("HULL_DATA_DIR")
         .map(PathBuf::from)
         .map_or_else(cli::default_data_dir, Ok)
@@ -263,61 +263,7 @@ async fn execute_auth(
     let profiles = configured_oauth_profiles(data_dir)
         .map_err(|_| "provider route configuration is invalid".to_owned())?;
     match command {
-        AuthCommand::Status => {
-            let mut statuses = Vec::with_capacity(profiles.len().max(2));
-            for provider in [AuthProvider::OpenAi, AuthProvider::Anthropic] {
-                let provider_profiles = profiles
-                    .iter()
-                    .filter(|profile| profile.provider == provider)
-                    .collect::<Vec<_>>();
-                if provider_profiles.is_empty() {
-                    statuses.push(json!({
-                        "provider": provider_name(provider),
-                        "route": null,
-                        "configured": false,
-                        "signed_in": false,
-                        "expires_at_unix_seconds": null,
-                    }));
-                    continue;
-                }
-                for profile in provider_profiles {
-                    let observation = auth::observe_oauth_profile_credentials(
-                        data_dir,
-                        profile.provider,
-                        &profile.route_id,
-                    )
-                    .await;
-                    let has_saved_session = match observation.state {
-                        auth::OAuthCredentialObservationState::NoSavedSession => false,
-                        auth::OAuthCredentialObservationState::SavedSession { .. } => true,
-                        auth::OAuthCredentialObservationState::LookupUnavailable { .. }
-                        | auth::OAuthCredentialObservationState::Uninspectable { .. } => {
-                            return Err("could not inspect OAuth credential status".to_owned());
-                        }
-                    };
-                    statuses.push(json!({
-                        "provider": provider_name(observation.provider),
-                        "route": observation.route_id,
-                        "configured": true,
-                        // Preserve the legacy boolean only when local inspection produced a known result.
-                        "signed_in": has_saved_session,
-                        "has_saved_session": has_saved_session,
-                        "expires_at_unix_seconds": match observation.state {
-                            auth::OAuthCredentialObservationState::SavedSession {
-                                access_token_expires_at_unix_seconds,
-                                ..
-                            } => Some(access_token_expires_at_unix_seconds),
-                            _ => None,
-                        },
-                        "credential_observation": {
-                            "observed_at_unix_seconds": observation.observed_at_unix_seconds,
-                            "result": observation.state,
-                        },
-                    }));
-                }
-            }
-            Ok(json!({"providers": statuses}))
-        }
+        AuthCommand::Status { check } => execute_auth_status(data_dir, &profiles, check).await,
         AuthCommand::Login { provider, route } => {
             let profile = select_profile(&profiles, provider, route.as_deref())?;
             auth::login(data_dir, provider, &profile.route_id)
@@ -337,6 +283,95 @@ async fn execute_auth(
             )
         }
     }
+}
+
+async fn execute_auth_status(
+    data_dir: &std::path::Path,
+    profiles: &[hull_runtime::OAuthRouteProfile],
+    check: bool,
+) -> Result<serde_json::Value, String> {
+    let mut statuses = Vec::with_capacity(profiles.len().max(2));
+    for provider in [AuthProvider::OpenAi, AuthProvider::Anthropic] {
+        let provider_profiles = profiles
+            .iter()
+            .filter(|profile| profile.provider == provider)
+            .collect::<Vec<_>>();
+        if provider_profiles.is_empty() {
+            statuses.push(json!({
+                "provider": provider_name(provider),
+                "route": null,
+                "configured": false,
+                "signed_in": false,
+                "status_checked": check,
+                "expires_at_unix_seconds": null,
+            }));
+            continue;
+        }
+        for profile in provider_profiles {
+            statuses.push(if check {
+                checked_auth_profile(data_dir, profile).await?
+            } else {
+                metadata_auth_profile(data_dir, profile)?
+            });
+        }
+    }
+    Ok(json!({"providers": statuses}))
+}
+
+fn metadata_auth_profile(
+    data_dir: &std::path::Path,
+    profile: &hull_runtime::OAuthRouteProfile,
+) -> Result<serde_json::Value, String> {
+    let credential_reference_configured =
+        auth::credential_reference_configured(data_dir, profile.provider, &profile.route_id)
+            .map_err(|_| "could not inspect OAuth credential status".to_owned())?;
+    Ok(json!({
+        "provider": provider_name(profile.provider),
+        "route": profile.route_id,
+        "configured": true,
+        "credential_reference_configured": credential_reference_configured,
+        "status_checked": false,
+        "signed_in": if credential_reference_configured { None } else { Some(false) },
+        "has_saved_session": null,
+        "expires_at_unix_seconds": null,
+    }))
+}
+
+async fn checked_auth_profile(
+    data_dir: &std::path::Path,
+    profile: &hull_runtime::OAuthRouteProfile,
+) -> Result<serde_json::Value, String> {
+    let observation =
+        auth::observe_oauth_profile_credentials(data_dir, profile.provider, &profile.route_id)
+            .await;
+    let has_saved_session = match observation.state {
+        auth::OAuthCredentialObservationState::NoSavedSession => false,
+        auth::OAuthCredentialObservationState::SavedSession { .. } => true,
+        auth::OAuthCredentialObservationState::LookupUnavailable { .. }
+        | auth::OAuthCredentialObservationState::Uninspectable { .. } => {
+            return Err("could not inspect OAuth credential status".to_owned());
+        }
+    };
+    Ok(json!({
+        "provider": provider_name(observation.provider),
+        "route": observation.route_id,
+        "configured": true,
+        "status_checked": true,
+        // Preserve the legacy boolean only when local inspection produced a known result.
+        "signed_in": has_saved_session,
+        "has_saved_session": has_saved_session,
+        "expires_at_unix_seconds": match observation.state {
+            auth::OAuthCredentialObservationState::SavedSession {
+                access_token_expires_at_unix_seconds,
+                ..
+            } => Some(access_token_expires_at_unix_seconds),
+            _ => None,
+        },
+        "credential_observation": {
+            "observed_at_unix_seconds": observation.observed_at_unix_seconds,
+            "result": observation.state,
+        },
+    }))
 }
 
 fn select_profile<'a>(
@@ -389,6 +424,16 @@ fn render_auth_status(value: &serde_json::Value) -> String {
                 != Some(true)
             {
                 "not configured"
+            } else if status
+                .get("status_checked")
+                .and_then(serde_json::Value::as_bool)
+                == Some(false)
+                && status
+                    .get("credential_reference_configured")
+                    .and_then(serde_json::Value::as_bool)
+                    == Some(true)
+            {
+                "credential reference set (sign-in not checked)"
             } else if status.get("signed_in").and_then(serde_json::Value::as_bool) != Some(true) {
                 "not signed in"
             } else {
@@ -418,6 +463,7 @@ mod tests {
                     "provider": "openai",
                     "route": "main",
                     "configured": true,
+                    "status_checked": true,
                     "signed_in": true,
                     "expires_at_unix_seconds": 4_600
                 },
@@ -425,6 +471,7 @@ mod tests {
                     "provider": "anthropic",
                     "route": null,
                     "configured": false,
+                    "status_checked": false,
                     "signed_in": false,
                     "expires_at_unix_seconds": null
                 }
@@ -434,6 +481,27 @@ mod tests {
         assert_eq!(
             render_auth_status(&value),
             "openai (main): signed in\nanthropic: not configured"
+        );
+    }
+
+    #[test]
+    fn auth_status_reports_local_reference_without_claiming_a_keychain_check() {
+        let value = json!({
+            "providers": [{
+                "provider": "openai",
+                "route": "main",
+                "configured": true,
+                "credential_reference_configured": true,
+                "status_checked": false,
+                "signed_in": null,
+                "has_saved_session": null,
+                "expires_at_unix_seconds": null
+            }]
+        });
+
+        assert_eq!(
+            render_auth_status(&value),
+            "openai (main): credential reference set (sign-in not checked)"
         );
     }
 
