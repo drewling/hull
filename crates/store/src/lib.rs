@@ -1,4 +1,5 @@
 pub use hull_core::DecisionSnapshot;
+pub use hull_core::DeliveryPolicy;
 pub use hull_core::SeatLifecycleState;
 pub use hull_core::SeatModelTarget;
 pub use hull_core::SeatWorkingDirectory;
@@ -11,7 +12,6 @@ use hull_core::{
     SeatModelSelection, SeatModelSelectionOutcome, SliceId, SourceRevision, TaskId, Timestamp,
     ToolCallId, ToolOutcome, UsageRecord, UsageStatus, WakeId,
 };
-pub use hull_core::DeliveryPolicy;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::fs::File;
@@ -160,12 +160,11 @@ pub use seat_model::{SeatModelAdmission, SeatModelSelectionReceipt};
 pub use seat_turn::SeatTurnLimit;
 pub use seat_view::{
     AcquireSeatControlInput, AcquireSeatControlResult, EnsureNativeSeatInput,
-    EnsureNativeSeatReceipt, ReleaseSeatControlInput, RequestSeatControlInput,
-    SeatControlStatus, SeatTranscriptRunSource,
+    EnsureNativeSeatReceipt, ReleaseSeatControlInput, RequestSeatControlInput, SeatControlStatus,
+    SeatTranscriptRunSource,
 };
 use seat_view::{
-    current_control_revision, timestamp_text, validate_expected_generation,
-    validate_project_seat,
+    current_control_revision, timestamp_text, validate_expected_generation, validate_project_seat,
 };
 pub use seat_working_directory::{SeatWorkingDirectoryReceipt, SetSeatWorkingDirectoryForRunInput};
 pub use team_composition::{CreatePodInput, RenamePodInput, SetSeatPodInput};

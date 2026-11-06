@@ -1,8 +1,8 @@
 use super::{
-    MAX_SEAT_VIEW_LIMIT, MAX_TRANSCRIPT_PAGE_BYTES,
-    MAX_TRANSCRIPT_PAGE_LIMIT, ProjectId, SeatId, SeatViewSnapshot, Store, StoreError,
-    TransactionBehavior, TranscriptCursor, TranscriptPage, TranscriptRecord, current_event_cursor,
-    parse_id, seat_view_snapshot_in_transaction, validate_project_seat,
+    MAX_SEAT_VIEW_LIMIT, MAX_TRANSCRIPT_PAGE_BYTES, MAX_TRANSCRIPT_PAGE_LIMIT, ProjectId, SeatId,
+    SeatViewSnapshot, Store, StoreError, TransactionBehavior, TranscriptCursor, TranscriptPage,
+    TranscriptRecord, current_event_cursor, parse_id, seat_view_snapshot_in_transaction,
+    validate_project_seat,
 };
 use rusqlite::{OptionalExtension, params};
 
