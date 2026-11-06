@@ -86,4 +86,4 @@ Read the linked section before building. If the section does not cover the case,
 | Away | `docs/design/screens/away.md` "States", "Narrow and long data" |
 | Any screen, shared look and states | `docs/design/patterns.md` and the screen's row in `docs/design/ia.md` |
 
-Gaps found in the last walks that the spec does not yet answer: Inbox default-selected "Proceed" (owner question), recording elapsed time and level feedback (`new-work.md` has no recording section yet). Cold-score rule from Tayo, 6 Nov: the scorer fixes small gaps and re-scores, design-level gaps go to the author.
+Gaps found in the last walks that the spec does not yet answer: Inbox default-selected "Proceed" (owner question), recording elapsed time and level feedback (`new-work.md` has no recording section yet).
