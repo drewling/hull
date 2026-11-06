@@ -2,6 +2,22 @@
 
 User job: "What is this project doing and what's stuck?" Layout, section order and data sources are in [ia.md, Project home layout](../ia.md). This file is the build target for the Slice 11 fixes: row anatomy, the repeated-text rule, states and keyboard.
 
+## Wording
+
+Words for a person, never the scheduler's. Say what is happening to their work and what, if anything, they can do. No "wake", "admission", "recovery", "lease" or "obligation" on this screen.
+
+| Today (code) | Say instead |
+|---|---|
+| "Wake admission paused" (status word) | "Paused" |
+| "Recorded as running" (status word) | "Running" while confirmed. While only recorded: "Running (last seen {age} ago)" |
+| "New scheduled wakes are paused while Hull retries startup recovery." | "Hull is getting this project ready. Scheduled work starts again shortly." |
+| "New scheduled wakes are paused while this project is unavailable." | "This project is unavailable. Scheduled work is on hold." |
+| "Project recovery is paused while Hull retries startup recovery." | "Hull is still getting this project ready." |
+| "Seat activity is recorded. Live status is unconfirmed." | "Live status is unconfirmed." (once, per the header rule) |
+| "1 seat recorded as running" | the seat name, per Seat identity |
+
+Show at most one project-level notice line under the header, and drop it when the project is fine. The detailed reason stays in the tooltip of the status word, still in plain words.
+
 ## Needs you section
 
 Open decisions for this project, newest first, as plain one-line-plus-meta rows like Inbox rows (question, then the asking seat and wait time). Each row opens that decision.
