@@ -3,6 +3,8 @@ use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::{self, Read};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 // Seat identity is validated through the active owner fence and run, not a seats-row foreign key:
@@ -53,8 +55,12 @@ pub fn atomic_replace_project_file<R: Read>(
     let permissions = fs::metadata(&target)
         .ok()
         .map(|metadata| metadata.permissions());
-    let mut temporary =
-        tempfile::NamedTempFile::new_in(parent).map_err(|_| ProjectFileWriteError::Io)?;
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    builder.permissions(fs::Permissions::from_mode(0o666));
+    let mut temporary = builder
+        .tempfile_in(parent)
+        .map_err(|_| ProjectFileWriteError::Io)?;
     io::copy(&mut after, &mut temporary).map_err(|_| ProjectFileWriteError::Io)?;
     if let Some(permissions) = permissions {
         fs::set_permissions(temporary.path(), permissions)
@@ -226,12 +232,13 @@ impl Store {
                 return Err(StoreError::InvalidProjectMutation);
             }
             if input.snapshot_available {
-                let pending: bool = transaction.query_row(
+                let retained: bool = transaction.query_row(
                     "SELECT EXISTS(
                          SELECT 1 FROM project_mutation_snapshots s
                          JOIN project_mutation_rounds r ON r.id=s.round_id
                          WHERE r.project_id=?1 AND r.seat_id=?2 AND r.run_id=?3
-                           AND r.tool_round=?4 AND s.path=?5 AND s.state='pending'
+                           AND r.tool_round=?4 AND s.path=?5
+                           AND s.state IN ('pending','installed')
                      )",
                     params![
                         input.project.to_string(),
@@ -242,7 +249,7 @@ impl Store {
                     ],
                     |row| row.get(0),
                 )?;
-                if !pending {
+                if !retained {
                     return Err(StoreError::InvalidProjectMutation);
                 }
             }

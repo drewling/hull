@@ -4,10 +4,12 @@ use futures_util::stream;
 struct PortableInstructionUpdateProvider {
     calls: Arc<AtomicUsize>,
     saw_read_result: Arc<AtomicBool>,
+    saw_write_result: Arc<AtomicBool>,
     saw_update_result: Arc<AtomicBool>,
     update_outcome: Arc<Mutex<Option<ToolOutcome>>>,
     source_change_before_update: Option<std::path::PathBuf>,
     retry_after_conflict: bool,
+    write_before_update: bool,
     retry_outcomes: Arc<Mutex<Vec<ToolOutcome>>>,
 }
 
@@ -29,10 +31,12 @@ impl Provider for PortableInstructionUpdateProvider {
     ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
         let invocation = self.calls.fetch_add(1, Ordering::SeqCst);
         let saw_read_result = self.saw_read_result.clone();
+        let saw_write_result = self.saw_write_result.clone();
         let saw_update_result = self.saw_update_result.clone();
         let update_outcome = self.update_outcome.clone();
         let source_change_before_update = self.source_change_before_update.clone();
         let retry_after_conflict = self.retry_after_conflict;
+        let write_before_update = self.write_before_update;
         let retry_outcomes = self.retry_outcomes.clone();
         Box::pin(async move {
             if invocation == 1
@@ -62,6 +66,15 @@ impl Provider for PortableInstructionUpdateProvider {
                     })
                     .collect();
                 *update_outcome.lock().unwrap() = outcomes.last().cloned();
+                saw_write_result.store(
+                    outcomes.iter().any(|outcome| match outcome {
+                        ToolOutcome::Success { content } => content.iter().any(|block| {
+                            matches!(block, ContentBlock::Text { text } if text.contains("installed roles/lead.md"))
+                        }),
+                        _ => false,
+                    }),
+                    Ordering::SeqCst,
+                );
                 if let Some(outcome) = outcomes.last() {
                     retry_outcomes.lock().unwrap().push(outcome.clone());
                 }
@@ -105,6 +118,49 @@ impl Provider for PortableInstructionUpdateProvider {
                 ])) as ProviderStream);
             }
 
+            if invocation == 1 && write_before_update {
+                let calls = [
+                    (
+                        "project.write_file",
+                        serde_json::json!({
+                            "path": "roles/lead.md",
+                            "content": "original lead instructions",
+                            "expected_hash": hull_core::ContentHash::sha256(b"original lead instructions").as_str()
+                        }),
+                    ),
+                    (
+                        "project.update_lead_seat_instructions",
+                        serde_json::json!({"instructions":"updated lead instructions"}),
+                    ),
+                ];
+                let mut events = Vec::with_capacity(calls.len() * 3 + 1);
+                for (index, (name, arguments)) in calls.into_iter().enumerate() {
+                    let index = u32::try_from(index).map_err(|_| ProviderError::Transient)?;
+                    let provider_call_id =
+                        ProviderCallId::new(format!("portable-instructions-{invocation}-{index}"))
+                            .map_err(|_| ProviderError::Transient)?;
+                    let fragment =
+                        serde_json::to_string(&arguments).map_err(|_| ProviderError::Transient)?;
+                    events.push(Ok(ProviderEvent::ToolCallStarted {
+                        index,
+                        provider_call_id: provider_call_id.clone(),
+                        name: name.into(),
+                    }));
+                    events.push(Ok(ProviderEvent::ToolCallArgumentsDelta {
+                        index,
+                        fragment,
+                    }));
+                    events.push(Ok(ProviderEvent::ToolCallComplete {
+                        index,
+                        provider_call_id,
+                        name: name.into(),
+                        arguments,
+                    }));
+                }
+                events.push(Ok(ProviderEvent::Completed));
+                return Ok(Box::pin(stream::iter(events)) as ProviderStream);
+            }
+
             let (name, arguments) = if invocation == 0 {
                 (
                     "project.read_file",
@@ -145,7 +201,7 @@ impl Provider for PortableInstructionUpdateProvider {
     clippy::too_many_lines,
     reason = "This public-path test checks lead authorization, read-receipt CAS, and undo invalidation for portable source updates together."
 )]
-async fn lead_can_update_existing_portable_instructions_after_reading_them() {
+async fn lead_can_update_portable_instructions_after_same_round_file_write() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("portable-project");
     fs::create_dir_all(project_root.join(".hull")).unwrap();
@@ -167,6 +223,7 @@ async fn lead_can_update_existing_portable_instructions_after_reading_them() {
 
     let calls = Arc::new(AtomicUsize::new(0));
     let saw_read_result = Arc::new(AtomicBool::new(false));
+    let saw_write_result = Arc::new(AtomicBool::new(false));
     let saw_update_result = Arc::new(AtomicBool::new(false));
     let update_outcome = Arc::new(Mutex::new(None));
     let runtime = test_runtime_with_tools(
@@ -174,14 +231,17 @@ async fn lead_can_update_existing_portable_instructions_after_reading_them() {
         Arc::new(PortableInstructionUpdateProvider {
             calls: calls.clone(),
             saw_read_result: saw_read_result.clone(),
+            saw_write_result: saw_write_result.clone(),
             saw_update_result: saw_update_result.clone(),
             update_outcome: update_outcome.clone(),
             source_change_before_update: None,
             retry_after_conflict: false,
+            write_before_update: true,
             retry_outcomes: Arc::new(Mutex::new(Vec::new())),
         }),
         vec![
             ToolRegistration::project_file_read(project, project_root.clone()),
+            ToolRegistration::project_file_write(project, project_root.clone()),
             ToolRegistration::project_update_lead_seat_instructions(project, project_root.clone()),
         ],
     );
@@ -220,6 +280,7 @@ async fn lead_can_update_existing_portable_instructions_after_reading_them() {
 
     assert_eq!(calls.load(Ordering::SeqCst), 3);
     assert!(saw_read_result.load(Ordering::SeqCst));
+    assert!(saw_write_result.load(Ordering::SeqCst));
     assert!(
         saw_update_result.load(Ordering::SeqCst),
         "latest tool result: {:?}",
@@ -277,10 +338,12 @@ async fn stale_instruction_update_retry_requires_a_fresh_read() {
         Arc::new(PortableInstructionUpdateProvider {
             calls: calls.clone(),
             saw_read_result: Arc::new(AtomicBool::new(false)),
+            saw_write_result: Arc::new(AtomicBool::new(false)),
             saw_update_result: Arc::new(AtomicBool::new(false)),
             update_outcome: Arc::new(Mutex::new(None)),
             source_change_before_update: Some(instruction_path.clone()),
             retry_after_conflict: true,
+            write_before_update: false,
             retry_outcomes: retry_outcomes.clone(),
         }),
         vec![
