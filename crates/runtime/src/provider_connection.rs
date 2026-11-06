@@ -185,6 +185,10 @@ impl HostProviderRouteSettings {
     }
 }
 
+/// Guidance for provider states Hull could not inspect.
+pub const PROVIDER_CHECK_FAILED_MESSAGE: &str =
+    "Couldn't check your providers. Open Settings > Providers.";
+
 impl Runtime {
     /// Lists configured OAuth connection choices without accessing Keychain or starting login.
     ///
@@ -268,11 +272,11 @@ impl Runtime {
             Ok(None) => match load_host_provider_routes(data_dir) {
                 Ok(routes) => settings_from_routes(&routes).provider_recovery_status(),
                 Err(_) => ProviderRecoveryStatus::Unavailable {
-                    reason: "Provider settings could not be read. Refresh settings and try again.",
+                    reason: PROVIDER_CHECK_FAILED_MESSAGE,
                 },
             },
             Err(_) => ProviderRecoveryStatus::Unavailable {
-                reason: "The active provider settings are unavailable. Refresh settings and try again.",
+                reason: PROVIDER_CHECK_FAILED_MESSAGE,
             },
         }
     }

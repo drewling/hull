@@ -3,8 +3,8 @@
 
 use hull_core::CommandId;
 use hull_runtime::{
-    ProviderConnectOutcome, ProviderConnectionError, ProviderConnectionOption,
-    ProviderRecoveryStatus, ProviderRouteSelectionOutcome, RouteId,
+    PROVIDER_CHECK_FAILED_MESSAGE, ProviderConnectOutcome, ProviderConnectionError,
+    ProviderConnectionOption, ProviderRecoveryStatus, ProviderRouteSelectionOutcome, RouteId,
 };
 
 use crate::shell::runtime_data::RuntimeProjectData;
@@ -127,9 +127,9 @@ pub(super) fn from_status(
     };
     match status {
         ProviderRecoveryStatus::NoRoute => {
-            let (message, action_label, actions) = if let Some(error) = options_error {
+            let (message, action_label, actions) = if options_error.is_some() {
                 (
-                    format!("Add a provider in Settings to start work. {error}"),
+                    PROVIDER_CHECK_FAILED_MESSAGE.to_owned(),
                     "Refresh settings".to_owned(),
                     vec![Action::Refresh {
                         provider_name: "provider",
@@ -181,7 +181,11 @@ pub(super) fn from_status(
         ProviderRecoveryStatus::Unavailable { reason } => {
             let (message, action_label, actions) = if let Some(error) = options_error {
                 (
-                    format!("{reason} {error}"),
+                    if *reason == PROVIDER_CHECK_FAILED_MESSAGE {
+                        PROVIDER_CHECK_FAILED_MESSAGE.to_owned()
+                    } else {
+                        format!("{reason} {error}")
+                    },
                     "Refresh settings".to_owned(),
                     vec![Action::Refresh {
                         provider_name: "provider",
@@ -654,6 +658,27 @@ mod tests {
     }
 
     #[test]
+    fn failed_provider_check_uses_approved_guidance_without_appending_error_details() {
+        for status in [
+            ProviderRecoveryStatus::NoRoute,
+            ProviderRecoveryStatus::Unavailable {
+                reason: PROVIDER_CHECK_FAILED_MESSAGE,
+            },
+        ] {
+            let feedback = from_status(&status, &[], Some("provider configuration read failed"))
+                .expect("failed provider checks need recovery guidance");
+
+            assert_eq!(feedback.message, PROVIDER_CHECK_FAILED_MESSAGE);
+            assert_eq!(feedback.action_label, "Refresh settings");
+            assert!(matches!(
+                feedback.actions.as_slice(),
+                [Action::Refresh { .. }]
+            ));
+            assert!(feedback.blocks_send);
+        }
+    }
+
+    #[test]
     fn connecting_an_explicit_alternate_never_claims_it_became_selected() {
         let options = vec![option("anthropic_subscription_oauth", "Anthropic")];
         let feedback = connect_outcome(
@@ -739,7 +764,7 @@ mod tests {
             &[],
             "Anthropic",
             &ProviderRecoveryStatus::Unavailable {
-                reason: "The active provider settings are unavailable. Refresh settings and try again.",
+                reason: PROVIDER_CHECK_FAILED_MESSAGE,
             },
         );
 
