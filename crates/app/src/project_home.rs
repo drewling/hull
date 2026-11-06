@@ -460,19 +460,10 @@ impl ProjectHomeModel {
 
     pub(crate) fn move_selected_row(&mut self, delta: i8) -> Option<ProjectHomeRow> {
         let rows = self.selectable_rows();
-        if rows.is_empty() {
-            return None;
-        }
-        let index = match self
+        let current = self
             .selected_row
-            .and_then(|selected| rows.iter().position(|row| *row == selected))
-        {
-            Some(index) => index
-                .saturating_add_signed(isize::from(delta))
-                .min(rows.len() - 1),
-            None if delta < 0 => rows.len() - 1,
-            None => 0,
-        };
+            .and_then(|selected| rows.iter().position(|row| *row == selected));
+        let index = crate::list_nav::step_clamped(current, rows.len(), isize::from(delta))?;
         let selected = rows[index];
         self.selected_row = Some(selected);
         Some(selected)
