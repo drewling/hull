@@ -19,3 +19,5 @@ On 2026-11-06, checked the README Quick Start against `.cargo/config.toml`: the 
 ## Open gaps
 
 The broader inventory remains incomplete. The SPEC dropped the separate repository-process proof boxes. Fix concrete friction in existing work without adding a parallel documentation checklist.
+
+Follow-up inventory item (Nov 6, 2026, source identified): the runner owner confirmed Hull uses GitHub's stock runner application, and the official [Adding self-hosted runners](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/add-runners) instructions are now linked from `DECISIONS.md`. No custom setup guide is needed. The live installation was not inspected, disclosed, or changed.

@@ -948,7 +948,20 @@ impl ToolRegistration {
             "project.list_seats",
             serde_json::json!({
                 "type": "object",
-                "properties": {},
+                "properties": {
+                    "cursor": {
+                        "type": ["object", "null"],
+                        "properties": {
+                            "project": {"type": "string"},
+                            "high_water": {"type": "integer"},
+                            "created_at": {"type": "string"},
+                            "seat": {"type": "string"}
+                        },
+                        "required": ["project", "high_water", "created_at", "seat"],
+                        "additionalProperties": false,
+                        "description": "Pass the previous page's next_cursor unchanged. It continues the roster as it existed at the first page's project event high-water; seats created later are excluded. Omit or pass null for the first page."
+                    }
+                },
                 "required": [],
                 "additionalProperties": false
             }),
@@ -1384,8 +1397,16 @@ mod tests {
         assert_eq!(registration.backend.requires_project_lead(), Some(project));
         assert_eq!(registration.schema().schema["additionalProperties"], false);
         assert_eq!(
-            registration.schema().schema["properties"],
-            serde_json::json!({})
+            registration.schema().schema["properties"]["cursor"]["type"],
+            serde_json::json!(["object", "null"])
+        );
+        assert_eq!(
+            registration.schema().schema["properties"]["cursor"]["required"],
+            serde_json::json!(["project", "high_water", "created_at", "seat"])
+        );
+        assert_eq!(
+            registration.schema().schema["properties"]["cursor"]["additionalProperties"],
+            false
         );
     }
 
