@@ -783,15 +783,6 @@ fn model_status(picker: &model_picker::ModelPicker) -> Option<String> {
     }
 }
 
-fn unavailable_model_send_blocker(
-    chip_state: ModelChipState,
-    routine_selected: bool,
-    explicit_seat_selected: bool,
-) -> Option<&'static str> {
-    (!routine_selected && explicit_seat_selected && chip_state == ModelChipState::Unavailable)
-        .then_some(MODEL_ROUTE_UNAVAILABLE_MESSAGE)
-}
-
 fn model_menu_status(picker: &model_picker::ModelPicker) -> Option<String> {
     picker
         .error
