@@ -4,6 +4,8 @@
 
 Runtime and Store persist current/pending routes and apply selections at the next admission boundary. The App picker uses the shared facade, distinguishes local saved-session state from provider access, and has light/dark persistence evidence. Restart and race regressions cover exact saved-route recovery. The 6 Nov real App smoke below shows a response after selecting Luna; it does not establish both turns' usage attribution.
 
+Real boundary proof (6 Nov 2026, shared dev `hull-app` SHA-256 `6e76e5fce42a62ae29f5e3cdf40c05bf585c7d0d200e933b490355d6f2e696f6`, offscreen scratch data, OpenRouter process-only credential, low effort): a `hi` turn started on Haiku 5.5 at 17:17:07.426Z. The picker saved Luna as pending at 17:17:07.908Z while Haiku remained current. Haiku completed at 17:17:09.580Z. Luna was applied at the next admission at 17:17:33.072Z, and the next tiny turn completed at 17:17:40.020Z. Stored provider-reported usage attributed Haiku 11,365 input and 53 output tokens to the old attempt and Luna 17,443 input and 324 output tokens to the next attempt. Scratch frames are under `~/.jcode/scratch/model-change-03b-1793981680/boundary2/`. This proves the real boundary and usage case, not the remaining human-control or harness-stop checks.
+
 Store now exposes `fail_pending_seat_model_change`: it CAS-checks the exact pending target and revision, retains it as failed provenance, preserves the current route, and receipt-replays a distinct failure command. Release no longer promotes a pending route before Runtime validates it; the next validated admission applies it atomically, while a failed pending target remains unapplied. Runtime integration remains in progress. The PR review fix and its checks are pending.
 
 Real App smoke (6 Nov 2026, shared dev `hull-app` `c41db6c4`, normal data directory, disposable project): after a prior Haiku reply, the Lead's picker was changed to `gpt-6-luna` and one `hi` was sent. During the turn, the App showed `openai-siwc / gpt-6-luna` and marked List Seats and List Missions done. It returned “Hi! What can I help you with?” and the Lead became idle. No Keychain prompt appeared. This demonstrates a response after selecting Luna, but the UI did not show effective effort or usage attribution. It does not prove an in-flight old-route turn finishing across a model change, nor the other Slice 03b proof requirements.
@@ -15,9 +17,9 @@ App scratch attempt (4 Nov 2026, approved scratch/auth setup, capture `capture-2
 - Unconfirmed UI observation on shared dev `c6e5723c`: the read-only Add Project Accessibility query timed out at 20 seconds. This does not establish an app hang, project creation or registered-project change, and provides no model/auth result or completed Slice 03b proof.
 - [x] Saved-route wake review ([core-impl-3]): explicit seat route dispatch succeeds with no host default and no route/source forwarded by the wake caller. Verified by `cargo fmt --check` and `cargo test -p hull-runtime --lib tests::wake_scheduling::wake_uses_saved_seat_route_without_host_default_or_forwarded_route` (1 passed).
 - Finish the independent integrated review and remaining picker/wake checks; the saved-route/no-default wake case above is covered.
-- Run one tiny real turn on the old route, select a new route, then verify the next turn and both usage attributions.
+- [x] Run one tiny real turn on the old route, select a new route, then verify the next turn and both usage attributions.
 - Complete honest outcomes for repeated/idle picks, unavailable routes, restart and admission races. The 6 Nov smoke produced a response after selecting Luna, but does not establish the full route-change and usage proof.
-- All SPEC proof boxes remain open.
+- The ordinary-checks SPEC proof box remains open.
 
 ## Spec sections for UI proof (design-designer, 6 Nov 2026)
 
