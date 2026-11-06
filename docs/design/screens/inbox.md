@@ -31,7 +31,7 @@ Decided 2026-11-04 (designer, owner-selected Finder reveal):
 - **Never show hashes, ids or storage paths** on a row, tooltip or error. An artifact is identified by its label and file name.
 - **Missing or out of scope:** a plain inline line under that row, "File not found." or "Outside this project.", muted, no dialog. The row stays and stays clickable only if it can still be revealed.
 - **Hover, pointer and focus fill only on rows that can act.** A row that cannot act is plain text.
-- **Refusal wording:** say what happened and nothing about internals, for example "Could not open this link.".
+- **Refusal wording:** say what happened and nothing about internals, for example "Could not open this link."
 
 Links remain with the question across restart and do not change its answer, draft or continuation flow.
 
