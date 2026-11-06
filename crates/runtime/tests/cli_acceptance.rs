@@ -549,13 +549,13 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
         "--json".into(),
     ])
     .unwrap();
-    let held_option_cases = [
+    let blocked_option_cases = [
         vec!["--route", "cli-test-route"],
         vec!["--source", "Cargo.toml"],
         vec!["--effort", "low"],
         vec!["--max-output-tokens", "64"],
     ];
-    for options in held_option_cases {
+    for options in blocked_option_cases {
         let mut arguments = vec!["seat".into(), seat_argument.clone(), "send".into()];
         arguments.extend(options.into_iter().map(str::to_owned));
         arguments.extend(["Say hello".into(), "--json".into()]);
@@ -569,7 +569,8 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
         .await
         .unwrap_err()
         .to_string();
-        assert!(error.contains("cannot hold a seat send with"));
+        assert!(error.contains("delivery is paused"));
+        assert!(error.contains("no task was created"));
         assert_eq!(calls.load(Ordering::SeqCst), 0);
         assert!(
             runtime
@@ -578,11 +579,11 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
                 .unwrap()
                 .records
                 .is_empty(),
-            "a command-scoped override rejected before recording must not create a held delivery"
+            "a blocked CLI send must not create a held delivery"
         );
     }
 
-    let held_request = parse_args(&[
+    let blocked_request = parse_args(&[
         "seat".into(),
         seat_argument.clone(),
         "send".into(),
@@ -591,15 +592,17 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
     ])
     .unwrap();
 
-    let send_result = cli::execute(
+    let blocked_error = cli::execute(
         &runtime,
         project,
         &directory.path().join("artifacts"),
-        &held_request.command,
+        &blocked_request.command,
     )
     .await
-    .unwrap();
-    assert_eq!(send_result["held"], true);
+    .unwrap_err()
+    .to_string();
+    assert!(blocked_error.contains("delivery is paused"));
+    assert!(blocked_error.contains("no task was created"));
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     let held_count_before_control_race = runtime
         .held_delivery_page(project, seat, None, 10)
@@ -607,6 +610,7 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
         .unwrap()
         .records
         .len();
+    assert_eq!(held_count_before_control_race, 0);
 
     let projection = runtime.seat_view_snapshot(project, 500).await.unwrap();
     let seat_view = projection
