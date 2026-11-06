@@ -1147,9 +1147,8 @@ mod tests {
     use futures_util::{StreamExt, stream};
     use gpui::{Modifiers, Render, div};
     use hull_core::{
-        AttemptId, ContentBlock, ContentHash, DeliveryGuardState, DeliveryPolicy, Message,
-        MessageId, ProjectRelativePath, QueueItemId, Role, RunId, RunState, Scope, SourceRevision,
-        ViewAvailability,
+        AttemptId, ContentHash, DeliveryGuardState, DeliveryPolicy, ProjectRelativePath,
+        QueueItemId, RunId, RunState, Scope, SourceRevision, ViewAvailability,
     };
     use hull_runtime::Store;
     use hull_runtime::{
@@ -2303,6 +2302,7 @@ mod tests {
                 execution: ExecutionState::Unknown,
                 quiescence: QuiescenceState::Unknown,
                 control_revision: ViewAvailability::Unknown,
+                held_delivery_count: ViewAvailability::Unsupported,
                 reason: None,
             },
         }
