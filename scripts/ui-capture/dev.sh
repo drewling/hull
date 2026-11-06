@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The one shared dev build for UI screenshots, so seats stop building their own release binaries.
 #
-#   dev.sh build                       rebuild ~/.hull-target-dev release from the checkout's HEAD (-j2, signed by the
+#   dev.sh build                       rebuild ~/.hull-target-dev release from the checkout's HEAD (-j4, signed by the
 #                                      workspace compiler wrapper, offscreen-capture on) and record its SHA.
 #   dev.sh shot <out-dir> <scenario> [light|dark] [WxH] [-- APP_ARGS ...]
 #                                      play a scenario against the dev binary and write PNGs to <out-dir>.
@@ -24,7 +24,7 @@ build)
   KEEP=$!
   trap 'kill $KEEP 2>/dev/null || true' EXIT
   find "$TARGET/release/deps" -type f -exec touch {} + 2>/dev/null || true
-  CARGO_TARGET_DIR="$TARGET" CARGO_BUILD_JOBS=2 cargo build -j2 --release -p hull-app --features offscreen-capture
+  CARGO_TARGET_DIR="$TARGET" CARGO_BUILD_JOBS=4 cargo build -j4 --release -p hull-app --features offscreen-capture
   git rev-parse --short HEAD >"$STAMP"
   echo "built $(cat "$STAMP") $(stat -f %Sm "$BIN")"
   ;;
