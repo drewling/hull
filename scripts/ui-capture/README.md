@@ -134,3 +134,10 @@ Limits:
 `keys.swift`, `wid.swift` and `park.swift` are compiled into `$HOME/.hull-target-dev/ui-capture/` on first use, outside Documents so macOS does not prompt for Documents-folder access. Set `HULL_CAPTURE_TOOLS` to override this location.
 
 Boards for a PR grade: `scripts/ui-capture/board.sh <out.png> 20% ring,palette,picked <run1-dir> <run2-dir>` puts each run on its own row with the frames labeled.
+
+## Seeded states for screen walks
+
+Seed a fresh scratch directory, then launch or capture with `--data-dir`:
+
+- Populated Away briefing: `cargo run -p hull-runtime --example capture_seed -- --away-fixture <dir>`, then press F1 in the capture scenario. The seed starts Away, opens the questions, then returns, so the briefing lists them as "Waiting for a response".
+- Seat view with transcript and Project home with seats: the default seed (no flag) creates four seats, task titles, and a committed transcript with a todo plan on Builder, plus open questions.

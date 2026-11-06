@@ -2,6 +2,14 @@
 
 User job: "What is this project doing and what's stuck?" Layout, section order and data sources are in [ia.md, Project home layout](../ia.md). This file is the build target for the Slice 11 fixes: row anatomy, the repeated-text rule, states and keyboard.
 
+## Needs you section
+
+Open decisions for this project, newest first, as plain one-line-plus-meta rows like Inbox rows (question, then the asking seat and wait time). Each row opens that decision.
+
+- **Preview.** Show 5 rows. The heading reads "Needs you · 5 of 11" when more exist, and "Needs you · 3" when all fit. The count always matches what the list can reach.
+- **Show all.** A ghost text action ("Show all 11", `META_SIZE`, `accent` text, no fill, no border) right-aligned on the heading row, not a full-width button under the list. Enter or Space activates it. After it is used the list shows every row and the action reads "Show fewer".
+- **Empty.** No section when there is nothing waiting. Never "Needs you · 0".
+
 ## Active work row
 
 Two lines, `SPACING::MD` side padding, `SPACING::SM` vertical, 1 px `border` between rows. Full-row hover and selected fill from `theme.rs` apply only once the row can open work detail (see Opening a row).
@@ -34,7 +42,7 @@ As in ia.md. Section headers are small-caps muted with a count, 32 px between se
 
 - **Loading.** Real header name, skeleton rows per section with skeleton counts.
 - **Error.** "Couldn't load this project" with a ghost small Retry in place of the sections, header stays. Per-section failure shows the same line inside that section only.
-- **Empty.** "Nothing running here yet" under Active work, no other sections. New work stays in the header only.
+- **Empty.** "Nothing running here yet" under Active work, no other sections. New work stays in the header only. A project with no work and no recorded cost reads "No cost yet" in the header, not "Cost unknown", which is for a failed or missing cost read. The working dot is muted when the count is 0 and takes the running colour only above 0.
 - **Partial or unknown.** Render what is known. Unknown cost reads "Cost unknown", never $0. Unknown is a muted note once per section, not per row.
 - **Long and many.** Long titles truncate with a tooltip of the full text. Active work shows 8 rows then "Show all N".
 
