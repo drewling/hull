@@ -485,8 +485,12 @@ fn project_home_sections(
         match state {
             ProjectHomeCaptureState::Loading => {
                 sections = sections
-                    .child(project_home_loading_section("Active work", theme))
-                    .child(project_home_loading_section("Needs you", theme));
+                    .child(project_home_loading_section("Active work", theme, 3))
+                    .child(project_home_loading_section(
+                        "Needs you",
+                        theme,
+                        NEEDS_YOU_PREVIEW_COUNT,
+                    ));
             }
             ProjectHomeCaptureState::Error => {
                 let weak = shell.clone();
