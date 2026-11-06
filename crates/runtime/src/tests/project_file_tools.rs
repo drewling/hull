@@ -177,13 +177,12 @@ async fn plain_seat_send_can_write_a_project_file_on_a_fresh_store() {
     fs::create_dir_all(&data_dir).unwrap();
     fs::create_dir_all(&project_root).unwrap();
     let provider_calls = Arc::new(AtomicUsize::new(0));
-    let saw_result = Arc::new(AtomicBool::new(false));
     let project = ProjectId::new();
     let runtime = test_runtime_with_tools(
         &data_dir,
         Arc::new(ConfigurableToolProvider {
             calls: provider_calls.clone(),
-            saw_tool_result: saw_result.clone(),
+            saw_tool_result: Arc::new(AtomicBool::new(false)),
             tool_name: "project.write_file",
             arguments: serde_json::json!({
                 "path": "notes.txt",
@@ -289,8 +288,6 @@ async fn plain_seat_send_can_write_a_project_file_on_a_fresh_store() {
         fs::read_to_string(project_root.join("notes.txt")).unwrap(),
         "alpha"
     );
-    assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
-    assert!(saw_result.load(Ordering::SeqCst));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

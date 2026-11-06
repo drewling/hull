@@ -15,7 +15,7 @@ The owner wants to run coordinated teams of AI agents without reconstructing wor
 ## Product principles
 
 - Projects are required. Missions and slices are optional structure, not ceremony required for small tasks.
-- One coherent architecture and operational history. Authored intent and compact context remain readable, while SQLite owns operational transitions and effect receipts.
+- One coherent architecture. Authored intent stays readable; SQLite holds operational state.
 - Keyboard-first, fast startup and responsive use, with the quality bar set by Zed and Zeron. These are goals, not measured performance claims.
 - Show what each seat is doing and let the owner message any seat like a normal chat. A mid-run message goes in for the seat's next turn, and automatic messages never touch an unsent draft.
 - Preserve continuity across restart, dormancy and handoff without blindly replaying uncertain external effects.
