@@ -24,8 +24,8 @@ Hull is a fast, lightweight Rust and GPUI desktop app for teams of AI agents. Ag
 
 1. Own throughput, progress, and quality for the assigned outcome. Take the next step from the slice `PROGRESS.md`; keep independent work moving when blocked.
 2. Work in your own `.worktrees/<seat>` worktree. Your seat worktree is permanent.
-3. Merge feature branches into shared `dev` at any time without review or a gate. Each push to `dev` rebuilds the shared app in CI. A started build always finishes, so a build is always ready. Use it for UI review and screenshots, and never build it by hand. After Rust CI passes, each same-repo PR update targeting `staging` is merged into `dev`; failed, stale, fork, and other-target updates are skipped. A conflict is reported on the PR and must be resolved against `dev` before its next update can land. Conflicts in `dev`: fix them, or reset `dev` to `staging` and re-merge the open heads.
-4. Target `staging`, not `main`, for standalone PRs and the bottom of each stack. review-reviewer merges stacks bottom-up; a merged layer auto-retargets the next.
+3. Merge feature branches into shared `dev` at any time without review or a gate. Each push to `dev` rebuilds the shared app in CI. A started build always finishes, so a build is always ready. Use it for UI review and screenshots, and never build it by hand. After Rust CI passes, each same-repo PR update in a stack rooted at `staging` is merged into `dev`, parent layer first; failed, stale and fork updates, and layers whose parent is not green, are skipped. Never merge `dev` into a feature branch: `dev` is for viewing, and pulling it in pollutes the PR. A conflict is reported on the PR: resolve it on `dev` by merging the PR branch into `dev` by hand, or reset `dev` to `staging` and re-merge the open heads.
+4. Target `staging`, not `main`, for standalone PRs and the bottom of each stack. The reviewer merges stacks bottom-up; a merged layer auto-retargets the next.
 5. PR CI confirms the changed paths. Docs-only PRs skip Rust checks, and other PRs run fmt, strict Clippy and tests. The reviewer does not re-run checks CI ran. Do not re-test integrated trees per PR. If a stack merge reports a conflict, run `gh stack rebase`, then `gh stack push`; for a standalone PR, merge `staging` into its branch and push. Every non-docs push to `staging` runs fmt, Clippy and tests automatically. Green fast-forwards `main` to that exact SHA. Red files one rig queue item to main-lead with the run URL, head author and failing tests; main-lead routes the fix as a normal PR. Nobody dispatches or promotes by hand. Staging PRs use merge commits, never squash or rebase.
 6. Every pushed branch ends as a merged PR or is deleted. Never push review checkouts. Seats clean up their own merged unused branches.
 7. After merging a PR, remove its disposable seat target with `scripts/cleanup-merged-target.sh <PR> <.hull-target-suffix>`. The script verifies the merge and protects `dev`, `staging`, `runner-2`, and the current seat's permanent target.
@@ -41,8 +41,9 @@ When a seat finishes a piece of work it takes the next open box in its own slice
 - Use `gh stack` and `~/.jcode/skills/gh-stack` for dependent work. One slice is one stack; its PROGRESS links the stack, not a PR list.
 - Split mixed logic and screen changes into a logic layer and a UI layer. Logic merges on green CI and code review; UI also needs a cold 9.
 - Never wait for review or score: once a layer is up, run `gh stack add <branch>` and start the next. Fix review findings in the lower layer, then run `gh stack rebase --upstack`.
-- review-reviewer merges bottom-up with `gh stack merge` or auto-merge. Seats then run `gh stack sync --prune`.
-- Force-push is allowed on feature branches, not `dev`, `staging` or `main`. Resetting `dev` to `staging` remains the only allowed force-push on those branches.
+- The reviewer merges bottom-up with `gh stack merge` or auto-merge. Seats then run `gh stack sync --prune`.
+- Force-push is allowed on any branch (Tayo, 2026-11-06). On `staging` and `main`, prefer a revert, since `main` promotes from green `staging`.
+- Push each layer as soon as it builds. Never hold unpushed work for more than an hour; a small layer up beats a perfect local branch.
 
 ### Worktrees
 
@@ -83,7 +84,7 @@ When a seat finishes a piece of work it takes the next open box in its own slice
 - Description: written for Tayo, not another engineer. Show what changed and, for non-visual work, the command or test that demonstrates it.
 - Attach UI screenshots from the terminal, never the browser: `gh pr comment <n> --body "..." --attach ./after.png#alt text` (also works on `gh pr create` and `gh pr edit`). Needs gh 2.99 or newer.
 - Tick the slice's `PROGRESS.md` box in the same PR when it finishes one. A slice is done when its SPEC boxes are ticked or cut.
-- The reviewer reviews the code of every PR and blocks on any of these:
+- review-reviewer reviews the code of every PR; when it is busy, any idle seat that did not write the layer reviews instead. The reviewer blocks on any of these:
   - **Machinery:** the diff does more than the title says (unrequested layers, files, settings or state).
   - **Duplication:** it adds a helper, type, component or path that already exists in the codebase instead of reusing or extending it. Name the existing one.
   - **Quality:** code a competent reader would have to untangle (unclear names, needless indirection, copy-pasted blocks, dead code or an old path left behind).
@@ -124,7 +125,7 @@ For code, not screen design, ten reference apps are cloned in `~/.openrig/worksp
 - No padded deadlines and no waiting for slots. A seat that needs nothing starts now.
 - A hand-off can’t add restrictions beyond AGENTS.md. Captures and tests may use Tayo’s real data and the running dev app.
 - Fix concrete friction at the simplest existing seam. Verify the real outcome, preserve owner data, remove temporary scaffolding. Avoid duplicate processes, ledgers, gates or seats.
-- Never end a turn waiting. If blocked, unblock it yourself (merge into `dev`, merge `staging` in, fix the conflict) or take other work. Report only a blocker nobody in the rig can clear.
+- Never end a turn waiting. If blocked, unblock it yourself (merge into `dev`, run `gh stack rebase` or merge `staging` into a standalone PR, fix the conflict) or take other work. A red `dev` never stops pushes to PR branches. Report only a blocker nobody in the rig can clear.
 - The lead sets priorities. A seat with nothing assigned takes the top open box in its slice PROGRESS (or the nearest open slice), names itself on it and starts, without asking. One message, one owner, one outcome.
 - Process is build, check, one code review (plus the cold rubric score on UI PRs), merge. Adding a gate needs Tayo's say-so. No other gates, status PRs or proof files.
 - Perform routine reversible reloads and restarts with a simple recovery path, without permission loops or elaborate proofs. Slow down for irreversible actions, customer impact, secrets or real risk of unrecoverable work.
