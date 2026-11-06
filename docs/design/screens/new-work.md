@@ -97,4 +97,6 @@ While the mic is recording in the New Work composer:
 - **Level.** No level meter in V1. The pulsing dot and the running timer are the live feedback.
 - **Send.** The send arrow is disabled while recording (muted fill, tooltip "Stop recording first"). When recording ends, the transcribed text fills the ask and Send follows the normal enabled rule.
 - **Cancel.** Esc stops and keeps what was transcribed so far. No separate discard button.
+- **Sheet chrome stays.** Recording changes only the composer controls and status line. The "New work" title row and the Close (X) button stay exactly as in "Title and close" (Esc still stops recording first, a second Esc closes). The three example chips stay below the composer while the ask is empty, which it is while recording, but are inert until recording stops. Nothing is hidden to make room.
+- **Project chip and sidebar agree.** The Project chip always names the project the sidebar shows as selected ("Hull" when it is selected). The sidebar says "No projects yet" only when there are no projects at all, and then the chip reads "No project". Never both a selected project and "No projects yet" in one frame. Capture fixtures must seed one state or the other.
 - **Both themes.** Only existing tokens. Frames, light and dark: recording at 0:07, and recording at 1:05 to show the width holds.
