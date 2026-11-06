@@ -20,7 +20,9 @@ Hostile page and bounds (3 Nov 2026, same candidate, Haiku low, local test serve
 
 - Configured Exa/Tavily providers and a live vendor 429 remain unshown. Deterministic local fixture tests cover cooldown behavior without live credentials.
 - Optional extraction and native citations are not exposed and must not be claimed without end-to-end proof.
-- The remaining SPEC proof boxes stay open. Existing fake-provider/loopback tests and one unprovenance-captured direct network smoke do not close slice acceptance.
+- The hostile-page, redirect and cancellation proof box remains open.
+
+Failure fixture proof (6 Nov 2026): staging `9bdc3bae` Rust CI run `42263900868` passed the existing search and fetch fixtures. A simulated 429 falls back, reports rate limiting and cooldown, and does not hot-retry; a missing Retry-After uses the 60-second default. Other fixtures cover empty results, exhausted providers without secret or wire-detail leakage, unsupported native search and fallback, a 503 fetch returning `http_error`, and reported output truncation. The fetch error maps to a plain unsuccessful-status message. These are fixture-level results, not a live vendor 429 or a running-App failure demonstration. The relevant search and fetch source is unchanged through staging `6e024dfb`.
 
 Real search proof (6 Nov 2026): scratch CLI and offscreen App ran Luna low through OpenRouter with Keychain disabled. Both searched, fetched the Rust Blog, and answered that Rust 1.0 was released on May 15, 2015, with its source link. CLI search results retained DuckDuckGo attribution in the seat transcript, although the answer did not name the search provider. The App, from green shared dev `495c42d4` (app SHA256 `b8231c9355cc33d5400a33567ce0810a48b8992e81893ff93c3a1940f7159128`), showed both tool calls done and an underlined answer link; expanding Web Search showed `Source: duckduckgo`. The saved fetch result identifies the same Rust Blog URL. App evidence: `~/.jcode/scratch/slice03-search-proof-20261106/app/answer.png` and `expanded/expanded.png`.
 
