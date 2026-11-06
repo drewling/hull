@@ -255,6 +255,7 @@ async fn seed(
             ask_user_result_fixture,
             fixture == CaptureFixture::SavedSummary,
             busy_seat_send_fixture,
+            fixture == CaptureFixture::Standard,
         )?;
     }
     let questions = if todo_fixture {
@@ -316,7 +317,8 @@ fn format_seed_summary(
             + usize::from(matches!(
                 fixture,
                 CaptureFixture::AskUserResult | CaptureFixture::SavedSummary
-            )),
+            ))
+            + usize::from(fixture == CaptureFixture::Standard),
         question_count,
         if matches!(fixture, CaptureFixture::ReviewLinks) {
             " with typed review links"
@@ -489,6 +491,7 @@ fn seed_transcript(
     include_ask_user_result: bool,
     include_saved_summary: bool,
     include_busy_seat_send: bool,
+    include_invalid_hook_json: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let fence = store
         .acquire_owner(
@@ -543,6 +546,7 @@ fn seed_transcript(
         commit_message(sequence, message)?;
         last_message = Some(id);
     }
+    let mut next_sequence = u64::try_from(TRANSCRIPT.len())?;
     if include_saved_summary {
         let covered = last_message.ok_or("summary requires a preceding message")?;
         let message = Message::new(
@@ -553,7 +557,8 @@ fn seed_transcript(
             }],
         )
         .with_covered_up_to(covered);
-        commit_message(u64::try_from(TRANSCRIPT.len())?, message)?;
+        commit_message(next_sequence, message)?;
+        next_sequence += 1;
     }
     if include_ask_user_result {
         let response = serde_json::to_string(&serde_json::json!({
@@ -571,7 +576,19 @@ fn seed_transcript(
                 },
             ))],
         );
-        commit_message(u64::try_from(TRANSCRIPT.len())?, message)?;
+        commit_message(next_sequence, message)?;
+        next_sequence += 1;
+    }
+    if include_invalid_hook_json {
+        let message = Message::new(
+            MessageId::new(),
+            Role::System,
+            vec![ContentBlock::Text {
+                text: "Hook diagnostic from project hooks.json: hook process output was not valid JSON"
+                    .into(),
+            }],
+        );
+        commit_message(next_sequence, message)?;
     }
     let items = capture_seed_todo_items();
     store.replace_seat_todo_plan(ReplaceSeatTodoPlanInput {

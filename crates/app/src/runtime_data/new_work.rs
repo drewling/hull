@@ -800,7 +800,7 @@ fn model_status(
             || unavailable_model_status(picker),
             auto_unavailable_model_status,
         )),
-        ModelChipState::Ready => picker.notice(),
+        ModelChipState::Ready | ModelChipState::Quiet => picker.notice(),
     }
 }
 

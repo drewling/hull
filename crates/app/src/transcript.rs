@@ -42,9 +42,9 @@ const TRANSCRIPT_SKELETON_WIDTHS: [(f32, f32); 3] = [
     (CHAT_COLUMN_MAX_WIDTH * 0.82, CHAT_COLUMN_MAX_WIDTH * 0.55),
 ];
 
-/// The centred chat column every transcript renders into.
-fn chat_column() -> gpui::Div {
-    div().w(px(CHAT_COLUMN_MAX_WIDTH)).max_w_full().h_full()
+/// The centred chat column every transcript and seat plan renders into.
+pub(crate) fn chat_column() -> gpui::Div {
+    div().w(px(CHAT_COLUMN_MAX_WIDTH)).max_w_full().min_w_0()
 }
 
 fn render_transcript_skeleton_message(
@@ -1797,7 +1797,7 @@ impl TranscriptView {
             .flex()
             .justify_center()
             .child(
-                chat_column().child(
+                chat_column().h_full().child(
                     list(self.list.clone(), move |index, window, _| {
                         let render_context = TranscriptRenderContext {
                             theme: &row_theme,
