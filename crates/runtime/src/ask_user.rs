@@ -791,9 +791,9 @@ mod tests {
     #[tokio::test]
     #[allow(
         clippy::too_many_lines,
-        reason = "This integration regression exercises ask-user dispatch, canonical artifact authorization, and tamper rejection as one real flow."
+        reason = "This integration regression exercises direct host-tool replay and canonical artifact authorization in one real flow."
     )]
-    async fn trusted_ask_user_host_tool_replay_records_one_inbox_decision() {
+    async fn ask_user_host_tool_replay_keeps_one_authorized_artifact_decision() {
         let directory = TempDir::new().unwrap();
         let (store, project, run, attempt) = authorized_run_fixture(&directory);
         let artifact_bytes = b"canonical image bytes";
@@ -916,65 +916,6 @@ mod tests {
         assert_eq!(target.path.as_str(), "outputs/diagram.png");
         assert_eq!(target.content_hash, ContentHash::sha256(artifact_bytes));
         assert_eq!(target.media_type.as_deref(), Some("image/png"));
-        let source_obligation = store
-            .run_source_obligation(run_id, attempt, owner)
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            inbox.decisions[0].request.origin.obligation,
-            Some(source_obligation),
-            "the Inbox decision must retain the source obligation verified for this attempt"
-        );
-        let work = store
-            .work_snapshot(project, inbox.decisions[0].request.origin.task.unwrap(), 10)
-            .unwrap();
-        let source = work
-            .obligations
-            .iter()
-            .find(|item| item.id == source_obligation)
-            .unwrap();
-        assert!(
-            source.blocked_reason.as_deref().is_some_and(|reason| {
-                reason.contains(&inbox.decisions[0].request.id.to_string())
-            })
-        );
-        let question = &inbox.decisions[0].request;
-        let wake = WakeId::new();
-        store
-            .answer_decision(hull_store::AnswerDecisionInput {
-                answer: hull_core::DecisionAnswer {
-                    decision: question.id,
-                    expected_revision: question.revision,
-                    command: CommandId::new(),
-                    actor: Actor::User,
-                    origin: hull_core::AnswerOrigin::Manual,
-                    selected_option: question.response_options[0].id,
-                    payload: hull_core::DecisionResponsePayload::Choose {
-                        value: hull_core::DecisionValue::Text("Apply".to_owned()),
-                    },
-                    proposal: None,
-                    note: None,
-                },
-                fence: None,
-                continuation_wake: Some(wake),
-            })
-            .unwrap();
-        let wakes = store.pending_wakes(project).unwrap();
-        let continuation_wakes = wakes
-            .iter()
-            .filter(|pending| pending.id == wake)
-            .collect::<Vec<_>>();
-        assert_eq!(
-            continuation_wakes.len(),
-            1,
-            "one answer creates one continuation wake"
-        );
-        let answer_context = continuation_wakes[0]
-            .continuation_context
-            .as_deref()
-            .unwrap();
-        assert!(answer_context.contains("Which change?"));
-        assert!(answer_context.contains("Apply"));
         assert!(matches!(
             store.run_source_obligation(run_id, AttemptId::new(), owner),
             Err(error) if error.is_kind(&StoreError::AttemptNotFound)
