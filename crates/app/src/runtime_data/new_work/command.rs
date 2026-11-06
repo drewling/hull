@@ -2,8 +2,7 @@ use gpui::{AppContext, Context, Window};
 use hull_core::{CommandId, ProjectId, SeatId, TaskId};
 
 use super::{
-    NewWorkComposer, QueuedRoutineIntent, QueuedWork, RosterAuthority, StartedWork, WorkDraft,
-    WorkStartOutcome,
+    NewWorkComposer, QueuedWork, RosterAuthority, StartedWork, WorkDraft, WorkStartOutcome,
 };
 use crate::shell::runtime_data::{RuntimeProjectData, SeatMessageResult};
 

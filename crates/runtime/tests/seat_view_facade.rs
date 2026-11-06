@@ -1,9 +1,9 @@
 use futures_util::stream;
 use hull_core::{
     Actor, ArtifactRef, AttemptId, AttemptRouteSnapshot, CommandId, ContentBlock, ContentHash,
-    ControlHolderId, DeliveryGuardState, DeliveryPolicy, EventCursor, Generation, ProjectId,
-    ProjectRelativePath, QueueItemId, QuiescenceState, Role, RunContext, RunId, Scope,
-    SeatControlOutcome, SeatId, SourceRevision, TaskId, Timestamp, ViewAvailability,
+    ControlHolderId, DeliveryGuardState, DeliveryPolicy, EventCursor, Generation, Message,
+    MessageId, ProjectId, ProjectRelativePath, QueueItemId, QuiescenceState, Role, RunContext,
+    RunId, Scope, SeatControlOutcome, SeatId, SourceRevision, TaskId, Timestamp, ViewAvailability,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderError,
@@ -12,39 +12,14 @@ use hull_providers::{
 };
 use hull_runtime::{ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode};
 use hull_store::Store;
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
-};
+use std::sync::Arc;
 use tempfile::TempDir;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
-struct CountingProvider(Arc<AtomicUsize>);
-
 struct GatedProvider {
     started: Arc<Notify>,
     release: Arc<Notify>,
-}
-
-impl Provider for CountingProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming].into_iter().collect()
-    }
-
-    fn stream(
-        &self,
-        _request: ProviderRequest,
-        _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        self.0.fetch_add(1, Ordering::SeqCst);
-        Box::pin(async {
-            Ok(Box::pin(stream::iter(vec![
-                Ok(ProviderEvent::TextDelta("accepted held input".into())),
-                Ok(ProviderEvent::Completed),
-            ])) as ProviderStream)
-        })
-    }
 }
 
 impl Provider for GatedProvider {
