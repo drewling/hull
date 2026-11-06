@@ -25,6 +25,7 @@ build)
   trap 'kill $KEEP 2>/dev/null || true' EXIT
   find "$TARGET/release/deps" -type f -exec touch {} + 2>/dev/null || true
   CARGO_TARGET_DIR="$TARGET" CARGO_BUILD_JOBS=4 cargo build -j4 --release -p hull-app --features offscreen-capture
+  CARGO_TARGET_DIR="$TARGET" cargo build -p hull-runtime --example capture_seed
   git rev-parse --short HEAD >"$STAMP"
   echo "built $(cat "$STAMP") $(stat -f %Sm "$BIN")"
   ;;
