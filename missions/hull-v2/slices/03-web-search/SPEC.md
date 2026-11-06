@@ -23,6 +23,6 @@ After slice 02. [GOAL-V2](../../../../GOAL-V2.md#03-web-search-and-fetch) define
 
 ## Proof contract
 
-- [ ] OPEN: A real seat can search, fetch, and return a source-backed answer through both App and CLI with usable links and provider attribution.
+- [x] A real seat can search, fetch, and return a source-backed answer through both App and CLI with usable links and provider attribution.
 - [ ] OPEN: one 429 and one failed fetch show an honest message. Empty/failing fallback, 429 cooldown, exhaustion, truncation, failed fetch and unsupported native search produce honest, secret-safe outcomes.
 - [ ] OPEN: keep one hostile-page check and one redirect-to-local block. Drop mixed-address and extraction/citation demos. Hostile page instructions and public/local, mixed-address and direct-local redirects cannot change authority or credential handling. Demonstrate cancellation and bounds. Optional extraction/citations are demonstrated only if advertised. Use normal checks and review, with no new gate.
