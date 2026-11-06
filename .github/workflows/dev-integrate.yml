@@ -7,14 +7,10 @@ on:
     types: [completed]
 
 permissions:
+  actions: read
   contents: read
   issues: write
   pull-requests: write
-
-concurrency:
-  group: dev-pr-integration
-  cancel-in-progress: false
-  queue: max
 
 jobs:
   merge:
@@ -23,6 +19,9 @@ jobs:
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.pull_requests[0].base.ref == 'staging' &&
       github.event.workflow_run.head_repository.full_name == github.repository
+    concurrency:
+      group: dev-pr-integration
+      cancel-in-progress: true
     runs-on: [self-hosted, macOS, ARM64, hull-local]
     timeout-minutes: 10
     steps:
@@ -32,84 +31,151 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 1
 
-      - name: Verify the current PR head
+      - name: Find green open PR heads
         id: pr
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
-          CI_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
-          [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]
-          [[ "$CI_HEAD_SHA" =~ ^[[:xdigit:]]{40}$ ]]
+          green_prs='[]'
+          if ! open_prs=$(gh api --paginate \
+            "repos/$GITHUB_REPOSITORY/pulls?state=open&base=staging&per_page=100" \
+            --jq '.[] | [.number, .head.sha, (.head.repo.full_name // ""), ((.head.repo.id // 0) | tostring), (.base.repo.id | tostring)] | @tsv'); then
+            echo "Could not list open staging PRs."
+            exit 1
+          fi
 
-          metadata=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq \
-            '[.state, (.merged | tostring), .base.ref, .head.sha, (.head.repo.full_name // ""), ((.head.repo.id // 0) | tostring), (.base.repo.id | tostring)] | @tsv')
-          IFS=$'\t' read -r state merged base_ref head_sha head_repo head_repo_id base_repo_id <<< "$metadata"
-          if [[ ( "$state" != open && "$merged" != true ) || "$base_ref" != staging || "$head_sha" != "$CI_HEAD_SHA" || "$head_repo" != "$GITHUB_REPOSITORY" || "$head_repo_id" != "$base_repo_id" ]]; then
-            echo "Skipping a closed, stale, or non-same-repository PR update."
+          while IFS=$'\t' read -r number head_sha head_repo head_repo_id base_repo_id; do
+            [[ "$number" =~ ^[0-9]+$ && "$head_sha" =~ ^[[:xdigit:]]{40}$ ]] || continue
+            [[ "$head_repo" == "$GITHUB_REPOSITORY" && "$head_repo_id" == "$base_repo_id" ]] || continue
+
+            conclusion=$(gh api \
+              "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$head_sha&event=pull_request&per_page=100" \
+              | jq --arg sha "$head_sha" --argjson number "$number" \
+                '[.workflow_runs[] | select(.head_sha == $sha and .event == "pull_request" and any(.pull_requests[]?; .number == $number and .head.sha == $sha and .base.ref == "staging"))] | sort_by([.run_number, .run_attempt]) | last | [.status // "", .conclusion // ""] | @tsv')
+            IFS=$'\t' read -r run_status conclusion <<< "$conclusion"
+            [[ "$run_status" == completed && "$conclusion" == success ]] || continue
+
+            app_files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$number/files" \
+              --jq '.[] | [.filename, (.previous_filename // "")] | .[] | select(startswith("crates/app/"))')
+            touches_app=false
+            [[ -z "$app_files" ]] || touches_app=true
+            green_prs=$(jq -cn --argjson prs "$green_prs" --arg number "$number" \
+              --arg sha "$head_sha" --argjson app "$touches_app" \
+              '$prs + [{number: ($number | tonumber), sha: $sha, touches_app: $app}]')
+          done <<< "$open_prs"
+
+          green_prs=$(jq -c 'sort_by(.number)' <<< "$green_prs")
+          echo "prs_json=$green_prs" >> "$GITHUB_OUTPUT"
+
+      - name: Merge all green open PR heads into dev
+        id: merge
+        env:
+          GREEN_PRS: ${{ steps.pr.outputs.prs_json }}
+        run: |
+          set -euo pipefail
+
+          prs_json="${GREEN_PRS:-[]}"
+          merged_pr_numbers=()
+          app_pr_numbers=()
+          conflict_prs='[]'
+
+          if [[ "$prs_json" == '[]' ]]; then
+            echo "No open staging PR heads have successful Rust CI."
+            echo "merged_pr_numbers=" >> "$GITHUB_OUTPUT"
+            echo "app_pr_numbers=" >> "$GITHUB_OUTPUT"
+            echo "conflict_prs=[]" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          app_files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --jq '.[] | [.filename, (.previous_filename // "")] | .[] | select(startswith("crates/app/"))')
-          if [[ -n "$app_files" ]]; then
-            echo "touches_app=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "touches_app=false" >> "$GITHUB_OUTPUT"
-          fi
+          refspecs=(refs/heads/dev:refs/remotes/origin/dev)
+          while IFS=$'\t' read -r number _; do
+            refspecs+=("refs/pull/$number/head:refs/remotes/origin/pr/$number")
+          done < <(jq -r '.[] | [.number, .sha] | @tsv' <<< "$prs_json")
 
-          echo "number=$PR_NUMBER" >> "$GITHUB_OUTPUT"
-          echo "head_sha=$CI_HEAD_SHA" >> "$GITHUB_OUTPUT"
+          # The checkout starts shallow. Unshallow these targeted refs so older PR
+          # branches retain their common ancestry with dev for merge-base and merge.
+          git fetch --no-tags --unshallow origin "${refspecs[@]}"
 
-      - name: Merge the green PR head into dev
-        id: merge
-        if: steps.pr.outputs.head_sha != ''
-        env:
-          PR_NUMBER: ${{ steps.pr.outputs.number }}
-          CI_HEAD_SHA: ${{ steps.pr.outputs.head_sha }}
-        run: |
-          set -euo pipefail
           for attempt in 1 2 3; do
-            git fetch --no-tags origin "refs/pull/$PR_NUMBER/head:refs/remotes/origin/pr/$PR_NUMBER"
-            if [[ "$(git rev-parse "refs/remotes/origin/pr/$PR_NUMBER")" != "$CI_HEAD_SHA" ]]; then
-              echo "The PR head moved after the successful CI run; waiting for its newer run."
-              exit 0
-            fi
             git fetch --no-tags origin refs/heads/dev:refs/remotes/origin/dev
             git reset --hard origin/dev
-            if git merge-base --is-ancestor "$CI_HEAD_SHA" HEAD; then
-              echo "dev already contains $CI_HEAD_SHA"
-              exit 0
+            merged_pr_numbers=()
+            app_pr_numbers=()
+            conflict_prs='[]'
+
+            while IFS=$'\t' read -r number head_sha touches_app; do
+              git fetch --no-tags origin "refs/pull/$number/head:refs/remotes/origin/pr/$number"
+              if [[ "$(git rev-parse "refs/remotes/origin/pr/$number")" != "$head_sha" ]]; then
+                echo "PR #$number moved after its successful Rust CI run; skipping its stale head."
+                continue
+              fi
+              if git merge-base --is-ancestor "$head_sha" HEAD; then
+                echo "dev already contains PR #$number ($head_sha)"
+                continue
+              fi
+              if ! git -c core.hooksPath=/dev/null merge --no-ff -m "Merge PR #$number into dev" "$head_sha"; then
+                dev_sha=$(git rev-parse --short HEAD)
+                conflict_prs=$(jq -cn --argjson prs "$conflict_prs" --arg number "$number" \
+                  --arg sha "$dev_sha" '$prs + [{number: ($number | tonumber), sha: $sha}]')
+                git merge --abort
+                continue
+              fi
+              merged_pr_numbers+=("$number")
+              [[ "$touches_app" != true ]] || app_pr_numbers+=("$number")
+            done < <(jq -r '.[] | [.number, .sha, .touches_app] | @tsv' <<< "$prs_json")
+
+            if [[ ${#merged_pr_numbers[@]} -eq 0 ]]; then
+              break
             fi
-            if ! git -c core.hooksPath=/dev/null merge --no-ff -m "Merge PR #$PR_NUMBER into dev" "$CI_HEAD_SHA"; then
-              dev_sha=$(git rev-parse --short HEAD)
-              echo "conflict_sha=$dev_sha" >> "$GITHUB_OUTPUT"
-              git merge --abort
-              exit 1
-            fi
-            git fetch --no-tags origin "refs/pull/$PR_NUMBER/head:refs/remotes/origin/pr/$PR_NUMBER"
-            if [[ "$(git rev-parse "refs/remotes/origin/pr/$PR_NUMBER")" != "$CI_HEAD_SHA" ]]; then
+
+            stale_pr=""
+            for number in "${merged_pr_numbers[@]}"; do
+              git fetch --no-tags origin "refs/pull/$number/head:refs/remotes/origin/pr/$number"
+              expected_sha=$(jq -r --arg number "$number" '.[] | select(.number == ($number | tonumber)) | .sha' <<< "$prs_json")
+              if [[ "$(git rev-parse "refs/remotes/origin/pr/$number")" != "$expected_sha" ]]; then
+                stale_pr="$number"
+                break
+              fi
+            done
+            if [[ -n "$stale_pr" ]]; then
               git reset --hard origin/dev
-              echo "The PR head moved before the dev push; waiting for its newer run."
-              exit 0
+              prs_json=$(jq -c --arg number "$stale_pr" 'map(select(.number != ($number | tonumber)))' <<< "$prs_json")
+              echo "PR #$stale_pr moved before the batch push; rebuilding the batch without its stale head."
+              continue
             fi
+
             # Use the Mac's existing gh login so this push starts the Dev build.
             if git -c http.https://github.com/.extraheader= -c credential.helper= \
               -c credential.helper='!gh auth git-credential' \
               push "https://github.com/$GITHUB_REPOSITORY.git" HEAD:refs/heads/dev; then
-              echo "merged=true" >> "$GITHUB_OUTPUT"
-              exit 0
+              push_succeeded=true
+              break
             fi
             [ "$attempt" -lt 3 ] && sleep 10
           done
-          echo "::error::Could not push the PR merge to dev after three attempts."
-          exit 1
 
-      - name: Add needs-score label for app PRs
-        if: steps.merge.outputs.merged == 'true' && steps.pr.outputs.touches_app == 'true'
+          if [[ ${#merged_pr_numbers[@]} -gt 0 && "${push_succeeded:-false}" != true ]]; then
+            echo "::error::Could not push the PR merge batch to dev after three attempts."
+            exit 1
+          fi
+
+          if [[ ${#merged_pr_numbers[@]} -gt 0 ]]; then
+            merged_numbers=$(IFS=,; printf '%s' "${merged_pr_numbers[*]}")
+            app_numbers=$(IFS=,; printf '%s' "${app_pr_numbers[*]}")
+            echo "merged_pr_numbers=$merged_numbers" >> "$GITHUB_OUTPUT"
+            echo "app_pr_numbers=$app_numbers" >> "$GITHUB_OUTPUT"
+          else
+            echo "merged_pr_numbers=" >> "$GITHUB_OUTPUT"
+            echo "app_pr_numbers=" >> "$GITHUB_OUTPUT"
+          fi
+          echo "conflict_prs=$conflict_prs" >> "$GITHUB_OUTPUT"
+
+      - name: Add needs-score label for merged app PRs
+        if: steps.merge.outputs.app_pr_numbers != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          PR_NUMBERS: ${{ steps.merge.outputs.app_pr_numbers }}
         run: |
           set -euo pipefail
           if ! gh api "repos/$GITHUB_REPOSITORY/labels/needs-score" >/dev/null 2>&1; then
@@ -118,14 +184,19 @@ jobs:
               -f color=7A4EAB \
               -f description="Cold UI rubric score is needed for this PR head"
           fi
-          gh pr edit "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --add-label needs-score
+          IFS=, read -r -a numbers <<< "$PR_NUMBERS"
+          for number in "${numbers[@]}"; do
+            gh pr edit "$number" --repo "$GITHUB_REPOSITORY" --add-label needs-score
+          done
 
-      - name: Report the dev conflict on the PR
-        if: always() && steps.merge.outputs.conflict_sha != ''
+      - name: Report dev conflicts on PRs
+        if: always() && steps.merge.outputs.conflict_prs != '[]'
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ steps.pr.outputs.number }}
-          DEV_SHA: ${{ steps.merge.outputs.conflict_sha }}
+          CONFLICT_PRS: ${{ steps.merge.outputs.conflict_prs }}
         run: |
-          gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body \
-            "This PR passed Rust CI but conflicts with shared dev at $DEV_SHA. Resolve the conflict against dev and push an update."
+          set -euo pipefail
+          while IFS=$'\t' read -r number dev_sha; do
+            gh pr comment "$number" --repo "$GITHUB_REPOSITORY" --body \
+              "This PR passed Rust CI but conflicts with shared dev at $dev_sha. Resolve the conflict against dev and push an update."
+          done < <(jq -r '.[] | [.number, .sha] | @tsv' <<< "$CONFLICT_PRS")
