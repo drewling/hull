@@ -289,18 +289,6 @@ impl SeatView {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::header_role;
-
-    #[test]
-    fn seat_header_capitalizes_roles_and_keeps_the_project_lead_name() {
-        assert_eq!(header_role("designer"), "Designer");
-        assert_eq!(header_role("operator"), "Project lead");
-        assert_eq!(header_role("Project Lead"), "Project Lead");
-    }
-}
-
 impl SeatView {
     pub(crate) fn handle_voice_key_up(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
         crate::voice_capture::is_dictate_key_release(key) && self.dictate_key_up(cx)
@@ -590,5 +578,17 @@ impl SeatView {
             }
         }
         notice
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::header_role;
+
+    #[test]
+    fn seat_header_capitalizes_roles_and_keeps_the_project_lead_name() {
+        assert_eq!(header_role("designer"), "Designer");
+        assert_eq!(header_role("operator"), "Project lead");
+        assert_eq!(header_role("Project Lead"), "Project Lead");
     }
 }
