@@ -15,10 +15,10 @@ use crate::{
         ComposerFocusMode, ComposerPill, ComposerPillHandlers, ComposerPillProps,
         ComposerRecoveryAction, ComposerRecoveryNotice,
     },
-    theme::{META_SIZE, TITLE_SIZE, spacing},
+    theme::{CHAT_COLUMN_MAX_WIDTH, META_SIZE, TITLE_SIZE, spacing},
 };
 
-use super::{CONTROL_CHIP_WIDTH, ControlPresentation, SeatView, control_send_feedback};
+use super::{ControlPresentation, SeatView, control_send_feedback};
 use crate::voice_capture::VoiceHost;
 
 impl SeatView {
@@ -390,7 +390,7 @@ impl SeatView {
             input_label: format!("Message {}", self.seat.display_name),
             send_label: "Send message".to_owned(),
             empty_send_label: "Send message unavailable: Write a message".to_owned(),
-            max_width: 720.,
+            max_width: CHAT_COLUMN_MAX_WIDTH,
             show_schedule: false,
             show_routine: false,
             routine_selected: false,
