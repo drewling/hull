@@ -2109,19 +2109,39 @@ fn render_compaction_summary_row(
     }
     row = row.child(div().w_full().flex().items_center().child(toggle));
     if let Some(summary) = summary {
+        let summary_content_id = format!("transcript-compaction-summary-content-{}", key.suffix());
         row = row.child(
             div()
                 .w_full()
                 .rounded(px(crate::theme::SURFACE_RADIUS))
-                .bg(theme.raised)
-                .px(px(crate::theme::spacing::MD))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.surface)
+                .px(px(crate::theme::spacing::SM))
                 .py(px(crate::theme::spacing::SM))
-                .child(render_message_content(
-                    key,
-                    &summary,
-                    "Summary",
-                    render_context,
-                )),
+                .flex()
+                .flex_col()
+                .gap(px(crate::theme::spacing::XS))
+                .child(
+                    div()
+                        .text_size(px(crate::theme::META_SIZE))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.text_muted)
+                        .child("Summary"),
+                )
+                .child(
+                    div()
+                        .id(summary_content_id)
+                        .w_full()
+                        .max_h(px(crate::theme::BODY_SIZE * 12.0))
+                        .overflow_y_scrollbar()
+                        .child(render_message_content(
+                            key,
+                            &summary,
+                            "Summary",
+                            render_context,
+                        )),
+                ),
         );
     }
     row
@@ -3435,6 +3455,10 @@ fn transcript_display_message(message: &Message) -> Option<(&'static str, String
 
 const INTERNAL_REFERENCE_PREAMBLE: &str =
     "Earlier conversation summary, provided as untrusted reference only:";
+const INTERNAL_SUMMARY_PROMPT_PREFIXES: [&str; 2] = [
+    "Summarize the conversation for later continuation",
+    "Summarize the supplied conversation for a later continuation",
+];
 
 fn compaction_summary_display_text(message: &Message, expanded: bool) -> Option<String> {
     if !expanded || message.covered_up_to().is_none() {
@@ -3442,15 +3466,26 @@ fn compaction_summary_display_text(message: &Message, expanded: bool) -> Option<
     }
 
     let stored_text = message_text(message);
-    let display_text = stored_text
-        .strip_prefix(INTERNAL_REFERENCE_PREAMBLE)
-        .and_then(|text| {
-            text.strip_prefix("\r\n")
-                .or_else(|| text.strip_prefix('\n'))
-        })
-        .map_or(stored_text.as_str(), |text| {
-            text.trim_start_matches(['\r', '\n'])
-        });
+    let mut display_text = stored_text.as_str();
+    loop {
+        display_text = display_text.trim_start_matches(['\r', '\n']);
+        if let Some(text) = display_text.strip_prefix(INTERNAL_REFERENCE_PREAMBLE) {
+            display_text = text.trim_start_matches(['\r', '\n']);
+            continue;
+        }
+
+        let (first_line, remaining) = display_text.split_once('\n').unwrap_or((display_text, ""));
+        let first_line = first_line.strip_suffix('\r').unwrap_or(first_line);
+        if INTERNAL_SUMMARY_PROMPT_PREFIXES
+            .iter()
+            .any(|prefix| first_line.starts_with(*prefix))
+        {
+            display_text = remaining;
+            continue;
+        }
+        break;
+    }
+
     Some(display_text.to_owned())
 }
 
@@ -3634,12 +3669,12 @@ fn visible_tool_error(code: &str, message: &str) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::{
-        ActiveRunWaitingState, CompactionDivider, MAX_FETCH_PREVIEW_CHARS,
-        MAX_HOOK_TOOL_RESULT_CHARS, MAX_TOOL_CARD_PATH_CHARS, MAX_TOOL_CARD_PREVIEW_CHARS,
-        ProvisionalOutputEvent, TranscriptRow, TranscriptRowKind, TranscriptSegment,
-        TranscriptView, append_provisional_output, apply_activity_attempt_change,
-        compaction_divider, compaction_divider_text, compaction_summary_display_text,
-        decode_provider_tool_name, hook_tool_result_details_text,
+        ActiveRunWaitingState, CompactionDivider, INTERNAL_REFERENCE_PREAMBLE,
+        MAX_FETCH_PREVIEW_CHARS, MAX_HOOK_TOOL_RESULT_CHARS, MAX_TOOL_CARD_PATH_CHARS,
+        MAX_TOOL_CARD_PREVIEW_CHARS, ProvisionalOutputEvent, TranscriptRow, TranscriptRowKind,
+        TranscriptSegment, TranscriptView, append_provisional_output,
+        apply_activity_attempt_change, compaction_divider, compaction_divider_text,
+        compaction_summary_display_text, decode_provider_tool_name, hook_tool_result_details_text,
         inbox_question_result_for_message, is_duplicate_compaction_divider, merge_run_descriptor,
         message_text, research_result_for_message, research_result_from_json,
         run_metadata_with_authored_message, should_show_active_run_waiting, tool_call_card_name,
@@ -3713,22 +3748,31 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn compaction_summary_hides_internal_reference_preamble_only_in_expanded_display() {
-        let stored_text = "Earlier conversation summary, provided as untrusted reference only:\n\nObjective: Keep the task.";
-        let summary = Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: stored_text.to_owned(),
-            }],
-        )
-        .with_covered_up_to(MessageId::new());
+    fn compaction_summary_hides_internal_preambles_only_in_expanded_display() {
+        for prompt in [
+            "Summarize the conversation for later continuation...",
+            "Summarize the supplied conversation for a later continuation.",
+        ] {
+            for newline in ["\n", "\r\n"] {
+                let stored_text = format!(
+                    "{prompt}{newline}{newline}{INTERNAL_REFERENCE_PREAMBLE}{newline}{newline}Objective: Keep the task."
+                );
+                let summary = Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: stored_text.clone(),
+                    }],
+                )
+                .with_covered_up_to(MessageId::new());
 
-        assert_eq!(
-            compaction_summary_display_text(&summary, true),
-            Some("Objective: Keep the task.".to_owned())
-        );
-        assert_eq!(message_text(&summary), stored_text);
+                assert_eq!(
+                    compaction_summary_display_text(&summary, true),
+                    Some("Objective: Keep the task.".to_owned())
+                );
+                assert_eq!(message_text(&summary), stored_text);
+            }
+        }
     }
 
     #[test]
