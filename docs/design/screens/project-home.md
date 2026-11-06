@@ -9,7 +9,7 @@ Words for a person, never the scheduler's. Say what is happening to their work a
 | Today (code) | Say instead |
 |---|---|
 | "Wake admission paused" (status word) | "Paused" |
-| "Recorded as running" (status word) | "Running" while confirmed. While only recorded: "Running (last seen {age} ago)" |
+| "Recorded as running" (status word) | "Running" while confirmed. While only recorded: "Running (last seen {age} ago)". When the time is unknown: "Running (last seen time unavailable)", never an invented age. |
 | "New scheduled wakes are paused while Hull retries startup recovery." | "Hull is getting this project ready. Scheduled work starts again shortly." |
 | "New scheduled wakes are paused while this project is unavailable." | "This project is unavailable. Scheduled work is on hold." |
 | "Project recovery is paused while Hull retries startup recovery." | "Hull is still getting this project ready." |
