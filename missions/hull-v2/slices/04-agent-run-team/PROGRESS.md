@@ -20,6 +20,14 @@ On shared dev `hull-app` `c41db6c4`, after the advisor set the old database asid
 
 The earlier launch on the same shared app displayed “Hull could not start” and “Hull could not open its database. Keep the data folder unchanged, then restart Hull.” The app was closed before the advisor set the old database aside. No model call occurred during that launch. An earlier shared CLI auth check displayed an OpenAI Keychain prompt that was dismissed without credentials; that check was stopped.
 
+## One-prompt Lead-to-worker attempt (6 Nov 2026)
+
+On the installed shared dev `hull-app` (build marker `d56575cd`, binary SHA-256 `345d3385385f77db92f115c7b44b2492979b8121bb03fd12eb5aec0ed2da2db6`), the existing disposable `hull-slice04-smoke-project-20261106` was opened on the normal data directory. The Lead picker was set to `claude-haiku-5-5` through `anthropic_subscription_oauth`; the App did not show effective effort, so low effort was not independently verified. One request was sent: “Create a helper to reply ok, then report back.” No retry or Keychain prompt occurred.
+
+The Lead displayed List Seats and Create Seat as done, and a new Helper appeared in the sidebar. The expanded Create Seat result said it created seat `01a1b0b3-b171-716d-baa7-0e16f223c49f` and sent its instructions as the first message in work `7b2ab0a6-66f2-5629-b84a-81228e2daac7`; it explicitly said the instructions were not stored as a reusable prompt. The Helper transcript showed “You are the Helper seat for this project. Your only task: when you receive a message, reply with exactly: ok” followed by the actual reply “ok”. The Helper ran without manual creation or start and was idle when inspected.
+
+The Lead showed **Failed** after Create Seat, with no visible `project.delegate_work` call or Lead report. The failure cause was not shown in the captured view. The result proves seat creation, first-work delivery and an automatic worker reply in this attempt, not the requested complete delegation-and-report path. The composite SPEC box remains open. Lead and Helper window frames were captured and attached to the evidence PR. The disposable project was left intact. Core-impl owns diagnosis; do not retry before its fix reaches the shared dev build and a new run is requested.
+
 ## Proposed acceptance scenario: lead delegates once
 
 Draft recipe for advisor or Tayo. This is not permission to run a model or acceptance evidence. It exercises one Lead-to-worker path, not the full Slice 04 contract.
