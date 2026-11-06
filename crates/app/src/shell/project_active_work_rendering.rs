@@ -9,7 +9,6 @@ use crate::components::empty_state_note;
 use gpui::prelude::FluentBuilder;
 use gpui::{IntoElement, ParentElement, Styled, div, px};
 use gpui_component::h_flex;
-use gpui_component::{Sizable, button::Button};
 
 pub(super) fn project_home_active_work(
     model: &ProjectHomeModel,
@@ -26,7 +25,7 @@ pub(super) fn project_home_active_work(
         ProjectHomeSection::Ready(snapshot) if snapshot.items.is_empty() && !snapshot.has_more => {
             project_home_section(
                 active_work_heading(snapshot.items.len(), snapshot.has_more),
-                project_home_active_work_empty(theme, shell),
+                empty_state_note("Nothing running here yet", theme),
                 theme,
             )
             .into_any_element()
@@ -372,30 +371,6 @@ fn running_seats_label(
         hull_core::ViewAvailability::Unavailable => "Recorded run status unavailable".to_owned(),
         hull_core::ViewAvailability::Unsupported => "Recorded run status not supported".to_owned(),
     }
-}
-
-fn project_home_active_work_empty(
-    theme: &Theme,
-    shell: &gpui::WeakEntity<AppShell>,
-) -> impl IntoElement {
-    let shell = shell.clone();
-    div()
-        .flex()
-        .flex_col()
-        .items_start()
-        .gap(px(spacing::SM))
-        .child(empty_state_note(
-            "Nothing active right now. Describe the work and a seat will pick it up.",
-            theme,
-        ))
-        .child(
-            Button::new("project-home-empty-new-work")
-                .label("New work")
-                .small()
-                .on_click(move |_, window, cx| {
-                    let _ = shell.update(cx, |shell, cx| shell.open_new_work(window, cx));
-                }),
-        )
 }
 
 #[cfg(test)]

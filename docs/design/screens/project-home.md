@@ -28,7 +28,7 @@ As in ia.md. Section headers are small-caps muted with a count, 32 px between se
 
 - **Loading.** Real header name, skeleton rows per section with skeleton counts.
 - **Error.** "Couldn't load this project" with a ghost small Retry in place of the sections, header stays. Per-section failure shows the same line inside that section only.
-- **Empty.** "Nothing running here yet" with New work, no other sections.
+- **Empty.** "Nothing running here yet" under Active work, no other sections. New work stays in the header only.
 - **Partial or unknown.** Render what is known. Unknown cost reads "Cost unknown", never $0. Unknown is a muted note once per section, not per row.
 - **Long and many.** Long titles truncate with a tooltip of the full text. Active work shows 8 rows then "Show all N".
 
