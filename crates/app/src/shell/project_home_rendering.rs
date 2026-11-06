@@ -235,13 +235,17 @@ fn mission_usage_header(
     }
 }
 
-fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> impl IntoElement {
+fn project_home_metadata(
+    model: Option<&ProjectHomeModel>,
+    theme: &Theme,
+    root_recovery_visible: bool,
+) -> impl IntoElement {
     let mut properties = h_flex()
         .gap(px(spacing::MD))
         .flex_wrap()
         .text_size(px(META_SIZE))
         .text_color(theme.text_muted);
-    let mut live_status_note = None;
+    let mut live_status_note: Option<String> = None;
     if let Some(model) = model {
         match &model.metadata {
             ProjectHomeSection::Ready(_) => match model.project_root() {
@@ -281,24 +285,19 @@ fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> imp
         }
         match &model.seats {
             ProjectHomeSection::Ready(seats) => {
+                let seat_count = seats.len();
                 properties = properties.child(format!(
-                    "{} seat{}",
-                    seats.len(),
-                    if seats.len() == 1 { "" } else { "s" }
+                    "{seat_count} seat{}",
+                    if seat_count == 1 { "" } else { "s" }
                 ));
-                let status_unconfirmed =
-                    project_seat_activity_recorded_but_unconfirmed(model, seats)
-                        || seats
-                            .iter()
-                            .any(|seat| home_seat_status(seat) == AppSeatStatus::Unknown);
+                let status_unconfirmed = model.folder_issue.is_some()
+                    || model.recovery_issue.is_some()
+                    || project_seat_activity_recorded_but_unconfirmed(seats)
+                    || seats
+                        .iter()
+                        .any(|seat| home_seat_status(seat) == AppSeatStatus::Unknown);
                 if status_unconfirmed {
-                    live_status_note = Some(
-                        div()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("Live status is unconfirmed.")
-                            .into_any_element(),
-                    );
+                    live_status_note = Some("Live status is unconfirmed.".to_owned());
                 } else {
                     let (working, idle) = seats.iter().fold((0, 0), |(working, idle), seat| {
                         match home_seat_status(seat) {
@@ -321,17 +320,31 @@ fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> imp
                 .child(Icon::new(IconName::ChartPie).size(px(ICON_SIZE)))
                 .child(project_cost_label(model)),
         );
-        if let Some(issue) = model.recovery_issue {
-            properties = properties.child(issue.wake_admission_message());
-        }
     }
+    let notice = if root_recovery_visible {
+        None
+    } else {
+        model.and_then(|model| {
+            model
+                .recovery_issue
+                .map(|issue| issue.wake_admission_message().to_owned())
+                .or(live_status_note)
+        })
+    };
     div()
         .flex()
         .flex_col()
         .w_full()
         .gap(px(spacing::XXS))
         .child(properties)
-        .when_some(live_status_note, gpui::ParentElement::child)
+        .when_some(notice, |header, notice| {
+            header.child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(notice),
+                )
+        })
 }
 
 fn project_home_header(
@@ -343,10 +356,10 @@ fn project_home_header(
     new_work_shortcut: Option<String>,
     project_home_title_focus: &gpui::FocusHandle,
 ) -> impl IntoElement {
-    let metadata = project_home_metadata(model, theme);
     let root_recovery = model.and_then(|model| {
         super::project_root_recovery::project_root_recovery_notice(model, theme, shell)
     });
+    let metadata = project_home_metadata(model, theme, root_recovery.is_some());
     let weak = shell.clone();
     div()
         .flex()
@@ -422,12 +435,9 @@ fn seat_has_recorded_unconfirmed_run(seat: &crate::project_home::ProjectHomeSeat
 }
 
 fn project_seat_activity_recorded_but_unconfirmed(
-    model: &ProjectHomeModel,
     seats: &[crate::project_home::ProjectHomeSeat],
 ) -> bool {
-    model.folder_issue.is_some()
-        || model.recovery_issue.is_some()
-        || seats.iter().any(seat_has_recorded_unconfirmed_run)
+    seats.iter().any(seat_has_recorded_unconfirmed_run)
 }
 
 fn seat_state_summary(working: usize, idle: usize, theme: &Theme) -> impl IntoElement {
@@ -462,6 +472,14 @@ fn seat_state_summary(working: usize, idle: usize, theme: &Theme) -> impl IntoEl
 
 fn should_show_needs_you_empty_state(visible_row_count: usize, has_more: bool) -> bool {
     visible_row_count == 0 && has_more
+}
+
+fn needs_you_heading(visible_count: usize, total_count: usize, expanded: bool) -> String {
+    if !expanded && visible_count < total_count {
+        format!("Needs you · {visible_count} of {total_count}")
+    } else {
+        format!("Needs you · {total_count}")
+    }
 }
 
 #[allow(
@@ -709,7 +727,7 @@ fn project_home_sections(
             let exact_count = model.exact_visible_needs_you_count();
             let heading = exact_count.map_or_else(
                 || "Needs you".to_owned(),
-                |count| format!("Needs you · {count}"),
+                |count| needs_you_heading(visible_rows.len(), count, model.needs_you_expanded),
             );
             let toggle = exact_count
                 .filter(|count| *count > NEEDS_YOU_PREVIEW_COUNT)
@@ -724,6 +742,7 @@ fn project_home_sections(
                         .label(label)
                         .small()
                         .ghost()
+                        .text_color(theme.accent)
                         .on_click(move |_, _, cx| {
                             let _ = weak.update(cx, |shell, cx| {
                                 if let Some(home) = shell.project_home.as_mut() {
@@ -874,7 +893,7 @@ fn project_cost_label_for(cost: &ProjectCostSummary) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        ProjectCostCoverage, ProjectCostSummary, project_cost_label_for,
+        ProjectCostCoverage, ProjectCostSummary, needs_you_heading, project_cost_label_for,
         should_show_needs_you_empty_state,
     };
 
@@ -903,5 +922,11 @@ mod tests {
         assert!(!should_show_needs_you_empty_state(0, false));
         assert!(should_show_needs_you_empty_state(0, true));
         assert!(!should_show_needs_you_empty_state(1, true));
+    }
+
+    #[test]
+    fn needs_you_heading_shows_visible_preview_and_exact_total() {
+        assert_eq!(needs_you_heading(5, 12, false), "Needs you · 5 of 12");
+        assert_eq!(needs_you_heading(12, 12, true), "Needs you · 12");
     }
 }
