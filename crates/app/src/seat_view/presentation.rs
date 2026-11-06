@@ -20,6 +20,16 @@ use crate::{
 use super::{ControlPresentation, SeatView};
 use crate::voice_capture::VoiceHost;
 
+fn header_role(role: &str) -> String {
+    if role.eq_ignore_ascii_case("operator") || role.eq_ignore_ascii_case("lead") {
+        return "Project lead".to_owned();
+    }
+    let mut characters = role.chars();
+    characters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(characters).collect()
+    })
+}
+
 impl SeatView {
     fn stop_action(&self, cx: &Context<Self>) -> Option<Button> {
         let run = self.active_run()?;
@@ -123,11 +133,7 @@ impl SeatView {
     fn render_header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let title = self.task_title().to_owned();
         let metadata = [
-            self.role.as_deref().map(|role| match role {
-                "operator" | "lead" => "Project lead".to_owned(),
-                other => other.to_owned(),
-            }),
-            Some(self.data.project_name().to_owned()),
+            self.role.as_deref().map(header_role),
             self.model_label().map(str::to_owned),
             self.cost_label(),
         ]
@@ -280,6 +286,18 @@ impl SeatView {
             accent,
         )
         .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::header_role;
+
+    #[test]
+    fn seat_header_capitalizes_roles_and_keeps_the_project_lead_name() {
+        assert_eq!(header_role("designer"), "Designer");
+        assert_eq!(header_role("operator"), "Project lead");
+        assert_eq!(header_role("Project Lead"), "Project Lead");
     }
 }
 

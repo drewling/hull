@@ -12,12 +12,12 @@ use super::{
 };
 use crate::theme::{CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE, Theme, spacing};
 
-fn model_trigger(id: String, label: &str, theme: &Theme) -> Button {
+fn model_trigger(id: String, label: &str, quiet: bool, theme: &Theme) -> Button {
     Button::new(id.clone())
         .accessibility_id(id)
         .debug_selector(|| "model-menu-trigger-button".to_owned())
         .accessibility_label(format!("Model: {label}"))
-        .tooltip("Choose the model for this seat")
+        .tooltip("Change model")
         .icon(IconName::Cpu)
         .label(crate::format::ellipsize(label, CHIP_LABEL_MAX_CHARS))
         .small()
@@ -32,7 +32,14 @@ fn model_trigger(id: String, label: &str, theme: &Theme) -> Button {
         .text_size(px(META_SIZE))
         .text_color(theme.text_muted)
         .border_1()
-        .border_color(theme.border)
+        .border_color(if quiet {
+            theme.border.opacity(0.)
+        } else {
+            theme.border
+        })
+        .when(quiet, |button| {
+            button.hover(|style| style.border_color(theme.border))
+        })
         .dropdown_caret(true)
         .tab_stop(false)
 }
@@ -68,10 +75,11 @@ fn inactive_model_chip(id: String, label: &str, theme: &Theme) -> impl IntoEleme
 }
 
 fn model_chip_label(state: ModelChipState, model: &str) -> String {
-    if matches!(state, ModelChipState::Loading | ModelChipState::Unavailable) {
-        "Model".to_owned()
-    } else {
-        model.to_owned()
+    match state {
+        ModelChipState::Loading if model.trim().is_empty() => "Loading model…".to_owned(),
+        ModelChipState::Unavailable if model == "Saved model unavailable" => "No model".to_owned(),
+        _ if model.trim().is_empty() || model == "Model unknown" => "No model".to_owned(),
+        _ => model.to_owned(),
     }
 }
 
@@ -148,6 +156,13 @@ impl ComposerPill {
     pub(super) fn model_chip(&self, window: &Window, theme: &Theme) -> AnyElement {
         let id = format!("{}.model", self.props.id_prefix);
         let presentation = self.model_chip_presentation();
+        let quiet = self.props.model_chip_state == ModelChipState::Unavailable
+            && self.props.recovery_notice.as_ref().is_some_and(|notice| {
+                notice
+                    .actions
+                    .iter()
+                    .any(|action| action.label.starts_with("Sign in to "))
+            });
         if !presentation.can_open {
             return inactive_model_chip(id, &presentation.label, theme).into_any_element();
         }
@@ -155,6 +170,7 @@ impl ComposerPill {
             &id,
             &presentation.label,
             presentation.can_open,
+            quiet,
             window,
             theme,
         )
@@ -165,6 +181,7 @@ impl ComposerPill {
         id: &str,
         label: &str,
         can_open: bool,
+        quiet: bool,
         window: &Window,
         theme: &Theme,
     ) -> AnyElement {
@@ -174,7 +191,7 @@ impl ComposerPill {
         let handler = self.handlers.model_choice.clone();
         let open_handler = self.handlers.model_menu_open.clone();
         let focus = self.props.focus_handles.model.clone();
-        let trigger = model_trigger(id.to_owned(), label, theme);
+        let trigger = model_trigger(id.to_owned(), label, quiet, theme);
         let return_focus = focus.clone();
         let provider_focus = self.props.focus_handles.provider_settings.clone();
         let focus_state = self.props.focus_handles.model_chip_state.clone();
@@ -267,5 +284,35 @@ impl ComposerPill {
             })
             .child(crate::theme::focus_ring(popover, &focus, window, theme))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::model_chip_label;
+    use crate::composer_pill::ModelChipState;
+
+    #[test]
+    fn model_chip_keeps_the_saved_label_and_uses_no_model_for_unavailable_selection() {
+        assert_eq!(
+            model_chip_label(ModelChipState::Ready, "gpt-6-luna"),
+            "gpt-6-luna"
+        );
+        assert_eq!(
+            model_chip_label(ModelChipState::Unavailable, "gpt-6-luna"),
+            "gpt-6-luna"
+        );
+        assert_eq!(
+            model_chip_label(ModelChipState::Unavailable, "Saved model unavailable"),
+            "No model"
+        );
+        assert_eq!(
+            model_chip_label(ModelChipState::Ready, "Model unknown"),
+            "No model"
+        );
+        assert_eq!(
+            model_chip_label(ModelChipState::Loading, "Loading model…"),
+            "Loading model…"
+        );
     }
 }
