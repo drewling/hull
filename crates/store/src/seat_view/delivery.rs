@@ -2,8 +2,8 @@ use super::{
     Actor, AggregateId, CommandId, CommitReceipt, DeliveryPolicy, DomainEvent, Generation,
     OptionalExtension, ProjectId, Scope, SeatId, Store, StoreError, Timestamp, TransactionBehavior,
     append_event, current_control_revision, empty_receipt, payload_hash, policy_text,
-    replay_receipt, save_receipt, timestamp_text,
-    validate_expected_generation, validate_project_seat,
+    replay_receipt, save_receipt, timestamp_text, validate_expected_generation,
+    validate_project_seat,
 };
 use rusqlite::params;
 
@@ -99,5 +99,4 @@ impl Store {
                 Ok(receipt)
         })
     }
-
 }
