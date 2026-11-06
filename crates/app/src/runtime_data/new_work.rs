@@ -611,7 +611,7 @@ impl NewWorkComposer {
             examples: NEW_WORK_EXAMPLES
                 .iter()
                 .map(|example| {
-                    let ask = (*example).to_owned();
+                    let ask = example.1.to_owned();
                     Rc::new(cx.listener(move |this, _, window, cx| {
                         this.fill_example(&ask, window, cx);
                     })) as crate::composer_pill::Listener
@@ -1079,10 +1079,10 @@ mod tests {
         window.update(|window, cx| {
             composer.update(cx, |composer, cx| {
                 composer.status.selected_project = Some(project);
-                composer.fill_example("Fix a bug", window, cx);
-                assert_eq!(composer.editor.read(cx).value(), "Fix a bug");
+                composer.fill_example("Fix this bug: ", window, cx);
+                assert_eq!(composer.editor.read(cx).value(), "Fix this bug: ");
                 let draft = composer.drafts.get(&project).expect("selected draft");
-                assert_eq!(draft.ask, "Fix a bug");
+                assert_eq!(draft.ask, "Fix this bug: ");
                 assert!(draft.command_instruction.is_none());
                 assert!(!composer.status.submitting);
             });
