@@ -2,12 +2,11 @@ use super::project_home_rendering::{
     project_home_error_section, project_home_loading_section, project_home_section,
 };
 use super::{
-    AppShell, BODY_SIZE, META_SIZE, ProjectHomeModel, ProjectHomeRow, ProjectHomeSection,
-    SURFACE_RADIUS, Theme, spacing,
+    AppShell, BODY_SIZE, META_SIZE, ProjectHomeModel, ProjectHomeSection, SURFACE_RADIUS, Theme,
+    spacing,
 };
 use crate::components::empty_state_note;
 use gpui::prelude::FluentBuilder;
-use gpui::{Context, InteractiveElement, Window};
 use gpui::{IntoElement, ParentElement, Styled, div, px};
 use gpui_component::h_flex;
 
@@ -15,8 +14,6 @@ pub(super) fn project_home_active_work(
     model: &ProjectHomeModel,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
-    window: &mut Window,
-    cx: &mut Context<AppShell>,
 ) -> gpui::AnyElement {
     match &model.active_work {
         ProjectHomeSection::Loading => {
@@ -35,7 +32,7 @@ pub(super) fn project_home_active_work(
         }
         ProjectHomeSection::Ready(snapshot) => project_home_section(
             active_work_heading(snapshot.items.len(), snapshot.has_more),
-            project_home_active_work_rows(snapshot, model, theme, window, cx),
+            project_home_active_work_rows(snapshot, model, theme),
             theme,
         )
         .into_any_element(),
@@ -46,8 +43,6 @@ fn project_home_active_work_rows(
     snapshot: &hull_runtime::ProjectActiveWorkSnapshot,
     model: &ProjectHomeModel,
     theme: &Theme,
-    window: &mut Window,
-    cx: &mut Context<AppShell>,
 ) -> impl IntoElement {
     let mut list = div()
         .w_full()
@@ -58,9 +53,7 @@ fn project_home_active_work_rows(
         .rounded(px(SURFACE_RADIUS))
         .overflow_hidden();
     for (index, item) in snapshot.items.iter().enumerate() {
-        list = list.child(project_home_active_work_row(
-            index, item, model, theme, window, cx,
-        ));
+        list = list.child(project_home_active_work_row(index, item, model, theme));
     }
     div()
         .w_full()
@@ -83,8 +76,6 @@ fn project_home_active_work_row(
     item: &hull_runtime::ProjectActiveWorkItem,
     model: &ProjectHomeModel,
     theme: &Theme,
-    window: &mut Window,
-    cx: &mut Context<AppShell>,
 ) -> impl IntoElement {
     let scope = active_work_scope_label(item, model);
     let pending = pending_obligations_label(&item.pending_obligations);
@@ -115,31 +106,14 @@ fn project_home_active_work_row(
         theme.text_muted
     };
     let title = item.title.clone();
-    let selected = model.selected_row == Some(ProjectHomeRow::ActiveWork(item.task));
-    let focus_handle = window
-        .use_keyed_state(
-            ProjectHomeRow::ActiveWork(item.task).focus_key(),
-            cx,
-            |_, cx| cx.focus_handle(),
-        )
-        .read(cx)
-        .clone();
 
     h_flex()
-        .track_focus(&focus_handle)
-        .tab_stop(false)
         .w_full()
         .items_start()
         .gap(px(spacing::SM))
         .px(px(spacing::MD))
         .py(px(spacing::SM))
         .when(index > 0, |row| row.border_t_1().border_color(theme.border))
-        .when(selected, |row| row.bg(theme.selected))
-        .when(focus_handle.contains_focused(window, cx), |mut row| {
-            let style = std::mem::take(row.style());
-            *row.style() = crate::theme::inset_focus_ring(theme)(style);
-            row
-        })
         .child(
             div()
                 .mt(px(spacing::XXS + spacing::XXXS))
