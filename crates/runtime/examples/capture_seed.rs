@@ -9,13 +9,13 @@
 mod root_preflight;
 
 use hull_core::{
-    Actor, ArtifactRef, BlockedWorkContext, CommandId, ContentBlock, ContentHash, DecisionHopState,
-    DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind,
-    DecisionRequest, DecisionResponseKind, DecisionRevision, DecisionRouteHop, DecisionState,
-    DecisionUrgency, Message, MessageId, MissionId, PodId, ProjectId, ProjectRelativePath,
-    QueueItemId, ReviewLink, Role, RunContext, RunId, Scope, SeatId, SliceId, SourceRevision,
-    TaskId, Timestamp, TodoItem, TodoItemId, TodoPlanContent, TodoStatus, ToolCallId, ToolOutcome,
-    ToolResult,
+    Actor, ArtifactRef, AwayIntervalId, BlockedWorkContext, CommandId, ContentBlock, ContentHash,
+    DecisionHopState, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
+    DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionRevision,
+    DecisionRouteHop, DecisionState, DecisionUrgency, Message, MessageId, MissionId, PodId,
+    PresenceMode, ProjectId, ProjectRelativePath, QueueItemId, ReviewLink, Role, RunContext, RunId,
+    Scope, SeatId, SetPresenceInput, SliceId, SourceRevision, TaskId, Timestamp, TodoItem,
+    TodoItemId, TodoPlanContent, TodoStatus, ToolCallId, ToolOutcome, ToolResult,
 };
 use hull_runtime::{
     CreateMissionInput, CreatePodInput, CreateSliceInput, ProjectLeadState, Runtime,
@@ -33,6 +33,7 @@ enum CaptureFixture {
     ReviewLinks,
     AskUserResult,
     SavedSummary,
+    Away,
 }
 
 const SEATS: &[(&str, &str, Option<&str>)] = &[
@@ -175,6 +176,10 @@ fn parse_args(
             CaptureFixture::SavedSummary,
             args.next().map(PathBuf::from).ok_or(())?,
         ),
+        Some("--away-fixture") => (
+            CaptureFixture::Away,
+            args.next().map(PathBuf::from).ok_or(())?,
+        ),
         Some(value) if value.starts_with('-') => return Err(()),
         Some(_) | None => (CaptureFixture::Standard, PathBuf::from(first)),
     };
@@ -186,7 +191,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--sidebar-fixture|--rootless-project-fixture|--revoked-lead-fixture|--review-links-fixture|--ask-user-result-fixture|--saved-summary-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--sidebar-fixture|--rootless-project-fixture|--revoked-lead-fixture|--review-links-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -222,6 +227,11 @@ async fn seed(
         .await?;
 
     let (seat_ids, transcript_seat) = create_capture_seats(&runtime, &store, project).await?;
+    let away_interval = if fixture == CaptureFixture::Away {
+        Some(set_presence(&store, PresenceMode::Away, None)?)
+    } else {
+        None
+    };
 
     if sidebar_fixture {
         seed_sidebar_fixture(&runtime, &store, project, &seat_ids).await?;
@@ -248,6 +258,9 @@ async fn seed(
     if matches!(fixture, CaptureFixture::RevokedLead) {
         seed_revoked_lead_fixture(&runtime, project).await?;
     }
+    if let Some(interval) = away_interval {
+        set_presence(&store, PresenceMode::Present, Some(interval))?;
+    }
     runtime.shutdown(ShutdownMode::Drain).await?;
     let summary = format_seed_summary(root, project, fixture, questions.len());
     if review_links_fixture {
@@ -259,6 +272,24 @@ async fn seed(
     } else {
         Ok(summary)
     }
+}
+
+/// Starts or ends the app-wide Away interval as the user, so the questions and transcript seeded
+/// in between show up in the returned "While you were away" briefing.
+fn set_presence(
+    store: &Store,
+    mode: PresenceMode,
+    interval: Option<AwayIntervalId>,
+) -> Result<AwayIntervalId, Box<dyn std::error::Error>> {
+    let interval = interval.unwrap_or_else(AwayIntervalId::new);
+    store.set_presence(SetPresenceInput {
+        command_id: CommandId::new(),
+        actor: Actor::User,
+        expected_revision: store.away_policy()?.revision,
+        mode,
+        interval: Some(interval),
+    })?;
+    Ok(interval)
 }
 
 fn format_seed_summary(
@@ -283,6 +314,8 @@ fn format_seed_summary(
             ", simulated ask_user result"
         } else if matches!(fixture, CaptureFixture::SavedSummary) {
             ", simulated saved compaction summary"
+        } else if matches!(fixture, CaptureFixture::Away) {
+            ", returned from an away interval"
         } else {
             ""
         }

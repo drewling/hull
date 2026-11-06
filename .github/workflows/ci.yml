@@ -120,8 +120,8 @@ jobs:
         run: |
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             git fetch --no-tags --unshallow origin \
-              refs/heads/staging:refs/remotes/origin/staging \
-              refs/heads/main:refs/remotes/origin/main
+              +refs/heads/staging:refs/remotes/origin/staging \
+              +refs/heads/main:refs/remotes/origin/main
           else
             git fetch --no-tags --unshallow origin "$GITHUB_REF"
           fi

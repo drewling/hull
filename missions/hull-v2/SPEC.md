@@ -11,7 +11,7 @@ depends_on: ["OPR.99.0.17"]
 
 ## What this is
 
-A team can reuse the user's workflow files, run automation at known lifecycle points, research with traceable sources and manage itself through existing Runtime commands. The one operator runs headlessly beside the app for staffing, repair and app restart on the same store and harness. The authoritative requirements and primary references are in [GOAL-V2.md](../../GOAL-V2.md). New slices are planned work, not implementation or acceptance evidence.
+A team can reuse the user's workflow files, run automation at known lifecycle points, research with traceable sources and manage itself through existing Runtime commands. The one operator uses the app Runtime for staffing, repair and app restart through the existing lifecycle. Only one host opens the Store at a time; the headless CLI uses it when the app is closed. The authoritative requirements and primary references are in [GOAL-V2.md](../../GOAL-V2.md), with Slice 05 Decision C resolving the alpha host model. New slices are planned work, not implementation or acceptance evidence.
 
 V1 retains its own unfinished tools, todos, Schedule mode, acceptance and polish. This mission does not inherit permission to mark them complete. The preserved slice10-contract branch was merged as input, keeping current V1 files unchanged and avoiding duplicate turn-cap or mode-layer work.
 
@@ -24,7 +24,7 @@ V1 retains its own unfinished tools, todos, Schedule mode, acceptance and polish
 | 03 | [Web search](slices/03-web-search/SPEC.md) | A seat searches, reads and cites pages, with explicit fallback and failures. |
 | 03b | [Model change at turn end](slices/03b-model-change/SPEC.md) | The existing picker queues a provider/model change without interrupting the admitted turn. |
 | 04 | [Agent-run team](slices/04-agent-run-team/SPEC.md) | The lead manages prompts, team structure and owned work, with live reversible changes and no seat-count or seat spend cap. |
-| 05 | [The operator](slices/05-operator/SPEC.md) | One headless operator staffs and repairs the team and restarts the app from the same store and harness. |
+| 05 | [The operator](slices/05-operator/SPEC.md) | One operator staffs and repairs the team and restarts the app through the existing lifecycle, with one Store host at a time. |
 | 06 | [Remove work-blocking limits](slices/06-remove-work-blocking-limits/SPEC.md) | Large and long-running work continues without arbitrary ceilings or silent omissions, retaining disclosed resource/protocol bounds. |
 
 Follow [V1's current priorities](../hull-v1/PROGRESS.md#now) and [V2's current state](PROGRESS.md#current-state) for the work order and authorized nonoverlapping work. This is queued implementation, not a spec-only end state. Each slice's PROGRESS lists its next steps; mission YAML leaves slices inactive until implementation is assigned. Use the same SOP and whole-capability PR sizes.

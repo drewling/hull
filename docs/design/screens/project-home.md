@@ -2,6 +2,14 @@
 
 User job: "What is this project doing and what's stuck?" Layout, section order and data sources are in [ia.md, Project home layout](../ia.md). This file is the build target for the Slice 11 fixes: row anatomy, the repeated-text rule, states and keyboard.
 
+## Needs you section
+
+Open decisions for this project, newest first, as plain one-line-plus-meta rows like Inbox rows (question, then the asking seat and wait time). Each row opens that decision.
+
+- **Preview.** Show 5 rows. The heading reads "Needs you · 5 of 11" when more exist, and "Needs you · 3" when all fit. The count always matches what the list can reach.
+- **Show all.** A ghost text action ("Show all 11", `META_SIZE`, `accent` text, no fill, no border) right-aligned on the heading row, not a full-width button under the list. Enter or Space activates it. After it is used the list shows every row and the action reads "Show fewer".
+- **Empty.** No section when there is nothing waiting. Never "Needs you · 0".
+
 ## Active work row
 
 Two lines, `SPACING::MD` side padding, `SPACING::SM` vertical, 1 px `border` between rows. Full-row hover and selected fill from `theme.rs` apply only once the row can open work detail (see Opening a row).
@@ -14,6 +22,7 @@ Two lines, `SPACING::MD` side padding, `SPACING::SM` vertical, 1 px `border` bet
 - A row never repeats a phrase. If scope is unavailable, unknown or unsupported, drop the scope segment and show nothing in its place. Only show "Scope unavailable" once, in the Active work section header as a muted note ("Some scopes unavailable"), when at least one row lacks it.
 - Drop a segment with nothing to say: no "No pending questions", no "No running seats". Show "1 question", "2 questions" and the seat names only when present.
 - Seat names in line 2 are de-duplicated by seat. One chip per seat, never "Builder, Builder". Two seats with the same role show the task or a number: "Builder 1, Builder 2".
+- **Seat identity.** Line 2 names the seat that holds the work by its seat name ("Builder"), from the task assignment, so a person can tell who is on it without opening anything. When status is only recorded, not confirmed, the name stays and the status word on the right carries the caveat ("Recorded as running"). No assignment recorded: drop the segment. A count like "1 seat recorded as running" never stands in for a name.
 - A row with no meta segments is a single-line row. No empty line 2.
 
 ### Opening a row
@@ -25,6 +34,8 @@ Two lines, `SPACING::MD` side padding, `SPACING::SM` vertical, 1 px `border` bet
 ## Header, sections, rest
 
 As in ia.md. Section headers are small-caps muted with a count, 32 px between sections. The page is one scroll, max width 880.
+
+**Header property line.** Folder, then the seat count, then cost, in that order, separated like today. The seat count is always "N seats" ("1 seat"), from the roster, so it never depends on live status. Live status is separate: when it is confirmed, add "{w} working, {i} idle" after the count. When it is not confirmed, add nothing to this line, and show the one note "Live status is unconfirmed." as a muted line under it, only once. Never replace the count with a status sentence, and never print two sentences about the same fact (not "Seat activity is recorded. Live status is unconfirmed." plus a second notice).
 
 ## Mobbin reference
 
