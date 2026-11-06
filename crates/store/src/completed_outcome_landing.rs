@@ -591,7 +591,10 @@ mod tests {
                 fixture.completion_command_id,
                 fixture.outcome_revision,
             );
-        assert!(changed_call.is_err());
+        assert!(matches!(
+            changed_call,
+            Err(crate::StoreError::CommandPayloadConflict)
+        ));
 
         let conflicting_outcome = fixture
             .store
@@ -629,7 +632,7 @@ mod tests {
     }
 
     #[test]
-    fn completed_work_no_dispatch_rejects_stale_or_unrelated_receipts() {
+    fn completed_work_no_dispatch_rejects_stale_or_unrelated_completion_evidence() {
         let fixture = completed_fixture();
         let call = ToolCallId::new();
         let record = |command_id, fence| RecordToolCallNotDispatchedInput {

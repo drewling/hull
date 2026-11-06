@@ -122,18 +122,6 @@ fn stopped_wake_preserves_history_and_exact_replay_after_reopen() {
             0
         );
         assert_eq!(store.startup_snapshot(project, 100).unwrap().wakes.len(), 0);
-        assert!(matches!(
-            super::test_claim_wake(
-                &store,
-                CommandId::new(),
-                project,
-                wake,
-                "stopped-wake-claim",
-                Timestamp::now(),
-                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(2)),
-            ),
-            Err(StoreError::WakeNotEligible)
-        ));
     }
 
     let reopened = Store::open(database).unwrap();

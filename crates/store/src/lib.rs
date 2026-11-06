@@ -67,7 +67,6 @@ mod usage;
 mod usage_read;
 pub use usage_read::{SeatUsageCursor, SeatUsagePage};
 mod user_model;
-mod wake_claim;
 mod wake_commands;
 mod wake_queries;
 mod work_creation;
@@ -183,10 +182,8 @@ pub use user_model::{
     RegisterModelSourceInput, RemoveModelSourceInput, ReplaceUserModelInput,
     SetLearningControlsInput, UserBehaviorCursor, UserModelSnapshot,
 };
-pub use wake_commands::{WakeClaim, WakeFailure, WakeStopReason};
-pub(crate) use wake_commands::{
-    WakeClaimCommandReceipt, parse_wake_failure, parse_wake_stop_reason,
-};
+pub use wake_commands::{WakeFailure, WakeStopReason};
+pub(crate) use wake_commands::{parse_wake_failure, parse_wake_stop_reason};
 pub use wake_queries::{DueWakePage, MAX_DUE_WAKE_PAGE_SIZE};
 pub use work_creation::CreateTaskWithInput;
 pub use work_outcome::{
@@ -336,6 +333,8 @@ pub enum StoreError {
     WrongOwner,
     #[error("owner fence is stale or expired")]
     StaleFence,
+    #[error("seat already has an active owner")]
+    OwnerBusy,
     #[error("handoff source and successor must differ")]
     SelfHandoff,
     #[error("handoff must transfer to a different seat")]
@@ -382,8 +381,6 @@ pub enum StoreError {
     ProjectMutationFileTooLarge,
     #[error("wake intent does not exist or is not eligible")]
     WakeNotEligible,
-    #[error("wake is already claimed by another live owner")]
-    WakeAlreadyClaimed,
     #[error("stored revision does not match the caller's expected revision")]
     RevisionConflict,
     #[error("a human control lease is active")]
@@ -958,20 +955,6 @@ fn next_aggregate_version(
             .ok_or(StoreError::MalformedRecord)?,
     )
     .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
-}
-
-fn set_owner_lease(
-    transaction: &Transaction<'_>,
-    seat: SeatId,
-    holder: &str,
-    expires_at: Timestamp,
-    generation: i64,
-) -> Result<(), StoreError> {
-    transaction.execute(
-        "INSERT INTO owner_leases(seat_id,generation,holder,expires_at) VALUES(?1,?2,?3,?4) ON CONFLICT(seat_id) DO UPDATE SET generation=excluded.generation,holder=excluded.holder,expires_at=excluded.expires_at",
-        params![seat.to_string(), generation, holder, expires_at.as_utc().to_rfc3339()],
-    )?;
-    Ok(())
 }
 
 fn is_unexpired(expiry: &str, now: chrono::DateTime<chrono::Utc>) -> bool {

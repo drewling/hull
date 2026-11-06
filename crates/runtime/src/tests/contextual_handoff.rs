@@ -246,7 +246,6 @@ async fn worker_can_hand_off_active_work_with_context() {
     );
     // Reopen the Runtime through its normal startup-recovery path before delivering the wake.
     runtime.reconcile_startup(project, 100).await.unwrap();
-    let now = Timestamp::from_utc(chrono::Utc::now());
     let runtime_for_hook = runtime.clone();
     let first_interleaved_successor = QueueItemId::new();
     let final_successor = QueueItemId::new();
@@ -262,9 +261,20 @@ async fn worker_can_hand_off_active_work_with_context() {
     };
     let operation_first_context = first_context.clone();
     let operation_final_context = final_context.clone();
-    *runtime.inner.wake_after_claim_hook.lock().unwrap() =
-        Some(Box::new(move |project, target_fence| {
+    *runtime.inner.wake_before_admission_hook.lock().unwrap() =
+        Some(Box::new(move |project, target_seat| {
             Box::pin(async move {
+                let target_owner = runtime_for_hook
+                    .store_call(move |store| {
+                        store.acquire_owner(
+                            project,
+                            target_seat,
+                            "handoff-race-target",
+                            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(2)),
+                        )
+                    })
+                    .await
+                    .unwrap();
                 runtime_for_hook
                     .store_call(move |store| {
                         store.handoff_with_context(
@@ -274,7 +284,7 @@ async fn worker_can_hand_off_active_work_with_context() {
                             first_interleaved_successor,
                             to,
                             intermediate,
-                            target_fence,
+                            target_owner.fence,
                             &operation_first_context,
                         )
                     })
@@ -303,6 +313,12 @@ async fn worker_can_hand_off_active_work_with_context() {
                             intermediate_lease.fence,
                             &operation_final_context,
                         )
+                    })
+                    .await
+                    .unwrap();
+                runtime_for_hook
+                    .store_call(move |store| {
+                        store.release_owner(project, target_owner.fence, "handoff-race-target")
                     })
                     .await
                     .unwrap();
@@ -338,11 +354,7 @@ async fn worker_can_hand_off_active_work_with_context() {
         .dispatch_wake(WakeDispatchInput {
             project,
             wake: wake.clone(),
-            claim_command_id: CommandId::new(),
             generate_command_id: CommandId::new(),
-            holder: format!("runtime:wake:{}", wake.id),
-            now,
-            expires_at: Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(1)),
             route: Some(RouteId::from("scripted-route")),
             route_source: Some(SourceRevision::new(
                 ProjectRelativePath::new("routes/handoff-test.toml").unwrap(),
@@ -397,16 +409,11 @@ async fn worker_can_hand_off_active_work_with_context() {
     );
 
     tokio::time::sleep(Duration::from_millis(1_100)).await;
-    let retry_now = Timestamp::from_utc(chrono::Utc::now());
     let dispatch = runtime
         .dispatch_wake(WakeDispatchInput {
             project,
             wake: wake.clone(),
-            claim_command_id: CommandId::new(),
             generate_command_id: CommandId::new(),
-            holder: format!("runtime:wake:{}", wake.id),
-            now: retry_now,
-            expires_at: Timestamp::from_utc(retry_now.as_utc() + chrono::Duration::seconds(30)),
             route: Some(RouteId::from("scripted-route")),
             route_source: Some(SourceRevision::new(
                 ProjectRelativePath::new("routes/handoff-test.toml").unwrap(),
