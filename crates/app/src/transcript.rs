@@ -1671,6 +1671,7 @@ impl TranscriptView {
         let copied_target = self.copied_target;
         let code_scroll_controls = self.code_scroll_controls.clone();
         let summary_scroll_controls = self.summary_scroll_controls.clone();
+        let transcript_list_for_rows = self.list.clone();
         let expanded_message_details = self.expanded_message_details.clone();
         let expanded_tool_calls = self.expanded_tool_calls.clone();
         let tool_pairs = transcript_tool_pairs(&rows);
@@ -1689,6 +1690,7 @@ impl TranscriptView {
                             copied_target,
                             code_scroll_controls: &code_scroll_controls,
                             summary_scroll_controls: &summary_scroll_controls,
+                            transcript_list: &transcript_list_for_rows,
                             expanded_message_details: &expanded_message_details,
                             expanded_tool_calls: &expanded_tool_calls,
                             tool_pairs: &tool_pairs,
@@ -2187,6 +2189,8 @@ fn render_compaction_summary_note(
             control.scroll.offset().y,
             control.scroll.max_offset().y,
         );
+        let wheel_scroll = scroll.clone();
+        let transcript_list = render_context.transcript_list.clone();
         let wheel_weak = weak.clone();
         let drag_weak = weak.clone();
         let release_weak = weak.clone();
@@ -2209,7 +2213,24 @@ fn render_compaction_summary_note(
             .on_key_down(move |event, window, cx| {
                 scroll_compaction_summary_viewport(event, &scroll, &weak, window, cx);
             })
-            .on_scroll_wheel(move |_, window, _| {
+            .on_scroll_wheel(move |event, window, cx| {
+                let delta = event.delta.pixel_delta(window.line_height());
+                let wheel_delta = if delta.y != px(0.) { delta.y } else { delta.x };
+                let (summary_offset, remainder) = compaction_summary_scroll_handoff(
+                    wheel_scroll.offset().y,
+                    wheel_scroll.max_offset().y,
+                    wheel_delta,
+                );
+                let current_offset = wheel_scroll.offset();
+                if current_offset.y != summary_offset {
+                    wheel_scroll.set_offset(point(current_offset.x, summary_offset));
+                }
+                if remainder != wheel_delta {
+                    if remainder != px(0.) {
+                        transcript_list.scroll_by(-remainder);
+                    }
+                    cx.stop_propagation();
+                }
                 notify_transcript_after_scroll(window, wheel_weak.clone());
             })
             .on_mouse_move(move |event, window, _| {
@@ -2789,6 +2810,7 @@ struct TranscriptRenderContext<'a> {
     copied_target: Option<TranscriptCopyTarget>,
     code_scroll_controls: &'a HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>,
     summary_scroll_controls: &'a HashMap<TranscriptMessageKey, TranscriptSummaryScrollControl>,
+    transcript_list: &'a ListState,
     expanded_message_details: &'a HashSet<TranscriptMessageKey>,
     expanded_tool_calls: &'a HashSet<(TranscriptMessageKey, ToolCallId)>,
     tool_pairs: &'a TranscriptToolPairs,
@@ -3393,6 +3415,26 @@ fn scroll_code_viewport(
 
 fn should_show_summary_continuation(offset: gpui::Pixels, max_offset: gpui::Pixels) -> bool {
     max_offset > px(0.) && offset > -max_offset
+}
+
+fn compaction_summary_scroll_handoff(
+    offset_after: gpui::Pixels,
+    max_offset: gpui::Pixels,
+    wheel_delta: gpui::Pixels,
+) -> (gpui::Pixels, gpui::Pixels) {
+    let bottom = -max_offset.max(px(0.));
+    let clamp_offset = |offset| {
+        if offset > px(0.) {
+            px(0.)
+        } else if offset < bottom {
+            bottom
+        } else {
+            offset
+        }
+    };
+    let offset_before = clamp_offset(offset_after - wheel_delta);
+    let offset_after = clamp_offset(offset_after);
+    (offset_after, wheel_delta - (offset_after - offset_before))
 }
 
 fn notify_transcript_after_scroll(window: &mut Window, weak: gpui::WeakEntity<TranscriptView>) {
@@ -4185,6 +4227,36 @@ pub(crate) mod tests {
         assert!(super::should_show_summary_continuation(px(-40.), max));
         assert!(!super::should_show_summary_continuation(px(-100.), max));
         assert!(!super::should_show_summary_continuation(px(0.), px(0.)));
+    }
+
+    #[test]
+    fn saved_summary_wheel_forwards_only_unconsumed_motion_to_transcript() {
+        let max = px(100.);
+        assert_eq!(
+            super::compaction_summary_scroll_handoff(px(-60.), max, px(-20.)),
+            (px(-60.), px(0.)),
+            "the summary keeps wheel motion while it can scroll"
+        );
+        assert_eq!(
+            super::compaction_summary_scroll_handoff(px(-110.), max, px(-20.)),
+            (px(-100.), px(-10.)),
+            "only the movement beyond the summary bottom reaches the transcript"
+        );
+        assert_eq!(
+            super::compaction_summary_scroll_handoff(px(-120.), max, px(-20.)),
+            (px(-100.), px(-20.)),
+            "the transcript gets the full delta when the summary is already at its bottom"
+        );
+        assert_eq!(
+            super::compaction_summary_scroll_handoff(px(20.), max, px(20.)),
+            (px(0.), px(20.)),
+            "upward wheel motion passes through when the summary is already at its top"
+        );
+        assert_eq!(
+            super::compaction_summary_scroll_handoff(px(-20.), px(0.), px(-20.)),
+            (px(0.), px(-20.)),
+            "a summary with no overflow does not trap the transcript wheel"
+        );
     }
 
     #[test]
