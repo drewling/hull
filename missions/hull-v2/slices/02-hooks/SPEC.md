@@ -23,6 +23,6 @@ After slice 01. Implement the bounded command-hook subset in [GOAL-V2](../../../
 
 ## Proof contract
 
-- [ ] OPEN: core hook behavior. Context hooks and prompt/pre-tool veto work through app and CLI, with prevented work undispatched and results recorded.
+- [x] Core hook behavior. Context hooks and prompt/pre-tool veto work through app and CLI, with prevented work undispatched and results recorded. Separate App and CLI runs recorded context and prompt veto on 6 Nov, and pre-tool veto with the write prevented in earlier runs. See PROGRESS for each run and its limits. This does not close the failure/recovery or Stop boxes below.
 - [ ] OPEN (claimed: product-partner, running-app proof of invalid output, config change, restart): a failing or timed-out hook shows an error and never reruns the effect. Drop the restart-uncertainty matrix. Post-effect failures leave settled effects intact. Invalid output, timeout, cancellation, configuration changes and uncertain restart outcomes are visible without duplicate execution.
 - [ ] OPEN: one line, already cheap. Stop respects existing terminal limits and shared app/CLI semantics. Use normal checks and review, with no new gate or mandatory test suite.
