@@ -72,17 +72,15 @@ impl Runtime {
                         message: "project root could not be resolved".into(),
                     };
                 };
-                if cancellation.is_cancelled() {
-                    return ToolOutcome::Unknown {
-                        reason: "background process was admitted but not started".into(),
-                    };
-                }
                 let timeout = project_shell_timeout_seconds(arguments);
+                if cancellation.is_cancelled() {
+                    return ToolOutcome::Cancelled;
+                }
                 let manager = self.inner.shell_tasks.clone();
                 let Ok(handle) = manager.start(project, context.owner, context.run) else {
                     return ToolOutcome::Error {
-                        code: "shell_task_capacity".into(),
-                        message: "active background task capacity is full".into(),
+                        code: "shell_task_unavailable".into(),
+                        message: "background task state could not be registered".into(),
                     };
                 };
                 let id = handle.id.clone();
@@ -95,24 +93,48 @@ impl Runtime {
                 let task_cancellation = handle.cancellation.clone();
                 let cancellation_observer = task_cancellation.clone();
                 let join = tokio::spawn(async move {
-                    let outcome = run_bounded_process_with_output(
-                        ProcessRunConfig {
-                            project,
-                            root,
-                            executable: PathBuf::from("/bin/sh"),
-                            fixed_args: vec!["-c".into(), command].into(),
-                            stdin_data: None,
-                            timeout,
-                            environment: project_shell_environment(std::env::vars_os()),
-                            max_input_bytes: 0,
-                            max_output_bytes: 64 * 1024,
-                            capture_error_output: false,
+                    let outcome = match worker_manager.acquire_active_slot(&task_cancellation).await
+                    {
+                        Ok(active_permit) => match worker_manager
+                            .mark_running(&worker_id, active_permit)
+                        {
+                            Ok(()) => {
+                                run_bounded_process_with_output(
+                                    ProcessRunConfig {
+                                        project,
+                                        root,
+                                        executable: PathBuf::from("/bin/sh"),
+                                        fixed_args: vec!["-c".into(), command].into(),
+                                        stdin_data: None,
+                                        timeout,
+                                        environment: project_shell_environment(std::env::vars_os()),
+                                        max_input_bytes: 0,
+                                        max_output_bytes: 64 * 1024,
+                                        capture_error_output: false,
+                                    },
+                                    &worker_context,
+                                    task_cancellation,
+                                    Some(worker_output.clone()),
+                                )
+                                .await
+                            }
+                            Err(shell::ShellTaskAdmissionError::Cancelled) => {
+                                ToolOutcome::Cancelled
+                            }
+                            Err(shell::ShellTaskAdmissionError::Unavailable) => {
+                                ToolOutcome::Error {
+                                    code: "shell_task_unavailable".into(),
+                                    message: "background task could not enter the running state"
+                                        .into(),
+                                }
+                            }
                         },
-                        &worker_context,
-                        task_cancellation,
-                        Some(worker_output.clone()),
-                    )
-                    .await;
+                        Err(shell::ShellTaskAdmissionError::Cancelled) => ToolOutcome::Cancelled,
+                        Err(shell::ShellTaskAdmissionError::Unavailable) => ToolOutcome::Error {
+                            code: "shell_task_unavailable".into(),
+                            message: "background task capacity is unavailable".into(),
+                        },
+                    };
                     let cleanup_complete = worker_output.cleanup_complete();
                     let completion = match outcome {
                         ToolOutcome::Success { .. } => shell::ShellTaskCompletion {
