@@ -23,3 +23,12 @@ State: in progress.
 3. Complete fallback, mission-cost and combined slice proof; retain the SPEC boxes until evidenced.
 
 Post-merge review of #1774 (5 Nov 2026, merged `f75143cd` outside review-reviewer): no blocking defect. Open: real-model proof for `project.cancel_work` (only scripted tests exist, stated open by main-lead). Open cleanup: `cancel_work`, `replay_cancellation` and `cancellation_command_failure` in `work_outcome.rs` copy `complete_work` with one noun changed, so share one helper.
+
+## Spec sections for UI proof (design-designer, 6 Nov 2026)
+
+Read the section before building or judging the screen. If it does not cover the case, ask design-designer.
+
+- One-tap answer: `docs/design/screens/inbox.md` "Detail", "States", "No default answer".
+- Routines and one-off schedules: `docs/design/screens/routines.md` "Row", "Other states".
+- Return briefing: `docs/design/screens/away.md` "States", "Narrow and long data".
+- Mission mode in New Work: `docs/design/screens/new-work.md` "The control", "Fields when a mission mode is chosen".
