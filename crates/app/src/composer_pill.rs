@@ -474,13 +474,6 @@ impl ComposerPill {
                     .border_color(theme.border)
                     .text_color(theme.text)
             })
-            .hover(|style| {
-                style.bg(if selected {
-                    theme.selected
-                } else {
-                    theme.hover
-                })
-            })
             .tooltip("Run now")
             .disabled(handler.is_none())
             .tab_stop(false)
@@ -538,13 +531,6 @@ impl ComposerPill {
                     .bg(theme.selected)
                     .border_color(theme.border)
                     .text_color(theme.text)
-            })
-            .hover(|style| {
-                style.bg(if selected {
-                    theme.selected
-                } else {
-                    theme.hover
-                })
             })
             .tooltip("Run on a schedule")
             .disabled(handler.is_none())
