@@ -581,6 +581,7 @@ impl Store {
         let human_control_revision =
             current_human_control_revision(&transaction, scope.project(), owner)?;
         if let Some(wake) = wake {
+            seat_view::ensure_project_active(&transaction, scope.project())?;
             let wake_row: Option<(String, String, i64, String)> = transaction
                 .query_row(
                     "SELECT task_id,target_seat,revision,state FROM wake_intents
