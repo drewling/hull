@@ -529,7 +529,11 @@ fn needs_you_question_row(
         .ghost()
         .rounded_none()
         .w_full()
-        .h(px(if asker.is_some() { 44. } else { 28. }))
+        .h(px(if asker.is_some() {
+            crate::theme::SIDEBAR_DETAIL_ROW_HEIGHT
+        } else {
+            SEAT_ROW_HEIGHT
+        }))
         .min_w_0()
         .pl(px(spacing::XL + spacing::XS / 2.))
         .pr(px(spacing::XL + spacing::XS / 2.))

@@ -12,7 +12,10 @@ use hull_core::{TodoItem, TodoPlan, TodoStatus};
 use crate::{
     seat_view::SeatViewTarget,
     shell::runtime_data::{ProjectLoadError, RuntimeProjectData, TodoPlanLoadState},
-    theme::{BODY_SIZE, CONTROL_RADIUS, META_SIZE, TODO_PLAN_SCROLL_MAX_HEIGHT, Theme, spacing},
+    theme::{
+        BODY_SIZE, CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE, TODO_PLAN_ITEM_ROW_HEIGHT,
+        TODO_PLAN_SCROLL_MAX_HEIGHT, Theme, spacing,
+    },
 };
 
 pub(crate) struct SeatTodoView {
@@ -123,10 +126,7 @@ impl SeatTodoView {
         self.state = match result {
             Ok(plan) => {
                 if !self.has_completed_initial_load {
-                    self.expanded = self
-                        .initial_expansion_override
-                        .take()
-                        .unwrap_or_else(|| plan_has_blocked_step(&plan));
+                    self.expanded = self.initial_expansion_override.take().unwrap_or(false);
                     self.has_completed_initial_load = true;
                 }
                 TodoPlanLoadState::Ready(plan)
@@ -356,9 +356,9 @@ impl Render for SeatTodoView {
 }
 
 fn render_plan(plan: &TodoPlan, theme: &Theme) -> impl IntoElement {
-    let mut content = div().w_full().flex().flex_col().gap(px(spacing::XXXS));
-    for (index, item) in plan.items.iter().enumerate() {
-        content = content.child(todo_item_row(index, item, theme));
+    let mut content = div().w_full().flex().flex_col().gap(px(spacing::XXS));
+    for item in &plan.items {
+        content = content.child(todo_item_row(item, theme));
     }
     content
 }
@@ -370,25 +370,36 @@ pub(crate) fn plan_summary(plan: &TodoPlan) -> String {
         .filter(|item| item.status == TodoStatus::Completed)
         .count();
     let mut summary = format!("{completed} of {} done", plan.items.len());
-    if plan_has_blocked_step(plan) {
-        summary.push_str(" · Blocked");
+    let current_step = plan
+        .items
+        .iter()
+        .find(|item| item.blocked_reason.is_some())
+        .or_else(|| {
+            plan.items
+                .iter()
+                .find(|item| item.status == TodoStatus::InProgress)
+        })
+        .or_else(|| {
+            plan.items
+                .iter()
+                .find(|item| item.status == TodoStatus::Pending)
+        });
+    if let Some(item) = current_step {
+        summary.push_str(" · ");
+        summary.push_str(&item.title);
     }
     summary
 }
 
-fn plan_has_blocked_step(plan: &TodoPlan) -> bool {
-    plan.items.iter().any(|item| item.blocked_reason.is_some())
-}
-
-fn todo_item_row(index: usize, item: &TodoItem, theme: &Theme) -> impl IntoElement {
-    let (status, color) = if item.blocked_reason.is_some() {
-        ("Blocked", theme.status_waiting)
+fn todo_item_row(item: &TodoItem, theme: &Theme) -> impl IntoElement {
+    let (icon, color) = if item.blocked_reason.is_some() {
+        (IconName::TriangleAlert, theme.status_waiting)
     } else {
         match item.status {
-            TodoStatus::Pending => ("Next", theme.text_muted),
-            TodoStatus::InProgress => ("In progress", theme.status_running),
-            TodoStatus::Completed => ("Done", theme.text_muted),
-            TodoStatus::Cancelled => ("Cancelled", theme.text_faint),
+            TodoStatus::Pending => (IconName::Circle, theme.text_muted),
+            TodoStatus::InProgress => (IconName::LoaderCircle, theme.accent),
+            TodoStatus::Completed => (IconName::CircleCheck, theme.text_muted),
+            TodoStatus::Cancelled => (IconName::CircleX, theme.text_faint),
         }
     };
     let title_color = if item.status == TodoStatus::Completed {
@@ -396,40 +407,39 @@ fn todo_item_row(index: usize, item: &TodoItem, theme: &Theme) -> impl IntoEleme
     } else {
         theme.text
     };
-    let mut row = div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(spacing::XXXS))
-        .when(index > 0, |this| {
-            this.border_t_1().border_color(theme.border)
-        })
-        .pt(px(spacing::XXXS))
-        .child(
-            div()
-                .w_full()
-                .text_size(px(META_SIZE))
-                .text_color(color)
-                .child(status),
-        )
-        .child(
-            div()
-                .w_full()
-                .text_size(px(BODY_SIZE))
-                .text_color(title_color)
-                .whitespace_normal()
-                .child(item.title.clone()),
-        );
+    let mut details = div().flex_1().min_w_0().flex().flex_col().child(
+        div()
+            .w_full()
+            .h(px(TODO_PLAN_ITEM_ROW_HEIGHT))
+            .flex()
+            .items_center()
+            .text_size(px(BODY_SIZE))
+            .text_color(title_color)
+            .truncate()
+            .child(item.title.clone()),
+    );
     if let Some(reason) = &item.blocked_reason {
-        row = row.child(
+        details = details.child(
             div()
                 .w_full()
                 .text_size(px(META_SIZE))
                 .text_color(theme.status_waiting)
-                .child(format!("Blocked: {reason}")),
+                .whitespace_normal()
+                .child(reason.clone()),
         );
     }
-    row
+    div()
+        .w_full()
+        .flex()
+        .items_start()
+        .gap(px(spacing::XS))
+        .child(
+            Icon::new(icon)
+                .size(px(ICON_SIZE_SM))
+                .flex_none()
+                .text_color(color),
+        )
+        .child(details)
 }
 
 fn todo_load_error(error: &ProjectLoadError) -> &'static str {
@@ -573,9 +583,10 @@ mod tests {
                 };
                 view.apply_projection(blocked_target, Ok(blocked_plan.clone()), cx);
                 assert!(
-                    view.expanded,
-                    "a blocked plan auto-expands on its seat's first load"
+                    !view.expanded,
+                    "a blocked plan stays collapsed on its seat's first load"
                 );
+                assert_eq!(plan_summary(&blocked_plan), "0 of 1 done · Blocked step");
             });
         });
 
@@ -821,11 +832,12 @@ mod tests {
             ],
         };
 
-        assert_eq!(plan_summary(&plan), "1 of 2 done");
+        assert_eq!(plan_summary(&plan), "1 of 2 done · Next step");
 
         let mut blocked_plan = plan;
+        blocked_plan.items[1].status = TodoStatus::InProgress;
         blocked_plan.items[1].blocked_reason = Some("Needs input".into());
-        assert_eq!(plan_summary(&blocked_plan), "1 of 2 done · Blocked");
+        assert_eq!(plan_summary(&blocked_plan), "1 of 2 done · Next step");
     }
 
     #[test]
@@ -847,5 +859,36 @@ mod tests {
             todo_plan_refresh_label(&TodoPlanLoadState::Loading),
             "Refresh"
         );
+    }
+
+    #[test]
+    fn plan_summary_chooses_one_actionable_step_without_repeating_status() {
+        let plan = TodoPlan {
+            project: hull_core::ProjectId::new(),
+            seat: hull_core::SeatId::new(),
+            revision: 1,
+            items: vec![
+                TodoItem {
+                    id: hull_core::TodoItemId::new(),
+                    title: "Prepare request".into(),
+                    status: TodoStatus::Completed,
+                    blocked_reason: None,
+                },
+                TodoItem {
+                    id: hull_core::TodoItemId::new(),
+                    title: "Wait for approval".into(),
+                    status: TodoStatus::InProgress,
+                    blocked_reason: Some("Needs lead confirmation".into()),
+                },
+                TodoItem {
+                    id: hull_core::TodoItemId::new(),
+                    title: "Continue work".into(),
+                    status: TodoStatus::Pending,
+                    blocked_reason: None,
+                },
+            ],
+        };
+
+        assert_eq!(plan_summary(&plan), "1 of 3 done · Wait for approval");
     }
 }
