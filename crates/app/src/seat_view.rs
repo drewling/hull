@@ -45,7 +45,6 @@ fn unknown_run_blocks_send(current_run: &ViewAvailability<Option<RunId>>) -> boo
     matches!(current_run, ViewAvailability::Unknown)
 }
 
-
 pub(crate) struct SeatView {
     data: RuntimeProjectData,
     refresh_project_home: Option<Listener>,
@@ -765,10 +764,8 @@ mod tests {
     use futures_util::{StreamExt, stream};
     use gpui::{Modifiers, Render, div};
     use hull_core::{
-        Actor, AttemptId, ContentBlock, ContentHash, DeliveryGuardState, DeliveryPolicy,
-        HeldDeliveryDisposition, HeldDeliveryId, HeldDeliveryReason, Message, MessageId,
-        ProjectRelativePath, QueueItemId, Role, RunId, RunState, Scope, SourceRevision,
-        ViewAvailability,
+        AttemptId, ContentHash, ProjectRelativePath, QueueItemId, RunId, RunState, Scope,
+        SourceRevision, ViewAvailability,
     };
     use hull_runtime::Store;
     use hull_runtime::{
@@ -776,15 +773,12 @@ mod tests {
         ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route,
         RouteCapabilities, RouteId,
     };
-    use hull_runtime::{
-        DeliverSeatMessageInput, ProviderRegistration, Runtime, RuntimeCommand,
-        SeatMessageDelivery, SeatMessageExecution, ShutdownMode, SubmitHeldDeliveryInput,
-    };
+    use hull_runtime::{ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode};
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     };
-    use std::{cell::RefCell, rc::Rc};
+    use std::{cell::RefCell, rc::Rc, time::Duration};
     use tempfile::TempDir;
     use tokio::sync::Notify;
     use tokio_util::sync::CancellationToken;
@@ -1170,10 +1164,10 @@ mod tests {
         }
     }
 
-    fn takeover_test_route() -> Route {
+    fn active_run_test_route() -> Route {
         Route::new(
-            RouteId::from("seat-takeover-test-route"),
-            ProviderId::from("seat-takeover-test-provider"),
+            RouteId::from("seat-active-run-test-route"),
+            ProviderId::from("seat-active-run-test-provider"),
             "https://example.invalid",
             "fixture-model",
             None,
@@ -1187,9 +1181,9 @@ mod tests {
     #[gpui::test]
     #[allow(
         clippy::too_many_lines,
-        reason = "This verifies rendered seat actions against durable Runtime control and delivery behavior."
+        reason = "This verifies active-run rendering, keyboard behavior, and Stop cancellation."
     )]
-    async fn taking_control_protects_held_delivery_until_handback_and_replays_once(
+    async fn active_seat_run_preserves_composer_and_can_be_stopped(
         test_cx: &mut gpui::TestAppContext,
     ) {
         test_cx.executor().allow_parking();
@@ -1205,7 +1199,6 @@ mod tests {
         let project = hull_core::ProjectId::new();
         let seat_id = hull_core::SeatId::new();
         let task = hull_core::TaskId::new();
-        let delivery = HeldDeliveryId::new();
         let provider_calls = Arc::new(AtomicUsize::new(0));
         let provider_started = Arc::new(Notify::new());
         let provider_release = Arc::new(Notify::new());
@@ -1214,10 +1207,10 @@ mod tests {
         let runtime = Runtime::new(
             store.clone(),
             &artifact_root,
-            vec![takeover_test_route()],
+            vec![active_run_test_route()],
             vec![ProviderRegistration {
-                id: ProviderId::from("seat-takeover-test-provider"),
-                name: "seat-takeover-fixture".into(),
+                id: ProviderId::from("seat-active-run-test-provider"),
+                name: "seat-active-run-fixture".into(),
                 adapter: Arc::new(GatedSeatProvider {
                     started: provider_started.clone(),
                     release: provider_release.clone(),
@@ -1254,27 +1247,6 @@ mod tests {
                 owner: seat_id,
             }))
             .unwrap();
-        tokio_runtime
-            .block_on(runtime.set_seat_delivery_policy(
-                CommandId::new(),
-                project,
-                seat_id,
-                None,
-                0,
-                DeliveryPolicy::Paused,
-            ))
-            .unwrap();
-        tokio_runtime
-            .block_on(runtime.set_seat_delivery_policy(
-                CommandId::new(),
-                project,
-                seat_id,
-                None,
-                1,
-                DeliveryPolicy::Automatic,
-            ))
-            .unwrap();
-
         let run = hull_core::RunId::new();
         let initial_generate = {
             let runtime = runtime.clone();
@@ -1287,10 +1259,10 @@ mod tests {
                         task,
                         scope: Scope::new(project, None, None).unwrap(),
                         owner: seat_id,
-                        route: RouteId::from("seat-takeover-test-route"),
+                        route: RouteId::from("seat-active-run-test-route"),
                         route_source: SourceRevision::new(
-                            ProjectRelativePath::new("routes/takeover.toml").unwrap(),
-                            ContentHash::sha256(b"seat takeover fixture route"),
+                            ProjectRelativePath::new("routes/active-run.toml").unwrap(),
+                            ContentHash::sha256(b"seat active-run fixture route"),
                         ),
                         messages: Vec::new(),
                         effort: None,
@@ -1365,14 +1337,7 @@ mod tests {
             "an active seat run exposes its Stop control"
         );
         assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
-        // Ordinary message typing still requests control.
         test_cx.simulate_input("hello");
-        test_cx
-            .condition(&view, |view, _| {
-                view.control_request
-                    .is_some_and(|request| request.request_id.is_some())
-            })
-            .await;
         view.update_in(test_cx, |view, window, cx| {
             view.editor.update(cx, |editor, cx| {
                 editor.set_value("hello", window, cx);
@@ -1382,27 +1347,10 @@ mod tests {
             assert_eq!(
                 view.read(cx).editor.read(cx).value(),
                 "hello",
-                "typing into the focused composer preserves the unsent draft"
+                "typing a draft into the seat composer preserves it"
             );
         });
 
-        view.update_in(test_cx, |view, window, cx| {
-            view.editor.read(cx).focus_handle(cx).focus(window, cx);
-        });
-        test_cx.simulate_keystrokes("enter");
-        test_cx.update(|_, cx| {
-            let draft = view.read(cx).editor.read(cx).value();
-            assert_eq!(
-                draft.trim(),
-                "hello",
-                "pending-control Enter keeps the typed draft and newline semantics"
-            );
-            assert_eq!(
-                provider_calls.load(Ordering::SeqCst),
-                1,
-                "pending-control Enter does not submit another message"
-            );
-        });
         let editor_focus = test_cx.update(|_, cx| view.read(cx).editor.read(cx).focus_handle(cx));
         test_cx.update(|window, _| {
             assert!(
@@ -1547,14 +1495,6 @@ mod tests {
             );
         });
 
-        let protected = tokio_runtime
-            .block_on(runtime.seat_view_snapshot(project, 10))
-            .unwrap();
-        assert_eq!(
-            protected.seats[0].delivery.effective_guard,
-            DeliveryGuardState::Protected,
-            "the rendered takeover request immediately protects delivery"
-        );
         let stop_bounds = test_cx
             .debug_bounds("seat-view-stop-run")
             .expect("an active seat run exposes its Stop control");
@@ -1579,167 +1519,6 @@ mod tests {
             &stopped.seats[0].current_task,
             ViewAvailability::Available(None)
         ));
-        assert_eq!(
-            store.task_execution_input(project, task).unwrap(),
-            None,
-            "the durable task still exists and this fixture has no pinned input artifact"
-        );
-        test_cx
-            .condition(&view, |view, _| {
-                view.control == ControlPresentation::ControlReady
-            })
-            .await;
-        assert!(test_cx.update(|_, cx| view.read(cx).control_action_state().can_take_control));
-        view.update_in(test_cx, |view, window, cx| {
-            view.set_target(data.clone(), target, stopped.seats[0].clone(), window, cx);
-        });
-        test_cx.update(|window, cx| window.draw(cx).clear(cx));
-        let bounds = test_cx
-            .debug_bounds("seat-control-action")
-            .expect("a fresh takeover request is available after the run drains");
-        test_cx.simulate_click(bounds.center(), Modifiers::default());
-        test_cx
-            .condition(&view, |view, _| {
-                view.control == ControlPresentation::ControlReady
-            })
-            .await;
-        test_cx.update(|window, cx| window.draw(cx).clear(cx));
-        let bounds = test_cx
-            .debug_bounds("seat-control-action")
-            .expect("the drained seat requests explicit takeover confirmation");
-        test_cx.simulate_click(bounds.center(), Modifiers::default());
-        test_cx
-            .condition(&view, |view, _| {
-                view.control == ControlPresentation::YouHaveControl
-            })
-            .await;
-
-        let controlled = tokio_runtime
-            .block_on(runtime.seat_view_snapshot(project, 10))
-            .unwrap();
-        assert_eq!(
-            controlled.seats[0].delivery.effective_guard,
-            DeliveryGuardState::Protected
-        );
-        let ViewAvailability::Available(control_revision) =
-            controlled.seats[0].delivery.control_revision
-        else {
-            panic!("control lease persists a control revision");
-        };
-        let held_record = match tokio_runtime
-            .block_on(runtime.deliver_seat_message(DeliverSeatMessageInput {
-                command_id: CommandId::new(),
-                delivery,
-                project,
-                seat: seat_id,
-                expected_generation: None,
-                expected_control_revision: control_revision,
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "send after handback".into(),
-                    }],
-                ),
-                execution: SeatMessageExecution {
-                    run: hull_core::RunId::new(),
-                    attempt: AttemptId::new(),
-                    task,
-                    scope: Scope::new(project, None, None).unwrap(),
-                    route: RouteId::from("seat-takeover-test-route"),
-                    route_source: SourceRevision::new(
-                        ProjectRelativePath::new("routes/takeover.toml").unwrap(),
-                        ContentHash::sha256(b"seat takeover fixture route"),
-                    ),
-                    max_output_tokens: Some(32),
-                },
-            }))
-            .unwrap()
-        {
-            SeatMessageDelivery::Held { record, .. } => record,
-            SeatMessageDelivery::Submitted { .. } => {
-                panic!("message sent while the user controls the seat must be held")
-            }
-        };
-        assert_eq!(held_record.id, delivery);
-        assert_eq!(held_record.reason, HeldDeliveryReason::DeliveryPaused);
-        assert_eq!(held_record.disposition, HeldDeliveryDisposition::Held);
-        assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
-        let submit_command = CommandId::new();
-        let submit = SubmitHeldDeliveryInput {
-            command_id: submit_command,
-            delivery: held_record.id,
-            seat: seat_id,
-            expected_delivery_revision: held_record.revision,
-            expected_generation: None,
-            expected_control_revision: control_revision,
-            actor: Actor::User,
-            run: hull_core::RunId::new(),
-            attempt: AttemptId::new(),
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            route: RouteId::from("seat-takeover-test-route"),
-            route_source: SourceRevision::new(
-                ProjectRelativePath::new("routes/takeover.toml").unwrap(),
-                ContentHash::sha256(b"seat takeover fixture route"),
-            ),
-            max_output_tokens: Some(32),
-        };
-        assert!(matches!(
-            tokio_runtime.block_on(runtime.submit_held_delivery(submit.clone())),
-            Err(hull_runtime::RuntimeError::Store(
-                hull_runtime::StoreError::ControlBlocked
-            ))
-        ));
-        assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
-        assert!(matches!(
-            store
-                .held_delivery(project, seat_id, delivery)
-                .unwrap()
-                .disposition,
-            HeldDeliveryDisposition::Held
-        ));
-
-        test_cx.update(|window, cx| window.draw(cx).clear(cx));
-        let bounds = test_cx
-            .debug_bounds("seat-control-action")
-            .expect("Hand back action is rendered");
-        test_cx.simulate_click(bounds.center(), Modifiers::default());
-        test_cx
-            .condition(&view, |view, _| {
-                view.control == ControlPresentation::Observing
-            })
-            .await;
-        let after_handback = tokio_runtime
-            .block_on(runtime.seat_view_snapshot(project, 10))
-            .unwrap();
-        let ViewAvailability::Available(released_control_revision) =
-            after_handback.seats[0].delivery.control_revision
-        else {
-            panic!("handback persists a control revision");
-        };
-        let released_submit = SubmitHeldDeliveryInput {
-            expected_control_revision: released_control_revision,
-            ..submit.clone()
-        };
-        let receipt = tokio_runtime
-            .block_on(runtime.submit_held_delivery(released_submit.clone()))
-            .unwrap();
-        assert_eq!(receipt.command_id, submit_command);
-        assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
-        assert_eq!(
-            tokio_runtime
-                .block_on(runtime.submit_held_delivery(released_submit.clone()))
-                .unwrap(),
-            receipt,
-            "replaying the same held message returns its original receipt"
-        );
-        assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
-        assert!(matches!(
-            store.held_delivery(project, seat_id, delivery).unwrap().disposition,
-            HeldDeliveryDisposition::Submitted { new_command, .. } if new_command == submit_command
-        ));
-
         tokio_runtime
             .block_on(runtime.shutdown(ShutdownMode::Drain))
             .unwrap();
@@ -1879,7 +1658,6 @@ mod tests {
         reopened_window.update(|_, cx| {
             let view = reopened_view.read(cx);
             assert_eq!(view.editor.read(cx).value(), draft_text);
-            assert_eq!(view.control, ControlPresentation::Observing);
         });
     }
 

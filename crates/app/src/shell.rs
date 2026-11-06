@@ -28,9 +28,8 @@ use crate::{
     launch::AppLaunch,
     palette::{
         Availability, PaletteCommandId, PaletteEffect, PaletteKey, PaletteResultId, PaletteState,
-        app_palette_results, append_prompt_command_diagnostics,
-        append_prompt_command_retry, append_prompt_commands, apply_keymap_shortcuts,
-        label_match_ranges,
+        app_palette_results, append_prompt_command_diagnostics, append_prompt_command_retry,
+        append_prompt_commands, apply_keymap_shortcuts, label_match_ranges,
     },
     theme::{
         BODY_SIZE, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, DIALOG_WIDTH, ICON_SIZE,
@@ -1055,11 +1054,8 @@ impl AppShell {
                 if shell.palette_command_epoch != epoch || !shell.palette.is_open() {
                     return;
                 }
-                let mut items = app_palette_results(
-                    &snapshot,
-                    selected_id.as_deref(),
-                    start_work_reason,
-                );
+                let mut items =
+                    app_palette_results(&snapshot, selected_id.as_deref(), start_work_reason);
                 if let Some(keymap) = cx.try_global::<KeymapState>() {
                     apply_keymap_shortcuts(&mut items, keymap);
                 }

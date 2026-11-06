@@ -1,5 +1,8 @@
-use super::helpers::{detail_focus_is_visible, wide_focus_target_is_visible};
+use super::helpers::{
+    detail_focus_is_visible, move_narrow_focus_for_tab, wide_focus_target_is_visible,
+};
 use super::sidebar_rendering::sidebar_seats_for_unconfirmed_status;
+use super::sidebar_rows::keyboard_row_is_focused;
 use super::widgets::{disconnected_banner_visible, inbox_count_is_unknown, visible_inbox_count};
 use super::{
     PaletteFocusTarget, RosterUiState, WideFocusTarget, WideSidebarVisibility,

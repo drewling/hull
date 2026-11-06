@@ -650,8 +650,7 @@ pub(super) fn visible_results(
             .iter()
             .filter_map(|id| {
                 items.iter().find(|item| {
-                    item.id == PaletteResultId::Command(*id)
-                        && item.availability.is_available()
+                    item.id == PaletteResultId::Command(*id) && item.availability.is_available()
                 })
             })
             .take(5)

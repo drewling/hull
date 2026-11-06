@@ -218,10 +218,7 @@ fn palette_result_row(
         row = row.child(palette_retry_button(shell));
     } else if let Availability::Unavailable(reason) = &result.availability
         && result.detail.as_str() != reason.as_str()
-        && !matches!(
-            &result.id,
-            PaletteResultId::PromptCommandDiagnostics
-        )
+        && !matches!(&result.id, PaletteResultId::PromptCommandDiagnostics)
     {
         row = row.child(
             div()

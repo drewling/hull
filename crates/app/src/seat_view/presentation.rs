@@ -183,7 +183,6 @@ impl SeatView {
                     .child(metadata),
             )
     }
-
 }
 
 impl SeatView {

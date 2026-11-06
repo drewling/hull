@@ -7,8 +7,8 @@ pub use results::{
     label_match_ranges,
 };
 pub(crate) use results::{
-    app_palette_results_with_control, append_prompt_command_diagnostics,
-    append_prompt_command_retry, append_prompt_commands, apply_keymap_shortcuts,
+    append_prompt_command_diagnostics, append_prompt_command_retry, append_prompt_commands,
+    apply_keymap_shortcuts,
 };
 use results::{cap_seat_results, visible_results};
 
@@ -319,8 +319,7 @@ impl PaletteState {
 mod tests {
     use super::{
         Availability, PaletteCommandId, PaletteKey, PaletteResult, PaletteResultId, PaletteState,
-        app_palette_results, append_prompt_command_retry,
-        append_prompt_commands, rank_results,
+        app_palette_results, append_prompt_command_retry, append_prompt_commands, rank_results,
     };
     use crate::fixtures::{AppScreen, fixture_snapshot};
     use hull_runtime::commands::{CommandEntry, CommandKind, CommandScope};
