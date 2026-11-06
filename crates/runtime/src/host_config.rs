@@ -60,7 +60,7 @@ const DEFAULT_OAUTH_ROUTES: &str = r#"{
       "model": "gpt-6-luna",
       "auth": "openai_siwc",
       "effort": "low",
-      "max_output_tokens": 256,
+      "max_output_tokens": 8192,
       "connect_timeout_seconds": 10,
       "stream_idle_timeout_seconds": 600
     },
@@ -72,7 +72,7 @@ const DEFAULT_OAUTH_ROUTES: &str = r#"{
       "model": "claude-haiku-5-5",
       "auth": "anthropic_subscription_oauth",
       "effort": "low",
-      "max_output_tokens": 256,
+      "max_output_tokens": 8192,
       "connect_timeout_seconds": 10,
       "stream_idle_timeout_seconds": 600
     }
@@ -1486,14 +1486,14 @@ mod tests {
         assert_eq!(config["routes"][0]["model"], "gpt-6-luna");
         assert_eq!(config["routes"][0]["auth"], "openai_siwc");
         assert_eq!(config["routes"][0]["effort"], "low");
-        assert_eq!(config["routes"][0]["max_output_tokens"], 256);
+        assert_eq!(config["routes"][0]["max_output_tokens"], 8192);
         assert_eq!(config["routes"][0]["connect_timeout_seconds"], 10);
         assert_eq!(config["routes"][0]["stream_idle_timeout_seconds"], 600);
         assert_eq!(config["routes"][1]["endpoint"], "https://api.anthropic.com");
         assert_eq!(config["routes"][1]["model"], "claude-haiku-5-5");
         assert_eq!(config["routes"][1]["auth"], "anthropic_subscription_oauth");
         assert_eq!(config["routes"][1]["effort"], "low");
-        assert_eq!(config["routes"][1]["max_output_tokens"], 256);
+        assert_eq!(config["routes"][1]["max_output_tokens"], 8192);
         assert_eq!(config["routes"][1]["connect_timeout_seconds"], 10);
         assert_eq!(config["routes"][1]["stream_idle_timeout_seconds"], 600);
         let profiles = configured_oauth_profiles(&data_dir).unwrap();
