@@ -6,7 +6,7 @@ Read [GOAL-V2.md](../../GOAL-V2.md), then the mission [PROGRESS](PROGRESS.md) an
 
 ## Active priorities
 
-Follow [mission PROGRESS](PROGRESS.md) in its listed order: 01 Skills and commands, 02 Hooks, 03 Web search, 03b Model change at turn end, 04 Agent-run team, 05 The operator, 06 Remove work-blocking limits, 07 Repository and team friction, then the documentation pass. Slice 06 has partial implementation, but its broader batch acceptance remains open.
+Follow [mission PROGRESS](PROGRESS.md) in its listed order: 01 Skills and commands, 02 Hooks, 03 Web search, 03b Model change at turn end, 04 Agent-run team, 05 The operator, 06 Remove work-blocking limits, then the documentation pass. Slice 06 has partial implementation, but its broader batch acceptance remains open.
 
 ## Open nits
 
