@@ -1,7 +1,7 @@
 name: Dev build
 
 # Keeps the shared UI build in ~/.hull-target-dev current. Pushes build after five
-# unbuilt PR merges; a 30-minute check builds any merge that remains unbuilt.
+# unbuilt PR/staging merges; a 30-minute check builds any merge that remains unbuilt.
 # Started builds finish, and only the newest waiting run is kept.
 on:
   push:
@@ -26,7 +26,7 @@ jobs:
     outputs:
       build: ${{ steps.due.outputs.build }}
     steps:
-      - name: Count unbuilt PR merges
+      - name: Count unbuilt PR and staging merges
         id: due
         env:
           GH_TOKEN: ${{ github.token }}
@@ -73,7 +73,7 @@ jobs:
                 count_complete=true
                 break
               fi
-              if [[ "$subject" == "Merge PR #"* ]]; then
+              if [[ "$subject" == "Merge PR #"* || "$subject" == "Merge staging into dev" ]]; then
                 merges=$((merges + 1))
                 if (( merges >= threshold )); then
                   count_complete=true
@@ -85,14 +85,14 @@ jobs:
           done
 
           if (( merges < threshold )); then
-            echo "Found $merges unbuilt PR merge(s); skipping the build."
+            echo "Found $merges unbuilt PR/staging merge(s); skipping the build."
             echo "build=false" >> "$GITHUB_OUTPUT"
           elif [[ "$EVENT_NAME" == schedule ]]; then
-            echo "Found $merges unbuilt PR merge(s); dispatching a dev build."
+            echo "Found $merges unbuilt PR/staging merge(s); dispatching a dev build."
             gh api --method POST "repos/$GITHUB_REPOSITORY/actions/workflows/dev-build.yml/dispatches" -f ref=dev
             echo "build=false" >> "$GITHUB_OUTPUT"
           else
-            echo "Found $merges unbuilt PR merge(s); building this push."
+            echo "Found $merges unbuilt PR/staging merge(s); building this push."
             echo "build=true" >> "$GITHUB_OUTPUT"
           fi
 
