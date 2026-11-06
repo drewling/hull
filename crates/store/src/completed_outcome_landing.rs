@@ -106,7 +106,8 @@ fn admit_landing_in_transaction(
         return Err(StoreError::InvalidTransition);
     }
 
-    validate_landing_binding(transaction, input, project)?;
+    let (task, item) = validate_landing_binding(transaction, input, project)?;
+    validate_completion_receipt(transaction, input, project, task, item)?;
     let version = next_aggregate_version(transaction, "attempt", &input.attempt.to_string())?;
     let cursor = append_event(
         transaction,
@@ -500,6 +501,28 @@ mod tests {
             fixture
                 .store
                 .admit_completed_outcome_landing(&input(&fixture, CommandId::new()))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn one_completed_outcome_cannot_admit_a_second_landing_with_another_completion_id() {
+        let fixture = completed_fixture();
+        let first = input(&fixture, CommandId::new());
+        assert!(
+            fixture
+                .store
+                .admit_completed_outcome_landing(&first)
+                .unwrap()
+                .newly_admitted
+        );
+
+        let mut second = input(&fixture, CommandId::new());
+        second.completion_command_id = CommandId::new();
+        assert!(
+            fixture
+                .store
+                .admit_completed_outcome_landing(&second)
                 .is_err()
         );
     }
