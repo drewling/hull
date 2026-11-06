@@ -300,16 +300,20 @@ impl NewWorkComposer {
             .projects
             .iter()
             .find(|item| Some(item.id) == self.status.selected_project);
-        let project_name = project.map_or_else(
-            || {
-                if self.status.selected_project.is_some() {
-                    self.data.project_name().to_owned()
-                } else {
-                    "Choose project".to_owned()
-                }
-            },
-            |item| item.name.clone(),
-        );
+        let project_name = if self.status.projects_loaded && self.status.projects.is_empty() {
+            "No project".to_owned()
+        } else {
+            project.map_or_else(
+                || {
+                    if self.status.selected_project.is_some() {
+                        self.data.project_name().to_owned()
+                    } else {
+                        "Choose project".to_owned()
+                    }
+                },
+                |item| item.name.clone(),
+            )
+        };
         let draft = self
             .status
             .selected_project
@@ -947,6 +951,7 @@ mod tests {
                 composer.status.selected_project = Some(fallback_project);
                 composer.status.projects.clear();
                 composer.status.projects_loaded = true;
+                assert_eq!(composer.presentation().project_name, "No project");
                 composer.drafts.insert(
                     fallback_project,
                     WorkDraft {

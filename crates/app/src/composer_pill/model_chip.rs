@@ -210,7 +210,13 @@ impl ComposerPill {
                     .child(crate::theme::focus_ring(chip, focus, window, theme))
                     .into_any_element();
             }
-            let mut row = div().flex().items_center().gap(px(spacing::XS)).child(chip);
+            let mut row = div()
+                .flex()
+                .items_center()
+                .gap(px(spacing::XS))
+                .min_w_0()
+                .flex_shrink_1()
+                .child(chip);
             if self.props.model_chip_state == ModelChipState::Unavailable
                 && self.props.reserve_model_status_line
                 && let Some(sign_in) = self.provider_settings_control(window, theme, true)
@@ -382,6 +388,7 @@ impl ComposerPill {
             .on_click(move |event, window, cx| handler(event, window, cx));
         Some(
             div()
+                .flex_shrink_0()
                 .track_focus(focus)
                 .tab_stop(true)
                 .focus(|style| {
