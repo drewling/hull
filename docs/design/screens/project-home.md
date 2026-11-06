@@ -19,7 +19,7 @@ Two lines, `SPACING::MD` side padding, `SPACING::SM` vertical, 1 px `border` bet
 ### Opening a row
 
 - **Target.** Activating an Active work row (click or Enter) opens that work's own detail, for mission, ad-hoc and unassigned tasks alike. It never opens an unrelated seat or mission.
-- **Current limitation.** Work detail does not exist yet. Until it ships, rows are not clickable: no pointer cursor, no hover or press fill that suggests action, no Enter promise in any hint. Selection by J/K still works. If a user tries to open one (Enter, double-click), show the muted inline note "Work detail not available yet." and open nothing.
+- **Current limitation.** Work detail does not exist yet. Until it ships, rows are plain and inert: not selectable, no pointer cursor, no hover, press or selected fill, no Enter promise in any hint, and no note. Clicking or pressing Enter does nothing.
 - When work detail ships, delete this limitation and turn on the row actions in the same PR.
 
 ## Header, sections, rest
