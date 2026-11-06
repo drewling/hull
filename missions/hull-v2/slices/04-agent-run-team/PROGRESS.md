@@ -12,7 +12,7 @@ Host Store persistence is implemented for the fixed Hull lead: lease fencing, pr
 
 ## Real-model smoke attempt (6 Nov 2026)
 
-The shared dev `hull-app` at `c41db6c4` was launched on the normal data directory under the approved route. The App displayed “Hull could not start” and “Hull could not open its database. Keep the data folder unchanged, then restart Hull.” Main-lead's read-only inspection found that the normal store is schema 57 while this build expects 56. The app was closed and the data was not downgraded. No Keychain prompt appeared during this App launch. No project was created, prompt sent, model selected, or model output observed. Earlier, a shared CLI auth check displayed an OpenAI Keychain prompt that was dismissed without credentials; that check was stopped. Advisor and Tayo will run the real-model smoke from an app build matching the data. Real-model team acceptance remains open.
+The shared dev `hull-app` at `c41db6c4` was launched on the normal data directory. The App displayed “Hull could not start” and “Hull could not open its database. Keep the data folder unchanged, then restart Hull.” The app was closed. The old database was subsequently set aside by the advisor. No Keychain prompt appeared during this App launch. No project was created, prompt sent, model selected, or model output observed. Earlier, a shared CLI auth check displayed an OpenAI Keychain prompt that was dismissed without credentials; that check was stopped. Real-model team acceptance remains open.
 
 ## Proposed acceptance scenario: lead delegates once
 
