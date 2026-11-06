@@ -19,9 +19,8 @@ use hull_core::SeatModelTarget;
 use crate::hull_spinner::{hull_spinner, hull_spinner_inked};
 use crate::keymap::{self, ActionId, KeymapState};
 use crate::theme::{
-    BODY_SIZE, COMPOSER_ACTION_SIZE, COMPOSER_INPUT_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS,
-    HULL_SPINNER_INLINE_SIZE, ICON_SIZE_SM, META_SIZE, RECOVERY_NOTICE_MIN_MESSAGE_WIDTH,
-    SURFACE_RADIUS, Theme, spacing,
+    BODY_SIZE, COMPOSER_ACTION_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, HULL_SPINNER_INLINE_SIZE,
+    ICON_SIZE_SM, META_SIZE, RECOVERY_NOTICE_MIN_MESSAGE_WIDTH, SURFACE_RADIUS, Theme, spacing,
 };
 use crate::voice_controls::{
     RecordingCancelVisibility, VoiceControlHandlers, VoiceControlState, render_voice_controls,
@@ -177,6 +176,7 @@ pub(crate) struct ComposerPillProps {
     pub show_examples: bool,
     pub editor: Entity<TextareaState>,
     pub input_label: String,
+    pub input_size: f32,
     pub send_label: String,
     pub empty_send_label: String,
     pub max_width: f32,
@@ -663,7 +663,7 @@ impl ComposerPill {
             .mx_auto()
             .flex()
             .items_center()
-            .gap(px(spacing::ICON_GAP))
+            .gap(px(spacing::SM))
             .child(selectors)
             .child(actions)
             .into_any_element()
@@ -1236,113 +1236,37 @@ impl ComposerPill {
             .into_any_element()
         })
     }
-}
 
-fn composer_container(
-    id: String,
-    max_width: f32,
-    recovery_notice: Option<gpui::AnyElement>,
-    title: Option<gpui::AnyElement>,
-    pill: impl IntoElement,
-    examples: Vec<gpui::AnyElement>,
-    focus_order: Vec<FocusHandle>,
-    focus_mode: ComposerFocusMode,
-    capture_handler: Option<KeyListener>,
-) -> gpui::AnyElement {
-    let composer = div()
-        .id(id)
-        .w_full()
-        .max_w(px(max_width))
-        .mx_auto()
-        .flex()
-        .flex_col()
-        .gap(px(spacing::XS))
-        .when_some(title, gpui::ParentElement::child)
-        .when_some(recovery_notice, gpui::ParentElement::child)
-        .child(pill)
-        .children(examples);
-    ComposerPill::attach_focus_handlers(composer, focus_order, focus_mode, capture_handler)
-        .into_any_element()
-}
-
-impl RenderOnce for ComposerPill {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = self.props.theme;
-        let ask = self.props.editor.read(cx).value().to_string();
-        let rendered_voice_state = self.rendered_voice_state();
-        let voice_busy = matches!(
-            rendered_voice_state,
-            VoiceControlState::Starting
-                | VoiceControlState::Cancelling
-                | VoiceControlState::Recording
-                | VoiceControlState::Transcribing
-        );
-        let mut presentation = presentation(
-            &ask,
-            self.props.sending,
-            voice_busy,
-            self.handlers.send.is_some(),
-            self.props.send_disabled_reason.as_deref(),
-        );
-        let composer_focus_active = composer_focus_border_active(
-            &self.props,
-            self.handlers.send.is_some(),
-            voice_busy,
-            window,
-            cx,
-        );
-        self.configure_send_accessibility_label(&ask, &mut presentation);
-        let editor_height =
-            px(std::iter::repeat_n(LINE_HEIGHT, presentation.lines).sum::<f32>() + 12.0);
-        let examples_visible = self.props.show_examples && presentation.ask_is_empty;
-        let examples_interactive = examples_visible && !voice_busy && !self.props.sending;
-        let id = |suffix: &str| format!("{}.{}", self.props.id_prefix, suffix);
-        let (schedule_shortcut, dictate_shortcut) = toolbar_shortcuts(cx);
-        let toolbar = self.toolbar(
-            window,
-            &theme,
-            &presentation,
-            schedule_shortcut,
-            dictate_shortcut,
-        );
-        let focus_order = self.focus_order(
-            &presentation,
-            &self.props.focus_handles.recovery_actions,
-            examples_visible,
-            examples_interactive,
-            cx,
-        );
-        let status_messages = self.status_messages(window, &theme, cx.reduce_motion());
-        let recovery_notice = Self::recovery_notice_element(&self.props, &theme);
-        let title = self.props.title.clone().map(|title| {
-            let close_focus = &self.props.focus_handles.close;
-            let close_handler = self.handlers.close.clone();
-            let close_id = id("close");
-            let close_click_handler = close_handler.clone();
-            let close = Button::new(close_id.clone())
-                .accessibility_id(close_id)
-                .accessibility_label("Close New work")
-                .icon(IconName::Close)
-                .small()
-                .ghost()
-                .tooltip("Close (Esc)")
-                .tab_stop(false)
-                .on_click(move |event, window, cx| {
-                    if let Some(handler) = &close_click_handler {
-                        handler(event, window, cx);
-                    }
-                });
-            let close = if close_handler.is_some() {
-                Self::focusable_control(
-                    close.into_any_element(),
-                    close_focus,
-                    window,
-                    &theme,
-                    close_handler,
-                )
-            } else {
-                close.into_any_element()
-            };
+    fn title_row(&self, window: &Window, theme: &Theme) -> Option<gpui::AnyElement> {
+        let title = self.props.title.clone()?;
+        let close_handler = self.handlers.close.clone();
+        let close_id = format!("{}.close", self.props.id_prefix);
+        let close_click_handler = close_handler.clone();
+        let close = Button::new(close_id.clone())
+            .accessibility_id(close_id)
+            .accessibility_label("Close New work")
+            .icon(IconName::Close)
+            .small()
+            .ghost()
+            .tooltip("Close (Esc)")
+            .tab_stop(false)
+            .on_click(move |event, window, cx| {
+                if let Some(handler) = &close_click_handler {
+                    handler(event, window, cx);
+                }
+            });
+        let close = if close_handler.is_some() {
+            Self::focusable_control(
+                close.into_any_element(),
+                &self.props.focus_handles.close,
+                window,
+                theme,
+                close_handler,
+            )
+        } else {
+            close.into_any_element()
+        };
+        Some(
             div()
                 .w_full()
                 .flex()
@@ -1356,56 +1280,73 @@ impl RenderOnce for ComposerPill {
                         .child(title),
                 )
                 .child(close)
-                .into_any_element()
-        });
-        let examples = if examples_visible {
-            NEW_WORK_EXAMPLES
-                .iter()
-                .enumerate()
-                .map(|(index, label)| {
-                    let handler = self.handlers.examples.get(index).cloned();
-                    let click_handler = handler.clone();
-                    let button_id = id(&format!("example-{index}"));
-                    let button = Button::new(button_id.clone())
-                        .accessibility_id(button_id)
-                        .label(*label)
-                        .small()
-                        .ghost()
-                        .rounded(px(CONTROL_RADIUS))
-                        .h(px(CONTROL_HEIGHT_SM))
-                        .px(px(spacing::SM))
-                        .border_1()
-                        .border_color(theme.border)
-                        .text_color(theme.text_muted)
-                        .tab_stop(false)
-                        .disabled(!examples_interactive || handler.is_none())
-                        .on_click(move |event, window, cx| {
-                            if let Some(handler) = &click_handler {
-                                handler(event, window, cx);
-                            }
-                        });
-                    if examples_interactive
-                        && handler.is_some()
-                        && let Some(focus) = self.props.focus_handles.examples.get(index)
-                    {
-                        Self::focusable_control(
-                            button.into_any_element(),
-                            focus,
-                            window,
-                            &theme,
-                            self.handlers.examples.get(index).cloned(),
-                        )
-                    } else {
-                        button.into_any_element()
-                    }
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
+                .into_any_element(),
+        )
+    }
 
-        let mut pill = div()
-            .id(id("surface"))
+    fn example_buttons(
+        &self,
+        visible: bool,
+        interactive: bool,
+        window: &Window,
+        theme: &Theme,
+    ) -> Vec<gpui::AnyElement> {
+        if !visible {
+            return Vec::new();
+        }
+        NEW_WORK_EXAMPLES
+            .iter()
+            .enumerate()
+            .map(|(index, label)| {
+                let handler = self.handlers.examples.get(index).cloned();
+                let click_handler = handler.clone();
+                let button_id = format!("{}.example-{index}", self.props.id_prefix);
+                let button = Button::new(button_id.clone())
+                    .accessibility_id(button_id)
+                    .label(*label)
+                    .small()
+                    .ghost()
+                    .rounded(px(CONTROL_RADIUS))
+                    .h(px(CONTROL_HEIGHT_SM))
+                    .px(px(spacing::SM))
+                    .border_1()
+                    .border_color(theme.border)
+                    .text_color(theme.text_muted)
+                    .tab_stop(false)
+                    .disabled(!interactive || handler.is_none())
+                    .on_click(move |event, window, cx| {
+                        if let Some(handler) = &click_handler {
+                            handler(event, window, cx);
+                        }
+                    });
+                if interactive
+                    && handler.is_some()
+                    && let Some(focus) = self.props.focus_handles.examples.get(index)
+                {
+                    Self::focusable_control(
+                        button.into_any_element(),
+                        focus,
+                        window,
+                        theme,
+                        self.handlers.examples.get(index).cloned(),
+                    )
+                } else {
+                    button.into_any_element()
+                }
+            })
+            .collect()
+    }
+
+    fn input_surface(
+        &self,
+        editor_height: gpui::Pixels,
+        voice_busy: bool,
+        rendered_voice_state: VoiceControlState,
+        composer_focus_active: bool,
+        theme: &Theme,
+    ) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id(format!("{}.surface", self.props.id_prefix))
             .w_full()
             .max_w(px(self.props.max_width))
             .flex()
@@ -1435,37 +1376,121 @@ impl RenderOnce for ComposerPill {
                     .bg(gpui::transparent_black())
                     .h(editor_height)
                     .w_full()
-                    .text_size(px(COMPOSER_INPUT_SIZE))
+                    .text_size(px(self.props.input_size))
                     .text_color(theme.text)
-                    .accessibility_id(id("input"))
-                    .aria_label(self.props.input_label),
-            );
+                    .accessibility_id(format!("{}.input", self.props.id_prefix))
+                    .aria_label(self.props.input_label.clone()),
+            )
+    }
+
+    fn composer_container(
+        &self,
+        recovery_notice: Option<gpui::AnyElement>,
+        title: Option<gpui::AnyElement>,
+        pill: impl IntoElement,
+        examples: Vec<gpui::AnyElement>,
+        focus_order: Vec<FocusHandle>,
+    ) -> gpui::AnyElement {
+        let composer = div()
+            .id(format!("{}.composer", self.props.id_prefix))
+            .w_full()
+            .max_w(px(self.props.max_width))
+            .mx_auto()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XS))
+            .when_some(title, gpui::ParentElement::child)
+            .when_some(recovery_notice, gpui::ParentElement::child)
+            .child(pill)
+            .children(examples);
+        Self::attach_focus_handlers(
+            composer,
+            focus_order,
+            self.props.focus_mode,
+            self.handlers.capture_key_down.clone(),
+        )
+        .into_any_element()
+    }
+}
+
+impl RenderOnce for ComposerPill {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = self.props.theme;
+        let ask = self.props.editor.read(cx).value().to_string();
+        let rendered_voice_state = self.rendered_voice_state();
+        let voice_busy = matches!(
+            rendered_voice_state,
+            VoiceControlState::Starting
+                | VoiceControlState::Cancelling
+                | VoiceControlState::Recording
+                | VoiceControlState::Transcribing
+        );
+        let composer_focus_active = composer_focus_border_active(
+            &self.props,
+            self.handlers.send.is_some(),
+            voice_busy,
+            window,
+            cx,
+        );
+        let mut presentation = presentation(
+            &ask,
+            self.props.sending,
+            voice_busy,
+            self.handlers.send.is_some(),
+            self.props.send_disabled_reason.as_deref(),
+        );
+        self.configure_send_accessibility_label(&ask, &mut presentation);
+        let editor_height =
+            px(std::iter::repeat_n(LINE_HEIGHT, presentation.lines).sum::<f32>() + 12.0);
+        let examples_visible = self.props.show_examples && presentation.ask_is_empty;
+        let examples_interactive = examples_visible && !voice_busy && !self.props.sending;
+        let schedule_shortcut = cx
+            .try_global::<KeymapState>()
+            .and_then(|keymap| keymap::display_state_chord(ActionId::ScheduleWork, keymap));
+        let dictate_shortcut = cx
+            .try_global::<KeymapState>()
+            .and_then(|keymap| keymap::display_state_chord(ActionId::Dictate, keymap));
+        let toolbar = self.toolbar(
+            window,
+            &theme,
+            &presentation,
+            schedule_shortcut,
+            dictate_shortcut,
+        );
+        let focus_order = self.focus_order(
+            &presentation,
+            &self.props.focus_handles.recovery_actions,
+            examples_visible,
+            examples_interactive,
+            cx,
+        );
+        let status_messages = self.status_messages(window, &theme, cx.reduce_motion());
+        let recovery_notice = Self::recovery_notice_element(&self.props, &theme);
+        let title = self.title_row(window, &theme);
+        let examples = self.example_buttons(examples_visible, examples_interactive, window, &theme);
+        let mut pill = self.input_surface(
+            editor_height,
+            voice_busy,
+            rendered_voice_state,
+            composer_focus_active,
+            &theme,
+        );
 
         pill = pill.children(status_messages).child(toolbar);
         pill = pill.when_some(
             Self::error_view(
-                self.props.error,
-                self.handlers.retry,
+                self.props.error.clone(),
+                self.handlers.retry.clone(),
                 &theme,
                 &self.props.id_prefix,
             ),
             gpui::ParentElement::child,
         );
 
-        if let Some(handler) = self.handlers.key_down {
+        if let Some(handler) = self.handlers.key_down.clone() {
             pill = pill.on_key_down(move |event, window, cx| handler(event, window, cx));
         }
-        composer_container(
-            id("composer"),
-            self.props.max_width,
-            recovery_notice,
-            title,
-            pill,
-            examples,
-            focus_order,
-            self.props.focus_mode,
-            self.handlers.capture_key_down,
-        )
+        self.composer_container(recovery_notice, title, pill, examples, focus_order)
     }
 }
 

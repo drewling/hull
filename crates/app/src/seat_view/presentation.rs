@@ -15,7 +15,7 @@ use crate::{
         ComposerFocusMode, ComposerPill, ComposerPillHandlers, ComposerPillProps,
         ComposerRecoveryAction, ComposerRecoveryNotice,
     },
-    theme::{CHAT_COLUMN_MAX_WIDTH, META_SIZE, TITLE_SIZE, spacing},
+    theme::{CHAT_COLUMN_MAX_WIDTH, COMPOSER_INPUT_SIZE, META_SIZE, TITLE_SIZE, spacing},
 };
 
 use super::{ControlPresentation, SeatView, control_send_feedback};
@@ -369,6 +369,7 @@ impl SeatView {
             show_examples: false,
             editor: self.editor.clone(),
             input_label: format!("Message {}", self.seat.display_name),
+            input_size: COMPOSER_INPUT_SIZE,
             send_label: "Send message".to_owned(),
             empty_send_label: "Send message unavailable: Write a message".to_owned(),
             max_width: CHAT_COLUMN_MAX_WIDTH,

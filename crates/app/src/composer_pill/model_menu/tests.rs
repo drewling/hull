@@ -67,6 +67,7 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
             show_examples: false,
             editor: cx.new(|cx| TextareaState::new(window, cx)),
             input_label: "Work".to_owned(),
+            input_size: crate::theme::COMPOSER_INPUT_SIZE,
             send_label: "Send".to_owned(),
             empty_send_label: "Write work".to_owned(),
             max_width: 720.,

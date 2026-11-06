@@ -16,8 +16,8 @@ use gpui_component::{
 use crate::{
     composer_pill::{ComposerPillFocusHandles, Listener},
     theme::{
-        COMPOSER_ACTION_SIZE, CONTROL_RADIUS, HULL_SPINNER_INLINE_SIZE, ICON_SIZE_SM, META_SIZE,
-        Theme, spacing,
+        COMPOSER_ACTION_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, HULL_SPINNER_INLINE_SIZE,
+        ICON_SIZE_SM, META_SIZE, Theme, spacing,
     },
 };
 
@@ -273,21 +273,51 @@ fn record_tooltip(reason: &str, shortcut: Option<&str>, enabled: bool) -> String
     }
 }
 
+fn dictate_button_presentation(
+    button: Button,
+    props: &VoiceControlProps<'_>,
+    new_work_dictate: bool,
+) -> Button {
+    if !new_work_dictate {
+        return button.size(px(COMPOSER_ACTION_SIZE));
+    }
+    let button = button
+        .label("Dictate")
+        .small()
+        .h(px(CONTROL_HEIGHT_SM))
+        .px(px(spacing::SM))
+        .gap(px(spacing::XS));
+    if let Some(shortcut) = props.shortcut.clone() {
+        button.child(
+            div()
+                .text_size(px(META_SIZE))
+                .text_color(props.theme.text_muted)
+                .child(shortcut),
+        )
+    } else {
+        button
+    }
+}
+
+fn voice_button_tooltip(
+    props: &VoiceControlProps<'_>,
+    tooltip: String,
+    show_shortcut: bool,
+) -> String {
+    if show_shortcut {
+        record_tooltip(&tooltip, props.shortcut.as_deref(), props.record_enabled)
+    } else {
+        tooltip
+    }
+}
+
 fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyElement> {
     let handler = spec.handler.clone();
     if handler.is_none() && !props.preview.is_simulated() {
         return None;
     }
     let id = format!("{}.{}", props.id_prefix, spec.suffix);
-    let tooltip = if spec.show_shortcut {
-        record_tooltip(
-            &spec.tooltip,
-            props.shortcut.as_deref(),
-            props.record_enabled,
-        )
-    } else {
-        spec.tooltip
-    };
+    let tooltip = voice_button_tooltip(props, spec.tooltip, spec.show_shortcut);
     let active_handler = if props.preview.is_simulated()
         || (spec.suffix == "voice-record" && !props.record_enabled)
     {
@@ -302,25 +332,29 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         _ => spec.label.to_owned(),
     };
     let new_work_stop = props.new_work_recording_presentation && spec.suffix == "voice-stop";
-    let mut control = Button::new(id.clone())
-        .debug_selector(move || selector)
-        .accessibility_id(id.clone())
-        .accessibility_label(accessibility_label)
-        .icon(spec.icon)
-        .size(px(COMPOSER_ACTION_SIZE))
-        .border_1()
-        .border_color(props.theme.border)
-        .rounded(px(CONTROL_RADIUS))
-        .tab_stop(spec.focus.is_none())
-        .when(spec.suffix == "voice-record", |button| {
-            button.disabled(!props.record_enabled)
-        })
-        .when(props.preview.is_simulated() && !new_work_stop, |button| {
-            button.disabled(true)
-        })
-        .when_some(active_handler, |button, handler| {
-            button.on_click(move |event, window, cx| handler(event, window, cx))
-        });
+    let new_work_dictate = props.new_work_recording_presentation && spec.suffix == "voice-record";
+    let mut control = dictate_button_presentation(
+        Button::new(id.clone())
+            .debug_selector(move || selector)
+            .accessibility_id(id.clone())
+            .accessibility_label(accessibility_label)
+            .icon(spec.icon),
+        props,
+        new_work_dictate,
+    )
+    .border_1()
+    .border_color(props.theme.border)
+    .rounded(px(CONTROL_RADIUS))
+    .tab_stop(spec.focus.is_none())
+    .when(spec.suffix == "voice-record", |button| {
+        button.disabled(!props.record_enabled)
+    })
+    .when(props.preview.is_simulated() && !new_work_stop, |button| {
+        button.disabled(true)
+    })
+    .when_some(active_handler, |button, handler| {
+        button.on_click(move |event, window, cx| handler(event, window, cx))
+    });
     if spec.suffix == "voice-record"
         && props.record_enabled
         && !props.preview.is_simulated()
