@@ -378,7 +378,7 @@ impl SeatView {
                 }),
             send_disabled_reason: Self::model_load_disabled_reason(model_picker)
                 .or_else(|| {
-                    super::unknown_run_blocks_send(&self.seat)
+                    super::unknown_run_blocks_send(&self.seat.current_run)
                         .then(|| super::unknown_run_send_message(&self.seat.display_name))
                 })
                 .or_else(|| {
