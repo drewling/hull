@@ -302,13 +302,19 @@ fn transcript_message_for_display<'a>(
     if hull_runtime::is_default_seat_system_message(message) {
         return None;
     }
-    if message.role() == Role::System && is_internal_hook_system_message(message) {
+    let text = message_text(message);
+    let has_visible_hook_diagnostic = hook_diagnostic_summary(&text).is_some();
+    if message.role() == Role::System
+        && is_internal_hook_system_message(message)
+        && !has_visible_hook_diagnostic
+    {
         return None;
     }
     if message
         .content()
         .iter()
         .all(|block| matches!(block, ContentBlock::Text { .. }))
+        && !has_visible_hook_diagnostic
         && hook_event_summary(message.role(), &message_text(message)).is_some()
     {
         return None;
@@ -3649,6 +3655,11 @@ fn compaction_summary_display_text(message: &Message, expanded: bool) -> Option<
 }
 
 fn hook_event_summary(role: Role, text: &str) -> Option<String> {
+    if role == Role::System
+        && let Some(summary) = hook_diagnostic_summary(text)
+    {
+        return Some(summary);
+    }
     if role == Role::Assistant
         && let Some(name) = text.strip_prefix("Tool call: ")
         && let Some(name) = decode_provider_tool_name(name)
@@ -3704,6 +3715,14 @@ fn hook_event_summary(role: Role, text: &str) -> Option<String> {
 
     text.strip_prefix("hull_hook.PreCompactContext:")
         .map(|_| "Context prepared: PreCompact".to_owned())
+}
+
+fn hook_diagnostic_summary(text: &str) -> Option<String> {
+    let detail = text
+        .strip_prefix("Hook diagnostic from ")?
+        .split_once(": ")?
+        .1;
+    (detail == "hook process output was not valid JSON").then(|| "Invalid JSON output".to_owned())
 }
 
 fn file_tool_result_summary(text: &str) -> Option<String> {
@@ -4021,6 +4040,29 @@ pub(crate) mod tests {
             vec![transcript_block(7, repeated)],
         );
         assert_eq!(next_page, Vec::new());
+    }
+
+    #[test]
+    fn transcript_shows_invalid_json_hook_diagnostic() {
+        let message = Message::new(
+            MessageId::new(),
+            Role::System,
+            vec![ContentBlock::Text {
+                text: "Hook diagnostic from project hooks.json: hook process output was not valid JSON"
+                    .to_owned(),
+            }],
+        );
+
+        let visible = transcript_message_for_display(&message, &std::collections::HashSet::new())
+            .expect("invalid JSON diagnostics explain the failed hook");
+        assert_eq!(
+            transcript_display_message(visible.as_ref()),
+            Some(("Hook", "Invalid JSON output".to_owned()))
+        );
+        assert_eq!(
+            message_text(&message),
+            "Hook diagnostic from project hooks.json: hook process output was not valid JSON"
+        );
     }
 
     #[test]
