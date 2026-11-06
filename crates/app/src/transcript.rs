@@ -3488,6 +3488,18 @@ enum CompactionSummaryPart {
     ListItem(String),
 }
 
+struct CompactionSummaryView {
+    scope_label: &'static str,
+    parts: Vec<CompactionSummaryPart>,
+}
+
+fn compaction_summary_view(summary: &str) -> Option<CompactionSummaryView> {
+    compaction_summary_parts(summary).map(|parts| CompactionSummaryView {
+        scope_label: "Summary up to this checkpoint",
+        parts,
+    })
+}
+
 fn compaction_summary_heading(line: &str) -> Option<&'static str> {
     match line {
         "Objective" => Some("Objective"),
@@ -3555,13 +3567,21 @@ fn render_compaction_summary_content(
     summary: &str,
     render_context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
-    let Some(parts) = compaction_summary_parts(summary) else {
+    let Some(summary_view) = compaction_summary_view(summary) else {
         return render_message_content(key, summary, "Summary", render_context);
     };
 
     let theme = render_context.theme;
-    let mut content = div().w_full().flex().flex_col();
-    for part in parts {
+    let mut content = div().w_full().flex().flex_col().child(
+        div()
+            .w_full()
+            .mb(px(crate::theme::spacing::XS))
+            .text_size(px(crate::theme::META_SIZE))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(theme.text_muted)
+            .child(summary_view.scope_label),
+    );
+    for part in summary_view.parts {
         content = match part {
             CompactionSummaryPart::Heading(label) => content.child(
                 div()
@@ -3917,6 +3937,26 @@ pub(crate) mod tests {
             super::compaction_summary_parts("Ordinary summary text\n- a body item"),
             None
         );
+    }
+
+    #[test]
+    fn structured_summary_scope_label_does_not_change_saved_text() {
+        let stored_text = "Objective\nKeep the current task.\n\nDecisions\n- Preserve saved text.";
+        let summary = Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: stored_text.to_owned(),
+            }],
+        )
+        .with_covered_up_to(MessageId::new());
+
+        let stored_display_text = message_text(&summary);
+        let display = super::compaction_summary_view(&stored_display_text)
+            .expect("known summary sections should get the scope label");
+
+        assert_eq!(display.scope_label, "Summary up to this checkpoint");
+        assert_eq!(stored_display_text, stored_text);
     }
 
     #[test]
