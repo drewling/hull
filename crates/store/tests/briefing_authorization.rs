@@ -6,7 +6,7 @@ use hull_store::{Store, StoreError};
 use tempfile::TempDir;
 
 #[test]
-fn public_briefing_rejects_empty_and_oversized_authorization_without_mutating_store() {
+fn public_briefing_accepts_large_authorization_and_rejects_empty_scope_without_mutating_store() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("briefing-authorization.sqlite3")).unwrap();
     let projects: Vec<_> = (0..129)
@@ -53,11 +53,11 @@ fn public_briefing_rejects_empty_and_oversized_authorization_without_mutating_st
         assert_eq!(page.items, Vec::new());
     }
 
-    let over_limit = store.briefing_page(BriefingPageInput {
+    let large_scope = store.briefing_page(BriefingPageInput {
         interval,
         actor: Actor::User,
         authorized_projects: (0..10_001).map(|_| ProjectId::new()).collect(),
     });
-    assert!(matches!(over_limit, Err(StoreError::LimitExceeded)));
+    assert_eq!(large_scope.unwrap().items, Vec::new());
     assert_eq!(store.away_policy().unwrap(), policy_before);
 }
