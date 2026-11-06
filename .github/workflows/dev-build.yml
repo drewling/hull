@@ -1,6 +1,6 @@
 name: Dev build
 
-# Keeps the shared UI build in ~/.hull-target-dev current: every push to `dev` rebuilds it.
+# Keeps the shared dev app and CLI in ~/.hull-target-dev current: every push to `dev` rebuilds them.
 # A started build always finishes, so a usable binary is always there. GitHub keeps only the
 # newest waiting run, so after a build finishes the next one builds the latest `dev`.
 on:
@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   build:
-    name: build shared dev app
+    name: build shared dev app and CLI
     runs-on: [self-hosted, macOS, ARM64, hull-local]
     timeout-minutes: 90
     steps:
@@ -24,4 +24,5 @@ jobs:
       - name: Build
         run: |
           export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
+          # Build both the app and CLI so UI-capture stores can be seeded with the current schema.
           scripts/ui-capture/dev.sh build
