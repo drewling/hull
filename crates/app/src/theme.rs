@@ -79,6 +79,11 @@ impl Theme {
             .active(move |style| style.bg(self.selected))
     }
 
+    /// Fill for loading placeholder bars. Dark lifts one step so bars stay visible.
+    pub fn skeleton_fill(self) -> Rgba {
+        if self.dark { self.selected } else { self.hover }
+    }
+
     pub fn for_appearance(appearance: WindowAppearance, increase_contrast: bool) -> Self {
         let dark = matches!(
             appearance,
