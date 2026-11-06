@@ -476,14 +476,20 @@ async fn project_edit_accepts_a_read_from_the_same_run_in_the_previous_tool_roun
     let run = RunId::new();
     let calls = Arc::new(AtomicUsize::new(0));
     let saw_read_result = Arc::new(AtomicBool::new(false));
+    let saw_edit_success = Arc::new(AtomicBool::new(false));
     let saw_changed_file_error = Arc::new(AtomicBool::new(false));
     let runtime = test_runtime_with_tools(
         root.path(),
         Arc::new(ProjectReadThenEditProvider {
             calls: calls.clone(),
             saw_read_result: saw_read_result.clone(),
+            saw_edit_success: saw_edit_success.clone(),
             change_file_before_edit: None,
             saw_changed_file_error: saw_changed_file_error.clone(),
+            read_path: "notes.txt",
+            edit_path: "notes.txt",
+            old_string: "before",
+            new_string: "after",
         }),
         vec![
             ToolRegistration::project_file_read(project, project_root.clone()),
@@ -509,11 +515,83 @@ async fn project_edit_accepts_a_read_from_the_same_run_in_the_previous_tool_roun
 
     assert_eq!(calls.load(Ordering::SeqCst), 3);
     assert!(saw_read_result.load(Ordering::SeqCst));
+    assert!(saw_edit_success.load(Ordering::SeqCst));
     assert!(!saw_changed_file_error.load(Ordering::SeqCst));
     assert_eq!(
         fs::read_to_string(project_root.join("notes.txt")).unwrap(),
         "after"
     );
+}
+
+#[tokio::test]
+async fn public_project_edit_reads_an_oversized_file_after_a_valid_receipt() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    fs::write(project_root.join("notes.txt"), "before").unwrap();
+    let oversized = [b"before\n".as_slice(), &vec![b'x'; 1024 * 1024 + 1]].concat();
+    fs::write(project_root.join("large.txt"), &oversized).unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let saw_read_result = Arc::new(AtomicBool::new(false));
+    let saw_edit_success = Arc::new(AtomicBool::new(false));
+    let saw_changed_file_error = Arc::new(AtomicBool::new(false));
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(ProjectReadThenEditProvider {
+            calls: calls.clone(),
+            saw_read_result: saw_read_result.clone(),
+            saw_edit_success: saw_edit_success.clone(),
+            change_file_before_edit: None,
+            saw_changed_file_error: saw_changed_file_error.clone(),
+            read_path: "notes.txt",
+            edit_path: "large.txt",
+            old_string: "before\n",
+            new_string: "after\n",
+        }),
+        vec![
+            ToolRegistration::project_file_read(project, project_root.clone()),
+            ToolRegistration::project_edit(project, project_root.clone()),
+        ],
+    );
+    create_project_and_task(&runtime, project, seat, task).await;
+    let edit_path = ProjectRelativePath::new("large.txt".to_owned()).unwrap();
+    crate::project_edit::record_read(
+        &runtime,
+        project,
+        seat,
+        run,
+        1,
+        &edit_path,
+        hull_core::ContentHash::sha256(&oversized),
+    );
+
+    runtime
+        .submit(generate_command(
+            CommandId::new(),
+            run,
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "edit the large file after reading it",
+            Some(32),
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    assert!(saw_read_result.load(Ordering::SeqCst));
+    assert!(saw_edit_success.load(Ordering::SeqCst));
+    assert!(!saw_changed_file_error.load(Ordering::SeqCst));
+    let updated = fs::read(project_root.join("large.txt")).unwrap();
+    assert_eq!(&updated[..6], b"after\n");
+    assert_eq!(updated.len(), oversized.len());
+    assert!(updated[6..].iter().all(|byte| *byte == b'x'));
 }
 
 #[tokio::test]
@@ -528,14 +606,20 @@ async fn project_edit_rejects_a_file_changed_after_the_authorized_read() {
     let task = TaskId::new();
     let calls = Arc::new(AtomicUsize::new(0));
     let saw_read_result = Arc::new(AtomicBool::new(false));
+    let saw_edit_success = Arc::new(AtomicBool::new(false));
     let saw_changed_file_error = Arc::new(AtomicBool::new(false));
     let runtime = test_runtime_with_tools(
         root.path(),
         Arc::new(ProjectReadThenEditProvider {
             calls: calls.clone(),
             saw_read_result: saw_read_result.clone(),
+            saw_edit_success: saw_edit_success.clone(),
             change_file_before_edit: Some(file_path.clone()),
             saw_changed_file_error: saw_changed_file_error.clone(),
+            read_path: "notes.txt",
+            edit_path: "notes.txt",
+            old_string: "before",
+            new_string: "after",
         }),
         vec![
             ToolRegistration::project_file_read(project, project_root.clone()),
@@ -561,6 +645,7 @@ async fn project_edit_rejects_a_file_changed_after_the_authorized_read() {
 
     assert_eq!(calls.load(Ordering::SeqCst), 3);
     assert!(saw_read_result.load(Ordering::SeqCst));
+    assert!(!saw_edit_success.load(Ordering::SeqCst));
     assert!(saw_changed_file_error.load(Ordering::SeqCst));
     assert_eq!(fs::read_to_string(file_path).unwrap(), "external change");
 }
@@ -713,17 +798,17 @@ async fn public_project_apply_patch_dispatch_installs_validated_files_and_undo_r
 }
 
 #[tokio::test]
-async fn public_project_apply_patch_installs_changes_to_an_oversized_target() {
+async fn public_project_apply_patch_installs_changes_to_multiple_oversized_targets() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
     let oversized = [b"before\n".as_slice(), &vec![b'x'; 8 * 1024 * 1024 + 1]].concat();
     fs::write(project_root.join("oversized.txt"), &oversized).unwrap();
+    fs::write(project_root.join("second-oversized.txt"), &oversized).unwrap();
     let provider_calls = Arc::new(AtomicUsize::new(0));
     let observed_outcome = Arc::new(Mutex::new(None));
     let project = ProjectId::new();
-    let patch =
-        "*** Begin Patch\n*** Update File: oversized.txt\n@@\n-before\n+after\n*** End Patch";
+    let patch = "*** Begin Patch\n*** Update File: oversized.txt\n@@\n-before\n+after\n*** Update File: second-oversized.txt\n@@\n-before\n+after\n*** End Patch";
     let arguments = serde_json::json!({"patch": patch});
     let runtime = test_runtime_with_tools(
         root.path(),
@@ -772,4 +857,8 @@ async fn public_project_apply_patch_installs_changes_to_an_oversized_target() {
     assert_eq!(&updated[..6], b"after\n");
     assert_eq!(updated.len(), 6 + 8 * 1024 * 1024 + 1);
     assert!(updated[6..].iter().all(|byte| *byte == b'x'));
+    let second_updated = fs::read(project_root.join("second-oversized.txt")).unwrap();
+    assert_eq!(&second_updated[..6], b"after\n");
+    assert_eq!(second_updated.len(), 6 + 8 * 1024 * 1024 + 1);
+    assert!(second_updated[6..].iter().all(|byte| *byte == b'x'));
 }
