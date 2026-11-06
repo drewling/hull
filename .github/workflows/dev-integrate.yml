@@ -1,6 +1,6 @@
 name: Dev integration
 
-# Only integrate a same-repo staging PR after its Rust CI run succeeds.
+# Only integrate same-repo staging-stack PRs after their Rust CI runs succeed.
 on:
   workflow_run:
     workflows: [Rust CI]
@@ -11,16 +11,21 @@ permissions:
   contents: read
   pull-requests: read
 
+# Keep unrelated PR completions from cancelling each other's integrations.
+concurrency:
+  group: dev-pr-integration-${{ github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
 jobs:
   merge:
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'pull_request' &&
-      github.event.workflow_run.pull_requests[0].base.ref == 'staging' &&
       github.event.workflow_run.head_repository.full_name == github.repository
     concurrency:
-      group: dev-pr-integration
-      cancel-in-progress: true
+      group: dev-integration-writes
+      cancel-in-progress: false
+      queue: max
     runs-on: [self-hosted, macOS, ARM64, hull-local]
     timeout-minutes: 10
     steps:
@@ -35,37 +40,82 @@ jobs:
         id: pr
         env:
           GH_TOKEN: ${{ github.token }}
+          WORKFLOW_PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+          WORKFLOW_PR_BASE_REF: ${{ github.event.workflow_run.pull_requests[0].base.ref }}
         run: |
           set -euo pipefail
           green_prs='[]'
-          if ! open_prs=$(gh api --paginate \
-            "repos/$GITHUB_REPOSITORY/pulls?state=open&base=staging&per_page=100" \
-            --jq '.[] | [.number, .head.sha, (.head.repo.full_name // ""), ((.head.repo.id // 0) | tostring), (.base.repo.id | tostring)] | @tsv'); then
-            echo "Could not list open staging PRs."
+          reachable_branches=$'staging\n'
+          trigger_eligible=false
+          if [[ "$WORKFLOW_PR_BASE_REF" == staging ]]; then
+            trigger_eligible=true
+          fi
+
+          if ! open_prs=$(gh api --paginate --slurp \
+            "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" | jq -c 'add'); then
+            echo "Could not list open PRs."
             exit 1
           fi
 
-          while IFS=$'\t' read -r number head_sha head_repo head_repo_id base_repo_id; do
-            [[ "$number" =~ ^[0-9]+$ && "$head_sha" =~ ^[[:xdigit:]]{40}$ ]] || continue
-            [[ "$head_repo" == "$GITHUB_REPOSITORY" && "$head_repo_id" == "$base_repo_id" ]] || continue
+          candidates=$(jq -r --arg repo "$GITHUB_REPOSITORY" '
+            [
+              .[]
+              | select(.head.repo.full_name == $repo and .head.repo.id == .base.repo.id)
+              | [.number, .head.sha, .head.ref, .base.ref]
+            ]
+            | sort_by(.[0])[]
+            | @tsv
+          ' <<< "$open_prs")
+
+          # Walk the open same-repo PR graph from staging so parents are checked first.
+          remaining="$candidates"
+          stack_prs=''
+          while [[ -n "$remaining" ]]; do
+            next_remaining=''
+            found_parent=false
+            while IFS=$'\t' read -r number head_sha head_branch base_branch; do
+              [[ -n "$number" ]] || continue
+              if grep -Fqx -- "$base_branch" <<< "$reachable_branches"; then
+                stack_prs+="$number"$'\t'"$head_sha"$'\t'"$head_branch"$'\t'"$base_branch"$'\n'
+                reachable_branches+="$head_branch"$'\n'
+                found_parent=true
+              else
+                next_remaining+="$number"$'\t'"$head_sha"$'\t'"$head_branch"$'\t'"$base_branch"$'\n'
+              fi
+            done <<< "$remaining"
+            [[ "$found_parent" == true ]] || break
+            remaining="${next_remaining%$'\n'}"
+          done
+
+          green_branches=$'staging\n'
+          while IFS=$'\t' read -r number head_sha head_branch base_branch; do
+            [[ -n "$number" ]] || continue
+            if ! grep -Fqx -- "$base_branch" <<< "$green_branches"; then
+              continue
+            fi
 
             conclusion=$(gh api \
               "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$head_sha&event=pull_request&per_page=100" \
-              | jq -r --arg sha "$head_sha" --argjson number "$number" \
-                '[.workflow_runs[] | select(.head_sha == $sha and .event == "pull_request" and any(.pull_requests[]?; .number == $number and .head.sha == $sha and .base.ref == "staging"))] | sort_by([.run_number, .run_attempt]) | last | [.status // "", .conclusion // ""] | @tsv')
+              | jq -r --arg sha "$head_sha" --arg base "$base_branch" --argjson number "$number" \
+                '[.workflow_runs[] | select(.head_sha == $sha and .event == "pull_request" and any(.pull_requests[]?; .number == $number and .head.sha == $sha and .base.ref == $base))] | sort_by([.run_number, .run_attempt]) | last | [.status // "", .conclusion // ""] | @tsv')
             IFS=$'\t' read -r run_status conclusion <<< "$conclusion"
             [[ "$run_status" == completed && "$conclusion" == success ]] || continue
 
             green_prs=$(jq -cn --argjson prs "$green_prs" --arg number "$number" \
               --arg sha "$head_sha" \
               '$prs + [{number: ($number | tonumber), sha: $sha}]')
-          done <<< "$open_prs"
+            green_branches+="$head_branch"$'\n'
+            if [[ "$number" == "$WORKFLOW_PR_NUMBER" ]]; then
+              trigger_eligible=true
+            fi
+          done <<< "$stack_prs"
 
-          green_prs=$(jq -c 'sort_by(.number)' <<< "$green_prs")
           echo "prs_json=$green_prs" >> "$GITHUB_OUTPUT"
+          echo "trigger_eligible=$trigger_eligible" >> "$GITHUB_OUTPUT"
 
       - name: Merge all green open PR heads into dev
         id: merge
+        if: steps.pr.outputs.trigger_eligible == 'true'
         env:
           GREEN_PRS: ${{ steps.pr.outputs.prs_json }}
         run: |
@@ -82,37 +132,60 @@ jobs:
 
           # The checkout starts shallow. Fetch full history before merging the target refs.
           git fetch --no-tags --unshallow origin "${refspecs[@]}"
-          expected_dev_sha=$(git rev-parse origin/dev)
-          git reset --hard origin/dev
-          reset_dev=false
-
-          if ! git -c core.hooksPath=/dev/null merge --no-ff \
-            -m "Merge staging into dev" origin/staging; then
-            git merge --abort
-            git reset --hard origin/staging
-            echo "Dev conflicted while merging staging; reset to staging before merging eligible PR heads."
-            git -c http.https://github.com/.extraheader= -c credential.helper= \
-              -c credential.helper='!gh auth git-credential' \
-              push --force-with-lease="refs/heads/dev:$expected_dev_sha" \
-              "https://github.com/$GITHUB_REPOSITORY.git" \
-              refs/remotes/origin/staging:refs/heads/dev
-          fi
-
-          while IFS=$'\t' read -r number head_sha; do
-            git fetch --no-tags origin "+refs/pull/$number/head:refs/remotes/origin/pr/$number"
-            if [[ "$(git rev-parse "refs/remotes/origin/pr/$number")" != "$head_sha" ]]; then
-              echo "Skipping stale PR #$number because its head changed after successful Rust CI."
-              continue
+          max_push_attempts=3
+          for ((push_attempt = 1; push_attempt <= max_push_attempts; push_attempt++)); do
+            if (( push_attempt > 1 )); then
+              git fetch --no-tags origin "${refspecs[@]}"
             fi
+
+            expected_dev_sha=$(git rev-parse origin/dev)
+            git reset --hard origin/dev
+
             if ! git -c core.hooksPath=/dev/null merge --no-ff \
-              -m "Merge PR #$number into dev" "$head_sha"; then
+              -m "Merge staging into dev" origin/staging; then
               git merge --abort
-              echo "Skipping PR #$number because it conflicts with dev."
+              git reset --hard origin/staging
+              echo "Dev conflicted while merging staging; reset to staging before merging eligible PR heads."
+              if ! git -c http.https://github.com/.extraheader= -c credential.helper= \
+                -c credential.helper='!gh auth git-credential' \
+                push --force-with-lease="refs/heads/dev:$expected_dev_sha" \
+                "https://github.com/$GITHUB_REPOSITORY.git" \
+                refs/remotes/origin/staging:refs/heads/dev; then
+                if (( push_attempt == max_push_attempts )); then
+                  echo "Could not reset dev to staging after $max_push_attempts attempts." >&2
+                  exit 1
+                fi
+                next_attempt=$((push_attempt + 1))
+                echo "Dev changed during the staging reset push. Fetching dev and retrying (attempt $next_attempt/$max_push_attempts)."
+                continue
+              fi
             fi
-          done < <(jq -r '.[] | [.number, .sha] | @tsv' <<< "$prs_json")
 
-          # Push this merged batch normally. Force is limited to the exact staging reset above.
-          git -c http.https://github.com/.extraheader= -c credential.helper= \
-            -c credential.helper='!gh auth git-credential' \
-            push \
-            "https://github.com/$GITHUB_REPOSITORY.git" HEAD:refs/heads/dev
+            while IFS=$'\t' read -r number head_sha; do
+              git fetch --no-tags origin "+refs/pull/$number/head:refs/remotes/origin/pr/$number"
+              if [[ "$(git rev-parse "refs/remotes/origin/pr/$number")" != "$head_sha" ]]; then
+                echo "Skipping stale PR #$number because its head changed after successful Rust CI."
+                continue
+              fi
+              if ! git -c core.hooksPath=/dev/null merge --no-ff \
+                -m "Merge PR #$number into dev" "$head_sha"; then
+                git merge --abort
+                echo "Skipping PR #$number because it conflicts with dev."
+              fi
+            done < <(jq -r '.[] | [.number, .sha] | @tsv' <<< "$prs_json")
+
+            # Push this merged batch normally. Force is limited to the exact staging reset above.
+            if git -c http.https://github.com/.extraheader= -c credential.helper= \
+              -c credential.helper='!gh auth git-credential' \
+              push \
+              "https://github.com/$GITHUB_REPOSITORY.git" HEAD:refs/heads/dev; then
+              break
+            fi
+
+            if (( push_attempt == max_push_attempts )); then
+              echo "Could not push the dev integration after $max_push_attempts attempts." >&2
+              exit 1
+            fi
+            next_attempt=$((push_attempt + 1))
+            echo "Dev changed during the integration push. Fetching dev and re-merging (attempt $next_attempt/$max_push_attempts)."
+          done
