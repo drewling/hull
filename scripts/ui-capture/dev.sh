@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The one shared dev build for UI screenshots, so seats stop building their own release binaries.
 #
-#   dev.sh build                       rebuild ~/.hull-target-dev release from the checkout's HEAD (-j4, signed by the
+#   dev.sh build                       rebuild ~/.hull-target-dev release binaries from the checkout's HEAD (-j4, signed by the
 #                                      workspace compiler wrapper, offscreen-capture on) and record its SHA.
 #   dev.sh shot <out-dir> <scenario> [light|dark] [WxH] [-- APP_ARGS ...]
 #                                      play a scenario against the dev binary and write PNGs to <out-dir>.
@@ -13,6 +13,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 TARGET=${HULL_DEV_TARGET:-$HOME/.hull-target-dev}
 BIN="$TARGET/release/hull-app"
+CLI_BIN="$TARGET/release/hull"
 STAMP="$TARGET/release/hull-app.sha"
 
 case "${1:-}" in
@@ -24,10 +25,12 @@ build)
   KEEP=$!
   trap 'kill $KEEP 2>/dev/null || true' EXIT
   find "$TARGET/release/deps" -type f -exec touch {} + 2>/dev/null || true
-  CARGO_TARGET_DIR="$TARGET" CARGO_BUILD_JOBS=4 cargo build -j4 --release -p hull-app --features offscreen-capture
+  CARGO_TARGET_DIR="$TARGET" CARGO_BUILD_JOBS=4 \
+    cargo build -j4 --release -p hull-runtime -p hull-app \
+      --features hull-app/offscreen-capture
   CARGO_TARGET_DIR="$TARGET" cargo build -p hull-runtime --example capture_seed
   git rev-parse --short HEAD >"$STAMP"
-  echo "built $(cat "$STAMP") $(stat -f %Sm "$BIN")"
+  echo "built $(cat "$STAMP") app $(stat -f %Sm "$BIN") CLI $(stat -f %Sm "$CLI_BIN")"
   ;;
 shot)
   OUT=${2:?out dir} SCEN=${3:?scenario file}
