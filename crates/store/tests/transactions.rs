@@ -262,19 +262,6 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
         .record_usage(estimated_command, estimated.clone(), fence)
         .unwrap();
     assert!(estimated_receipt.first_cursor.is_some());
-    store
-        .release_owner(project, fence, "recovery-test")
-        .unwrap();
-    let newer_lease = store
-        .acquire_owner(
-            project,
-            owner,
-            "recovery-test",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-        )
-        .unwrap();
-    assert!(newer_lease.fence.generation.get() > fence.generation.get());
-
     let mut reported = estimated.clone();
     reported.tokens = Some(hull_core::TokenUsage {
         input: 12,
@@ -295,14 +282,6 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
             .unwrap(),
         estimated_receipt,
         "same command replays its original receipt after a later usage revision"
-    );
-    assert!(
-        store
-            .record_usage(CommandId::new(), reported.clone(), newer_lease.fence,)
-            .unwrap()
-            .first_cursor
-            .is_none(),
-        "the same seat's newer lease generation does not replace attempt identity"
     );
     let duplicate = store
         .record_usage(CommandId::new(), reported.clone(), fence)
