@@ -18,7 +18,7 @@ After 03, before 04. Reuse the existing provider/model picker, Runtime, transcri
 1. **Apply at a turn boundary.** A busy seat records a pending selection; the admitted turn, its tool rounds and bounded landing keep their pinned route. An idle seat applies its selection before the next admission. A terminal interrupted run is not revived to apply a setting.
 2. **Show current and pending state.** The picker shows the current route and the route selected for the next turn, plus explicit unavailable/error states. A newer selection replaces the pending one; selecting the current route clears it. Missing routes or credentials never cause a silent fallback.
 3. **Persist without races or loss.** Serialize applying the setting with next-run admission. Record requested, applied, superseded or failed outcomes through existing events/receipts and preserve pending state across app/helper restarts. A run retains its immutable route and usage attribution. Failed application leaves the last valid current route and allows correction.
-4. **Preserve existing controls.** A model change does not unpause delivery, reset limits, dispatch held work or repeat a side effect. App and headless host share the same seat selection. No new table or crate is presumed. The seat take-control and hand-back mode was removed by Tayo on 6 Nov 2026.
+4. **Preserve existing controls.** A model change does not unpause delivery, reset limits, dispatch held work or repeat a side effect. App and headless host share the same seat selection. No new table or crate is presumed. Tayo decided on 6 Nov 2026 to remove seat take-control and hand-back mode; the removal is not yet shipped. Until then, existing controls remain in force.
 
 ## Proof contract
 
