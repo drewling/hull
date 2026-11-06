@@ -2057,16 +2057,7 @@ fn render_compaction_summary_row(
     let id = format!("transcript-compaction-summary-toggle-{}", key.suffix());
     let toggle = Button::new(id.clone())
         .debug_selector(move || id.clone())
-        .icon(if expanded {
-            gpui_component::IconName::ChevronDown
-        } else {
-            gpui_component::IconName::ChevronRight
-        })
-        .label(if expanded {
-            "Hide summary"
-        } else {
-            "Show summary"
-        })
+        .w_full()
         .accessibility_label(if expanded {
             "Hide compaction summary"
         } else {
@@ -2078,6 +2069,23 @@ fn render_compaction_summary_row(
         .toggled(expanded)
         .selected(expanded)
         .when(expanded, |button| button.bg(theme.selected))
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(px(crate::theme::spacing::XS))
+                .child(gpui_component::Icon::new(if expanded {
+                    gpui_component::IconName::ChevronDown
+                } else {
+                    gpui_component::IconName::ChevronRight
+                }))
+                .child(if expanded {
+                    "Hide summary"
+                } else {
+                    "Show summary"
+                }),
+        )
         .on_click({
             let weak = render_context.weak.clone();
             move |event, _, cx| {
