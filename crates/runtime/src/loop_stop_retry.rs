@@ -1,4 +1,4 @@
-use crate::{GenerateOutcome, Runtime, RuntimeError, ToolDispatchMode, generation_payload};
+use crate::{Runtime, RuntimeError, ToolDispatchMode, generation_payload};
 use hull_core::{AttemptId, CommandId, ContentHash, DecisionId, Message, ProjectId, RunState};
 use hull_providers::{ProviderEffort, RouteId};
 use hull_store::{CommitReceipt, GeneratePayloadHashV1, StoreError};
@@ -79,10 +79,7 @@ impl Runtime {
         let run = input.run;
         let result = Box::pin(self.generate_inner(input)).await;
         self.inner.shell_tasks.finish_run(run).await;
-        match result? {
-            GenerateOutcome::Submitted(receipt) => Ok(receipt),
-            GenerateOutcome::Held { .. } => Err(StoreError::InvalidTransition.into()),
-        }
+        result
     }
 
     async fn prepare_decision_retry(
@@ -119,11 +116,9 @@ impl Runtime {
             retry_interrupted: true,
             decision_retry: Some(request.pin),
             route_plan: None,
-            held_submission: None,
             wake_admission: None,
             tool_dispatch: ToolDispatchMode::Enabled,
             rewrite_pin: None,
-            seat_message: None,
             operation: None,
             route_registry: None,
             use_seat_model_selection: false,

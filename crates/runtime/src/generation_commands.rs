@@ -1,13 +1,11 @@
-use super::{GenerateOutcome, Runtime, RuntimeError, StoreError, ToolDispatchMode};
+use super::{Runtime, RuntimeError, StoreError, ToolDispatchMode};
 use crate::generation_payload;
 use hull_core::{
     AttemptId, CommandId, ContentHash, Message, ProjectId, ProjectRelativePath, RunId, RunState,
     Scope, SeatId, SourceRevision, TaskId,
 };
 use hull_providers::{ProviderEffort, RouteId};
-use hull_store::{
-    CommitReceipt, HeldGenerateAdmission, SeatMessageAdmissionInput, WakeGenerateAdmission,
-};
+use hull_store::{CommitReceipt, WakeGenerateAdmission};
 
 impl Runtime {
     /// Generates a fresh turn using the seat's saved route selection, applying any pending target
@@ -50,7 +48,6 @@ impl Runtime {
             max_output_tokens,
             effort,
             false,
-            None,
             None,
             None,
             ToolDispatchMode::Enabled,
@@ -119,7 +116,6 @@ impl Runtime {
                         false,
                         None,
                         None,
-                        None,
                         tool_dispatch,
                         None,
                         None,
@@ -173,7 +169,6 @@ impl Runtime {
             max_output_tokens,
             effort,
             false,
-            None,
             None,
             None,
             tool_dispatch,
@@ -252,7 +247,6 @@ impl Runtime {
             false,
             Some(routes),
             None,
-            None,
             ToolDispatchMode::Enabled,
             None,
             None,
@@ -308,7 +302,6 @@ impl Runtime {
             true,
             None,
             None,
-            None,
             ToolDispatchMode::Enabled,
             None,
             None,
@@ -335,7 +328,6 @@ impl Runtime {
         effort: Option<ProviderEffort>,
         retry_interrupted: bool,
         route_plan: Option<Vec<(AttemptId, RouteId)>>,
-        held_submission: Option<HeldGenerateAdmission>,
         wake_admission: Option<WakeGenerateAdmission>,
         tool_dispatch: ToolDispatchMode,
         rewrite_pin: Option<super::UserModelRewriteDispatchPin>,
@@ -360,11 +352,9 @@ impl Runtime {
             decision_retry: None,
             retry_interrupted,
             route_plan,
-            held_submission,
             wake_admission,
             tool_dispatch,
             rewrite_pin,
-            seat_message: None,
             operation,
             route_registry,
             use_seat_model_selection,
@@ -372,49 +362,38 @@ impl Runtime {
         }))
         .await;
         self.inner.shell_tasks.finish_run(run).await;
-        match result? {
-            GenerateOutcome::Submitted(receipt) => Ok(receipt),
-            GenerateOutcome::Held { .. } => Err(StoreError::InvalidTransition.into()),
-        }
+        result
     }
 
     pub(super) async fn generate_for_seat_message(
         &self,
         input: crate::DeliverSeatMessageInput,
-        seat_message: SeatMessageAdmissionInput,
         use_seat_model_selection: bool,
-    ) -> Result<GenerateOutcome, RuntimeError> {
+    ) -> Result<CommitReceipt, RuntimeError> {
         let execution = input.execution;
-        let run = execution.run;
-        let result = Box::pin(self.generate_inner(generation_payload::GenerateInnerInput {
-            command_id: input.command_id,
-            run: execution.run,
-            attempt: execution.attempt,
-            task: execution.task,
-            scope: execution.scope,
-            owner: input.seat,
-            route_id: execution.route,
-            route_source: execution.route_source,
-            messages: vec![input.message],
-            portable_instruction_source: None,
-            max_output_tokens: execution.max_output_tokens,
-            effort: None,
-            decision_retry: None,
-            retry_interrupted: false,
-            route_plan: None,
-            held_submission: None,
-            wake_admission: None,
-            tool_dispatch: ToolDispatchMode::Enabled,
-            rewrite_pin: None,
-            seat_message: Some(seat_message),
-            operation: None,
-            route_registry: None,
+        self.generate(
+            input.command_id,
+            execution.run,
+            execution.attempt,
+            execution.task,
+            execution.scope,
+            input.seat,
+            execution.route,
+            execution.route_source,
+            vec![input.message],
+            execution.max_output_tokens,
+            None,
+            false,
+            None,
+            None,
+            ToolDispatchMode::Enabled,
+            None,
+            None,
+            None,
             use_seat_model_selection,
-            seat_model_admission: None,
-        }))
-        .await;
-        self.inner.shell_tasks.finish_run(run).await;
-        result
+            None,
+        )
+        .await
     }
 }
 

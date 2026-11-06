@@ -1,4 +1,4 @@
-use super::{GenerateOutcome, Runtime, RuntimeError};
+use super::{Runtime, RuntimeError};
 use crate::{
     generation_payload::{self, GenerateInnerInput},
     generation_setup::{PreparedGenerationRoutes, RoutePreparationInput},
@@ -28,7 +28,7 @@ fn portable_instruction_source_is_pinned(source: &SourceRevision, context: &RunC
 }
 
 pub(super) enum AdmissionResult {
-    Replayed(GenerateOutcome),
+    Replayed(CommitReceipt),
     Prepared(Box<PreparedGenerationAdmission>),
 }
 
@@ -86,16 +86,11 @@ struct FirstAdmissionInput {
     owner: hull_core::SeatId,
     holder: String,
     expiry: hull_core::Timestamp,
-    seat_message: Option<hull_store::SeatMessageAdmissionInput>,
-    held_submission: Option<hull_store::HeldGenerateAdmission>,
     wake_admission: Option<hull_store::WakeGenerateAdmission>,
     seat_model_admission: Option<hull_store::SeatModelAdmission>,
 }
 
-enum FirstAdmission {
-    Held(GenerateOutcome),
-    Admitted(Box<AdmissionState>),
-}
+struct FirstAdmission(Box<AdmissionState>);
 
 async fn add_portable_instructions(
     runtime: &Runtime,
@@ -159,23 +154,18 @@ pub(super) async fn prepare(
     };
     let payload_hash = GeneratePayloadHashV1(ContentHash::sha256(&payload_bytes));
     let route_plan = input.route_plan.take();
-    let held_submission = input.held_submission.take();
     let wake_admission = input.wake_admission.take();
     let mut route_registry = input.route_registry.take();
 
-    let replay = if input.seat_message.is_none() {
-        replay_existing(runtime, &input, route_plan.is_none(), payload_hash.clone()).await
-    } else {
-        Ok(None)
-    };
+    let replay = replay_existing(runtime, &input, route_plan.is_none(), payload_hash.clone()).await;
     let replay = match replay {
         Ok(replay) => replay,
         Err(error) => {
             return Err(error);
         }
     };
-    if let Some(outcome) = replay {
-        return Ok(AdmissionResult::Replayed(outcome));
+    if let Some(receipt) = replay {
+        return Ok(AdmissionResult::Replayed(receipt));
     }
 
     add_portable_instructions(runtime, &mut input).await?;
@@ -194,7 +184,6 @@ pub(super) async fn prepare(
     let mut routes = match prepare_routes(
         runtime,
         &mut input,
-        held_submission.as_ref(),
         route_plan.as_deref(),
         route_registry.as_ref(),
     )
@@ -233,7 +222,6 @@ pub(super) async fn prepare(
             &mut input,
             &mut routes,
             payload_hash.clone(),
-            held_submission,
             wake_admission,
             route_plan.as_deref(),
             authored_effort,
@@ -241,10 +229,7 @@ pub(super) async fn prepare(
         )
         .await
         {
-            Ok(FirstAdmission::Held(outcome)) => {
-                return Ok(AdmissionResult::Replayed(outcome));
-            }
-            Ok(FirstAdmission::Admitted(state)) => Ok(*state),
+            Ok(FirstAdmission(state)) => Ok(*state),
             Err(error) => Err(error),
         }
     } else {
@@ -253,15 +238,11 @@ pub(super) async fn prepare(
             &input,
             &routes,
             payload_hash.clone(),
-            held_submission,
             wake_admission,
         )
         .await
         {
-            Ok(FirstAdmission::Held(outcome)) => {
-                return Ok(AdmissionResult::Replayed(outcome));
-            }
-            Ok(FirstAdmission::Admitted(state)) => Ok(*state),
+            Ok(FirstAdmission(state)) => Ok(*state),
             Err(error) => Err(error),
         }
     };
@@ -300,7 +281,6 @@ async fn prepare_selected_first_admission_with_retry(
     input: &mut GenerateInnerInput,
     routes: &mut PreparedGenerationRoutes,
     payload_hash: GeneratePayloadHashV1,
-    held_submission: Option<hull_store::HeldGenerateAdmission>,
     wake_admission: Option<hull_store::WakeGenerateAdmission>,
     route_plan: Option<&[(AttemptId, hull_providers::RouteId)]>,
     authored_effort: Option<hull_providers::ProviderEffort>,
@@ -312,7 +292,6 @@ async fn prepare_selected_first_admission_with_retry(
             input,
             routes,
             payload_hash.clone(),
-            held_submission.clone(),
             wake_admission.clone(),
         )
         .await;
@@ -442,11 +421,9 @@ fn apply_selected_route_request_defaults(
 async fn prepare_routes(
     runtime: &Runtime,
     input: &mut GenerateInnerInput,
-    held_submission: Option<&hull_store::HeldGenerateAdmission>,
     route_plan: Option<&[(AttemptId, hull_providers::RouteId)]>,
     route_registry: Option<&crate::RouteRegistry>,
 ) -> Result<PreparedGenerationRoutes, RuntimeError> {
-    load_held_submission(runtime, input, held_submission).await?;
     match runtime
         .prepare_generation_routes(RoutePreparationInput {
             run: input.run,
@@ -470,7 +447,7 @@ async fn replay_existing(
     input: &GenerateInnerInput,
     check_attempt_terminal_state: bool,
     payload_hash: GeneratePayloadHashV1,
-) -> Result<Option<GenerateOutcome>, RuntimeError> {
+) -> Result<Option<CommitReceipt>, RuntimeError> {
     let command_id = input.command_id;
     let decision_retry = input.decision_retry.clone();
     let dispatch_tracking = input.retry_interrupted || decision_retry.is_some();
@@ -503,7 +480,7 @@ async fn replay_existing(
         {
             return Err(hull_store::StoreError::CommandPayloadConflict.into());
         }
-        return Ok(Some(GenerateOutcome::Submitted(admission.receipt)));
+        return Ok(Some(admission.receipt));
     }
     if let Some(cursor) = admission.receipt.last_cursor {
         let attempt_state = runtime
@@ -519,7 +496,7 @@ async fn replay_existing(
         .await?;
     }
 
-    Ok(Some(GenerateOutcome::Submitted(admission.receipt)))
+    Ok(Some(admission.receipt))
 }
 
 async fn validate_replayed_terminal_state(
@@ -557,25 +534,6 @@ async fn validate_replayed_terminal_state(
         }
         Some(RunState::Running | RunState::Completed) | None => Ok(()),
     }
-}
-
-async fn load_held_submission(
-    runtime: &Runtime,
-    input: &mut GenerateInnerInput,
-    held_submission: Option<&hull_store::HeldGenerateAdmission>,
-) -> Result<(), RuntimeError> {
-    if let Some(held) = held_submission {
-        let artifact_root = runtime.inner.artifact_root.clone();
-        let payload = held.payload.clone();
-        input.messages.push(
-            runtime
-                .blocking_call(move || {
-                    crate::seat_view::load_held_delivery_message(&artifact_root, &payload)
-                })
-                .await?,
-        );
-    }
-    Ok(())
 }
 
 async fn prepare_retry_admission(
@@ -658,7 +616,6 @@ async fn prepare_first_admission(
     input: &GenerateInnerInput,
     routes: &PreparedGenerationRoutes,
     payload_hash: GeneratePayloadHashV1,
-    held_submission: Option<hull_store::HeldGenerateAdmission>,
     wake_admission: Option<hull_store::WakeGenerateAdmission>,
 ) -> Result<FirstAdmission, RuntimeError> {
     let admission_input = FirstAdmissionInput {
@@ -673,8 +630,6 @@ async fn prepare_first_admission(
         owner: input.owner,
         holder: routes.admission_holder.clone(),
         expiry: routes.expiry,
-        seat_message: input.seat_message.clone(),
-        held_submission,
         wake_admission,
         seat_model_admission: input.seat_model_admission.clone(),
     };
@@ -682,33 +637,23 @@ async fn prepare_first_admission(
         .store_call(move |store| admit_first_generate(&store, admission_input))
         .await?;
 
-    match decision {
-        hull_store::SeatMessageAdmission::Held { record, receipt } => {
-            Ok(FirstAdmission::Held(GenerateOutcome::Held {
-                record: Box::new(record),
-                receipt,
-            }))
-        }
-        hull_store::SeatMessageAdmission::Admitted(admission) => {
-            let lease = OwnerLease {
-                fence: admission.context.owner,
-                expires_at: routes.expiry,
-            };
-            Ok(FirstAdmission::Admitted(Box::new(AdmissionState {
-                admission,
-                lease,
-                transcript_history: Vec::new(),
-                prior_transcript_sequence: 0,
-            })))
-        }
-    }
+    let lease = OwnerLease {
+        fence: decision.context.owner,
+        expires_at: routes.expiry,
+    };
+    Ok(FirstAdmission(Box::new(AdmissionState {
+        admission: decision,
+        lease,
+        transcript_history: Vec::new(),
+        prior_transcript_sequence: 0,
+    })))
 }
 
 #[allow(clippy::too_many_lines)]
 fn admit_first_generate(
     store: &hull_store::Store,
     input: FirstAdmissionInput,
-) -> Result<hull_store::SeatMessageAdmission, hull_store::StoreError> {
+) -> Result<hull_store::GenerateAdmission, hull_store::StoreError> {
     let FirstAdmissionInput {
         payload_hash,
         command_id,
@@ -721,8 +666,6 @@ fn admit_first_generate(
         owner,
         holder,
         expiry,
-        seat_message,
-        held_submission,
         wake_admission,
         seat_model_admission,
     } = input;
@@ -750,15 +693,13 @@ fn admit_first_generate(
             expiry,
             hull_store::GenerateSeatModelControl {
                 selection: &selection,
-                held: held_submission.as_ref(),
                 wake: wake_admission.as_ref(),
-                seat_message: seat_message.as_ref(),
             },
         );
     }
 
-    if let Some(message) = seat_message {
-        return store.admit_seat_message(
+    if let Some(wake) = wake_admission {
+        store.admit_wake_generate(
             command_id,
             &payload_hash,
             run,
@@ -769,55 +710,21 @@ fn admit_first_generate(
             owner,
             &holder,
             expiry,
-            &message,
-        );
-    }
-
-    match (held_submission, wake_admission) {
-        (_, Some(wake)) => store
-            .admit_wake_generate(
-                command_id,
-                &payload_hash,
-                run,
-                attempt,
-                task,
-                &scope,
-                sources,
-                owner,
-                &holder,
-                expiry,
-                &wake,
-            )
-            .map(hull_store::SeatMessageAdmission::Admitted),
-        (Some(held), None) => store
-            .admit_held_generate(
-                command_id,
-                &payload_hash,
-                run,
-                attempt,
-                task,
-                &scope,
-                sources,
-                owner,
-                &holder,
-                expiry,
-                &held,
-            )
-            .map(hull_store::SeatMessageAdmission::Admitted),
-        (None, None) => store
-            .admit_generate(
-                command_id,
-                &payload_hash,
-                run,
-                attempt,
-                task,
-                &scope,
-                sources,
-                owner,
-                &holder,
-                expiry,
-            )
-            .map(hull_store::SeatMessageAdmission::Admitted),
+            &wake,
+        )
+    } else {
+        store.admit_generate(
+            command_id,
+            &payload_hash,
+            run,
+            attempt,
+            task,
+            &scope,
+            sources,
+            owner,
+            &holder,
+            expiry,
+        )
     }
 }
 

@@ -147,8 +147,8 @@ pub use seat_credentials::{
 pub use seat_model::{SeatModelRouteStatus, SeatModelSelectionView, SeatModelUnavailableReason};
 pub use seat_view::{
     ControlLease, DeliverSeatMessageInput, EnsureNativeSeatForStart, SeatControlAcquisition,
-    SeatMessageDelivery, SeatMessageExecution, SeatTranscriptRun, SubmitHeldDeliveryInput,
-    TranscriptContentPage, TranscriptMessageBlock,
+    SeatMessageDelivery, SeatMessageExecution, SeatTranscriptRun, TranscriptContentPage,
+    TranscriptMessageBlock,
 };
 pub use tool_activity::{
     ToolActivityPhase, ToolActivitySnapshot, ToolActivitySubscription, ToolCallActivityEvent,
@@ -177,19 +177,18 @@ pub use hull_store::{
     DecisionInboxPage, DecisionNotification, DecisionNotificationEligibility,
     DecisionNotificationKind, DecisionOutboxCursor, DecisionOutboxPage, DeleteRoutineInput,
     DueWakePage, EditRoutineInput, EnsureNativeSeatReceipt, EventPage, EvidenceEpisodePage,
-    EvidencePageCursor, HeldDeliveryCursor, HeldDeliveryInput, HeldDeliveryPage,
-    HostConversationDraft, HostConversationTurn, HostConversationTurnRecovery,
+    EvidencePageCursor, HostConversationDraft, HostConversationTurn, HostConversationTurnRecovery,
     HostConversationTurnState, MAX_DUE_WAKE_PAGE_SIZE, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE,
     ModelSourcePage, ModelSourcePageCursor, PendingWorkObligations, PodRecord,
     ProjectActiveWorkCandidate, ProjectActiveWorkPage, ProjectLeadDesignation,
     ProjectLeadProvision, ProjectLeadState, ProjectListChangePage, ProjectListItem,
     ProjectListPage, ProjectListSnapshot, ProjectMissionSnapshot, ProjectRecord, ProjectRoster,
     ProjectSeatCursor, ProjectSeatPage, QueueItemState, RemoveModelSourceInput, RenamePodInput,
-    ReplaceSeatTodoPlanInput, RetireHeldDeliveryInput, RoutineLastRun, RoutineLastRunState,
-    RoutineListItem, RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput,
-    RunRoutineNowOutcome, SeatModelSelectionReceipt, SeatRecord, SeatTurnLimit,
-    SetRoutinePausedInput, SetSeatPodInput, Store, StoreError, UserModelSnapshot, WakeFailure,
-    WakeIntent, WorkCancellationRecord, WorkSnapshot,
+    ReplaceSeatTodoPlanInput, RoutineLastRun, RoutineLastRunState, RoutineListItem,
+    RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome,
+    SeatModelSelectionReceipt, SeatRecord, SeatTurnLimit, SetRoutinePausedInput, SetSeatPodInput,
+    Store, StoreError, UserModelSnapshot, WakeFailure, WakeIntent, WorkCancellationRecord,
+    WorkSnapshot,
 };
 pub use lifecycle::{WakeBackoffPolicy, WakeRetryDecision, decide_wake_retry};
 pub use manual_compaction::CompactContextInput;
@@ -469,14 +468,6 @@ const MAX_PROJECT_FILE_BYTES: usize = 1_048_576;
 /// Stable public receipt returned by accepted commands.
 pub type CommandReceipt = CommitReceipt;
 
-enum GenerateOutcome {
-    Submitted(CommandReceipt),
-    Held {
-        record: Box<hull_core::HeldDeliveryRecord>,
-        receipt: CommandReceipt,
-    },
-}
-
 /// Host-constructed read scope for local-user decision pages.
 ///
 /// The application must derive this project allowlist from its current local-owner/project
@@ -571,7 +562,6 @@ struct ActiveRun {
 
 struct QueuedSeatMessage {
     input: DeliverSeatMessageInput,
-    admission: hull_store::SeatMessageAdmissionInput,
     use_seat_model_selection: bool,
     started: oneshot::Sender<Result<QueuedSeatMessageStart, RuntimeError>>,
     completion: oneshot::Sender<Result<CommandReceipt, RuntimeError>>,
@@ -579,10 +569,6 @@ struct QueuedSeatMessage {
 
 pub enum QueuedSeatMessageStart {
     Started(RunAdmitted),
-    Held {
-        record: Box<hull_core::HeldDeliveryRecord>,
-        receipt: CommandReceipt,
-    },
 }
 
 struct QueuedSeatMessages {
@@ -1056,9 +1042,9 @@ impl Runtime {
     async fn generate_inner(
         &self,
         input: generation_payload::GenerateInnerInput,
-    ) -> Result<GenerateOutcome, RuntimeError> {
+    ) -> Result<CommandReceipt, RuntimeError> {
         let mut activation = match generation_activation::activate(self, input).await? {
-            generation_activation::ActivationResult::Handled(outcome) => return Ok(outcome),
+            generation_activation::ActivationResult::Handled(receipt) => return Ok(receipt),
             generation_activation::ActivationResult::Started(activation) => *activation,
         };
         let prompt_messages =
@@ -1076,7 +1062,6 @@ impl Runtime {
             retry_interrupted,
             tool_dispatch,
             rewrite_pin,
-            seat_message,
             has_tools,
             candidate_routes,
             admission_receipt,
@@ -1299,7 +1284,7 @@ impl Runtime {
             conversation.extend(projected_transcript.iter().cloned());
             let mut transcript_sequence = prior_transcript_sequence;
             let mut compaction_hooks = hook_runtime::AutomaticCompactionHooks::default();
-            let configured_limit = if pre_dispatch_error.is_some() || seat_message.is_some() {
+            let configured_limit = if pre_dispatch_error.is_some() {
                 SeatTurnLimit::Unlimited
             } else {
                 self.store_call(move |store| store.seat_turn_limit(owner))
@@ -2611,11 +2596,11 @@ impl Runtime {
             if let Some(error) = provider_error {
                 return Err(error);
             }
-            return Ok(GenerateOutcome::Submitted(if retry_interrupted {
+            return Ok(if retry_interrupted {
                 start_receipt
             } else {
                 admission_receipt
-            }));
+            });
         }
         Err(RuntimeError::Provider(ProviderError::Transient))
     }

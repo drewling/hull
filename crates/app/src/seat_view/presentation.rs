@@ -282,18 +282,6 @@ impl SeatView {
         )
         .into_any_element()
     }
-
-    fn held_delivery_notice(&self, count: u64) -> impl IntoElement {
-        div()
-            .px(px(spacing::MD))
-            .py(px(spacing::XS))
-            .text_size(px(META_SIZE))
-            .text_color(self.theme.text_muted)
-            .child(format!(
-                "Automatic messages wait while you have control · {count} {} waiting",
-                if count == 1 { "message" } else { "messages" }
-            ))
-    }
 }
 
 impl SeatView {
@@ -454,10 +442,6 @@ impl SeatView {
 impl Render for SeatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let composer = self.composer_pill(window, cx);
-        let held_count = match self.seat.delivery.held_delivery_count {
-            ViewAvailability::Available(count) if count > 0 => Some(count),
-            _ => None,
-        };
         div()
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
                 if event.keystroke.key.eq_ignore_ascii_case("escape")
@@ -477,9 +461,6 @@ impl Render for SeatView {
             .child(self.render_header(window, cx))
             .child(self.todo_view.clone())
             .child(self.transcript.clone())
-            .when_some(held_count, |this, count| {
-                this.child(self.held_delivery_notice(count))
-            })
             .child(
                 div()
                     .w_full()
