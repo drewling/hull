@@ -1,0 +1,107 @@
+name: Dev integration
+
+# Only integrate a same-repo staging PR after its Rust CI run succeeds.
+on:
+  workflow_run:
+    workflows: [Rust CI]
+    types: [completed]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: dev-pr-integration
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  merge:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.pull_requests[0].base.ref == 'staging' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: [self-hosted, macOS, ARM64, hull-local]
+    timeout-minutes: 10
+    steps:
+      - name: Check out the trusted default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+
+      - name: Verify the current PR head
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+          CI_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]
+          [[ "$CI_HEAD_SHA" =~ ^[[:xdigit:]]{40}$ ]]
+
+          metadata=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq \
+            '[.state, (.merged | tostring), .base.ref, .head.sha, (.head.repo.full_name // ""), ((.head.repo.id // 0) | tostring), (.base.repo.id | tostring)] | @tsv')
+          IFS=$'\t' read -r state merged base_ref head_sha head_repo head_repo_id base_repo_id <<< "$metadata"
+          if [[ ( "$state" != open && "$merged" != true ) || "$base_ref" != staging || "$head_sha" != "$CI_HEAD_SHA" || "$head_repo" != "$GITHUB_REPOSITORY" || "$head_repo_id" != "$base_repo_id" ]]; then
+            echo "Skipping a closed, stale, or non-same-repository PR update."
+            exit 0
+          fi
+
+          echo "number=$PR_NUMBER" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$CI_HEAD_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Merge the green PR head into dev
+        id: merge
+        if: steps.pr.outputs.head_sha != ''
+        env:
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          CI_HEAD_SHA: ${{ steps.pr.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            git fetch --no-tags origin "refs/pull/$PR_NUMBER/head:refs/remotes/origin/pr/$PR_NUMBER"
+            if [[ "$(git rev-parse "refs/remotes/origin/pr/$PR_NUMBER")" != "$CI_HEAD_SHA" ]]; then
+              echo "The PR head moved after the successful CI run; waiting for its newer run."
+              exit 0
+            fi
+            git fetch --no-tags origin refs/heads/dev:refs/remotes/origin/dev
+            git reset --hard origin/dev
+            if git merge-base --is-ancestor "$CI_HEAD_SHA" HEAD; then
+              echo "dev already contains $CI_HEAD_SHA"
+              exit 0
+            fi
+            if ! git -c core.hooksPath=/dev/null merge --no-ff -m "Merge PR #$PR_NUMBER into dev" "$CI_HEAD_SHA"; then
+              dev_sha=$(git rev-parse --short HEAD)
+              echo "conflict_sha=$dev_sha" >> "$GITHUB_OUTPUT"
+              git merge --abort
+              exit 1
+            fi
+            git fetch --no-tags origin "refs/pull/$PR_NUMBER/head:refs/remotes/origin/pr/$PR_NUMBER"
+            if [[ "$(git rev-parse "refs/remotes/origin/pr/$PR_NUMBER")" != "$CI_HEAD_SHA" ]]; then
+              git reset --hard origin/dev
+              echo "The PR head moved before the dev push; waiting for its newer run."
+              exit 0
+            fi
+            # Use the Mac's existing gh login so this push starts the Dev build.
+            if git -c http.https://github.com/.extraheader= -c credential.helper= \
+              -c credential.helper='!gh auth git-credential' \
+              push "https://github.com/$GITHUB_REPOSITORY.git" HEAD:refs/heads/dev; then
+              exit 0
+            fi
+            [ "$attempt" -lt 3 ] && sleep 10
+          done
+          echo "::error::Could not push the PR merge to dev after three attempts."
+          exit 1
+
+      - name: Report the dev conflict on the PR
+        if: always() && steps.merge.outputs.conflict_sha != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          DEV_SHA: ${{ steps.merge.outputs.conflict_sha }}
+        run: |
+          gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body \
+            "This PR passed Rust CI but conflicts with shared dev at $DEV_SHA. Resolve the conflict against dev and push an update."
