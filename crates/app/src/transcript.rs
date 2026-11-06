@@ -2373,7 +2373,7 @@ fn tool_call_status(result: Option<&ToolResult>, theme: &Theme) -> (&'static str
             ("Unavailable", theme.status_error)
         }
         Some(hull_core::ToolOutcome::Error { .. }) => ("Failed", theme.status_error),
-        Some(hull_core::ToolOutcome::Denied { .. }) => ("Blocked", theme.status_human),
+        Some(hull_core::ToolOutcome::Denied { .. }) => ("Blocked", theme.status_waiting),
         Some(hull_core::ToolOutcome::Unknown { .. }) => ("Unavailable", theme.status_waiting),
         Some(hull_core::ToolOutcome::Cancelled) => ("Cancelled", theme.text_muted),
         None => ("Running", theme.status_waiting),

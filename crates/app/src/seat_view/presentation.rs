@@ -6,7 +6,6 @@ use gpui_component::{
     button::{Button, ButtonVariants},
     menu::{DropdownMenu, PopupMenuItem},
 };
-use hull_core::ViewAvailability;
 
 #[cfg(target_os = "macos")]
 use crate::composer_pill::Listener;
@@ -386,7 +385,7 @@ impl SeatView {
     }
 
     fn recovery_notice(&self, cx: &mut Context<Self>) -> Option<ComposerRecoveryNotice> {
-        let is_run_unknown = matches!(&self.seat.current_run, ViewAvailability::Unknown);
+        let is_run_unknown = matches!(&self.seat.current_run, hull_core::ViewAvailability::Unknown);
         // The route is unknown until the saved model selection loads, so say nothing yet.
         let model_loading = self.model_picker.read(cx).is_loading();
         let mut notice = self
