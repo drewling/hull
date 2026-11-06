@@ -455,7 +455,6 @@ impl NewWorkComposer {
                 self.close(window, cx);
             }
             Err(error) => {
-                error.report(project);
                 self.status.error = Some(error.to_string());
             }
             Ok(WorkStartOutcome::Started(_) | WorkStartOutcome::Queued { .. }) => {
