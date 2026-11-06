@@ -11,10 +11,7 @@ use hull_core::{
     SeatModelSelection, SeatModelSelectionOutcome, SliceId, SourceRevision, TaskId, Timestamp,
     ToolCallId, ToolOutcome, UsageRecord, UsageStatus, WakeId,
 };
-pub use hull_core::{
-    DeliveryPolicy, HeldDeliveryDisposition, HeldDeliveryId, HeldDeliveryReason,
-    HeldDeliveryRecord, HeldDeliveryRetirementReason, HeldDeliverySource,
-};
+pub use hull_core::DeliveryPolicy;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::fs::File;
@@ -92,8 +89,7 @@ pub(crate) use events::{
     append_event, append_event_with_scope, current_cursor, validate_fence, validate_fence_at,
 };
 pub use generation_admission::{
-    GenerateAdmission, GeneratePayloadHashV1, GenerateSeatModelControl, SeatMessageAdmission,
-    WakeGenerateAdmission,
+    GenerateAdmission, GeneratePayloadHashV1, GenerateSeatModelControl, WakeGenerateAdmission,
 };
 pub use host_conversation::{
     HostConversationDraft, HostConversationTurn, HostConversationTurnRecovery,
@@ -164,13 +160,12 @@ pub use seat_model::{SeatModelAdmission, SeatModelSelectionReceipt};
 pub use seat_turn::SeatTurnLimit;
 pub use seat_view::{
     AcquireSeatControlInput, AcquireSeatControlResult, EnsureNativeSeatInput,
-    EnsureNativeSeatReceipt, HeldDeliveryCursor, HeldDeliveryInput, HeldDeliveryPage,
-    HeldGenerateAdmission, ReleaseSeatControlInput, RequestSeatControlInput,
-    RetireHeldDeliveryInput, SeatControlStatus, SeatMessageAdmissionInput, SeatTranscriptRunSource,
+    EnsureNativeSeatReceipt, ReleaseSeatControlInput, RequestSeatControlInput,
+    SeatControlStatus, SeatTranscriptRunSource,
 };
 use seat_view::{
-    current_control_revision, seat_message_hold_reason, timestamp_text,
-    validate_expected_generation, validate_project_seat,
+    current_control_revision, timestamp_text, validate_expected_generation,
+    validate_project_seat,
 };
 pub use seat_working_directory::{SeatWorkingDirectoryReceipt, SetSeatWorkingDirectoryForRunInput};
 pub use team_composition::{CreatePodInput, RenamePodInput, SetSeatPodInput};
@@ -315,12 +310,6 @@ pub enum StoreError {
     WorkAlreadyAccepted,
     #[error("work obligation chain is not complete")]
     WorkIncomplete,
-    #[error("held delivery ID is already assigned to another command")]
-    HeldDeliveryConflict,
-    #[error("held delivery does not exist")]
-    HeldDeliveryNotFound,
-    #[error("held-delivery cursor is not valid for this project and seat")]
-    InvalidHeldDeliveryCursor,
     #[error("transcript cursor is not valid for this project and run")]
     InvalidTranscriptCursor,
     #[error("transcript sequence contains a gap within the requested snapshot")]
