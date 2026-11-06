@@ -313,9 +313,11 @@ impl NewWorkComposer {
             .seat
             .and_then(|seat| self.status.seats.iter().find(|item| item.seat == seat))
             .map_or_else(|| "Auto".to_owned(), |seat| seat.display_name.clone());
-        let send_disabled_reason = if !draft.routine_intent && self.model_picker_seat().is_none() {
-            // Existing seats resolve their saved selection at Runtime admission.
-            // Only a newly created seat necessarily uses the host default.
+        let has_authoritatively_empty_roster = self.status.roster_authority
+            == RosterAuthority::Authoritative
+            && self.status.seats.is_empty();
+        let send_disabled_reason = if !draft.routine_intent && has_authoritatively_empty_roster {
+            // No existing seat can supply its saved route, so a new seat needs the host default.
             default_route.disabled_reason.clone()
         } else {
             None
@@ -874,7 +876,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn missing_default_route_disables_run_now_with_a_render_time_reason(
+    fn missing_default_route_reason_waits_for_authoritative_empty_roster(
         test_cx: &mut gpui::TestAppContext,
     ) {
         test_cx.update(gpui_kit::init);
@@ -883,16 +885,36 @@ mod tests {
         let project = data.project();
         let (harness, window) = close_test_harness(test_cx, &data);
         let composer = window.update(|_, cx| harness.read(cx).composer.clone());
-        window.update(|_, cx| {
-            composer.update(cx, |composer, _| {
+        window.update(|window, cx| {
+            composer.update(cx, |composer, cx| {
                 composer.status.selected_project = Some(project);
+                composer.status.roster_authority = RosterAuthority::Loading;
+                composer.status.seats.clear();
+                let draft = composer.drafts.entry(project).or_insert_with(|| WorkDraft {
+                    project: Some(project),
+                    ..WorkDraft::default()
+                });
+                draft.ask = "Fix the bug".to_owned();
+                composer.editor.update(cx, |editor, cx| {
+                    editor.set_value("Fix the bug".to_owned(), window, cx);
+                });
             });
         });
 
-        let reason = window.update(|_, cx| composer.read(cx).presentation().send_disabled_reason);
+        let loading_reason =
+            window.update(|_, cx| composer.read(cx).presentation().send_disabled_reason);
+        assert_eq!(loading_reason, None);
+
+        window.update(|_, cx| {
+            composer.update(cx, |composer, _| {
+                composer.status.roster_authority = RosterAuthority::Authoritative;
+            });
+        });
+        let empty_roster_reason =
+            window.update(|_, cx| composer.read(cx).presentation().send_disabled_reason);
 
         assert_eq!(
-            reason.as_deref(),
+            empty_roster_reason.as_deref(),
             Some("No default provider route is configured.")
         );
     }
