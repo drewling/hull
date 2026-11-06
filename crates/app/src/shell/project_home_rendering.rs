@@ -290,12 +290,7 @@ fn project_home_metadata(
                     "{seat_count} seat{}",
                     if seat_count == 1 { "" } else { "s" }
                 ));
-                let status_unconfirmed = model.folder_issue.is_some()
-                    || model.recovery_issue.is_some()
-                    || project_seat_activity_recorded_but_unconfirmed(seats)
-                    || seats
-                        .iter()
-                        .any(|seat| home_seat_status(seat) == AppSeatStatus::Unknown);
+                let status_unconfirmed = project_home_seat_status_unconfirmed(model, seats);
                 if status_unconfirmed {
                     live_status_note = Some("Live status is unconfirmed.".to_owned());
                 } else {
@@ -438,6 +433,18 @@ fn project_seat_activity_recorded_but_unconfirmed(
     seats: &[crate::project_home::ProjectHomeSeat],
 ) -> bool {
     seats.iter().any(seat_has_recorded_unconfirmed_run)
+}
+
+fn project_home_seat_status_unconfirmed(
+    model: &ProjectHomeModel,
+    seats: &[crate::project_home::ProjectHomeSeat],
+) -> bool {
+    model.folder_issue.is_some()
+        || model.recovery_issue.is_some()
+        || project_seat_activity_recorded_but_unconfirmed(seats)
+        || seats
+            .iter()
+            .any(|seat| home_seat_status(seat) == AppSeatStatus::Unknown)
 }
 
 fn seat_state_summary(working: usize, idle: usize, theme: &Theme) -> impl IntoElement {

@@ -228,11 +228,7 @@ impl AppShell {
             window.prevent_default();
             return true;
         }
-        if self.handle_project_home_shortcut(event, window, cx)
-            || self.handle_open_project_folder_shortcut(event, window, cx)
-            || self.handle_inbox_shortcut(event, window, cx)
-            || self.handle_away_shortcut(event, window, cx)
-        {
+        if self.handle_contextual_shortcuts(event, window, cx) {
             return true;
         }
         if self.schedule_shortcut_requested(event, window, cx) {
@@ -240,6 +236,18 @@ impl AppShell {
             return true;
         }
         false
+    }
+
+    fn handle_contextual_shortcuts(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.handle_project_home_shortcut(event, window, cx)
+            || self.handle_open_project_folder_shortcut(event, window, cx)
+            || self.handle_inbox_shortcut(event, window, cx)
+            || self.handle_away_shortcut(event, window, cx)
     }
 
     fn handle_project_home_shortcut(
