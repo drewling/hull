@@ -407,7 +407,7 @@ fn interrupted_retry_recovers_with_replacement_generation_and_exact_attempt_pin(
     expire_owner_lease(&database, original_fence.seat);
     let store = Store::open(&database).unwrap();
     let replacement_fence = store
-        .acquire_owner_during_recovery(
+        .acquire_owner(
             project,
             original_fence.seat,
             "replacement-recovery-owner",

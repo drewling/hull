@@ -320,7 +320,6 @@ async fn host_consumer_pages_and_executes_lead_delegations() {
     let (stopped, stopped_report) = scan_due_wakes(
         &runtime,
         project,
-        "app-wake-acceptance",
         Some(route_id.clone()),
         Some(route_source.clone()),
         runtime.scheduler_now().unwrap(),
@@ -337,7 +336,6 @@ async fn host_consumer_pages_and_executes_lead_delegations() {
     let (outcome, report) = scan_due_wakes(
         &runtime,
         project,
-        "app-wake-acceptance",
         Some(route_id),
         Some(route_source),
         scan_now,
@@ -646,19 +644,11 @@ async fn restarted_host_discovers_and_delivers_secondary_project_wakes() {
         .await
         .unwrap();
     assert_eq!(archived_wakes.wakes.len(), 1);
-    let dispatch_now = startup_runtime.scheduler_now().unwrap();
     let archive_race = startup_runtime
         .dispatch_wake(WakeDispatchInput {
             project: secondary_project,
             wake: archived_wakes.wakes[0].clone(),
-            claim_command_id: CommandId::new(),
             generate_command_id: CommandId::new(),
-            holder: "archive-admission-acceptance".to_owned(),
-            now: dispatch_now,
-            expires_at: Timestamp::from_utc(
-                dispatch_now.as_utc()
-                    + chrono::Duration::seconds(hull_runtime::WAKE_OWNER_LEASE_SECONDS),
-            ),
             route: Some(route_id.clone()),
             route_source: route_settings.route_source.clone(),
             effort: None,

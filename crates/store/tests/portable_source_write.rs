@@ -447,10 +447,10 @@ fn renamed_instruction_recovers_after_settlement_crash_and_owner_takeover() {
 
     let store = Store::open(&database).expect("reopen Store after crash");
     store
-        .release_owner_during_recovery(project, old_fence, "source-revision-test")
+        .release_owner(project, old_fence, "source-revision-test")
         .expect("release stale owner during recovery");
     let replacement_fence = store
-        .acquire_owner_during_recovery(
+        .acquire_owner(
             project,
             lead,
             "source-revision-takeover",
