@@ -18,9 +18,11 @@ Hostile page and bounds (3 Nov 2026, same candidate, Haiku low, local test serve
 
 ## Open gaps
 
-- No complete real-model acceptance through both App and CLI has been shown. A source-backed CLI run and direct local failed-fetch behavior are recorded above; the running-App path, configured Exa/Tavily providers, missing-key outcomes, and a live vendor 429 remain unshown. Deterministic local fixture tests cover cooldown behavior without live credentials.
+- Configured Exa/Tavily providers and a live vendor 429 remain unshown. Deterministic local fixture tests cover cooldown behavior without live credentials.
 - Optional extraction and native citations are not exposed and must not be claimed without end-to-end proof.
-- All SPEC proof boxes remain open. Existing fake-provider/loopback tests and one unprovenance-captured direct network smoke do not close slice acceptance.
+- The remaining SPEC proof boxes stay open. Existing fake-provider/loopback tests and one unprovenance-captured direct network smoke do not close slice acceptance.
+
+Real search proof (6 Nov 2026): scratch CLI and offscreen App ran Luna low through OpenRouter with Keychain disabled. Both searched, fetched the Rust Blog, and answered that Rust 1.0 was released on May 15, 2015, with its source link. CLI search results retained DuckDuckGo attribution in the seat transcript, although the answer did not name the search provider. The App, from green shared dev `495c42d4` (app SHA256 `b8231c9355cc33d5400a33567ce0810a48b8992e81893ff93c3a1940f7159128`), showed both tool calls done and an underlined answer link; expanding Web Search showed `Source: duckduckgo`. The saved fetch result identifies the same Rust Blog URL. App evidence: `~/.jcode/scratch/slice03-search-proof-20261106/app/answer.png` and `expanded/expanded.png`.
 
 Running App run (3 Nov 2026, staging `3166add37`, `hull-app` 16:48 CST, Haiku low, scratch store): with a prompt requiring `web_search` then `web_fetch`, the Lead made no web calls and said both tools were not available. The CLI on the same build and route called both (effects settled). The App path to a source-backed answer is not shown and a defect is filed. The App also shows tool names to the model in a `hull_<hex>` form.
 
