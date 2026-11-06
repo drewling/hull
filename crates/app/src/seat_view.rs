@@ -2047,6 +2047,9 @@ mod tests {
             SeatMessageDelivery::Submitted { .. } => {
                 panic!("message sent while the user controls the seat must be held")
             }
+            SeatMessageDelivery::Queued { .. } => {
+                panic!("message sent while the user controls the seat must not be queued")
+            }
         };
         assert_eq!(held_record.id, delivery);
         assert_eq!(held_record.reason, HeldDeliveryReason::DeliveryPaused);

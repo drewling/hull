@@ -90,6 +90,151 @@ async fn seat_message_uses_the_saved_route_instead_of_the_host_default() {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn active_turn_messages_start_in_fifo_order_after_the_turn_finishes() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let first_started = Arc::new(Notify::new());
+    let first_release = Arc::new(Notify::new());
+    let (route, provider) = test_route_and_provider(
+        Arc::new(GatedProvider {
+            started: first_started.clone(),
+            release: first_release.clone(),
+        }),
+        false,
+    );
+    let runtime = Runtime::new(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![route.clone()],
+        vec![provider],
+    )
+    .unwrap();
+    create_project_and_task(&runtime, project, seat, task).await;
+    let source = SourceRevision::new(
+        ProjectRelativePath::new("host/provider-routes.json").unwrap(),
+        ContentHash::sha256(b"host route registry v1"),
+    );
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(route.id.clone()),
+            route_source: Some(source.clone()),
+            configured_routes: vec![route.id.clone()],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+
+    let active_run = RunId::new();
+    let active_runtime = runtime.clone();
+    let active_turn = tokio::spawn(async move {
+        active_runtime
+            .generate_with_seat_model_selection(
+                CommandId::new(),
+                active_run,
+                AttemptId::new(),
+                task,
+                Scope::new(project, None, None).unwrap(),
+                seat,
+                vec![Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "active turn".into(),
+                    }],
+                )],
+                Some(32),
+                None,
+            )
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(5), first_started.notified())
+        .await
+        .expect("active provider turn should start");
+
+    let send = |text: &'static str| DeliverSeatMessageInput {
+        command_id: CommandId::new(),
+        delivery: HeldDeliveryId::new(),
+        project,
+        seat,
+        expected_generation: None,
+        expected_control_revision: 0,
+        message: Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text { text: text.into() }],
+        ),
+        execution: SeatMessageExecution {
+            run: RunId::new(),
+            attempt: AttemptId::new(),
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            route: route.id.clone(),
+            route_source: source.clone(),
+            max_output_tokens: None,
+        },
+    };
+    let queued_first = runtime
+        .deliver_seat_message_with_seat_model_selection(send("queued first"))
+        .await
+        .unwrap();
+    let queued_second = runtime
+        .deliver_seat_message_with_seat_model_selection(send("queued second"))
+        .await
+        .unwrap();
+    let SeatMessageDelivery::Queued {
+        started: mut first_start,
+        completion: first_completion,
+        ..
+    } = queued_first
+    else {
+        panic!("a message sent during an active turn should queue");
+    };
+    let SeatMessageDelivery::Queued {
+        started: mut second_start,
+        completion: second_completion,
+        ..
+    } = queued_second
+    else {
+        panic!("a second message should join the existing FIFO");
+    };
+    assert!(matches!(
+        first_start.try_recv(),
+        Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+    ));
+
+    first_release.notify_one();
+    active_turn.await.unwrap().unwrap();
+    let first_admitted = tokio::time::timeout(Duration::from_secs(5), &mut first_start)
+        .await
+        .expect("first queued message should be admitted")
+        .unwrap()
+        .unwrap();
+    assert!(matches!(first_admitted, QueuedSeatMessageStart::Started(_)));
+    tokio::time::timeout(Duration::from_secs(5), first_started.notified())
+        .await
+        .expect("first queued provider turn should start");
+    first_release.notify_one();
+    first_completion.await.unwrap().unwrap();
+
+    let second_admitted = tokio::time::timeout(Duration::from_secs(5), &mut second_start)
+        .await
+        .expect("second queued message should follow the first")
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        second_admitted,
+        QueuedSeatMessageStart::Started(_)
+    ));
+    tokio::time::timeout(Duration::from_secs(5), first_started.notified())
+        .await
+        .expect("second queued provider turn should start");
+    first_release.notify_one();
+    second_completion.await.unwrap().unwrap();
+}
+
+#[tokio::test]
 async fn seat_model_change_replay_returns_original_receipt_after_route_disappears() {
     let root = tempfile::tempdir().unwrap();
     let runtime = test_runtime(root.path());
