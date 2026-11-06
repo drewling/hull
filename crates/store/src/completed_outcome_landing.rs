@@ -356,6 +356,7 @@ mod tests {
     struct Fixture {
         _directory: TempDir,
         store: Store,
+        project: ProjectId,
         task: TaskId,
         run: RunId,
         attempt: AttemptId,
@@ -445,6 +446,7 @@ mod tests {
         Fixture {
             _directory: directory,
             store,
+            project,
             task,
             run,
             attempt,
@@ -508,14 +510,15 @@ mod tests {
     #[test]
     fn one_completed_outcome_cannot_admit_a_second_landing_with_another_completion_id() {
         let fixture = completed_fixture();
-        let first = input(&fixture, CommandId::new());
-        assert!(
-            fixture
-                .store
-                .admit_completed_outcome_landing(&first)
-                .unwrap()
-                .newly_admitted
-        );
+        let first = fixture
+            .store
+            .admit_completed_outcome_landing(&input(&fixture, CommandId::new()))
+            .unwrap();
+        assert!(first.newly_admitted);
+        let first_cursor = first
+            .receipt
+            .last_cursor
+            .expect("admitted landing has an event cursor");
 
         let mut second = input(&fixture, CommandId::new());
         second.completion_command_id = CommandId::new();
@@ -524,6 +527,15 @@ mod tests {
                 .store
                 .admit_completed_outcome_landing(&second)
                 .is_err()
+        );
+        assert!(
+            fixture
+                .store
+                .events_after(fixture.project, first_cursor, 1)
+                .unwrap()
+                .events
+                .is_empty(),
+            "a rejected retry must not append a second event"
         );
     }
 
