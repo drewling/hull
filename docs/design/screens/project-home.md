@@ -2,6 +2,14 @@
 
 User job: "What is this project doing and what's stuck?" Layout, section order and data sources are in [ia.md, Project home layout](../ia.md). This file is the build target for the Slice 11 fixes: row anatomy, the repeated-text rule, states and keyboard.
 
+## Needs you section
+
+Open decisions for this project, newest first, as plain one-line-plus-meta rows like Inbox rows (question, then the asking seat and wait time). Each row opens that decision.
+
+- **Preview.** Show 5 rows. The heading reads "Needs you · 5 of 11" when more exist, and "Needs you · 3" when all fit. The count always matches what the list can reach.
+- **Show all.** A ghost text action ("Show all 11", `META_SIZE`, `accent` text, no fill, no border) right-aligned on the heading row, not a full-width button under the list. Enter or Space activates it. After it is used the list shows every row and the action reads "Show fewer".
+- **Empty.** No section when there is nothing waiting. Never "Needs you · 0".
+
 ## Active work row
 
 Two lines, `SPACING::MD` side padding, `SPACING::SM` vertical, 1 px `border` between rows. Full-row hover and selected fill from `theme.rs` apply only once the row can open work detail (see Opening a row).
