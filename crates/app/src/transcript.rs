@@ -3536,11 +3536,12 @@ fn compaction_summary_parts(summary: &str) -> Option<Vec<CompactionSummaryPart>>
 
     let mut parts = Vec::new();
     let mut body_lines = Vec::new();
+    let mut pending_heading = None;
     let mut after_heading = false;
     for line in summary.lines() {
         if let Some(heading) = compaction_summary_heading(line.trim()) {
             push_compaction_summary_body(&mut parts, &mut body_lines);
-            parts.push(CompactionSummaryPart::Heading(heading));
+            pending_heading = Some(heading);
             after_heading = true;
             continue;
         }
@@ -3552,8 +3553,14 @@ fn compaction_summary_parts(summary: &str) -> Option<Vec<CompactionSummaryPart>>
 
         if let Some(item) = line.trim_start().strip_prefix("- ") {
             push_compaction_summary_body(&mut parts, &mut body_lines);
+            if let Some(heading) = pending_heading.take() {
+                parts.push(CompactionSummaryPart::Heading(heading));
+            }
             parts.push(CompactionSummaryPart::ListItem(item.to_owned()));
         } else {
+            if let Some(heading) = pending_heading.take() {
+                parts.push(CompactionSummaryPart::Heading(heading));
+            }
             body_lines.push(line.to_owned());
         }
     }
@@ -3957,6 +3964,35 @@ pub(crate) mod tests {
 
         assert_eq!(display.scope_label, "Summary up to this checkpoint");
         assert_eq!(stored_display_text, stored_text);
+    }
+
+    #[test]
+    fn compaction_summary_hides_empty_done_heading_without_changing_saved_text() {
+        let stored_text =
+            "Objective\nKeep the current task.\n\nDecisions\n- Preserve saved text.\n\nDone\n";
+        let summary = Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: stored_text.to_owned(),
+            }],
+        )
+        .with_covered_up_to(MessageId::new());
+
+        assert_eq!(
+            compaction_summary_display_text(&summary, true),
+            Some(stored_text.to_owned())
+        );
+        assert_eq!(message_text(&summary), stored_text);
+        assert_eq!(
+            super::compaction_summary_parts(stored_text),
+            Some(vec![
+                super::CompactionSummaryPart::Heading("Objective"),
+                super::CompactionSummaryPart::Body("Keep the current task.".to_owned()),
+                super::CompactionSummaryPart::Heading("Decisions"),
+                super::CompactionSummaryPart::ListItem("Preserve saved text.".to_owned()),
+            ])
+        );
     }
 
     #[test]
