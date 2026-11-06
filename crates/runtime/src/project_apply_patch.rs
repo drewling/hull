@@ -298,7 +298,7 @@ impl Runtime {
                     )
                 })
                 .await
-            } else if capture.undo_unavailable_on_install {
+            } else if capture.undo_unavailable_on_install && !undo_unavailable {
                 self.store_call(move |store| {
                     store.mark_project_mutation_undo_unavailable(
                         project, run, seat, tool_round, fence,
