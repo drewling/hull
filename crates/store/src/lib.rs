@@ -150,9 +150,9 @@ pub use project_tree::{ProjectMission, ProjectMissionSnapshot, ProjectSlice};
 use project_work::MAX_PROJECT_ROSTER_LIMIT;
 pub use project_work::{
     CreateMissionInput, CreateSliceInput, CreateWorkInput, PodRecord, ProjectListItem,
-    ProjectListPage, ProjectListSnapshot, ProjectRecord, ProjectRoster, QueueItemState, SeatRecord,
-    WorkAcceptanceRecord, WorkCancellationRecord, WorkEvidenceRecord, WorkHandoffRecord,
-    WorkObligationRecord, WorkOutcomeRecord, WorkSnapshot,
+    ProjectListPage, ProjectListSnapshot, ProjectRecord, ProjectRoster, ProjectSeatCursor,
+    ProjectSeatPage, QueueItemState, SeatRecord, WorkAcceptanceRecord, WorkCancellationRecord,
+    WorkEvidenceRecord, WorkHandoffRecord, WorkObligationRecord, WorkOutcomeRecord, WorkSnapshot,
 };
 pub use routine::{
     AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, CreateRoutineInput,
@@ -203,6 +203,8 @@ type HandoffQueueRow = (String, String, String, Option<String>, Option<String>);
 
 #[derive(Debug, Error)]
 pub enum StoreError {
+    #[error("invalid project roster page limit or cursor")]
+    InvalidProjectRosterCursor,
     #[error("invalid usage page limit or cursor scope")]
     InvalidUsageCursor,
     #[error("project changed since the usage page was read; restart without --after")]
