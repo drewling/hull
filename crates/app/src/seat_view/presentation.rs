@@ -348,7 +348,6 @@ impl SeatView {
             input_size: COMPOSER_INPUT_SIZE,
             send_label: "Send message".to_owned(),
             empty_send_label: "Send message unavailable: Write a message".to_owned(),
-            title: None,
             max_width: CHAT_COLUMN_MAX_WIDTH,
             show_schedule: false,
             show_routine: false,
