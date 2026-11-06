@@ -448,7 +448,6 @@ fn plan_state_icon(state: &TodoPlanLoadState, theme: &Theme) -> AnyElement {
                 )
                 .into_any_element()
             }
-            Some(_) => pending_plan_icon(theme),
             None if plan
                 .items
                 .iter()
@@ -460,7 +459,7 @@ fn plan_state_icon(state: &TodoPlanLoadState, theme: &Theme) -> AnyElement {
                     .text_color(theme.text_muted)
                     .into_any_element()
             }
-            None => pending_plan_icon(theme),
+            Some(_) | None => pending_plan_icon(theme),
         },
     }
 }
