@@ -372,8 +372,9 @@ impl Store {
                 validate_fence(&transaction, fence)?;
                 validate_run_owner(&transaction, run, project, fence)?;
                 let context: RunContext = load_run_context(&transaction, run)?;
-                if !is_queue_less_execution_task(&transaction, context.task)? {
-                    validate_unblocked_pending_obligation(&transaction, context.task, fence.seat)?;
+                let task = context.task;
+                if !is_queue_less_execution_task(&transaction, task)? {
+                    validate_unblocked_pending_obligation(&transaction, task, fence.seat)?;
                 }
                 let round = i64::try_from(tool_round)
                     .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
@@ -386,7 +387,7 @@ impl Store {
                     )
                     .optional()?;
                 let mutation_round_id = mutation_round_id.ok_or(StoreError::InvalidProjectMutation)?;
-                let scope = context.scope;
+                let scope = &context.scope;
                 for (member, _, _) in &member_rows {
                     let target = checked_target_path(&root, &member.path, false)?;
                     if hash_file_if_present(&target)? != member.before_hash {
@@ -430,7 +431,7 @@ impl Store {
                     )?;
                     append_event(
                         &transaction,
-                        &scope,
+                        scope,
                         AggregateId::Run(run),
                         1,
                         member.command_id,
@@ -519,8 +520,9 @@ impl Store {
             validate_fence(&transaction, fence)?;
             validate_run_owner(&transaction, first.run, first.project, fence)?;
             let context: RunContext = load_run_context(&transaction, first.run)?;
-            if !is_queue_less_execution_task(&transaction, context.task)? {
-                validate_unblocked_pending_obligation(&transaction, context.task, fence.seat)?;
+            let task = context.task;
+            if !is_queue_less_execution_task(&transaction, task)? {
+                validate_unblocked_pending_obligation(&transaction, task, fence.seat)?;
             }
             let install_error = !try_install_batch_files(&root, batch_id, &rows)?;
             if install_error {

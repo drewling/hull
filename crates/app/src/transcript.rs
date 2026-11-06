@@ -2467,10 +2467,9 @@ fn tool_result_details_text(result: Option<&ToolResult>) -> String {
         return "Still waiting for the tool result.".to_owned();
     };
     if let Some(inbox_question) = inbox_question_result_for_tool_result(result) {
-        return redact_embedded_urls(&format!(
-            "{}\n{}",
-            inbox_question.summary, inbox_question.details
-        ));
+        let details = format!("{}\n{}", inbox_question.summary, inbox_question.details);
+        let redacted = redact_embedded_urls(&details);
+        return bounded_text(&redacted, MAX_HOOK_TOOL_RESULT_CHARS);
     }
     let details = match result.outcome() {
         hull_core::ToolOutcome::Success { content } => {
@@ -2495,7 +2494,8 @@ fn tool_result_details_text(result: Option<&ToolResult>) -> String {
         hull_core::ToolOutcome::Unknown { reason } => format!("Unavailable: {reason}"),
         hull_core::ToolOutcome::Cancelled => "Tool call was cancelled.".to_owned(),
     };
-    redact_embedded_urls(&details)
+    let redacted = redact_embedded_urls(&details);
+    bounded_text(&redacted, MAX_HOOK_TOOL_RESULT_CHARS)
 }
 
 fn hook_tool_result_details_text(result: Option<&ToolResult>) -> String {
@@ -4640,7 +4640,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn ordinary_tool_result_details_redact_urls_without_truncating_output() {
+    fn ordinary_tool_result_details_redact_urls_and_bound_success_output() {
         let tail = "useful output ".repeat(MAX_HOOK_TOOL_RESULT_CHARS + 10);
         let success = ToolResult::new(
             ToolCallId::new(),
@@ -4656,8 +4656,8 @@ pub(crate) mod tests {
         assert!(details.starts_with("Result at [URL redacted] useful output "));
         assert!(!details.contains("private.example"));
         assert!(!details.contains("token=secret"));
-        assert!(details.ends_with(&tail));
-        assert!(details.chars().count() > MAX_HOOK_TOOL_RESULT_CHARS);
+        assert!(details.chars().count() <= MAX_HOOK_TOOL_RESULT_CHARS + 1);
+        assert!(details.ends_with('…'));
 
         let unavailable = ToolResult::new(
             ToolCallId::new(),
@@ -4783,6 +4783,32 @@ pub(crate) mod tests {
             ))],
         );
         assert!(inbox_question_result_for_message(&unrelated).is_none());
+    }
+
+    #[test]
+    fn inbox_question_details_keep_summary_and_bound_long_payload() {
+        let decision_id = "5f6f1114-5773-49c8-9b35-0a6e3a17d821";
+        let payload = format!(
+            r#"{{"decision_id":"{decision_id}","outcome":"recorded","details":"https://private.example/status?token=secret {}"}}"#,
+            "x".repeat(MAX_HOOK_TOOL_RESULT_CHARS * 2),
+        );
+        let result = ToolResult::new(
+            ToolCallId::new(),
+            None,
+            ToolOutcome::Success {
+                content: vec![ContentBlock::Text { text: payload }],
+            },
+        );
+
+        let details = tool_result_details_text(Some(&result));
+
+        assert!(details.starts_with("Inbox question recorded\n{"));
+        assert!(details.contains(decision_id));
+        assert!(details.contains("[URL redacted]"));
+        assert!(!details.contains("private.example"));
+        assert!(!details.contains("token=secret"));
+        assert!(details.chars().count() <= MAX_HOOK_TOOL_RESULT_CHARS + 1);
+        assert!(details.ends_with('…'));
     }
 
     #[test]
@@ -5088,5 +5114,22 @@ pub(crate) mod tests {
         ));
         assert_eq!(text, "first call then second call plus another delta");
         assert_eq!(last_sequence, 2);
+    }
+
+    #[test]
+    fn ordinary_unknown_tool_result_details_redact_urls_and_bound_output() {
+        let reason = format!(
+            "Service details at https://private.example/status?token=secret {}",
+            "x".repeat(MAX_HOOK_TOOL_RESULT_CHARS * 2),
+        );
+        let unknown = ToolResult::new(ToolCallId::new(), None, ToolOutcome::Unknown { reason });
+
+        let details = tool_result_details_text(Some(&unknown));
+
+        assert!(details.contains("[URL redacted]"));
+        assert!(!details.contains("private.example"));
+        assert!(!details.contains("token=secret"));
+        assert!(details.chars().count() <= MAX_HOOK_TOOL_RESULT_CHARS + 1);
+        assert!(details.ends_with('…'));
     }
 }

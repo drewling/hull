@@ -170,22 +170,25 @@ impl Store {
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }
-            validate_run_owner_fence(&transaction, run, fence)?;
+            let project = validate_run_owner_fence(&transaction, run, fence)?;
             let context = load_run_context(&transaction, run)?;
+            let task = context.task;
             if let Some(project) = required_lead_project
                 && (context.scope.project() != project
                     || !super::project_lead::lead_matches(&transaction, project, fence.seat)?)
             {
                 return Err(StoreError::ProjectLeadUnavailable);
             }
+            if context.scope.project() != project {
+                return Err(StoreError::MalformedRecord);
+            }
             super::seat_view::ensure_automatic_admission(
                 &transaction,
-                context.scope.project(),
+                project,
                 fence.seat,
                 Timestamp::now(),
             )?;
-            let _source_queue_item =
-                execution_source_queue_item_id(&transaction, context.task, fence.seat)?;
+            let _source_queue_item = execution_source_queue_item_id(&transaction, task, fence.seat)?;
             let attempt_state: Option<String> = transaction
                 .query_row(
                     "SELECT state FROM attempts WHERE run_id=?1 AND attempt_id=?2",
@@ -202,7 +205,7 @@ impl Store {
             }
             let duplicate_no_dispatch: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM tool_call_no_dispatch WHERE project_id=?1 AND run_id=?2 AND attempt_id=?3 AND call_id=?4)",
-                params![context.scope.project().to_string(), run.to_string(), attempt.to_string(), call.to_string()],
+                params![project.to_string(), run.to_string(), attempt.to_string(), call.to_string()],
                 |row| row.get(0),
             )?;
             if duplicate_no_dispatch {
@@ -270,8 +273,8 @@ impl Store {
                 Timestamp::now(),
             )?;
             let context = load_run_context(&transaction, run)?;
-            let _source_queue_item =
-                execution_source_queue_item_id(&transaction, context.task, fence.seat)?;
+            let task = context.task;
+            let _source_queue_item = execution_source_queue_item_id(&transaction, task, fence.seat)?;
             let attempt_state: String = transaction.query_row(
                 "SELECT state FROM attempts WHERE run_id=?1 AND attempt_id=?2",
                 params![run.to_string(), attempt],
@@ -284,7 +287,6 @@ impl Store {
                 "UPDATE effects SET state='dispatched',dispatch_seat=?2,dispatch_generation=?3 WHERE effect_id=?1 AND state='intent'",
                 params![effect.to_string(), fence.seat.to_string(), i64::try_from(fence.generation.get()).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?],
             )?;
-            let context = load_run_context(&transaction, run)?;
             let cursor = append_event(
                 &transaction,
                 &context.scope,

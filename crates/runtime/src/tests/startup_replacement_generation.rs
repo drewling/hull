@@ -119,6 +119,28 @@ async fn startup_recovery_waits_for_same_project_patch_admission() {
 }
 
 #[tokio::test]
+async fn stale_project_write_admission_gates_are_pruned() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(root.path());
+    let first_project = ProjectId::new();
+    let next_project = ProjectId::new();
+
+    drop(runtime.project_write_admission_gate(first_project).await);
+    let _next_gate = runtime.project_write_admission_gate(next_project).await;
+
+    assert_eq!(
+        runtime
+            .inner
+            .project_write_admission_gates
+            .lock()
+            .await
+            .len(),
+        1
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn startup_recovery_replaces_expired_owner_generation_before_interrupting_run() {
     let root = tempfile::tempdir().unwrap();
     let runtime = test_runtime(root.path());
