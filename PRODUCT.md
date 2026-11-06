@@ -10,7 +10,7 @@ Native macOS desktop first. Fully Rust application and harness, no web shell. Na
 
 ## Users and purpose
 
-The owner wants to run coordinated teams of AI agents without reconstructing work across terminals. Hull combines the harness, team coordination, project work, every-seat visibility and direct seat chat in one fast, lightweight application. The primary communication path is the main Hull chat: the Hull lead acts as the owner's PM across every project, with the operator as its sidekick for staffing and repairs. It passes instructions to project leads and seats and brings results back. Project leads and seats can also be talked to directly. Questions that need the owner land in one decision inbox, with origin and project context retained.
+Hull V1 is a native project workspace for coordinated agent teams: the owner can inspect seats, message them, follow durable work and answer project decisions in the shared inbox. Hull V2 extends the same harness with reusable skills and commands, lifecycle hooks, sourced web research, agent-managed teams and one same-store operator. Some V2 increments have shipped, but the V2 slices remain partial and unaccepted. See [V2 progress](missions/hull-v2/PROGRESS.md).
 
 ## Product principles
 
