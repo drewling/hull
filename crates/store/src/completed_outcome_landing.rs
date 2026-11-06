@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 mod no_dispatch;
 
-/// The exact Store evidence Runtime observed when whole-work completion succeeded.
+/// Request context for admitting a follow-up after Runtime observes whole-work completion.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CompletedOutcomeLandingInput {
     pub command_id: CommandId,
@@ -161,7 +161,7 @@ fn validate_landing_binding(
     transaction: &Transaction<'_>,
     input: &CompletedOutcomeLandingInput,
     project: ProjectId,
-) -> Result<(), StoreError> {
+) -> Result<(TaskId, QueueItemId), StoreError> {
     let run_row: Option<RunRow> = transaction
         .query_row(
             "SELECT project_id,state,task_id,source_queue_item_id,current_attempt_id FROM runs WHERE id=?1",
@@ -242,11 +242,10 @@ fn validate_landing_binding(
         return Err(StoreError::WrongOwner);
     }
 
-    validate_completion_receipt(transaction, input, project, task, item)?;
-    Ok(())
+    Ok((task, item))
 }
 
-fn validate_completion_receipt(
+pub(super) fn validate_completion_receipt(
     transaction: &Transaction<'_>,
     input: &CompletedOutcomeLandingInput,
     project: ProjectId,
@@ -506,7 +505,7 @@ mod tests {
     }
 
     #[test]
-    fn landing_admission_rejects_stale_revision_and_wrong_attempt_owner() {
+    fn landing_admission_rejects_stale_revision_and_wrong_owner() {
         let fixture = completed_fixture();
         let rejects = |input: &CompletedOutcomeLandingInput| {
             fixture
@@ -521,10 +520,6 @@ mod tests {
         let mut wrong_fence = input(&fixture, CommandId::new());
         wrong_fence.fence = OwnerFence::new(SeatId::new(), fixture.fence.generation);
         assert!(rejects(&wrong_fence));
-
-        let mut wrong_completion = input(&fixture, CommandId::new());
-        wrong_completion.completion_command_id = CommandId::new();
-        assert!(rejects(&wrong_completion));
 
         fixture
             .store
