@@ -3,7 +3,7 @@ use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 use crate::{
     CommitReceipt, RecordToolCallNotDispatchedInput, Store, StoreError, append_event,
-    load_run_context, next_aggregate_version, payload_hash, replay_receipt, save_receipt,
+    load_run_context, next_aggregate_version,
 };
 
 use super::{CompletedOutcomeLandingInput, validate_landing_binding};
@@ -17,10 +17,10 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error for stale or mismatched completion evidence, an existing effect intent,
-    /// conflicting replay, or database failure.
+    /// conflicting call results, or database failure.
     #[allow(
         clippy::too_many_lines,
-        reason = "Receipt validation, idempotency, effect exclusion, and event persistence must be atomic."
+        reason = "Completion validation, natural-key conflict detection, effect exclusion, and event persistence must be atomic."
     )]
     pub fn record_completed_work_tool_call_not_dispatched(
         &self,
@@ -28,19 +28,6 @@ impl Store {
         completion_command_id: CommandId,
         outcome_revision: u64,
     ) -> Result<CommitReceipt, StoreError> {
-        let payload = payload_hash(
-            "record_completed_work_tool_call_not_dispatched_v1",
-            &(
-                input.run,
-                input.attempt,
-                input.call,
-                input.category,
-                input.outcome,
-                input.fence,
-                completion_command_id,
-                outcome_revision,
-            ),
-        )?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let context = load_run_context(&transaction, input.run)?;
@@ -64,10 +51,6 @@ impl Store {
                 return Err(StoreError::InvalidTransition);
             }
 
-            if let Some(receipt) = replay_receipt(&transaction, input.command_id, &payload)? {
-                return Ok(receipt);
-            }
-
             let prior: Option<(String, String, i64)> = transaction
                 .query_row(
                     "SELECT category_json,outcome_json,event_cursor FROM tool_call_no_dispatch WHERE project_id=?1 AND run_id=?2 AND attempt_id=?3 AND call_id=?4",
@@ -83,15 +66,13 @@ impl Store {
                 }
                 let cursor = u64::try_from(cursor)
                     .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-                let cursor = EventCursor::new(cursor);
                 let receipt = CommitReceipt {
                     command_id: input.command_id,
-                    first_cursor: Some(cursor),
-                    last_cursor: Some(cursor),
+                    first_cursor: Some(EventCursor::new(cursor)),
+                    last_cursor: Some(EventCursor::new(cursor)),
                     task: Some(context.task),
                     queue_item: None,
                 };
-                save_receipt(&transaction, &payload, &receipt)?;
                 transaction.commit()?;
                 return Ok(receipt);
             }
@@ -131,7 +112,6 @@ impl Store {
                 task: Some(context.task),
                 queue_item: None,
             };
-            save_receipt(&transaction, &payload, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
