@@ -31,6 +31,8 @@ The About window shows the installed version only. The release check was removed
 
 ## Next and acceptance gaps
 
+- **Inbox compact rewalk:** Simulated offscreen shared-dev run `42204226720`, stamp `474d3a1`, with scratch decision data: at 900x700, opening a Waiting question and choosing Answered clears the stale question, but leaves an empty detail pane with a Questions back control instead of the Answered empty list. At 1280x800, Answered shows the empty list and clears the detail. The 900px question form and footer still use only the left part of the detail pane. Frames: `~/.jcode/scratch/rewalk-474d3a1/`. Both findings were sent to ui-impl-2 on existing work. No answer was submitted; native behavior is unverified.
+
 - **Simulated palette no-match:** Offscreen shared-dev `396f04f2` still shows a selected `Clear search` row below the no-match message and an Enter-to-clear footer. Slice 11's target calls for removing that redundant row while keeping the no-match message and keyboard guidance. Observed in light 900x700 and dark 1280x800; frames are in `~/.jcode/scratch/slice11-walk/`. Escape dismissed the palette in the simulated scenario. This is not native keyboard acceptance.
 
 - **Learned:** the Model/Update row is hidden only for a loaded Learn-off page with no active revision. Learn and Suggest remain visible, and Tab skips the hidden stop. Focused tests and strict Clippy pass. Shared signed-release captures verify the empty state in light and dark; the preserved active-revision state is not yet visually captured. Also verify scrolling, off-screen focus, Show fewer and failure states. Designer reviews the result.
