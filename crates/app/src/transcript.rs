@@ -2166,11 +2166,6 @@ fn render_compaction_summary_row(
         if let Some(control) = summary_control {
             let scroll = control.scroll.clone();
             let weak = render_context.weak.clone();
-            let focus_border = if control.focus.is_focused(render_context.window) {
-                theme.focus
-            } else {
-                theme.border
-            };
             let has_more = should_show_summary_continuation(
                 control.scroll.offset().y,
                 control.scroll.max_offset().y,
@@ -2191,7 +2186,8 @@ fn render_compaction_summary_row(
                     "Use Up and Down Arrow, Page Up and Page Down, Home, or End to scroll the summary.",
                 )
                 .border_1()
-                .border_color(focus_border)
+                .border_color(theme.surface)
+                .focus(|style| style.border_color(theme.focus))
                 .overflow_y_scrollbar()
                 .on_key_down(move |event, window, cx| {
                     scroll_compaction_summary_viewport(event, &scroll, &weak, window, cx);
