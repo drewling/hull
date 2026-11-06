@@ -10,6 +10,7 @@ App scratch attempt (4 Nov 2026, approved scratch/auth setup, capture `capture-2
 
 ## Open gaps
 
+- Unconfirmed UI observation on shared dev `c6e5723c`: the read-only Add Project Accessibility query timed out at 20 seconds. This does not establish an app hang, project creation or registered-project change, and provides no model/auth result or completed Slice 03b proof.
 - Finish independent integrated review and remaining picker/wake checks, including saved seat routes without host defaults or global defaults forwarded.
 - Run one tiny real turn on the old route, select a new route, then verify the next turn and both usage attributions.
 - Complete honest outcomes for repeated/idle picks, unavailable routes, restart and admission races. The approved scratch/auth setup produced a failed attempt only. Do not claim real-model acceptance until successful proof; do not use owner credentials.
