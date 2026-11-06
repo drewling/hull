@@ -2628,7 +2628,11 @@ fn tool_result_details_text(result: Option<&ToolResult>) -> String {
             }
         }
         hull_core::ToolOutcome::Error { code, message } => {
-            format!("Error: {}", visible_tool_error(code, message))
+            if let Some(summary) = pre_tool_use_error_summary(code, message) {
+                format!("Error: {summary}")
+            } else {
+                format!("Error: {}", visible_tool_error(code, message))
+            }
         }
         hull_core::ToolOutcome::Denied { .. } => {
             tool_denial_message(result).unwrap_or_else(|| "Tool denied".to_owned())
@@ -3644,6 +3648,13 @@ fn transcript_display_message(message: &Message) -> Option<(&'static str, String
     {
         return Some(("Hook", summary));
     }
+    if message.role() == Role::Tool
+        && let [ContentBlock::ToolResult(result)] = message.content()
+        && let hull_core::ToolOutcome::Error { code, message } = result.outcome()
+        && let Some(summary) = pre_tool_use_error_summary(code, message)
+    {
+        return Some(("Hook", summary.to_owned()));
+    }
     if hook_event_summary(message.role(), &text).is_some() {
         return None;
     }
@@ -3728,6 +3739,16 @@ fn hook_diagnostic_summary(text: &str) -> Option<String> {
         .split_once(": ")?
         .1;
     (detail == "hook process output was not valid JSON").then(|| "Invalid JSON output".to_owned())
+}
+
+fn pre_tool_use_error_summary(code: &str, message: &str) -> Option<&'static str> {
+    if code != "hook_failed" {
+        return None;
+    }
+    let reason = message
+        .strip_prefix("PreToolUse hook failed: ")?
+        .strip_suffix("; tool was not dispatched")?;
+    (reason == "hook process output was not valid JSON").then_some("Invalid JSON output")
 }
 
 fn file_tool_result_summary(text: &str) -> Option<String> {
@@ -4048,7 +4069,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn transcript_shows_invalid_json_hook_diagnostic() {
+    fn transcript_shows_invalid_json_system_hook_diagnostic() {
         let message = Message::new(
             MessageId::new(),
             Role::System,
@@ -4058,16 +4079,38 @@ pub(crate) mod tests {
             }],
         );
 
-        let visible = transcript_message_for_display(&message, &std::collections::HashSet::new())
-            .expect("invalid JSON diagnostics explain the failed hook");
         assert_eq!(
-            transcript_display_message(visible.as_ref()),
+            transcript_display_message(&message),
+            Some(("Hook", "Invalid JSON output".to_owned()))
+        );
+    }
+
+    #[test]
+    fn transcript_summarizes_persisted_invalid_json_pre_tool_use_error() {
+        let result = ToolResult::new(
+            ToolCallId::new(),
+            None,
+            ToolOutcome::Error {
+                code: "hook_failed".to_owned(),
+                message: "PreToolUse hook failed: hook process output was not valid JSON; tool was not dispatched"
+                    .to_owned(),
+            },
+        );
+        let message = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(result.clone())],
+        );
+
+        assert_eq!(
+            transcript_display_message(&message),
             Some(("Hook", "Invalid JSON output".to_owned()))
         );
         assert_eq!(
-            message_text(&message),
-            "Hook diagnostic from project hooks.json: hook process output was not valid JSON"
+            tool_result_details_text(Some(&result)),
+            "Error: Invalid JSON output"
         );
+        assert!(!tool_result_details_text(Some(&result)).contains("stdout"));
     }
 
     #[test]
