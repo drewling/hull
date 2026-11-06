@@ -51,9 +51,11 @@ Persisted transcript and work can resume after crash or reboot, but the original
 
 Queue states are conceptually pending, claimed, blocked and terminal. Terminal reasons distinguish completed, handed-off and canceled. Exact enum names are provisional. A claim compares the record's current version and seat owner generation. A stale occupant cannot append authoritative completion or dispatch a new effect. A handoff is not independent review acceptance.
 
-Run lifecycle is conceptually starting, running, stopping, suspended/recoverable and terminal. Provider health, human takeover and blocked work are separate dimensions, not dozens of combinations in one status enum. Idle seat shutdown ends the live occupant, not its seat, task or continuity state.
+Run lifecycle is conceptually starting, running, stopping, suspended/recoverable and terminal. Provider health and blocked work are separate dimensions, not dozens of combinations in one status enum. Idle seat shutdown ends the live occupant, not its seat, task or continuity state.
 
 There is no human control mode, lease, typing guard or held queue (Tayo, 2026-11-06). A message sent to a seat is delivered normally: while the seat is running it is queued for the seat's next turn. Automatic messages and Inbox answers deliver normally and never write into or clear a user's unsent composer draft. Stop work stays a separate operation.
+
+User and agent messages share the target `Runtime::send_message_to_seat` path described in [seat view integration](seat-view-ui.md); the current separate implementations are not yet removed.
 
 Decision answer, delivery and task acceptance are separate facts. The advisor-facing inbox spans projects while retaining project scope, original asker and route. An answer carries the current request revision, target generation, allowed response kind and idempotency key. Commit answer and routing event atomically. Record corrections as new history rather than rewriting executed history. Proposed Inbox answers remain deferred; manual answers remain available. There is no consequence-based approval hold. Ordinary tool use does not require action hashes or approval-revision rechecks.
 
