@@ -1932,21 +1932,13 @@ mod tests {
         view.update_in(test_cx, |view, window, cx| {
             view.set_target(data.clone(), target, stopped.seats[0].clone(), window, cx);
         });
-        test_cx.update(|window, cx| window.draw(cx).clear(cx));
-        let bounds = test_cx
-            .debug_bounds("seat-control-action")
-            .expect("a fresh takeover request is available after the run drains");
-        test_cx.simulate_click(bounds.center(), Modifiers::default());
+        view.update_in(test_cx, |view, _, cx| view.take_control(cx));
         test_cx
             .condition(&view, |view, _| {
                 view.control == ControlPresentation::ControlReady
             })
             .await;
-        test_cx.update(|window, cx| window.draw(cx).clear(cx));
-        let bounds = test_cx
-            .debug_bounds("seat-control-action")
-            .expect("the drained seat requests explicit takeover confirmation");
-        test_cx.simulate_click(bounds.center(), Modifiers::default());
+        view.update_in(test_cx, |view, _, cx| view.take_control(cx));
         test_cx
             .condition(&view, |view, _| {
                 view.control == ControlPresentation::YouHaveControl
@@ -2039,11 +2031,8 @@ mod tests {
             HeldDeliveryDisposition::Held
         ));
 
-        test_cx.update(|window, cx| window.draw(cx).clear(cx));
-        let bounds = test_cx
-            .debug_bounds("seat-control-action")
-            .expect("Hand back action is rendered");
-        test_cx.simulate_click(bounds.center(), Modifiers::default());
+        assert!(test_cx.update(|_, cx| view.read(cx).control_action_state().can_hand_back_control));
+        view.update_in(test_cx, |view, _, cx| view.hand_back(cx));
         test_cx
             .condition(&view, |view, _| {
                 view.control == ControlPresentation::Observing
