@@ -19,7 +19,7 @@ The saved seat plan remains Store authority across compaction and restart. Re-re
 - [Durability and events](durability-and-events.md) owns transaction, filesystem reconciliation, effect settlement and cursor rules.
 - [Domain](domain.md) owns task, obligation, seat and scope meaning. Queue completion is not task acceptance.
 - [Autonomy](autonomy.md) owns the single-switch policy. Transport callbacks and command receipts protect dispatch and replay, not per-action approval.
-- [Seat view](seat-view-ui.md) owns control, held delivery and transcript boundaries.
+- [Seat view](seat-view-ui.md) owns transcript, draft-preservation and normal next-turn delivery boundaries.
 - [Decision runtime](decision-runtime.md), [Routine scheduler](routine-scheduler.md), [User model](user-model.md) and [Voice](voice.md) own their feature contracts.
 
 ## Hull conversation streaming
