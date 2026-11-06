@@ -1081,7 +1081,7 @@ fn loading_main(
         )
 }
 
-fn loading_section_placeholder(
+pub(super) fn loading_section_placeholder(
     title: &'static str,
     theme: &Theme,
     row_count: usize,

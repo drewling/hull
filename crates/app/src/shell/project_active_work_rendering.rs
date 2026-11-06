@@ -2,11 +2,12 @@ use super::project_home_rendering::{
     project_home_error_section, project_home_loading_section, project_home_section,
 };
 use super::{
-    AppShell, BODY_SIZE, META_SIZE, ProjectHomeModel, ProjectHomeSection, SURFACE_RADIUS, Theme,
-    spacing,
+    AppShell, BODY_SIZE, META_SIZE, ProjectHomeModel, ProjectHomeRow, ProjectHomeSection,
+    SURFACE_RADIUS, Theme, spacing,
 };
 use crate::components::empty_state_note;
 use gpui::prelude::FluentBuilder;
+use gpui::{Context, InteractiveElement, Window};
 use gpui::{IntoElement, ParentElement, Styled, div, px};
 use gpui_component::h_flex;
 
@@ -14,10 +15,12 @@ pub(super) fn project_home_active_work(
     model: &ProjectHomeModel,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
+    window: &mut Window,
+    cx: &mut Context<AppShell>,
 ) -> gpui::AnyElement {
     match &model.active_work {
         ProjectHomeSection::Loading => {
-            project_home_loading_section("Active work", theme).into_any_element()
+            project_home_loading_section("Active work", theme, 3).into_any_element()
         }
         ProjectHomeSection::Failed(_) => {
             project_home_error_section("Active work", theme, shell).into_any_element()
@@ -32,7 +35,7 @@ pub(super) fn project_home_active_work(
         }
         ProjectHomeSection::Ready(snapshot) => project_home_section(
             active_work_heading(snapshot.items.len(), snapshot.has_more),
-            project_home_active_work_rows(snapshot, model, theme),
+            project_home_active_work_rows(snapshot, model, theme, window, cx),
             theme,
         )
         .into_any_element(),
@@ -43,6 +46,8 @@ fn project_home_active_work_rows(
     snapshot: &hull_runtime::ProjectActiveWorkSnapshot,
     model: &ProjectHomeModel,
     theme: &Theme,
+    window: &mut Window,
+    cx: &mut Context<AppShell>,
 ) -> impl IntoElement {
     let mut list = div()
         .w_full()
@@ -53,7 +58,9 @@ fn project_home_active_work_rows(
         .rounded(px(SURFACE_RADIUS))
         .overflow_hidden();
     for (index, item) in snapshot.items.iter().enumerate() {
-        list = list.child(project_home_active_work_row(index, item, model, theme));
+        list = list.child(project_home_active_work_row(
+            index, item, model, theme, window, cx,
+        ));
     }
     div()
         .w_full()
@@ -76,6 +83,8 @@ fn project_home_active_work_row(
     item: &hull_runtime::ProjectActiveWorkItem,
     model: &ProjectHomeModel,
     theme: &Theme,
+    window: &mut Window,
+    cx: &mut Context<AppShell>,
 ) -> impl IntoElement {
     let scope = active_work_scope_label(item, model);
     let pending = pending_obligations_label(&item.pending_obligations);
@@ -91,20 +100,40 @@ fn project_home_active_work_row(
     let recovery_issue = project_recovery_issue_for_item(item, model.recovery_issue);
     let status = active_work_status_label(item, recovery_issue, status_unconfirmed);
     let cancellation_declaration = cancellation_declaration_label(item.cancellation.as_ref());
-    let status_color = if status == "Running locally" {
+    let status_color = if matches!(
+        &item.observed_active_seat_ids,
+        hull_core::ViewAvailability::Available(seats) if !seats.is_empty()
+    ) {
         theme.status_running
     } else {
         theme.text_muted
     };
     let title = item.title.clone();
+    let selected = model.selected_row == Some(ProjectHomeRow::ActiveWork(item.task));
+    let focus_handle = window
+        .use_keyed_state(
+            ProjectHomeRow::ActiveWork(item.task).focus_key(),
+            cx,
+            |_, cx| cx.focus_handle(),
+        )
+        .read(cx)
+        .clone();
 
     h_flex()
+        .track_focus(&focus_handle)
+        .tab_stop(false)
         .w_full()
         .items_start()
         .gap(px(spacing::SM))
         .px(px(spacing::MD))
         .py(px(spacing::SM))
         .when(index > 0, |row| row.border_t_1().border_color(theme.border))
+        .when(selected, |row| row.bg(theme.selected))
+        .when(focus_handle.contains_focused(window, cx), |mut row| {
+            let style = std::mem::take(row.style());
+            *row.style() = crate::theme::inset_focus_ring(theme)(style);
+            row
+        })
         .child(
             div()
                 .mt(px(spacing::XXS + spacing::XXXS))
@@ -257,16 +286,16 @@ fn active_work_status_label(
         hull_core::ViewAvailability::Available(seats) if !seats.is_empty()
     );
     if observed_running {
-        return "Running locally";
+        return "Running";
     }
     if matches!(
         &item.recorded_running_seat_ids,
         hull_core::ViewAvailability::Available(seats) if !seats.is_empty()
     ) {
-        return "Recorded as running";
+        return "Running";
     }
     if recovery_issue.is_some() {
-        return "Wake admission paused";
+        return "Paused";
     }
     if status_unconfirmed
         || matches!(
@@ -277,7 +306,7 @@ fn active_work_status_label(
         )
         || item.observed_active_seat_ids_coverage != hull_core::ViewAvailability::Available(())
     {
-        return "Status unknown";
+        return "Unknown";
     }
     if matches!(
         &item.pending_obligations,
@@ -285,7 +314,7 @@ fn active_work_status_label(
     ) {
         return "Pending";
     }
-    "Status unknown"
+    "Unknown"
 }
 
 fn scope_kind_label(scope: &hull_core::Scope) -> String {
@@ -424,15 +453,15 @@ mod tests {
 
         assert_eq!(
             active_work_status_label(&pending, pending_issue, false),
-            "Wake admission paused"
+            "Paused"
         );
         assert_eq!(
             active_work_status_label(&admitted, admitted_issue, false),
-            "Running locally"
+            "Running"
         );
         assert_eq!(
             active_work_status_label(&admitted, admitted_issue, true),
-            "Running locally"
+            "Running"
         );
         let recorded_seat = SeatId::new();
         let recorded_only = hull_runtime::ProjectActiveWorkItem {
@@ -442,11 +471,11 @@ mod tests {
         };
         assert_eq!(
             active_work_status_label(&recorded_only, None, false),
-            "Recorded as running"
+            "Running"
         );
         assert_eq!(
             active_work_status_label(&seat_state_unknown, unknown_seat_issue, false),
-            "Status unknown"
+            "Unknown"
         );
         assert_eq!(active_work_status_label(&pending, None, false), "Pending");
         assert_eq!(
@@ -521,10 +550,7 @@ mod tests {
             cancellation_declaration_label(item.cancellation.as_ref()),
             Some("Cancellation declared: The requested scope is no longer needed".to_owned())
         );
-        assert_eq!(
-            active_work_status_label(&item, None, false),
-            "Running locally"
-        );
+        assert_eq!(active_work_status_label(&item, None, false), "Running");
         assert_eq!(
             pending_obligations_label(&item.pending_obligations),
             "1 queued request"

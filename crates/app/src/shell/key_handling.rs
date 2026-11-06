@@ -1,8 +1,8 @@
 use super::{
     ActionId, AppDestination, AppShell, Context, KeymapState, PaletteEffect, PaletteFocusTarget,
-    PaletteKey, WideFocusTarget, WideSidebarVisibility, Window, app_palette_results_with_control,
-    apply_keymap_shortcuts, consume_palette_enter_key_up, focus_narrow_detail, keymap,
-    move_narrow_focus_for_tab, px, roster_handles_vertical_navigation,
+    PaletteKey, ProjectHomeRow, ProjectHomeSection, WideFocusTarget, WideSidebarVisibility, Window,
+    app_palette_results_with_control, apply_keymap_shortcuts, consume_palette_enter_key_up,
+    focus_narrow_detail, keymap, move_narrow_focus_for_tab, px, roster_handles_vertical_navigation,
     schedule_composer_on_next_frame, set_keyboard_navigation_active, sidebar_is_visible,
     step_roster_index, step_wide_focus_target, swallow_held_palette_enter, toggle_sidebar_state,
 };
@@ -228,7 +228,8 @@ impl AppShell {
             window.prevent_default();
             return true;
         }
-        if self.handle_open_project_folder_shortcut(event, window, cx)
+        if self.handle_project_home_shortcut(event, window, cx)
+            || self.handle_open_project_folder_shortcut(event, window, cx)
             || self.handle_inbox_shortcut(event, window, cx)
             || self.handle_away_shortcut(event, window, cx)
         {
@@ -239,6 +240,101 @@ impl AppShell {
             return true;
         }
         false
+    }
+
+    fn handle_project_home_shortcut(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.destination != AppDestination::ProjectHome
+            || self.palette.is_open()
+            || self
+                .new_work
+                .as_ref()
+                .is_some_and(|composer| composer.read(cx).is_open())
+            || !self.main_content_focus.contains_focused(window, cx)
+            || event.is_held
+        {
+            return false;
+        }
+        let Some(keymap) = cx.try_global::<KeymapState>() else {
+            return false;
+        };
+        let direction = if keymap::matches_state(event, ActionId::NextProjectHomeRow, keymap) {
+            Some(1)
+        } else if keymap::matches_state(event, ActionId::PreviousProjectHomeRow, keymap) {
+            Some(-1)
+        } else {
+            None
+        };
+        if let Some(direction) = direction {
+            let selected = self
+                .project_home
+                .as_mut()
+                .and_then(|home| home.move_selected_row(direction));
+            if let Some(selected) = selected {
+                let focus_handle = window
+                    .use_keyed_state(selected.focus_key(), cx, |_, cx| cx.focus_handle())
+                    .read(cx)
+                    .clone();
+                focus_handle.focus(window, cx);
+                window.prevent_default();
+                cx.notify();
+                return true;
+            }
+            return false;
+        }
+
+        if !cx.try_global::<KeymapState>().is_some_and(|keymap| {
+            keymap::matches_state(event, ActionId::OpenProjectHomeRow, keymap)
+        }) {
+            return false;
+        }
+        let Some(selected) = self
+            .project_home
+            .as_ref()
+            .and_then(|home| home.selected_row)
+        else {
+            return false;
+        };
+        let focus_handle = window
+            .use_keyed_state(selected.focus_key(), cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
+        if !focus_handle.is_focused(window) {
+            return false;
+        }
+        match selected {
+            ProjectHomeRow::NeedsYou(decision_id) => {
+                let Some(project) = self.project_home.as_ref().map(|home| home.project) else {
+                    return false;
+                };
+                self.open_inbox_decision(project, decision_id, window, cx);
+            }
+            ProjectHomeRow::ActiveWork(task) => {
+                let scope = self.project_home.as_ref().and_then(|home| {
+                    let ProjectHomeSection::Ready(snapshot) = &home.active_work else {
+                        return None;
+                    };
+                    snapshot
+                        .items
+                        .iter()
+                        .find(|item| item.task == task)
+                        .and_then(|item| match &item.scope {
+                            hull_core::ViewAvailability::Available(scope) => Some(*scope),
+                            _ => None,
+                        })
+                });
+                let Some(scope) = scope else {
+                    return false;
+                };
+                self.open_project_scope(scope, cx);
+            }
+        }
+        window.prevent_default();
+        true
     }
 
     fn handle_away_shortcut(
