@@ -4,7 +4,7 @@ Planned direction. Some implementation increments have shipped, but no V2 slice 
 
 ## What V2 is
 
-Hull V2 aims to let a team reuse the user's existing skill and command files, run authored lifecycle hooks, research the web with sources and manage its own team. One operator will handle staffing, repairs and app restart as a separate headless process on the same store and harness. These extend the same seats, tasks, transcript, Runtime and app/CLI paths, not a new harness or plugin platform. The mission is [hull-v2](missions/hull-v2/SPEC.md), after hull-v1 acceptance unless Tayo changes the order.
+Hull V2 aims to let a team reuse the user's existing skill and command files, run authored lifecycle hooks, research the web with sources and manage its own team. One operator in the app Runtime will handle staffing, repairs and app restart through the existing lifecycle. These extend the same seats, tasks, transcript, Runtime and app/CLI paths, not a new harness or plugin platform. The mission is [hull-v2](missions/hull-v2/SPEC.md), after hull-v1 acceptance unless Tayo changes the order.
 
 V1 still owns ordinary shell/MCP work, durable todos and their nudge, editing/search, turn limits, compaction, caching and headless use. The preserved `design-architect/slice10-contract` branch has been merged as planning input. Its explicitly configured headless turn limits and visible Schedule-mode prompt layers belong to V1, so they are not new V2 deliverables. Routine creation and Schedule remain the existing V1 follow-ups. Further composer modes need their own user job before entering scope.
 
@@ -63,7 +63,7 @@ Seats are system prompts, and the lead decides what new seats say. Lead-only too
 
 ## 05: The operator
 
-One operator IS the staffing agent and helper, not two agents. It decides when another seat is useful, sets it up from the lead's definition, fixes team problems and can restart the app, remaining alive in a second headless `hull` process on the same SQLite store. On the next start, running tasks are marked interrupted. Reuse the same harness, command/event paths and tools. Its default prompt starts work without repeated permission requests for ordinary staffing or repair. One host runs at a time in alpha, so no fencing or duplicate-launch machinery (cut 3 Nov 2026). See [slice 05](missions/hull-v2/slices/05-operator/SPEC.md).
+One operator IS the staffing agent and helper, not two agents. It decides when another seat is useful, sets it up from the lead's definition, fixes team problems and can restart the app through the existing lifecycle. It runs in the app Runtime, and on the next start running tasks are marked interrupted. Reuse the same harness, command/event paths and tools. Its default prompt starts work without repeated permission requests for ordinary staffing or repair. One host holds the exclusive Store lock at a time in alpha, so no fencing or duplicate-launch machinery (Decision C, 3 Nov 2026). See [slice 05](missions/hull-v2/slices/05-operator/SPEC.md).
 
 Build 03b, 04 and 05 in that order after 03. Each reuses existing Runtime commands/events; any concrete need for a new table or crate comes to main-lead first. After 04 and 05 are built, design-architect reviews the merged diff against architecture docs and reports, not as a gate.
 
