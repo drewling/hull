@@ -90,8 +90,12 @@ jobs:
             -m "Merge staging into dev" origin/staging; then
             git merge --abort
             git reset --hard origin/staging
-            reset_dev=true
             echo "Dev conflicted while merging staging; reset to staging before merging eligible PR heads."
+            git -c http.https://github.com/.extraheader= -c credential.helper= \
+              -c credential.helper='!gh auth git-credential' \
+              push --force-with-lease="refs/heads/dev:$expected_dev_sha" \
+              "https://github.com/$GITHUB_REPOSITORY.git" \
+              refs/remotes/origin/staging:refs/heads/dev
           fi
 
           while IFS=$'\t' read -r number head_sha; do
@@ -107,13 +111,8 @@ jobs:
             fi
           done < <(jq -r '.[] | [.number, .sha] | @tsv' <<< "$prs_json")
 
-          push_args=()
-          if [[ "$reset_dev" == true ]]; then
-            push_args+=(--force-with-lease="refs/heads/dev:$expected_dev_sha")
-          fi
-
-          # Normal updates stay fast-forward only; force is limited to the messy-dev reset above.
+          # Push this merged batch normally. Force is limited to the exact staging reset above.
           git -c http.https://github.com/.extraheader= -c credential.helper= \
             -c credential.helper='!gh auth git-credential' \
-            push "${push_args[@]}" \
+            push \
             "https://github.com/$GITHUB_REPOSITORY.git" HEAD:refs/heads/dev
