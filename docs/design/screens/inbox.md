@@ -83,3 +83,13 @@ Source read at origin/main: `decisions_view/detail.rs` (`render_decision_row`, `
 - Snooze stays `Snooze · H` ghost small. The footer hint from I1 sits between them on the left, so layout is hint left, Snooze, Answer right. Footer height unchanged (`py_2`).
 
 Check list for the PR frames: wide dark and light with 7 rows, one selected, one Answered tab frame, one narrow frame. Rows must be the same height in all of them.
+
+## No default answer (product call, product-partner, 6 Nov 2026)
+
+An open question never starts with a choice selected, and never with the Answer button enabled.
+- **Nothing selected on open.** No row has a check or a selected fill until the user picks one (click, or the digit key) or types in "Or answer yourself". The Answer button is disabled until then.
+- **Recommendation.** If the agent recommends an option, mark that row with a muted "Recommended" label and a one-line reason under it, and leave it unselected.
+- **Enter on an unselected row** does nothing visible except a muted hint line "Choose an answer". It never submits.
+- **Exception.** A pure acknowledgement with one possible action (for example "Got it") may show that action as the focused primary button. It still needs an explicit click or Enter.
+- This applies to every choice, not only ones that approve, spend or change something, so the rule is one rule, not a judgement per question.
+- Frames: open question with nothing selected and Answer disabled, a recommended option unselected, light and dark.

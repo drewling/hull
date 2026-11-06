@@ -31,7 +31,7 @@ Research, architecture and foundation are finished and live in code: harness, Op
 | 11 | ui-polish-pass | Consistent surfaces and a finished sidebar |
 | 12 | harness-completeness | Persistent seat todos first, then the essential harness gaps |
 
-Each slice's `PROGRESS.md` lists its next steps in order. Slices run in numeric order. Independent preparation does not change that order or stop work already in flight. UI work follows ia.md's build order. The remaining acceptance and documentation queue is in [PROGRESS.md](PROGRESS.md#after-slice-11).
+Each slice's `PROGRESS.md` lists its next steps. Follow the [current priorities](PROGRESS.md#now), and take independent work without stopping work already in flight. UI work follows ia.md's build order.
 
 ## Rules
 

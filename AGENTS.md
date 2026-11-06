@@ -24,7 +24,7 @@ Hull is a fast, lightweight Rust and GPUI desktop app for teams of AI agents. Ag
 
 1. Own throughput, progress, and quality for the assigned outcome. Take the next step from the slice `PROGRESS.md`; keep independent work moving when blocked.
 2. Work in your own `.worktrees/<seat>` worktree. Your seat worktree is permanent.
-3. Merge feature branches into shared `dev` at any time without review or a gate. Each push to `dev` rebuilds the shared app in CI. A started build always finishes, so a build is always ready. Use it for UI review and screenshots, and never build it by hand. Every push to a PR branch also merges that branch into `dev` in the same step, so `dev` always contains every open PR head and nobody waits for a catch-up merge or build. Conflicts in `dev`: fix them, or reset `dev` to `staging` and re-merge the open heads. Resetting `dev` to `staging` is the only allowed force-push.
+3. Merge feature branches into shared `dev` at any time without review or a gate. Each push to `dev` rebuilds the shared app in CI. A started build always finishes, so a build is always ready. Use it for UI review and screenshots, and never build it by hand. After Rust CI passes, each same-repo PR update targeting `staging` is merged into `dev`; failed, stale, fork, and other-target updates are skipped. A conflict is reported on the PR and must be resolved against `dev` before its next update can land. Conflicts in `dev`: fix them, or reset `dev` to `staging` and re-merge the open heads. Resetting `dev` to `staging` is the only allowed force-push.
 4. Open PRs against `staging`, not `main`. The merge rule is in Pull requests below. Once a PR meets it, the reviewer (or the author, if the reviewer is busy) merges it right away. Merge each PR independently; do not batch merges.
 5. PR CI runs fmt, strict Clippy and the tests. The reviewer does not re-run them. Do not re-test integrated trees per PR. If the merge reports a conflict, the owner merges `staging` in and pushes. Every push to `staging` runs fmt, Clippy and tests automatically. Green fast-forwards `main` to that exact SHA. Red files one rig queue item to main-lead with the run URL, head author and failing tests; main-lead routes the fix as a normal PR. Nobody dispatches or promotes by hand. Staging PRs use merge commits, never squash or rebase.
 6. Every pushed branch ends as a merged PR or is deleted. Never push review checkouts. Seats clean up their own merged unused branches.
@@ -98,6 +98,7 @@ UI building rules:
 - Follow standard macOS interaction conventions.
 - `scripts/token-ratchet.sh` counts raw colours, text sizes and spacing outside `theme.rs`. It fails if a count goes up. When you migrate strays, run it with `--update` and commit the lower baseline.
 - Captures and fixtures use the real components and theme, never a hand-built copy of header, sidebar or composer. The existing off-screen capture path stays as is.
+- Every UI box in a slice PROGRESS carries a spec link. design-designer keeps the links ahead of the builders. A seat with no link asks the designer before building.
 - Tests assert behaviour and data, not markup, classes, layout or snapshots.
 - Use the tokens in `crates/app/src/theme.rs` (colors, type sizes, spacing, radii) instead of raw numbers or colors. If one is missing, add it there.
 - Apply source licenses: study MIT, Apache and similar references and write our own code. GPL references are learn-only. Using crates as dependencies is fine. We do not copy code from other repos. Hand-roll only with a reason.
@@ -113,6 +114,7 @@ For code, not screen design, ten reference apps are cloned in `~/.openrig/worksp
 ## Principles
 
 - No padded deadlines and no waiting for slots. A seat that needs nothing starts now.
+- A hand-off can’t add restrictions beyond AGENTS.md. Captures and tests may use Tayo’s real data and the running dev app.
 - Fix concrete friction at the simplest existing seam. Verify the real outcome, preserve owner data, remove temporary scaffolding. Avoid duplicate processes, ledgers, gates or seats.
 - Never end a turn waiting. If blocked, unblock it yourself (merge into `dev`, merge `staging` in, fix the conflict) or take other work. Report only a blocker nobody in the rig can clear.
 - The lead sets priorities. A seat with nothing assigned takes the top open box in its slice PROGRESS (or the nearest open slice), names itself on it and starts, without asking. One message, one owner, one outcome.

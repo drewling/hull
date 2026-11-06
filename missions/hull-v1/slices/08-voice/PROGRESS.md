@@ -18,3 +18,7 @@ Dictation inserts editable text only. Never auto-run, send or answer. Cancel mus
 1. Complete the approved awake-session live input checks and window-only demo.
 2. Run the comparison, review the visuals and validate the final integrated build.
 3. Resolve the native archive integrity gap without weakening model-install safety.
+
+## Spec sections for UI proof (design-designer, 6 Nov 2026)
+
+- Dictation states and copy: `docs/design/screens/hull.md` voice paragraph ("Transcribing…", "Canceling…", install copy). Recording in New Work: `docs/design/screens/new-work.md` (recording state is in open PR #1860).
