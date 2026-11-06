@@ -1,17 +1,105 @@
 use hull_core::{ContentHash, OwnerFence, ProjectId, ProjectRelativePath, RunId, SeatId};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
-use std::fs;
-use std::io::Read;
+use std::fs::{self, File};
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
 
 // Seat identity is validated through the active owner fence and run, not a seats-row foreign key:
 // older valid tasks can have a queue owner before a seat record is materialized.
 
-use crate::{Store, StoreError, staged_write};
+use crate::{PortableDefinitionEntity, PortableSourceReference, Store, StoreError, project_paths};
 
 const MAX_ROUNDS_PER_SEAT: i64 = 50;
 const MAX_BEFORE_IMAGE_BYTES_PER_SEAT: i64 = 256 * 1024 * 1024;
 const MAX_BEFORE_IMAGE_BYTES_PER_FILE: u64 = 8 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProjectFileWriteError {
+    InvalidPath,
+    Conflict,
+    Io,
+}
+
+/// Replaces or removes one project file after checking its observed content hash.
+///
+/// # Errors
+/// Returns `InvalidPath` for an invalid project path, `Conflict` when the observed hash differs,
+/// or `Io` when reading, replacing, or removing the file fails.
+pub fn atomic_replace_project_file<R: Read>(
+    root: &Path,
+    path: &ProjectRelativePath,
+    expected_hash: Option<&ContentHash>,
+    after: Option<R>,
+) -> Result<Option<ContentHash>, ProjectFileWriteError> {
+    let root = project_paths::canonical_project_root(root)
+        .map_err(|_| ProjectFileWriteError::InvalidPath)?;
+    let create_parent = after.is_some();
+    let target = project_paths::checked_target_path(&root, path, create_parent)
+        .map_err(|_| ProjectFileWriteError::InvalidPath)?;
+    let current_hash = hash_project_file(&target)?;
+    if current_hash.as_ref() != expected_hash {
+        return Err(ProjectFileWriteError::Conflict);
+    }
+
+    let Some(mut after) = after else {
+        if current_hash.is_none() {
+            return Ok(None);
+        }
+        fs::remove_file(&target).map_err(|_| ProjectFileWriteError::Io)?;
+        return Ok(None);
+    };
+    let parent = target.parent().ok_or(ProjectFileWriteError::InvalidPath)?;
+    let permissions = fs::metadata(&target)
+        .ok()
+        .map(|metadata| metadata.permissions());
+    let mut temporary =
+        tempfile::NamedTempFile::new_in(parent).map_err(|_| ProjectFileWriteError::Io)?;
+    io::copy(&mut after, &mut temporary).map_err(|_| ProjectFileWriteError::Io)?;
+    if let Some(permissions) = permissions {
+        fs::set_permissions(temporary.path(), permissions)
+            .map_err(|_| ProjectFileWriteError::Io)?;
+    }
+    let after_hash = hash_project_file(temporary.path())?.ok_or(ProjectFileWriteError::Io)?;
+    temporary
+        .persist(&target)
+        .map_err(|_| ProjectFileWriteError::Io)?;
+    Ok(Some(after_hash))
+}
+
+fn hash_project_file(path: &Path) -> Result<Option<ContentHash>, ProjectFileWriteError> {
+    let mut file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(ProjectFileWriteError::Io),
+    };
+    if !file
+        .metadata()
+        .map_err(|_| ProjectFileWriteError::Io)?
+        .is_file()
+    {
+        return Err(ProjectFileWriteError::InvalidPath);
+    }
+    let mut digest = Sha256::new();
+    let mut buffer = [0; 16 * 1024];
+    loop {
+        let count = file
+            .read(&mut buffer)
+            .map_err(|_| ProjectFileWriteError::Io)?;
+        if count == 0 {
+            break;
+        }
+        digest.update(&buffer[..count]);
+    }
+    let mut hex = String::with_capacity(64);
+    for byte in digest.finalize() {
+        hex.push(char::from(b"0123456789abcdef"[(byte >> 4) as usize]));
+        hex.push(char::from(b"0123456789abcdef"[(byte & 0x0f) as usize]));
+    }
+    Ok(Some(
+        ContentHash::new(hex).map_err(|_| ProjectFileWriteError::Io)?,
+    ))
+}
 
 /// Snapshot lifecycle. Undo must ignore `Pending` rows because their file installation was not
 /// confirmed. Retention is per seat across all projects in this Store.
@@ -26,7 +114,7 @@ pub struct ProjectMutationCapture {
     pub observed_hash: Option<ContentHash>,
     pub newly_captured: bool,
     pub snapshot_available: bool,
-    /// The staged write must atomically make this round unavailable if it installs.
+    /// An atomic replacement must make this round unavailable if it installs.
     pub undo_unavailable_on_install: bool,
 }
 
@@ -62,7 +150,185 @@ pub struct ProjectMutationAfterImage {
     pub after_hash: Option<ContentHash>,
 }
 
+/// Input for the lead seat's fixed-path portable instruction update.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReplaceLeadSeatInstruction {
+    pub project_root: PathBuf,
+    pub project: ProjectId,
+    pub run: RunId,
+    pub expected_source: PortableSourceReference,
+    pub before_bytes: Vec<u8>,
+    pub bytes: Vec<u8>,
+    pub fence: OwnerFence,
+    pub tool_round: u64,
+    pub snapshot_available: bool,
+}
+
 impl Store {
+    /// Compares the portable source before installation, atomically replaces its file, then
+    /// commits the new source hash and undo state. A Store failure after the file replacement is
+    /// reported to the caller as an uncertain outcome; the filesystem and SQLite cannot commit as
+    /// one transaction.
+    ///
+    /// # Errors
+    /// Returns an error when ownership, source revision, mutation snapshot state, file access, or
+    /// SQLite persistence validation fails. If metadata persistence fails after file installation,
+    /// the method attempts a hash-checked restore and reports an IO error if that restore fails.
+    #[allow(clippy::too_many_lines)] // The ordered source-CAS, file-replace, and metadata-compensation flow stays together.
+    pub fn replace_lead_seat_instruction(
+        &self,
+        input: ReplaceLeadSeatInstruction,
+    ) -> Result<ContentHash, StoreError> {
+        let PortableDefinitionEntity::Seat(seat) = input.expected_source.entity else {
+            return Err(StoreError::InvalidProjectDefinition);
+        };
+        let source = input.expected_source.source;
+        if ContentHash::sha256(&input.before_bytes) != source.content_hash {
+            return Err(StoreError::SourceRevisionChanged);
+        }
+        let root = project_paths::canonical_project_root(&input.project_root)?;
+        let root_identity = root.to_string_lossy().into_owned();
+        let round = checked_round(input.tool_round)?;
+        validate_seat(seat, input.fence)?;
+
+        // Validate ownership and CAS before touching the file. The file replacement and the
+        // following Store commit cannot be one transaction, so a commit failure triggers a
+        // compare-and-set compensation using the validated before-image.
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            crate::validate_fence(&transaction, input.fence)?;
+            crate::validate_run_owner(&transaction, input.run, input.project, input.fence)?;
+            validate_portable_source(
+                &transaction,
+                input.project,
+                seat,
+                &source.path,
+                &source.content_hash,
+            )?;
+            let round_state: Option<(String, String)> = transaction
+                .query_row(
+                    "SELECT state,root_identity FROM project_mutation_rounds
+                      WHERE project_id=?1 AND seat_id=?2 AND run_id=?3 AND tool_round=?4",
+                    params![
+                        input.project.to_string(),
+                        seat.to_string(),
+                        input.run.to_string(),
+                        round
+                    ],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let Some((_, captured_root)) = round_state else {
+                return Err(StoreError::InvalidProjectMutation);
+            };
+            if captured_root != root_identity {
+                return Err(StoreError::InvalidProjectMutation);
+            }
+            if input.snapshot_available {
+                let pending: bool = transaction.query_row(
+                    "SELECT EXISTS(
+                         SELECT 1 FROM project_mutation_snapshots s
+                         JOIN project_mutation_rounds r ON r.id=s.round_id
+                         WHERE r.project_id=?1 AND r.seat_id=?2 AND r.run_id=?3
+                           AND r.tool_round=?4 AND s.path=?5 AND s.state='pending'
+                     )",
+                    params![
+                        input.project.to_string(),
+                        seat.to_string(),
+                        input.run.to_string(),
+                        round,
+                        source.path.as_str()
+                    ],
+                    |row| row.get(0),
+                )?;
+                if !pending {
+                    return Err(StoreError::InvalidProjectMutation);
+                }
+            }
+            transaction.commit()?;
+            Ok(())
+        })?;
+
+        let after_hash = atomic_replace_project_file(
+            &root,
+            &source.path,
+            Some(&source.content_hash),
+            Some(std::io::Cursor::new(input.bytes.as_slice())),
+        )
+        .map_err(|error| match error {
+            ProjectFileWriteError::Conflict => StoreError::SourceRevisionChanged,
+            ProjectFileWriteError::InvalidPath => StoreError::InvalidProjectFilePath,
+            ProjectFileWriteError::Io => StoreError::Io(std::io::Error::other(
+                "portable instruction atomic replacement failed",
+            )),
+        })?
+        .ok_or(StoreError::InvalidProjectMutation)?;
+
+        let metadata = self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            crate::validate_fence(&transaction, input.fence)?;
+            crate::validate_run_owner(&transaction, input.run, input.project, input.fence)?;
+            validate_portable_source(
+                &transaction,
+                input.project,
+                seat,
+                &source.path,
+                &source.content_hash,
+            )?;
+            let updated = transaction.execute(
+                "UPDATE portable_definition_sources SET content_hash=?4
+                  WHERE project_id=?1 AND entity_kind='seat' AND entity_id=?2
+                    AND path=?3 AND content_hash=?5",
+                params![
+                    input.project.to_string(),
+                    seat.to_string(),
+                    source.path.as_str(),
+                    after_hash.as_str(),
+                    source.content_hash.as_str(),
+                ],
+            )?;
+            if updated != 1 {
+                return Err(StoreError::SourceRevisionChanged);
+            }
+
+            // Portable instruction updates intentionally invalidate undo for this round. The
+            // source definition is shared portable state, not an ordinary project-file edit.
+            transaction.execute(
+                "UPDATE project_mutation_rounds SET state='unavailable'
+                  WHERE project_id=?1 AND seat_id=?2 AND run_id=?3 AND tool_round=?4
+                    AND state='available'",
+                params![input.project.to_string(), seat.to_string(), input.run.to_string(), round],
+            )?;
+            transaction.execute(
+                "DELETE FROM project_mutation_snapshots
+                  WHERE round_id=(SELECT id FROM project_mutation_rounds
+                                   WHERE project_id=?1 AND seat_id=?2 AND run_id=?3 AND tool_round=?4)",
+                params![input.project.to_string(), seat.to_string(), input.run.to_string(), round],
+            )?;
+            transaction.commit()?;
+            Ok(())
+        });
+
+        if let Err(error) = metadata {
+            let restored = atomic_replace_project_file(
+                &root,
+                &source.path,
+                Some(&after_hash),
+                Some(std::io::Cursor::new(input.before_bytes.as_slice())),
+            );
+            if !matches!(restored, Ok(Some(ref hash)) if hash == &source.content_hash) {
+                return Err(StoreError::Io(std::io::Error::other(
+                    "portable instruction metadata failed and the file could not be safely restored",
+                )));
+            }
+            return Err(error);
+        }
+
+        Ok(after_hash)
+    }
+
     /// Lists retained, available mutation rounds for an explicit local user undo request.
     ///
     /// # Errors
@@ -209,7 +475,7 @@ impl Store {
     /// Saves the first before-image for this path in a one-based tool round.
     ///
     /// The file is read only after canonical root and symlink-safe relative-path validation. The
-    /// returned observed hash can be used as the staged write's expected hash. If retention cannot
+    /// returned observed hash can be used as the replacement's expected hash. If retention cannot
     /// keep the current round, the round is marked unavailable and the mutation may still proceed.
     ///
     /// # Errors
@@ -233,13 +499,13 @@ impl Store {
         fence: OwnerFence,
     ) -> Result<ProjectMutationCapture, StoreError> {
         validate_seat(seat, fence)?;
-        let root = staged_write::canonical_project_root(project_root.as_ref())?;
+        let root = project_paths::canonical_project_root(project_root.as_ref())?;
         let root_identity = root.to_string_lossy().into_owned();
-        let target = staged_write::checked_target_path(&root, path, false)?;
+        let target = project_paths::checked_target_path(&root, path, false)?;
         let (before_exists, before_bytes, observed_hash, before_image_too_large) =
             match fs::symlink_metadata(&target) {
                 Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
-                    return Err(StoreError::InvalidStagedWritePath);
+                    return Err(StoreError::InvalidProjectFilePath);
                 }
                 Ok(metadata) if metadata.len() > MAX_BEFORE_IMAGE_BYTES_PER_FILE => {
                     (true, None, Some(hash_file(&target)?), true)
@@ -318,7 +584,7 @@ impl Store {
                             (false, true, false)
                         } else {
                             // Capturing is only an observation. Do not discard earlier undo state until
-                            // the corresponding staged write has actually installed.
+                            // the corresponding atomic replacement has actually installed.
                             (false, false, true)
                         }
                     } else {
@@ -368,7 +634,7 @@ impl Store {
         })
     }
 
-    /// Marks a captured before-image as installed after the staged write settles successfully.
+    /// Marks a captured before-image as installed after the atomic replacement succeeds.
     ///
     /// # Errors
     /// Returns an error if the owner/run is invalid, the snapshot does not exist, or persistence fails.
@@ -452,7 +718,47 @@ impl Store {
         })
     }
 
-    /// Removes a newly-created pending before-image if its staged write did not install.
+    /// Marks a mutation round unavailable after an installed write had no retainable before-image.
+    ///
+    /// # Errors
+    /// Returns an error if the run is no longer owned, the mutation round is invalid, or persistence fails.
+    #[allow(clippy::too_many_arguments)]
+    pub fn mark_project_mutation_undo_unavailable(
+        &self,
+        project: ProjectId,
+        run: RunId,
+        seat: SeatId,
+        tool_round: u64,
+        fence: OwnerFence,
+    ) -> Result<(), StoreError> {
+        let round = checked_round(tool_round)?;
+        validate_seat(seat, fence)?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            crate::validate_fence(&transaction, fence)?;
+            crate::validate_run_owner(&transaction, run, project, fence)?;
+            let changed = transaction.execute(
+                "UPDATE project_mutation_rounds SET state='unavailable'
+                  WHERE project_id=?1 AND seat_id=?2 AND run_id=?3 AND tool_round=?4
+                    AND state='available'",
+                params![project.to_string(), seat.to_string(), run.to_string(), round],
+            )?;
+            if changed != 1 {
+                return Err(StoreError::InvalidProjectMutation);
+            }
+            transaction.execute(
+                "DELETE FROM project_mutation_snapshots
+                  WHERE round_id=(SELECT id FROM project_mutation_rounds
+                                   WHERE project_id=?1 AND seat_id=?2 AND run_id=?3 AND tool_round=?4)",
+                params![project.to_string(), seat.to_string(), run.to_string(), round],
+            )?;
+            transaction.commit()?;
+            Ok(())
+        })
+    }
+
+    /// Removes a newly-created pending before-image if its atomic replacement did not install.
     ///
     /// # Errors
     /// Returns an error if the owner/run is invalid or persistence fails.
@@ -533,6 +839,31 @@ fn hash_file(path: &std::path::Path) -> Result<ContentHash, StoreError> {
         hex.push(char::from(HEX[usize::from(byte & 0x0f)]));
     }
     ContentHash::new(hex).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
+}
+
+fn validate_portable_source(
+    transaction: &rusqlite::Transaction<'_>,
+    project: ProjectId,
+    seat: SeatId,
+    path: &ProjectRelativePath,
+    expected_hash: &ContentHash,
+) -> Result<(), StoreError> {
+    let current: Option<(String, String)> = transaction
+        .query_row(
+            "SELECT path,content_hash FROM portable_definition_sources
+              WHERE project_id=?1 AND entity_kind='seat' AND entity_id=?2",
+            params![project.to_string(), seat.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    match current {
+        Some((current_path, current_hash))
+            if current_path == path.as_str() && current_hash == expected_hash.as_str() =>
+        {
+            Ok(())
+        }
+        _ => Err(StoreError::SourceRevisionChanged),
+    }
 }
 
 fn read_before_image(path: &std::path::Path) -> Result<Vec<u8>, StoreError> {

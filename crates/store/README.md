@@ -11,7 +11,7 @@ Synchronous SQLite authority for operational state. Start at [src/lib.rs](src/li
 | Coherent work snapshots and atomic wake claims | [work_snapshot.rs](src/work_snapshot.rs), [wake_claim.rs](src/wake_claim.rs) |
 | Transcript artifact commits and sequence queries | [transcript.rs](src/transcript.rs) |
 | Lifecycle, human control and roster | [lifecycle.rs](src/lifecycle.rs), [human_control.rs](src/human_control.rs), [seat_view.rs](src/seat_view.rs) |
-| Filesystem intents, staged-write lifecycle and undo | [staged_write.rs](src/staged_write.rs), [project_mutation.rs](src/project_mutation.rs) |
+| Atomic project-file writes, mutation snapshots and undo | [project_paths.rs](src/project_paths.rs), [project_mutation.rs](src/project_mutation.rs) |
 | Fresh Store schema and version guard | [current_schema.sql](src/current_schema.sql), initialized by [persistence.rs](src/persistence.rs), which rejects older nonzero schema versions |
 | Decisions, routines and todos | [decision.rs](src/decision.rs), [routine.rs](src/routine.rs), [todo.rs](src/todo.rs) |
 | Return briefing query and event projection | [briefing.rs](src/briefing.rs), [briefing/projection.rs](src/briefing/projection.rs) |

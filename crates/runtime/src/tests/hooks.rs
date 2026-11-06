@@ -951,15 +951,6 @@ async fn pre_tool_use_transform_cannot_escape_project_root() {
             ..
         } if event_run == run && name == "project.write_file"
     )));
-    assert!(
-        !events
-            .iter()
-            .any(|event| matches!(event.event, hull_core::DomainEvent::FileWriteIntent { .. }))
-    );
-    assert!(!events.iter().any(|event| matches!(
-        event.event,
-        hull_core::DomainEvent::FileWriteSettled { run: event_run, .. } if event_run == run
-    )));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
