@@ -10,6 +10,10 @@ Real-model proof of the portable instruction updater (3 Nov 2026, candidate `4a5
 
 Host Store persistence is implemented for the fixed Hull lead: lease fencing, project-free Host run context, atomic initial run/event/receipt, idempotent replay, and separation from legacy Host chat are covered by `fixed_lead_host_run_is_project_free_and_separate_from_legacy_chat`. Runtime/App wiring and real lead/worker App acceptance remain open; this Store change does not claim them.
 
+## Deterministic team authority check (6 Nov 2026)
+
+Against staging `33761cf508d94bc8da4e09d6c14b8c792b0ff386`, `CARGO_TARGET_DIR=~/.hull-target-product-partner cargo test --locked -p hull-runtime -j2 team_composition` passed 12 tests, with 0 failures. The matching lead-creates-seats proof has Runtime-only evidence: the designated lead creates a seat and manages pods, while workers are denied seat lookup, mission lookup and mission creation, and cannot claim lead authority through prompt text or arguments. The first-instructions test also passed. These fake-provider checks do not prove a real Lead-authored reusable seat prompt, a real worker authority attempt, or the composite running-App acceptance, so the SPEC box remains open. No model call was made.
+
 ## Real-model smoke attempt (6 Nov 2026)
 
 On shared dev `hull-app` `c41db6c4`, after the advisor set the old database aside, a disposable project was opened on the normal data directory. The project Lead's picker was set to `claude-haiku-5-5` and sent one `hi`. The App showed this reply: “Hi! I'm the project's Lead seat for this Hull project. I can inspect the roster and active work, staff a seat or delegate work when it's useful, and report what I observe. What would you like to work on? If you're not sure yet, I can start by checking the project's current seats and any active work.” No Keychain prompt appeared. This shows a real response through the App, not team delegation or a verified effective effort setting. The lead-to-worker acceptance remains open.
