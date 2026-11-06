@@ -567,7 +567,7 @@ impl ToolRegistration {
         }
     }
 
-    /// Registers bounded ripgrep-backed project content search.
+    /// Registers ripgrep-backed project content search.
     #[must_use]
     pub fn project_grep(project: ProjectId, root: impl Into<PathBuf>) -> Self {
         let schema = schema(
@@ -581,7 +581,7 @@ impl ToolRegistration {
                     "case_insensitive": {"type": "boolean"},
                     "context": {"type": "integer"},
                     "output_mode": {"type": "string", "enum": ["files_with_matches", "content", "count"]},
-                    "head_limit": {"type": "integer"}
+                    "head_limit": {"type": "integer", "description": "Maximum results to return. Increase this value when the response reports omitted results."}
                 },
                 "required": ["pattern"],
                 "additionalProperties": false
@@ -596,7 +596,7 @@ impl ToolRegistration {
         }
     }
 
-    /// Registers bounded newest-first project path globbing.
+    /// Registers newest-first project path globbing.
     #[must_use]
     pub fn project_glob(project: ProjectId, root: impl Into<PathBuf>) -> Self {
         let schema = schema(
@@ -606,7 +606,7 @@ impl ToolRegistration {
                 "properties": {
                     "pattern": {"type": "string"},
                     "path": {"type": "string"},
-                    "head_limit": {"type": "integer"}
+                    "head_limit": {"type": "integer", "description": "Maximum results to return. Increase this value when the response reports omitted results."}
                 },
                 "required": ["pattern"],
                 "additionalProperties": false
@@ -621,7 +621,7 @@ impl ToolRegistration {
         }
     }
 
-    /// Registers a bounded, ignore-aware project directory tree with page continuation.
+    /// Registers an ignore-aware project directory tree.
     #[must_use]
     pub fn project_list_dir(project: ProjectId, root: impl Into<PathBuf>) -> Self {
         let schema = schema(
@@ -631,7 +631,7 @@ impl ToolRegistration {
                 "properties": {
                     "path": {"type": "string"},
                     "depth": {"type": "integer"},
-                    "max_entries": {"type": "integer"}
+                    "max_entries": {"type": "integer", "description": "Maximum entries to return. Increase this value when the response reports omitted entries."}
                 },
                 "additionalProperties": false
             }),
