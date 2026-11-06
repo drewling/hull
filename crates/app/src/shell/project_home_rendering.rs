@@ -224,11 +224,12 @@ fn mission_usage_header(
 }
 
 fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> impl IntoElement {
-    let mut metadata = h_flex()
+    let mut properties = h_flex()
         .gap(px(spacing::MD))
         .flex_wrap()
         .text_size(px(META_SIZE))
         .text_color(theme.text_muted);
+    let mut live_status = None;
     if let Some(model) = model {
         match &model.metadata {
             ProjectHomeSection::Ready(_) => match model.project_root() {
@@ -240,7 +241,7 @@ fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> imp
                         .unwrap_or(&path)
                         .to_owned();
                     let tooltip_path = path.clone();
-                    metadata = metadata.child(
+                    properties = properties.child(
                         h_flex()
                             .id("project-home-path")
                             .gap(px(spacing::XXS))
@@ -259,23 +260,33 @@ fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> imp
                             ),
                     );
                 }
-                None => metadata = metadata.child("Folder not set"),
+                None => properties = properties.child("Folder not set"),
             },
-            ProjectHomeSection::Loading => metadata = metadata.child("Loading folder"),
+            ProjectHomeSection::Loading => properties = properties.child("Loading folder"),
             ProjectHomeSection::Failed(error) => {
-                metadata = metadata.child(project_load_error_label(error));
+                properties = properties.child(project_load_error_label(error));
             }
         }
         match &model.seats {
             ProjectHomeSection::Ready(seats) => {
-                if project_seat_activity_recorded_but_unconfirmed(model, seats) {
-                    metadata =
-                        metadata.child("Seat activity is recorded. Live status is unconfirmed.");
-                } else if seats
-                    .iter()
-                    .any(|seat| home_seat_status(seat) == AppSeatStatus::Unknown)
-                {
-                    metadata = metadata.child("Seat status is unconfirmed.");
+                properties = properties.child(format!(
+                    "{} seat{}",
+                    seats.len(),
+                    if seats.len() == 1 { "" } else { "s" }
+                ));
+                let status_unconfirmed =
+                    project_seat_activity_recorded_but_unconfirmed(model, seats)
+                        || seats
+                            .iter()
+                            .any(|seat| home_seat_status(seat) == AppSeatStatus::Unknown);
+                if status_unconfirmed {
+                    live_status = Some(
+                        div()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
+                            .child("Live status is unconfirmed.")
+                            .into_any_element(),
+                    );
                 } else {
                     let (working, idle) = seats.iter().fold((0, 0), |(working, idle), seat| {
                         match home_seat_status(seat) {
@@ -284,23 +295,31 @@ fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> imp
                             _ => (working, idle),
                         }
                     });
-                    metadata = metadata.child(seat_state_summary(working, idle, theme));
+                    live_status = Some(seat_state_summary(working, idle, theme).into_any_element());
                 }
             }
-            ProjectHomeSection::Loading => metadata = metadata.child("Loading seats"),
-            ProjectHomeSection::Failed(_) => metadata = metadata.child("Seat count unavailable"),
+            ProjectHomeSection::Loading => properties = properties.child("Loading seats"),
+            ProjectHomeSection::Failed(_) => {
+                properties = properties.child("Seat count unavailable");
+            }
         }
-        metadata = metadata.child(
+        properties = properties.child(
             h_flex()
                 .gap(px(spacing::XXXS))
                 .child(Icon::new(IconName::ChartPie).size(px(ICON_SIZE)))
                 .child(project_cost_label(model)),
         );
         if let Some(issue) = model.recovery_issue {
-            metadata = metadata.child(issue.wake_admission_message());
+            properties = properties.child(issue.wake_admission_message());
         }
     }
-    metadata
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .gap(px(spacing::XXS))
+        .child(properties)
+        .when_some(live_status, |content, status| content.child(status))
 }
 
 fn project_home_header(
@@ -403,11 +422,20 @@ fn seat_state_summary(working: usize, idle: usize, theme: &Theme) -> impl IntoEl
     h_flex()
         .gap(px(spacing::XXXS))
         .items_center()
+        .text_size(px(META_SIZE))
+        .text_color(theme.text_muted)
         .child(
             h_flex()
                 .gap(px(spacing::ICON_GAP))
                 .items_center()
-                .child(status_dot(AppSeatStatus::Running, theme))
+                .child(status_dot(
+                    if working == 0 {
+                        AppSeatStatus::Idle
+                    } else {
+                        AppSeatStatus::Running
+                    },
+                    theme,
+                ))
                 .child(format!("{working} working")),
         )
         .child("·")
