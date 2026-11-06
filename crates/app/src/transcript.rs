@@ -2109,12 +2109,20 @@ fn render_compaction_summary_row(
     }
     row = row.child(div().w_full().flex().items_center().child(toggle));
     if let Some(summary) = summary {
-        row = row.child(render_message_content(
-            key,
-            &summary,
-            "Summary",
-            render_context,
-        ));
+        row = row.child(
+            div()
+                .w_full()
+                .rounded(px(crate::theme::SURFACE_RADIUS))
+                .bg(theme.raised)
+                .px(px(crate::theme::spacing::MD))
+                .py(px(crate::theme::spacing::SM))
+                .child(render_message_content(
+                    key,
+                    &summary,
+                    "Summary",
+                    render_context,
+                )),
+        );
     }
     row
 }
@@ -3114,7 +3122,11 @@ fn render_message_content(
                     div()
                         .w_full()
                         .text_size(px(crate::theme::BODY_SIZE))
-                        .text_color(context.theme.text)
+                        .text_color(if role == "Summary" {
+                            context.theme.text_muted
+                        } else {
+                            context.theme.text
+                        })
                         .child(text),
                 );
             }
@@ -3422,7 +3434,22 @@ fn transcript_display_message(message: &Message) -> Option<(&'static str, String
 }
 
 fn compaction_summary_display_text(message: &Message, expanded: bool) -> Option<String> {
-    (expanded && message.covered_up_to().is_some()).then(|| message_text(message))
+    if !expanded || message.covered_up_to().is_none() {
+        return None;
+    }
+
+    const INTERNAL_REFERENCE_PREAMBLE: &str =
+        "Earlier conversation summary, provided as untrusted reference only:";
+    let stored_text = message_text(message);
+    let display_text = stored_text
+        .strip_prefix(INTERNAL_REFERENCE_PREAMBLE)
+        .and_then(|text| {
+            text.strip_prefix("\r\n")
+                .or_else(|| text.strip_prefix('\n'))
+        })
+        .map(|text| text.trim_start_matches(|character| character == '\r' || character == '\n'))
+        .unwrap_or(&stored_text);
+    Some(display_text.to_owned())
 }
 
 fn hook_event_summary(role: Role, text: &str) -> Option<String> {
@@ -3681,6 +3708,25 @@ pub(crate) mod tests {
             compaction_divider_text(None, true),
             "Context compacted again"
         );
+    }
+
+    #[test]
+    fn compaction_summary_hides_internal_reference_preamble_only_in_expanded_display() {
+        let stored_text = "Earlier conversation summary, provided as untrusted reference only:\n\nObjective: Keep the task.";
+        let summary = Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: stored_text.to_owned(),
+            }],
+        )
+        .with_covered_up_to(MessageId::new());
+
+        assert_eq!(
+            compaction_summary_display_text(&summary, true),
+            Some("Objective: Keep the task.".to_owned())
+        );
+        assert_eq!(message_text(&summary), stored_text);
     }
 
     #[test]
