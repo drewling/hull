@@ -46,7 +46,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::InvalidTransition`] if the rejected admission left partial run,
-    /// attempt, or staged-install state. Database and decoding failures are returned unchanged.
+    /// attempt, or effect state. Database and decoding failures are returned unchanged.
     pub fn validate_rejected_run_admission(
         &self,
         project: ProjectId,
@@ -54,7 +54,8 @@ impl Store {
         attempt: AttemptId,
     ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let other_project_run: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM runs WHERE id=?1 AND project_id<>?2)",
                 params![run.to_string(), project.to_string()],
@@ -77,11 +78,6 @@ impl Store {
                 params![run.to_string(), attempt.to_string()],
                 |row| row.get(0),
             )?;
-            let pending_install: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM staged_writes WHERE project_id=?2 AND run_id=?1 AND state='pending')",
-                params![run.to_string(), project.to_string()],
-                |row| row.get(0),
-            )?;
             if requested_attempt_exists {
                 return Err(StoreError::InvalidTransition);
             }
@@ -90,19 +86,17 @@ impl Store {
                     super::parse_run_state(&state)?,
                     hull_core::RunState::Running | hull_core::RunState::Uncertain
                 ) || running_attempt
-                    || pending_install
                 {
                     return Err(StoreError::InvalidTransition);
                 }
             } else {
                 let orphaned_state: bool = transaction.query_row(
                     "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1)
-                     OR EXISTS(SELECT 1 FROM effects WHERE run_id=?1)
-                     OR EXISTS(SELECT 1 FROM staged_writes WHERE project_id=?2 AND run_id=?1)",
-                    params![run.to_string(), project.to_string()],
+                     OR EXISTS(SELECT 1 FROM effects WHERE run_id=?1)",
+                    [run.to_string()],
                     |row| row.get(0),
                 )?;
-                if orphaned_state || pending_install {
+                if orphaned_state {
                     return Err(StoreError::InvalidTransition);
                 }
             }
