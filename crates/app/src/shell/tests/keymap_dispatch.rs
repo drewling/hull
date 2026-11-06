@@ -16,8 +16,6 @@ async fn switch_project_works_after_new_work_closes(test_cx: &mut gpui::TestAppC
                 crate::launch::AppLaunch {
                     data_dir: None,
                     fixture: Some(fixture),
-                    capture_decision: None,
-                    capture_answered: false,
                 },
             )
         });
@@ -87,8 +85,6 @@ fn switch_project_works_from_command_palette(test_cx: &mut gpui::TestAppContext)
                 crate::launch::AppLaunch {
                     data_dir: None,
                     fixture: Some(fixture_snapshot(AppScreen::Populated)),
-                    capture_decision: None,
-                    capture_answered: false,
                 },
             )
         }),
@@ -121,8 +117,6 @@ fn open_hull_palette_command_navigates_without_runtime(test_cx: &mut gpui::TestA
                 crate::launch::AppLaunch {
                     data_dir: None,
                     fixture: Some(fixture_snapshot(AppScreen::Populated)),
-                    capture_decision: None,
-                    capture_answered: false,
                 },
             )
         }),

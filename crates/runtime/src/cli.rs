@@ -2,14 +2,13 @@
 
 use crate::{ManualAnswerLearningStatus, ProviderRequestDefaults, SeatTurnLimit};
 use hull_core::{
-    Actor, AnswerOrigin, ArtifactRef, AttemptId, CommandId, ContentBlock, ContentHash,
-    DecisionAnswer, DecisionId, DecisionOptionId, DecisionResponseKind, DecisionResponsePayload,
-    DecisionValue, DeliveryPolicy, HeldDeliveryId, HeldDeliveryReason, HeldDeliverySource, Message,
-    MessageId, ProjectId, ProjectRelativePath, Role, RunId, Scope, SeatId, SourceRevision, TaskId,
-    Timestamp, ViewAvailability, WakeId,
+    Actor, AnswerOrigin, AttemptId, CommandId, ContentBlock, ContentHash, DecisionAnswer,
+    DecisionId, DecisionOptionId, DecisionResponseKind, DecisionResponsePayload, DecisionValue,
+    DeliveryPolicy, Message, MessageId, ProjectId, ProjectRelativePath, Role, RunId, Scope, SeatId,
+    SourceRevision, TaskId, Timestamp, ViewAvailability, WakeId,
 };
 use hull_providers::ProviderEffort;
-use hull_store::{AnswerDecisionInput, HeldDeliveryInput};
+use hull_store::AnswerDecisionInput;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -341,7 +340,6 @@ pub async fn execute_with_cancellation(
                 source.as_deref(),
                 *effort,
                 *max_output_tokens,
-                true,
             ))
             .await
         }
@@ -643,7 +641,6 @@ mod tests {
             None,
             None,
             None,
-            false,
         )
         .await
         .unwrap_err();
@@ -701,7 +698,6 @@ mod tests {
             None,
             None,
             None,
-            false,
         )
         .await
         .expect_err("compact must not fall through to task creation");
@@ -761,7 +757,6 @@ mod tests {
             None,
             None,
             None,
-            false,
         )
         .await
         .expect_err("compact without a route must fail before provider dispatch");
@@ -981,7 +976,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cli_held_send_persists_the_message_artifact_before_returning() {
+    async fn cli_send_rejects_paused_seat_without_held_artifact() {
         let data_dir = tempfile::tempdir().unwrap();
         let (runtime, project) = open_runtime(data_dir.path()).await.unwrap();
         let seat = SeatId::new();
@@ -1010,7 +1005,7 @@ mod tests {
             .unwrap();
 
         let artifact_root = data_dir.path().join("artifacts");
-        let result = send(
+        let error = send(
             &runtime,
             project,
             &artifact_root,
@@ -1020,22 +1015,22 @@ mod tests {
             None,
             None,
             None,
-            true,
         )
         .await
-        .unwrap();
+        .expect_err("paused sends must not be staged as held deliveries");
 
-        assert_eq!(result["held"], true);
-        let delivery = result["delivery"].as_str().unwrap();
-        let path = artifact_root
-            .join("cli/held")
-            .join(format!("{delivery}.json"));
-        let bytes = fs::read(path).unwrap();
-        let message: Message = serde_json::from_slice(&bytes).unwrap();
-        assert!(matches!(
-            message.content().first(),
-            Some(ContentBlock::Text { text }) if text == "Keep this request until delivery resumes"
-        ));
+        assert!(error.to_string().contains("delivery is paused"));
+        assert!(!artifact_root.join("cli/held").exists());
+        let events = runtime
+            .events_after(project, EventCursor::ZERO)
+            .await
+            .unwrap();
+        assert!(
+            !events
+                .events
+                .iter()
+                .any(|event| matches!(event.event, DomainEvent::TaskCreated { .. }))
+        );
 
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
