@@ -4,6 +4,7 @@ Live calls that still shape the build. Older history is in git. Add new entries 
 
 ## Product and UX
 
+- **2026-11-06 No take-control mode (Tayo).** No take-control or hand-back mode, lease, typing guard or held queue. Seat chat sends normally, a mid-run message goes in for the seat's next turn, and automatic messages never touch an unsent draft. Why: the mode added state and UI for little value. Supersedes GOAL.md's old typing-guard line and seat-view's control states.
 - **2026-10-23 Projects-first app map.** `docs/design/ia.md` is the UX authority. Inbox on top of a projects-first sidebar; pods are not a nav level; seat rows lead with the task title. Supersedes the slice 04 workbench brief.
 - **2026-10-23 Toolkit.** `gpui-pre` 0.3.9 with `gpui-kit` / `gpui-component` 0.8.0 on Rust 1.99.1 (`rust-toolchain.toml`). Commit to it and fix defects in place; no second renderer.
 - **2026-10-22 Icons.** Lucide (ISC). Status marks are Hull's own SVGs.
