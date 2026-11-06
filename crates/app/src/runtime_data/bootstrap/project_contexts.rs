@@ -717,7 +717,13 @@ mod tests {
         let paused = contexts.discover_due_projects().await;
 
         assert!(paused.contains(&paused_project));
-        contexts.record_reconciliation(paused_project, None).await;
+        assert!(
+            !contexts
+                .discover_due_projects()
+                .await
+                .contains(&paused_project),
+            "the later bounded page must revisit and clear this project's recovery pause"
+        );
         assert_eq!(contexts.recovery_issue(paused_project).await, None);
         contexts.shutdown().await;
     }
