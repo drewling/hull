@@ -14,11 +14,11 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
+tempfile = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
 rusqlite = { workspace = true, features = ["hooks"] }
-tempfile = { workspace = true }
 
 [[test]]
 name = "store_acceptance"
@@ -43,10 +43,6 @@ path = "tests/seat_start.rs"
 [[test]]
 name = "project_roster"
 path = "tests/project_roster.rs"
-
-[[test]]
-name = "portable_source_write"
-path = "tests/portable_source_write.rs"
 
 [lints]
 workspace = true

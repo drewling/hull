@@ -1103,28 +1103,32 @@ impl Runtime {
             )
             .await
         {
-            Ok(Some(result)) => project_mutation::staged_write_outcome(&result),
+            Ok(Some(result)) => project_mutation::project_write_outcome(&result),
             Ok(None) => ToolOutcome::Error {
                 code: "write_conflict".into(),
                 message: "project file changed before the write could be installed".into(),
             },
-            Err(RuntimeError::Provider(ProviderError::Cancelled)) => ToolOutcome::Unknown {
+            Err(project_mutation::ProjectMutationWriteError::Runtime(RuntimeError::Provider(
+                ProviderError::Cancelled,
+            ))) => ToolOutcome::Unknown {
                 reason: "write was admitted but did not start".into(),
             },
-            Err(RuntimeError::EffectOutcomeUncertain) => ToolOutcome::Unknown {
-                reason: "project write installation outcome requires reconciliation".into(),
+            Err(project_mutation::ProjectMutationWriteError::Runtime(
+                RuntimeError::EffectOutcomeUncertain,
+            )) => ToolOutcome::Unknown {
+                reason: "project write may have completed; check the file before retrying".into(),
             },
-            Err(RuntimeError::Store(error))
-                if error.is_kind(&StoreError::InvalidStagedWritePath) =>
-            {
-                ToolOutcome::Error {
-                    code: "invalid_path".into(),
-                    message: "project-relative path or root is invalid".into(),
-                }
-            }
-            Err(_) => ToolOutcome::Error {
-                code: "write_prepare_failed".into(),
-                message: "project write could not be staged".into(),
+            Err(project_mutation::ProjectMutationWriteError::InvalidPath) => ToolOutcome::Error {
+                code: "invalid_path".into(),
+                message: "project-relative path or root is invalid".into(),
+            },
+            Err(project_mutation::ProjectMutationWriteError::Io) => ToolOutcome::Error {
+                code: "write_failed".into(),
+                message: "project file could not be atomically replaced".into(),
+            },
+            Err(project_mutation::ProjectMutationWriteError::Runtime(_)) => ToolOutcome::Error {
+                code: "write_failed".into(),
+                message: "project file could not be written".into(),
             },
         }
     }

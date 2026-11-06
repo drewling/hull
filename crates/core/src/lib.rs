@@ -25,9 +25,8 @@ pub use away::{
 pub use context::{AttemptRouteSnapshot, HostRunContext, OwnerFence, RunContext, RunScope};
 pub use events::{
     Actor, AggregateId, AttemptState, CheckpointInvalidationReason, DecisionBlockerPin,
-    DecisionSnapshot, DomainEvent, EventEnvelope, FileWriteBatchMemberOutcome,
-    FileWriteBatchOutcome, FileWriteConflictReason, FileWriteStatus, JournalScope,
-    QueueItemCloseReason, RunState, RunStopReason,
+    DecisionSnapshot, DomainEvent, EventEnvelope, JournalScope, QueueItemCloseReason, RunState,
+    RunStopReason,
 };
 pub use formatting::{LocalTimestampDisplay, format_local_timestamp};
 pub use ids::{
