@@ -595,6 +595,53 @@ impl ComposerPill {
             .into_any_element()
     }
 
+    fn action_controls(
+        &self,
+        presentation: &ComposerPillPresentation,
+        dictate_shortcut: Option<String>,
+        window: &Window,
+        theme: &Theme,
+    ) -> gpui::AnyElement {
+        let id = |suffix: &str| format!("{}.{}", self.props.id_prefix, suffix);
+        let send_button = self.send_control(window, theme, presentation);
+        div()
+            .flex()
+            .items_center()
+            .justify_end()
+            .flex_shrink_0()
+            .gap(px(spacing::ICON_GAP))
+            .when_some(self.props.progress.clone(), |this, progress| {
+                this.child(progress_indicator(progress, theme))
+            })
+            .when(self.props.show_routine, |this| {
+                this.child(Self::routine_button(
+                    id("routine"),
+                    !self.props.routine_selected,
+                    self.handlers.routine.clone(),
+                    self.handlers.routine_key.clone(),
+                    &self.props.routine_focus,
+                    window,
+                    theme,
+                ))
+                .when(self.props.show_schedule, |this| {
+                    this.child(Self::schedule_button(
+                        id("schedule"),
+                        self.props.routine_selected,
+                        self.handlers.schedule.clone(),
+                        self.handlers.schedule_key.clone(),
+                        &self.props.schedule_focus,
+                        theme,
+                    ))
+                })
+            })
+            .when_some(
+                self.voice_control_group(&id, dictate_shortcut, window, theme),
+                gpui::ParentElement::child,
+            )
+            .child(send_button)
+            .into_any_element()
+    }
+
     fn toolbar(
         &self,
         window: &Window,
@@ -614,8 +661,6 @@ impl ComposerPill {
         let project_focus = project_handler.as_ref().map(|_| &focus_handles.project);
         let seat_handler = self.handlers.seat.clone();
         let seat_focus = seat_handler.as_ref().map(|_| &focus_handles.seat);
-        let send_button = self.send_control(window, theme, presentation);
-
         let mut selectors = div()
             .flex()
             .items_center()
@@ -660,41 +705,7 @@ impl ComposerPill {
                 .into_any_element()
             });
         }
-        let actions = div()
-            .flex()
-            .items_center()
-            .justify_end()
-            .flex_shrink_0()
-            .gap(px(spacing::ICON_GAP))
-            .when_some(self.props.progress.clone(), |this, progress| {
-                this.child(progress_indicator(progress, theme))
-            })
-            .when(self.props.show_routine, |this| {
-                this.child(Self::routine_button(
-                    id("routine"),
-                    !self.props.routine_selected,
-                    self.handlers.routine.clone(),
-                    self.handlers.routine_key.clone(),
-                    &self.props.routine_focus,
-                    window,
-                    theme,
-                ))
-                .when(self.props.show_schedule, |this| {
-                    this.child(Self::schedule_button(
-                        id("schedule"),
-                        self.props.routine_selected,
-                        self.handlers.schedule.clone(),
-                        self.handlers.schedule_key.clone(),
-                        &self.props.schedule_focus,
-                        theme,
-                    ))
-                })
-            })
-            .when_some(
-                self.voice_control_group(&id, dictate_shortcut, window, theme),
-                gpui::ParentElement::child,
-            )
-            .child(send_button);
+        let actions = self.action_controls(presentation, dictate_shortcut, window, theme);
 
         div()
             .w_full()
@@ -718,7 +729,7 @@ impl ComposerPill {
         let send_fill = if presentation.send_disabled {
             theme.disabled_surface
         } else {
-            theme.accent
+            theme.text
         };
         let send_text = if presentation.send_disabled {
             theme.disabled_text
