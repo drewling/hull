@@ -857,12 +857,23 @@ impl ComposerPill {
         if self.handlers.seat.is_some() {
             order.push(self.props.focus_handles.seat.clone());
         }
-        match self.model_focus_target() {
-            Some(ModelFocusTarget::Picker) => order.push(self.props.focus_handles.model.clone()),
-            Some(ModelFocusTarget::ProviderSettings) => {
+        if self.props.reserve_model_status_line
+            && self.props.model_chip_state == ModelChipState::Unavailable
+        {
+            order.push(self.props.focus_handles.model.clone());
+            if self.handlers.open_provider_settings.is_some() {
                 order.push(self.props.focus_handles.provider_settings.clone());
             }
-            None => {}
+        } else {
+            match self.model_focus_target() {
+                Some(ModelFocusTarget::Picker) => {
+                    order.push(self.props.focus_handles.model.clone())
+                }
+                Some(ModelFocusTarget::ProviderSettings) => {
+                    order.push(self.props.focus_handles.provider_settings.clone());
+                }
+                None => {}
+            }
         }
         match self.voice_state {
             VoiceControlState::Hidden | VoiceControlState::Cancelling => {}
@@ -1010,48 +1021,9 @@ impl ComposerPill {
                 row = row.child(div().flex_1().min_w_0());
             }
             if self.props.model_chip_state == ModelChipState::Unavailable
-                && let Some(handler) = self.handlers.open_provider_settings.clone()
+                && !self.props.reserve_model_status_line
+                && let Some(sign_in) = self.provider_settings_control(window, theme, false)
             {
-                let key_handler = handler.clone();
-                let focus = &self.props.focus_handles.provider_settings;
-                let button_id = format!("{}.provider-sign-in", self.props.id_prefix);
-                let button = Button::new(button_id.clone())
-                    .accessibility_id(button_id)
-                    .debug_selector(|| "model-sign-in-button".to_owned())
-                    .accessibility_label("Sign in")
-                    .label("Sign in")
-                    .small()
-                    .ghost()
-                    .rounded(px(CONTROL_RADIUS))
-                    .h(px(CONTROL_HEIGHT_SM))
-                    .px(px(spacing::SM))
-                    .text_size(px(META_SIZE))
-                    .text_color(if self.props.model_status_quiet {
-                        theme.text_muted
-                    } else {
-                        theme.status_waiting
-                    })
-                    .tab_stop(false)
-                    .on_click(move |event, window, cx| handler(event, window, cx));
-                let sign_in = div()
-                    .track_focus(focus)
-                    .tab_stop(true)
-                    .focus(|style| {
-                        style
-                            .border_1()
-                            .border_color(theme.focus)
-                            .rounded(px(CONTROL_RADIUS))
-                    })
-                    .on_key_down(move |event, window, cx| {
-                        if !event.is_held
-                            && matches!(event.keystroke.key.as_str(), "enter" | "space")
-                        {
-                            key_handler(&ClickEvent::default(), window, cx);
-                            window.prevent_default();
-                            cx.stop_propagation();
-                        }
-                    })
-                    .child(crate::theme::focus_ring(button, focus, window, theme));
                 row = row.child(sign_in);
             }
             return Some(row.into_any_element());
@@ -1421,7 +1393,11 @@ impl ComposerPill {
             .max_w(px(self.props.max_width))
             .flex()
             .flex_col()
-            .gap(px(spacing::XS))
+            .gap(px(if self.props.reserve_model_status_line {
+                spacing::SM
+            } else {
+                spacing::XS
+            }))
             .p(px(spacing::SM))
             .rounded(px(SURFACE_RADIUS))
             .border_1()

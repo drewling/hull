@@ -4,6 +4,7 @@ use gpui_component::{
     Icon, IconName, Sizable,
     button::{Button, ButtonVariants},
     popover::Popover,
+    spinner::Spinner,
 };
 
 use super::{
@@ -12,7 +13,9 @@ use super::{
 };
 use crate::theme::{CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE, Theme, spacing};
 
-fn model_trigger(id: String, label: &str, theme: &Theme) -> Button {
+const CHIP_STABLE_WIDTH: f32 = CHIP_LABEL_MAX_WIDTH + ICON_SIZE_SM + spacing::ICON_GAP * 2.0;
+
+fn model_trigger(id: String, label: &str, stable_width: bool, theme: &Theme) -> Button {
     Button::new(id.clone())
         .accessibility_id(id)
         .debug_selector(|| "model-menu-trigger-button".to_owned())
@@ -25,6 +28,7 @@ fn model_trigger(id: String, label: &str, theme: &Theme) -> Button {
         .rounded(px(CONTROL_RADIUS))
         .h(px(CONTROL_HEIGHT_SM))
         .max_w(px(CHIP_MAX_WIDTH))
+        .when(stable_width, |this| this.w(px(CHIP_STABLE_WIDTH)))
         .min_w_0()
         .flex_shrink_1()
         .px(px(spacing::ICON_GAP))
@@ -37,14 +41,43 @@ fn model_trigger(id: String, label: &str, theme: &Theme) -> Button {
         .tab_stop(false)
 }
 
-fn inactive_model_chip(id: String, label: &str, theme: &Theme) -> impl IntoElement {
-    // The recovery notice already carries the warning, so the chip stays neutral.
-    let color = theme.text_muted;
+fn inactive_model_chip(
+    id: String,
+    label: &str,
+    state: ModelChipState,
+    stable_width: bool,
+    theme: &Theme,
+) -> AnyElement {
+    let unavailable = state == ModelChipState::Unavailable;
+    let color = if unavailable {
+        theme.status_waiting
+    } else {
+        theme.text_muted
+    };
+    let icon = if state == ModelChipState::Loading {
+        Spinner::new()
+            .xsmall()
+            .color(theme.text_muted)
+            .into_any_element()
+    } else if unavailable {
+        Icon::new(IconName::TriangleAlert)
+            .size(px(ICON_SIZE_SM))
+            .text_color(theme.status_waiting)
+            .into_any_element()
+    } else {
+        Icon::new(IconName::Cpu)
+            .size(px(ICON_SIZE_SM))
+            .text_color(color)
+            .into_any_element()
+    };
     div()
         .id(id)
         .debug_selector(|| "model-menu-trigger-button".to_owned())
+        .accessibility_label(label.to_owned())
+        .role(gpui::Role::Status)
         .h(px(CONTROL_HEIGHT_SM))
         .max_w(px(CHIP_MAX_WIDTH))
+        .when(stable_width, |this| this.w(px(CHIP_STABLE_WIDTH)))
         .min_w_0()
         .flex_shrink_1()
         .flex()
@@ -53,10 +86,14 @@ fn inactive_model_chip(id: String, label: &str, theme: &Theme) -> impl IntoEleme
         .px(px(spacing::ICON_GAP))
         .rounded(px(CONTROL_RADIUS))
         .border_1()
-        .border_color(theme.border)
+        .border_color(if unavailable {
+            theme.status_waiting
+        } else {
+            theme.border
+        })
         .text_size(px(META_SIZE))
         .text_color(color)
-        .child(Icon::new(IconName::Cpu).size(px(ICON_SIZE_SM)))
+        .child(icon)
         .child(
             div()
                 .min_w_0()
@@ -68,10 +105,10 @@ fn inactive_model_chip(id: String, label: &str, theme: &Theme) -> impl IntoEleme
 }
 
 fn model_chip_label(state: ModelChipState, model: &str) -> String {
-    if matches!(state, ModelChipState::Loading | ModelChipState::Unavailable) {
-        "Model".to_owned()
-    } else {
-        model.to_owned()
+    match state {
+        ModelChipState::Loading => "Loading model…".to_owned(),
+        ModelChipState::Unavailable => "Saved model unavailable".to_owned(),
+        ModelChipState::Ready => model.to_owned(),
     }
 }
 
@@ -149,7 +186,38 @@ impl ComposerPill {
         let id = format!("{}.model", self.props.id_prefix);
         let presentation = self.model_chip_presentation();
         if !presentation.can_open {
-            return inactive_model_chip(id, &presentation.label, theme).into_any_element();
+            let mut chip = inactive_model_chip(
+                id,
+                &presentation.label,
+                self.props.model_chip_state,
+                self.props.reserve_model_status_line,
+                theme,
+            );
+            if self.props.model_chip_state == ModelChipState::Unavailable
+                && self.props.reserve_model_status_line
+            {
+                let focus = &self.props.focus_handles.model;
+                chip = div()
+                    .track_focus(focus)
+                    .tab_stop(true)
+                    .focus(|style| {
+                        style
+                            .border_1()
+                            .border_color(theme.focus)
+                            .rounded(px(CONTROL_RADIUS))
+                    })
+                    .child(crate::theme::focus_ring(chip, focus, window, theme))
+                    .into_any_element();
+            }
+            let mut row = div().flex().items_center().gap(px(spacing::XS)).child(chip);
+            if self.props.model_chip_state == ModelChipState::Unavailable
+                && self.props.reserve_model_status_line
+            {
+                if let Some(sign_in) = self.provider_settings_control(window, theme, true) {
+                    row = row.child(sign_in);
+                }
+            }
+            return row.into_any_element();
         }
         self.active_model_chip(
             &id,
@@ -174,7 +242,12 @@ impl ComposerPill {
         let handler = self.handlers.model_choice.clone();
         let open_handler = self.handlers.model_menu_open.clone();
         let focus = self.props.focus_handles.model.clone();
-        let trigger = model_trigger(id.to_owned(), label, theme);
+        let trigger = model_trigger(
+            id.to_owned(),
+            label,
+            self.props.reserve_model_status_line,
+            theme,
+        );
         let return_focus = focus.clone();
         let provider_focus = self.props.focus_handles.provider_settings.clone();
         let focus_state = self.props.focus_handles.model_chip_state.clone();
@@ -267,5 +340,52 @@ impl ComposerPill {
             })
             .child(crate::theme::focus_ring(popover, &focus, window, theme))
             .into_any_element()
+    }
+
+    pub(super) fn provider_settings_control(
+        &self,
+        window: &Window,
+        theme: &Theme,
+        outline: bool,
+    ) -> Option<AnyElement> {
+        let handler = self.handlers.open_provider_settings.clone()?;
+        let key_handler = handler.clone();
+        let focus = &self.props.focus_handles.provider_settings;
+        let button_id = format!("{}.provider-sign-in", self.props.id_prefix);
+        let button = Button::new(button_id.clone())
+            .accessibility_id(button_id)
+            .debug_selector(|| "model-sign-in-button".to_owned())
+            .accessibility_label("Sign in")
+            .label("Sign in")
+            .small()
+            .when(outline, |this| this.outline())
+            .when(!outline, |this| this.ghost())
+            .rounded(px(CONTROL_RADIUS))
+            .h(px(CONTROL_HEIGHT_SM))
+            .px(px(spacing::SM))
+            .text_size(px(META_SIZE))
+            .text_color(theme.text)
+            .tab_stop(false)
+            .on_click(move |event, window, cx| handler(event, window, cx));
+        Some(
+            div()
+                .track_focus(focus)
+                .tab_stop(true)
+                .focus(|style| {
+                    style
+                        .border_1()
+                        .border_color(theme.focus)
+                        .rounded(px(CONTROL_RADIUS))
+                })
+                .on_key_down(move |event, window, cx| {
+                    if !event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                        key_handler(&gpui::ClickEvent::default(), window, cx);
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                })
+                .child(crate::theme::focus_ring(button, focus, window, theme))
+                .into_any_element(),
+        )
     }
 }

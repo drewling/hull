@@ -156,7 +156,7 @@ fn model_chip_transition_keeps_layout_stable_and_sign_in_keyboard_accessible(
     window.update(|_, cx| {
         view.update(cx, |this, cx| {
             this.props.model_chip_state = ModelChipState::Loading;
-            this.props.model_status = Some("Loading saved model selection…".to_owned());
+            this.props.model_status = None;
             this.props.reserve_model_status_line = true;
             cx.notify();
         });
@@ -182,7 +182,7 @@ fn model_chip_transition_keeps_layout_stable_and_sign_in_keyboard_accessible(
     window.update(|_, cx| {
         view.update(cx, |this, cx| {
             this.props.model_chip_state = ModelChipState::Unavailable;
-            this.props.model_status = Some("The saved model route is unavailable.".to_owned());
+            this.props.model_status = Some("No default provider route is configured.".to_owned());
             cx.notify();
         });
     });
