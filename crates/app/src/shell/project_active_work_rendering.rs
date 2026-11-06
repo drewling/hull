@@ -391,22 +391,32 @@ fn running_seats_label(
     item: &hull_runtime::ProjectActiveWorkItem,
     mut seat_name: impl FnMut(hull_core::SeatId) -> Option<String>,
 ) -> String {
-    let assigned_seats = match &item.observed_active_seat_ids {
-        hull_core::ViewAvailability::Available(seats) if !seats.is_empty() => seats,
+    let mut assigned_seats = match &item.observed_active_seat_ids {
+        hull_core::ViewAvailability::Available(seats) if !seats.is_empty() => seats.clone(),
         _ => match &item.recorded_running_seat_ids {
-            hull_core::ViewAvailability::Available(seats) if !seats.is_empty() => seats,
-            _ => return String::new(),
+            hull_core::ViewAvailability::Available(seats) if !seats.is_empty() => seats.clone(),
+            _ => Vec::new(),
         },
     };
+    if let hull_core::ViewAvailability::Available(pending) = &item.pending_obligations {
+        for seat_id in &pending.owner_seat_ids {
+            if !assigned_seats.contains(seat_id) {
+                assigned_seats.push(*seat_id);
+            }
+        }
+    }
+    if assigned_seats.is_empty() {
+        return String::new();
+    }
 
     let mut seen_seats = Vec::new();
     let mut names = Vec::new();
     for seat_id in assigned_seats {
-        if seen_seats.contains(seat_id) {
+        if seen_seats.contains(&seat_id) {
             continue;
         }
-        seen_seats.push(*seat_id);
-        if let Some(name) = seat_name(*seat_id) {
+        seen_seats.push(seat_id);
+        if let Some(name) = seat_name(seat_id) {
             let name = name.trim();
             if !name.is_empty() {
                 names.push(name.to_owned());
@@ -549,6 +559,27 @@ mod tests {
                 &running_seats_label(&item, |_| None)
             ),
             ""
+        );
+    }
+
+    #[test]
+    fn pending_work_owner_name_is_shown_when_no_seat_is_running() {
+        let owner = SeatId::new();
+        let item = hull_runtime::ProjectActiveWorkItem {
+            pending_obligations: ViewAvailability::Available(
+                hull_runtime::PendingWorkObligations {
+                    count: 1,
+                    owner_seat_ids: vec![owner],
+                },
+            ),
+            ..pending_item(ViewAvailability::Available(Vec::new()))
+        };
+
+        assert_eq!(
+            running_seats_label(&item, |seat_id| {
+                (seat_id == owner).then(|| "Reviewer".to_owned())
+            }),
+            "Reviewer"
         );
     }
 
