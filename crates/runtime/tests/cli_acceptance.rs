@@ -55,6 +55,77 @@ fn auth_status_fails_instead_of_reporting_signed_out_when_credential_metadata_is
     assert!(!stderr.contains("signed_in"));
 }
 
+#[test]
+fn passive_cli_commands_do_not_read_openai_siwc_keychain() {
+    let scratch = TempDir::new().unwrap();
+    let data_dir = scratch.path().join("hull-data");
+    hull_runtime::initialize_host_provider_routes(&data_dir).unwrap();
+    fs::write(
+        data_dir.join("provider-auth.json"),
+        r#"{"version":1,"revision":0,"profiles":{"openai_siwc":{"provider":"openai","credential_ref":"opaque-test-reference"}}}"#,
+    )
+    .unwrap();
+
+    for args in [
+        &["status"][..],
+        &["seats"][..],
+        &["projects"][..],
+        &["--help"][..],
+        &["--version"][..],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_hull"))
+            .args(args)
+            .env("HULL_DATA_DIR", &data_dir)
+            .env("HULL_DISABLE_OPENAI_SIWC_KEYCHAIN", "1")
+            .env("HOME", scratch.path().join("home"))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "hull {args:?} unexpectedly required OpenAI SIWC Keychain access: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let status = Command::new(env!("CARGO_BIN_EXE_hull"))
+        .args(["auth", "status", "--json"])
+        .env("HULL_DATA_DIR", &data_dir)
+        .env("HULL_DISABLE_OPENAI_SIWC_KEYCHAIN", "1")
+        .env("HOME", scratch.path().join("home"))
+        .output()
+        .unwrap();
+    assert!(
+        status.status.success(),
+        "auth status should be metadata-only by default: {}",
+        String::from_utf8_lossy(&status.stderr)
+    );
+    let status: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
+    assert_eq!(status["providers"][0]["provider"], "openai");
+    assert!(
+        status["providers"][0]["credential_reference_configured"]
+            .as_bool()
+            .unwrap_or(false)
+    );
+    assert_eq!(
+        status["providers"][0]["status_checked"].as_bool(),
+        Some(false)
+    );
+    assert!(status["providers"][0]["signed_in"].is_null());
+
+    let checked = Command::new(env!("CARGO_BIN_EXE_hull"))
+        .args(["auth", "status", "--check", "--json"])
+        .env("HULL_DATA_DIR", &data_dir)
+        .env("HULL_DISABLE_OPENAI_SIWC_KEYCHAIN", "1")
+        .env("HOME", scratch.path().join("home"))
+        .output()
+        .unwrap();
+    assert!(!checked.status.success());
+    assert!(
+        String::from_utf8_lossy(&checked.stderr)
+            .contains("could not inspect OAuth credential status")
+    );
+}
+
 struct ReplyProvider(Arc<AtomicUsize>);
 
 impl Provider for ReplyProvider {
