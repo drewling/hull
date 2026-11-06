@@ -57,6 +57,7 @@ fn responses_request_maps_effort_and_output_cap() {
     let body = super::request_body(&request, false).expect("valid OpenAI request");
 
     assert_eq!(body["reasoning"]["effort"], "low");
+    assert_eq!(body["stream"], true);
     assert_eq!(body["max_output_tokens"], 128);
 }
 
