@@ -15,7 +15,7 @@ use crate::{
     shell::runtime_data::{ProjectLoadError, RuntimeProjectData, TodoPlanLoadState},
     theme::{
         BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, CONTROL_RADIUS, LIST_ROW_HEIGHT, META_SIZE,
-        TODO_PLAN_SCROLL_MAX_HEIGHT, Theme, spacing,
+        TODO_PLAN_ICON_SIZE, TODO_PLAN_SCROLL_MAX_HEIGHT, Theme, spacing,
     },
 };
 
@@ -466,10 +466,12 @@ fn plan_state_icon(state: &TodoPlanLoadState, theme: &Theme) -> AnyElement {
 }
 
 fn pending_plan_icon(theme: &Theme) -> AnyElement {
-    Icon::new(IconName::Circle)
-        .xsmall()
+    div()
+        .size(px(TODO_PLAN_ICON_SIZE))
+        .border_1()
+        .border_color(theme.text_muted)
+        .rounded_full()
         .flex_none()
-        .text_color(theme.text_muted)
         .into_any_element()
 }
 
