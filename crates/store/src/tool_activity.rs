@@ -6,7 +6,7 @@ use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 use crate::{
     CommitReceipt, Store, StoreError, append_event, load_run_context, next_aggregate_version,
-    validate_fence, validate_run_owner_fence,
+    payload_hash, replay_receipt, save_receipt, validate_fence, validate_run_owner_fence,
 };
 
 /// A definitive tool-call result produced before an effect intent was admitted.
@@ -26,19 +26,33 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error for a stale owner, invalid run/attempt, existing effect intent, conflicting
-    /// call result, or database failure. A cancellation result may be recorded after the run's atomic
+    /// replay, or database failure. A cancellation result may be recorded after the run's atomic
     /// cancellation transition when its attempt is cancelled and the call has no effect record.
     #[allow(
         clippy::too_many_lines,
-        reason = "Validation, natural-key conflict detection, and the redacted event write remain atomic in one transaction."
+        reason = "Validation, idempotent replay, and the redacted event write must remain atomic in one transaction."
     )]
     pub fn record_tool_call_not_dispatched(
         &self,
         input: RecordToolCallNotDispatchedInput,
     ) -> Result<CommitReceipt, StoreError> {
+        let payload = payload_hash(
+            "record_tool_call_not_dispatched",
+            &(
+                input.run,
+                input.attempt,
+                input.call,
+                input.category,
+                input.outcome,
+                input.fence,
+            ),
+        )?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let context = load_run_context(&transaction, input.run)?;
+            if let Some(receipt) = replay_receipt(&transaction, input.command_id, &payload)? {
+                return Ok(receipt);
+            }
             let run_state: String = transaction
                 .query_row(
                     "SELECT state FROM runs WHERE id=?1",
@@ -111,6 +125,7 @@ impl Store {
                     task: Some(context.task),
                     queue_item: None,
                 };
+                save_receipt(&transaction, &payload, &receipt)?;
                 transaction.commit()?;
                 return Ok(receipt);
             }
@@ -148,6 +163,7 @@ impl Store {
                 task: Some(context.task),
                 queue_item: None,
             };
+            save_receipt(&transaction, &payload, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })

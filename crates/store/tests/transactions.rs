@@ -670,7 +670,7 @@ fn cancelled_run_cannot_dispatch_an_admitted_effect() {
 }
 
 #[test]
-fn no_dispatch_activity_replays_once_and_prevents_later_effect_admission() {
+fn no_dispatch_exact_retry_after_attempt_completion_returns_original_receipt() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let project = create_project(&store);
@@ -703,8 +703,9 @@ fn no_dispatch_activity_replays_once_and_prevents_later_effect_admission() {
         outcome: ToolCallNoDispatchOutcome::Denied,
         fence,
     };
+    let command_id = CommandId::new();
     let first = store
-        .record_tool_call_not_dispatched(input(CommandId::new()))
+        .record_tool_call_not_dispatched(input(command_id))
         .unwrap();
     let replay = store
         .record_tool_call_not_dispatched(input(CommandId::new()))
@@ -732,6 +733,20 @@ fn no_dispatch_activity_replays_once_and_prevents_later_effect_admission() {
         ),
         Err(StoreError::InvalidTransition)
     ));
+
+    store
+        .transition_attempt(
+            CommandId::new(),
+            run,
+            attempt,
+            hull_core::AttemptState::Failed,
+            fence,
+        )
+        .unwrap();
+    let completed_attempt_retry = store
+        .record_tool_call_not_dispatched(input(command_id))
+        .expect("an exact retry must return its receipt after the attempt completes");
+    assert_eq!(completed_attempt_retry, first);
 
     drop(store);
     let store = open_store(&directory);

@@ -554,7 +554,7 @@ mod tests {
     }
 
     #[test]
-    fn completed_work_no_dispatch_is_call_bound_and_never_admits_an_effect() {
+    fn completed_work_no_dispatch_is_receipt_bound_and_never_admits_an_effect() {
         let fixture = completed_fixture();
         let call = ToolCallId::new();
         let command_id = CommandId::new();
@@ -574,8 +574,27 @@ mod tests {
         };
 
         let first = record(command_id).unwrap();
-        let replay = record(CommandId::new()).unwrap();
-        assert_eq!(replay.first_cursor, first.first_cursor);
+        let replay = record(command_id).unwrap();
+        assert_eq!(replay, first);
+        let duplicate_call = record(CommandId::new()).unwrap();
+        assert_eq!(duplicate_call.first_cursor, first.first_cursor);
+
+        let changed_call = fixture
+            .store
+            .record_completed_work_tool_call_not_dispatched(
+                no_dispatch_input(
+                    &fixture,
+                    command_id,
+                    ToolCallId::new(),
+                    ToolCallNoDispatchOutcome::Denied,
+                ),
+                fixture.completion_command_id,
+                fixture.outcome_revision,
+            );
+        assert!(matches!(
+            changed_call,
+            Err(crate::StoreError::CommandPayloadConflict)
+        ));
 
         let conflicting_outcome = fixture
             .store
