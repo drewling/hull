@@ -28,7 +28,6 @@ enum ScanOutcome {
 
 pub(super) async fn run(
     contexts: std::sync::Arc<ProjectRuntimeContexts>,
-    holder: String,
     mut stop: oneshot::Receiver<()>,
 ) {
     loop {
@@ -76,7 +75,6 @@ pub(super) async fn run(
             match scan_due_wakes(
                 &context.runtime,
                 project,
-                &holder,
                 route,
                 route_source,
                 scan_now,
@@ -110,7 +108,6 @@ pub(super) async fn run(
 async fn scan_due_wakes(
     runtime: &Runtime,
     project: ProjectId,
-    holder: &str,
     route: Option<hull_runtime::RouteId>,
     route_source: Option<hull_core::SourceRevision>,
     scan_now: Timestamp,
@@ -130,20 +127,11 @@ async fn scan_due_wakes(
             if shutdown_requested(stop) {
                 return Ok((ScanOutcome::Stopping, report));
             }
-            let dispatch_now = runtime.scheduler_now()?;
-            let expires_at = Timestamp::from_utc(
-                dispatch_now.as_utc()
-                    + chrono::Duration::seconds(hull_runtime::WAKE_OWNER_LEASE_SECONDS),
-            );
             match runtime
                 .dispatch_wake(WakeDispatchInput {
                     project,
                     wake: wake.clone(),
-                    claim_command_id: CommandId::new(),
                     generate_command_id: CommandId::new(),
-                    holder: holder.to_owned(),
-                    now: dispatch_now,
-                    expires_at,
                     route: route.clone(),
                     route_source: route_source.clone(),
                     effort: None,
@@ -182,15 +170,15 @@ async fn handle_dispatch_error(
     if matches!(
         error,
         RuntimeError::Store(
-            StoreError::WakeAlreadyClaimed
-                | StoreError::ControlBlocked
+            StoreError::ControlBlocked
                 | StoreError::HumanControlActive
+                | StoreError::OwnerBusy
                 | StoreError::WakeNotEligible
                 | StoreError::WorkBlocked
                 | StoreError::ProjectArchived
         )
     ) {
-        tracing::debug!(project = %project, wake = %wake.id, "wake was not claimed by this host and remains available for a later scan");
+        tracing::debug!(project = %project, wake = %wake.id, "wake could not be dispatched in its current state and remains available for a later scan");
         return;
     }
 

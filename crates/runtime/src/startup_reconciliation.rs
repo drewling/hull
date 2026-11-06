@@ -202,11 +202,7 @@ impl Runtime {
                 let lease = self
                     .store_call({
                         let holder = holder.clone();
-                        move |store| {
-                            store.acquire_owner_during_recovery(
-                                project, owner_seat, &holder, expires_at,
-                            )
-                        }
+                        move |store| store.acquire_owner(project, owner_seat, &holder, expires_at)
                     })
                     .await?;
                 (lease.fence, holder)
@@ -238,7 +234,7 @@ impl Runtime {
                     RunState::Interrupted,
                     fence,
                 )?;
-                store.release_owner_during_recovery(project, fence, &holder)
+                store.release_owner(project, fence, &holder)
             })
             .await?;
         }

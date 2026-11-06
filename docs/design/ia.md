@@ -44,7 +44,7 @@ Single column, max width 880 px, centered in the main area, 24 px side padding. 
 
 Section headers use small-caps muted labels with a count, the same as the sidebar. 32 px between sections, 36 px rows, with the hover state from kit `ListItem`.
 
-States: loading shows skeleton rows in each section, with the header name real and the counts as skeletons. Error shows an inline "Couldn't load this project" with Retry, in place of the sections, and the header stays. A project with no seats and no work shows a single empty block, "Nothing running here yet", with New work. Agents add the seats the work needs. Partial data renders what is known and marks unknown counts as loading, never as 0.
+States: loading shows skeleton rows in each section, with the header name real and the counts as skeletons. Error shows an inline "Couldn't load this project" with Retry, in place of the sections, and the header stays. A project with no seats and no work shows a single empty line, "Nothing running here yet", and New work stays in the header. Agents add the seats the work needs. Partial data renders what is known and marks unknown counts as loading, never as 0.
 
 Data: the header and cost come from `seat_view_snapshot`; seat access remains in the sidebar. Needs you comes from the Inbox load filtered by project. Runtime's `project_mission_snapshot` projects the mission/slice tree and its needs-you counts; it is not an Active work projection. Hide unavailable sections rather than inventing their contents.
 
