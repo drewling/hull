@@ -14,6 +14,13 @@ pub enum AppScreen {
     Loading,
     LoadError,
     NoSeats,
+    #[cfg_attr(
+        not(any(test, feature = "offscreen-capture")),
+        expect(
+            dead_code,
+            reason = "Constructed only by offscreen-capture and test fixtures"
+        )
+    )]
     Disconnected,
     Populated,
 }
