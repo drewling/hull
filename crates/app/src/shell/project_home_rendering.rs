@@ -435,6 +435,35 @@ fn project_home_sections(
     window: &mut Window,
     cx: &mut Context<AppShell>,
 ) -> impl IntoElement {
+    #[cfg(feature = "offscreen-capture")]
+    if let Some(state) = project_home_capture_state() {
+        let mut sections = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .gap(px(PROJECT_HOME_SECTION_GAP));
+        match state {
+            ProjectHomeCaptureState::Loading => {
+                sections = sections
+                    .child(project_home_loading_section("Active work", theme))
+                    .child(project_home_loading_section("Needs you", theme));
+            }
+            ProjectHomeCaptureState::Error => {
+                let weak = shell.clone();
+                sections = sections.child(error_state(
+                    "retry-project-home-capture",
+                    "Couldn't load this project.",
+                    false,
+                    move |_, _, cx| {
+                        let _ = weak.update(cx, AppShell::request_project_home_load);
+                    },
+                    theme,
+                ));
+            }
+        }
+        return sections;
+    }
+
     let mut sections = div()
         .flex()
         .flex_col()
@@ -634,6 +663,28 @@ fn project_home_sections(
     }
 
     sections
+}
+
+#[cfg(feature = "offscreen-capture")]
+#[derive(Clone, Copy)]
+enum ProjectHomeCaptureState {
+    Loading,
+    Error,
+}
+
+#[cfg(feature = "offscreen-capture")]
+fn project_home_capture_state() -> Option<ProjectHomeCaptureState> {
+    // Keep state injection limited to an offscreen scenario. The seeded project and header still
+    // come from Runtime; only the section state is simulated for visual capture.
+    std::env::var_os("HULL_OFFSCREEN_SCENARIO")?;
+    match std::env::var("HULL_CAPTURE_PROJECT_HOME_STATE")
+        .ok()?
+        .as_str()
+    {
+        "loading" => Some(ProjectHomeCaptureState::Loading),
+        "error" => Some(ProjectHomeCaptureState::Error),
+        _ => None,
+    }
 }
 
 pub(super) fn project_home_section(

@@ -110,6 +110,22 @@ HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app
 
 The seed revokes the actual dedicated lead after creating the regular project and team data, so the capture exercises the same persisted Runtime state as a reopened project.
 
+For Project Home loading and error frames, seed a separate synthetic project and use the offscreen-only section-state override with the shared dev app:
+
+```sh
+SCRATCH_ROOT="${JCODE_SCRATCH_DIR:-$HOME/.jcode/scratch}"
+PROJECT_HOME_DATA=$(mktemp -d "$SCRATCH_ROOT/project-home.XXXXXX")
+"${HULL_DEV_TARGET:-$HOME/.hull-target-dev}/debug/examples/capture_seed" --project-home-fixture "$PROJECT_HOME_DATA"
+HULL_DEV_TARGET="${HULL_DEV_TARGET:-$HOME/.hull-target-dev}"
+for theme in light dark; do
+  for state in loading error; do
+    HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN="$HULL_DEV_TARGET/release/hull-app" scripts/ui-capture/capture.sh "$SCRATCH_ROOT/SIMULATED-project-home-$state-$theme" "$theme" 1280x900 scripts/ui-capture/project-home-state.scn "HULL_CAPTURE_PROJECT_HOME_STATE=$state" -- --data-dir "$PROJECT_HOME_DATA"
+  done
+done
+```
+
+The project, header and stored records come from the Runtime-backed scratch seed. The loading/error states are intentionally simulated in the offscreen renderer and do not demonstrate an actual Runtime failure or a successful Retry. Label the frames `SIMULATED`.
+
 For a pathless Project Home, seed a real Runtime project with no saved root, then capture the static view in both themes using the existing offscreen renderer:
 
 ```sh
