@@ -28,6 +28,7 @@ build)
   CARGO_TARGET_DIR="$TARGET" CARGO_BUILD_JOBS=4 \
     cargo build -j4 --release -p hull-runtime -p hull-app \
       --features hull-app/offscreen-capture
+  CARGO_TARGET_DIR="$TARGET" cargo build -p hull-runtime --example capture_seed
   git rev-parse --short HEAD >"$STAMP"
   echo "built $(cat "$STAMP") app $(stat -f %Sm "$BIN") CLI $(stat -f %Sm "$CLI_BIN")"
   ;;
