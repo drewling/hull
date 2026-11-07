@@ -22,7 +22,7 @@ State: in progress.
 2. Verify membership in the App and release-app control safety.
 3. Complete fallback, mission-cost and combined slice proof; retain the SPEC boxes until evidenced.
 
-Post-merge review of #1774 (5 Nov 2026, merged `f75143cd` outside review-reviewer): no blocking defect. Open: real-model proof for `project.cancel_work` (only scripted tests exist, stated open by main-lead). Open cleanup: `cancel_work`, `replay_cancellation` and `cancellation_command_failure` in `work_outcome.rs` copy `complete_work` with one noun changed, so share one helper.
+Post-merge review of #1774 (5 Nov 2026, merged `f75143cd` outside review-reviewer): no blocking defect. Open: real-model proof for `project.cancel_work` (only scripted tests exist, stated open by main-lead). `core.lint-and-panics` is unifying duplicated completion and cancellation control flow in `work_outcome.rs`, preserving outcome-specific validation, replay, persistence, messages, and uncertain-failure behavior.
 
 ## Spec sections for UI proof (design-designer, 6 Nov 2026)
 
