@@ -909,16 +909,18 @@ impl RenderOnce for ComposerPill {
             self.handlers.send.is_some(),
             self.props.send_disabled_reason.as_deref(),
         );
+        let composer_focus_active = composer_focus_border_active(
+            &self.props,
+            self.handlers.send.is_some(),
+            voice_busy,
+            window,
+            cx,
+        );
         self.configure_send_accessibility_label(&ask, &mut presentation);
         let editor_height =
             px(std::iter::repeat_n(LINE_HEIGHT, presentation.lines).sum::<f32>() + 12.0);
         let id = |suffix: &str| format!("{}.{}", self.props.id_prefix, suffix);
-        let schedule_shortcut = cx
-            .try_global::<KeymapState>()
-            .and_then(|keymap| keymap::display_state_chord(ActionId::ScheduleWork, keymap));
-        let dictate_shortcut = cx
-            .try_global::<KeymapState>()
-            .and_then(|keymap| keymap::display_state_chord(ActionId::Dictate, keymap));
+        let (schedule_shortcut, dictate_shortcut) = toolbar_shortcuts(cx);
         let toolbar = self.toolbar(
             window,
             &theme,
@@ -944,14 +946,18 @@ impl RenderOnce for ComposerPill {
             .p(px(spacing::SM))
             .rounded(px(SURFACE_RADIUS))
             .border_1()
-            .border_color(theme.border)
+            .border_color(if composer_focus_active {
+                theme.accent
+            } else {
+                theme.border
+            })
             .bg(theme.raised)
             .shadow_lg()
             .text_color(theme.text)
             .child(
                 Textarea::new(&self.props.editor)
                     .appearance(true)
-                    .bordered(true)
+                    .bordered(false)
                     .disabled(
                         self.props.sending
                             || matches!(
@@ -995,4 +1001,26 @@ impl RenderOnce for ComposerPill {
             self.handlers.capture_key_down,
         )
     }
+}
+
+fn composer_focus_border_active(
+    props: &ComposerPillProps,
+    has_send_handler: bool,
+    voice_busy: bool,
+    window: &Window,
+    cx: &mut App,
+) -> bool {
+    props.editor.read(cx).focus_handle(cx).is_focused(window)
+        && !props.sending
+        && !voice_busy
+        && has_send_handler
+        && props.send_disabled_reason.is_none()
+}
+
+fn toolbar_shortcuts(cx: &App) -> (Option<String>, Option<String>) {
+    let keymap = cx.try_global::<KeymapState>();
+    (
+        keymap.and_then(|keymap| keymap::display_state_chord(ActionId::ScheduleWork, keymap)),
+        keymap.and_then(|keymap| keymap::display_state_chord(ActionId::Dictate, keymap)),
+    )
 }
