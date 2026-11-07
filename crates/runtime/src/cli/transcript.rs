@@ -285,7 +285,11 @@ pub(super) async fn pipe_assistant_transcript(
         }
         if !message_text.is_empty() {
             assistant_messages.push(json!({"type": "message", "text": message_text}));
-            answer_artifact = Some(block.artifact);
+            answer_artifact = Some(
+                runtime
+                    .write_message_artifact(project, run, block.sequence, &block.message)
+                    .await?,
+            );
         }
     }
     let answer = assistant_messages
