@@ -167,6 +167,10 @@ impl AppShell {
     }
 
     pub(super) fn open_routines(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.snapshot.screen == AppScreen::NoProject {
+            self.show_project_home(cx);
+            return;
+        }
         let Some(data) = self.runtime_data.clone() else {
             self.new_work_notice = Some("Connect Hull to view routines".to_owned());
             cx.notify();

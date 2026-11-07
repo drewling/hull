@@ -1,7 +1,10 @@
 //! Shared, project-scoped model selection for both composer surfaces.
 use gpui::{AppContext, Context, Entity};
 use hull_core::{SeatId, SeatModelSelectionOutcome, SeatModelTarget};
-use hull_runtime::{HostProviderRouteSettings, SeatModelRouteStatus, SeatModelSelectionView};
+use hull_runtime::{
+    HostProviderRouteSettings, SeatModelRouteStatus, SeatModelSelectionView,
+    SeatModelUnavailableReason,
+};
 
 pub(crate) const LOADING_MODEL_STATUS: &str = "Loading saved model selection…";
 use std::future::Future;
@@ -310,6 +313,16 @@ impl ModelPicker {
     /// New Work waits for the first model selection before it can send.
     pub fn first_load_blocker(&self) -> Option<&'static str> {
         (self.loading && self.selection.is_none()).then_some("Waiting for the model to load.")
+    }
+
+    pub fn unavailable_reason(&self) -> Option<SeatModelUnavailableReason> {
+        self.selection
+            .as_ref()
+            .and_then(|selection| match &selection.current_route {
+                SeatModelRouteStatus::Unavailable { reason } => Some(reason),
+                SeatModelRouteStatus::Configured { .. } => None,
+            })
+            .copied()
     }
 
     pub fn label(&self) -> String {

@@ -29,7 +29,7 @@ pub(super) fn load_unsettled_effects(
     let query_limit = i64::try_from(limit.saturating_add(1))
         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
     let mut statement = transaction.prepare(
-        "SELECT attempt_id,effect_id,call_id,tool_name,arguments_hash,state,outcome_json,dispatch_seat,dispatch_generation FROM effects WHERE run_id=?1 AND state IN ('intent','dispatched','unknown') ORDER BY rowid LIMIT ?2",
+        "SELECT attempt_id,effect_id,call_id,tool_name,arguments_hash,state,outcome_json,dispatch_seat FROM effects WHERE run_id=?1 AND state IN ('intent','dispatched','unknown') ORDER BY rowid LIMIT ?2",
     )?;
     let rows = statement.query_map(params![run.to_string(), query_limit], |row| {
         Ok((
@@ -41,7 +41,6 @@ pub(super) fn load_unsettled_effects(
             row.get::<_, String>(5)?,
             row.get::<_, Option<String>>(6)?,
             row.get::<_, Option<String>>(7)?,
-            row.get::<_, Option<i64>>(8)?,
         ))
     })?;
     let mut effects = Vec::new();
@@ -49,25 +48,14 @@ pub(super) fn load_unsettled_effects(
         if effects.len() == limit {
             return Err(StoreError::LimitExceeded);
         }
-        let (attempt, effect, call, tool, hash, persisted_state, outcome, seat, generation) = row?;
+        let (attempt, effect, call, tool, hash, persisted_state, outcome, seat) = row?;
         let persisted_state = parse_effect_state(&persisted_state)?;
         let state = if persisted_state == EffectState::Dispatched {
             EffectState::Unknown
         } else {
             persisted_state
         };
-        let dispatch_fence = seat
-            .zip(generation)
-            .map(|(seat, generation)| -> Result<OwnerFence, StoreError> {
-                Ok(OwnerFence::new(
-                    parse_id(&seat)?,
-                    Generation::new(u64::try_from(generation).map_err(|source| {
-                        StoreError::caused(StoreError::MalformedRecord, source)
-                    })?)
-                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-                ))
-            })
-            .transpose()?;
+        let dispatch_seat = seat.map(|seat| parse_id(&seat)).transpose()?;
         effects.push(EffectRecord {
             run,
             attempt: parse_id(&attempt)?,
@@ -80,7 +68,7 @@ pub(super) fn load_unsettled_effects(
             outcome: outcome
                 .map(|json| serde_json::from_str(&json))
                 .transpose()?,
-            dispatch_fence,
+            dispatch_seat,
         });
     }
     Ok(effects)
@@ -303,8 +291,8 @@ pub(super) fn validate_run_terminal_fence(
         Err(error) => return Err(error),
     };
     if let Some(attempt) = current_attempt {
-        let (attempt_state, attempt_fence) = load_attempt_fence(transaction, run, &attempt)?;
-        if attempt_fence != fence {
+        let (attempt_state, attempt_owner) = load_attempt_owner(transaction, run, &attempt)?;
+        if attempt_owner != fence.seat {
             return Err(StoreError::WrongOwner);
         }
         if attempt_state == "running" {
@@ -392,10 +380,10 @@ pub(super) fn validate_run_recovery_fence(
     }
     let task_id = parse_id::<TaskId>(&task)?;
     if let Some(current_attempt) = current_attempt {
-        let (attempt_state, attempt_fence) =
-            load_attempt_fence(transaction, run, &current_attempt)?;
-        if attempt_fence.seat != persisted_owner
-            || attempt_fence.seat != fence.seat
+        let (attempt_state, attempt_owner) =
+            load_attempt_owner(transaction, run, &current_attempt)?;
+        if attempt_owner != persisted_owner
+            || attempt_owner != fence.seat
             || match attempt {
                 Some(attempt) => {
                     current_attempt != attempt.to_string() || attempt_state != "running"
@@ -439,9 +427,9 @@ pub(super) fn validate_run_attempt_fence(
     if state != "running" {
         return Err(StoreError::InvalidTransition);
     }
-    let (attempt_state, attempt_fence) =
-        load_attempt_fence(transaction, run, &attempt.to_string())?;
-    if attempt_state != "running" || attempt_fence != fence {
+    let (attempt_state, attempt_owner) =
+        load_attempt_owner(transaction, run, &attempt.to_string())?;
+    if attempt_state != "running" || attempt_owner != fence.seat {
         return Err(StoreError::WrongOwner);
     }
     if let Some(current_attempt) = current_attempt {
@@ -486,8 +474,8 @@ pub(super) fn validate_completed_outcome_attempt_fence(
     if state != "running" || current_attempt.as_deref() != Some(attempt_text.as_str()) {
         return Err(StoreError::WrongOwner);
     }
-    let (attempt_state, attempt_fence) = load_attempt_fence(transaction, run, &attempt_text)?;
-    if attempt_state != "running" || attempt_fence != fence {
+    let (attempt_state, attempt_owner) = load_attempt_owner(transaction, run, &attempt_text)?;
+    if attempt_state != "running" || attempt_owner != fence.seat {
         return Err(StoreError::WrongOwner);
     }
     let another_running_attempt: bool = transaction.query_row(
@@ -549,26 +537,22 @@ fn validate_source_lineage(
     }
 }
 
-fn load_attempt_fence(
+fn load_attempt_owner(
     transaction: &Transaction<'_>,
     run: RunId,
     attempt: &str,
-) -> Result<(String, OwnerFence), StoreError> {
-    let row: Option<(String, String, i64)> = transaction
+) -> Result<(String, SeatId), StoreError> {
+    let row: Option<(String, String)> = transaction
         .query_row(
-            "SELECT state,owner_seat,owner_generation FROM attempts WHERE run_id=?1 AND attempt_id=?2",
+            "SELECT state,owner_seat FROM attempts WHERE run_id=?1 AND attempt_id=?2",
             params![run.to_string(), attempt],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
-    let Some((state, seat, generation)) = row else {
+    let Some((state, seat)) = row else {
         return Err(StoreError::AttemptNotFound);
     };
-    let generation = u64::try_from(generation)
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-    let generation = Generation::new(generation)
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-    Ok((state, OwnerFence::new(parse_id(&seat)?, generation)))
+    Ok((state, parse_id(&seat)?))
 }
 
 fn persisted_run_fence(owner: &str, generation: i64) -> Result<OwnerFence, StoreError> {

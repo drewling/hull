@@ -148,13 +148,12 @@ fn insert_running_attempt(
     dispatch_certainty: Option<&'static str>,
 ) -> Result<(), StoreError> {
     transaction.execute(
-        "INSERT INTO attempts(run_id,attempt_id,state,route_json,owner_seat,owner_generation,provider_dispatch_certainty) VALUES(?1,?2,'running',?3,?4,?5,?6)",
+        "INSERT INTO attempts(run_id,attempt_id,state,route_json,owner_seat,provider_dispatch_certainty) VALUES(?1,?2,'running',?3,?4,?5)",
         params![
             run.to_string(),
             attempt.to_string(),
             serde_json::to_string(route)?,
             fence.seat.to_string(),
-            i64::try_from(fence.generation.get()).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
             dispatch_certainty,
         ],
     )?;

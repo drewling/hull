@@ -36,7 +36,7 @@ use hull_core::{AttemptId, ContentBlock, RunId, TaskId};
 #[cfg(target_os = "macos")]
 use hull_core::{DraftRevision, VoiceTargetId};
 use hull_core::{ProjectId, SeatId};
-use hull_runtime::ProjectListItem;
+use hull_runtime::{PROVIDER_CHECK_FAILED_MESSAGE, ProjectListItem, SeatModelUnavailableReason};
 
 use crate::{
     composer_pill::{
@@ -53,8 +53,32 @@ use crate::{
 
 const PROJECT_PAGE_SIZE: usize = 500;
 const MAX_TITLE_CHARS: usize = 96;
-const MODEL_ROUTE_UNAVAILABLE_MESSAGE: &str =
-    "This model route is unavailable. Sign in or choose another model.";
+const MODEL_ROUTE_UNAVAILABLE_MESSAGE: &str = "Choose a model first.";
+
+fn unavailable_model_status(picker: &model_picker::ModelPicker) -> String {
+    unavailable_model_reason(picker.unavailable_reason()).to_owned()
+}
+
+fn unavailable_model_reason(reason: Option<SeatModelUnavailableReason>) -> &'static str {
+    match reason {
+        Some(SeatModelUnavailableReason::HostRouteSettingsUnavailable) => {
+            PROVIDER_CHECK_FAILED_MESSAGE
+        }
+        Some(SeatModelUnavailableReason::NoHostDefault) => {
+            "No default provider route is configured."
+        }
+        Some(SeatModelUnavailableReason::RouteRemoved) => {
+            "The saved provider route is no longer available."
+        }
+        Some(SeatModelUnavailableReason::RouteSourceChanged) => {
+            "Provider routing settings changed."
+        }
+        Some(SeatModelUnavailableReason::ProviderRegistrationMissing) => {
+            "The saved provider is not available."
+        }
+        None => "The saved model route is unavailable.",
+    }
+}
 
 fn unavailable_model_send_blocker(
     chip_state: ModelChipState,
@@ -162,6 +186,7 @@ pub(crate) struct NewWorkComposer {
     shell: gpui::WeakEntity<AppShell>,
     editor: Entity<TextareaState>,
     window_handle: gpui::AnyWindowHandle,
+    schedule_focus: FocusHandle,
     routine_focus: FocusHandle,
     focus_handles: ComposerPillFocusHandles,
     _editor_subscription: Subscription,
@@ -226,7 +251,7 @@ impl NewWorkComposer {
         cx.notify();
     }
 
-    pub(crate) fn toggle_routine(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn set_routine_intent(&mut self, routine_intent: bool, cx: &mut Context<Self>) {
         let Some(project) = self.status.selected_project else {
             self.status.error = Some("Choose a project before selecting routine intent.".into());
             self.submit_attempted = true;
@@ -237,7 +262,7 @@ impl NewWorkComposer {
             project: Some(project),
             ..WorkDraft::default()
         });
-        draft.routine_intent = !draft.routine_intent;
+        draft.routine_intent = routine_intent;
         self.status.error = None;
         self.submit_attempted = false;
         cx.notify();
@@ -259,7 +284,7 @@ impl NewWorkComposer {
         if let Some(reason) = draft.validation_reason(self.status.projects_loaded, true) {
             return Some(reason);
         }
-        (!draft.routine_intent && self.model_picker_seat().is_none())
+        (!draft.routine_intent && self.has_authoritatively_empty_roster())
             .then(|| self.data.default_route_presentation().disabled_reason)
             .flatten()
             .map(|_| "Check provider sign-in and route settings")
@@ -275,16 +300,20 @@ impl NewWorkComposer {
             .projects
             .iter()
             .find(|item| Some(item.id) == self.status.selected_project);
-        let project_name = project.map_or_else(
-            || {
-                if self.status.selected_project.is_some() {
-                    self.data.project_name().to_owned()
-                } else {
-                    "Choose project".to_owned()
-                }
-            },
-            |item| item.name.clone(),
-        );
+        let project_name = if self.status.projects_loaded && self.status.projects.is_empty() {
+            "No project".to_owned()
+        } else {
+            project.map_or_else(
+                || {
+                    if self.status.selected_project.is_some() {
+                        self.data.project_name().to_owned()
+                    } else {
+                        "Choose project".to_owned()
+                    }
+                },
+                |item| item.name.clone(),
+            )
+        };
         let draft = self
             .status
             .selected_project
@@ -298,13 +327,14 @@ impl NewWorkComposer {
             self.submit_attempted,
         );
         let default_route = self.data.default_route_presentation();
-        let seat_label = draft
+        let seat_name = draft
             .seat
             .and_then(|seat| self.status.seats.iter().find(|item| item.seat == seat))
             .map_or_else(|| "Auto".to_owned(), |seat| seat.display_name.clone());
-        let send_disabled_reason = if !draft.routine_intent && self.model_picker_seat().is_none() {
-            // Existing seats resolve their saved selection at Runtime admission.
-            // Only a newly created seat necessarily uses the host default.
+        let seat_label = format!("Seat · {seat_name}");
+        let has_authoritatively_empty_roster = self.has_authoritatively_empty_roster();
+        let send_disabled_reason = if !draft.routine_intent && has_authoritatively_empty_roster {
+            // No existing seat can supply its saved route, so a new seat needs the host default.
             default_route.disabled_reason.clone()
         } else {
             None
@@ -409,6 +439,7 @@ impl NewWorkComposer {
             shell,
             editor,
             window_handle: window.window_handle(),
+            schedule_focus: cx.focus_handle(),
             routine_focus: cx.focus_handle(),
             focus_handles: ComposerPillFocusHandles {
                 close: cx.focus_handle(),
@@ -517,6 +548,11 @@ impl NewWorkComposer {
         self.status.routine_notice.take()
     }
 
+    fn has_authoritatively_empty_roster(&self) -> bool {
+        self.status.roster_authority == RosterAuthority::Authoritative
+            && self.status.seats.is_empty()
+    }
+
     fn model_picker_seat(&self) -> Option<SeatId> {
         let project = self.status.selected_project?;
         let selected = self.drafts.get(&project).and_then(|draft| draft.seat);
@@ -525,6 +561,27 @@ impl NewWorkComposer {
             // Auto's final owner is chosen by Store at admission. This first roster seat is only
             // the model picker's display context, never a work-start eligibility decision.
             .or_else(|| self.status.seats.first().map(|seat| seat.seat))
+    }
+
+    fn send_disabled_reason(
+        &self,
+        picker: &model_picker::ModelPicker,
+        chip_state: ModelChipState,
+        selected_draft: Option<&WorkDraft>,
+        fallback: Option<String>,
+    ) -> Option<String> {
+        let routine_selected = selected_draft.is_some_and(|draft| draft.routine_intent);
+        let explicit_seat_selected = selected_draft
+            .and_then(|draft| draft.seat)
+            .is_some_and(|seat| self.status.seats.iter().any(|item| item.seat == seat));
+        picker
+            .submission_blocker()
+            .or_else(|| picker.first_load_blocker())
+            .or_else(|| {
+                unavailable_model_send_blocker(chip_state, routine_selected, explicit_seat_selected)
+            })
+            .map(str::to_owned)
+            .or(fallback)
     }
 
     fn set_model_menu_open(&mut self, open: bool, cx: &mut Context<Self>) {
@@ -558,7 +615,7 @@ impl NewWorkComposer {
             examples: NEW_WORK_EXAMPLES
                 .iter()
                 .map(|example| {
-                    let ask = (*example).to_owned();
+                    let ask = example.1.to_owned();
                     Rc::new(cx.listener(move |this, _, window, cx| {
                         this.fill_example(&ask, window, cx);
                     })) as crate::composer_pill::Listener
@@ -580,13 +637,17 @@ impl NewWorkComposer {
             open_provider_settings: Some(Rc::new(cx.listener(|_, _, window, cx| {
                 window.dispatch_action(Box::new(crate::keymap::OpenSettings), cx);
             }))),
-            schedule: None,
-            schedule_key: None,
+            schedule: Some(Rc::new(
+                cx.listener(|this, _, _, cx| this.set_routine_intent(true, cx)),
+            )),
+            schedule_key: Some(Rc::new(
+                cx.listener(|this, _, _, cx| this.set_routine_intent(true, cx)),
+            )),
             routine: Some(Rc::new(
-                cx.listener(|this, _, _, cx| this.toggle_routine(cx)),
+                cx.listener(|this, _, _, cx| this.set_routine_intent(false, cx)),
             )),
             routine_key: Some(Rc::new(
-                cx.listener(|this, _, _, cx| this.toggle_routine(cx)),
+                cx.listener(|this, _, _, cx| this.set_routine_intent(false, cx)),
             )),
             send: Some(Rc::new(cx.listener(|this, _, _, cx| this.begin_submit(cx)))),
             retry: Some(Rc::new(cx.listener(|this, _, _, cx| {
@@ -639,12 +700,110 @@ impl NewWorkComposer {
             key_down: None,
         }
     }
+
+    fn composer_pill(&mut self, theme: &Theme, cx: &mut Context<Self>) -> ComposerPill {
+        let seat = self.model_picker_seat();
+        let preview_seat_name = seat
+            .as_ref()
+            .and_then(|selected| self.status.seats.iter().find(|item| &item.seat == selected))
+            .map(|item| item.display_name.clone());
+        let data = self.data.for_project(
+            self.status.selected_project.unwrap_or(self.data.project()),
+            self.data.project_name(),
+        );
+        self.model_picker
+            .update(cx, |picker, cx| picker.set_target(data, seat, cx));
+        let presentation = self.presentation();
+        let handlers = Self::render_handlers(cx);
+        let model_picker = self.model_picker.read(cx);
+        let model_chip_state = model_picker.chip_state();
+        let selected_draft = self
+            .status
+            .selected_project
+            .and_then(|project| self.drafts.get(&project));
+        let explicit_seat_selected = selected_draft
+            .and_then(|draft| draft.seat)
+            .is_some_and(|seat| self.status.seats.iter().any(|item| item.seat == seat));
+        let model_status = model_status(
+            model_picker,
+            (!explicit_seat_selected)
+                .then_some(preview_seat_name.as_deref())
+                .flatten(),
+        );
+        let routine_selected = selected_draft.is_some_and(|draft| draft.routine_intent);
+        let pill = ComposerPill::new(ComposerPillProps {
+            id_prefix: "new-work".to_owned(),
+            title: Some("New work".to_owned()),
+            show_examples: true,
+            editor: self.editor.clone(),
+            input_label: "Describe the work".to_owned(),
+            input_size: TITLE_SIZE,
+            send_label: "Send work".to_owned(),
+            empty_send_label: "Send work unavailable: Write a task to start".to_owned(),
+            project: Some(presentation.project_name),
+            max_width: COMPOSER_MAX_WIDTH,
+            show_schedule: true,
+            show_routine: true,
+            routine_selected,
+            seat: Some(presentation.seat_label),
+            show_model_chip: true,
+            model: model_picker.label(),
+            model_chip_state,
+            model_status_quiet: model_chip_state == ModelChipState::Unavailable
+                && !explicit_seat_selected,
+            model_status,
+            reserve_model_status_line: true,
+            model_choices: model_picker.choices(),
+            model_menu_open: model_picker.open,
+            model_menu: model_picker.menu.clone(),
+            model_menu_status: model_menu_status(model_picker),
+            recovery_notice: None,
+            error: model_picker.error.clone().or(presentation.error),
+            notice: self.status.routine_notice.clone(),
+            send_disabled_reason: self.send_disabled_reason(
+                model_picker,
+                model_chip_state,
+                selected_draft,
+                presentation.send_disabled_reason,
+            ),
+            progress: presentation.progress,
+            sending: self.status.submitting,
+            model_picker_enabled: true,
+            theme: *theme,
+            schedule_focus: self.schedule_focus.clone(),
+            routine_focus: self.routine_focus.clone(),
+            focus_handles: self.focus_handles.clone(),
+            focus_mode: ComposerFocusMode::Modal,
+        })
+        .handlers(handlers);
+        #[cfg(target_os = "macos")]
+        let pill = {
+            let (state, status) = self.voice_control_presentation();
+            pill.voice_controls(state, status)
+                .recording_cancel_visibility(
+                    crate::voice_controls::RecordingCancelVisibility::Hidden,
+                )
+        };
+        pill
+    }
 }
 
-fn model_status(picker: &model_picker::ModelPicker) -> Option<String> {
+fn auto_unavailable_model_status(seat_name: &str) -> String {
+    format!(
+        "{seat_name}'s model route is unavailable. Auto picks the seat when the work is accepted."
+    )
+}
+
+fn model_status(
+    picker: &model_picker::ModelPicker,
+    auto_preview_seat_name: Option<&str>,
+) -> Option<String> {
     match picker.chip_state() {
         ModelChipState::Loading => None,
-        ModelChipState::Unavailable => Some("The saved model route is unavailable.".to_owned()),
+        ModelChipState::Unavailable => Some(auto_preview_seat_name.map_or_else(
+            || unavailable_model_status(picker),
+            auto_unavailable_model_status,
+        )),
         ModelChipState::Ready => picker.notice(),
     }
 }
@@ -666,71 +825,7 @@ impl Render for NewWorkComposer {
             crate::theme::effective_appearance(window.appearance()),
             false,
         );
-        let seat = self.model_picker_seat();
-        let data = self.data.for_project(
-            self.status.selected_project.unwrap_or(self.data.project()),
-            self.data.project_name(),
-        );
-        self.model_picker
-            .update(cx, |picker, cx| picker.set_target(data, seat, cx));
-        let presentation = self.presentation();
-        let handlers = Self::render_handlers(cx);
-        let model_picker = self.model_picker.read(cx);
-        let model_chip_state = model_picker.chip_state();
-        let model_status = model_status(model_picker);
-        let pill = ComposerPill::new(ComposerPillProps {
-            id_prefix: "new-work".to_owned(),
-            title: Some("New work".to_owned()),
-            show_examples: true,
-            editor: self.editor.clone(),
-            input_label: "Describe the work".to_owned(),
-            input_size: TITLE_SIZE,
-            send_label: "Send work".to_owned(),
-            empty_send_label: "Send work unavailable: Write a task to start".to_owned(),
-            project: Some(presentation.project_name),
-            max_width: COMPOSER_MAX_WIDTH,
-            show_schedule: false,
-            show_routine: true,
-            routine_selected: self
-                .status
-                .selected_project
-                .and_then(|project| self.drafts.get(&project))
-                .is_some_and(|draft| draft.routine_intent),
-            seat: Some(presentation.seat_label),
-            model: model_picker.label(),
-            model_chip_state,
-            model_status,
-            reserve_model_status_line: true,
-            model_choices: model_picker.choices(),
-            model_menu_open: model_picker.open,
-            model_menu: model_picker.menu.clone(),
-            model_menu_status: model_menu_status(model_picker),
-            recovery_notice: None,
-            error: model_picker.error.clone().or(presentation.error),
-            notice: self.status.routine_notice.clone(),
-            send_disabled_reason: model_picker
-                .submission_blocker()
-                .or_else(|| model_picker.first_load_blocker())
-                .map(str::to_owned)
-                .or(presentation.send_disabled_reason),
-            progress: presentation.progress,
-            sending: self.status.submitting,
-            model_picker_enabled: true,
-            theme,
-            schedule_focus: self.routine_focus.clone(),
-            routine_focus: self.routine_focus.clone(),
-            focus_handles: self.focus_handles.clone(),
-            focus_mode: ComposerFocusMode::Modal,
-        })
-        .handlers(handlers);
-        #[cfg(target_os = "macos")]
-        let pill = {
-            let (state, status) = self.voice_control_presentation();
-            pill.voice_controls(state, status)
-                .recording_cancel_visibility(
-                    crate::voice_controls::RecordingCancelVisibility::Hidden,
-                )
-        };
+        let pill = self.composer_pill(&theme, cx);
         div()
             .absolute()
             .top(px(0.))
@@ -739,7 +834,7 @@ impl Render for NewWorkComposer {
             .flex()
             .items_center()
             .justify_center()
-            .bg(theme.overlay_scrim)
+            .bg(theme.overlay_scrim_strong)
             .occlude()
             .on_mouse_down(
                 MouseButton::Left,
@@ -763,5 +858,864 @@ impl Render for NewWorkComposer {
 }
 
 #[cfg(test)]
-#[path = "new_work/tests.rs"]
-mod tests;
+mod tests {
+    use super::*;
+    #[test]
+    fn auto_route_unavailable_status_names_the_preview_seat_without_claiming_fallback() {
+        assert_eq!(
+            auto_unavailable_model_status("Builder"),
+            "Builder's model route is unavailable. Auto picks the seat when the work is accepted."
+        );
+    }
+
+    #[test]
+    fn unavailable_route_copy_names_the_issue_without_claiming_a_fallback() {
+        assert_eq!(
+            unavailable_model_reason(Some(
+                SeatModelUnavailableReason::HostRouteSettingsUnavailable
+            )),
+            PROVIDER_CHECK_FAILED_MESSAGE
+        );
+        assert_eq!(
+            unavailable_model_reason(Some(SeatModelUnavailableReason::NoHostDefault)),
+            "No default provider route is configured."
+        );
+        assert_eq!(
+            unavailable_model_reason(Some(SeatModelUnavailableReason::RouteRemoved)),
+            "The saved provider route is no longer available."
+        );
+        assert!(
+            !unavailable_model_reason(Some(SeatModelUnavailableReason::NoHostDefault))
+                .contains("Auto")
+        );
+        assert_eq!(MODEL_ROUTE_UNAVAILABLE_MESSAGE, "Choose a model first.");
+    }
+
+    #[test]
+    fn unavailable_model_route_blocks_explicit_run_now_but_not_auto_or_routines() {
+        assert_eq!(
+            unavailable_model_send_blocker(ModelChipState::Unavailable, false, true),
+            Some(MODEL_ROUTE_UNAVAILABLE_MESSAGE)
+        );
+        assert_eq!(
+            unavailable_model_send_blocker(ModelChipState::Unavailable, false, false),
+            None
+        );
+        assert_eq!(
+            unavailable_model_send_blocker(ModelChipState::Unavailable, true, true),
+            None
+        );
+        assert_eq!(
+            unavailable_model_send_blocker(ModelChipState::Ready, false, true),
+            None
+        );
+        assert_eq!(
+            unavailable_model_send_blocker(ModelChipState::Loading, false, true),
+            None
+        );
+    }
+
+    #[gpui::test]
+    fn missing_default_route_reason_waits_for_authoritative_empty_roster(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(gpui_kit::init);
+        test_cx.update(|cx| cx.set_global(KeymapState::default()));
+        let (_root, _executor, data) = close_test_data();
+        let project = data.project();
+        let (harness, window) = close_test_harness(test_cx, &data);
+        let composer = window.update(|_, cx| harness.read(cx).composer.clone());
+        window.update(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.status.selected_project = Some(project);
+                composer.status.projects = vec![ProjectListItem {
+                    id: project,
+                    name: data.project_name().to_owned(),
+                    root: None,
+                    created_at: None,
+                    order: 0,
+                    archived_at: None,
+                }];
+                composer.status.projects_loaded = true;
+                composer.status.roster_authority = RosterAuthority::Loading;
+                composer.status.seats.clear();
+                let draft = composer.drafts.entry(project).or_insert_with(|| WorkDraft {
+                    project: Some(project),
+                    ..WorkDraft::default()
+                });
+                draft.ask = "Fix the bug".to_owned();
+                composer.editor.update(cx, |editor, cx| {
+                    editor.set_value("Fix the bug".to_owned(), window, cx);
+                });
+            });
+        });
+
+        let loading_reason =
+            window.update(|_, cx| composer.read(cx).presentation().send_disabled_reason);
+        assert_eq!(loading_reason, None);
+        assert_eq!(
+            window.update(|_, cx| composer.read(cx).palette_start_reason()),
+            None
+        );
+
+        window.update(|_, cx| {
+            composer.update(cx, |composer, _| {
+                composer.status.roster_authority = RosterAuthority::Unknown;
+            });
+        });
+        assert_eq!(
+            window.update(|_, cx| composer.read(cx).presentation().send_disabled_reason),
+            None
+        );
+        assert_eq!(
+            window.update(|_, cx| composer.read(cx).palette_start_reason()),
+            None
+        );
+
+        window.update(|_, cx| {
+            composer.update(cx, |composer, _| {
+                composer.status.roster_authority = RosterAuthority::Authoritative;
+            });
+        });
+        let empty_roster_reason =
+            window.update(|_, cx| composer.read(cx).presentation().send_disabled_reason);
+
+        assert_eq!(
+            empty_roster_reason.as_deref(),
+            Some("No default provider route is configured.")
+        );
+        assert_eq!(
+            window.update(|_, cx| composer.read(cx).palette_start_reason()),
+            Some("Check provider sign-in and route settings")
+        );
+
+        window.update(|_window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.status.roster_authority = RosterAuthority::Loading;
+                composer.begin_submit(cx);
+                assert!(composer.status.pending.is_some());
+                assert!(composer.status.submitting);
+                assert_eq!(composer.status.error, None);
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn loaded_empty_projects_reject_the_fallback_project_before_submission(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(gpui_kit::init);
+        test_cx.update(|cx| cx.set_global(KeymapState::default()));
+        let (_root, _executor, data) = close_test_data();
+        let fallback_project = data.project();
+        let (harness, window) = close_test_harness(test_cx, &data);
+        let composer = window.update(|_, cx| harness.read(cx).composer.clone());
+
+        window.update(|_, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.status.selected_project = Some(fallback_project);
+                composer.status.projects.clear();
+                composer.status.projects_loaded = true;
+                assert_eq!(composer.presentation().project_name, "No project");
+                composer.drafts.insert(
+                    fallback_project,
+                    WorkDraft {
+                        project: Some(fallback_project),
+                        ask: "Write a short note".to_owned(),
+                        ..WorkDraft::default()
+                    },
+                );
+                composer.begin_submit(cx);
+            });
+        });
+
+        window.update(|_, cx| {
+            let composer = composer.read(cx);
+            assert!(composer.status.pending.is_none());
+            assert!(!composer.status.submitting);
+            assert_eq!(
+                composer.status.error.as_deref(),
+                Some("Choose a project before starting work.")
+            );
+        });
+    }
+
+    pub(super) struct ComposerCloseHarness {
+        shell: Entity<AppShell>,
+        pub(super) composer: Entity<NewWorkComposer>,
+    }
+
+    impl Render for ComposerCloseHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .child(self.shell.clone())
+                .child(self.composer.clone())
+        }
+    }
+
+    pub(super) fn close_test_data() -> (
+        tempfile::TempDir,
+        tokio::runtime::Runtime,
+        RuntimeProjectData,
+    ) {
+        let root = tempfile::tempdir().expect("test data directory");
+        let executor = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("test runtime executor");
+        let runtime = hull_runtime::Runtime::new(
+            hull_runtime::Store::open(root.path().join("hull.sqlite")).expect("test store"),
+            root.path().join("artifacts"),
+            vec![],
+            vec![],
+        )
+        .expect("test runtime");
+        let project = ProjectId::new();
+        let data =
+            RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Focus test");
+        (root, executor, data)
+    }
+
+    pub(super) fn close_test_harness<'a>(
+        test_cx: &'a mut gpui::TestAppContext,
+        data: &RuntimeProjectData,
+    ) -> (
+        Entity<ComposerCloseHarness>,
+        &'a mut gpui::VisualTestContext,
+    ) {
+        test_cx.add_window_view(|window, cx| {
+            let shell = cx.new(|cx| {
+                AppShell::new(
+                    window,
+                    cx,
+                    crate::launch::AppLaunch {
+                        data_dir: None,
+                        fixture: Some(crate::fixtures::fixture_snapshot(
+                            crate::fixtures::AppScreen::NoSeats,
+                        )),
+                    },
+                )
+            });
+            let shell_ref = shell.downgrade();
+            let composer = cx.new(|cx| {
+                let mut composer =
+                    NewWorkComposer::new_closed_for_test(data.clone(), shell_ref, window, cx);
+                composer.open = true;
+                composer.focus_editor(window, cx);
+                composer
+            });
+            ComposerCloseHarness { shell, composer }
+        })
+    }
+
+    #[gpui::test]
+    fn escape_closes_composer_and_restores_shell_focus(test_cx: &mut gpui::TestAppContext) {
+        test_cx.update(gpui_kit::init);
+        test_cx.update(|cx| cx.set_global(KeymapState::default()));
+        let (_root, _executor, data) = close_test_data();
+        let (harness, window) = close_test_harness(test_cx, &data);
+
+        window.simulate_keystrokes("escape");
+
+        window.update(|window, cx| {
+            let harness = harness.read(cx);
+            assert!(!harness.composer.read(cx).is_open());
+            assert!(
+                harness
+                    .shell
+                    .read(cx)
+                    .focus_handle
+                    .contains_focused(window, cx)
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn example_fills_the_selected_project_draft(test_cx: &mut gpui::TestAppContext) {
+        test_cx.update(gpui_kit::init);
+        let (_root, _executor, data) = close_test_data();
+        let project = data.project();
+        let (harness, window) = close_test_harness(test_cx, &data);
+        let composer = window.update(|_, cx| harness.read(cx).composer.clone());
+
+        window.update(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.status.selected_project = Some(project);
+                composer.fill_example("Fix this bug: ", window, cx);
+                assert_eq!(composer.editor.read(cx).value(), "Fix this bug: ");
+                let draft = composer.drafts.get(&project).expect("selected draft");
+                assert_eq!(draft.ask, "Fix this bug: ");
+                assert!(draft.command_instruction.is_none());
+                assert!(!composer.status.submitting);
+            });
+        });
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn simulated_dictate_shortcut_does_not_dispatch_new_work_capture() {
+        crate::voice_controls::run_capture_fixture_child(
+            "shell::runtime_data::bootstrap::new_work::tests::simulated_dictate_shortcut_child",
+            "ready",
+        );
+    }
+
+    #[gpui::test]
+    #[ignore = "subprocess helper isolates the process-global voice preview fixture"]
+    #[cfg(target_os = "macos")]
+    fn simulated_dictate_shortcut_child(test_cx: &mut gpui::TestAppContext) {
+        use hull_runtime::{Runtime, Store};
+
+        test_cx.executor().allow_parking();
+        test_cx.update(gpui_kit::init);
+        test_cx.update(|cx| {
+            cx.set_global(KeymapState::default());
+            cx.set_global(crate::voice_preferences::VoicePreferences {
+                hold_to_talk: false,
+            });
+        });
+        let root = tempfile::tempdir().expect("voice keyboard test directory");
+        let executor = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("voice keyboard test executor");
+        let project = ProjectId::new();
+        let runtime = Runtime::new(
+            Store::open(root.path().join("hull.sqlite")).expect("voice keyboard test store"),
+            root.path().join("artifacts"),
+            vec![],
+            vec![],
+        )
+        .expect("voice keyboard test runtime");
+        assert!(!runtime.voice_model_assets_present().unwrap());
+        let data = RuntimeProjectData::for_test(
+            runtime,
+            executor.handle().clone(),
+            project,
+            "Keyboard preview test",
+        );
+        let (harness, window) = close_test_harness(test_cx, &data);
+        let composer = window.update(|_, cx| harness.read(cx).composer.clone());
+        window.update(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.open_for_project(project, "Keyboard preview test", window, cx);
+            });
+        });
+
+        window.simulate_keystrokes("cmd-shift-d");
+        window.run_until_parked();
+        window.update(|_, cx| {
+            let composer = harness.read(cx).composer.read(cx);
+            assert!(
+                composer.voice.attempt > 0,
+                "Dictate shortcut reached New Work"
+            );
+            assert!(matches!(composer.voice.state, VoiceState::Idle));
+            assert!(composer.voice.context.is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn model_picker_retry_reopens_picker_without_submitting_work(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(gpui_kit::init);
+        test_cx.update(|cx| cx.set_global(KeymapState::default()));
+        let (_root, _executor, data) = close_test_data();
+        let (harness, window) = close_test_harness(test_cx, &data);
+
+        let composer = window.update(|_, cx| harness.read(cx).composer.clone());
+        window.update(|_, cx| {
+            let picker = composer.read(cx).model_picker.clone();
+            picker.update(cx, |picker, cx| {
+                picker.error =
+                    Some("Could not load the saved model selection. Try again.".to_owned());
+                cx.notify();
+            });
+        });
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        let retry = window
+            .debug_bounds("composer-retry")
+            .expect("picker error exposes a Retry button");
+        window.simulate_click(retry.center(), gpui::Modifiers::default());
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        window.update(|window, cx| {
+            let composer = composer.read(cx);
+            assert!(composer.model_picker.read(cx).open);
+            assert!(composer.status.pending.is_none());
+            let menu = composer
+                .model_picker
+                .read(cx)
+                .menu
+                .borrow()
+                .clone()
+                .expect("Retry reopens the model menu");
+            assert!(menu.focus_handle(cx).is_focused(window));
+        });
+    }
+
+    #[gpui::test]
+    fn tab_traverses_composer_controls_and_escape_restores_shell_focus(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(gpui_kit::init);
+        test_cx.update(|cx| cx.set_global(KeymapState::default()));
+        let (_root, _executor, data) = close_test_data();
+        let (harness, window) = close_test_harness(test_cx, &data);
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        let (
+            close_focus,
+            editor_focus,
+            routine_focus,
+            schedule_focus,
+            project_focus,
+            seat_focus,
+            model_focus,
+            voice_focus,
+        ) = window.update(|_, cx| {
+            let composer = harness.read(cx).composer.clone();
+            let composer = composer.read(cx);
+            (
+                composer.focus_handles.close.clone(),
+                composer.editor.read(cx).focus_handle(cx),
+                composer.routine_focus.clone(),
+                composer.schedule_focus.clone(),
+                composer.focus_handles.project.clone(),
+                composer.focus_handles.seat.clone(),
+                composer.focus_handles.model.clone(),
+                composer.focus_handles.voice.clone(),
+            )
+        });
+
+        window.simulate_input("hi");
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            assert_eq!(window.focused(cx).as_ref(), Some(&routine_focus));
+        });
+
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            assert_eq!(window.focused(cx).as_ref(), Some(&schedule_focus));
+        });
+
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            assert_eq!(window.focused(cx).as_ref(), Some(&project_focus));
+        });
+
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            assert_eq!(window.focused(cx).as_ref(), Some(&seat_focus));
+        });
+
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            assert_eq!(window.focused(cx).as_ref(), Some(&model_focus));
+        });
+
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            assert_eq!(window.focused(cx).as_ref(), Some(&voice_focus));
+        });
+
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            assert_eq!(window.focused(cx).as_ref(), Some(&close_focus));
+        });
+
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            assert_eq!(window.focused(cx).as_ref(), Some(&editor_focus));
+        });
+
+        window.simulate_keystrokes("shift-tab");
+        window.update(|window, cx| {
+            assert_eq!(
+                window.focused(cx).as_ref(),
+                Some(&close_focus),
+                "Shift+Tab from the textarea returns to Close"
+            );
+        });
+
+        window.simulate_keystrokes("escape");
+        window.update(|window, cx| {
+            let harness = harness.read(cx);
+            assert!(!harness.composer.read(cx).is_open());
+            assert!(
+                harness
+                    .shell
+                    .read(cx)
+                    .focus_handle
+                    .contains_focused(window, cx)
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn tab_on_an_empty_draft_moves_to_routine_without_inserting_indentation(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(gpui_kit::init);
+        test_cx.update(|cx| cx.set_global(KeymapState::default()));
+        let (_root, _executor, data) = close_test_data();
+        let (harness, window) = close_test_harness(test_cx, &data);
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        let (editor, routine_focus) = window.update(|_, cx| {
+            let composer = harness.read(cx).composer.clone();
+            let composer = composer.read(cx);
+            (composer.editor.clone(), composer.routine_focus.clone())
+        });
+
+        window.simulate_keystrokes("tab");
+
+        window.update(|window, cx| {
+            assert!(
+                editor.read(cx).value().is_empty(),
+                "Tab must not indent the draft"
+            );
+            assert_eq!(window.focused(cx).as_ref(), Some(&routine_focus));
+        });
+    }
+
+    #[gpui::test]
+    fn routine_toggle_space_preserves_the_prompt_and_toggles_mode(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(gpui_kit::init);
+        test_cx.update(|cx| cx.set_global(KeymapState::default()));
+        let (_root, _executor, data) = close_test_data();
+        let project = data.project();
+        let (harness, window) = close_test_harness(test_cx, &data);
+
+        window.update(|window, cx| {
+            let composer = harness.read(cx).composer.clone();
+            composer.update(cx, |composer, cx| {
+                composer.status.selected_project = Some(project);
+                composer.status.projects_loaded = true;
+                let draft = composer.drafts.entry(project).or_insert_with(|| WorkDraft {
+                    project: Some(project),
+                    ..WorkDraft::default()
+                });
+                draft.ask = "Review support tickets monthly".to_owned();
+                composer.editor.update(cx, |editor, cx| {
+                    editor.set_value("Review support tickets monthly".to_owned(), window, cx);
+                });
+                composer.focus_editor(window, cx);
+            });
+        });
+
+        window.update(|_, cx| {
+            let composer = harness.read(cx).composer.read(cx);
+            let draft = composer.drafts.get(&project).expect("project draft exists");
+            assert!(!draft.routine_intent);
+        });
+
+        window.simulate_keystrokes("tab");
+        window.simulate_keystrokes("tab");
+        window.simulate_keystrokes("space");
+
+        window.update(|_, cx| {
+            let composer = harness.read(cx).composer.read(cx);
+            let draft = composer.drafts.get(&project).expect("project draft exists");
+            assert_eq!(draft.ask, "Review support tickets monthly");
+            assert!(draft.routine_intent);
+        });
+    }
+
+    #[gpui::test]
+    fn shift_tab_from_the_textarea_reaches_close(test_cx: &mut gpui::TestAppContext) {
+        test_cx.update(gpui_kit::init);
+        test_cx.update(|cx| cx.set_global(KeymapState::default()));
+        let (_root, _executor, data) = close_test_data();
+        let (harness, window) = close_test_harness(test_cx, &data);
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        let (editor_focus, close_focus) = window.update(|_, cx| {
+            let composer = harness.read(cx).composer.clone();
+            let composer = composer.read(cx);
+            (
+                composer.editor.read(cx).focus_handle(cx),
+                composer.focus_handles.close.clone(),
+            )
+        });
+        window.simulate_input("hi");
+        window.simulate_keystrokes("shift-tab");
+        window.update(|window, cx| {
+            assert_eq!(window.focused(cx).as_ref(), Some(&close_focus));
+            assert!(!editor_focus.contains_focused(window, cx));
+        });
+    }
+
+    #[gpui::test]
+    fn start_work_uses_the_custom_binding_instead_of_the_old_default(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(gpui_kit::init);
+        let keymap_dir = tempfile::tempdir().expect("isolated keymap directory");
+        let mut keymap = KeymapState::with_path(keymap_dir.path().join("keymap.json"));
+        keymap
+            .set(ActionId::StartWork, Some("ctrl-enter".to_owned()))
+            .expect("bind Start work to Control-Enter");
+        let (_root, _executor, data) = close_test_data();
+        let (harness, window) = close_test_harness(test_cx, &data);
+        window.update(|window, cx| {
+            cx.set_global(keymap);
+            let composer = harness.read(cx).composer.clone();
+            composer.update(cx, |composer, cx| composer.focus_editor(window, cx));
+            assert!(
+                composer
+                    .read(cx)
+                    .editor
+                    .read(cx)
+                    .focus_handle(cx)
+                    .contains_focused(window, cx)
+            );
+        });
+
+        window.simulate_keystrokes("cmd-enter");
+        window.update(|_, cx| {
+            assert!(!harness.read(cx).composer.read(cx).submit_attempted);
+        });
+
+        window.simulate_keystrokes("ctrl-enter");
+        window.update(|_, cx| {
+            let composer = harness.read(cx).composer.read(cx);
+            assert!(composer.submit_attempted);
+            assert_eq!(
+                composer.status.error.as_deref(),
+                Some("Choose a project before starting work.")
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn unbinding_start_work_disables_the_old_default_chord(test_cx: &mut gpui::TestAppContext) {
+        test_cx.update(gpui_kit::init);
+        let keymap_dir = tempfile::tempdir().expect("isolated keymap directory");
+        let mut keymap = KeymapState::with_path(keymap_dir.path().join("keymap.json"));
+        keymap
+            .set(ActionId::StartWork, None)
+            .expect("unbind Start work");
+        let (_root, _executor, data) = close_test_data();
+        let (harness, window) = close_test_harness(test_cx, &data);
+        window.update(|window, cx| {
+            cx.set_global(keymap);
+            let composer = harness.read(cx).composer.clone();
+            composer.update(cx, |composer, cx| composer.focus_editor(window, cx));
+            assert!(
+                composer
+                    .read(cx)
+                    .editor
+                    .read(cx)
+                    .focus_handle(cx)
+                    .contains_focused(window, cx)
+            );
+        });
+
+        window.simulate_keystrokes("cmd-enter");
+
+        window.update(|_, cx| {
+            assert!(!harness.read(cx).composer.read(cx).submit_attempted);
+        });
+    }
+
+    #[gpui::test]
+    fn successful_submit_completion_restores_shell_focus(test_cx: &mut gpui::TestAppContext) {
+        test_cx.update(gpui_kit::init);
+        let (_root, _executor, data) = close_test_data();
+        let (harness, window) = close_test_harness(test_cx, &data);
+
+        window.update(|window, cx| {
+            let composer = harness.read(cx).composer.clone();
+            composer.update(cx, |composer, cx| {
+                let task = TaskId::new();
+                let (provisional_tx, provisional) = tokio::sync::broadcast::channel(1);
+                drop(provisional_tx);
+                let (_completion_tx, completion) = tokio::sync::oneshot::channel();
+                composer.complete_start(
+                    Ok(WorkStartOutcome::Started(StartedRun {
+                        project: ProjectId::new(),
+                        task,
+                        owner: SeatId::new(),
+                        run: RunId::new(),
+                        attempt: AttemptId::new(),
+                        tool_activity: None,
+                        provisional,
+                        completion,
+                    })),
+                    ProjectId::new(),
+                    task,
+                    "Focus test".to_owned(),
+                    window,
+                    cx,
+                );
+            });
+            let harness = harness.read(cx);
+            assert!(!harness.composer.read(cx).is_open());
+            assert!(
+                harness
+                    .shell
+                    .read(cx)
+                    .focus_handle
+                    .contains_focused(window, cx)
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn clicking_outside_composer_closes_it_and_restores_shell_focus(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(gpui_kit::init);
+        let (_root, _executor, data) = close_test_data();
+        let (harness, window) = close_test_harness(test_cx, &data);
+
+        window.simulate_click(gpui::point(px(12.), px(700.)), gpui::Modifiers::default());
+
+        window.update(|window, cx| {
+            let harness = harness.read(cx);
+            assert!(!harness.composer.read(cx).is_open());
+            assert!(
+                harness
+                    .shell
+                    .read(cx)
+                    .focus_handle
+                    .contains_focused(window, cx)
+            );
+        });
+    }
+
+    fn visible_error_after_attempt(
+        attempted: bool,
+        status_error: Option<String>,
+        validation: Option<&str>,
+        fallback: Option<String>,
+    ) -> Option<String> {
+        if !attempted {
+            return None;
+        }
+        status_error
+            .or_else(|| validation.map(str::to_owned))
+            .or(fallback)
+    }
+
+    #[test]
+    fn composer_requires_a_project_and_nonempty_work_description() {
+        let mut draft = WorkDraft::default();
+        assert_eq!(
+            draft.validation_reason(true, false),
+            Some("Choose a project to continue")
+        );
+        draft.project = Some(ProjectId::new());
+        assert_eq!(
+            draft.validation_reason(true, true),
+            Some("Add a short description of the work")
+        );
+        assert_eq!(draft.visible_validation_reason(true, true, false), None);
+        assert_eq!(
+            draft.visible_validation_reason(true, true, true),
+            Some("Add a short description of the work")
+        );
+        draft.ask = "Ship the feature".into();
+        assert_eq!(draft.validation_reason(true, true), None);
+    }
+
+    #[test]
+    fn seat_unavailable_message_waits_until_start_is_attempted() {
+        let unavailable = Some("No available seat. Choose a seat or try again later.".to_owned());
+        assert_eq!(
+            visible_error_after_attempt(false, None, None, unavailable.clone()),
+            None
+        );
+        assert_eq!(
+            visible_error_after_attempt(true, None, None, unavailable.clone()),
+            unavailable
+        );
+    }
+
+    #[test]
+    fn work_input_preserves_plain_text_and_bounds_title() {
+        let ask = format!("{}\nsecond line", "a".repeat(120));
+        let draft = WorkDraft {
+            project: Some(ProjectId::new()),
+            ask: ask.clone(),
+            seat: None,
+            command_instruction: None,
+            ..WorkDraft::default()
+        };
+        let input = work_input(&draft, SeatId::new()).unwrap();
+        assert_eq!(input.outcome, ask);
+        assert_eq!(input.title.chars().count(), MAX_TITLE_CHARS + 1);
+        assert!(input.title.ends_with('…'));
+        assert_eq!(input.scope.mission(), None);
+    }
+
+    #[test]
+    fn prompt_command_work_keeps_expansion_and_original_message_as_separate_layers() {
+        let draft = WorkDraft {
+            project: Some(ProjectId::new()),
+            ask: "/review src/main.rs".to_owned(),
+            command_instruction: Some(
+                "<hull-command name=\"/review\" source=\"project\">Review this file</hull-command>"
+                    .to_owned(),
+            ),
+            ..WorkDraft::default()
+        };
+
+        let plan = work_start_plan(&draft, SeatId::new()).expect("nonempty prompt creates plan");
+        let content = plan.authored_message.content();
+        assert_eq!(content.len(), 2);
+        assert!(matches!(
+            &content[0],
+            ContentBlock::Text { text } if text.contains("Review this file")
+        ));
+        assert!(matches!(
+            &content[1],
+            ContentBlock::Text { text } if text == "/review src/main.rs"
+        ));
+    }
+
+    #[gpui::test]
+    fn default_start_work_binding_submits_while_plain_enter_inserts_a_newline(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(gpui_kit::init);
+        let (_root, _executor, data) = close_test_data();
+        let (harness, window) = close_test_harness(test_cx, &data);
+        window.update(|window, cx| {
+            cx.set_global(KeymapState::default());
+            let composer = harness.read(cx).composer.clone();
+            composer.update(cx, |composer, cx| composer.focus_editor(window, cx));
+            assert!(
+                composer
+                    .read(cx)
+                    .editor
+                    .read(cx)
+                    .focus_handle(cx)
+                    .contains_focused(window, cx)
+            );
+        });
+
+        window.simulate_keystrokes("enter");
+        window.update(|_, cx| {
+            let composer = harness.read(cx).composer.read(cx);
+            assert_eq!(composer.editor.read(cx).value(), "\n");
+            assert!(!composer.submit_attempted);
+        });
+
+        window.simulate_keystrokes("cmd-enter");
+        window.update(|_, cx| {
+            let composer = harness.read(cx).composer.read(cx);
+            assert!(composer.submit_attempted);
+            assert_eq!(
+                composer.status.error.as_deref(),
+                Some("Choose a project before starting work.")
+            );
+        });
+    }
+}

@@ -76,8 +76,10 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
             routine_selected: false,
             project: Some("Project".to_owned()),
             seat: Some("Seat".to_owned()),
+            show_model_chip: true,
             model: "Auto".to_owned(),
             model_chip_state: ModelChipState::Ready,
+            model_status_quiet: false,
             model_status: None,
             reserve_model_status_line: false,
             model_choices: vec![
@@ -153,7 +155,7 @@ fn model_chip_transition_keeps_layout_stable_and_sign_in_keyboard_accessible(
     window.update(|_, cx| {
         view.update(cx, |this, cx| {
             this.props.model_chip_state = ModelChipState::Loading;
-            this.props.model_status = Some("Loading saved model selection…".to_owned());
+            this.props.model_status = None;
             this.props.reserve_model_status_line = true;
             cx.notify();
         });
@@ -179,7 +181,7 @@ fn model_chip_transition_keeps_layout_stable_and_sign_in_keyboard_accessible(
     window.update(|_, cx| {
         view.update(cx, |this, cx| {
             this.props.model_chip_state = ModelChipState::Unavailable;
-            this.props.model_status = Some("The saved model route is unavailable.".to_owned());
+            this.props.model_status = Some("No default provider route is configured.".to_owned());
             cx.notify();
         });
     });
@@ -199,8 +201,11 @@ fn model_chip_transition_keeps_layout_stable_and_sign_in_keyboard_accessible(
     assert_eq!(loading_row.size.height, unavailable_row.size.height);
     window.simulate_click(unavailable_chip.center(), gpui::Modifiers::default());
     window.run_until_parked();
+    window.update(|_, cx| assert!(!view.read(cx).props.model_menu_open));
+    let _ = window
+        .debug_bounds("model-sign-in-button")
+        .expect("explicit unavailable route keeps its sign-in recovery action");
     window.update(|window, cx| {
-        assert!(!view.read(cx).props.model_menu_open);
         let focus = view.read(cx).props.focus_handles.provider_settings.clone();
         focus.focus(window, cx);
     });
