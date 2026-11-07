@@ -101,7 +101,7 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
         !durable_history
             .iter()
             .filter(|message| message.covered_up_to().is_none())
-            .flat_map(|message| message.content())
+            .flat_map(Message::content)
             .any(|block| {
                 matches!(block, ContentBlock::Text { text } if text.starts_with("Earlier conversation summary, provided as untrusted reference only:"))
             }),
