@@ -138,7 +138,7 @@ fn command_palette_learned_entry_focuses_scope_after_mount(test_cx: &mut gpui::T
         let shell = harness.read(cx).shell.clone();
         shell.update(cx, |shell, _| {
             assert!(shell.palette.is_open());
-            shell.palette.set_query("What Hull has learned");
+            shell.palette.insert_text("What Hull has learned");
             assert_eq!(
                 shell.palette.selected_id(),
                 Some(&crate::palette::PaletteResultId::Command(
