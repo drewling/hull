@@ -6,20 +6,10 @@ use hull_core::{
 use hull_store::{HumanControlLease, SeatLifecycleState, Store, StoreError, WakeFailure};
 use tempfile::TempDir;
 
+use super::test_owner_fence as acquire_owner;
+
 fn open_store(directory: &TempDir) -> Store {
     Store::open(directory.path().join("lifecycle-race.sqlite3")).expect("Store opens")
-}
-
-fn acquire_owner(store: &Store, project: ProjectId, seat: SeatId, holder: &str) -> OwnerFence {
-    super::test_acquire_owner(
-        store,
-        project,
-        seat,
-        holder,
-        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-    )
-    .unwrap()
-    .fence
 }
 
 fn project_and_owned_task(store: &Store) -> (ProjectId, SeatId, TaskId, QueueItemId, OwnerFence) {

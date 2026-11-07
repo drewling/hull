@@ -1,0 +1,317 @@
+//! Inbox answers: choosing, submitting, retrying and the pure payload rules behind them.
+use super::{
+    Actor, AnswerDecisionInput, AnswerOrigin, AnswerSubmissionError, CommandId,
+    ConfirmationButtonFocus, ConfirmationFocusState, Context, DecisionAnswer, DecisionConstraint,
+    DecisionOptionId, DecisionResponseKind, DecisionResponsePayload, DecisionValue, DecisionsView,
+    InboxCountInvalidated, InboxStatus, Instant, ManualAnswerLearningStatus, ProjectLoadError,
+    continuation_wake, detail, requires_answer_confirmation, retry_answer_status,
+};
+
+impl DecisionsView {
+    pub(super) fn choose(
+        &mut self,
+        option: DecisionOptionId,
+        payload: DecisionResponsePayload,
+        confirmed: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(selected) = self.state.selected() else {
+            return;
+        };
+        let continuation_wake = continuation_wake(
+            &payload,
+            selected.blocker_pin.is_some()
+                || (selected.source_run.is_some() && selected.request.origin.task.is_some()),
+        );
+        let input = AnswerDecisionInput {
+            answer: DecisionAnswer {
+                decision: selected.request.id,
+                expected_revision: selected.request.revision,
+                command: CommandId::new(),
+                actor: Actor::User,
+                origin: AnswerOrigin::Manual,
+                selected_option: option,
+                payload,
+                proposal: None,
+                note: None,
+            },
+            fence: None,
+            continuation_wake,
+        };
+        if requires_answer_confirmation(&input.answer.payload, confirmed) {
+            self.confirmation = Some(input);
+            self.confirmation_focus = ConfirmationFocusState::InitialCancelPending;
+            cx.notify();
+            return;
+        }
+        self.begin_submission(input, cx);
+    }
+
+    pub(super) fn answer_manual_draft(&mut self, cx: &mut Context<Self>) {
+        if self.state.draft.trim().is_empty() {
+            self.answer_selected_choice(cx);
+            return;
+        }
+        let Some(snapshot) = self.state.selected() else {
+            return;
+        };
+        let Some((option, payload)) = manual_answer_payload(&snapshot.request, &self.state.draft)
+        else {
+            self.state.answer_status =
+                Some("Add an answer or choose an option before accepting this question.".into());
+            cx.notify();
+            return;
+        };
+        self.choose(option, payload, false, cx);
+    }
+
+    pub(super) fn answer_footer(&mut self, cx: &mut Context<Self>) {
+        if self.state.draft.trim().is_empty() {
+            self.answer_selected_choice(cx);
+        } else {
+            self.answer_manual_draft(cx);
+        }
+    }
+
+    pub(super) fn answer_selected_choice(&mut self, cx: &mut Context<Self>) {
+        let Some(snapshot) = self.state.selected() else {
+            return;
+        };
+        let choices = detail::answer_choices(&snapshot.request, "");
+        let index = self
+            .choice_selection
+            .filter(|(id, _)| *id == snapshot.request.id)
+            .map_or(0, |(_, index)| index.min(choices.len().saturating_sub(1)));
+        if let Some((option, payload, _)) = choices.get(index) {
+            self.choose(*option, payload.clone(), false, cx);
+        }
+    }
+
+    pub(super) fn begin_submission(&mut self, input: AnswerDecisionInput, cx: &mut Context<Self>) {
+        if self.state.begin_answer(input.clone()) {
+            self.confirmation = None;
+            self.confirmation_focus = ConfirmationFocusState::Idle;
+            self.submit(input, cx);
+        } else {
+            self.state.error =
+                Some("Check the answer against this question's limits. Your draft is kept.".into());
+            cx.notify();
+        }
+    }
+
+    pub(super) fn finish_successful_answer(
+        &mut self,
+        command: CommandId,
+        learning: ManualAnswerLearningStatus,
+        cx: &mut Context<Self>,
+    ) {
+        let finished = self.state.finish_answer(command, Ok(()));
+        let scope_changed = self.take_pending_scope_reload();
+        if finished && !scope_changed {
+            let confirmation = match learning {
+                ManualAnswerLearningStatus::Unavailable => {
+                    "Answer recorded; learning could not be updated."
+                }
+                ManualAnswerLearningStatus::NotApplicable
+                | ManualAnswerLearningStatus::Disabled
+                | ManualAnswerLearningStatus::Drained => "Answer recorded",
+            };
+            self.notices.confirm_action(confirmation, Instant::now());
+        }
+        cx.emit(InboxCountInvalidated {
+            snoozed_decisions: self.state.snoozed.clone(),
+        });
+        self.reload_after_answer(cx);
+    }
+
+    pub(super) fn submit(&mut self, input: AnswerDecisionInput, cx: &mut Context<Self>) {
+        let command = input.answer.command;
+        let data = self.data.clone();
+        self.answer_task = Some(cx.spawn(async move |this, cx| {
+            let result = data.answer_decision(input).await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(submission) => {
+                        this.finish_successful_answer(command, submission.learning, cx);
+                    }
+                    Err(AnswerSubmissionError::Rejected(reason)) => {
+                        let finished = this.state.finish_rejected_answer(command, reason);
+                        this.take_pending_scope_reload();
+                        if finished {
+                            this.reload_after_answer(cx);
+                        }
+                    }
+                    Err(AnswerSubmissionError::RetrySameCommand(error)) => {
+                        this.state.finish_answer_with_status(
+                            command,
+                            retry_answer_status(&error).to_owned(),
+                        );
+                        let scope_reload = this.take_pending_scope_reload();
+                        if matches!(error, ProjectLoadError::ExecutorStopped) {
+                            this.notices.disconnected = true;
+                            this.state.status = InboxStatus::Disconnected;
+                        } else if scope_reload {
+                            this.reload(false, cx);
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    pub(super) fn retry(&mut self, cx: &mut Context<Self>) {
+        if let Some(input) = self.state.retry_answer() {
+            self.submit(input, cx);
+        } else if let Some((project, decision)) =
+            self.direct_decision_target.filter(|(_, decision)| {
+                self.state.selected == Some(*decision)
+                    && self.state.direct_detail_id() == Some(*decision)
+            })
+        {
+            self.load_direct_decision(project, decision, cx);
+        } else {
+            self.reload(false, cx);
+        }
+    }
+
+    pub(super) fn reload_after_answer(&mut self, cx: &mut Context<Self>) {
+        self.reload(false, cx);
+        if let Some((project, decision)) = self.direct_decision_target.filter(|(_, decision)| {
+            self.state.selected == Some(*decision)
+                && self.state.direct_detail_id() == Some(*decision)
+        }) {
+            self.load_direct_decision(project, decision, cx);
+        }
+    }
+}
+
+pub(super) fn option_payloads(
+    option: &hull_core::DecisionOption,
+    draft: &str,
+) -> Vec<DecisionResponsePayload> {
+    match option.response {
+        DecisionResponseKind::Choose => {
+            let allowed = option.constraints.iter().find_map(|c| {
+                if let DecisionConstraint::AllowedValues(values) = c {
+                    Some(values.clone())
+                } else {
+                    None
+                }
+            });
+            allowed
+                .unwrap_or_else(|| {
+                    vec![DecisionValue::Text(if draft.is_empty() {
+                        option.label.clone()
+                    } else {
+                        draft.to_owned()
+                    })]
+                })
+                .into_iter()
+                .map(|value| DecisionResponsePayload::Choose { value })
+                .collect()
+        }
+        DecisionResponseKind::Approve => vec![DecisionResponsePayload::Approve],
+        DecisionResponseKind::Reject => vec![DecisionResponsePayload::Reject {
+            reason: (!draft.trim().is_empty()).then(|| draft.to_owned()),
+        }],
+        DecisionResponseKind::Defer => vec![DecisionResponsePayload::Defer { until: None }],
+        DecisionResponseKind::ResolveBlock if !draft.trim().is_empty() => {
+            vec![DecisionResponsePayload::ResolveBlock {
+                answer: draft.to_owned(),
+            }]
+        }
+        DecisionResponseKind::ResolveBlock => Vec::new(),
+    }
+}
+
+pub(super) fn footer_can_answer(
+    request: &hull_core::DecisionRequest,
+    draft: &str,
+    choice_selected: bool,
+) -> bool {
+    if !draft.trim().is_empty() {
+        return manual_answer_payload(request, draft).is_some();
+    }
+    let choices = detail::answer_choices(request, "");
+    !choices.is_empty() && (choices.len() == 1 || choice_selected)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ConfirmationKeyAction {
+    Cancel,
+    Confirm,
+    FocusNext,
+    FocusPrevious,
+    Swallow,
+}
+
+pub(super) fn confirmation_key_action(
+    key: &str,
+    is_held: bool,
+    shift: bool,
+    focus: ConfirmationButtonFocus,
+) -> ConfirmationKeyAction {
+    match key {
+        "escape" => ConfirmationKeyAction::Cancel,
+        "enter" | "space" if !is_held && focus == ConfirmationButtonFocus::Cancel => {
+            ConfirmationKeyAction::Cancel
+        }
+        "enter" | "space" if !is_held && focus == ConfirmationButtonFocus::Approve => {
+            ConfirmationKeyAction::Confirm
+        }
+        "tab" if !is_held && shift => ConfirmationKeyAction::FocusPrevious,
+        "tab" if !is_held => ConfirmationKeyAction::FocusNext,
+        _ => ConfirmationKeyAction::Swallow,
+    }
+}
+
+pub(super) fn manual_answer_payload(
+    request: &hull_core::DecisionRequest,
+    draft: &str,
+) -> Option<(DecisionOptionId, DecisionResponsePayload)> {
+    detail::answer_choices(request, draft)
+        .into_iter()
+        .find_map(|(option, payload, _)| {
+            let is_manual = match &payload {
+                DecisionResponsePayload::Reject { reason } => reason.is_some(),
+                DecisionResponsePayload::ResolveBlock { answer } => !answer.trim().is_empty(),
+                DecisionResponsePayload::Choose { value } => {
+                    matches!(value, DecisionValue::Text(text) if text == draft)
+                }
+                _ => false,
+            };
+            is_manual.then_some((option, payload))
+        })
+}
+
+pub(super) fn default_accept_payload(
+    option: &hull_core::DecisionOption,
+    draft: &str,
+) -> Option<DecisionResponsePayload> {
+    match option.response {
+        DecisionResponseKind::Approve => Some(DecisionResponsePayload::Approve),
+        DecisionResponseKind::Reject => Some(DecisionResponsePayload::Reject {
+            reason: (!draft.trim().is_empty()).then(|| draft.to_owned()),
+        }),
+        DecisionResponseKind::Defer => Some(DecisionResponsePayload::Defer { until: None }),
+        DecisionResponseKind::ResolveBlock if !draft.trim().is_empty() => {
+            Some(DecisionResponsePayload::ResolveBlock {
+                answer: draft.to_owned(),
+            })
+        }
+        DecisionResponseKind::Choose => option.constraints.iter().find_map(|constraint| {
+            if let DecisionConstraint::AllowedValues(values) = constraint
+                && values.len() == 1
+            {
+                Some(DecisionResponsePayload::Choose {
+                    value: values[0].clone(),
+                })
+            } else {
+                None
+            }
+        }),
+        DecisionResponseKind::ResolveBlock => None,
+    }
+}
