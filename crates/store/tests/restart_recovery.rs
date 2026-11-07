@@ -1,7 +1,7 @@
 use hull_core::{
-    AttemptId, AttemptRouteSnapshot, AttemptState, CommandId, ContentHash, EventCursor, OwnerFence,
-    ProjectId, ProjectRelativePath, QueueItemId, RunContext, RunId, RunState, Scope, SeatId,
-    SourceRevision, TaskId, Timestamp,
+    ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId, ContentHash,
+    EventCursor, OwnerFence, ProjectId, ProjectRelativePath, QueueItemId, RunContext, RunId,
+    RunState, Scope, SeatId, SourceRevision, TaskId, Timestamp,
 };
 use hull_store::{Store, StoreError};
 use tempfile::TempDir;
@@ -354,6 +354,72 @@ fn retry_attempt_terminalizes_historical_run_under_replacement_generation() {
         i64::try_from(original_fence.generation.get()).unwrap()
     );
     assert_eq!(current_attempt, None);
+}
+
+#[test]
+fn stale_retry_generation_cannot_append_run_transcript() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let store = Store::open(&database).unwrap();
+    let (project, run, original_fence, route) = setup(&store);
+    let first_attempt = AttemptId::new();
+    store
+        .start_attempt(
+            CommandId::new(),
+            run,
+            first_attempt,
+            route.clone(),
+            original_fence,
+        )
+        .unwrap();
+    store
+        .transition_attempt(
+            CommandId::new(),
+            run,
+            first_attempt,
+            AttemptState::Interrupted,
+            original_fence,
+        )
+        .unwrap();
+    store
+        .transition_run(CommandId::new(), run, RunState::Interrupted, original_fence)
+        .unwrap();
+
+    expire_owner_lease(&database, original_fence.seat);
+    let retry_fence = store
+        .acquire_owner(
+            project,
+            original_fence.seat,
+            "retry-owner",
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+        )
+        .unwrap()
+        .fence;
+    store
+        .start_attempt(CommandId::new(), run, AttemptId::new(), route, retry_fence)
+        .unwrap();
+
+    expire_owner_lease(&database, retry_fence.seat);
+    let replacement_fence = store
+        .acquire_owner(
+            project,
+            retry_fence.seat,
+            "replacement-owner",
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+        )
+        .unwrap()
+        .fence;
+    assert!(replacement_fence.generation > retry_fence.generation);
+
+    let artifact = ArtifactRef {
+        path: ProjectRelativePath::new("stale-transcript.md").unwrap(),
+        content_hash: ContentHash::sha256(b"stale transcript"),
+        media_type: Some("text/markdown".to_owned()),
+    };
+    assert!(matches!(
+        store.commit_transcript(CommandId::new(), run, artifact, 1, retry_fence),
+        Err(StoreError::StaleFence)
+    ));
 }
 
 #[test]
