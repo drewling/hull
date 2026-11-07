@@ -10,11 +10,13 @@ mod toolbar;
 
 use gpui::{
     Context, FocusHandle, FollowMode, InteractiveElement, ListAlignment, ListState, Render,
-    ScrollHandle, StatefulInteractiveElement, Task, Window, div, list, point, prelude::*, px,
+    ScrollHandle, StatefulInteractiveElement, Task, Window, div, linear_color_stop,
+    linear_gradient, list, point, prelude::*, px,
 };
 use gpui_component::{
     Selectable, Sizable,
     button::{Button, ButtonVariants},
+    scroll::ScrollableElement,
 };
 use hull_core::{
     AttemptId, ContentBlock, Message, Role, RunId, SeatView as RuntimeSeatView, TaskId, ToolCallId,
@@ -69,6 +71,7 @@ pub(crate) struct TranscriptView {
     copy_generation: u64,
     copy_task: Option<Task<()>>,
     code_scroll_controls: HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>,
+    summary_scroll_controls: HashMap<TranscriptMessageKey, TranscriptSummaryScrollControl>,
     expanded_message_details: HashSet<TranscriptMessageKey>,
     expanded_tool_calls: HashSet<(TranscriptMessageKey, ToolCallId)>,
     provisional_text: String,
@@ -434,6 +437,13 @@ struct TranscriptCodeScrollControl {
     focus: FocusHandle,
 }
 
+#[derive(Clone)]
+struct TranscriptSummaryScrollControl {
+    scroll: ScrollHandle,
+    focus: FocusHandle,
+    toggle_focus: FocusHandle,
+}
+
 impl TranscriptPageLoadState {
     fn is_loading(self) -> bool {
         matches!(self, Self::LoadingFirstPage | Self::LoadingNextPage)
@@ -493,6 +503,7 @@ impl TranscriptView {
             copy_generation: 0,
             copy_task: None,
             code_scroll_controls: HashMap::new(),
+            summary_scroll_controls: HashMap::new(),
             expanded_message_details: HashSet::new(),
             expanded_tool_calls: HashSet::new(),
             provisional_text: String::new(),
@@ -550,6 +561,7 @@ impl TranscriptView {
         self.copy_task = None;
         self.copy_generation = self.copy_generation.wrapping_add(1);
         self.code_scroll_controls.clear();
+        self.summary_scroll_controls.clear();
         self.expanded_message_details.clear();
         self.expanded_tool_calls.clear();
         self.data = data;
@@ -574,6 +586,7 @@ impl TranscriptView {
         self.provisional_sequence = 0;
         self.stream_task = None;
         self.code_scroll_controls.clear();
+        self.summary_scroll_controls.clear();
         self.active_run_waiting = false;
         self.tool_activity = None;
         self.tool_activity_task = None;
