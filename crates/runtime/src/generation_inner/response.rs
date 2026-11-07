@@ -159,7 +159,7 @@ pub(super) async fn run(
                 .persist_transcript(run, attempt, continuation.clone())
                 .await
             {
-                Ok(_) => {}
+                Ok(()) => {}
                 Err(RuntimeError::Store(StoreError::HumanControlActive)) => {
                     *stopped_for_takeover = true;
                     return Ok(ProviderResponseAction::Stop);
