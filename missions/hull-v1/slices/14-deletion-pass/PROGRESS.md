@@ -172,5 +172,4 @@ The earlier wording proposals for GOAL.md, PRODUCT.md and DECISIONS.md are rejec
 - [ ] Hull Conversation file split, core-qa (2026-11-07).
 - File split: `decisions_view.rs` (1,631 lines) now keeps the view and key handling, with reload and history in `decisions_view/loading.rs` and answer submission and payload rules in `decisions_view/answer.rs`. Pure move, no behavior change.
 - [x] File split: `crates/app/src/transcript.rs` presentation/rendering moved to `crates/app/src/transcript/presentation.rs` (pure move; no behavior change).
-- [x] File split, second pass: `crates/store/src/manual_context_compaction.rs` (1,264 lines) now keeps the compaction code (774), with its tests in `manual_context_compaction/tests.rs`. Pure move, no other change.
 - [x] File split, second pass: `crates/store/src/briefing.rs` (1,285 lines) now keeps the briefing queries (302), with its tests in `briefing/tests.rs`. Pure move, no other change.
