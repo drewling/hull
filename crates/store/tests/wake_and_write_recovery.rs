@@ -9,7 +9,6 @@ use hull_store::{
 use tempfile::TempDir;
 
 use super::open_store;
-use super::test_owner_fence as acquire;
 
 fn create_project(store: &Store) -> ProjectId {
     let project = ProjectId::new();
@@ -151,7 +150,6 @@ fn checked_dormancy_rechecks_snapshot_cursor_and_live_blockers() {
     let project = create_project(&store);
     let seat = SeatId::new();
     let (task, _) = create_task(&store, project, seat);
-    let fence = acquire(&store, project, seat, "checked-lifecycle-test");
     let context = RunContext::new(
         RunId::new(),
         task,
@@ -183,12 +181,7 @@ fn checked_dormancy_rechecks_snapshot_cursor_and_live_blockers() {
     ));
 
     store
-        .transition_run(
-            CommandId::new(),
-            run,
-            hull_core::RunState::Cancelled,
-            fence.seat,
-        )
+        .transition_run(CommandId::new(), run, hull_core::RunState::Cancelled, seat)
         .unwrap();
     store
         .close_queue_item(
@@ -226,7 +219,7 @@ fn checked_dormancy_rechecks_snapshot_cursor_and_live_blockers() {
         Some(hull_store::HumanControlLease {
             project,
             seat,
-            generation: fence.generation,
+            generation: hull_core::Generation::FIRST,
             control_revision: 1,
             expires_at: Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(2)),
         }),
@@ -325,7 +318,6 @@ fn only_due_retry_wakes_block_dormancy() {
         .find(|item| item.owner == target_seat && item.state == "pending")
         .unwrap()
         .id;
-    let target_fence = acquire(&store, project, target_seat, "wake-target");
     let wake = store.pending_wakes(project).unwrap()[0].id;
     super::test_defer_wake(
         &store,
