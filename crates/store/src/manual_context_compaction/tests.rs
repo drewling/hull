@@ -117,11 +117,11 @@ fn source_fixture(completed: bool) -> SourceFixture {
                 run,
                 attempt,
                 AttemptState::Completed,
-                fence,
+                fence.seat,
             )
             .unwrap();
         store
-            .transition_run(CommandId::new(), run, RunState::Completed, fence)
+            .transition_run(CommandId::new(), run, RunState::Completed, fence.seat)
             .unwrap();
     }
 

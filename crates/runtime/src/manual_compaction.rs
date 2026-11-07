@@ -72,8 +72,7 @@ impl Runtime {
                 cancellation: input.cancellation.clone(),
                 dispatch_context: crate::dispatch_certainty::ProviderDispatchContext::Store {
                     project: input.project,
-                    seat: input.seat,
-                    fence: input.owner,
+                    owner: input.seat,
                     certainty:
                         crate::dispatch_certainty::DispatchCertainty::CompletedManualCompaction,
                 },

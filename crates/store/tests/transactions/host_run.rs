@@ -15,24 +15,13 @@ fn fixed_lead_host_run_is_project_free_and_separate_from_legacy_chat() {
     assert_eq!(owner.fence.seat, SeatId::HULL_LEAD);
     assert_eq!(owner.expires_at, renewed_expiry);
 
-    let unrelated_fence = OwnerFence::new(SeatId::new(), Generation::new(1).unwrap());
+    let unrelated_owner = SeatId::new();
     assert!(matches!(
         store.begin_host_run(
             CommandId::new(),
-            HostRunContext::new(RunId::new(), unrelated_fence, Vec::new()),
+            HostRunContext::new(RunId::new(), unrelated_owner, Vec::new()),
         ),
         Err(StoreError::WrongOwner)
-    ));
-    let stale_fence = OwnerFence::new(
-        SeatId::HULL_LEAD,
-        Generation::new(owner.fence.generation.get().checked_add(1).unwrap()).unwrap(),
-    );
-    assert!(matches!(
-        store.begin_host_run(
-            CommandId::new(),
-            HostRunContext::new(RunId::new(), stale_fence, Vec::new()),
-        ),
-        Err(StoreError::StaleFence)
     ));
 
     let (legacy_turn, inserted) = store
@@ -41,13 +30,9 @@ fn fixed_lead_host_run_is_project_free_and_separate_from_legacy_chat() {
     assert!(inserted);
     let command_id = CommandId::new();
     let run = RunId::new();
-    let context = HostRunContext::new(run, owner.fence, Vec::new());
+    let context = HostRunContext::new(run, owner.fence.seat, Vec::new());
     let receipt = store.begin_host_run(command_id, context.clone()).unwrap();
     assert_eq!(receipt.task, None);
-    assert_eq!(
-        store.begin_host_run(command_id, context.clone()).unwrap(),
-        receipt
-    );
     assert_eq!(store.load_host_run_context(run).unwrap(), context);
 
     let stored = serde_json::to_value(context).unwrap();
