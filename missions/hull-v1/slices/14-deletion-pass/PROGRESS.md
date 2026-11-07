@@ -13,6 +13,7 @@ Status: active. Main-lead lifted the non-split freeze on 2026-11-07. The 50k-lin
 - [x] File splits: behavior-preserving moves landed across App, Runtime, Store, providers, MCP, and voice, including Hull Conversation #2102, transcript #2107 and #2111, seat view #2110 and #2115, Runtime test fixtures #2108, and MCP tests #2058. These improve file organization, not the deletion count.
 - [x] MCP and voice test cut (item 39): retained one stdio connect/tool-call integration path, including a broker denial that is not dispatched and child shutdown. Retained one resampling check and one capture start/stop check for captured audio, pause/drop, and bounded-buffer exhaustion. Removed 803 net lines from the selected MCP and voice test files.
 - [x] Other completed cuts include routine send ledger #1227, Recently Done #1521, and residual schema migrations #1515. Provider auth and Runtime tool audits retained the distinct security and replay paths they still need.
+- [x] Runtime voice availability wrapper (item 31): removed the one-caller `VoiceRuntime::model_assets_present` delegation and kept the public Runtime availability check. Model installation and capture paths remain unchanged. `cargo check -p hull-runtime` passed. [Spec row 31](SPEC.md#ranked-areas-batch-4-app-and-runtime-0105z-11-04-rg-and-wc-only).
 
 ## Remaining
 
