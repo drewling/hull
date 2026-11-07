@@ -619,7 +619,7 @@ fn briefing_includes_pre_away_evidence_linked_to_the_completed_obligation() {
         media_type: Some("text/plain".to_owned()),
     };
     store
-        .attach_work_evidence(CommandId::new(), task, item, 1, fence, evidence.clone())
+        .attach_work_evidence(CommandId::new(), task, item, 1, owner, evidence.clone())
         .unwrap();
 
     let interval = AwayIntervalId::new();
@@ -950,7 +950,7 @@ fn evidence_briefing_fixture(
                 task,
                 item,
                 u64::try_from(revision).unwrap(),
-                fence,
+                owner,
                 reference.clone(),
             )
             .unwrap();
