@@ -285,7 +285,6 @@ pub(super) async fn send(
     } else {
         runtime
             .generate_with_seat_model_selection(
-                generate_command,
                 run,
                 AttemptId::new(),
                 task,
