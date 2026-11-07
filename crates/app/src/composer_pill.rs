@@ -131,14 +131,25 @@ enum ModelFocusTarget {
     ProviderSettings,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum UnavailablePickerPolicy {
+    PreferProviderSettings,
+    KeepPicker,
+}
+
 fn model_focus_target(
     state: ModelChipState,
     model_picker_enabled: bool,
     has_model_menu_handler: bool,
     has_provider_settings_handler: bool,
+    unavailable_picker_policy: UnavailablePickerPolicy,
 ) -> Option<ModelFocusTarget> {
     if state == ModelChipState::Unavailable {
-        if model_picker_enabled && has_model_menu_handler {
+        if model_picker_enabled
+            && has_model_menu_handler
+            && (unavailable_picker_policy == UnavailablePickerPolicy::KeepPicker
+                || !has_provider_settings_handler)
+        {
             Some(ModelFocusTarget::Picker)
         } else {
             has_provider_settings_handler.then_some(ModelFocusTarget::ProviderSettings)
@@ -337,12 +348,28 @@ impl ComposerPill {
         self.model_focus_target() == Some(ModelFocusTarget::Picker)
     }
 
+    fn unavailable_picker_policy(&self) -> UnavailablePickerPolicy {
+        if self.props.model_chip_state == ModelChipState::Unavailable
+            && self.props.recovery_notice.as_ref().is_some_and(|notice| {
+                notice
+                    .actions
+                    .iter()
+                    .any(|action| action.label.starts_with("Sign in to "))
+            })
+        {
+            UnavailablePickerPolicy::KeepPicker
+        } else {
+            UnavailablePickerPolicy::PreferProviderSettings
+        }
+    }
+
     fn model_focus_target(&self) -> Option<ModelFocusTarget> {
         model_focus_target(
             self.props.model_chip_state,
             self.props.model_picker_enabled,
             self.handlers.model_menu_open.is_some(),
             self.handlers.open_provider_settings.is_some(),
+            self.unavailable_picker_policy(),
         )
     }
 
@@ -1652,29 +1679,76 @@ mod tests {
     #[test]
     fn model_focus_tracks_the_action_available_in_each_chip_state() {
         assert_eq!(
-            model_focus_target(ModelChipState::Ready, true, true, true),
+            model_focus_target(
+                ModelChipState::Ready,
+                true,
+                true,
+                true,
+                UnavailablePickerPolicy::PreferProviderSettings,
+            ),
             Some(ModelFocusTarget::Picker)
         );
         assert_eq!(
-            model_focus_target(ModelChipState::Loading, true, true, true),
+            model_focus_target(
+                ModelChipState::Loading,
+                true,
+                true,
+                true,
+                UnavailablePickerPolicy::PreferProviderSettings,
+            ),
             None
         );
         assert_eq!(
-            model_focus_target(ModelChipState::Unavailable, true, true, true),
+            model_focus_target(
+                ModelChipState::Unavailable,
+                true,
+                true,
+                true,
+                UnavailablePickerPolicy::PreferProviderSettings,
+            ),
+            Some(ModelFocusTarget::ProviderSettings),
+            "the unavailable chip yields to its separate sign-in action"
+        );
+        assert_eq!(
+            model_focus_target(
+                ModelChipState::Unavailable,
+                true,
+                true,
+                true,
+                UnavailablePickerPolicy::KeepPicker,
+            ),
             Some(ModelFocusTarget::Picker)
         );
         assert_eq!(
-            model_focus_target(ModelChipState::Unavailable, true, false, true),
+            model_focus_target(
+                ModelChipState::Unavailable,
+                true,
+                false,
+                true,
+                UnavailablePickerPolicy::PreferProviderSettings,
+            ),
             Some(ModelFocusTarget::ProviderSettings),
             "provider settings remain available when the model menu cannot open"
         );
         assert_eq!(
-            model_focus_target(ModelChipState::Unavailable, false, true, true),
+            model_focus_target(
+                ModelChipState::Unavailable,
+                false,
+                true,
+                true,
+                UnavailablePickerPolicy::PreferProviderSettings,
+            ),
             Some(ModelFocusTarget::ProviderSettings),
             "a disabled picker must not replace the provider-settings action"
         );
         assert_eq!(
-            model_focus_target(ModelChipState::Unavailable, true, true, false),
+            model_focus_target(
+                ModelChipState::Unavailable,
+                true,
+                true,
+                false,
+                UnavailablePickerPolicy::PreferProviderSettings,
+            ),
             Some(ModelFocusTarget::Picker),
             "the unavailable model remains keyboard-accessible without a sign-in action"
         );

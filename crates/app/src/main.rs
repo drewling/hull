@@ -104,11 +104,6 @@ fn main() {
             install_app_commands(cx);
             cx.set_global(QuitWarningState::default());
             cx.set_global(voice_preferences::VoicePreferences::default());
-            #[cfg(feature = "offscreen-capture")]
-            if let Some(offscreen) = &offscreen {
-                offscreen.configure(cx);
-            }
-
             #[cfg_attr(not(feature = "offscreen-capture"), allow(unused_mut))]
             let mut window_size = size(px(1280.), px(800.));
             #[cfg_attr(not(feature = "offscreen-capture"), allow(unused_mut))]

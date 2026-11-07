@@ -201,7 +201,7 @@ fn model_chip_transition_keeps_layout_stable_and_sign_in_keyboard_accessible(
     assert_eq!(loading_row.size.height, unavailable_row.size.height);
     window.simulate_click(unavailable_chip.center(), gpui::Modifiers::default());
     window.run_until_parked();
-    window.update(|_, cx| assert!(view.read(cx).props.model_menu_open));
+    window.update(|_, cx| assert!(!view.read(cx).props.model_menu_open));
     let _ = window
         .debug_bounds("model-sign-in-button")
         .expect("explicit unavailable route keeps its sign-in recovery action");
@@ -212,6 +212,33 @@ fn model_chip_transition_keeps_layout_stable_and_sign_in_keyboard_accessible(
     window.simulate_keystrokes("enter");
     window.run_until_parked();
     window.update(|_, cx| assert!(view.read(cx).provider_settings_opened));
+
+    window.update(|_, cx| {
+        view.update(cx, |this, cx| {
+            this.provider_settings_opened = false;
+            this.props.recovery_notice = Some(ComposerRecoveryNotice {
+                message: "Sign in to Anthropic to use this provider.".to_owned(),
+                action_label: "Sign in to Anthropic".to_owned(),
+                actions: vec![ComposerRecoveryAction {
+                    label: "Sign in to Anthropic".to_owned(),
+                    listener: Rc::new(|_, _, _| {}),
+                }],
+                busy: false,
+            });
+            cx.notify();
+        });
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let quiet_chip = window
+        .debug_bounds("model-menu-trigger-button")
+        .expect("sign-in recovery keeps the quiet model picker active");
+    window.simulate_click(quiet_chip.center(), gpui::Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| assert!(view.read(cx).props.model_menu_open));
 }
 
 fn assert_navigation_skips_disabled_routes(

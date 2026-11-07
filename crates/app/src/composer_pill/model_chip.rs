@@ -9,7 +9,7 @@ use gpui_component::{
 
 use super::{
     CHIP_LABEL_MAX_CHARS, CHIP_LABEL_MAX_WIDTH, CHIP_MAX_WIDTH, ComposerPill, ModelChipState,
-    ModelFocusTarget, model_menu,
+    ModelFocusTarget, UnavailablePickerPolicy, model_menu,
 };
 use crate::theme::{CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE, Theme, spacing};
 
@@ -46,9 +46,6 @@ fn model_trigger(
             theme.border.opacity(0.)
         } else {
             theme.border
-        })
-        .when(quiet, |button| {
-            button.hover(|style| style.border_color(theme.border))
         })
         .dropdown_caret(true)
         .tab_stop(false)
@@ -138,6 +135,7 @@ struct ModelChipFocusActions {
     model_picker_enabled: bool,
     has_model_menu_handler: bool,
     has_provider_settings_handler: bool,
+    unavailable_picker_policy: UnavailablePickerPolicy,
 }
 
 fn restore_model_chip_focus(
@@ -154,6 +152,7 @@ fn restore_model_chip_focus(
         actions.model_picker_enabled,
         actions.has_model_menu_handler,
         actions.has_provider_settings_handler,
+        actions.unavailable_picker_policy,
     );
     match focus_target {
         Some(ModelFocusTarget::Picker) => {
@@ -202,13 +201,7 @@ impl ComposerPill {
         let id = format!("{}.model", self.props.id_prefix);
         let presentation = self.model_chip_presentation();
         let quiet = self.props.model_status_quiet
-            || (self.props.model_chip_state == ModelChipState::Unavailable
-                && self.props.recovery_notice.as_ref().is_some_and(|notice| {
-                    notice
-                        .actions
-                        .iter()
-                        .any(|action| action.label.starts_with("Sign in to "))
-                }));
+            || self.unavailable_picker_policy() == UnavailablePickerPolicy::KeepPicker;
         if !presentation.can_open {
             let mut chip = inactive_model_chip(
                 id,
@@ -306,11 +299,7 @@ impl ComposerPill {
         let return_focus = focus.clone();
         let provider_focus = self.props.focus_handles.provider_settings.clone();
         let focus_state = self.props.focus_handles.model_chip_state.clone();
-        let focus_actions = ModelChipFocusActions {
-            model_picker_enabled: self.props.model_picker_enabled,
-            has_model_menu_handler: self.handlers.model_menu_open.is_some(),
-            has_provider_settings_handler: self.handlers.open_provider_settings.is_some(),
-        };
+        let focus_actions = self.model_chip_focus_actions();
         let editor = self.props.editor.clone();
         let row_theme = *theme;
         let content_menu = self.props.model_menu.clone();
@@ -456,6 +445,15 @@ impl ComposerPill {
                 .child(crate::theme::focus_ring(button, focus, window, theme))
                 .into_any_element(),
         )
+    }
+
+    fn model_chip_focus_actions(&self) -> ModelChipFocusActions {
+        ModelChipFocusActions {
+            model_picker_enabled: self.props.model_picker_enabled,
+            has_model_menu_handler: self.handlers.model_menu_open.is_some(),
+            has_provider_settings_handler: self.handlers.open_provider_settings.is_some(),
+            unavailable_picker_policy: self.unavailable_picker_policy(),
+        }
     }
 }
 
