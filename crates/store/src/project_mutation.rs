@@ -1,4 +1,4 @@
-use hull_core::{ContentHash, OwnerFence, ProjectId, ProjectRelativePath, RunId, SeatId};
+use hull_core::{ContentHash, ProjectId, ProjectRelativePath, RunId, SeatId};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
@@ -7,8 +7,8 @@ use std::io::{self, Read};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-// Seat identity is validated through the active owner fence and run, not a seats-row foreign key:
-// older valid tasks can have a queue owner before a seat record is materialized.
+// Seat identity is validated through the active run, not a seats-row foreign key: older valid
+// tasks can have a queue owner before a seat record is materialized.
 
 use crate::{PortableDefinitionEntity, PortableSourceReference, Store, StoreError, project_paths};
 
@@ -167,7 +167,7 @@ pub struct ReplaceLeadSeatInstruction {
     pub expected_source: PortableSourceReference,
     pub before_bytes: Vec<u8>,
     pub bytes: Vec<u8>,
-    pub fence: OwnerFence,
+    pub owner: SeatId,
     pub tool_round: u64,
     pub snapshot_available: bool,
 }
@@ -197,7 +197,9 @@ impl Store {
         let root = project_paths::canonical_project_root(&input.project_root)?;
         let root_identity = root.to_string_lossy().into_owned();
         let round = checked_round(input.tool_round)?;
-        validate_seat(seat, input.fence)?;
+        if seat != input.owner {
+            return Err(StoreError::InvalidProjectMutation);
+        }
 
         // Validate ownership and CAS before touching the file. The file replacement and the
         // following Store commit cannot be one transaction, so a commit failure triggers a
@@ -205,8 +207,7 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            crate::validate_fence(&transaction, input.fence)?;
-            crate::validate_run_owner(&transaction, input.run, input.project, input.fence)?;
+            crate::validate_run_owner(&transaction, input.run, input.project, input.owner)?;
             validate_portable_source(
                 &transaction,
                 input.project,
@@ -277,8 +278,7 @@ impl Store {
         let metadata = self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            crate::validate_fence(&transaction, input.fence)?;
-            crate::validate_run_owner(&transaction, input.run, input.project, input.fence)?;
+            crate::validate_run_owner(&transaction, input.run, input.project, input.owner)?;
             validate_portable_source(
                 &transaction,
                 input.project,
@@ -526,11 +526,4 @@ fn checked_round(tool_round: u64) -> Result<i64, StoreError> {
     }
     i64::try_from(tool_round)
         .map_err(|source| StoreError::caused(StoreError::InvalidProjectMutation, source))
-}
-
-fn validate_seat(seat: SeatId, fence: OwnerFence) -> Result<(), StoreError> {
-    if fence.seat != seat {
-        return Err(StoreError::InvalidProjectMutation);
-    }
-    Ok(())
 }

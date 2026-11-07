@@ -1,12 +1,12 @@
 use hull_core::{
-    Actor, AggregateId, AttemptId, CommandId, DomainEvent, EventCursor, OwnerFence, RunId,
+    Actor, AggregateId, AttemptId, CommandId, DomainEvent, EventCursor, RunId, SeatId,
     ToolActivityCategory, ToolCallId, ToolCallNoDispatchOutcome,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 use crate::{
     CommitReceipt, Store, StoreError, append_event, load_run_context, next_aggregate_version,
-    payload_hash, replay_receipt, save_receipt, validate_fence, validate_run_owner_fence,
+    payload_hash, replay_receipt, save_receipt,
 };
 
 /// A definitive tool-call result produced before an effect intent was admitted.
@@ -18,7 +18,7 @@ pub struct RecordToolCallNotDispatchedInput {
     pub call: ToolCallId,
     pub category: ToolActivityCategory,
     pub outcome: ToolCallNoDispatchOutcome,
-    pub fence: OwnerFence,
+    pub owner: SeatId,
 }
 
 impl Store {
@@ -44,7 +44,7 @@ impl Store {
                 input.call,
                 input.category,
                 input.outcome,
-                input.fence,
+                input.owner,
             ),
         )?;
         self.with_connection(|connection| {
@@ -63,15 +63,10 @@ impl Store {
                 .ok_or(StoreError::RunNotFound)?;
             let cancelled_after_attempt = run_state == "cancelled"
                 && input.outcome == ToolCallNoDispatchOutcome::Cancelled;
-            let project = if cancelled_after_attempt {
-                validate_fence(&transaction, input.fence)?;
-                if context.owner != input.fence.seat {
-                    return Err(StoreError::WrongOwner);
-                }
-                context.scope.project()
-            } else {
-                validate_run_owner_fence(&transaction, input.run, input.fence)?
-            };
+            if context.owner != input.owner {
+                return Err(StoreError::WrongOwner);
+            }
+            let project = context.scope.project();
             if context.scope.project() != project {
                 return Err(StoreError::MalformedRecord);
             }
@@ -85,7 +80,7 @@ impl Store {
             let Some((attempt_state, owner_seat)) = attempt_row else {
                 return Err(StoreError::AttemptNotFound);
             };
-            let attempt_owner_matches = owner_seat == input.fence.seat.to_string();
+            let attempt_owner_matches = owner_seat == input.owner.to_string();
             let valid_attempt_state = if cancelled_after_attempt {
                 attempt_state == "cancelled" && attempt_owner_matches
             } else {
@@ -134,7 +129,7 @@ impl Store {
                 AggregateId::Run(input.run),
                 next_aggregate_version(&transaction, "run", &input.run.to_string())?,
                 input.command_id,
-                Actor::Seat(input.fence.seat),
+                Actor::Seat(input.owner),
                 DomainEvent::ToolCallNotDispatched {
                     run: input.run,
                     attempt: input.attempt,
