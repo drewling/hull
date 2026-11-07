@@ -4,7 +4,7 @@ use crate::fixtures::{AppScreen, AppSeat, AppSeatStatus, AppSnapshot};
 use std::{cell::Cell, cell::RefCell, rc::Rc};
 
 #[cfg(feature = "offscreen-capture")]
-use gpui::{Context, Entity, Render, Window, div, prelude::*, px};
+use gpui::{Context, Entity, Focusable, Render, Window, div, prelude::*, px};
 
 #[cfg(feature = "offscreen-capture")]
 use gpui_component::input::TextareaState;
