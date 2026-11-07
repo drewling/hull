@@ -37,7 +37,7 @@ impl DecisionsView {
                 proposal: None,
                 note: None,
             },
-            fence: None,
+            owner: None,
             continuation_wake,
         };
         if requires_answer_confirmation(&input.answer.payload, confirmed) {
