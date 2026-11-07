@@ -139,7 +139,6 @@ impl Runtime {
                 state,
                 activity,
                 source_revision,
-                fence,
                 preconditions,
             )
         })
