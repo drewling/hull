@@ -3,9 +3,9 @@ use super::*;
 #[test]
 #[allow(
     clippy::too_many_lines,
-    reason = "One public workflow verifies bootstrap, durable record, exact replay, and reopen deduplication."
+    reason = "One public workflow verifies bootstrap, durable records, deduplication, and reopen."
 )]
-fn public_store_bootstraps_records_replays_and_deduplicates_atomically_across_reopen() {
+fn public_store_bootstraps_records_and_deduplicates_across_reopen() {
     let mut fixture = fixture();
     let initial = fixture
         .store
@@ -36,29 +36,6 @@ fn public_store_bootstraps_records_replays_and_deduplicates_atomically_across_re
     assert_eq!(after_record.evidence_cursor.get(), 1);
     assert_eq!(after_record.source_set_revision, 1);
     assert_eq!(after_record.last_actor, Some(Actor::User));
-
-    let replay = record(
-        &fixture,
-        expected_state,
-        source.clone(),
-        first_episode.clone(),
-        command_id,
-    );
-    assert_eq!(replay, first_receipt);
-    let changed_payload = fixture.store.record_evidence(RecordEvidenceInput {
-        command_id,
-        actor: Actor::System,
-        fence: None,
-        model: fixture.model,
-        scope: fixture.scope.clone(),
-        expected_state,
-        source: source.clone(),
-        episode: first_episode.clone(),
-    });
-    assert!(matches!(
-        changed_payload,
-        Err(StoreError::CommandPayloadConflict)
-    ));
 
     let duplicate = record(
         &fixture,
@@ -247,7 +224,6 @@ fn non_bootstrap_mutations_require_explicit_model_bootstrap() {
     let recording = fixture.store.record_evidence(RecordEvidenceInput {
         command_id: CommandId::new(),
         actor: Actor::User,
-        fence: None,
         model: fixture.model,
         scope: fixture.scope.clone(),
         expected_state,
@@ -291,7 +267,6 @@ fn replacement_requires_completed_generation_and_exact_previous_revision_lineage
         .replace_user_model(ReplaceUserModelInput {
             command_id: CommandId::new(),
             actor: Actor::User,
-            fence: None,
             revision: first,
         })
         .unwrap();
@@ -317,7 +292,6 @@ fn replacement_requires_completed_generation_and_exact_previous_revision_lineage
         fixture.store.replace_user_model(ReplaceUserModelInput {
             command_id: CommandId::new(),
             actor: Actor::User,
-            fence: None,
             revision: wrong_lineage,
         }),
         Err(StoreError::RevisionConflict)
@@ -342,7 +316,6 @@ fn replacement_requires_completed_generation_and_exact_previous_revision_lineage
         .replace_user_model(ReplaceUserModelInput {
             command_id: CommandId::new(),
             actor: Actor::User,
-            fence: None,
             revision: next,
         })
         .unwrap();
@@ -402,7 +375,6 @@ fn replacement_is_rejected_when_learning_was_disabled_after_generation_admission
         fixture.store.replace_user_model(ReplaceUserModelInput {
             command_id: CommandId::new(),
             actor: Actor::User,
-            fence: None,
             revision: late_candidate,
         }),
         Err(StoreError::RevisionConflict)

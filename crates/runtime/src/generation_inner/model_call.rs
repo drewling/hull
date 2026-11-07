@@ -1,5 +1,5 @@
 use crate::{AttemptId, CommandId, Provider, Route, RunId, Runtime, RuntimeError};
-use hull_core::{Message, OwnerFence, ProjectId, SeatId, TokenUsage, ToolSchema};
+use hull_core::{Message, ProjectId, SeatId, TokenUsage, ToolSchema};
 use hull_providers::ProviderEffort;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -16,7 +16,6 @@ pub(super) struct ProviderCallInput<'a> {
     pub(super) cancellation: &'a CancellationToken,
     pub(super) project: ProjectId,
     pub(super) owner: SeatId,
-    pub(super) fence: OwnerFence,
     pub(super) call_kind: super::turn_loop::CallKind,
     pub(super) completed_landing: Option<(CommandId, u64)>,
 }
@@ -68,8 +67,7 @@ pub(super) async fn run(
             true,
             crate::dispatch_certainty::ProviderDispatchContext::Store {
                 project: input.project,
-                seat: input.owner,
-                fence: input.fence,
+                owner: input.owner,
                 certainty: dispatch_certainty,
             },
             input.call_kind != super::turn_loop::CallKind::Landing,

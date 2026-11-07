@@ -322,28 +322,7 @@ async fn start_created_work(
     };
     let state = run_state_name(run_record.state);
     let status = if run_record.state == RunState::Completed {
-        let holder = format!("hull-cli-work-completion:{run}");
-        let expires_at = hull_core::Timestamp::from_utc(
-            hull_core::Timestamp::now().as_utc() + chrono::Duration::minutes(5),
-        );
-        let lease = match runtime
-            .acquire_owner(project, seat, holder.clone(), expires_at)
-            .await
-        {
-            Ok(lease) => lease,
-            Err(crate::RuntimeError::Store(hull_store::StoreError::StaleFence)) => {
-                return Ok((run, state, "queued"));
-            }
-            Err(error) => return Err(error.into()),
-        };
-        let completion =
-            complete_created_work(runtime, project, task, obligation, seat, run, lease.fence).await;
-        let release = runtime.release_owner(project, lease.fence, holder).await;
-        match (completion, release) {
-            (Err(error), _) => return Err(error),
-            (Ok(_), Err(error)) => return Err(error.into()),
-            (Ok(status), Ok(())) => status,
-        }
+        complete_created_work(runtime, project, task, obligation, seat, run).await?
     } else {
         "queued"
     };
@@ -357,7 +336,6 @@ async fn complete_created_work(
     obligation: QueueItemId,
     seat: SeatId,
     run: RunId,
-    fence: hull_core::OwnerFence,
 ) -> Result<&'static str, CliError> {
     let snapshot = runtime.work_snapshot(project, task, 500).await?;
     if snapshot.task != task || snapshot.scope.project() != project {
@@ -381,7 +359,6 @@ async fn complete_created_work(
         || item.state != QueueItemState::Pending
         || item.owner != seat
         || item.blocked_reason.is_some()
-        || fence.seat != seat
     {
         return Ok(work_obligations_status(&snapshot.obligations));
     }
@@ -395,7 +372,7 @@ async fn complete_created_work(
             task,
             item: obligation,
             expected_work_revision: snapshot.revision,
-            fence,
+            seat,
             evidence: vec![evidence],
         })
         .await

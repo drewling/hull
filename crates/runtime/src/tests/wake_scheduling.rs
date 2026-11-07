@@ -115,7 +115,6 @@ async fn busy_wake_stays_pending_before_unavailable_route_uses_current_route() {
     let blocker = tokio::spawn(async move {
         blocker_runtime
             .generate_with_seat_model_selection(
-                CommandId::new(),
                 RunId::new(),
                 AttemptId::new(),
                 blocker_task,
@@ -167,10 +166,7 @@ async fn busy_wake_stays_pending_before_unavailable_route_uses_current_route() {
         .request_seat_model_change(CommandId::new(), project, seat, 0, pending_target.clone())
         .await
         .unwrap();
-    assert_eq!(
-        pending.selection.outcome,
-        Some(SeatModelSelectionOutcome::Pending)
-    );
+    assert_eq!(pending.outcome, Some(SeatModelSelectionOutcome::Pending));
     let current_source = SourceRevision::new(
         ProjectRelativePath::new("routes/test.toml").unwrap(),
         ContentHash::sha256(b"wake routes v2"),
@@ -508,13 +504,6 @@ async fn public_wake_backoff_is_durable_and_delivery_clears_pending_wake() {
         .await
         .unwrap();
     let now = Timestamp::from_utc(chrono::Utc::now());
-    let source_expiry =
-        Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS));
-    let source_holder = "f5b-wake-source".to_owned();
-    let source_lease = runtime
-        .acquire_owner(project, source, source_holder, source_expiry)
-        .await
-        .unwrap();
     runtime
         .store_call(move |store| {
             store.handoff(
@@ -524,7 +513,7 @@ async fn public_wake_backoff_is_durable_and_delivery_clears_pending_wake() {
                 successor_item,
                 source,
                 target,
-                source_lease.fence,
+                source,
             )
         })
         .await
@@ -536,15 +525,8 @@ async fn public_wake_backoff_is_durable_and_delivery_clears_pending_wake() {
         max_delay: chrono::Duration::minutes(10),
         max_attempts: 3,
     };
-    let retry_command = CommandId::new();
     let retry_at = match runtime
-        .defer_wake_failure(
-            retry_command,
-            wake.clone(),
-            WakeFailure::Transient,
-            now,
-            backoff,
-        )
+        .defer_wake_failure(wake.clone(), WakeFailure::Transient, now, backoff)
         .await
         .unwrap()
     {
@@ -619,11 +601,9 @@ async fn public_wake_backoff_is_durable_and_delivery_clears_pending_wake() {
 async fn exhausted_wake_stop_survives_runtime_reopen_and_is_excluded_from_due_work() {
     let root = tempfile::tempdir().unwrap();
     let fixture = make_wake_idle_fixture(root.path()).await;
-    let stop_command = CommandId::new();
     let decision = fixture
         .runtime
         .defer_wake_failure(
-            stop_command,
             fixture.wake.clone(),
             WakeFailure::Transient,
             fixture.now,
@@ -678,7 +658,6 @@ struct WakeIdleFixture {
     runtime: Runtime,
     project: ProjectId,
     target: SeatId,
-    fence: OwnerFence,
     wake: WakeIntent,
     now: Timestamp,
     idle_evaluation_time: Timestamp,
@@ -719,15 +698,6 @@ async fn make_wake_idle_fixture(root: &Path) -> WakeIdleFixture {
         .unwrap();
 
     let now = Timestamp::from_utc(chrono::Utc::now());
-    let source_lease = runtime
-        .acquire_owner(
-            project,
-            source,
-            "wake-idle-source".into(),
-            Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(1_200)),
-        )
-        .await
-        .unwrap();
     runtime
         .store_call(move |store| {
             store.handoff(
@@ -737,21 +707,11 @@ async fn make_wake_idle_fixture(root: &Path) -> WakeIdleFixture {
                 successor_item,
                 source,
                 target,
-                source_lease.fence,
+                source,
             )
         })
         .await
         .unwrap();
-    let target_lease = runtime
-        .acquire_owner(
-            project,
-            target,
-            "wake-idle-target".into(),
-            Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(1_200)),
-        )
-        .await
-        .unwrap();
-    let target_fence = target_lease.fence;
     runtime
         .store_call(move |store| {
             store.close_queue_item(
@@ -760,7 +720,6 @@ async fn make_wake_idle_fixture(root: &Path) -> WakeIdleFixture {
                 successor_item,
                 target,
                 QueueItemCloseReason::Completed,
-                target_fence,
             )
         })
         .await
@@ -780,7 +739,6 @@ async fn make_wake_idle_fixture(root: &Path) -> WakeIdleFixture {
         runtime,
         project,
         target,
-        fence: target_lease.fence,
         wake,
         now,
         idle_evaluation_time,
@@ -801,7 +759,6 @@ async fn due_wake_blocks_idle_but_future_backoff_does_not() {
                 CommandId::new(),
                 fixture.project,
                 fixture.target,
-                fixture.fence,
                 fixture.source_revision.clone(),
                 fixture.idle_evaluation_time,
                 Some(fixture.last_activity),
@@ -817,7 +774,6 @@ async fn due_wake_blocks_idle_but_future_backoff_does_not() {
     let retry_at = match fixture
         .runtime
         .defer_wake_failure(
-            CommandId::new(),
             fixture.wake,
             WakeFailure::Transient,
             fixture.idle_evaluation_time,
@@ -849,7 +805,6 @@ async fn due_wake_blocks_idle_but_future_backoff_does_not() {
                 CommandId::new(),
                 fixture.project,
                 fixture.target,
-                fixture.fence,
                 fixture.source_revision.clone(),
                 fixture.idle_evaluation_time,
                 Some(fixture.last_activity),
@@ -877,7 +832,6 @@ async fn due_wake_blocks_idle_but_future_backoff_does_not() {
                 CommandId::new(),
                 fixture.project,
                 fixture.target,
-                fixture.fence,
                 fixture.source_revision,
                 retry_at,
                 Some(fixture.last_activity),

@@ -128,7 +128,6 @@ async fn active_turn_messages_start_in_fifo_order_after_the_turn_finishes() {
     let active_turn = tokio::spawn(async move {
         active_runtime
             .generate_with_seat_model_selection(
-                CommandId::new(),
                 active_run,
                 AttemptId::new(),
                 task,
@@ -229,7 +228,7 @@ async fn active_turn_messages_start_in_fifo_order_after_the_turn_finishes() {
 }
 
 #[tokio::test]
-async fn seat_model_change_replay_returns_original_receipt_after_route_disappears() {
+async fn seat_model_change_rejects_removed_route_and_stale_revision() {
     let root = tempfile::tempdir().unwrap();
     let runtime = test_runtime(root.path());
     let project = ProjectId::new();
@@ -255,15 +254,18 @@ async fn seat_model_change_replay_returns_original_receipt_after_route_disappear
         .request_seat_model_change(command, project, seat, 0, target.clone())
         .await
         .unwrap();
+    assert_eq!(original.current, target);
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings::default())
         .unwrap();
 
-    let replay = runtime
+    let unavailable = runtime
         .request_seat_model_change(command, project, seat, 0, target.clone())
-        .await
-        .unwrap();
-    assert_eq!(replay, original);
+        .await;
+    assert!(matches!(
+        unavailable,
+        Err(RuntimeError::SeatModelRouteUnavailable)
+    ));
     assert!(matches!(
         runtime
             .seat_model_selection(project, seat)
@@ -278,7 +280,7 @@ async fn seat_model_change_replay_returns_original_receipt_after_route_disappear
         .await;
     assert!(matches!(
         conflict,
-        Err(RuntimeError::Store(StoreError::CommandPayloadConflict))
+        Err(RuntimeError::Store(StoreError::RevisionConflict))
     ));
 }
 
@@ -302,7 +304,6 @@ async fn unavailable_host_default_rejects_before_generation_side_effects() {
 
     let result = runtime
         .generate_with_seat_model_selection(
-            CommandId::new(),
             RunId::new(),
             AttemptId::new(),
             task,
@@ -367,7 +368,7 @@ async fn unconfigured_seat_route_is_rejected_without_replacing_current_selection
             CommandId::new(),
             project,
             seat,
-            applied.selection.revision,
+            applied.revision,
             missing_route,
         )
         .await;
@@ -377,7 +378,7 @@ async fn unconfigured_seat_route_is_rejected_without_replacing_current_selection
         Err(RuntimeError::SeatModelRouteUnavailable)
     ));
     let after = runtime.seat_model_selection(project, seat).await.unwrap();
-    assert_eq!(after.selection.revision, applied.selection.revision);
+    assert_eq!(after.selection.revision, applied.revision);
     assert_eq!(after.selection.current, selected);
     assert_eq!(after.selection.pending, None);
 }
@@ -462,7 +463,6 @@ async fn pending_route_changes_apply_last_target_after_the_admitted_route_finish
     let generation = tokio::spawn(async move {
         generation_runtime
             .generate_with_seat_model_selection(
-                CommandId::new(),
                 run,
                 attempt,
                 task,
@@ -491,7 +491,7 @@ async fn pending_route_changes_apply_last_target_after_the_admitted_route_finish
         .await
         .unwrap();
     assert_eq!(
-        first_change.selection.outcome,
+        first_change.outcome,
         Some(SeatModelSelectionOutcome::Pending)
     );
     let route_c_target =
@@ -501,19 +501,16 @@ async fn pending_route_changes_apply_last_target_after_the_admitted_route_finish
             CommandId::new(),
             project,
             seat,
-            first_change.selection.revision,
+            first_change.revision,
             route_c_target.clone(),
         )
         .await
         .unwrap();
     assert_eq!(
-        second_change.selection.outcome,
+        second_change.outcome,
         Some(SeatModelSelectionOutcome::Superseded)
     );
-    assert_eq!(
-        second_change.selection.pending,
-        Some(route_c_target.clone())
-    );
+    assert_eq!(second_change.pending, Some(route_c_target.clone()));
 
     release.notify_one();
     generation.await.unwrap().unwrap();
@@ -551,7 +548,6 @@ async fn pending_route_changes_apply_last_target_after_the_admitted_route_finish
     let next_generation = tokio::spawn(async move {
         next_runtime
             .generate_with_seat_model_selection(
-                CommandId::new(),
                 next_run,
                 next_attempt,
                 task,
@@ -652,7 +648,6 @@ async fn failed_pending_route_preserves_current_route_for_the_next_generation() 
     let active_generation = tokio::spawn(async move {
         active_runtime
             .generate_with_seat_model_selection(
-                CommandId::new(),
                 active_run,
                 active_attempt,
                 task,
@@ -680,10 +675,7 @@ async fn failed_pending_route_preserves_current_route_for_the_next_generation() 
         .request_seat_model_change(CommandId::new(), project, seat, 0, pending_target.clone())
         .await
         .unwrap();
-    assert_eq!(
-        pending.selection.outcome,
-        Some(SeatModelSelectionOutcome::Pending)
-    );
+    assert_eq!(pending.outcome, Some(SeatModelSelectionOutcome::Pending));
     let current_source = SourceRevision::new(
         ProjectRelativePath::new("host/provider-routes.json").unwrap(),
         ContentHash::sha256(b"host route registry v2"),
@@ -699,7 +691,6 @@ async fn failed_pending_route_preserves_current_route_for_the_next_generation() 
 
     let busy_selection = runtime
         .generate_with_seat_model_selection(
-            CommandId::new(),
             RunId::new(),
             AttemptId::new(),
             task,
@@ -734,7 +725,6 @@ async fn failed_pending_route_preserves_current_route_for_the_next_generation() 
     active_generation.await.unwrap().unwrap();
     let unavailable = runtime
         .generate_with_seat_model_selection(
-            CommandId::new(),
             RunId::new(),
             AttemptId::new(),
             task,
@@ -769,7 +759,6 @@ async fn failed_pending_route_preserves_current_route_for_the_next_generation() 
     let next_generation = tokio::spawn(async move {
         next_runtime
             .generate_with_seat_model_selection(
-                CommandId::new(),
                 next_run,
                 next_attempt,
                 task,

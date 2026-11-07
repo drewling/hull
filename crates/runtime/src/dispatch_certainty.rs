@@ -1,5 +1,5 @@
 use crate::{Runtime, RuntimeError};
-use hull_core::{AttemptId, CommandId, Message, OwnerFence, ProjectId, RunId, SeatId, TaskId};
+use hull_core::{AttemptId, CommandId, Message, ProjectId, RunId, SeatId, TaskId};
 use hull_store::CompletedOutcomeLandingInput;
 
 #[derive(Clone, Copy)]
@@ -16,8 +16,7 @@ pub(super) enum DispatchCertainty {
 pub(super) enum ProviderDispatchContext {
     Store {
         project: ProjectId,
-        seat: SeatId,
-        fence: OwnerFence,
+        owner: SeatId,
         certainty: DispatchCertainty,
     },
     #[cfg(test)]
@@ -54,20 +53,19 @@ pub(super) async fn prepare_dispatch(
     context: &ProviderDispatchContext,
     include_plan: bool,
 ) -> Result<Vec<Message>, RuntimeError> {
-    let (project, seat, fence, certainty) = match context {
+    let (project, owner, certainty) = match context {
         ProviderDispatchContext::Store {
             project,
-            seat,
-            fence,
+            owner,
             certainty,
-        } => (project, seat, fence, certainty),
+        } => (project, owner, certainty),
         #[cfg(test)]
         ProviderDispatchContext::TestBypass => return Ok(messages),
     };
 
     let nudge = if include_plan {
         runtime
-            .unfinished_todo_nudge(*project, *seat)
+            .unfinished_todo_nudge(*project, *owner)
             .await
             .map_err(|error| RuntimeError::SavedPlanRefreshFailed(Box::new(error)))?
     } else {
@@ -85,10 +83,10 @@ pub(super) async fn prepare_dispatch(
 
     if matches!(certainty, DispatchCertainty::Track) {
         let command_id = CommandId::new();
-        let fence = *fence;
+        let owner = *owner;
         runtime
             .store_call(move |store| {
-                store.mark_provider_dispatch_possible(command_id, run, attempt, fence)
+                store.mark_provider_dispatch_possible(command_id, run, attempt, owner)
             })
             .await
             .map_err(|error| RuntimeError::DispatchCertaintyPersistFailed(Box::new(error)))?;
@@ -101,7 +99,7 @@ pub(super) async fn prepare_dispatch(
             command_id: CommandId::new(),
             run,
             attempt,
-            fence: *fence,
+            owner: *owner,
             completion_command_id: *completion_command_id,
             outcome_revision: *outcome_revision,
         };

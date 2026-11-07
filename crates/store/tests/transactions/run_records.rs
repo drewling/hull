@@ -3,17 +3,17 @@ use super::*;
 #[test]
 #[allow(
     clippy::too_many_lines,
-    reason = "One transaction test verifies monotonic usage upgrades against revision and attempt authority."
+    reason = "One transaction test verifies monotonic usage upgrades and their event revisions."
 )]
-fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
+fn usage_reports_upgrade_monotonically_and_emits_revisions() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (_, fence, context) = create_run(&store, project, owner);
+    let (_, _, context) = create_run(&store, project, owner);
     let run = context.run;
     let source_revision = context.sources[0].clone();
-    store.begin_run(CommandId::new(), context).unwrap();
+    store.begin_run(context).unwrap();
     let attempt = hull_core::AttemptId::new();
     let route = hull_core::AttemptRouteSnapshot {
         provider: "test-provider".to_owned(),
@@ -22,9 +22,7 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
         source_revision,
         credential_ref: None,
     };
-    store
-        .start_attempt(CommandId::new(), run, attempt, route, fence)
-        .unwrap();
+    store.start_attempt(run, attempt, route, None).unwrap();
     let estimated = hull_core::UsageRecord {
         report_key: "usage-1".to_owned(),
         run,
@@ -47,11 +45,9 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
         status: hull_core::UsageStatus::Estimated,
         terminal_reason: hull_core::TerminalReason::Completed,
     };
-    let estimated_command = CommandId::new();
-    let estimated_receipt = store
-        .record_usage(estimated_command, estimated.clone(), fence.seat)
+    store
+        .record_usage(CommandId::new(), estimated.clone(), owner)
         .unwrap();
-    assert!(estimated_receipt.first_cursor.is_some());
     let mut reported = estimated.clone();
     reported.tokens = Some(hull_core::TokenUsage {
         input: 12,
@@ -61,22 +57,9 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
         cache_write_details: None,
     });
     reported.status = hull_core::UsageStatus::ProviderReported;
-    let reported_receipt = store
-        .record_usage(CommandId::new(), reported.clone(), fence.seat)
+    store
+        .record_usage(CommandId::new(), reported.clone(), owner)
         .unwrap();
-    assert!(reported_receipt.first_cursor > estimated_receipt.first_cursor);
-
-    assert_eq!(
-        store
-            .record_usage(estimated_command, estimated, fence.seat)
-            .unwrap(),
-        estimated_receipt,
-        "same command replays its original receipt after a later usage revision"
-    );
-    let duplicate = store
-        .record_usage(CommandId::new(), reported.clone(), fence.seat)
-        .unwrap();
-    assert!(duplicate.first_cursor.is_none());
     assert!(matches!(
         store.record_usage(
             CommandId::new(),
@@ -85,7 +68,7 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
                 downgraded.status = hull_core::UsageStatus::Estimated;
                 downgraded
             },
-            fence.seat,
+            owner,
         ),
         Err(StoreError::UsageConflict)
     ));
@@ -97,7 +80,7 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
                 invalid_unknown.status = hull_core::UsageStatus::Unknown;
                 invalid_unknown
             },
-            fence.seat,
+            owner,
         ),
         Err(StoreError::UsageConflict)
     ));
@@ -107,17 +90,9 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
     unknown.tokens = None;
     unknown.cost = None;
     unknown.status = hull_core::UsageStatus::Unknown;
-    let unknown_receipt = store
-        .record_usage(CommandId::new(), unknown.clone(), fence.seat)
+    store
+        .record_usage(CommandId::new(), unknown.clone(), owner)
         .unwrap();
-    assert!(unknown_receipt.first_cursor.is_some());
-    assert!(
-        store
-            .record_usage(CommandId::new(), unknown.clone(), fence.seat,)
-            .unwrap()
-            .first_cursor
-            .is_none()
-    );
     unknown.tokens = Some(hull_core::TokenUsage {
         input: 11,
         output: 4,
@@ -126,13 +101,9 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
         cache_write_details: None,
     });
     unknown.status = hull_core::UsageStatus::Estimated;
-    assert!(
-        store
-            .record_usage(CommandId::new(), unknown, fence.seat)
-            .unwrap()
-            .first_cursor
-            .is_some()
-    );
+    store
+        .record_usage(CommandId::new(), unknown, owner)
+        .unwrap();
 
     let events = store.events_after(project, EventCursor::ZERO, 100).unwrap();
     let usage_events = events
@@ -172,143 +143,107 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
 #[test]
 #[allow(
     clippy::too_many_lines,
-    reason = "One reopen scenario verifies transcript artifact, event, and receipt replay as one durable commit."
+    reason = "One reopen scenario verifies ordered transcript messages, events, and a completed-attempt summary."
 )]
-fn transcript_commit_persists_artifact_event_and_replays_after_reopen() {
+fn transcript_messages_persist_in_order_and_emit_events_across_reopen() {
     let directory = TempDir::new().unwrap();
-    let project_root = directory.path().join("project");
-    std::fs::create_dir_all(&project_root).unwrap();
-    let transcript_bytes = b"durable assistant output";
-    std::fs::write(project_root.join("transcript-0001.md"), transcript_bytes).unwrap();
     let database = directory.path().join("hull.sqlite3");
     let store = Store::open(&database).unwrap();
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (task, fence, context) = create_run(&store, project, owner);
+    let (_, _, context) = create_run(&store, project, owner);
     let run = context.run;
-    store.begin_run(CommandId::new(), context).unwrap();
+    let source_revision = context.sources[0].clone();
+    store.begin_run(context).unwrap();
+    let attempt = hull_core::AttemptId::new();
+    let route = hull_core::AttemptRouteSnapshot {
+        provider: "test-provider".to_owned(),
+        route: "test-route".to_owned(),
+        model: "test-model".to_owned(),
+        source_revision,
+        credential_ref: None,
+    };
+    store.start_attempt(run, attempt, route, None).unwrap();
+    let first = hull_core::Message::new(
+        hull_core::MessageId::new(),
+        hull_core::Role::Assistant,
+        vec![hull_core::ContentBlock::Text {
+            text: "durable assistant output".to_owned(),
+        }],
+    );
     store
-        .transition_run(CommandId::new(), run, hull_core::RunState::Completed, fence)
+        .append_transcript(run, attempt, first.clone())
         .unwrap();
-    let source = store.snapshot(project).unwrap().tasks[0].queue_items[0].id;
-    let successor_owner = SeatId::new();
-    super::ensure_test_seat(&store, project, successor_owner).unwrap();
     store
-        .handoff(
+        .transition_attempt(
             CommandId::new(),
-            task,
-            source,
-            QueueItemId::new(),
+            run,
+            attempt,
+            hull_core::AttemptState::Completed,
             owner,
-            successor_owner,
-            fence,
         )
         .unwrap();
-    let command = CommandId::new();
-    let artifact = hull_core::ArtifactRef {
-        path: ProjectRelativePath::new("transcript-0001.md").unwrap(),
-        content_hash: ContentHash::sha256(transcript_bytes),
-        media_type: Some("text/markdown".to_owned()),
-    };
-
-    let receipt = store
-        .commit_transcript(command, run, artifact.clone(), 1, fence)
+    store
+        .transition_run(CommandId::new(), run, hull_core::RunState::Completed, owner)
         .unwrap();
-    assert!(receipt.first_cursor.is_some());
-    assert_eq!(
-        store.transcripts_for_run(run).unwrap(),
-        vec![hull_store::TranscriptRecord {
+    let summary = hull_core::Message::new(
+        hull_core::MessageId::new(),
+        hull_core::Role::Assistant,
+        vec![hull_core::ContentBlock::Text {
+            text: "summary of completed output".to_owned(),
+        }],
+    )
+    .with_covered_up_to(first.id());
+    store
+        .append_transcript(run, attempt, summary.clone())
+        .unwrap();
+
+    let expected = vec![
+        hull_store::TranscriptRecord {
+            run,
+            sequence: 0,
+            message: first.clone(),
+            committed_at: None,
+        },
+        hull_store::TranscriptRecord {
             run,
             sequence: 1,
-            artifact: artifact.clone(),
+            message: summary.clone(),
             committed_at: None,
-        }]
-    );
+        },
+    ];
+    assert_eq!(store.transcripts_for_run(run).unwrap(), expected);
     let events = store.events_after(project, EventCursor::ZERO, 100).unwrap();
-    assert_eq!(
-        events
-            .events
-            .iter()
-            .filter(|event| matches!(
-                &event.event,
-                hull_core::DomainEvent::TranscriptCommitted {
-                    run: event_run,
-                    artifact: event_artifact,
-                    sequence: 1,
-                } if *event_run == run && event_artifact == &artifact
-            ))
-            .count(),
-        1
-    );
-    let successor_fence = store
-        .acquire_owner(
-            project,
-            successor_owner,
-            "successor-owner",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-        )
-        .unwrap()
-        .fence;
-    assert!(matches!(
-        store.commit_transcript(
-            CommandId::new(),
-            run,
-            hull_core::ArtifactRef {
-                path: ProjectRelativePath::new("late-2.md").unwrap(),
-                content_hash: ContentHash::sha256(b"late transcript"),
-                media_type: None,
-            },
-            2,
-            successor_fence,
-        ),
-        Err(StoreError::WrongOwner)
-    ));
-
-    let replayed = store
-        .commit_transcript(command, run, artifact.clone(), 1, fence)
-        .unwrap();
-    assert_eq!(replayed, receipt);
-    assert!(matches!(
-        store.commit_transcript(
-            command,
-            run,
-            hull_core::ArtifactRef {
-                path: ProjectRelativePath::new("different.md").unwrap(),
-                content_hash: ContentHash::sha256(b"different"),
-                media_type: None,
-            },
-            1,
-            fence,
-        ),
-        Err(StoreError::CommandPayloadConflict)
-    ));
-    assert!(matches!(
-        store.commit_transcript(
-            CommandId::new(),
-            run,
-            hull_core::ArtifactRef {
-                path: ProjectRelativePath::new("different.md").unwrap(),
-                content_hash: ContentHash::sha256(b"different"),
-                media_type: None,
-            },
-            1,
-            fence,
-        ),
-        Err(StoreError::CommandPayloadConflict)
-    ));
+    let transcript_events = events
+        .events
+        .iter()
+        .filter_map(|event| match &event.event {
+            hull_core::DomainEvent::TranscriptCommitted {
+                run: event_run,
+                message,
+                sequence,
+            } if *event_run == run => Some((*sequence, message.clone())),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(transcript_events, vec![(0, first), (1, summary)]);
     drop(store);
 
     let reopened = Store::open(database).unwrap();
-    assert_eq!(reopened.transcripts_for_run(run).unwrap().len(), 1);
+    assert_eq!(reopened.transcripts_for_run(run).unwrap(), expected);
     assert_eq!(
         reopened
             .events_after(project, EventCursor::ZERO, 100)
             .unwrap()
             .events
             .iter()
-            .filter(|event| matches!(event.event, hull_core::DomainEvent::TranscriptCommitted { run: event_run, .. } if event_run == run))
+            .filter(|event| matches!(
+                event.event,
+                hull_core::DomainEvent::TranscriptCommitted { run: event_run, .. }
+                    if event_run == run
+            ))
             .count(),
-        1
+        2
     );
 }
 
@@ -322,10 +257,10 @@ fn recovery_snapshot_retains_attempt_history_and_unsettled_effects_after_termina
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (_, fence, context) = create_run(&store, project, owner);
+    let (_, _, context) = create_run(&store, project, owner);
     let run = context.run;
     let source_revision = context.sources[0].clone();
-    store.begin_run(CommandId::new(), context).unwrap();
+    store.begin_run(context).unwrap();
 
     let route = |model: &str| hull_core::AttemptRouteSnapshot {
         provider: "test-provider".to_owned(),
@@ -336,13 +271,7 @@ fn recovery_snapshot_retains_attempt_history_and_unsettled_effects_after_termina
     };
     let first_attempt = hull_core::AttemptId::new();
     store
-        .start_attempt(
-            CommandId::new(),
-            run,
-            first_attempt,
-            route("model-a"),
-            fence,
-        )
+        .start_attempt(run, first_attempt, route("model-a"), None)
         .unwrap();
     store
         .transition_attempt(
@@ -350,19 +279,13 @@ fn recovery_snapshot_retains_attempt_history_and_unsettled_effects_after_termina
             run,
             first_attempt,
             hull_core::AttemptState::Failed,
-            fence,
+            owner,
         )
         .unwrap();
 
     let second_attempt = hull_core::AttemptId::new();
     store
-        .start_attempt(
-            CommandId::new(),
-            run,
-            second_attempt,
-            route("model-b"),
-            fence,
-        )
+        .start_attempt(run, second_attempt, route("model-b"), None)
         .unwrap();
     let effect = hull_core::EffectId::new();
     store
@@ -374,11 +297,11 @@ fn recovery_snapshot_retains_attempt_history_and_unsettled_effects_after_termina
             hull_core::ToolCallId::new(),
             "write_file",
             ContentHash::sha256(b"arguments"),
-            fence,
+            owner,
         )
         .unwrap();
     store
-        .mark_effect_dispatched(CommandId::new(), effect, fence)
+        .mark_effect_dispatched(CommandId::new(), effect, owner)
         .unwrap();
 
     let active = store.recovery_snapshot(project).unwrap();
@@ -386,10 +309,10 @@ fn recovery_snapshot_retains_attempt_history_and_unsettled_effects_after_termina
     assert_eq!(active.attempts.len(), 2);
     assert_eq!(active.effects.len(), 1);
     assert_eq!(active.effects[0].state, hull_store::EffectState::Unknown);
-    assert_eq!(active.effects[0].dispatch_seat, Some(fence.seat));
+    assert_eq!(active.effects[0].dispatch_seat, Some(owner));
 
     store
-        .cancel_run_attempt(CommandId::new(), run, second_attempt, fence)
+        .cancel_run_attempt(CommandId::new(), run, second_attempt, owner)
         .unwrap();
     let terminal = store.recovery_snapshot(project).unwrap();
     assert_eq!(terminal.runs.len(), 0);
@@ -400,14 +323,8 @@ fn recovery_snapshot_retains_attempt_history_and_unsettled_effects_after_termina
         content: Vec::new(),
     };
     let settlement_command = CommandId::new();
-    let settled = store
-        .settle_effect(settlement_command, effect, outcome.clone(), fence.seat)
+    store
+        .settle_effect(settlement_command, effect, outcome, owner)
         .unwrap();
-    assert_eq!(
-        store
-            .settle_effect(settlement_command, effect, outcome, fence.seat)
-            .unwrap(),
-        settled
-    );
     assert_eq!(store.recovery_snapshot(project).unwrap().effects.len(), 0);
 }

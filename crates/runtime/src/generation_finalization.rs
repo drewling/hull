@@ -1,13 +1,13 @@
 use crate::{ActiveRun, Runtime, RuntimeError};
 use hull_core::{
-    ArtifactRef, AttemptId, AttemptState, CommandId, OwnerFence, ProjectId, RunId, RunState, TaskId,
+    ArtifactRef, AttemptId, AttemptState, CommandId, ProjectId, RunId, RunState, SeatId, TaskId,
 };
 use hull_store::QueueItemState;
 
 pub(super) struct TerminalStateInput {
     pub(super) run: RunId,
     pub(super) attempt: AttemptId,
-    pub(super) fence: OwnerFence,
+    pub(super) owner: SeatId,
     pub(super) transition: TerminalTransition,
 }
 
@@ -48,7 +48,7 @@ pub(super) async fn persist_terminal_state(
         TerminalTransition::FallbackSettled(state) => {
             runtime
                 .store_call(move |store| {
-                    store.transition_run(CommandId::new(), input.run, state, input.fence)
+                    store.transition_run(CommandId::new(), input.run, state, input.owner)
                 })
                 .await
         }
@@ -67,7 +67,7 @@ pub(super) async fn persist_terminal_state(
                             input.run,
                             input.attempt,
                             detail,
-                            input.fence,
+                            input.owner,
                         );
                     }
                     store.transition_attempt(
@@ -75,7 +75,7 @@ pub(super) async fn persist_terminal_state(
                         input.run,
                         input.attempt,
                         attempt,
-                        input.fence,
+                        input.owner,
                     )
                 })
                 .await
@@ -84,7 +84,7 @@ pub(super) async fn persist_terminal_state(
             }
             runtime
                 .store_call(move |store| {
-                    store.transition_run(CommandId::new(), input.run, run, input.fence)
+                    store.transition_run(CommandId::new(), input.run, run, input.owner)
                 })
                 .await
         }
@@ -105,7 +105,7 @@ pub(super) async fn source_work_to_complete(
     task: TaskId,
     run: RunId,
     attempt: AttemptId,
-    fence: OwnerFence,
+    owner: SeatId,
 ) -> Result<Option<hull_core::QueueItemId>, RuntimeError> {
     let snapshot = match runtime.work_snapshot(project, task, 500).await {
         Ok(snapshot) => snapshot,
@@ -123,14 +123,14 @@ pub(super) async fn source_work_to_complete(
         return Ok(None);
     };
     if obligation.state != QueueItemState::Pending
-        || obligation.owner != fence.seat
+        || obligation.owner != owner
         || obligation.blocked_reason.is_some()
     {
         return Ok(None);
     }
 
     let source_item = match runtime
-        .store_call(move |store| store.run_source_obligation(run, attempt, fence))
+        .store_call(move |store| store.run_source_obligation(run, attempt, owner))
         .await
     {
         Ok(item) => item,
@@ -145,7 +145,7 @@ pub(super) async fn complete_source_work(
     project: ProjectId,
     task: TaskId,
     item: hull_core::QueueItemId,
-    fence: OwnerFence,
+    owner: SeatId,
     evidence: ArtifactRef,
 ) -> Result<(), RuntimeError> {
     let snapshot = match runtime.work_snapshot(project, task, 500).await {
@@ -167,7 +167,7 @@ pub(super) async fn complete_source_work(
         return Ok(());
     }
     if obligation.state != QueueItemState::Pending
-        || obligation.owner != fence.seat
+        || obligation.owner != owner
         || obligation.blocked_reason.is_some()
     {
         return Ok(());
@@ -180,7 +180,7 @@ pub(super) async fn complete_source_work(
             task,
             item,
             snapshot.revision,
-            fence,
+            owner,
             vec![evidence],
         )
         .await?;

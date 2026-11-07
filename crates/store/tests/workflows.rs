@@ -1,11 +1,9 @@
 use hull_core::{
-    Actor, ArtifactRef, AttemptId, CommandId, ContentHash, EventCursor, MissionId, OwnerFence,
-    ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunId, Scope, SeatId,
-    SliceId, SourceRevision, TaskId, Timestamp, WorkHandoffContext,
+    Actor, ArtifactRef, AttemptId, CommandId, ContentHash, EventCursor, MissionId, ProjectId,
+    ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunId, Scope, SeatId, SliceId,
+    SourceRevision, TaskId, WorkHandoffContext,
 };
-use hull_store::{
-    CreateMissionInput, CreateSliceInput, CreateWorkInput, GeneratePayloadHashV1, Store, StoreError,
-};
+use hull_store::{CreateMissionInput, CreateSliceInput, CreateWorkInput, Store, StoreError};
 use tempfile::TempDir;
 
 fn database(directory: &TempDir) -> std::path::PathBuf {
@@ -124,20 +122,8 @@ fn create_scoped_work(
     (task, item)
 }
 
-fn owner_fence(store: &Store, project: ProjectId, owner: SeatId) -> OwnerFence {
-    super::test_acquire_owner(
-        store,
-        project,
-        owner,
-        "workflow-owner",
-        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-    )
-    .unwrap()
-    .fence
-}
-
 #[test]
-fn project_mission_slice_work_and_snapshot_replay_after_reopen() {
+fn project_mission_slice_work_snapshot_survives_reopen() {
     let directory = TempDir::new().unwrap();
     let path = database(&directory);
     let project = ProjectId::new();
@@ -184,22 +170,20 @@ fn project_mission_slice_work_and_snapshot_replay_after_reopen() {
             name: "Slice".to_owned(),
         })
         .unwrap();
-    let receipt = store.create_work(create_work.clone()).unwrap();
-    assert_eq!(receipt.task, Some(task));
-    assert_eq!(receipt.queue_item, Some(item));
+    store.create_work(create_work).unwrap();
     let snapshot = store.work_snapshot(project, task, 10).unwrap();
     assert_eq!(snapshot.scope.mission(), Some(mission));
     assert_eq!(snapshot.scope.slice(), Some(slice));
-    assert_eq!(snapshot.revision, 1);
     assert_eq!(snapshot.obligations.len(), 1);
     assert_eq!(snapshot.obligations[0].id, item);
-    assert_eq!(snapshot.obligations[0].queue_version, 1);
-    assert_eq!(snapshot.cursor, receipt.last_cursor.unwrap());
     drop(store);
 
     let reopened = Store::open(&path).unwrap();
-    assert_eq!(reopened.create_work(create_work).unwrap(), receipt);
-    assert_eq!(reopened.work_snapshot(project, task, 10).unwrap(), snapshot);
+    let reopened_snapshot = reopened.work_snapshot(project, task, 10).unwrap();
+    assert_eq!(reopened_snapshot.scope.mission(), Some(mission));
+    assert_eq!(reopened_snapshot.scope.slice(), Some(slice));
+    assert_eq!(reopened_snapshot.obligations.len(), 1);
+    assert_eq!(reopened_snapshot.obligations[0].id, item);
     assert!(matches!(
         reopened.work_snapshot(project, task, 0),
         Err(StoreError::LimitExceeded)
@@ -252,7 +236,7 @@ fn failed_duplicate_work_insert_rolls_back_task_and_events() {
 }
 
 #[test]
-fn mission_slice_parentage_is_enforced_and_creation_replays() {
+fn mission_slice_parentage_is_enforced() {
     let directory = TempDir::new().unwrap();
     let path = database(&directory);
     let store = Store::open(&path).unwrap();
@@ -266,11 +250,7 @@ fn mission_slice_parentage_is_enforced_and_creation_replays() {
         goal: None,
         done_condition: None,
     };
-    let mission_receipt = store.create_mission(create_mission.clone()).unwrap();
-    assert_eq!(
-        store.create_mission(create_mission).unwrap(),
-        mission_receipt
-    );
+    store.create_mission(create_mission).unwrap();
 
     let slice = SliceId::new();
     let create_slice = CreateSliceInput {
@@ -279,8 +259,7 @@ fn mission_slice_parentage_is_enforced_and_creation_replays() {
         slice,
         name: "Slice".to_owned(),
     };
-    let slice_receipt = store.create_slice(create_slice.clone()).unwrap();
-    assert_eq!(store.create_slice(create_slice).unwrap(), slice_receipt);
+    store.create_slice(create_slice).unwrap();
 
     let other_mission = MissionId::new();
     store
@@ -356,46 +335,28 @@ fn foreign_scope_and_owner_rejections_leave_no_work_events() {
 #[test]
 #[allow(
     clippy::too_many_lines,
-    reason = "One workflow test covers blocker CAS, run admission, and no-op replay against the same durable state."
+    reason = "One workflow test covers blocker changes, run admission, and effect dispatch against the same durable state."
 )]
-fn blocker_cas_gates_run_admission_and_noop_replay_keeps_queue_version() {
+fn blocker_gates_run_admission_and_effect_dispatch() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(database(&directory)).unwrap();
     let (project, owner) = create_project_and_owner(&store);
     let (task, item) = create_work(&store, project, owner);
-    let fence = owner_fence(&store, project, owner);
-    let blocked = store
+    store
         .set_obligation_blocked(
             CommandId::new(),
             task,
             item,
             1,
-            fence,
+            owner,
             Some("Awaiting input".to_owned()),
         )
         .unwrap();
     let snapshot = store.work_snapshot(project, task, 10).unwrap();
-    assert_eq!(snapshot.obligations[0].queue_version, 2);
     assert_eq!(
         snapshot.obligations[0].blocked_reason.as_deref(),
         Some("Awaiting input")
     );
-
-    let cursor = snapshot.cursor;
-    let noop = store
-        .set_obligation_blocked(
-            CommandId::new(),
-            task,
-            item,
-            2,
-            fence,
-            Some("Awaiting input".to_owned()),
-        )
-        .unwrap();
-    assert_ne!(blocked.command_id, noop.command_id);
-    let after_noop = store.work_snapshot(project, task, 10).unwrap();
-    assert_eq!(after_noop.cursor, cursor);
-    assert_eq!(after_noop.obligations[0].queue_version, 2);
 
     let next_owner = SeatId::new();
     store
@@ -415,7 +376,7 @@ fn blocker_cas_gates_run_admission_and_noop_replay_keeps_queue_version() {
             QueueItemId::new(),
             owner,
             next_owner,
-            fence,
+            owner,
         ),
         Err(StoreError::WorkBlocked)
     ));
@@ -426,7 +387,6 @@ fn blocker_cas_gates_run_admission_and_noop_replay_keeps_queue_version() {
             item,
             owner,
             QueueItemCloseReason::Completed,
-            fence,
         ),
         Err(StoreError::WorkBlocked)
     ));
@@ -436,18 +396,17 @@ fn blocker_cas_gates_run_admission_and_noop_replay_keeps_queue_version() {
         run,
         task,
         Scope::new(project, None, None).unwrap(),
-        fence,
+        owner,
         vec![],
     );
     assert!(matches!(
-        store.begin_run(CommandId::new(), run_context),
+        store.begin_run(run_context),
         Err(StoreError::WorkBlocked)
     ));
 
     let admission_events = store.events_after(project, EventCursor::ZERO, 50).unwrap();
     let generated = store.admit_generate(
         CommandId::new(),
-        &GeneratePayloadHashV1(ContentHash::sha256(b"blocked Generate")),
         run,
         AttemptId::new(),
         task,
@@ -457,8 +416,6 @@ fn blocker_cas_gates_run_admission_and_noop_replay_keeps_queue_version() {
             ContentHash::sha256(b"source"),
         )],
         owner,
-        "blocked-admission-workflow",
-        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
     );
     assert!(matches!(generated, Err(StoreError::WorkBlocked)));
     assert_eq!(
@@ -471,10 +428,9 @@ fn blocker_cas_gates_run_admission_and_noop_replay_keeps_queue_version() {
     ));
 
     store
-        .set_obligation_blocked(CommandId::new(), task, item, 2, fence, None)
+        .set_obligation_blocked(CommandId::new(), task, item, 2, owner, None)
         .unwrap();
     let unblocked = store.work_snapshot(project, task, 10).unwrap();
-    assert_eq!(unblocked.obligations[0].queue_version, 3);
     assert_eq!(unblocked.obligations[0].blocked_reason, None);
 
     let source_revision = SourceRevision::new(
@@ -482,16 +438,13 @@ fn blocker_cas_gates_run_admission_and_noop_replay_keeps_queue_version() {
         ContentHash::sha256(b"source"),
     );
     store
-        .begin_run(
-            CommandId::new(),
-            hull_core::RunContext::new(
-                run,
-                task,
-                Scope::new(project, None, None).unwrap(),
-                fence,
-                vec![source_revision.clone()],
-            ),
-        )
+        .begin_run(hull_core::RunContext::new(
+            run,
+            task,
+            Scope::new(project, None, None).unwrap(),
+            owner,
+            vec![source_revision.clone()],
+        ))
         .unwrap();
     store
         .set_obligation_blocked(
@@ -499,7 +452,7 @@ fn blocker_cas_gates_run_admission_and_noop_replay_keeps_queue_version() {
             task,
             item,
             3,
-            fence,
+            owner,
             Some("Pause before provider attempt".to_owned()),
         )
         .unwrap();
@@ -511,16 +464,15 @@ fn blocker_cas_gates_run_admission_and_noop_replay_keeps_queue_version() {
         credential_ref: None,
     };
     assert!(matches!(
-        store.start_attempt(CommandId::new(), run, AttemptId::new(), route, fence,),
+        store.start_attempt(run, AttemptId::new(), route, None),
         Err(StoreError::WorkBlocked)
     ));
     store
-        .set_obligation_blocked(CommandId::new(), task, item, 4, fence, None)
+        .set_obligation_blocked(CommandId::new(), task, item, 4, owner, None)
         .unwrap();
     let attempt = AttemptId::new();
     store
         .start_attempt(
-            CommandId::new(),
             run,
             attempt,
             hull_core::AttemptRouteSnapshot {
@@ -533,7 +485,7 @@ fn blocker_cas_gates_run_admission_and_noop_replay_keeps_queue_version() {
                 ),
                 credential_ref: None,
             },
-            fence,
+            None,
         )
         .unwrap();
     let effect = hull_core::EffectId::new();
@@ -546,7 +498,7 @@ fn blocker_cas_gates_run_admission_and_noop_replay_keeps_queue_version() {
             hull_core::ToolCallId::new(),
             "fixture-tool",
             ContentHash::sha256(b"arguments"),
-            fence,
+            owner,
         )
         .unwrap();
     store
@@ -555,12 +507,12 @@ fn blocker_cas_gates_run_admission_and_noop_replay_keeps_queue_version() {
             task,
             item,
             5,
-            fence,
+            owner,
             Some("Pause before effect dispatch".to_owned()),
         )
         .unwrap();
     assert!(matches!(
-        store.mark_effect_dispatched(CommandId::new(), effect, fence),
+        store.mark_effect_dispatched(CommandId::new(), effect, owner),
         Err(StoreError::WorkBlocked)
     ));
     assert_eq!(

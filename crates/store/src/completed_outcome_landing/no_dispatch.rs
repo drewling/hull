@@ -36,7 +36,7 @@ impl Store {
                 input.call,
                 input.category,
                 input.outcome,
-                input.fence,
+                input.owner,
                 completion_command_id,
                 outcome_revision,
             ),
@@ -50,7 +50,7 @@ impl Store {
                 completion_command_id,
                 run: input.run,
                 attempt: input.attempt,
-                fence: input.fence,
+                owner: input.owner,
                 outcome_revision,
             };
             let (task, item) = validate_landing_binding(&transaction, &completion, project)?;
@@ -103,7 +103,7 @@ impl Store {
                 AggregateId::Run(input.run),
                 next_aggregate_version(&transaction, "run", &input.run.to_string())?,
                 input.command_id,
-                Actor::Seat(input.fence.seat),
+                Actor::Seat(input.owner),
                 DomainEvent::ToolCallNotDispatched {
                     run: input.run,
                     attempt: input.attempt,

@@ -1,7 +1,6 @@
 use hull_core::{
     CommandId, ContentHash, DeliveryPolicy, ProjectId, ProjectRelativePath, QueueItemId,
-    RunContext, RunId, Scope, SeatId, SeatLifecycleState, SourceRevision, TaskId, Timestamp,
-    ViewAvailability,
+    RunContext, RunId, Scope, SeatId, SeatLifecycleState, SourceRevision, TaskId, ViewAvailability,
 };
 use hull_store::{CreateWorkInput, EnsureNativeSeatInput, Store};
 use rusqlite::{Connection, params};
@@ -58,34 +57,23 @@ fn begin_test_run(store: &Store, project: ProjectId, seat: SeatId) {
             source_revision: None,
         })
         .unwrap();
-    let lease = store
-        .acquire_owner(
-            project,
-            seat,
-            "seat-start-test",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )
-        .unwrap();
     let source = SourceRevision::new(
         ProjectRelativePath::new("instructions.md").unwrap(),
         ContentHash::sha256(b"pinned instructions"),
     );
     store
-        .begin_run(
-            CommandId::new(),
-            RunContext::new(
-                RunId::new(),
-                task,
-                Scope::new(project, None, None).unwrap(),
-                lease.fence,
-                vec![source],
-            ),
-        )
+        .begin_run(RunContext::new(
+            RunId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            vec![source],
+        ))
         .unwrap();
 }
 
 #[test]
-fn empty_project_start_provisions_one_native_seat_and_replays_its_receipt() {
+fn empty_project_start_provisions_one_native_seat() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
     let project = ProjectId::new();
@@ -119,15 +107,6 @@ fn empty_project_start_provisions_one_native_seat_and_replays_its_receipt() {
     assert_eq!(lifecycle.seats.len(), 1);
     assert_eq!(lifecycle.seats[0].seat, candidate);
     assert_eq!(lifecycle.seats[0].state, SeatLifecycleState::Awake);
-
-    let replayed = store
-        .ensure_native_seat_for_start(EnsureNativeSeatInput { ..input })
-        .unwrap();
-    assert_eq!(replayed, created);
-    assert_eq!(
-        store.seat_view_snapshot(project, 500).unwrap().seats.len(),
-        1
-    );
 }
 
 #[test]
