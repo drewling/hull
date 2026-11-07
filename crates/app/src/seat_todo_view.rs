@@ -377,7 +377,7 @@ impl Render for SeatTodoView {
             .flex()
             .flex_col()
             .px(px(spacing::MD))
-            .py(px(spacing::XS))
+            .pt(px(spacing::XS))
             .bg(self.theme.surface)
             .border_b_1()
             .border_color(self.theme.border);
@@ -436,11 +436,12 @@ fn plan_waits_for_restart(plan: &TodoPlan, needs_restart: bool) -> bool {
 }
 
 fn restart_block_is_selected(item: &TodoItem, needs_restart: bool) -> bool {
+    let Some(reason) = item.blocked_reason.as_deref() else {
+        return false;
+    };
     needs_restart
-        && item
-            .blocked_reason
-            .as_deref()
-            .is_some_and(|reason| reason.eq_ignore_ascii_case("The seat has not checked in"))
+        && (reason.eq_ignore_ascii_case("The seat has not checked in")
+            || reason.eq_ignore_ascii_case("Waiting for the seat to become available"))
 }
 
 fn todo_item_row(item: &TodoItem, theme: &Theme) -> impl IntoElement {
@@ -966,7 +967,7 @@ mod tests {
                 id: hull_core::TodoItemId::new(),
                 title: "Resume work after seat recovery".into(),
                 status: TodoStatus::InProgress,
-                blocked_reason: Some("The seat has not checked in".into()),
+                blocked_reason: Some("Waiting for the seat to become available".into()),
             }],
         };
 
@@ -977,6 +978,12 @@ mod tests {
                     reason: AttentionReason::Stale,
                 }),
             ),
+            "0 of 1 done · Waiting: this seat needs to be restarted"
+        );
+        assert!(plan_waits_for_restart(&plan, true));
+        plan.items[0].blocked_reason = Some("The seat has not checked in".into());
+        assert_eq!(
+            plan_summary(&plan, true),
             "0 of 1 done · Waiting: this seat needs to be restarted"
         );
         assert!(plan_waits_for_restart(&plan, true));
