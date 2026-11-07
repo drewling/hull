@@ -278,7 +278,7 @@ async fn host_delegation_registers_one_tool_and_records_user_attributed_work() {
     let submission = runtime
         .send_host_conversation_message(
             command_id,
-            "Could you have the Atlas Project lead review release readiness?".into(),
+            "Could you ask the lead of Atlas Project to review release readiness?".into(),
             CancellationToken::new(),
         )
         .await
@@ -339,7 +339,7 @@ async fn host_delegation_registers_one_tool_and_records_user_attributed_work() {
         panic!("host-delegated execution input should preserve the user's request");
     };
     assert!(text.starts_with("Asked by Hull for Tayo:\n"));
-    assert!(text.contains("Could you have the Atlas Project lead review release readiness?"));
+    assert!(text.contains("Could you ask the lead of Atlas Project to review release readiness?"));
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
 
