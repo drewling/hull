@@ -68,7 +68,7 @@ Hull has about 20 named actions, so use Zeron's grouped list, not Zed's six-colu
 
 ## Evidence for the PR
 
-Window-only captures, light and dark, at 900 and 1600: default, recording with its inline hint, a rejected conflicting chord, a file conflict, no filter match, and file error. Include an AE-diffed before and after for a rebind made by keyboard only.
+Offscreen captures, light and dark, at 900 and 1600: default, recording with its inline hint, a rejected conflicting chord, a file conflict, no filter match, and file error. Include an AE-diffed before and after for a rebind made by keyboard only.
 
 ## Exact values for S1 and S5 (UI1)
 
