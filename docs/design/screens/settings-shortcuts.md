@@ -38,7 +38,7 @@ Hull has about 20 named actions, so use Zeron's grouped list, not Zed's six-colu
 ## Row
 
 - Square, full width, `ROW_HEIGHT`. Full-row hover, selected and focus states from `theme.rs`, same as sidebar rows.
-- Left: the action name (body size). Under it, an optional muted scope ("In the Inbox", "In the Inbox when a proposal can be rejected", "In the Inbox when retry is available", "In a seat") when the binding only works there.
+- Left: the action name (body size). Under it, an optional muted scope ("In the Inbox", "In the Inbox when a proposal can be rejected", "In the Inbox when retry is available", "In a seat") when the binding only works there. The words match the action names exactly, so the product name is written "New work" (never "New Work") in every scope line: "New work is open" under Start work and Schedule work, and "Anywhere except while New work is open" under Switch project. Anywhere else a scope names a screen or object, use that screen's own sentence-case name ("In the Inbox", "In a seat", "Project Home").
 - Right: the key chip, using the same kbd component the palette uses (one component, one look). Customized rows show a ghost "Reset" before the chip. Unbound actions show a muted "Add shortcut" chip instead.
 - Tooltip on the chip: "Change shortcut for <action>".
 
