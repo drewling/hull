@@ -516,7 +516,6 @@ impl Runtime {
                             attempt,
                             context: &context,
                             owner,
-                            owner,
                             operation_ref,
                             provider_adapter: &provider.adapter,
                             route: &route,
