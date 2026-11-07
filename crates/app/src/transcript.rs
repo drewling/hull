@@ -33,7 +33,8 @@ use std::{
 use tokio::sync::broadcast;
 
 use self::presentation::{
-    hook_diagnostic_summary, hook_event_summary, message_text, transcript_truncation_notice,
+    hook_diagnostic_summary, hook_event_summary, message_text, transcript_display_message,
+    transcript_truncation_notice,
 };
 use crate::{
     seat_view::SeatViewTarget,
@@ -249,6 +250,14 @@ fn transcript_message_without_paired_results(
     run: RunId,
     pairs: &TranscriptToolPairs,
 ) -> Option<Message> {
+    if message.role() == Role::Tool
+        && let [ContentBlock::ToolResult(result)] = message.content()
+        && pairs.paired_results.contains(&(run, result.call_id()))
+        && transcript_display_message(message).is_some_and(|(role, _)| role == "Hook")
+    {
+        return Some(message.clone());
+    }
+
     let content = message
         .content()
         .iter()

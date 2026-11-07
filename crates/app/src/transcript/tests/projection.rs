@@ -317,3 +317,57 @@ fn transcript_projection_hides_hook_internal_rows_and_preserves_paired_results()
     assert_eq!(display_message.content().len(), 2);
     assert_eq!(mixed_message.content().len(), 2);
 }
+
+#[test]
+fn paired_pre_tool_use_invalid_json_result_stays_visible_as_safe_hook_diagnostic() {
+    let run = RunId::new();
+    let call_id = ToolCallId::new();
+    let call = Message::new(
+        MessageId::new(),
+        Role::Assistant,
+        vec![ContentBlock::ToolCall(
+            ToolCall::new(call_id, "project.write_file", serde_json::json!({}))
+                .expect("tool call name is not empty"),
+        )],
+    );
+    let result = Message::new(
+        MessageId::new(),
+        Role::Tool,
+        vec![ContentBlock::ToolResult(ToolResult::new(
+            call_id,
+            None,
+            ToolOutcome::Error {
+                code: "hook_failed".to_owned(),
+                message: "PreToolUse hook failed: hook process output was not valid JSON; tool was not dispatched"
+                    .to_owned(),
+            },
+        ))],
+    );
+    let mut call_block = transcript_block(1, "");
+    call_block.message = call;
+    let mut result_block = transcript_block(2, "");
+    result_block.message = result.clone();
+    let rows = vec![
+        TranscriptRow {
+            run,
+            kind: TranscriptRowKind::Block(call_block),
+        },
+        TranscriptRow {
+            run,
+            kind: TranscriptRowKind::Block(result_block),
+        },
+    ];
+    let pairs = transcript_tool_pairs(&rows);
+    assert!(pairs.paired_results.contains(&(run, call_id)));
+
+    let display_message =
+        transcript_message_for_display(&result, &std::collections::HashSet::new())
+            .expect("failed result remains in the transcript projection");
+    let visible_message =
+        transcript_message_without_paired_results(display_message.as_ref(), run, &pairs)
+            .expect("paired hook failure remains visible in the collapsed transcript");
+    assert_eq!(
+        transcript_display_message(&visible_message),
+        Some(("Hook", "Invalid JSON output".to_owned()))
+    );
+}
