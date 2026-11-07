@@ -12,6 +12,7 @@ use std::sync::atomic::Ordering;
 
 mod context;
 mod model_call;
+mod response;
 mod setup;
 mod tool_turn;
 
@@ -470,148 +471,43 @@ impl Runtime {
                             break;
                         }
                     };
-                    if call_kind == turn_loop::CallKind::Landing {
-                        if !turn.tool_calls.is_empty() {
-                            let notice = if completed_work_landing_turn {
-                                format!(
-                                    "Work was completed before this final landing turn. The response proposed {} tool call(s), but tools were unavailable and none were dispatched. Start a new turn if more work is needed.",
-                                    turn.tool_calls.len()
-                                )
-                            } else {
-                                format!(
-                                    "Unattended turn limit reached. The final response requested {} tool call(s), but none were dispatched. Start a new turn if more work is needed.",
-                                    turn.tool_calls.len()
-                                )
-                            };
-                            let note = Message::new(
-                                MessageId::new(),
-                                Role::System,
-                                vec![ContentBlock::Text {
-                                    text: notice,
-                                }],
-                            );
-                            transcript_sequence = transcript_sequence.saturating_add(1);
-                            self.persist_transcript(
+                    if call_kind == turn_loop::CallKind::Landing || turn.tool_calls.is_empty() {
+                        match response::run(
+                            self,
+                            response::ProviderResponseInput {
+                                turn,
+                                call_kind,
+                                completed_work_landing_turn,
+                                tool_dispatch,
                                 project,
+                                scope_project: scope.project(),
                                 run,
                                 attempt,
-                                transcript_sequence,
-                                note,
-                                lease.fence,
+                                context: &context,
+                                owner,
+                                fence: lease.fence,
                                 operation_ref,
-                            )
-                            .await?;
-                        }
-                        final_text = turn.text;
-                        if !completed_work_landing_turn {
-                            max_turns_stop_requested = true;
-                        }
-                        if !turn.tool_calls.is_empty() {
-                            provider_error = Some(if completed_work_landing_turn {
-                                RuntimeError::TextOnlyToolCall
-                            } else {
-                                RuntimeError::ToolRoundLimit
-                            });
-                        } else if !completed_work_landing_turn {
-                            provider_error = Some(RuntimeError::ToolRoundLimit);
-                        }
-                        break;
-                    }
-                    if turn.tool_calls.is_empty() {
-                        final_text = turn.text;
-                        if call_kind == turn_loop::CallKind::ToolEnabled
-                            && tool_dispatch != ToolDispatchMode::Disabled
-                            && let Some(paths) = self.hook_paths_for_project(scope.project())
-                            && let Some(reason) = self
-                                .run_stop_hooks(
-                                    &paths,
-                                    &context,
-                                    attempt,
-                                    serde_json::json!({
-                                        "last_assistant_message": &final_text,
-                                        "stop_hook_active": stop_continuation_used,
-                                    }),
-                                    &mut transcript_sequence,
-                                    cancellation.clone(),
-                                    operation_ref,
-                                )
-                                .await?
+                                cancellation: &cancellation,
+                            },
+                            response::ProviderResponseState {
+                                transcript_sequence: &mut transcript_sequence,
+                                conversation: &mut conversation,
+                                final_text: &mut final_text,
+                                max_turns_stop_requested: &mut max_turns_stop_requested,
+                                provider_error: &mut provider_error,
+                                protected_context: &mut protected_context,
+                                stop_continuation_used: &mut stop_continuation_used,
+                                stopped_for_takeover: &mut stopped_for_takeover,
+                                turn_loop: &mut turn_loop,
+                            },
+                        )
+                        .await?
                         {
-                            let control_project = project;
-                            let control_seat = owner;
-                            let generation = lease.fence.generation;
-                            let now = Timestamp::from_utc(chrono::Utc::now());
-                            let human_has_control = self
-                                .store_call(move |store| {
-                                    store
-                                        .human_control_lease(
-                                            control_project,
-                                            control_seat,
-                                            now,
-                                        )
-                                        .map(|lease| {
-                                            lease.is_some_and(|lease| {
-                                                lease.generation == generation
-                                            })
-                                        })
-                                })
-                                .await?;
-                            if human_has_control {
-                                stopped_for_takeover = true;
-                                break;
+                            response::ProviderResponseAction::Continue => {
+                                continue 'generation_turns;
                             }
-                            if !stop_continuation_used
-                                && turn_loop.can_reserve_continuation_round()
-                                && !cancellation.is_cancelled()
-                            {
-                                let continuation = Message::new(
-                                    MessageId::new(),
-                                    Role::System,
-                                    vec![ContentBlock::Text {
-                                        text: format!(
-                                            "Stop hook requested one bounded continuation. Reason: {}",
-                                            hooks::redact_sensitive_text(&reason)
-                                        ),
-                                    }],
-                                );
-                                transcript_sequence = transcript_sequence.saturating_add(1);
-                                match self.persist_transcript(
-                                    project,
-                                    run,
-                                    attempt,
-                                    transcript_sequence,
-                                    continuation.clone(),
-                                    lease.fence,
-                                    operation_ref,
-                                )
-                                .await
-                                {
-                                    Ok(_) => {}
-                                    Err(RuntimeError::Store(StoreError::HumanControlActive)) => {
-                                        stopped_for_takeover = true;
-                                        break;
-                                    }
-                                    Err(error) => return Err(error),
-                                }
-                                conversation.push(continuation.clone());
-                                protected_context.push(continuation);
-                                turn_loop.record_tool_round();
-                                stop_continuation_used = true;
-                                continue;
-                            }
-                            let mut diagnostics = Vec::new();
-                            self.persist_hook_diagnostic(
-                                &context,
-                                attempt,
-                                &mut transcript_sequence,
-                                "Stop hook",
-                                "continuation was not admitted because the remaining turn budget is exhausted",
-                                &mut diagnostics,
-                                operation_ref,
-                            )
-                            .await?;
+                            response::ProviderResponseAction::Stop => break,
                         }
-                        break;
                     }
                     let should_stop_generation = tool_turn::run(
                         self,
