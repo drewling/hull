@@ -11,6 +11,16 @@ const MANUAL_ANSWER_LEARNING_PAGE_SIZE: usize = 100;
 const MANUAL_ANSWER_LEARNING_PAGE_BUDGET: usize = 2;
 const MANUAL_ANSWER_LEARNING_CONFLICT_BUDGET: usize = 3;
 
+fn decision_receipt(command_id: CommandId) -> CommitReceipt {
+    CommitReceipt {
+        command_id,
+        first_cursor: None,
+        last_cursor: None,
+        task: None,
+        queue_item: None,
+    }
+}
+
 impl Runtime {
     pub(super) async fn create_mission_for_lead(
         &self,
@@ -71,11 +81,24 @@ impl Runtime {
         } else {
             ManualAnswerLearningStatus::NotApplicable
         };
-        let registration = if eligible {
+        let project = if eligible {
             if let Ok(project) = self
                 .store_call(move |store| store.decision_project_for_answer(decision))
                 .await
             {
+                Some(project)
+            } else {
+                tracing::warn!(
+                    stage = "pre_answer_project_lookup",
+                    "manual-answer learning unavailable"
+                );
+                None
+            }
+        } else {
+            None
+        };
+        let registration = if eligible {
+            if let Some(project) = project {
                 match self
                     .prepare_manual_answer_learning(project, answer_command)
                     .await
@@ -94,21 +117,20 @@ impl Runtime {
                     }
                 }
             } else {
-                tracing::warn!(
-                    stage = "pre_answer_project_lookup",
-                    "manual-answer learning unavailable"
-                );
                 None
             }
         } else {
             None
         };
 
-        let receipt = self
+        self
             .store_call(move |store| store.answer_decision(input))
             .await?;
         if let Some(registration) = registration {
-            let target = receipt.last_cursor;
+            let target = match project {
+                Some(project) => self.project_event_head(project).await.ok(),
+                None => None,
+            };
             if let Some(target) = target
                 && self
                     .drain_manual_answer_learning(
@@ -128,7 +150,10 @@ impl Runtime {
                 );
             }
         }
-        Ok(AnswerDecisionSubmission { receipt, learning })
+        Ok(AnswerDecisionSubmission {
+            receipt: decision_receipt(answer_command),
+            learning,
+        })
     }
 
     pub(crate) async fn resume_manual_answer_learning(
@@ -362,16 +387,19 @@ impl Runtime {
                 .await
             }
             RuntimeCommand::CreateDecision(input) => {
-                self.store_call(move |store| store.create_decision(input))
-                    .await
+                let command_id = input.command_id;
+                self.store_call(move |store| store.create_decision(input)).await?;
+                Ok(decision_receipt(command_id))
             }
             RuntimeCommand::AdvanceDecisionRoute(input) => {
-                self.store_call(move |store| store.advance_decision_route(input))
-                    .await
+                let command_id = input.command_id;
+                self.store_call(move |store| store.advance_decision_route(input)).await?;
+                Ok(decision_receipt(command_id))
             }
             RuntimeCommand::CancelDecision(input) => {
-                self.store_call(move |store| store.cancel_decision(input))
-                    .await
+                let command_id = input.command_id;
+                self.store_call(move |store| store.cancel_decision(input)).await?;
+                Ok(decision_receipt(command_id))
             }
             _ => Err(RuntimeError::InvalidCommandDispatch),
         }

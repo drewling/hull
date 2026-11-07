@@ -247,9 +247,8 @@ impl Runtime {
                 after_hash,
             };
             let run = context.run.run;
-            let seat = context.fence().seat;
+            let seat = context.run.owner;
             let tool_round = context.tool_round;
-            let fence = context.fence();
             let capture = &captures[index].capture;
             let completion = if capture.snapshot_available && !undo_unavailable {
                 self.store_call(move |store| {
@@ -259,14 +258,13 @@ impl Runtime {
                         seat,
                         tool_round,
                         std::slice::from_ref(&completed_image),
-                        fence,
                     )
                 })
                 .await
             } else if capture.undo_unavailable_on_install && !undo_unavailable {
                 self.store_call(move |store| {
                     store.mark_project_mutation_undo_unavailable(
-                        project, run, seat, tool_round, fence,
+                        project, run, seat, tool_round,
                     )
                 })
                 .await
@@ -315,9 +313,8 @@ impl Runtime {
             let path = change.path.clone();
             let capture_root = root.to_path_buf();
             let run = context.run.run;
-            let seat = context.fence().seat;
+            let seat = context.run.owner;
             let tool_round = context.tool_round;
-            let fence = context.fence();
             let capture = self
                 .store_call(move |store| {
                     store.capture_project_mutation_before(
@@ -327,7 +324,6 @@ impl Runtime {
                         seat,
                         tool_round,
                         &path,
-                        fence,
                     )
                 })
                 .await;
@@ -372,14 +368,13 @@ impl Runtime {
     ) {
         for captured in captures.iter().filter(|item| item.capture.newly_captured) {
             let run = context.run.run;
-            let seat = context.fence().seat;
+            let seat = context.run.owner;
             let tool_round = context.tool_round;
             let path = captured.path.clone();
-            let fence = context.fence();
             let _ = self
                 .store_call(move |store| {
                     store.discard_project_mutation_capture(
-                        project, run, seat, tool_round, &path, fence,
+                        project, run, seat, tool_round, &path,
                     )
                 })
                 .await;

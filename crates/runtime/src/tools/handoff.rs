@@ -98,6 +98,7 @@ pub(crate) async fn handoff_work(
     let task = context.run.task;
     let to_owner = arguments.to_owner;
     let from_owner = context.run.owner;
+    let owner = context.run.owner;
     match runtime
         .store_call(move |store| {
             store.handoff_with_context(
@@ -107,6 +108,7 @@ pub(crate) async fn handoff_work(
                 successor,
                 from_owner,
                 to_owner,
+                owner,
                 &handoff_context,
             )
         })

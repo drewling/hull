@@ -536,7 +536,12 @@ async fn public_wake_backoff_is_durable_and_delivery_clears_pending_wake() {
         max_attempts: 3,
     };
     let retry_at = match runtime
-        .defer_wake_failure(wake.clone(), WakeFailure::Transient, now, backoff)
+        .defer_wake_failure(
+            wake.clone(),
+            WakeFailure::Transient,
+            now,
+            backoff,
+        )
         .await
         .unwrap()
     {
