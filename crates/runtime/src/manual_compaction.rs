@@ -7,8 +7,8 @@ use crate::{
     },
 };
 use hull_core::{
-    AttemptId, CommandId, Message, ProjectId, RunId, Scope, SeatId, TerminalReason,
-    TokenUsage, UsageRecord, UsageRoute, UsageStatus,
+    AttemptId, CommandId, Message, ProjectId, RunId, Scope, SeatId, TerminalReason, TokenUsage,
+    UsageRecord, UsageRoute, UsageStatus,
 };
 use hull_providers::{Capability, Provider, ProviderEffort, RouteId};
 use hull_store::ManualCompactionSource;
@@ -72,7 +72,8 @@ impl Runtime {
                 dispatch_context: crate::dispatch_certainty::ProviderDispatchContext::Store {
                     project: input.project,
                     owner: input.seat,
-                    certainty: crate::dispatch_certainty::DispatchCertainty::CompletedManualCompaction,
+                    certainty:
+                        crate::dispatch_certainty::DispatchCertainty::CompletedManualCompaction,
                 },
             })
             .await

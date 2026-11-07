@@ -263,9 +263,7 @@ impl Runtime {
                 .await
             } else if capture.undo_unavailable_on_install && !undo_unavailable {
                 self.store_call(move |store| {
-                    store.mark_project_mutation_undo_unavailable(
-                        project, run, seat, tool_round,
-                    )
+                    store.mark_project_mutation_undo_unavailable(project, run, seat, tool_round)
                 })
                 .await
             } else {
@@ -373,9 +371,7 @@ impl Runtime {
             let path = captured.path.clone();
             let _ = self
                 .store_call(move |store| {
-                    store.discard_project_mutation_capture(
-                        project, run, seat, tool_round, &path,
-                    )
+                    store.discard_project_mutation_capture(project, run, seat, tool_round, &path)
                 })
                 .await;
         }
