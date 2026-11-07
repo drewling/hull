@@ -10,7 +10,7 @@ Native macOS desktop first. Fully Rust application and harness, no web shell. Na
 
 ## Users and purpose
 
-Hull V1 is a native project workspace where the owner inspects and messages seats, follows durable work, and answers project decisions in one inbox. V2 aims to extend that same harness so Hull's lead delegates through project leads to seats and one same-store operator handles staffing and repairs, alongside reusable skills and commands, lifecycle hooks, and sourced web research. Some V2 increments have shipped, but no V2 slice has passed acceptance. See [V2 progress](missions/hull-v2/PROGRESS.md).
+Hull is a native project workspace for AI agent teams. The owner inspects work and messages seats. The lead delegates through project leads to seats. The operator handles staffing and repairs. Hull also provides reusable skills and commands, lifecycle hooks, and sourced web research.
 
 ## Product principles
 
@@ -22,7 +22,7 @@ Hull V1 is a native project workspace where the owner inspects and messages seat
 
 ## Scope
 
-The [mission](missions/hull-v1/SPEC.md) covers seat view, work and inbox and scheduling, user model, autonomy and voice, on a finished foundation. Not built now: a deep plugin system and phone remote access, with clean extension points and an inbox designed for later remote delivery. Scheduling runs while Hull is running and the Mac is awake.
+Hull brings project work, seat activity, an inbox, scheduling, user preferences, autonomy, and voice into one workspace. Deep plugins and phone access are outside scope. Scheduling runs while Hull is open and the Mac is awake.
 
 ## Visual authority
 
