@@ -120,7 +120,6 @@ impl Runtime {
         attempt: AttemptId,
         mut call: ToolCall,
         tool_round: u64,
-        transcript_sequence: &mut u64,
         cancellation: CancellationToken,
         operation: ProjectId,
         native_search: Option<NativeSearchContext>,
@@ -212,7 +211,7 @@ impl Runtime {
         if let Some(lead_project) = required_lead_project
             && (lead_project != project
                 || !self
-                    .active_project_lead_matches(lead_project, context.owner)
+                    .active_project_lead_matches(lead_project, context.run, context.owner)
                     .await?)
         {
             return self

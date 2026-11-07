@@ -61,7 +61,7 @@ pub(super) async fn run(
         context,
         owner,
         fence,
-        operation_ref,
+        operation_ref: _,
         cancellation,
     } = input;
     let ProviderResponseState {
@@ -95,17 +95,7 @@ pub(super) async fn run(
                 vec![ContentBlock::Text { text: notice }],
             );
             *transcript_sequence = transcript_sequence.saturating_add(1);
-            runtime
-                .persist_transcript(
-                    project,
-                    run,
-                    attempt,
-                    *transcript_sequence,
-                    note,
-                    fence,
-                    operation_ref,
-                )
-                .await?;
+            runtime.persist_transcript(run, attempt, note).await?;
         }
         *final_text = turn.text;
         if !completed_work_landing_turn {
@@ -136,9 +126,7 @@ pub(super) async fn run(
                     "last_assistant_message": &*final_text,
                     "stop_hook_active": *stop_continuation_used,
                 }),
-                transcript_sequence,
                 cancellation.clone(),
-                operation_ref,
             )
             .await?
     {
@@ -173,15 +161,7 @@ pub(super) async fn run(
             );
             *transcript_sequence = transcript_sequence.saturating_add(1);
             match runtime
-                .persist_transcript(
-                    project,
-                    run,
-                    attempt,
-                    *transcript_sequence,
-                    continuation.clone(),
-                    fence,
-                    operation_ref,
-                )
+                .persist_transcript(run, attempt, continuation.clone())
                 .await
             {
                 Ok(_) => {}
@@ -202,11 +182,9 @@ pub(super) async fn run(
             .persist_hook_diagnostic(
                 context,
                 attempt,
-                transcript_sequence,
                 "Stop hook",
                 "continuation was not admitted because the remaining turn budget is exhausted",
                 &mut diagnostics,
-                operation_ref,
             )
             .await?;
     }
