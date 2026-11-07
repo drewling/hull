@@ -28,20 +28,6 @@ fn write_hook_config(directory: &std::path::Path, config: &serde_json::Value) {
     .unwrap();
 }
 
-fn expire_owner_lease_for_test(database_path: &std::path::Path, seat: &SeatId) {
-    let database = Connection::open(database_path).expect("test Store database opens");
-    let expired_at = Timestamp::from_utc(chrono::Utc::now() - chrono::Duration::seconds(1))
-        .as_utc()
-        .to_rfc3339();
-    let updated = database
-        .execute(
-            "UPDATE owner_leases SET expires_at=?1 WHERE seat_id=?2",
-            params![expired_at, seat.to_string()],
-        )
-        .expect("test owner lease expires");
-    assert_eq!(updated, 1, "the original owner lease must be expired");
-}
-
 #[path = "tests/away_returned_interval.rs"]
 mod away_returned_interval;
 #[path = "tests/cli_task_input.rs"]
