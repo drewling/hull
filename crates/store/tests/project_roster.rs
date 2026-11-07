@@ -8,7 +8,7 @@ fn open_store(directory: &TempDir) -> Store {
 }
 
 #[test]
-fn project_and_seat_roster_persists_events_and_replays_after_reopen() {
+fn project_and_seat_roster_persists_events_and_rejects_duplicate_ids_after_reopen() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let project = ProjectId::new();
@@ -48,22 +48,18 @@ fn project_and_seat_roster_persists_events_and_replays_after_reopen() {
     drop(store);
 
     let reopened = Store::open(&database).unwrap();
-    assert_eq!(
-        reopened
-            .create_project(create_project, project, "Hull")
-            .unwrap(),
-        project_receipt
-    );
+    assert!(matches!(
+        reopened.create_project(create_project, project, "Hull"),
+        Err(StoreError::Sqlite(_))
+    ));
     assert!(matches!(
         reopened.create_project(create_project, project, "Renamed"),
-        Err(StoreError::CommandPayloadConflict)
+        Err(StoreError::Sqlite(_))
     ));
-    assert_eq!(
-        reopened
-            .create_seat(create_seat, project, seat, "Builder", "implementer")
-            .unwrap(),
-        seat_receipt
-    );
+    assert!(matches!(
+        reopened.create_seat(create_seat, project, seat, "Builder", "implementer"),
+        Err(StoreError::SeatAlreadyExists)
+    ));
     let roster = reopened.project_roster(project, 10).unwrap();
     assert_eq!(roster, initial);
     let events = reopened
@@ -89,7 +85,7 @@ fn project_and_seat_roster_persists_events_and_replays_after_reopen() {
 }
 
 #[test]
-fn roster_rejects_conflicting_replay_invalid_role_and_missing_project_without_events() {
+fn roster_rejects_duplicate_seat_ids_invalid_roles_and_missing_projects_without_events() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let project = ProjectId::new();
@@ -102,9 +98,10 @@ fn roster_rejects_conflicting_replay_invalid_role_and_missing_project_without_ev
     let first = store
         .create_seat(command, project, seat, "Builder", "implementer")
         .unwrap();
+    assert!(first.first_cursor.is_some());
     assert!(matches!(
         store.create_seat(command, project, seat, "Builder", "reviewer"),
-        Err(StoreError::CommandPayloadConflict)
+        Err(StoreError::SeatAlreadyExists)
     ));
     assert!(
         store
@@ -174,12 +171,10 @@ fn roster_rejects_conflicting_replay_invalid_role_and_missing_project_without_ev
             .len(),
         2
     );
-    assert_eq!(
-        store
-            .create_seat(command, project, seat, "Builder", "implementer")
-            .unwrap(),
-        first
-    );
+    assert!(matches!(
+        store.create_seat(command, project, seat, "Builder", "implementer"),
+        Err(StoreError::SeatAlreadyExists)
+    ));
 }
 
 #[test]
@@ -297,7 +292,7 @@ fn roster_pages_finish_the_initial_roster_without_repeating_later_seats() {
 }
 
 #[test]
-fn project_list_persists_roots_mutations_and_project_setter_retries_do_not_duplicate_events() {
+fn project_list_persists_roots_and_mutations_across_reopen() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let root_a = directory.path().join("workspace-a");
@@ -319,15 +314,7 @@ fn project_list_persists_roots_mutations_and_project_setter_retries_do_not_dupli
         .unwrap();
 
     let create = CommandId::new();
-    let receipt = store.rename_project(create, first, "  Renamed  ").unwrap();
-    assert_eq!(
-        store.rename_project(create, first, "Renamed").unwrap(),
-        receipt
-    );
-    assert!(matches!(
-        store.rename_project(create, first, "Other"),
-        Err(StoreError::CommandPayloadConflict)
-    ));
+    let _receipt = store.rename_project(create, first, "  Renamed  ").unwrap();
     let reorder = CommandId::new();
     let reordered = store.reorder_project(reorder, third, Some(first)).unwrap();
     assert!(reordered.last_cursor.is_some());
@@ -473,5 +460,5 @@ fn reorder_project_propagates_late_sort_read_failure_without_mutation_or_event_o
         ]
     );
     assert_eq!(event_count, 3);
-    assert_eq!(receipt_count, 3);
+    assert_eq!(receipt_count, 0);
 }

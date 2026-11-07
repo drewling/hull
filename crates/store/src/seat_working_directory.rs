@@ -1,15 +1,13 @@
 use super::{
     Actor, AggregateId, AttemptId, CommandId, CommitReceipt, DomainEvent, ProjectId,
     ProjectRelativePath, RunId, Scope, SeatId, SeatWorkingDirectory, Store, StoreError,
-    TransactionBehavior, append_event, next_aggregate_version, payload_hash, replay_receipt,
-    save_receipt,
+    TransactionBehavior, append_event, next_aggregate_version,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-struct WorkingDirectoryChange<'a> {
+struct WorkingDirectoryChange {
     command_id: CommandId,
-    command_hash: &'a hull_core::ContentHash,
     project: ProjectId,
     seat: SeatId,
     expected_revision: u64,
@@ -17,7 +15,7 @@ struct WorkingDirectoryChange<'a> {
     actor: Actor,
 }
 
-/// Original result of a seat working-directory command, stable under command replay.
+/// Result of a seat working-directory command.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SeatWorkingDirectoryReceipt {
     pub receipt: CommitReceipt,
@@ -62,8 +60,8 @@ impl Store {
     /// typed relative path and its revision.
     ///
     /// # Errors
-    /// Returns an error when the seat is outside the project, the expected revision is stale, the
-    /// command ID conflicts, or persistence fails.
+    /// Returns an error when the seat is outside the project, the expected revision is stale, or
+    /// persistence fails.
     pub fn set_seat_working_directory(
         &self,
         command_id: CommandId,
@@ -72,8 +70,6 @@ impl Store {
         expected_revision: u64,
         path: Option<ProjectRelativePath>,
     ) -> Result<SeatWorkingDirectoryReceipt, StoreError> {
-        let command_hash =
-            working_directory_command_hash(project, seat, expected_revision, path.as_ref())?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -81,7 +77,6 @@ impl Store {
                 transaction,
                 WorkingDirectoryChange {
                     command_id,
-                    command_hash: &command_hash,
                     project,
                     seat,
                     expected_revision,
@@ -92,61 +87,21 @@ impl Store {
         })
     }
 
-    /// Looks up a prior run-bound working-directory command without changing state.
-    ///
-    /// Call this before Runtime validates the path against the filesystem. It validates the
-    /// explicit project, active run attempt, owner seat, and source handoff before inspecting the
-    /// receipt, so an old owner cannot use replay to bypass current authorization.
-    ///
-    /// # Errors
-    /// Returns an error when the run/project/owner is invalid, the attempt has been handed off,
-    /// the command ID conflicts, or the persisted receipt/event cannot be decoded.
-    pub fn replay_seat_working_directory_for_run(
-        &self,
-        input: &SetSeatWorkingDirectoryForRunInput,
-    ) -> Result<Option<SeatWorkingDirectoryReceipt>, StoreError> {
-        let project = input.project;
-        let command_hash = working_directory_run_command_hash(project, input)?;
-        self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            validate_working_directory_run(&transaction, input, project)?;
-            let Some(receipt) =
-                replay_receipt::<CommitReceipt>(&transaction, input.command_id, &command_hash)?
-            else {
-                transaction.commit()?;
-                return Ok(None);
-            };
-            let working_directory = working_directory_from_command(
-                &transaction,
-                input.command_id,
-                project,
-                input.owner,
-            )?;
-            transaction.commit()?;
-            Ok(Some(SeatWorkingDirectoryReceipt {
-                receipt,
-                working_directory,
-            }))
-        })
-    }
-
     /// Saves or clears the calling seat's project-relative working directory for its active run.
     ///
     /// The explicit project, active run attempt, and owner seat are checked in the same
-    /// immediate transaction as replay and persistence. Runtime remains responsible for resolving
+    /// immediate transaction as persistence. Runtime remains responsible for resolving
     /// and validating the path against the project filesystem.
     ///
     /// # Errors
     /// Returns an error when the run/project/owner is invalid, the attempt has been handed off,
-    /// the expected revision is stale, the command ID conflicts, or persistence fails.
+    /// the expected revision is stale, or persistence fails.
     pub fn set_seat_working_directory_for_run(
         &self,
         input: SetSeatWorkingDirectoryForRunInput,
     ) -> Result<SeatWorkingDirectoryReceipt, StoreError> {
         let project = input.project;
         let seat = input.owner;
-        let command_hash = working_directory_run_command_hash(project, &input)?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -156,7 +111,6 @@ impl Store {
                 transaction,
                 WorkingDirectoryChange {
                     command_id: input.command_id,
-                    command_hash: &command_hash,
                     project,
                     seat,
                     expected_revision: input.expected_revision,
@@ -173,8 +127,7 @@ fn validate_working_directory_run(
     input: &SetSeatWorkingDirectoryForRunInput,
     project: ProjectId,
 ) -> Result<(), StoreError> {
-    // Authorization precedes receipt lookup as well as mutation. A different owner or a handed-off
-    // source must not be able to replay a command.
+    // Authorization must precede mutation. A different owner or a handed-off source cannot change it.
     crate::execution::validate_run_project(transaction, input.run, project)?;
     let (_, handed_off) =
         crate::validate_run_attempt_owner(transaction, input.run, input.attempt, input.owner)?;
@@ -184,55 +137,10 @@ fn validate_working_directory_run(
     Ok(())
 }
 
-fn working_directory_command_hash(
-    project: ProjectId,
-    seat: SeatId,
-    expected_revision: u64,
-    path: Option<&ProjectRelativePath>,
-) -> Result<hull_core::ContentHash, StoreError> {
-    payload_hash(
-        "seat.working_directory.change.v1",
-        &(project, seat, expected_revision, path),
-    )
-}
-
-fn working_directory_run_command_hash(
-    project: ProjectId,
-    input: &SetSeatWorkingDirectoryForRunInput,
-) -> Result<hull_core::ContentHash, StoreError> {
-    payload_hash(
-        "seat.working_directory.change.for_run.v1",
-        &(
-            project,
-            input.run,
-            input.attempt,
-            input.owner,
-            input.expected_revision,
-            &input.path,
-        ),
-    )
-}
-
 fn set_working_directory_in_transaction(
     transaction: rusqlite::Transaction<'_>,
-    change: WorkingDirectoryChange<'_>,
+    change: WorkingDirectoryChange,
 ) -> Result<SeatWorkingDirectoryReceipt, StoreError> {
-    if let Some(receipt) =
-        replay_receipt::<CommitReceipt>(&transaction, change.command_id, change.command_hash)?
-    {
-        let working_directory = working_directory_from_command(
-            &transaction,
-            change.command_id,
-            change.project,
-            change.seat,
-        )?;
-        transaction.commit()?;
-        return Ok(SeatWorkingDirectoryReceipt {
-            receipt,
-            working_directory,
-        });
-    }
-
     let current = load_working_directory(&transaction, change.project, change.seat)?;
     if current.revision != change.expected_revision {
         return Err(StoreError::RevisionConflict);
@@ -287,7 +195,6 @@ fn set_working_directory_in_transaction(
         task: None,
         queue_item: None,
     };
-    save_receipt(&transaction, change.command_hash, &receipt)?;
     transaction.commit()?;
     Ok(SeatWorkingDirectoryReceipt {
         receipt,
@@ -325,56 +232,6 @@ fn load_working_directory(
     })
 }
 
-fn working_directory_from_command(
-    connection: &Connection,
-    command_id: CommandId,
-    project: ProjectId,
-    seat: SeatId,
-) -> Result<SeatWorkingDirectory, StoreError> {
-    let event_json: Option<String> = connection
-        .query_row(
-            "SELECT payload FROM events
-             WHERE project_id=?1 AND json_extract(payload,'$.correlation')=?2
-               AND json_extract(payload,'$.aggregate.kind')='seat'
-               AND json_extract(payload,'$.aggregate.id')=?3
-               AND json_extract(payload,'$.event.kind')='seat_working_directory_changed'
-             ORDER BY cursor DESC LIMIT 1",
-            params![
-                project.to_string(),
-                command_id.to_string(),
-                seat.to_string()
-            ],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let Some(event_json) = event_json else {
-        return Err(StoreError::MalformedRecord);
-    };
-    let envelope: hull_core::EventEnvelope = serde_json::from_str(&event_json)
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-    let DomainEvent::SeatWorkingDirectoryChanged {
-        seat: event_seat,
-        revision,
-        path,
-    } = envelope.event
-    else {
-        return Err(StoreError::MalformedRecord);
-    };
-    if event_seat != seat
-        || envelope.scope.project() != Some(project)
-        || envelope.aggregate != AggregateId::Seat(seat)
-        || envelope.correlation != command_id
-    {
-        return Err(StoreError::MalformedRecord);
-    }
-    Ok(SeatWorkingDirectory {
-        project,
-        seat,
-        revision,
-        path,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -382,8 +239,8 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
-    #[allow(clippy::too_many_lines)] // Keep the authorization, replay, conflict, and handoff proof together.
-    fn run_bound_working_directory_change_authorizes_before_replay() {
+    #[allow(clippy::too_many_lines)] // Keep scope, owner, change, and handoff behavior together.
+    fn run_bound_working_directory_change_checks_scope_and_current_owner() {
         let directory = TempDir::new().unwrap();
         let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
         let project = ProjectId::new();
@@ -459,10 +316,6 @@ mod tests {
             expected_revision: 0,
             path: Some(ProjectRelativePath::new("apps/worker").unwrap()),
         };
-        assert_eq!(
-            store.replay_seat_working_directory_for_run(&input).unwrap(),
-            None
-        );
         let changed = store
             .set_seat_working_directory_for_run(input.clone())
             .unwrap();
@@ -470,19 +323,11 @@ mod tests {
         assert_eq!(changed.working_directory.seat, seat);
         assert_eq!(changed.working_directory.revision, 1);
         assert_eq!(changed.working_directory.path, input.path);
-        assert_eq!(
-            store.replay_seat_working_directory_for_run(&input).unwrap(),
-            Some(changed.clone())
-        );
 
         let wrong_project_replay = SetSeatWorkingDirectoryForRunInput {
             project: ProjectId::new(),
             ..input.clone()
         };
-        assert!(matches!(
-            store.replay_seat_working_directory_for_run(&wrong_project_replay),
-            Err(StoreError::ProjectNotFound)
-        ));
         assert!(matches!(
             store.set_seat_working_directory_for_run(wrong_project_replay),
             Err(StoreError::ProjectNotFound)
@@ -492,27 +337,9 @@ mod tests {
             ..input.clone()
         };
         assert!(matches!(
-            store.replay_seat_working_directory_for_run(&wrong_owner_replay),
-            Err(StoreError::WrongOwner)
-        ));
-        assert!(matches!(
             store.set_seat_working_directory_for_run(wrong_owner_replay),
             Err(StoreError::WrongOwner)
         ));
-        let conflicting_replay = SetSeatWorkingDirectoryForRunInput {
-            path: Some(ProjectRelativePath::new("apps/another-worker").unwrap()),
-            ..input.clone()
-        };
-        assert!(matches!(
-            store.replay_seat_working_directory_for_run(&conflicting_replay),
-            Err(StoreError::CommandPayloadConflict)
-        ));
-        assert_eq!(
-            store
-                .set_seat_working_directory_for_run(input.clone())
-                .unwrap(),
-            changed
-        );
         store
             .handoff(
                 CommandId::new(),
@@ -524,10 +351,6 @@ mod tests {
                 seat,
             )
             .unwrap();
-        assert!(matches!(
-            store.replay_seat_working_directory_for_run(&input),
-            Err(StoreError::WrongOwner)
-        ));
         let late_change = SetSeatWorkingDirectoryForRunInput {
             command_id: CommandId::new(),
             expected_revision: changed.working_directory.revision,
@@ -557,7 +380,7 @@ mod tests {
     }
 
     #[test]
-    fn working_directory_change_replays_original_result_and_survives_clear_and_reopen() {
+    fn working_directory_survives_clear_and_reopen() {
         let directory = TempDir::new().unwrap();
         let database = directory.path().join("hull.sqlite3");
         let project = ProjectId::new();
@@ -597,16 +420,6 @@ mod tests {
             )
             .unwrap();
 
-        let setter_replay = store
-            .set_seat_working_directory(
-                first_command,
-                project,
-                seat,
-                initial.revision,
-                first.working_directory.path.clone(),
-            )
-            .unwrap();
-        assert_eq!(setter_replay, first);
         let cleared = store
             .set_seat_working_directory(
                 CommandId::new(),
