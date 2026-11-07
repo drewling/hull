@@ -2098,7 +2098,7 @@ fn render_compaction_summary_content(
     };
 
     let theme = context.theme;
-    let mut content = div().w_full().flex().flex_col().child(
+    let mut summary_content = div().w_full().flex().flex_col().child(
         div()
             .w_full()
             .mb(px(crate::theme::spacing::XS))
@@ -2110,7 +2110,7 @@ fn render_compaction_summary_content(
     for part in summary_view.parts {
         match part {
             CompactionSummaryPart::Heading(label) => {
-                content = content.child(
+                summary_content = summary_content.child(
                     div()
                         .w_full()
                         .mt(px(crate::theme::spacing::SM))
@@ -2122,7 +2122,7 @@ fn render_compaction_summary_content(
                 );
             }
             CompactionSummaryPart::Body(text) => {
-                content = content.child(
+                summary_content = summary_content.child(
                     div()
                         .w_full()
                         .text_size(px(crate::theme::BODY_SIZE))
@@ -2131,7 +2131,7 @@ fn render_compaction_summary_content(
                 );
             }
             CompactionSummaryPart::ListItem(text) => {
-                content = content.child(
+                summary_content = summary_content.child(
                     div()
                         .w_full()
                         .flex()
@@ -2145,7 +2145,7 @@ fn render_compaction_summary_content(
             }
         }
     }
-    content
+    summary_content
 }
 
 pub(super) fn should_show_summary_continuation(
