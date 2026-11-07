@@ -1,10 +1,9 @@
 use super::run_state::execution_source_queue_item_id;
 use super::{
     Actor, AggregateId, AttemptId, CommandId, CommitReceipt, ContentHash, DomainEvent, EffectId,
-    EffectSettlementProgress, Generation, OwnerFence, ProjectId, RunContext, RunId, SeatId, Store,
-    StoreError, Timestamp, ToolCallId, ToolOutcome, append_event, load_run_context,
-    next_aggregate_version, parse_id, payload_hash, replay_receipt, save_receipt,
-    validate_run_owner,
+    EffectSettlementProgress, OwnerFence, ProjectId, RunContext, RunId, SeatId, Store, StoreError,
+    Timestamp, ToolCallId, ToolOutcome, append_event, load_run_context, next_aggregate_version,
+    parse_id, payload_hash, replay_receipt, save_receipt, validate_run_owner,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
@@ -34,39 +33,29 @@ impl Store {
         let query_limit = i64::try_from(max_records).map_err(|_| StoreError::LimitExceeded)?;
         let effects = self.with_connection(|connection| {
             let mut statement = connection.prepare(
-                "SELECT e.effect_id,e.dispatch_seat,e.dispatch_generation
+                "SELECT e.effect_id,e.dispatch_seat
                  FROM effects e JOIN runs r ON r.id=e.run_id
                  WHERE r.project_id=?1 AND r.state='running' AND e.state IN ('dispatched','unknown')
                  ORDER BY e.rowid LIMIT ?2",
             )?;
             let rows = statement.query_map(params![project.to_string(), query_limit], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, Option<i64>>(2)?,
-                ))
+                Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
             })?;
             rows.collect::<Result<Vec<_>, _>>()
                 .map_err(StoreError::from)
         })?;
 
         let scanned = effects.len();
-        for (effect, seat, generation) in effects {
-            let generation = u64::try_from(generation.ok_or(StoreError::MalformedRecord)?)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-            let generation = Generation::new(generation)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-            let fence = OwnerFence::new(
-                parse_id::<SeatId>(seat.as_deref().ok_or(StoreError::MalformedRecord)?)?,
-                generation,
-            );
+        for (effect, seat) in effects {
+            let dispatch_seat =
+                parse_id::<SeatId>(seat.as_deref().ok_or(StoreError::MalformedRecord)?)?;
             match self.settle_effect(
                 CommandId::new(),
                 parse_id::<EffectId>(&effect)?,
                 ToolOutcome::Unknown {
                     reason: "Runtime stopped before receiving the tool result".to_owned(),
                 },
-                fence,
+                dispatch_seat,
             ) {
                 Ok(_) | Err(StoreError::EffectOutcomeConflict) => {}
                 Err(error) => return Err(error),
@@ -299,8 +288,8 @@ impl Store {
                 return Err(StoreError::InvalidTransition);
             }
             transaction.execute(
-                "UPDATE effects SET state='dispatched',dispatch_seat=?2,dispatch_generation=?3 WHERE effect_id=?1 AND state='intent'",
-                params![effect.to_string(), fence.seat.to_string(), i64::try_from(fence.generation.get()).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?],
+                "UPDATE effects SET state='dispatched',dispatch_seat=?2 WHERE effect_id=?1 AND state='intent'",
+                params![effect.to_string(), fence.seat.to_string()],
             )?;
             let cursor = append_event(
                 &transaction,
@@ -334,12 +323,10 @@ impl Store {
         command_id: CommandId,
         effect: EffectId,
         outcome: ToolOutcome,
-        recorded_dispatch_fence: OwnerFence,
+        recorded_dispatch_seat: SeatId,
     ) -> Result<CommitReceipt, StoreError> {
-        let payload_hash = payload_hash(
-            "settle_effect",
-            &(effect, &outcome, recorded_dispatch_fence),
-        )?;
+        let payload_hash =
+            payload_hash("settle_effect", &(effect, &outcome, recorded_dispatch_seat))?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
@@ -359,7 +346,7 @@ impl Store {
                 return Err(StoreError::EffectNotDispatched);
             }
             let dispatch_seat = parse_id::<SeatId>(seat.as_deref().ok_or(StoreError::MalformedRecord)?)?;
-            if dispatch_seat != recorded_dispatch_fence.seat {
+            if dispatch_seat != recorded_dispatch_seat {
                 return Err(StoreError::StaleFence);
             }
             if state == "settled" {
@@ -388,7 +375,7 @@ impl Store {
                     AggregateId::Effect(effect),
                     next_aggregate_version(&transaction, "effect", &effect.to_string())?,
                     command_id,
-                    Actor::Seat(recorded_dispatch_fence.seat),
+                    Actor::Seat(recorded_dispatch_seat),
                     DomainEvent::EffectSettled { effect, outcome },
                 )?;
                 let receipt = CommitReceipt { command_id, first_cursor: Some(cursor), last_cursor: Some(cursor), task: Some(context.task), queue_item: None };
@@ -410,7 +397,7 @@ impl Store {
                 AggregateId::Effect(effect),
                 next_aggregate_version(&transaction, "effect", &effect.to_string())?,
                 command_id,
-                Actor::Seat(recorded_dispatch_fence.seat),
+                Actor::Seat(recorded_dispatch_seat),
                 DomainEvent::EffectSettled { effect, outcome },
             )?;
             let receipt = CommitReceipt { command_id, first_cursor: Some(cursor), last_cursor: Some(cursor), task: Some(context.task), queue_item: None };

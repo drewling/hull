@@ -42,7 +42,7 @@ pub struct ProjectActiveWorkItem {
 pub struct ProjectActiveWorkSnapshot {
     pub project: ProjectId,
     pub items: Vec<ProjectActiveWorkItem>,
-    /// More matching Active-work candidates exist beyond the bounded page.
+    /// More matching Active-work candidates exist beyond this projection.
     pub has_more: bool,
     /// Durable cursor captured with the task, scope, and pending-obligation reads.
     pub work_cursor: EventCursor,
@@ -51,7 +51,7 @@ pub struct ProjectActiveWorkSnapshot {
 }
 
 impl Runtime {
-    /// Reads the bounded Project Home Active-work projection without claiming a cross-section
+    /// Reads the complete Project Home Active-work projection without claiming a cross-section
     /// snapshot. Task, scope, pending obligations, and `work_cursor` share one Store transaction;
     /// active-seat associations and their freshness come from a separate seat snapshot. If that
     /// read fails, the Store work remains available and seat-derived facts are marked unavailable.
@@ -316,7 +316,7 @@ mod tests {
                 execution: ExecutionState::Active,
                 quiescence: hull_core::QuiescenceState::Quiescent,
                 control_revision: ViewAvailability::Available(0),
-                held_delivery_count: ViewAvailability::Available(0),
+                held_delivery_count: ViewAvailability::Unsupported,
                 reason: None,
             },
         }
@@ -660,7 +660,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn runtime_reads_bounded_project_active_work_from_store() {
+    async fn runtime_reads_complete_project_active_work_from_store() {
         let root = tempfile::tempdir().unwrap();
         let project = ProjectId::new();
         let seat = SeatId::new();

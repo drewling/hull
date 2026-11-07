@@ -1,11 +1,12 @@
 use std::rc::Rc;
 
-use gpui::{ClipboardItem, Context, Render, Window, div, prelude::*, px};
+use gpui::{ClipboardItem, Context, Focusable, Render, Window, div, prelude::*, px};
 use gpui_component::{
     Disableable, IconName, Sizable,
     button::{Button, ButtonVariants},
     menu::{DropdownMenu, PopupMenuItem},
 };
+use hull_core::{SeatUsage, UsageCoverage, ViewAvailability};
 
 #[cfg(target_os = "macos")]
 use crate::composer_pill::Listener;
@@ -17,7 +18,7 @@ use crate::{
     theme::{CHAT_COLUMN_MAX_WIDTH, COMPOSER_INPUT_SIZE, META_SIZE, TITLE_SIZE, spacing},
 };
 
-use super::{ControlPresentation, SeatView};
+use super::{ControlPresentation, RuntimeSeatView, SeatView, control_send_feedback};
 use crate::voice_capture::VoiceHost;
 
 fn header_role(role: &str) -> String {
@@ -30,7 +31,25 @@ fn header_role(role: &str) -> String {
     })
 }
 
+fn composer_error(
+    control_error: Option<String>,
+    inline_notice: Option<String>,
+    composer_error: Option<String>,
+    stop_error: Option<String>,
+    model_error: Option<String>,
+) -> Option<String> {
+    control_error
+        .or(inline_notice)
+        .or(composer_error)
+        .or(stop_error)
+        .or(model_error)
+}
+
 impl SeatView {
+    pub(crate) fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor.read(cx).focus_handle(cx).focus(window, cx);
+    }
+
     fn stop_action(&self, cx: &Context<Self>) -> Option<Button> {
         let run = self.active_run()?;
         let target = self.target;
@@ -346,21 +365,40 @@ impl SeatView {
             .map(|(_, _, message)| message.clone())
     }
 
-    fn model_load_disabled_reason(
+    fn composer_send_disabled_reason(
+        &self,
         model_picker: &crate::shell::runtime_data::model_picker::ModelPicker,
+        feedback: &super::ControlSendFeedback,
     ) -> Option<String> {
         model_picker
             .submission_blocker()
             .or_else(|| model_picker.first_load_blocker())
             .map(str::to_owned)
+            .or_else(|| feedback.disabled_reason.clone())
+            .or_else(|| {
+                self.provider_recovery
+                    .as_ref()
+                    .filter(|_| !model_picker.is_loading())
+                    .filter(|recovery| recovery.blocks_send || self.provider_recovery_busy)
+                    .map(|recovery| recovery.message.clone())
+            })
+    }
+
+    fn composer_control_feedback(&self) -> super::ControlSendFeedback {
+        control_send_feedback(
+            self.control,
+            matches!(
+                &self.seat.current_task,
+                ViewAvailability::Available(Some(_))
+            ),
+            super::unknown_run_blocks_send(&self.seat.current_run),
+            &self.seat.display_name,
+        )
     }
 
     fn composer_pill(&mut self, window: &mut Window, cx: &mut Context<Self>) -> ComposerPill {
         let is_run_unknown = super::unknown_run_blocks_send(&self.seat.current_run);
-        let has_active_task = matches!(
-            &self.seat.current_task,
-            hull_core::ViewAvailability::Available(Some(_))
-        );
+        let feedback = self.composer_control_feedback();
         let (voice_state, voice_status) = self.voice_presentation(cx);
         let voice_unavailable = self.voice_model_availability.is_missing();
         self.model_picker.update(cx, |picker, cx| {
@@ -373,6 +411,7 @@ impl SeatView {
         self.sync_recovery_focus(recovery_notice.as_ref(), window, cx);
         self.sync_send_blocked_placeholder(window, cx);
         let model_picker = self.model_picker.read(cx);
+        let send_disabled_reason = self.composer_send_disabled_reason(model_picker, &feedback);
         ComposerPill::new(ComposerPillProps {
             id_prefix: "seat-chat".to_owned(),
             title: None,
@@ -407,32 +446,29 @@ impl SeatView {
                 .or_else(|| model_picker.status.clone())
                 .or_else(|| model_picker.credential_notice.clone()),
             recovery_notice,
-            error: if has_recovery_notice {
-                None
-            } else {
-                self.composer_error
-                    .clone()
-                    .or_else(|| self.active_stop_error())
-                    .or_else(|| model_picker.error.clone())
-            },
-            send_disabled_reason: if is_run_unknown {
-                Some(super::unknown_run_send_message(&self.seat.display_name))
-            } else if has_active_task && self.control != ControlPresentation::YouHaveControl {
-                Some("This seat is working. Sending is paused.".to_owned())
-            } else {
-                Self::model_load_disabled_reason(model_picker).or_else(|| {
-                    self.provider_recovery
-                        .as_ref()
-                        .filter(|_| !model_picker.is_loading())
-                        .filter(|recovery| recovery.blocks_send || self.provider_recovery_busy)
-                        .map(|recovery| recovery.message.clone())
-                })
-            },
-            notice: self.composer_notice.clone().or_else(|| {
+            error: composer_error(
+                self.control_error.clone(),
+                feedback.inline_notice,
+                self.composer_error.clone(),
+                self.active_stop_error(),
                 (!has_recovery_notice)
-                    .then(|| model_picker.notice())
-                    .flatten()
-            }),
+                    .then(|| model_picker.error.clone())
+                    .flatten(),
+            ),
+            send_disabled_reason,
+            notice: self
+                .composer_notice
+                .clone()
+                .or_else(|| {
+                    (!has_recovery_notice)
+                        .then(|| model_picker.notice())
+                        .flatten()
+                })
+                .or_else(|| {
+                    (!matches!(&self.seat.current_run, ViewAvailability::Unknown))
+                        .then_some(feedback.notice)
+                        .flatten()
+                }),
             progress: None,
             sending: self.composer_sending,
             model_picker_enabled: true,
@@ -507,7 +543,6 @@ impl SeatView {
             editor.set_placeholder(placeholder, window, editor_cx);
         });
     }
-
     fn provider_recovery_blocks_send_now(&self, cx: &Context<Self>) -> bool {
         !self.model_picker.read(cx).is_loading()
             && self
@@ -599,14 +634,79 @@ impl SeatView {
     }
 }
 
+impl SeatView {
+    fn task_title(&self) -> &str {
+        match &self.seat.current_task {
+            ViewAvailability::Available(Some(task)) => &task.title,
+            _ => &self.seat.display_name,
+        }
+    }
+
+    fn model_label(&self) -> Option<&str> {
+        model_label(&self.seat)
+    }
+
+    fn cost_label(&self) -> Option<String> {
+        cost_label(&self.seat.usage)
+    }
+}
+
+fn model_label(seat: &RuntimeSeatView) -> Option<&str> {
+    match &seat.route_label {
+        ViewAvailability::Available(Some(label)) if !label.trim().is_empty() => Some(label),
+        _ => None,
+    }
+}
+
+fn cost_label(availability: &ViewAvailability<SeatUsage>) -> Option<String> {
+    let ViewAvailability::Available(usage) = availability else {
+        return None;
+    };
+    if usage.costs.is_empty() || usage.cost_coverage == UsageCoverage::Unknown {
+        return None;
+    }
+    let amounts = usage
+        .costs
+        .iter()
+        .map(|amount| {
+            format!(
+                "{} {}.{:06}",
+                amount.currency.as_str(),
+                amount.micros / 1_000_000,
+                amount.micros % 1_000_000
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" · ");
+    Some(match usage.cost_coverage {
+        UsageCoverage::Complete => format!("Cost {amounts}"),
+        UsageCoverage::Partial => format!("At least {amounts}"),
+        UsageCoverage::Unknown => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::header_role;
+    use super::{composer_error, header_role};
 
     #[test]
     fn seat_header_capitalizes_roles_and_keeps_the_project_lead_name() {
         assert_eq!(header_role("designer"), "Designer");
         assert_eq!(header_role("operator"), "Project lead");
         assert_eq!(header_role("Project Lead"), "Project Lead");
+    }
+
+    #[test]
+    fn seat_control_errors_reach_composer_feedback() {
+        assert_eq!(
+            composer_error(
+                Some("Could not take control. Try again.".to_owned()),
+                Some("A lower-priority notice".to_owned()),
+                Some("A composer error".to_owned()),
+                None,
+                None,
+            ),
+            Some("Could not take control. Try again.".to_owned())
+        );
     }
 }

@@ -6,8 +6,8 @@ const MAX_COMMAND_SUGGESTION_HEIGHT: f32 = 8.0 * crate::theme::LIST_ROW_HEIGHT;
 impl HullConversationView {
     pub(super) fn render_composer(
         &self,
-        theme: &Theme,
         window: &Window,
+        theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let editor_text = self.editor.read(cx).value();

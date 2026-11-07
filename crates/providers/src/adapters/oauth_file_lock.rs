@@ -1,13 +1,33 @@
 //! Cross-process locks for refreshing rotating OAuth credentials.
 
 use std::{
+    collections::HashMap,
     fmt::Write as _,
     fs::{self, File, OpenOptions},
     io,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 use sha2::{Digest, Sha256};
+use tokio::sync::Mutex as AsyncMutex;
+
+/// Per-credential in-process refresh lock holding the credential's refresh epoch.
+pub(super) type ProfileLock = AsyncMutex<u64>;
+static PROFILE_LOCKS: OnceLock<Mutex<HashMap<String, Arc<ProfileLock>>>> = OnceLock::new();
+
+/// Returns the process-wide lock for one credential key, creating it on first use.
+pub(super) fn profile_lock(key: &str) -> Arc<ProfileLock> {
+    let mut locks = PROFILE_LOCKS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    Arc::clone(
+        locks
+            .entry(key.to_owned())
+            .or_insert_with(|| Arc::new(AsyncMutex::new(0))),
+    )
+}
 
 /// An exclusive lock file held until this value is dropped.
 pub(super) struct OAuthFileLock {

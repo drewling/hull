@@ -233,11 +233,10 @@ impl ComposerPill {
             }
             let mut row = div()
                 .flex()
-                .flex_wrap()
                 .items_center()
                 .gap(px(spacing::XS))
                 .min_w_0()
-                .flex_shrink_1()
+                .flex_shrink_0()
                 .child(chip);
             if self.props.model_chip_state == ModelChipState::Unavailable
                 && self.props.reserve_model_status_line
@@ -263,10 +262,10 @@ impl ComposerPill {
         {
             div()
                 .flex()
-                .flex_wrap()
                 .items_center()
                 .gap(px(spacing::XS))
                 .min_w_0()
+                .flex_shrink_0()
                 .child(chip)
                 .child(sign_in)
                 .into_any_element()

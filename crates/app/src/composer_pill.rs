@@ -415,11 +415,14 @@ impl ComposerPill {
         theme: &Theme,
     ) -> impl IntoElement {
         if let Some(handler) = handler {
+            let accessibility_label = label
+                .strip_prefix("Seat · ")
+                .map_or_else(|| format!("Choose {label}"), |name| format!("Seat, {name}"));
             let visible_label = crate::format::ellipsize(&label, CHIP_LABEL_MAX_CHARS);
             let key_handler = handler.clone();
             let button = Button::new(id.clone())
                 .accessibility_id(id)
-                .accessibility_label(format!("Choose {label}"))
+                .accessibility_label(accessibility_label)
                 .icon(icon)
                 .label(visible_label)
                 .small()
@@ -1350,11 +1353,7 @@ impl ComposerPill {
             .small()
             .ghost()
             .tooltip("Close (Esc)")
-            .text_color(if theme.dark {
-                theme.text
-            } else {
-                theme.surface
-            })
+            .text_color(theme.text)
             .tab_stop(false)
             .on_click(move |event, window, cx| {
                 if let Some(handler) = &close_click_handler {
@@ -1372,11 +1371,6 @@ impl ComposerPill {
         } else {
             close.into_any_element()
         };
-        let title_color = if theme.dark {
-            theme.text
-        } else {
-            theme.surface
-        };
         Some(
             div()
                 .w_full()
@@ -1387,7 +1381,7 @@ impl ComposerPill {
                     div()
                         .text_size(px(BODY_SIZE))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(title_color)
+                        .text_color(theme.text)
                         .child(title),
                 )
                 .child(close)
@@ -1412,6 +1406,11 @@ impl ComposerPill {
                 let handler = self.handlers.examples.get(index).cloned();
                 let click_handler = handler.clone();
                 let button_id = format!("{}.example-{index}", self.props.id_prefix);
+                let text_color = if theme.dark {
+                    theme.text_muted
+                } else {
+                    theme.on_accent
+                };
                 let button = Button::new(button_id.clone())
                     .accessibility_id(button_id)
                     .label(*label)
@@ -1422,7 +1421,7 @@ impl ComposerPill {
                     .px(px(spacing::SM))
                     .border_1()
                     .border_color(theme.border)
-                    .text_color(theme.text_muted)
+                    .text_color(text_color)
                     .tab_stop(false)
                     .disabled(!interactive || handler.is_none())
                     .on_click(move |event, window, cx| {
@@ -1451,6 +1450,7 @@ impl ComposerPill {
     fn input_surface(
         &self,
         editor_height: gpui::Pixels,
+        title: Option<gpui::AnyElement>,
         voice_busy: bool,
         rendered_voice_state: VoiceControlState,
         composer_focus_active: bool,
@@ -1483,6 +1483,7 @@ impl ComposerPill {
             .bg(theme.raised)
             .shadow_lg()
             .text_color(theme.text)
+            .when_some(title, gpui::ParentElement::child)
             .child(
                 Textarea::new(&self.props.editor)
                     .appearance(false)
@@ -1501,7 +1502,6 @@ impl ComposerPill {
     fn composer_container(
         &self,
         recovery_notice: Option<gpui::AnyElement>,
-        title: Option<gpui::AnyElement>,
         pill: impl IntoElement,
         examples: Vec<gpui::AnyElement>,
         focus_order: Vec<FocusHandle>,
@@ -1514,7 +1514,6 @@ impl ComposerPill {
             .flex()
             .flex_col()
             .gap(px(spacing::XS))
-            .when_some(title, gpui::ParentElement::child)
             .when_some(recovery_notice, gpui::ParentElement::child)
             .child(pill)
             .when(!examples.is_empty(), |this| {
@@ -1597,6 +1596,7 @@ impl RenderOnce for ComposerPill {
         let examples = self.example_buttons(examples_visible, examples_interactive, window, &theme);
         let mut pill = self.input_surface(
             editor_height,
+            title,
             voice_busy,
             rendered_voice_state,
             composer_focus_active,
@@ -1621,7 +1621,7 @@ impl RenderOnce for ComposerPill {
         if let Some(handler) = self.handlers.key_down.clone() {
             pill = pill.on_key_down(move |event, window, cx| handler(event, window, cx));
         }
-        self.composer_container(recovery_notice, title, pill, examples, focus_order)
+        self.composer_container(recovery_notice, pill, examples, focus_order)
     }
 }
 
