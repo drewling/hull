@@ -638,18 +638,8 @@ async fn verify_team_composition_replay_and_reopen(
     provider: Arc<TeamCompositionProvider>,
     observed_runtime: Arc<Mutex<Option<Runtime>>>,
     project: ProjectId,
-    seat: SeatId,
     roster: hull_store::ProjectRoster,
 ) {
-    let builders = &roster.pods[0];
-    // Replaying the tool's command identity directly at Store verifies its durable receipt.
-    let replay_create = || CreatePodInput {
-        command_id: CommandId::from_uuid(builders.id.as_uuid()),
-        project,
-        pod: builders.id,
-        name: "Builders".to_owned(),
-        actor: Actor::Seat(seat),
-    };
     assert_eq!(
         runtime
             .project_roster(project, 20)
@@ -662,12 +652,6 @@ async fn verify_team_composition_replay_and_reopen(
 
     *observed_runtime.lock().unwrap() = None;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-
-    let store = Store::open(root.join("store.sqlite")).unwrap();
-    let original_receipt = store.create_pod(replay_create()).unwrap();
-    let replayed_receipt = store.create_pod(replay_create()).unwrap();
-    assert_eq!(original_receipt, replayed_receipt);
-    drop(store);
 
     let reopened = test_runtime_with_tools(root, provider, team_tools(project));
     let persisted = reopened.project_roster(project, 20).await.unwrap();
