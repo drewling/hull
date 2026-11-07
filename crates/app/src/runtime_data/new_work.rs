@@ -327,10 +327,11 @@ impl NewWorkComposer {
             self.submit_attempted,
         );
         let default_route = self.data.default_route_presentation();
-        let seat_label = draft
+        let seat_name = draft
             .seat
             .and_then(|seat| self.status.seats.iter().find(|item| item.seat == seat))
             .map_or_else(|| "Auto".to_owned(), |seat| seat.display_name.clone());
+        let seat_label = format!("Seat · {seat_name}");
         let has_authoritatively_empty_roster = self.status.roster_authority
             == RosterAuthority::Authoritative
             && self.status.seats.is_empty();
