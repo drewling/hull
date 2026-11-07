@@ -360,7 +360,7 @@ mod tests {
     use super::{
         Availability, PaletteCommandId, PaletteKey, PaletteResult, PaletteResultId, PaletteState,
         app_palette_results, app_palette_results_with_control, append_prompt_command_retry,
-        append_prompt_commands, rank_results,
+        append_prompt_commands, rank_results, visible_results,
     };
     use crate::fixtures::{AppScreen, fixture_snapshot};
     use crate::keymap::{self, ActionId};
@@ -616,17 +616,18 @@ mod tests {
     }
 
     #[test]
-    fn open_project_palette_action_is_executable() {
+    fn open_folder_palette_action_is_executable() {
         let snapshot = fixture_snapshot(AppScreen::Populated);
         let mut palette = PaletteState::new(app_palette_results(&snapshot, None, None));
-        palette.set_query("Open project");
+        palette.set_query("folder");
         palette.open();
 
         let open_project = palette
             .results()
             .iter()
             .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenProject))
-            .expect("Open project remains discoverable");
+            .expect("Open folder remains discoverable");
+        assert_eq!(open_project.label, "Open folder");
         assert_eq!(open_project.availability, Availability::Available);
         assert_eq!(
             palette.handle_key(PaletteKey::Enter),
@@ -634,6 +635,68 @@ mod tests {
                 PaletteCommandId::OpenProject
             )))
         );
+    }
+
+    #[test]
+    fn fresh_store_keeps_open_folder_first_and_explains_project_bound_commands() {
+        const REASON: &str = "Open a project folder first.";
+
+        let results = app_palette_results(&fixture_snapshot(AppScreen::NoProject), None, None);
+        let open_folder = results
+            .iter()
+            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenProject))
+            .expect("Open folder remains registered without a project");
+        assert_eq!(open_folder.label, "Open folder");
+        assert_eq!(open_folder.availability, Availability::Available);
+
+        for command in [
+            PaletteCommandId::NewWork,
+            PaletteCommandId::ScheduleWork,
+            PaletteCommandId::StartWork,
+            PaletteCommandId::OpenRoutines,
+            PaletteCommandId::NextSeatNeedingYou,
+            PaletteCommandId::FocusSeatList,
+            PaletteCommandId::OpenSelectedSeat,
+            PaletteCommandId::TakeControl,
+            PaletteCommandId::HandBackControl,
+            PaletteCommandId::PauseDelivery,
+            PaletteCommandId::ResumeDelivery,
+            PaletteCommandId::StopWork,
+        ] {
+            let item = results
+                .iter()
+                .find(|item| item.id == PaletteResultId::Command(command))
+                .unwrap_or_else(|| panic!("{command:?} remains discoverable without a project"));
+            assert_eq!(item.detail, REASON, "{command:?} detail");
+            assert_eq!(
+                item.availability,
+                Availability::Unavailable(REASON.to_owned()),
+                "{command:?} availability"
+            );
+        }
+
+        let empty = visible_results(&results, "", &[]);
+        assert_eq!(empty.first().map(|item| &item.id), Some(&open_folder.id));
+        assert!(
+            empty
+                .first()
+                .is_some_and(|item| item.availability.is_available())
+        );
+
+        for query in ["folder", "open", "project", "new"] {
+            let visible = visible_results(&results, query, &[]);
+            let folder_index = visible
+                .iter()
+                .position(|item| item.id == open_folder.id)
+                .unwrap_or_else(|| panic!("Open folder matches {query:?}"));
+            if query == "new" {
+                let first_unavailable = visible
+                    .iter()
+                    .position(|item| !item.availability.is_available())
+                    .expect("New work stays listed as unavailable");
+                assert!(folder_index < first_unavailable);
+            }
+        }
     }
 
     #[test]
