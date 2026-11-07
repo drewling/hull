@@ -20,7 +20,7 @@ pub struct ManualContextCheckpointIntent {
 }
 
 /// One coherent Store snapshot of the selected completed source and project event cursor.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ManualContextCheckpointSourceSnapshot {
     project: ProjectId,
     seat: SeatId,
@@ -35,7 +35,7 @@ pub struct ManualContextCheckpointSourceSnapshot {
 }
 
 /// One completed queue-less chat task's authored input and transcript artifacts.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ChatHistorySource {
     input: ArtifactRef,
     transcripts: Vec<TranscriptRecord>,
