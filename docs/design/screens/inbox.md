@@ -4,7 +4,7 @@ User job: "Answer what's blocking the team, fast." Product shape is in [ia.md](.
 
 ## Layout
 
-List on the left, detail on the right at wide widths. Below the compact breakpoint the detail replaces the list with a back control. Header: "Inbox" title, unanswered count, Refresh as a ghost icon button on the right with tooltip "Refresh inbox".
+List on the left, detail on the right at wide widths. Below the compact breakpoint the detail replaces the list with a back control. Changing tab always leaves detail: below the compact breakpoint it closes the detail and shows that tab's list or its empty state, never a blank detail pane or a stale back control. Focus moves to the selected tab. At wide widths the selection clears and the detail pane shows its ready empty text. Header: "Inbox" title, unanswered count, Refresh as a ghost icon button on the right with tooltip "Refresh inbox".
 
 ## Tabs and hints
 
@@ -20,6 +20,8 @@ List on the left, detail on the right at wide widths. Below the compact breakpoi
 Question, context and source, then the answer choice rows ("Choose an answer"), then the "Or answer yourself" editor (see I4) with the primary action at the right, Snooze H beside it. One primary button only. Draft and status stay on switching questions.
 
 **Compact detail width.** When the detail replaces the list, its pane fills the full width and its content column is `CHAT_COLUMN_MAX_WIDTH` (720 px) at most, centred in the pane with `spacing::LG` side padding, as in the [Gumloop ask-input reference](../references/gumloop-agent-asks-input.jpg). The question, choices, editor and footer share that one column, so none of them hug the left edge of a wide pane. At wide widths the detail pane keeps the same rule inside its own pane.
+
+**Answer stays with the question.** The primary action stays in the detail footer (I5), not inside the editor, and does not move. The footer is part of the same centred column: when the question, choices and editor are shorter than the pane, the footer sits directly under the editor (`spacing::LG` below it), so the answer and the button read as one group. Only when the content is taller than the pane does the footer pin to the bottom edge of the pane, with the content scrolling above it. It never floats at the bottom of a tall empty pane away from the choices.
 
 ## Review links
 
@@ -78,6 +80,9 @@ Source read at origin/main: `decisions_view/detail.rs` (`render_decision_row`, `
 - Order: question (`TITLE_SIZE`, semibold), meta line (`META_SIZE`, `text_muted`), then the answers, then "Or answer yourself".
 - Section labels "CHOOSE AN ANSWER", "OR ANSWER YOURSELF": stop using all caps. Use sentence case "Choose an answer", "Or answer yourself", `META_SIZE`, semibold, `text_muted`, `mt(spacing::LG)` above and `mb(spacing::XS)` below. Existing words, only the case changes.
 - Choice rows keep `min_h(CONTROL_HEIGHT)`, full width HullRow, 1/2 shortcut chips as now.
+- **Single-choice indicator.** Each choice row starts with a 16 px radio circle in a fixed 16 px slot: 1 px `border` ring when unselected, `accent` ring with a filled `accent` centre dot when selected, `spacing::SM` before the label. The shortcut chip stays at the right. Selection is one at a time. Picking a choice clears the editor text, and typing in "Or answer yourself" clears the choice, so the answer is never both. The selected row also takes the normal selected fill.
+- **Option boundaries.** Each choice is its own row with a 1 px `border` hairline between rows, in one bordered `raised` group with `SURFACE_RADIUS`, no hairline after the last row. Do not add per-row cards, gaps or shadows. The group matches the other list groups in the app.
+- **Accessibility.** The row is one radio in a group: accessible name is the choice label, state is checked or not, and the group is named "Choose an answer". Left and Right are not used. Up and Down move focus between choices, Space or Enter selects, and the digit keys select directly. Focus uses the normal row focus ring, so focus and selection stay distinct.
 
 **I5. Disabled primary recedes.** In `render_answer_footer`:
 - When `can_answer` is false the label is "Answer" (no "Choose an answer · ⌘↵", the section above already says it) and the button is the kit `disabled` primary. The shortcut goes in the tooltip: "Answer · ⌘↵" and, when disabled, "Choose an answer first".
