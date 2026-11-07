@@ -382,13 +382,10 @@ impl Runtime {
                                 provider_error = Some(RuntimeError::ContextWindowExceeded);
                                 break 'generation_turns;
                             }
-                            let persist_result = self.persist_compaction_summary(
-                                project,
+                            let persist_result = self.persist_manual_compaction_summary(
                                 run,
                                 attempt,
-                                transcript_sequence.saturating_add(1),
                                 summary_message.clone(),
-                                owner,
                             )
                             .await;
                             if let Err(error) = persist_result {
@@ -481,7 +478,6 @@ impl Runtime {
                                 run,
                                 attempt,
                                 context: &context,
-                                owner,
                                 owner,
                                 operation_ref,
                                 cancellation: &cancellation,
@@ -718,18 +714,16 @@ impl Runtime {
                     }],
                 );
                 match self
-                    .persist_transcript(
-                        project,
-                        run,
-                        attempt,
-                        transcript_sequence,
-                        message,
-                        owner,
-                        operation_ref,
-                    )
+                    .write_message_artifact(project, run, transcript_sequence, &message)
                     .await
                 {
-                    Ok(artifact) => final_assistant_artifact = Some(artifact),
+                    Ok(artifact) => match self.persist_transcript(run, attempt, message).await {
+                        Ok(()) => final_assistant_artifact = Some(artifact),
+                        Err(error) => {
+                            completed = false;
+                            finalization_error = Some(error);
+                        }
+                    },
                     Err(error) => {
                         completed = false;
                         finalization_error = Some(error);
@@ -741,15 +735,7 @@ impl Runtime {
                 && finalization_error.is_none()
                 && !default_system_is_persisted
                 && let Err(error) = self
-                    .persist_transcript(
-                        project,
-                        run,
-                        attempt,
-                        0,
-                        default_system_message.clone(),
-                        owner,
-                        operation_ref,
-                    )
+                    .persist_transcript(run, attempt, default_system_message.clone())
                     .await
             {
                 completed = false;
