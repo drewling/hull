@@ -2,8 +2,8 @@
 
 use crate::{Runtime, RuntimeError};
 use hull_core::{
-    ArtifactRef, ContentBlock, ContentHash, Message, OwnerFence, ProjectId, ProjectRelativePath,
-    Role, RunId, ToolOutcome, TranscriptRecord,
+    ArtifactRef, ContentBlock, ContentHash, Message, ProjectId, ProjectRelativePath, Role, RunId,
+    ToolOutcome, TranscriptRecord,
 };
 use std::{
     collections::HashSet,
@@ -54,29 +54,11 @@ impl Runtime {
         .await
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) async fn persist_transcript(
         &self,
-        _project: ProjectId,
         run: RunId,
         attempt: hull_core::AttemptId,
-        _sequence: u64,
         message: Message,
-        _fence: OwnerFence,
-        _operation: ProjectId,
-    ) -> Result<(), RuntimeError> {
-        self.store_call(move |store| store.append_transcript(run, attempt, message))
-            .await
-    }
-
-    pub(super) async fn persist_compaction_summary(
-        &self,
-        _project: ProjectId,
-        run: RunId,
-        attempt: hull_core::AttemptId,
-        _sequence: u64,
-        message: Message,
-        _fence: OwnerFence,
     ) -> Result<(), RuntimeError> {
         self.store_call(move |store| store.append_transcript(run, attempt, message))
             .await
