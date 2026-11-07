@@ -42,8 +42,8 @@ mod tests {
     use super::super::{MAX_ACTIVE_READS, ReadAdmission, RuntimeHost};
     use super::*;
     use hull_core::{
-        Actor, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId, ContentHash, OwnerFence,
-        ProjectRelativePath, RunContext, RunId, RunState, Scope, SourceRevision, TaskId, Timestamp,
+        Actor, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId, ContentHash,
+        ProjectRelativePath, RunContext, RunId, RunState, Scope, SourceRevision, TaskId,
         TodoItem, TodoItemId, TodoPlanContent, TodoStatus,
     };
     use hull_runtime::{ReplaceSeatTodoPlanInput, Store};
@@ -67,15 +67,6 @@ mod tests {
         store
             .create_seat(CommandId::new(), project, seat, "Builder", "implementer")
             .unwrap();
-        let fence = store
-            .acquire_owner(
-                project,
-                seat,
-                "seat-todo-view-test",
-                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::hours(1)),
-            )
-            .unwrap()
-            .fence;
         let task = TaskId::new();
         store
             .create_task(
@@ -95,7 +86,6 @@ mod tests {
         );
         store
             .begin_run(
-                CommandId::new(),
                 RunContext::new(
                     run,
                     task,
@@ -107,7 +97,6 @@ mod tests {
             .unwrap();
         store
             .start_attempt(
-                CommandId::new(),
                 run,
                 attempt,
                 AttemptRouteSnapshot {
@@ -117,7 +106,7 @@ mod tests {
                     source_revision,
                     credential_ref: None,
                 },
-                fence,
+                None,
             )
             .unwrap();
         let items = vec![
@@ -155,11 +144,11 @@ mod tests {
                 run,
                 attempt,
                 AttemptState::Completed,
-                fence,
+                seat,
             )
             .unwrap();
         store
-            .transition_run(CommandId::new(), run, RunState::Completed, fence)
+            .transition_run(CommandId::new(), run, RunState::Completed, seat)
             .unwrap();
         drop(store);
 
