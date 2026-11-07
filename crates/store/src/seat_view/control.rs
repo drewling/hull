@@ -53,10 +53,11 @@ impl Store {
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()?;
-            if let Some((epoch, outcome)) = existing {
-                if epoch == input.runtime_epoch.to_string() && outcome == "acquired" {
-                    return Err(StoreError::ControlBlocked);
-                }
+            if let Some((epoch, outcome)) = existing
+                && epoch == input.runtime_epoch.to_string()
+                && outcome == "acquired"
+            {
+                return Err(StoreError::ControlBlocked);
             }
 
             let next_revision = revision.checked_add(1).ok_or(StoreError::MalformedRecord)?;
