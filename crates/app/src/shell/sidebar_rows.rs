@@ -302,26 +302,25 @@ pub(super) fn seat_row(
         held,
         pod: _,
     } = seat;
-    let task = current_task.filter(|task| !task.trim().is_empty());
-    let has_task = task.is_some();
-    let tooltip_text = seat_accessibility_label(&name, status.label(), held, &activity_detail);
+    let task = seat_task_label(current_task);
+    let tooltip_text =
+        seat_accessibility_label(&task, &name, status.label(), held, &activity_detail);
     let age = if status == AppSeatStatus::Running {
         age
     } else {
         String::new()
     };
-    let name = name.clone();
     let mut row = crate::hull_row::HullRow::new(("seat-row", index), theme)
         .selected(selected)
         .keyboard_focused(keyboard_focused)
         .accessibility_label(tooltip_text.clone())
         .tooltip(tooltip_text.clone())
-        .h(px(if has_task { 44.0 } else { 28.0 }))
-        .pl(px(48.0))
-        .pr(px(8.0))
+        .h(px(crate::theme::SIDEBAR_DETAIL_ROW_HEIGHT))
+        .pl(px(spacing::MD * 3.0))
+        .pr(px(spacing::XS))
         .py_0()
         .items_center()
-        .text_size(px(13.0))
+        .text_size(px(BODY_SIZE))
         .child(
             h_flex()
                 .w_full()
@@ -329,16 +328,16 @@ pub(super) fn seat_row(
                 .flex()
                 .flex_col()
                 .justify_center()
-                .gap(px(if has_task { 2.0 } else { 0.0 }))
+                .gap(px(spacing::XXS))
                 .child(
                     h_flex()
                         .w_full()
                         .min_w_0()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(px(spacing::XS))
                         .child(
                             div()
-                                .w(px(16.0))
+                                .w(px(ICON_SIZE))
                                 .flex_none()
                                 .flex()
                                 .justify_center()
@@ -352,32 +351,30 @@ pub(super) fn seat_row(
                                 .font_weight(if selected {
                                     FontWeight::SEMIBOLD
                                 } else {
-                                    FontWeight::NORMAL
+                                    FontWeight::MEDIUM
                                 })
-                                .child(name),
+                                .child(task),
                         )
                         .when(!age.is_empty(), |this| {
                             this.child(
                                 div()
                                     .flex_none()
-                                    .text_size(px(11.0))
+                                    .text_size(px(LABEL_SIZE))
                                     .text_color(theme.text_faint)
                                     .child(age),
                             )
                         }),
                 )
-                .when_some(task, |this, task| {
-                    this.child(
-                        div()
-                            .pl(px(24.0))
-                            .w_full()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(12.0))
-                            .text_color(theme.text_muted)
-                            .child(task),
-                    )
-                }),
+                .child(
+                    div()
+                        .pl(px(spacing::LG))
+                        .w_full()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(name),
+                ),
         )
         .on_click(on_click);
     if keyboard_focused && let Some(focus_handle) = focus_handle {
@@ -413,16 +410,25 @@ pub(super) fn seat_name_has_id_suffix(name: &str) -> bool {
 }
 
 pub(super) fn seat_accessibility_label(
+    current_task: &str,
     name: &str,
     primary_status: &str,
     held: Option<u64>,
     activity_detail: &str,
 ) -> String {
     if let Some(held) = held.filter(|count| *count > 0) {
-        format!("{name}, {primary_status}, {held} messages waiting, {activity_detail}")
+        format!(
+            "{current_task}, {name}, {primary_status}, {held} messages waiting, {activity_detail}"
+        )
     } else {
-        format!("{name}, {primary_status}, {activity_detail}")
+        format!("{current_task}, {name}, {primary_status}, {activity_detail}")
     }
+}
+
+pub(super) fn seat_task_label(current_task: Option<String>) -> String {
+    current_task
+        .filter(|task| !task.trim().is_empty())
+        .unwrap_or_else(|| "No current task".to_owned())
 }
 
 pub(super) fn keyboard_row_is_focused(
