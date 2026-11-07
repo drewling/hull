@@ -76,7 +76,7 @@ fn create_run(
         RunId::new(),
         task,
         Scope::new(project, None, None).unwrap(),
-        lease.fence,
+        owner,
         vec![SourceRevision::new(
             ProjectRelativePath::new("instructions.md").unwrap(),
             ContentHash::sha256(b"pinned instructions"),
