@@ -1,7 +1,7 @@
 use super::{
     Actor, AggregateId, AttemptId, CommandId, CommitReceipt, ContentHash, DomainEvent, EventCursor,
-    EventEnvelope, ProjectId, QueueItemId, RunId, SeatId, Store, StoreError, TaskId,
-    append_event, next_aggregate_version, parse_id, payload_hash, replay_receipt, save_receipt,
+    EventEnvelope, ProjectId, QueueItemId, RunId, SeatId, Store, StoreError, TaskId, append_event,
+    next_aggregate_version, parse_id, payload_hash, replay_receipt, save_receipt,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
