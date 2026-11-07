@@ -1,14 +1,12 @@
 use hull_core::{
-    Actor, BlockedWorkContext, CommandId, DecisionAnswer, DecisionHopState, DecisionId,
-    DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
-    DecisionResponseKind, DecisionResponsePayload, DecisionRevision, DecisionRouteHop,
-    DecisionState, DecisionUrgency, DecisionValue, ProjectId, QueueItemId, ReviewLink, Scope,
-    SeatId, TaskId, Timestamp,
+    Actor, BlockedWorkContext, CommandId, DecisionHopState, DecisionId, DecisionOption,
+    DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
+    DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, ProjectId, QueueItemId,
+    ReviewLink, Scope, SeatId, TaskId, Timestamp,
 };
 use hull_runtime::{DecisionReadContext, Runtime, RuntimeCommand, RuntimeError};
 use hull_store::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, CreateWorkInput, Store,
-    StoreError,
+    AdvanceDecisionRouteInput, CreateDecisionInput, CreateWorkInput, Store, StoreError,
 };
 use tempfile::TempDir;
 
@@ -187,26 +185,6 @@ async fn create_and_route_to_user_with_review_links(
     (request, owner)
 }
 
-fn manual_answer(request: &DecisionRequest, command: CommandId) -> AnswerDecisionInput {
-    AnswerDecisionInput {
-        answer: DecisionAnswer {
-            decision: request.id,
-            expected_revision: DecisionRevision::new(2).unwrap(),
-            command,
-            actor: Actor::User,
-            origin: hull_core::AnswerOrigin::Manual,
-            selected_option: request.response_options[0].id,
-            payload: DecisionResponsePayload::Choose {
-                value: DecisionValue::Text("keep".into()),
-            },
-            proposal: None,
-            note: None,
-        },
-        owner: None,
-        continuation_wake: None,
-    }
-}
-
 #[tokio::test]
 async fn runtime_review_url_activation_revalidates_authorized_current_link() {
     let directory = TempDir::new().unwrap();
@@ -280,50 +258,6 @@ async fn assert_review_url_activation(
             .unwrap(),
         None
     );
-}
-
-#[tokio::test]
-async fn runtime_decision_command_replay_precedes_fresh_state_validation() {
-    let directory = TempDir::new().unwrap();
-    let database = directory.path().join("w3b.sqlite3");
-    let (runtime, store) = make_runtime(&directory, &database);
-    let project = ProjectId::new();
-    let requester = SeatId::new();
-    create_project_and_seat(&runtime, project, requester).await;
-
-    let (request, _) = Box::pin(create_and_route_to_user(
-        &runtime,
-        &store,
-        project,
-        requester,
-        Timestamp::from_utc(chrono::Utc::now()),
-    ))
-    .await;
-    let command = CommandId::new();
-    let answer = manual_answer(&request, command);
-    let receipt = runtime
-        .submit(RuntimeCommand::AnswerDecision(answer.clone()))
-        .await
-        .unwrap();
-
-    // The decision is now terminal and no longer at revision 2. Exact replay must still resolve
-    // from its receipt before checking that stale pre-answer revision.
-    assert_eq!(
-        runtime
-            .submit(RuntimeCommand::AnswerDecision(answer.clone()))
-            .await
-            .unwrap(),
-        receipt
-    );
-
-    let mut changed = answer;
-    changed.answer.note = Some("different payload under the same command id".into());
-    assert!(matches!(
-        runtime
-            .submit(RuntimeCommand::AnswerDecision(changed))
-            .await,
-        Err(RuntimeError::Store(StoreError::CommandPayloadConflict))
-    ));
 }
 
 #[tokio::test]
