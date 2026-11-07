@@ -788,7 +788,7 @@ mod tests {
 
         window.update(|_, cx| {
             view.update(cx, |view, cx| {
-                assert_refresh_preserves_collapse(view, project, seat);
+                assert_refresh_preserves_collapse(view, project, target.seat);
                 view.apply_result(Err(ProjectLoadError::from(
                     hull_runtime::RuntimeError::ShuttingDown,
                 )));

@@ -346,6 +346,18 @@ impl SeatView {
             .map(|(_, _, message)| message.clone())
     }
 
+    fn composer_control_feedback(&self) -> super::ControlSendFeedback {
+        super::control_send_feedback(
+            self.control,
+            matches!(
+                &self.seat.current_task,
+                hull_core::ViewAvailability::Available(Some(_))
+            ),
+            super::unknown_run_blocks_send(&self.seat.current_run),
+            &self.seat.display_name,
+        )
+    }
+
     fn model_load_disabled_reason(
         model_picker: &crate::shell::runtime_data::model_picker::ModelPicker,
     ) -> Option<String> {

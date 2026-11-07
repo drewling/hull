@@ -52,12 +52,46 @@ pub(crate) enum ControlPresentation {
     Blocked,
 }
 
+fn pending_control_send_message(seat_name: &str) -> String {
+    format!("{seat_name} is finishing its turn. Send again once you have control.")
+}
+
 fn unknown_run_send_message(seat_name: &str) -> String {
     format!("Can't tell if {seat_name} is busy right now. Sending is paused.")
 }
 
+struct ControlSendFeedback {
+    disabled_reason: Option<String>,
+    inline_notice: Option<String>,
+    notice: Option<String>,
+}
+
 fn unknown_run_blocks_send(current_run: &ViewAvailability<Option<RunId>>) -> bool {
     matches!(current_run, ViewAvailability::Unknown)
+}
+
+fn control_send_feedback(
+    control: ControlPresentation,
+    is_active_task: bool,
+    is_run_unknown: bool,
+    seat_name: &str,
+) -> ControlSendFeedback {
+    let notice = is_run_unknown.then(|| unknown_run_send_message(seat_name));
+    let inline_notice = (control == ControlPresentation::TakingControl && is_active_task)
+        .then(|| pending_control_send_message(seat_name));
+    let disabled_reason = notice.clone().or_else(|| {
+        (is_active_task && control != ControlPresentation::YouHaveControl).then(|| {
+            inline_notice.clone().unwrap_or_else(|| match control {
+                ControlPresentation::Blocked => "Control is protected".to_owned(),
+                _ => "Type a message to request control".to_owned(),
+            })
+        })
+    });
+    ControlSendFeedback {
+        disabled_reason,
+        inline_notice,
+        notice,
+    }
 }
 
 fn next_control_refresh_interval(current: Duration) -> Duration {
@@ -1802,7 +1836,7 @@ mod tests {
                 "SeatView chat editor starts focused"
             );
         });
-        let mut work_plan_focused = false;
+        let mut work_plan_reached_by_tab = false;
         for _ in 0..24 {
             let is_work_plan_focused = test_cx.update(|window, _| {
                 gpui_kit::base::test_support::snapshots(window)
@@ -1814,15 +1848,21 @@ mod tests {
                     })
             });
             if is_work_plan_focused {
-                work_plan_focused = true;
+                work_plan_reached_by_tab = true;
                 break;
             }
             test_cx.update(gpui::Window::focus_prev);
         }
         assert!(
-            work_plan_focused,
+            work_plan_reached_by_tab,
             "Reverse tab order reaches the semantic Work plan button"
         );
+        let work_plan_focused = test_cx.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|snapshot| snapshot.focused() == Some(true))
+                .map(|snapshot| (snapshot.label().map(str::to_owned), snapshot.role()))
+        });
         let ready_plan_has_no_refresh = test_cx.update(|window, _| {
             gpui_kit::base::test_support::snapshots(window)
                 .into_iter()
