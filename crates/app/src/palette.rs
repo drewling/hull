@@ -119,16 +119,6 @@ impl PaletteState {
     }
 
     pub fn result_count(&self) -> usize {
-        if !self.query.trim().is_empty()
-            && self.results.iter().any(|result| {
-                matches!(
-                    &result.id,
-                    PaletteResultId::Command(PaletteCommandId::ClearSearch)
-                )
-            })
-        {
-            return 0;
-        }
         self.results.len() + self.seat_overflow
     }
 
@@ -506,6 +496,32 @@ mod tests {
 
         assert_eq!(rank_results(&[item.clone()], "take handoff").len(), 1);
         assert_eq!(rank_results(&[item], "take nonexistent").as_slice(), &[]);
+    }
+
+    #[test]
+    fn no_match_search_has_no_action_and_can_be_edited_back_to_results() {
+        let mut palette = PaletteState::new(vec![
+            result("seat", "Take control", "Selected seat", true),
+            diagnostic_result(),
+        ]);
+        palette.open();
+        palette.set_query("x");
+
+        assert!(palette.results().is_empty());
+        assert_eq!(palette.result_count(), 0);
+        assert_eq!(palette.selected_id(), None);
+        assert_eq!(palette.selected_result(), None);
+        assert_eq!(palette.handle_key(PaletteKey::Enter), None);
+        assert!(palette.is_open());
+
+        palette.backspace();
+
+        assert_eq!(palette.query(), "");
+        assert!(palette.is_open());
+        assert_eq!(
+            palette.selected_id(),
+            Some(&PaletteResultId::Seat("seat".to_owned()))
+        );
     }
 
     #[test]

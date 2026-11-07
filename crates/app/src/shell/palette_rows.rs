@@ -43,13 +43,7 @@ pub(super) fn palette_results_rows(
     max_height: f32,
     scroll_handle: &ScrollHandle,
 ) -> impl IntoElement {
-    let no_matches = !palette.query().is_empty()
-        && palette.results().iter().any(|result| {
-            matches!(
-                &result.id,
-                PaletteResultId::Command(PaletteCommandId::ClearSearch)
-            )
-        });
+    let no_matches = !palette.query().is_empty() && palette.results().is_empty();
     let mut rows = div()
         .flex()
         .flex_col()
