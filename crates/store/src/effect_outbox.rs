@@ -3,7 +3,7 @@ use super::{
     Actor, AggregateId, AttemptId, CommandId, CommitReceipt, ContentHash, DomainEvent, EffectId,
     EffectSettlementProgress, ProjectId, RunContext, RunId, SeatId, Store, StoreError, Timestamp,
     ToolCallId, ToolOutcome, append_event, load_run_context, next_aggregate_version, parse_id,
-    payload_hash, replay_receipt, save_receipt, validate_run_owner,
+    validate_run_owner,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
@@ -150,23 +150,8 @@ impl Store {
         owner: SeatId,
         required_lead_project: Option<ProjectId>,
     ) -> Result<CommitReceipt, StoreError> {
-        let payload_hash = payload_hash(
-            "record_effect_intent",
-            &(
-                run,
-                attempt,
-                effect,
-                call,
-                tool_name,
-                &arguments_hash,
-                owner,
-            ),
-        )?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
-                return Ok(receipt);
-            }
             let context = load_run_context(&transaction, run)?;
             let project = context.scope.project();
             validate_run_owner(&transaction, run, project, owner)?;
@@ -226,7 +211,6 @@ impl Store {
                 DomainEvent::EffectIntent { run, attempt, effect, call, tool_name: tool_name.to_owned(), arguments_hash },
             )?;
             let receipt = CommitReceipt { command_id, first_cursor: Some(cursor), last_cursor: Some(cursor), task: Some(context.task), queue_item: None };
-            save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
@@ -245,7 +229,6 @@ impl Store {
         effect: EffectId,
         owner: SeatId,
     ) -> Result<CommitReceipt, StoreError> {
-        let payload_hash = payload_hash("mark_effect_dispatched", &(effect, owner))?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let row: Option<(String, String, String)> = transaction
@@ -259,9 +242,6 @@ impl Store {
                 return Err(StoreError::EffectNotFound);
             };
             let run = parse_id::<RunId>(&run)?;
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
-                return Ok(receipt);
-            }
             if state != "intent" {
                 return Err(StoreError::InvalidTransition);
             }
@@ -305,7 +285,6 @@ impl Store {
                 },
             )?;
             let receipt = CommitReceipt { command_id, first_cursor: Some(cursor), last_cursor: Some(cursor), task: Some(context.task), queue_item: None };
-            save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
@@ -325,13 +304,8 @@ impl Store {
         outcome: ToolOutcome,
         recorded_dispatch_seat: SeatId,
     ) -> Result<CommitReceipt, StoreError> {
-        let payload_hash =
-            payload_hash("settle_effect", &(effect, &outcome, recorded_dispatch_seat))?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
-                return Ok(receipt);
-            }
             let row: Option<EffectSettlementRow> = transaction
                 .query_row(
                     "SELECT e.state,e.dispatch_seat,e.outcome_json,r.context_json FROM effects e JOIN runs r ON r.id=e.run_id WHERE e.effect_id=?1",
@@ -355,7 +329,6 @@ impl Store {
                 )?;
                 if existing == outcome {
                     let receipt = CommitReceipt { command_id, first_cursor: None, last_cursor: None, task: None, queue_item: None };
-                    save_receipt(&transaction, &payload_hash, &receipt)?;
                     transaction.commit()?;
                     return Ok(receipt);
                 }
@@ -379,7 +352,6 @@ impl Store {
                     DomainEvent::EffectSettled { effect, outcome },
                 )?;
                 let receipt = CommitReceipt { command_id, first_cursor: Some(cursor), last_cursor: Some(cursor), task: Some(context.task), queue_item: None };
-                save_receipt(&transaction, &payload_hash, &receipt)?;
                 transaction.commit()?;
                 return Ok(receipt);
             }
@@ -401,7 +373,6 @@ impl Store {
                 DomainEvent::EffectSettled { effect, outcome },
             )?;
             let receipt = CommitReceipt { command_id, first_cursor: Some(cursor), last_cursor: Some(cursor), task: Some(context.task), queue_item: None };
-            save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
