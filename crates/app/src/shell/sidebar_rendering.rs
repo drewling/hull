@@ -470,9 +470,6 @@ pub(super) fn sidebar_seats_for_unconfirmed_status(
                 seat.status = AppSeatStatus::Unknown;
                 seat.age.clear();
                 "Live status unconfirmed".clone_into(&mut seat.activity_detail);
-                seat.current_task = seat
-                    .current_task
-                    .map(|task| format!("Recorded task: {task}"));
             }
             seat
         })
