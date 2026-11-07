@@ -1,0 +1,152 @@
+use super::{MAX_FILE_BYTES, compile_relative_glob, glob_sync, grep_sync};
+use std::fs;
+
+#[test]
+fn grep_respects_ignore_files_binary_and_result_modes() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(temp.path().join("visible.rs"), "first\nneedle here\nlast\n").unwrap();
+    fs::write(temp.path().join("hidden.txt"), "needle hidden\n").unwrap();
+    fs::write(temp.path().join(".agentignore"), "hidden.txt\n").unwrap();
+    fs::write(temp.path().join("binary.dat"), b"needle\0hidden").unwrap();
+    assert_eq!(
+        grep_sync(
+            temp.path(),
+            None,
+            "needle",
+            None,
+            false,
+            0,
+            "files_with_matches",
+            250
+        )
+        .unwrap(),
+        "visible.rs"
+    );
+    assert_eq!(
+        grep_sync(
+            temp.path(),
+            Some("."),
+            "needle",
+            None,
+            false,
+            0,
+            "files_with_matches",
+            250,
+        )
+        .unwrap(),
+        "visible.rs"
+    );
+    assert_eq!(
+        grep_sync(
+            temp.path(),
+            Some(""),
+            "needle",
+            None,
+            false,
+            0,
+            "files_with_matches",
+            250,
+        )
+        .unwrap(),
+        "visible.rs"
+    );
+    assert_eq!(
+        grep_sync(temp.path(), None, "needle", None, false, 1, "content", 250).unwrap(),
+        "visible.rs-1-first\nvisible.rs:2:needle here\nvisible.rs-3-last"
+    );
+    assert_eq!(
+        grep_sync(temp.path(), None, "needle", None, false, 0, "count", 250).unwrap(),
+        "visible.rs:1"
+    );
+}
+
+#[test]
+fn grep_discloses_oversized_file_instead_of_reporting_no_matches() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("oversized.txt");
+    let mut contents = vec![b'x'; usize::try_from(MAX_FILE_BYTES).expect("1 MiB fits usize") + 1];
+    contents.extend_from_slice(b"\nneedle\n");
+    fs::write(path, contents).unwrap();
+
+    let output = grep_sync(
+        temp.path(),
+        None,
+        "needle",
+        None,
+        false,
+        0,
+        "files_with_matches",
+        250,
+    )
+    .unwrap();
+
+    assert!(output.contains("oversized.txt"), "got: {output}");
+    assert!(output.contains("matches may be missing"), "got: {output}");
+    assert_ne!(output, "No matches.");
+}
+
+#[test]
+fn grep_counts_matches_past_the_former_per_file_limit() {
+    let temp = tempfile::tempdir().unwrap();
+    let contents = (0..10_001).map(|_| "needle").collect::<Vec<_>>().join("\n");
+    fs::write(temp.path().join("many-lines.txt"), contents).unwrap();
+
+    let output = grep_sync(temp.path(), None, "needle", None, false, 0, "count", 250).unwrap();
+
+    assert_eq!(output, "many-lines.txt:10001");
+}
+
+#[test]
+fn project_search_and_glob_finish_after_the_former_scan_ceiling() {
+    let temp = tempfile::tempdir().unwrap();
+    let entries = 20_001;
+    for index in 0..entries {
+        fs::write(
+            temp.path().join(format!("entry-{index:05}.txt")),
+            "needle\n",
+        )
+        .unwrap();
+    }
+
+    let grep = grep_sync(
+        temp.path(),
+        None,
+        "needle",
+        None,
+        false,
+        0,
+        "files_with_matches",
+        entries,
+    )
+    .unwrap();
+    let glob = glob_sync(temp.path(), None, "*.txt", entries).unwrap();
+
+    assert_eq!(grep.lines().count(), entries);
+    assert_eq!(glob.lines().count(), entries);
+}
+
+#[test]
+fn glob_is_confined_and_orders_newest_files_first() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::create_dir(temp.path().join("src")).unwrap();
+    fs::write(temp.path().join("src/a.rs"), "a").unwrap();
+    fs::write(temp.path().join("src/b.rs"), "b").unwrap();
+    let output = glob_sync(temp.path(), None, "*.rs", 250).unwrap();
+    assert_eq!(
+        glob_sync(temp.path(), Some("."), "*.rs", 250).unwrap(),
+        output
+    );
+    assert_eq!(
+        glob_sync(temp.path(), Some(""), "*.rs", 250).unwrap(),
+        output
+    );
+    assert!(output.lines().all(|line| line.starts_with("src/")));
+    assert_eq!(output.lines().count(), 2);
+}
+
+#[test]
+fn relative_globs_cannot_escape_the_project_root() {
+    assert!(compile_relative_glob("../secret").is_err());
+    assert!(compile_relative_glob("src/../../secret").is_err());
+    assert!(compile_relative_glob("/etc/passwd").is_err());
+}
