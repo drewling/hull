@@ -2,17 +2,12 @@ use super::*;
 
 struct RunningAttemptFixture {
     project: ProjectId,
-    seat: SeatId,
-    task: TaskId,
     run: RunId,
     attempt: AttemptId,
-    owner: OwnerFence,
+    owner: SeatId,
 }
 
-async fn create_running_attempt_fixture(
-    runtime: &Runtime,
-    lease_duration: chrono::Duration,
-) -> RunningAttemptFixture {
+async fn create_running_attempt_fixture(runtime: &Runtime) -> RunningAttemptFixture {
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
@@ -41,17 +36,7 @@ async fn create_running_attempt_fixture(
         .await
         .unwrap();
 
-    let now = Timestamp::from_utc(chrono::Utc::now());
-    let lease = runtime
-        .acquire_owner(
-            project,
-            seat,
-            format!("hull-runtime:pid:{}:{run}", std::process::id()),
-            Timestamp::from_utc(now.as_utc() + lease_duration),
-        )
-        .await
-        .unwrap();
-    let owner = lease.fence;
+    let owner = seat;
     let route_source = SourceRevision::new(
         ProjectRelativePath::new("route.toml").unwrap(),
         ContentHash::sha256(b"fixture route"),
@@ -72,16 +57,14 @@ async fn create_running_attempt_fixture(
     };
     runtime
         .store_call(move |store| {
-            store.begin_run(CommandId::new(), context)?;
-            store.start_attempt(CommandId::new(), run, attempt, route_snapshot, owner)?;
+            store.begin_run(context)?;
+            store.start_attempt(run, attempt, route_snapshot, None)?;
             Ok(())
         })
         .await
         .unwrap();
     RunningAttemptFixture {
         project,
-        seat,
-        task,
         run,
         attempt,
         owner,
@@ -146,13 +129,11 @@ async fn startup_recovery_reports_and_resumes_bounded_effect_pages() {
     let runtime = test_runtime(root.path());
     let RunningAttemptFixture {
         project,
-        seat,
         run,
         attempt,
         owner,
         ..
-    } = create_running_attempt_fixture(&runtime, chrono::Duration::seconds(OWNER_LEASE_SECONDS))
-        .await;
+    } = create_running_attempt_fixture(&runtime).await;
     let effects = [EffectId::new(), EffectId::new()];
     let expected_effects = effects.iter().map(ToString::to_string).collect::<Vec<_>>();
     runtime
@@ -176,7 +157,6 @@ async fn startup_recovery_reports_and_resumes_bounded_effect_pages() {
         .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
-    super::expire_owner_lease_for_test(&root.path().join("store.sqlite"), &seat);
 
     let runtime = test_runtime(root.path());
     assert!(matches!(
@@ -240,49 +220,5 @@ async fn startup_recovery_reports_and_resumes_bounded_effect_pages() {
         settled_effects, expected_effects,
         "resuming must settle each dispatched effect exactly once"
     );
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn startup_leaves_a_running_attempt_with_a_live_owner_untouched() {
-    let root = tempfile::tempdir().unwrap();
-    let runtime = test_runtime(root.path());
-    let RunningAttemptFixture {
-        project,
-        seat,
-        run,
-        attempt,
-        owner,
-        ..
-    } = create_running_attempt_fixture(&runtime, chrono::Duration::days(1)).await;
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    drop(runtime);
-
-    let runtime = test_runtime(root.path());
-    assert!(matches!(
-        runtime.reconcile_startup(project, 100).await,
-        Err(RuntimeError::StartupReconciliationRequired)
-    ));
-    let snapshot = runtime.startup_snapshot(project, 100).await.unwrap();
-    let recovered_run = snapshot
-        .runs
-        .iter()
-        .find(|record| record.context.run == run)
-        .unwrap();
-    assert_eq!(recovered_run.state, RunState::Running);
-    let recovered_attempt = snapshot
-        .attempts
-        .iter()
-        .find(|record| record.run == run && record.attempt == attempt)
-        .unwrap();
-    assert_eq!(recovered_attempt.state, AttemptState::Running);
-    assert_eq!(recovered_attempt.owner, owner.seat);
-    let live_owner = snapshot
-        .owners
-        .iter()
-        .find(|owner| owner.fence.seat == seat)
-        .unwrap();
-    assert_eq!(live_owner.fence, owner);
-    assert!(live_owner.expires_at.as_utc() > chrono::Utc::now());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
