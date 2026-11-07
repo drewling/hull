@@ -3,9 +3,12 @@ mod editor;
 mod labels;
 use crate::components::{empty_state_note, page_title};
 pub(super) use editor::{
-    EditorKeyAction, edited_recurring_recurrence, editor_frequency_label, editor_key_action,
-    make_recurrence, parse_clock, recurrence_time, recurrence_zone_name, unchanged_one_off,
+    EditorKeyAction, edited_recurring_recurrence, editor_key_action, make_recurrence, parse_clock,
+    recurrence_time, unchanged_one_off,
 };
+#[cfg(test)]
+pub(super) use editor::{editor_frequency_label, recurrence_zone_name};
+#[cfg(test)]
 pub(super) use labels::{
     append_zone_label, last_run_display, local_zone_label, one_off_last_run_display,
     short_zone_label,
