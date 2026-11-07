@@ -1,5 +1,5 @@
 use hull_core::{
-    Actor, ArtifactRef, CommandId, ContentHash, ControlHolderId, DeliveryGuardState,
+    Actor, CommandId, ContentHash, ControlHolderId, DeliveryGuardState,
     DeliveryPolicy, EventCursor, ExecutionState, Generation, Message, ProjectId, QuiescenceState,
     Role, RunId, SeatControlOutcome, SeatId, SeatViewSnapshot, TaskId, Timestamp, TranscriptCursor,
     TranscriptPage, ViewAvailability,
@@ -11,7 +11,6 @@ use hull_store::{
 
 use crate::{CommandReceipt, Runtime, RuntimeError};
 use serde::{Deserialize, Serialize};
-use std::{fs::File, io::Read};
 
 mod message;
 pub use message::{DeliverSeatMessageInput, SeatMessageDelivery, SeatMessageExecution};
@@ -28,11 +27,10 @@ pub struct EnsureNativeSeatForStart {
     pub explicitly_selected_seat: Option<SeatId>,
 }
 
-/// One verified transcript artifact decoded into its immutable message value.
+/// One durable transcript message in a bounded page.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TranscriptMessageBlock {
     pub sequence: u64,
-    pub artifact: ArtifactRef,
     pub message: Message,
     #[serde(default)]
     pub committed_at: Option<Timestamp>,
@@ -399,7 +397,7 @@ impl Runtime {
             .await
     }
 
-    /// Reads a bounded page of committed transcript artifact references without waking the run.
+    /// Reads a bounded page of committed transcript messages without waking the run.
     ///
     /// The first page captures a fixed high-water sequence and project event cursor. Later pages
     /// keep that boundary, even if the run commits more transcript records meanwhile. `max_bytes`
@@ -420,14 +418,12 @@ impl Runtime {
             .await
     }
 
-    /// Loads and hash-verifies the bounded transcript artifact page without waking the run.
-    /// Both reference metadata and decoded artifact bytes fit within `max_bytes`; the method
-    /// returns an explicit error rather than a partial page if any artifact is missing, corrupt,
-    /// outside the artifact root, or exceeds the remaining byte budget.
+    /// Loads a bounded transcript message page without waking the run. Store applies `max_bytes`
+    /// before returning the page, so callers never receive a partial result.
     ///
     /// # Errors
-    /// Returns an error if Store rejects the page, the operation is cancelled, or an artifact is
-    /// missing, corrupt, outside the artifact root, or exceeds the byte budget.
+    /// Returns an error if Store rejects the page, the operation is cancelled, or the page exceeds
+    /// the byte budget.
     pub async fn transcript_content_page(
         &self,
         project: ProjectId,
@@ -440,9 +436,7 @@ impl Runtime {
         let page = self
             .store_call(move |store| store.transcript_page(project, run, after, limit, max_bytes))
             .await?;
-        let artifact_root = self.inner.artifact_root.clone();
-        self.blocking_call(move || decode_transcript_content_page(page, &artifact_root, max_bytes))
-            .await
+        Ok(transcript_content_page_from_store(page))
     }
 
     /// Reads the complete durable project seat view without waking seats.
@@ -577,60 +571,22 @@ impl Runtime {
     }
 }
 
-fn decode_transcript_content_page(
-    page: TranscriptPage,
-    artifact_root: &std::path::Path,
-    max_bytes: usize,
-) -> Result<TranscriptContentPage, RuntimeError> {
-    let root = artifact_root
-        .canonicalize()
-        .map_err(|_| RuntimeError::TranscriptRead)?;
-    let metadata_bytes = serde_json::to_vec(&page.records)
-        .map_err(|_| RuntimeError::TranscriptRead)?
-        .len();
-    if metadata_bytes > max_bytes {
-        return Err(hull_store::StoreError::LimitExceeded.into());
-    }
-    let mut used_bytes = metadata_bytes;
-    let mut blocks = Vec::with_capacity(page.records.len());
-    for record in page.records {
-        let candidate = artifact_root.join(record.artifact.path.as_str());
-        let resolved = candidate
-            .canonicalize()
-            .map_err(|_| RuntimeError::TranscriptRead)?;
-        if !resolved.starts_with(&root) {
-            return Err(RuntimeError::TranscriptRead);
-        }
-        let remaining = max_bytes.saturating_sub(used_bytes);
-        let file = File::open(resolved).map_err(|_| RuntimeError::TranscriptRead)?;
-        let mut bytes = Vec::new();
-        file.take(u64::try_from(remaining.saturating_add(1)).unwrap_or(u64::MAX))
-            .read_to_end(&mut bytes)
-            .map_err(|_| RuntimeError::TranscriptRead)?;
-        if bytes.len() > remaining || ContentHash::sha256(&bytes) != record.artifact.content_hash {
-            return Err(if bytes.len() > remaining {
-                hull_store::StoreError::LimitExceeded.into()
-            } else {
-                RuntimeError::TranscriptRead
-            });
-        }
-        used_bytes = used_bytes
-            .checked_add(bytes.len())
-            .ok_or(hull_store::StoreError::LimitExceeded)?;
-        let message = serde_json::from_slice(&bytes).map_err(|_| RuntimeError::TranscriptRead)?;
-        blocks.push(TranscriptMessageBlock {
+fn transcript_content_page_from_store(page: TranscriptPage) -> TranscriptContentPage {
+    let blocks = page
+        .records
+        .into_iter()
+        .map(|record| TranscriptMessageBlock {
             sequence: record.sequence,
-            artifact: record.artifact,
-            message,
+            message: record.message,
             committed_at: record.committed_at,
-        });
-    }
-    Ok(TranscriptContentPage {
+        })
+        .collect();
+    TranscriptContentPage {
         project: page.project,
         run: page.run,
         snapshot_cursor: page.snapshot_cursor,
         high_water_sequence: page.high_water_sequence,
         blocks,
         next_cursor: page.next_cursor,
-    })
+    }
 }
