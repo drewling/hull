@@ -64,8 +64,7 @@ const TRANSCRIPT: &[(Role, &str)] = &[
     (Role::User, "Good. Add a test for the retention gap."),
 ];
 
-const BUSY_SEAT_SEND_MESSAGE: &str =
-    "After this run finishes, review the current retry behavior.";
+const BUSY_SEAT_SEND_MESSAGE: &str = "After this run finishes, review the current retry behavior.";
 
 /// Questions waiting on the user: (asking seat, question, options).
 const QUESTIONS: &[(&str, &str, &[&str])] = &[
@@ -534,18 +533,13 @@ fn seed_transcript(
         Ok(())
     };
     let mut last_message = None;
-    let transcript = TRANSCRIPT.iter().copied().chain(
-        include_busy_seat_send.then_some((Role::User, BUSY_SEAT_SEND_MESSAGE)),
-    );
+    let transcript = TRANSCRIPT
+        .iter()
+        .copied()
+        .chain(include_busy_seat_send.then_some((Role::User, BUSY_SEAT_SEND_MESSAGE)));
     for (sequence, (role, text)) in (0_u64..).zip(transcript) {
         let id = MessageId::new();
-        let message = Message::new(
-            id,
-            role,
-            vec![ContentBlock::Text {
-                text: text.into(),
-            }],
-        );
+        let message = Message::new(id, role, vec![ContentBlock::Text { text: text.into() }]);
         commit_message(sequence, message)?;
         last_message = Some(id);
     }
