@@ -245,7 +245,6 @@ fn snapshot(
                     execution: ExecutionState::Unknown,
                     quiescence: QuiescenceState::Unknown,
                     control_revision: ViewAvailability::Unknown,
-                    held_delivery_count: ViewAvailability::Unsupported,
                     reason: None,
                 },
             })

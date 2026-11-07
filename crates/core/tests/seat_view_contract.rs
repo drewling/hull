@@ -38,7 +38,6 @@ fn requested_pause_does_not_claim_effective_guard_or_execution_quiescence() {
         execution: ExecutionState::Active,
         quiescence: QuiescenceState::Pending,
         control_revision: ViewAvailability::Available(4),
-        held_delivery_count: ViewAvailability::Available(2),
         reason: None,
     };
 
@@ -47,7 +46,6 @@ fn requested_pause_does_not_claim_effective_guard_or_execution_quiescence() {
     assert_eq!(value["effective_guard"], "unknown");
     assert_eq!(value["execution"], "active");
     assert_eq!(value["quiescence"], "pending");
-    assert_eq!(value["held_delivery_count"]["value"], 2);
 }
 
 #[test]

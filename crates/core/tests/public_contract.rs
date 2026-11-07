@@ -207,58 +207,43 @@ fn event_envelope_round_trips_with_cursor_and_correlation() {
 }
 
 #[test]
-fn legacy_held_delivery_journal_events_remain_readable() {
+fn held_delivery_journal_tags_are_rejected() {
     let project = ProjectId::new();
-    let delivery = uuid::Uuid::parse_str("00000000-0000-0000-0000-000000000001").unwrap();
     let events = [
-        ("held_delivery_recorded", json!({"record":{"id":delivery}})),
-        (
-            "held_delivery_retired",
-            json!({"delivery":delivery,"record_revision":2,"reason":"user_discarded"}),
-        ),
-        (
-            "held_delivery_submitted",
-            json!({"delivery":delivery,"record_revision":3,"command":hull_core::CommandId::new()}),
-        ),
+        ("held_delivery_recorded", json!({"record":{}})),
+        ("held_delivery_retired", json!({})),
+        ("held_delivery_submitted", json!({})),
     ];
 
+    let envelope = EventEnvelope {
+        id: EventId::new(),
+        cursor: EventCursor::new(5),
+        schema_version: 1,
+        scope: Scope::new(project, None, None).unwrap().into(),
+        aggregate: AggregateId::Project(project),
+        aggregate_version: 1,
+        correlation: hull_core::CommandId::new(),
+        causation: None,
+        actor: Actor::User,
+        occurred_at: Timestamp::now(),
+        event: DomainEvent::ProjectCreated {
+            name: "Hull".into(),
+            root: None,
+        },
+    };
+
     for (expected_kind, event_data) in events {
-        let envelope = EventEnvelope {
-            id: EventId::new(),
-            cursor: EventCursor::new(5),
-            schema_version: 1,
-            scope: Scope::new(project, None, None).unwrap().into(),
-            aggregate: AggregateId::Project(project),
-            aggregate_version: 1,
-            correlation: hull_core::CommandId::new(),
-            causation: None,
-            actor: Actor::User,
-            occurred_at: Timestamp::now(),
-            event: DomainEvent::ProjectCreated {
-                name: "Hull".into(),
-                root: None,
-            },
-        };
         let mut encoded = serde_json::to_value(&envelope).unwrap();
-        encoded["aggregate"] = json!({"kind":"held_delivery","id":delivery});
         encoded["event"] = json!({"kind":expected_kind,"data":event_data});
 
-        assert_eq!(encoded["aggregate"]["kind"], "held_delivery");
         assert_eq!(encoded["event"]["kind"], expected_kind);
-        let decoded: EventEnvelope = serde_json::from_value(encoded.clone()).unwrap();
-
-        assert!(matches!(
-            decoded.aggregate,
-            AggregateId::LegacyHeldDelivery(_)
-        ));
-        assert!(matches!(
-            &decoded.event,
-            DomainEvent::LegacyHeldDeliveryRecorded { .. }
-                | DomainEvent::LegacyHeldDeliveryRetired { .. }
-                | DomainEvent::LegacyHeldDeliverySubmitted { .. }
-        ));
-        assert_eq!(serde_json::to_value(decoded).unwrap(), encoded);
+        assert!(serde_json::from_value::<EventEnvelope>(encoded).is_err());
     }
+
+    let mut encoded = serde_json::to_value(&envelope).unwrap();
+    encoded["aggregate"] =
+        json!({"kind":"held_delivery","id":"00000000-0000-0000-0000-000000000001"});
+    assert!(serde_json::from_value::<EventEnvelope>(encoded).is_err());
 }
 
 #[test]
