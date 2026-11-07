@@ -192,7 +192,7 @@ async fn messages_stream_protocol_diagnostic_contains_only_safe_event_tokens() {
 #[tokio::test]
 async fn anthropic_long_tool_alias_round_trips_history_schema_and_arguments() {
     let canonical_name = "project.update_lead_seat_instructions";
-    let alias = super::shared::wire_tool_name(canonical_name);
+    let alias = super::super::shared::wire_tool_name(canonical_name);
     assert!(alias.len() <= 64);
     let schema = json!({
         "type":"object",
