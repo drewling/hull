@@ -406,6 +406,7 @@ impl ComposerPill {
         label: String,
         icon: IconName,
         handler: Option<Listener>,
+        accessibility_label: Option<String>,
         focus: Option<&FocusHandle>,
         window: &Window,
         theme: &Theme,
@@ -415,7 +416,9 @@ impl ComposerPill {
             let key_handler = handler.clone();
             let button = Button::new(id.clone())
                 .accessibility_id(id)
-                .accessibility_label(format!("Choose {label}"))
+                .accessibility_label(
+                    accessibility_label.unwrap_or_else(|| format!("Choose {label}")),
+                )
                 .icon(icon)
                 .label(visible_label)
                 .small()
@@ -715,17 +718,22 @@ impl ComposerPill {
                     project,
                     IconName::Folder,
                     project_handler,
+                    None,
                     project_focus,
                     window,
                     theme,
                 ))
             })
             .when_some(self.props.seat.clone(), |this, seat| {
+                let accessibility_label = seat
+                    .strip_prefix("Seat · ")
+                    .map(|name| format!("Seat, {name}"));
                 this.child(div().flex_shrink_0().child(Self::chip(
                     id("seat"),
                     seat,
                     IconName::User,
                     seat_handler,
+                    accessibility_label,
                     seat_focus,
                     window,
                     theme,
@@ -740,6 +748,7 @@ impl ComposerPill {
                     self.props.model.clone(),
                     IconName::Cpu,
                     model_handler,
+                    None,
                     None,
                     window,
                     theme,
@@ -1346,11 +1355,7 @@ impl ComposerPill {
             .small()
             .ghost()
             .tooltip("Close (Esc)")
-            .text_color(if theme.dark {
-                theme.text
-            } else {
-                theme.surface
-            })
+            .text_color(theme.text)
             .tab_stop(false)
             .on_click(move |event, window, cx| {
                 if let Some(handler) = &close_click_handler {
@@ -1368,11 +1373,6 @@ impl ComposerPill {
         } else {
             close.into_any_element()
         };
-        let title_color = if theme.dark {
-            theme.text
-        } else {
-            theme.surface
-        };
         Some(
             div()
                 .w_full()
@@ -1383,7 +1383,7 @@ impl ComposerPill {
                     div()
                         .text_size(px(BODY_SIZE))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(title_color)
+                        .text_color(theme.text)
                         .child(title),
                 )
                 .child(close)
