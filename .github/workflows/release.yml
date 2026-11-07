@@ -1,0 +1,55 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and publish macOS app
+    runs-on: [self-hosted, macOS, ARM64, hull-integrate]
+    timeout-minutes: 90
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build app
+        env:
+          CARGO_BUILD_JOBS: "4"
+          CARGO_TARGET_DIR: ${{ runner.temp }}/hull-release-target
+        run: |
+          # Reuse the dev build's workspace signing wrapper, without its capture-only feature.
+          export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
+          cargo build -j4 --locked --release -p hull-app
+
+      - name: Sign and package app
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/hull-release-target
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/Hull.app"
+          archive="$RUNNER_TEMP/Hull-$TAG-macos-arm64.zip"
+          mkdir -p "$app/Contents/MacOS"
+          cp scripts/macos/Info.plist "$app/Contents/Info.plist"
+          cp "$CARGO_TARGET_DIR/release/hull-app" "$app/Contents/MacOS/hull-app"
+          # Use Hull's existing app signer; do not add certificate import or Keychain setup here.
+          scripts/sign-dev app "$app"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$archive"
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          release_flags=(--verify-tag --generate-notes)
+          if [[ "$TAG" == *-* ]]; then
+            release_flags+=(--prerelease)
+          fi
+          gh release create "$TAG" "$RUNNER_TEMP/Hull-$TAG-macos-arm64.zip" \
+            --title "$TAG" "${release_flags[@]}"
