@@ -9,13 +9,14 @@
 mod root_preflight;
 
 use hull_core::{
-    Actor, ArtifactRef, AwayIntervalId, BlockedWorkContext, CommandId, ContentBlock, ContentHash,
-    DecisionHopState, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
-    DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionRevision,
-    DecisionRouteHop, DecisionState, DecisionUrgency, Message, MessageId, MissionId, PodId,
-    PresenceMode, ProjectId, ProjectRelativePath, QueueItemId, ReviewLink, Role, RunContext, RunId,
-    RunState, Scope, SeatId, SetPresenceInput, SliceId, SourceRevision, TaskId, Timestamp,
-    TodoItem, TodoItemId, TodoPlanContent, TodoStatus, ToolCallId, ToolOutcome, ToolResult,
+    Actor, ArtifactRef, AttemptId, AttemptRouteSnapshot, AwayIntervalId, BlockedWorkContext,
+    CommandId, ContentBlock, ContentHash, DecisionHopState, DecisionId, DecisionOption,
+    DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
+    DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, Message, MessageId,
+    MissionId, PodId, PresenceMode, ProjectId, ProjectRelativePath, QueueItemId, ReviewLink, Role,
+    RunContext, RunId, RunState, Scope, SeatId, SetPresenceInput, SliceId, SourceRevision, TaskId,
+    Timestamp, TodoItem, TodoItemId, TodoPlanContent, TodoStatus, ToolCallId, ToolOutcome,
+    ToolResult,
 };
 use hull_runtime::{
     CreateMissionInput, CreatePodInput, CreateSliceInput, ProjectLeadState, Runtime,
@@ -264,7 +265,7 @@ async fn seed(
     };
     if !review_links_fixture {
         let (seat, task) = transcript_seat.ok_or("no seat with a task")?;
-        seed_transcript(&store, &artifacts, project, seat, task, fixture)?;
+        seed_transcript(&store, project, seat, task, fixture)?;
     }
     let questions = if todo_fixture {
         Vec::new()
@@ -524,20 +525,15 @@ fn seed_failed_project_run(
     scope: Scope,
     source_revision: SourceRevision,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let fence = store
-        .acquire_owner(
-            scope.project(),
-            seat,
-            "capture-seed-failed-run",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )?
-        .fence;
     let run = RunId::new();
-    store.begin_run(
-        CommandId::new(),
-        RunContext::new(run, task, scope, fence, vec![source_revision]),
-    )?;
-    store.transition_run(CommandId::new(), run, RunState::Failed, fence)?;
+    store.begin_run(RunContext::new(
+        run,
+        task,
+        scope,
+        seat,
+        vec![source_revision],
+    ))?;
+    store.transition_run(CommandId::new(), run, RunState::Failed, seat)?;
     Ok(())
 }
 
@@ -547,52 +543,38 @@ fn seed_failed_project_run(
 )]
 fn seed_transcript(
     store: &Store,
-    artifacts: &std::path::Path,
     project: ProjectId,
     seat: SeatId,
     task: TaskId,
     fixture: CaptureFixture,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let fence = store
-        .acquire_owner(
-            project,
-            seat,
-            "capture-seed",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )?
-        .fence;
     let run = RunId::new();
     let source_revision = SourceRevision::new(
         ProjectRelativePath::new("instructions.md")?,
         ContentHash::sha256(b"capture seed instructions"),
     );
-    store.begin_run(
-        CommandId::new(),
-        RunContext::new(
-            run,
-            task,
-            Scope::new(project, None, None)?,
-            fence,
-            vec![source_revision.clone()],
-        ),
+    store.begin_run(RunContext::new(
+        run,
+        task,
+        Scope::new(project, None, None)?,
+        seat,
+        vec![source_revision.clone()],
+    ))?;
+    let attempt = AttemptId::new();
+    store.start_attempt(
+        run,
+        attempt,
+        AttemptRouteSnapshot {
+            provider: "capture-seed".into(),
+            route: "capture-seed".into(),
+            model: "capture-seed".into(),
+            source_revision,
+            credential_ref: None,
+        },
+        None,
     )?;
-    let commit_message = |sequence, message: Message| -> Result<(), Box<dyn std::error::Error>> {
-        let bytes = serde_json::to_vec(&message)?;
-        let path = ProjectRelativePath::new(format!("transcript/{sequence}.json"))?;
-        let full_path = artifacts.join(path.as_str());
-        fs::create_dir_all(full_path.parent().ok_or("artifact path has no parent")?)?;
-        fs::write(&full_path, &bytes)?;
-        store.commit_transcript(
-            CommandId::new(),
-            run,
-            ArtifactRef {
-                path,
-                content_hash: ContentHash::sha256(&bytes),
-                media_type: Some("application/json".into()),
-            },
-            sequence,
-            fence,
-        )?;
+    let commit_message = |message: Message| -> Result<(), Box<dyn std::error::Error>> {
+        store.append_transcript(run, attempt, message)?;
         Ok(())
     };
     let mut last_message = None;
@@ -600,13 +582,12 @@ fn seed_transcript(
         matches!(fixture, CaptureFixture::BusySeatSend)
             .then_some((Role::User, BUSY_SEAT_SEND_MESSAGE)),
     );
-    for (sequence, (role, text)) in (0_u64..).zip(transcript) {
+    for (role, text) in transcript {
         let id = MessageId::new();
         let message = Message::new(id, role, vec![ContentBlock::Text { text: text.into() }]);
-        commit_message(sequence, message)?;
+        commit_message(message)?;
         last_message = Some(id);
     }
-    let mut next_sequence = u64::try_from(TRANSCRIPT.len())?;
     if matches!(fixture, CaptureFixture::SavedSummary) {
         let covered = last_message.ok_or("summary requires a preceding message")?;
         let message = Message::new(
@@ -617,8 +598,7 @@ fn seed_transcript(
             }],
         )
         .with_covered_up_to(covered);
-        commit_message(next_sequence, message)?;
-        next_sequence += 1;
+        commit_message(message)?;
     }
     if matches!(fixture, CaptureFixture::AskUserResult) {
         let response = serde_json::to_string(&serde_json::json!({
@@ -636,8 +616,7 @@ fn seed_transcript(
                 },
             ))],
         );
-        commit_message(next_sequence, message)?;
-        next_sequence += 1;
+        commit_message(message)?;
     }
     if matches!(fixture, CaptureFixture::Standard) {
         let message = Message::new(
@@ -648,7 +627,7 @@ fn seed_transcript(
                     .into(),
             }],
         );
-        commit_message(next_sequence, message)?;
+        commit_message(message)?;
     }
     let items = capture_seed_todo_items();
     store.replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
@@ -713,7 +692,6 @@ fn seed_questions(
                 project,
                 seat,
                 QuestionFixture {
-                    asker,
                     question,
                     options,
                     evidence: &[],
@@ -728,7 +706,6 @@ fn seed_questions(
 
 #[derive(Clone, Copy)]
 struct QuestionFixture<'a> {
-    asker: &'a str,
     question: &'a str,
     options: &'a [&'a str],
     evidence: &'a [ArtifactRef],
@@ -788,7 +765,6 @@ fn seed_review_links_question(
         project,
         seat,
         QuestionFixture {
-            asker: "Reviewer",
             question: "Review these links before choosing a rollout.",
             options: &["Proceed", "Wait"],
             evidence: &evidence,
@@ -806,21 +782,11 @@ fn seed_question(
     fixture: QuestionFixture<'_>,
 ) -> Result<DecisionRequest, Box<dyn std::error::Error>> {
     let QuestionFixture {
-        asker,
         question,
         options,
         evidence,
         review_links,
     } = fixture;
-    let holder = format!("capture-seed-{asker}");
-    let fence = store
-        .acquire_owner(
-            project,
-            seat,
-            &holder,
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )?
-        .fence;
     let created_at = Timestamp::from_utc(chrono::Utc::now());
     let request = DecisionRequest {
         id: DecisionId::new(),
@@ -831,7 +797,6 @@ fn seed_question(
             task: None,
             obligation: None,
             requester: seat,
-            requester_generation: fence.generation,
         },
         route: vec![
             DecisionRouteHop {
@@ -873,7 +838,7 @@ fn seed_question(
     store.create_decision(CreateDecisionInput {
         command_id: CommandId::new(),
         actor: Actor::Seat(seat),
-        fence,
+        owner: seat,
         request: request.clone(),
     })?;
     store.advance_decision_route(AdvanceDecisionRouteInput {
@@ -881,9 +846,8 @@ fn seed_question(
         decision,
         expected_revision: DecisionRevision::FIRST,
         actor: Actor::Seat(seat),
-        fence: Some(fence),
+        owner: Some(seat),
         user_override_reason: None,
     })?;
-    store.release_owner(project, fence, &holder)?;
     Ok(request)
 }
