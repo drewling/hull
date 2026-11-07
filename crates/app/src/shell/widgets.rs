@@ -152,6 +152,7 @@ pub(super) fn palette_footer(palette: &PaletteState, theme: &Theme) -> impl Into
                 PaletteResultId::PromptCommandEmpty | PaletteResultId::PromptCommandDiagnostics => {
                     "Unavailable".to_owned()
                 }
+                PaletteResultId::Command(PaletteCommandId::OpenProject) => "Open".to_owned(),
                 PaletteResultId::Command(PaletteCommandId::ClearSearch) => "Clear".to_owned(),
                 PaletteResultId::Command(_) => "Run".to_owned(),
             },

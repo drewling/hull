@@ -237,6 +237,14 @@ fn palette_result_row(
         );
     }
 
+    if result.id == PaletteResultId::Command(PaletteCommandId::OpenProject) {
+        row = row.child(
+            Icon::new(IconName::Folder)
+                .size(px(ICON_SIZE))
+                .text_color(theme.text_muted),
+        );
+    }
+
     row = row.child(
         div()
             .w(px(150.0))
