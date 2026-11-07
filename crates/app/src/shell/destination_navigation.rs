@@ -6,7 +6,7 @@ use crate::launch::AppLaunch;
 use crate::routines_view::RoutinesView;
 use crate::user_model_view::UserModelView;
 
-use super::AppShell;
+use super::{AppScreen, AppShell};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(in crate::shell) enum AppDestination {
@@ -72,6 +72,9 @@ impl AppShell {
     pub(super) fn set_destination(&mut self, destination: AppDestination, cx: &mut Context<Self>) {
         if self.destination != destination {
             self.destination_generation = self.destination_generation.wrapping_add(1);
+            self.no_project_open_folder_focus_pending = self.snapshot.screen
+                == AppScreen::NoProject
+                && (destination == AppDestination::ProjectHome || destination.is_inbox());
         }
         if self.destination.is_inbox()
             && !destination.is_inbox()

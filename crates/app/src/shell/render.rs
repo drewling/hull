@@ -2,8 +2,8 @@ use super::palette_rendering::app_shell_palette_overlay;
 use super::project_home_rendering::{ProjectHomeViewInput, project_home_view, project_scope_view};
 use super::widgets::{
     detail_header, disconnected_banner, disconnected_banner_visible, empty_state,
-    fixture_appearance, main_region, new_work_started_notice, project_rename_overlay, sidebar,
-    sidebar_overlay,
+    fixture_appearance, main_region, new_work_started_notice, no_project_empty_state,
+    project_rename_overlay, sidebar, sidebar_overlay,
 };
 use super::*;
 use crate::components::{error_state_with_debug_selector, loading_state, page_title};
@@ -468,12 +468,66 @@ impl AppShell {
         )
     }
 
+    fn schedule_no_project_open_folder_focus(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.no_project_open_folder_focus_pending {
+            return;
+        }
+        self.no_project_open_folder_focus_pending = false;
+
+        let starting_focus = window.focused(cx);
+        let destination = self.destination;
+        let destination_generation = self.destination_generation;
+        let open_folder_focus = self.no_project_open_folder_focus.clone();
+        cx.on_next_frame(window, move |shell, window, cx| {
+            if shell.snapshot.screen != AppScreen::NoProject
+                || shell.destination != destination
+                || shell.destination_generation != destination_generation
+                || window.focused(cx) != starting_focus
+            {
+                return;
+            }
+            open_folder_focus.focus(window, cx);
+        });
+    }
+
+    fn prepare_no_project_open_folder_focus(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.snapshot.screen != AppScreen::NoProject
+            || self.selected_index.is_some()
+            || (self.destination != AppDestination::ProjectHome && !self.destination.is_inbox())
+        {
+            return;
+        }
+
+        self.no_project_open_folder_focus = window
+            .with_id(widgets::NO_PROJECT_OPEN_FOLDER_SCOPE_ID, |window| {
+                window.with_id(std::any::type_name::<Button>(), |window| {
+                    window.use_keyed_state(
+                        widgets::NO_PROJECT_OPEN_FOLDER_BUTTON_ID,
+                        cx,
+                        |_, cx| cx.focus_handle().tab_stop(true),
+                    )
+                })
+            })
+            .read(cx)
+            .clone();
+        self.schedule_no_project_open_folder_focus(window, cx);
+    }
+
     fn render_main_content(
         &mut self,
         theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
+        self.prepare_no_project_open_folder_focus(window, cx);
         if self.destination == AppDestination::HullConversation {
             if self.hull_conversation.is_none()
                 && let Some(error) = self.runtime_startup_error.clone()
@@ -573,23 +627,8 @@ impl AppShell {
 
     fn render_inbox_main_content(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
         if self.snapshot.screen == AppScreen::NoProject {
-            return empty_state(
-                "No project open",
-                "Open a project folder to see its Inbox.",
-                theme,
-            )
-            .child(
-                Button::new("inbox-open-folder")
-                    .label("Open folder")
-                    .when_some(Keystroke::parse("secondary-o").ok(), |button, shortcut| {
-                        button.child(Kbd::new(shortcut))
-                    })
-                    .primary()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.create_project_from_picker(cx);
-                    })),
-            )
-            .into_any_element();
+            return no_project_empty_state(self.project_notice.as_deref(), theme, cx)
+                .into_any_element();
         }
         if let Some(inbox) = &self.inbox {
             return div()
