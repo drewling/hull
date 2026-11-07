@@ -70,9 +70,7 @@ mod work_lifecycle;
 mod work_outcome;
 mod work_snapshot;
 mod work_validation;
-pub use completed_outcome_landing::{
-    CompletedOutcomeLandingAdmission, CompletedOutcomeLandingInput,
-};
+pub use completed_outcome_landing::CompletedOutcomeLandingInput;
 pub use decision::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionForRunInput,
     CreateDecisionInput, DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxAfter,

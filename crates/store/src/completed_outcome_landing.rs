@@ -18,13 +18,6 @@ pub struct CompletedOutcomeLandingInput {
     pub outcome_revision: u64,
 }
 
-/// Result of admitting one post-completion landing dispatch.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CompletedOutcomeLandingAdmission {
-    pub receipt: CommitReceipt,
-    pub newly_admitted: bool,
-}
-
 type RunRow = (String, String, String, Option<String>, Option<String>);
 
 impl Store {
@@ -38,7 +31,7 @@ impl Store {
     pub fn admit_completed_outcome_landing(
         &self,
         input: &CompletedOutcomeLandingInput,
-    ) -> Result<CompletedOutcomeLandingAdmission, StoreError> {
+    ) -> Result<CommitReceipt, StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -52,7 +45,7 @@ impl Store {
 fn admit_landing_in_transaction(
     transaction: &Transaction<'_>,
     input: &CompletedOutcomeLandingInput,
-) -> Result<CompletedOutcomeLandingAdmission, StoreError> {
+) -> Result<CommitReceipt, StoreError> {
     let context = super::load_run_context(transaction, input.run)?;
     let project = context.scope.project();
     validate_landing_binding(transaction, input, project)?;
@@ -87,10 +80,7 @@ fn admit_landing_in_transaction(
         task: Some(context.task),
         queue_item: None,
     };
-    Ok(CompletedOutcomeLandingAdmission {
-        receipt,
-        newly_admitted: true,
-    })
+    Ok(receipt)
 }
 
 fn validate_landing_binding(
@@ -322,8 +312,7 @@ mod tests {
             .store
             .admit_completed_outcome_landing(&input(&fixture, command_id))
             .unwrap();
-        assert!(first.newly_admitted);
-        assert!(first.receipt.last_cursor.is_some());
+        assert!(first.last_cursor.is_some());
     }
 
     #[test]
