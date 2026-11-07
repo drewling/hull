@@ -1,39 +1,14 @@
 //! Explicit CLI compaction dispatch, never an ordinary seat message.
 
-use super::{CliError, CommandId, ProjectId, Runtime};
+use super::{CliError, CommandId, Runtime};
 use crate::CompactContextInput;
 use serde_json::{Value, json};
 
 pub(super) async fn start(
     runtime: &Runtime,
     input: CompactContextInput,
-    acquired_holder: Option<String>,
 ) -> Result<Value, CliError> {
-    let project = input.project;
-    let owner = input.owner;
-    let result = dispatch(runtime, input).await;
-    if let Some(holder) = acquired_holder.as_deref() {
-        release_owner(runtime, project, owner, holder).await;
-    }
-    result
-}
-
-async fn release_owner(
-    runtime: &Runtime,
-    project: ProjectId,
-    owner: hull_core::OwnerFence,
-    holder: &str,
-) {
-    if let Err(error) = runtime
-        .release_owner(project, owner, holder.to_owned())
-        .await
-    {
-        tracing::debug!(%error, %project, %holder, "could not release CLI compaction owner lease");
-    }
-}
-
-pub(super) fn owner_holder(command: CommandId) -> String {
-    format!("cli-compact-{command}")
+    dispatch(runtime, input).await
 }
 
 async fn dispatch(runtime: &Runtime, input: CompactContextInput) -> Result<Value, CliError> {

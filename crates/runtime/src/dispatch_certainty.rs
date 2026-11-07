@@ -5,7 +5,6 @@ use hull_store::CompletedOutcomeLandingInput;
 #[derive(Clone, Copy)]
 pub(super) enum DispatchCertainty {
     Track,
-    CompletedManualCompaction,
     CompletedWorkLanding {
         completion_command_id: CommandId,
         outcome_revision: u64,
@@ -19,6 +18,10 @@ pub(super) enum ProviderDispatchContext {
         seat: SeatId,
         fence: OwnerFence,
         certainty: DispatchCertainty,
+    },
+    ManualCompaction {
+        project: ProjectId,
+        seat: SeatId,
     },
     #[cfg(test)]
     TestBypass,
@@ -54,13 +57,13 @@ pub(super) async fn prepare_dispatch(
     context: &ProviderDispatchContext,
     include_plan: bool,
 ) -> Result<Vec<Message>, RuntimeError> {
-    let (project, seat, fence, certainty) = match context {
+    let (project, seat) = match context {
         ProviderDispatchContext::Store {
             project,
             seat,
-            fence,
-            certainty,
-        } => (project, seat, fence, certainty),
+            ..
+        }
+        | ProviderDispatchContext::ManualCompaction { project, seat } => (project, seat),
         #[cfg(test)]
         ProviderDispatchContext::TestBypass => return Ok(messages),
     };
@@ -83,33 +86,37 @@ pub(super) async fn prepare_dispatch(
         messages.retain(|message| !crate::todo_nudge::is_saved_plan_nudge(message));
     }
 
-    if matches!(certainty, DispatchCertainty::Track) {
-        let command_id = CommandId::new();
-        let fence = *fence;
-        runtime
-            .store_call(move |store| {
-                store.mark_provider_dispatch_possible(command_id, run, attempt, fence)
-            })
-            .await
-            .map_err(|error| RuntimeError::DispatchCertaintyPersistFailed(Box::new(error)))?;
-    } else if let DispatchCertainty::CompletedWorkLanding {
-        completion_command_id,
-        outcome_revision,
-    } = certainty
+    if let ProviderDispatchContext::Store {
+        fence, certainty, ..
+    } = context
     {
-        let input = CompletedOutcomeLandingInput {
-            command_id: CommandId::new(),
-            run,
-            attempt,
-            fence: *fence,
-            completion_command_id: *completion_command_id,
-            outcome_revision: *outcome_revision,
-        };
-        let admission = runtime
-            .store_call(move |store| store.admit_completed_outcome_landing(&input))
-            .await?;
-        if !admission.newly_admitted {
-            return Err(RuntimeError::Store(hull_store::StoreError::WrongOwner));
+        if matches!(certainty, DispatchCertainty::Track) {
+            let command_id = CommandId::new();
+            let fence = *fence;
+            runtime
+                .store_call(move |store| {
+                    store.mark_provider_dispatch_possible(command_id, run, attempt, fence)
+                })
+                .await
+                .map_err(|error| RuntimeError::DispatchCertaintyPersistFailed(Box::new(error)))?;
+        } else if let DispatchCertainty::CompletedWorkLanding {
+            completion_command_id,
+            outcome_revision,
+        } = certainty
+        {
+            let input = CompletedOutcomeLandingInput {
+                command_id: CommandId::new(),
+                run,
+                attempt,
+                completion_command_id: *completion_command_id,
+                outcome_revision: *outcome_revision,
+            };
+            let admission = runtime
+                .store_call(move |store| store.admit_completed_outcome_landing(&input))
+                .await?;
+            if !admission.newly_admitted {
+                return Err(RuntimeError::Store(hull_store::StoreError::WrongOwner));
+            }
         }
     }
 
