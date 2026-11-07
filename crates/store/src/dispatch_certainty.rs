@@ -125,16 +125,13 @@ mod tests {
         );
         let run = RunId::new();
         store
-            .begin_run(
-                CommandId::new(),
-                RunContext::new(
-                    run,
-                    task,
-                    Scope::new(project, None, None).unwrap(),
-                    fence,
-                    vec![source_revision.clone()],
-                ),
-            )
+            .begin_run(RunContext::new(
+                run,
+                task,
+                Scope::new(project, None, None).unwrap(),
+                seat,
+                vec![source_revision.clone()],
+            ))
             .unwrap();
         let attempt = AttemptId::new();
         let route = AttemptRouteSnapshot {
@@ -157,7 +154,7 @@ mod tests {
                 .unwrap();
         } else {
             store
-                .start_attempt(command_id, run, attempt, route.clone(), fence)
+                .start_attempt(run, attempt, route.clone(), None)
                 .unwrap();
         }
         RunningRun {

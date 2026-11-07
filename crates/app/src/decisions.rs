@@ -538,7 +538,7 @@ impl InboxState {
             || input.answer.origin != hull_core::AnswerOrigin::Manual
             || input
                 .answer
-                .validate_for(&snapshot.request, Actor::User, None)
+                .validate_for(&snapshot.request, Actor::User)
                 .is_err()
         {
             self.answer_status =

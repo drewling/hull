@@ -122,25 +122,9 @@ async fn public_tool_proposal_is_committed_executed_and_returned_before_next_gen
         .transcripts_for_run(run)
         .unwrap();
     assert_eq!(records.len(), 4);
-    let system_prompt: Message = serde_json::from_slice(
-        &fs::read(
-            root.path()
-                .join("artifacts")
-                .join(records[0].artifact.path.as_str()),
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    let system_prompt = &records[0].message;
     assert_eq!(system_prompt.role(), Role::System);
-    let proposal: Message = serde_json::from_slice(
-        &fs::read(
-            root.path()
-                .join("artifacts")
-                .join(records[1].artifact.path.as_str()),
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    let proposal = &records[1].message;
     let persisted_call = proposal
         .content()
         .iter()
@@ -153,15 +137,7 @@ async fn public_tool_proposal_is_committed_executed_and_returned_before_next_gen
         persisted_call.provider_call_id().unwrap().as_str(),
         "provider-call-1"
     );
-    let result: Message = serde_json::from_slice(
-        &fs::read(
-            root.path()
-                .join("artifacts")
-                .join(records[2].artifact.path.as_str()),
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    let result = &records[2].message;
     let persisted_result = result
         .content()
         .iter()

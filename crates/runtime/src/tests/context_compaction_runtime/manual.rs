@@ -119,10 +119,8 @@ async fn explicit_compaction_saves_summary_and_projects_transcript_history() {
         .unwrap();
     runtime
         .persist_transcript(
-            project,
             earlier_run,
             earlier_attempt,
-            1,
             Message::new(
                 MessageId::new(),
                 Role::User,
@@ -131,8 +129,6 @@ async fn explicit_compaction_saves_summary_and_projects_transcript_history() {
                         .into(),
                 }],
             ),
-            lease.fence,
-            project,
         )
         .await
         .unwrap();
@@ -209,17 +205,9 @@ async fn explicit_compaction_saves_summary_and_projects_transcript_history() {
             }],
         ),
     );
-    for (index, message) in durable_history.iter().cloned().enumerate() {
+    for message in durable_history.iter().cloned() {
         runtime
-            .persist_transcript(
-                project,
-                run,
-                attempt,
-                u64::try_from(index + 1).unwrap(),
-                message,
-                lease.fence,
-                project,
-            )
+            .persist_transcript(run, attempt, message)
             .await
             .unwrap();
     }

@@ -5,12 +5,12 @@ pub use hull_core::SeatModelTarget;
 pub use hull_core::SeatWorkingDirectory;
 pub use hull_core::TranscriptRecord;
 use hull_core::{
-    Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState,
-    CheckpointInvalidationReason, CommandId, ContentHash, ControlHolderId, DomainEvent, EffectId,
-    EventCursor, EventEnvelope, Generation, MissionId, OwnerFence, ProjectId, ProjectRelativePath,
-    QueueItemCloseReason, QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SeatModelRoute,
-    SeatModelSelection, SeatModelSelectionOutcome, SliceId, SourceRevision, TaskId, Timestamp,
-    ToolCallId, ToolOutcome, UsageRecord, UsageStatus, WakeId,
+    Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId,
+    ContentHash, ControlHolderId, DomainEvent, EffectId, EventCursor, EventEnvelope, Generation,
+    Message, MissionId, OwnerFence, ProjectId, ProjectRelativePath, QueueItemCloseReason,
+    QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SeatModelRoute, SeatModelSelection,
+    SeatModelSelectionOutcome, SliceId, SourceRevision, TaskId, Timestamp, ToolCallId, ToolOutcome,
+    UsageRecord, UsageStatus, WakeId,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -24,7 +24,6 @@ mod away;
 use attempt_start::start_attempt_in_transaction;
 mod briefing;
 mod completed_outcome_landing;
-mod context_compaction;
 mod decision;
 mod dispatch_certainty;
 mod effect_outbox;
@@ -61,7 +60,6 @@ mod team_composition;
 mod todo;
 mod tool_activity;
 mod transcript;
-pub use transcript::CommitManualCompactionSummaryInput;
 mod usage;
 mod usage_read;
 pub use usage_read::{SeatUsageCursor, SeatUsagePage};
@@ -75,10 +73,6 @@ mod work_snapshot;
 mod work_validation;
 pub use completed_outcome_landing::{
     CompletedOutcomeLandingAdmission, CompletedOutcomeLandingInput,
-};
-pub use context_compaction::{
-    ContextCheckpointAdmission, ContextCheckpointInvalidationReceipt, ContextTranscriptSnapshot,
-    InvalidateContextCheckpointInput,
 };
 pub use decision::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionForRunInput,
@@ -100,12 +94,7 @@ pub use host_conversation::{
 pub(crate) use human_control::{current_human_control_revision, ensure_no_project_human_control};
 pub use lifecycle::OwnerLease;
 pub(crate) use lifecycle::parse_seat_lifecycle_state;
-pub use manual_context_compaction::{
-    AdmitManualContextCheckpointInput, ChatHistorySource, ManualContextCheckpointAdmission,
-    ManualContextCheckpointIntent, ManualContextCheckpointReceipt, ManualContextCheckpointRequest,
-    ManualContextCheckpointRequestInput, ManualContextCheckpointSourceSnapshot,
-    ManualContextCheckpointTranscriptSummary,
-};
+pub use manual_context_compaction::{ChatHistorySource, ManualCompactionSource};
 /// Complete project-scoped Active-work candidates and their durable read cursor.
 pub use project_active_work::{
     PendingWorkObligations, ProjectActiveWorkCandidate, ProjectActiveWorkPage,
@@ -132,9 +121,10 @@ pub(crate) use receipts::{
 pub(crate) use run_state::{
     attempt_state_text, is_queue_less_execution_task, load_run_context, load_unsettled_effects,
     parse_attempt_state, parse_effect_state, parse_run_state, run_state_text,
-    validate_completed_outcome_attempt_fence, validate_run_attempt_fence, validate_run_owner,
-    validate_run_owner_fence, validate_run_owner_fence_for_attempt_start,
-    validate_run_recovery_fence, validate_run_terminal_fence,
+    validate_completed_outcome_attempt_fence, validate_run_attempt_fence,
+    validate_run_attempt_owner, validate_run_owner, validate_run_owner_fence,
+    validate_run_owner_fence_for_attempt_start, validate_run_recovery_fence,
+    validate_run_terminal_fence,
 };
 pub(crate) use work_validation::{
     increment_work_revision, insert_work_evidence, load_work_artifacts, parse_queue_item_state,

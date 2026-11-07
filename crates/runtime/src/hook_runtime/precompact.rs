@@ -1,7 +1,6 @@
 //! Automatic compaction hooks share the active attempt's effect and transcript authority.
 
 use super::{HookExecutionSpec, hooks};
-use crate::ProjectId;
 use crate::{Runtime, RuntimeError};
 use hull_core::{AttemptId, ContentBlock, ContentHash, Message, MessageId, Role, RunContext};
 use std::collections::HashMap;
@@ -14,16 +13,14 @@ pub(crate) struct AutomaticCompactionHooks {
 }
 
 impl AutomaticCompactionHooks {
-    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    #[allow(clippy::too_many_lines)]
     pub(crate) async fn prepare(
         &mut self,
         runtime: &Runtime,
         context: &RunContext,
         attempt: AttemptId,
         source: &[Message],
-        sequence: &mut u64,
         cancellation: CancellationToken,
-        operation: ProjectId,
     ) -> Result<Option<String>, RuntimeError> {
         let source_hash = ContentHash::sha256(
             &serde_json::to_vec(source).map_err(|_| RuntimeError::CommandPayloadEncoding)?,
@@ -44,11 +41,9 @@ impl AutomaticCompactionHooks {
                 .persist_hook_diagnostic(
                     context,
                     attempt,
-                    sequence,
                     diagnostic.source.label(),
                     diagnostic.message,
                     &mut visible,
-                    operation,
                 )
                 .await?;
         }
@@ -74,9 +69,7 @@ impl AutomaticCompactionHooks {
                             "custom_instructions": null,
                             "source_prefix_hash": source_hash.as_str(),
                         }),
-                        operation,
                     },
-                    sequence,
                     cancellation.clone(),
                 )
                 .await?;
@@ -99,11 +92,9 @@ impl AutomaticCompactionHooks {
                         .persist_hook_diagnostic(
                             context,
                             attempt,
-                            sequence,
                             handler.source.label(),
                             reason,
                             &mut visible,
-                            operation,
                         )
                         .await?;
                 }
@@ -133,17 +124,8 @@ impl AutomaticCompactionHooks {
                 ),
             }],
         );
-        *sequence = sequence.saturating_add(1);
         runtime
-            .persist_transcript(
-                context.scope.project(),
-                context.run,
-                attempt,
-                *sequence,
-                marker,
-                context.owner,
-                operation,
-            )
+            .persist_transcript(context.run, attempt, marker)
             .await?;
         self.contexts.insert(source_hash, guidance.clone());
         Ok(guidance)
