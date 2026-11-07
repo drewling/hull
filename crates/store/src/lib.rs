@@ -141,7 +141,7 @@ pub use routine::{
     RoutineLastRunState, RoutineListItem, RoutineListPage, RoutineSchedulerPage,
     RunRoutineNowInput, RunRoutineNowOutcome, ScheduledOccurrenceHistory, SetRoutinePausedInput,
 };
-pub use seat_model::{SeatModelAdmission, SeatModelSelectionReceipt};
+pub use seat_model::SeatModelAdmission;
 pub use seat_turn::SeatTurnLimit;
 pub use seat_view::{
     AcquireSeatControlInput, AcquireSeatControlResult, EnsureNativeSeatInput,
@@ -149,7 +149,7 @@ pub use seat_view::{
     SeatTranscriptRunSource,
 };
 use seat_view::{timestamp_text, validate_project_seat};
-pub use seat_working_directory::{SeatWorkingDirectoryReceipt, SetSeatWorkingDirectoryForRunInput};
+pub use seat_working_directory::SetSeatWorkingDirectoryForRunInput;
 pub use team_composition::{CreatePodInput, RenamePodInput, SetSeatPodInput};
 pub use todo::{ReplaceSeatTodoPlanInput, SeatTodoPlanCommit};
 pub use tool_activity::RecordToolCallNotDispatchedInput;

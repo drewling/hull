@@ -324,7 +324,7 @@ async fn select_model(
         )));
     }
 
-    let receipt = runtime
+    let updated_selection = runtime
         .request_seat_model_change(
             CommandId::new(),
             project,
@@ -344,7 +344,7 @@ async fn select_model(
         "seat": seat,
         "route_id": route_id,
         "message": "Model selection saved for the next turn.",
-        "selection": receipt.selection,
+        "selection": updated_selection,
     }))
 }
 

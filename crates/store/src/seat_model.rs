@@ -1,7 +1,7 @@
 use super::{
-    Actor, AggregateId, CommandId, CommitReceipt, DomainEvent, ProjectId, Scope, SeatId,
-    SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome, SeatModelTarget, SourceRevision,
-    Store, StoreError, TransactionBehavior, append_event, next_aggregate_version,
+    Actor, AggregateId, CommandId, DomainEvent, ProjectId, Scope, SeatId, SeatModelRoute,
+    SeatModelSelection, SeatModelSelectionOutcome, SeatModelTarget, SourceRevision, Store,
+    StoreError, TransactionBehavior, append_event, next_aggregate_version,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -17,13 +17,6 @@ pub struct SeatModelAdmission {
     pub target: SeatModelTarget,
     /// False for a one-command route override. Overrides never consume a pending selection.
     pub apply_pending: bool,
-}
-
-/// Result of a seat model selection command.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SeatModelSelectionReceipt {
-    pub receipt: CommitReceipt,
-    pub selection: SeatModelSelection,
 }
 
 impl Store {
@@ -110,7 +103,7 @@ impl Store {
         seat: SeatId,
         expected_revision: u64,
         target: SeatModelTarget,
-    ) -> Result<SeatModelSelectionReceipt, StoreError> {
+    ) -> Result<SeatModelSelection, StoreError> {
         validate_target(&target)?;
         self.with_connection(|connection| {
             let transaction =
@@ -164,16 +157,8 @@ impl Store {
                 pending: next_pending,
                 outcome: Some(outcome),
             };
-            let cursor = current_event_cursor(&transaction, project, seat)?;
-            let receipt = CommitReceipt {
-                command_id,
-                first_cursor: Some(cursor),
-                last_cursor: Some(cursor),
-                task: None,
-                queue_item: None,
-            };
             transaction.commit()?;
-            Ok(SeatModelSelectionReceipt { receipt, selection })
+            Ok(selection)
         })
     }
 
@@ -193,7 +178,7 @@ impl Store {
         seat: SeatId,
         expected_revision: u64,
         target: &SeatModelTarget,
-    ) -> Result<Option<SeatModelSelectionReceipt>, StoreError> {
+    ) -> Result<Option<SeatModelSelection>, StoreError> {
         validate_target(target)?;
         self.with_connection(|connection| {
             let transaction =
@@ -231,19 +216,8 @@ impl Store {
                 pending: Some(target.clone()),
                 outcome: Some(SeatModelSelectionOutcome::Failed),
             };
-            let cursor = current_event_cursor(&transaction, project, seat)?;
-            let receipt = CommitReceipt {
-                command_id,
-                first_cursor: Some(cursor),
-                last_cursor: Some(cursor),
-                task: None,
-                queue_item: None,
-            };
             transaction.commit()?;
-            Ok(Some(SeatModelSelectionReceipt {
-                receipt,
-                selection: failed,
-            }))
+            Ok(Some(failed))
         })
     }
 }
@@ -469,24 +443,6 @@ fn persist_selection(
         },
     )?;
     Ok(())
-}
-
-fn current_event_cursor(
-    transaction: &Transaction<'_>,
-    project: ProjectId,
-    seat: SeatId,
-) -> Result<hull_core::EventCursor, StoreError> {
-    let cursor: i64 = transaction.query_row(
-        "SELECT MAX(cursor) FROM events WHERE project_id=?1
-         AND json_extract(payload,'$.aggregate.kind')='seat'
-         AND json_extract(payload,'$.aggregate.id')=?2
-         AND json_extract(payload,'$.event.kind')='seat_model_selection_changed'",
-        params![project.to_string(), seat.to_string()],
-        |row| row.get(0),
-    )?;
-    Ok(hull_core::EventCursor::new(u64::try_from(cursor).map_err(
-        |source| StoreError::caused(StoreError::MalformedRecord, source),
-    )?))
 }
 
 #[cfg(test)]
