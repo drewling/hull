@@ -2,9 +2,8 @@ use super::*;
 use crate::{ProviderRegistration, Runtime, RuntimeCommand, SeatTurnLimit};
 use futures_util::stream;
 use hull_core::{
-    AttemptId, ContentBlock, EffectId, Generation, Message, MessageId, OwnerFence, ProjectId,
-    ProjectRelativePath, Role, RunContext, RunId, Scope, SeatId, SourceRevision, TaskId,
-    TodoStatus, ToolCallId,
+    AttemptId, ContentBlock, EffectId, Message, MessageId, ProjectId, ProjectRelativePath, Role,
+    RunContext, RunId, Scope, SeatId, SourceRevision, TaskId, TodoStatus, ToolCallId,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
@@ -72,7 +71,7 @@ fn poisoned_todo_store_lock_is_logged_without_exposing_diagnostics_to_tool_outpu
             RunId::new(),
             TaskId::new(),
             Scope::new(project, None, None).unwrap(),
-            OwnerFence::new(seat, Generation::new(1).unwrap()),
+            seat,
             Vec::new(),
         ),
         attempt: AttemptId::new(),
@@ -137,7 +136,7 @@ async fn todo_replace_explains_uuid_format_for_plain_string_item_ids() {
             RunId::new(),
             TaskId::new(),
             Scope::new(project, None, None).unwrap(),
-            OwnerFence::new(seat, Generation::new(1).unwrap()),
+            seat,
             Vec::new(),
         ),
         attempt: AttemptId::new(),

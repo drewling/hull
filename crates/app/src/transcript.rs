@@ -23,7 +23,7 @@ use hull_core::{
     ToolResult, TranscriptCursor, ViewAvailability,
 };
 use hull_runtime::{
-    CommandReceipt, RuntimeError, SeatTranscriptRun, TranscriptContentPage, TranscriptMessageBlock,
+    RuntimeError, SeatTranscriptRun, TranscriptContentPage, TranscriptMessageBlock,
 };
 use std::{
     borrow::Cow,
@@ -728,7 +728,7 @@ impl TranscriptView {
     fn watch_run_stream(
         &mut self,
         mut provisional: broadcast::Receiver<hull_runtime::ProvisionalOutput>,
-        mut completion: tokio::sync::oneshot::Receiver<Result<CommandReceipt, RuntimeError>>,
+        mut completion: tokio::sync::oneshot::Receiver<Result<(), RuntimeError>>,
         provisional_activity: Option<
             tokio::sync::watch::Receiver<hull_runtime::ToolActivitySnapshot>,
         >,
@@ -772,7 +772,7 @@ impl TranscriptView {
                     },
                 },
                 result = &mut completion => {
-                    let _result: Result<Result<CommandReceipt, RuntimeError>, _> = result;
+                    let _result: Result<Result<(), RuntimeError>, _> = result;
                     let _ = this.update(cx, |this, cx| {
                         this.finish_run_stream(target, run, cx);
                     });

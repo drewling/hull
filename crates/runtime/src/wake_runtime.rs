@@ -662,7 +662,6 @@ impl Runtime {
     /// Returns a Store or blocking-worker error when retry persistence conflicts or fails.
     pub async fn defer_wake_failure(
         &self,
-        command_id: CommandId,
         wake: WakeIntent,
         failure: WakeFailure,
         now: Timestamp,
@@ -676,9 +675,9 @@ impl Runtime {
             WakeRetryDecision::RetryAt(next_attempt_at) => {
                 self.store_call(move |store| {
                     store.defer_wake(
-                        command_id,
                         wake.project,
                         wake.id,
+                        wake.target,
                         wake.revision,
                         next_attempt_at,
                         failure,
@@ -689,9 +688,9 @@ impl Runtime {
             WakeRetryDecision::Stop => {
                 self.store_call(move |store| {
                     store.stop_wake(
-                        command_id,
                         wake.project,
                         wake.id,
+                        wake.target,
                         wake.revision,
                         WakeStopReason::AttemptsExhausted,
                     )

@@ -101,9 +101,8 @@ async fn exhausted_one_off(runtime: &Runtime) {
         .admit_scheduled_occurrence(project, candidate)
         .await
         .unwrap();
-    assert!(admitted.newly_created);
     assert_eq!(
-        admitted.occurrence.disposition,
+        admitted.disposition,
         hull_core::OccurrenceDisposition::Skipped {
             reason: hull_core::SkipReason::SupersededByCatchUp,
         }

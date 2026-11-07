@@ -362,31 +362,22 @@ async fn seed_project_mutation_conflict_run(
                 QueueItemId::new(),
                 seat,
             )?;
-            let fence = store
-                .acquire_owner(
-                    project,
-                    seat,
-                    "project-mutation-conflict-test",
-                    Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-                )?
-                .fence;
             let context = RunContext::new(
                 run,
                 task,
                 Scope::new(project, None, None).unwrap(),
-                fence,
+                seat,
                 vec![SourceRevision::new(
                     ProjectRelativePath::new("route.toml").unwrap(),
                     ContentHash::sha256(b"fixture route"),
                 )],
             );
-            store.begin_run(CommandId::new(), context.clone())?;
+            store.begin_run(context.clone())?;
             let source_revision = SourceRevision::new(
                 ProjectRelativePath::new("route.toml").unwrap(),
                 ContentHash::sha256(b"fixture route"),
             );
             store.start_attempt(
-                CommandId::new(),
                 run,
                 attempt,
                 AttemptRouteSnapshot {
@@ -396,7 +387,7 @@ async fn seed_project_mutation_conflict_run(
                     source_revision,
                     credential_ref: None,
                 },
-                fence,
+                None,
             )?;
             Ok(context)
         })
@@ -439,26 +430,22 @@ async fn stale_project_write_hash_does_not_install_or_leave_a_snapshot() {
         b"current"
     );
 
-    let fence = context.owner;
     let snapshots = runtime
-        .store_call(move |store| store.project_mutation_snapshots(project, run, seat, 1, fence))
+        .store_call(move |store| store.project_mutation_snapshots(project, run, seat, 1))
         .await
         .unwrap();
     assert_eq!(snapshots, Vec::new());
     runtime
-        .store_call({
-            let holder = "project-mutation-conflict-test".to_owned();
-            move |store| {
-                store.transition_attempt(
-                    CommandId::new(),
-                    run,
-                    attempt,
-                    AttemptState::Completed,
-                    context.owner,
-                )?;
-                store.transition_run(CommandId::new(), run, RunState::Completed, context.owner)?;
-                store.release_owner(project, context.owner, &holder)
-            }
+        .store_call(move |store| {
+            store.transition_attempt(
+                CommandId::new(),
+                run,
+                attempt,
+                AttemptState::Completed,
+                context.owner,
+            )?;
+            store.transition_run(CommandId::new(), run, RunState::Completed, context.owner)?;
+            Ok(())
         })
         .await
         .unwrap();

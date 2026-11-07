@@ -81,16 +81,6 @@ async fn public_work_facade_routes_completes_and_accepts_with_replay_before_file
         .await
         .unwrap();
 
-    let first_holder = "workflow-first-owner".to_owned();
-    let first_owner = runtime
-        .acquire_owner(
-            project,
-            first_seat,
-            first_holder.clone(),
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )
-        .await
-        .unwrap();
     let successor = QueueItemId::new();
     runtime
         .submit(RuntimeCommand::HandoffWork {
@@ -100,27 +90,13 @@ async fn public_work_facade_routes_completes_and_accepts_with_replay_before_file
             successor,
             from_owner: first_seat,
             to_owner: second_seat,
-            fence: first_owner.fence,
+            seat: first_seat,
             context: hull_core::WorkHandoffContext {
                 summary: "Continue the current work.".into(),
                 next_action: "Review the existing task and proceed.".into(),
                 evidence: Vec::new(),
             },
         })
-        .await
-        .unwrap();
-    runtime
-        .release_owner(project, first_owner.fence, first_holder)
-        .await
-        .unwrap();
-    let second_holder = "workflow-second-owner".to_owned();
-    let second_owner = runtime
-        .acquire_owner(
-            project,
-            second_seat,
-            second_holder.clone(),
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )
         .await
         .unwrap();
     let before_block = runtime.work_snapshot(project, task, 32).await.unwrap();
@@ -149,7 +125,7 @@ async fn public_work_facade_routes_completes_and_accepts_with_replay_before_file
             task,
             item: successor,
             expected_queue_version: active.queue_version,
-            fence: second_owner.fence,
+            seat: second_seat,
             reason: Some("waiting on review input".into()),
         })
         .await
@@ -170,7 +146,7 @@ async fn public_work_facade_routes_completes_and_accepts_with_replay_before_file
             task,
             item: successor,
             expected_queue_version: active.queue_version,
-            fence: second_owner.fence,
+            seat: second_seat,
             reason: None,
         })
         .await
@@ -192,7 +168,7 @@ async fn public_work_facade_routes_completes_and_accepts_with_replay_before_file
         task,
         item: successor,
         expected_work_revision: 1,
-        fence: second_owner.fence,
+        seat: second_seat,
         evidence: vec![artifact.clone()],
     };
     let receipt = runtime.submit(complete_command()).await.unwrap();
@@ -211,10 +187,6 @@ async fn public_work_facade_routes_completes_and_accepts_with_replay_before_file
             .state,
         hull_store::QueueItemState::Completed
     );
-    runtime
-        .release_owner(project, second_owner.fence, second_holder)
-        .await
-        .unwrap();
     assert!(matches!(
         runtime
             .submit(RuntimeCommand::AcceptWork {
@@ -324,13 +296,9 @@ async fn scheduled_routine_admission_replays_the_same_work_after_advancing_its_d
         .await
         .unwrap();
 
-    assert!(first.newly_created);
-    assert!(!replay.newly_created);
-    assert_eq!(first.command_id, replay.command_id);
-    assert_eq!(first.receipt, replay.receipt);
-    assert_eq!(first.occurrence.id, replay.occurrence.id);
-    assert!(first.occurrence.task.is_some());
-    assert!(first.occurrence.wake.is_some());
+    assert_eq!(first.id, replay.id);
+    assert!(first.task.is_some());
+    assert!(first.wake.is_some());
     assert_eq!(
         runtime
             .routine(project, routine)
