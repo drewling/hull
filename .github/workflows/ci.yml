@@ -1,9 +1,8 @@
 name: Rust CI
 
-# Docs-only PRs and staging pushes skip Rust checks after confirming the changed
-# paths. Other PRs and every non-docs staging push run fmt, Clippy and tests.
-# Red staging runs file one rig queue item; green runs fast-forward main to the
-# exact tested SHA. workflow_dispatch reruns the full check without promotion.
+# Docs-only PRs skip Rust checks; other PRs run fmt and strict Clippy.
+# Staging pushes run full tests once. Red staging uses the existing author queue;
+# green promotes main to that SHA. Manual runs check without promotion.
 on:
   pull_request:
   push:
@@ -138,7 +137,7 @@ jobs:
           cargo clippy --locked --workspace --all-targets -- -D warnings 2>&1 | tee "$RUNNER_TEMP/clippy.log"
 
       - name: Run tests
-        if: steps.scope.outputs.docs_only != 'true'
+        if: github.event_name != 'pull_request'
         run: |
           set -o pipefail
           # Two test threads, as seats run them: at machine load 40+ process-spawn
