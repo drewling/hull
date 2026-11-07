@@ -92,7 +92,6 @@ impl Runtime {
             let tool_schemas = setup::prepare_tool_schemas(
                 self,
                 project,
-                run,
                 has_tools,
                 pre_dispatch_error.is_none(),
                 owner,

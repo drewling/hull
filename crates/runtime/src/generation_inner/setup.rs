@@ -2,7 +2,7 @@ use crate::{
     ContentBlock, Message, MessageId, Role, Runtime, RuntimeError, generation_activation,
     has_hook_completion, hook_runtime, hooks, latest_user_prompt,
 };
-use hull_core::{ProjectId, RunId, SeatId, ToolSchema};
+use hull_core::{ProjectId, SeatId, ToolSchema};
 
 async fn prepare_session_start(
     runtime: &Runtime,
@@ -41,11 +41,7 @@ async fn prepare_session_start(
             }],
         );
         runtime
-            .persist_transcript(
-                activation.run,
-                activation.attempt,
-                notice.clone(),
-            )
+            .persist_transcript(activation.run, activation.attempt, notice.clone())
             .await?;
         activation.prior_transcript_sequence =
             activation.prior_transcript_sequence.saturating_add(1);
@@ -93,11 +89,7 @@ pub(super) async fn prepare(
                             }],
                         );
                         runtime
-                            .persist_transcript(
-                                activation.run,
-                                activation.attempt,
-                                message.clone(),
-                            )
+                            .persist_transcript(activation.run, activation.attempt, message.clone())
                             .await?;
                         activation.prior_transcript_sequence =
                             activation.prior_transcript_sequence.saturating_add(1);
@@ -118,7 +110,6 @@ pub(super) async fn prepare(
 pub(super) async fn prepare_tool_schemas(
     runtime: &Runtime,
     project: ProjectId,
-    run: RunId,
     has_tools: bool,
     dispatch_ready: bool,
     owner: SeatId,
@@ -144,9 +135,7 @@ pub(super) async fn prepare_tool_schemas(
                     })
                 }));
     let project_lead_matches = if has_project_team_tools && dispatch_ready {
-        runtime
-            .active_project_lead_matches(project, run, owner)
-            .await?
+        runtime.active_project_lead_matches(project, owner).await?
     } else {
         false
     };
