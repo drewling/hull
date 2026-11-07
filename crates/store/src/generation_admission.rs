@@ -1,28 +1,18 @@
 use super::{
-    Actor, AggregateId, ArtifactRef, AttemptId, CommandId, CommitReceipt, ContentHash, DomainEvent,
-    Message, ProjectId, RunContext, RunId, RunState, Scope, SeatId, SourceRevision, Store,
-    StoreError, TaskId, Timestamp, TransactionBehavior, WakeId, append_event,
-    current_human_control_revision, execution, load_run_context, params, parse_id, payload_hash,
-    replay_receipt, routine, save_receipt, seat_view,
+    Actor, AggregateId, ArtifactRef, AttemptId, CommandId, CommitReceipt, DomainEvent, Message,
+    ProjectId, RunContext, RunId, RunState, Scope, SeatId, SourceRevision, Store, StoreError,
+    TaskId, Timestamp, TransactionBehavior, WakeId, append_event, current_human_control_revision,
+    params, parse_id, routine, seat_view,
 };
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 
-/// SHA-256 digest of the canonical version 1 Generate payload.
-///
-/// The Runtime computes the digest over the complete external payload. Store adds the operation
-/// domain separator when persisting the command receipt.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct GeneratePayloadHashV1(pub ContentHash);
-
-/// Durable result of a Generate admission. Exact command replays return the original run context
-/// and receipt with `newly_admitted` false.
+/// Result of a direct Generate admission.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GenerateAdmission {
     pub receipt: CommitReceipt,
     pub context: RunContext,
     pub attempt: AttemptId,
-    pub newly_admitted: bool,
 }
 
 impl Store {
@@ -115,17 +105,15 @@ pub struct GenerateSeatModelControl<'a> {
 impl Store {
     /// Admits a Generate command and applies a pending seat route in the same transaction.
     ///
-    /// A replay returns its original result before the selection is revalidated or changed.
     /// Callers set `selection.apply_pending` to false for a one-command route override.
     ///
     /// # Errors
-    /// Returns an error when command replay conflicts, the selection revision or route pin is
-    /// stale, the seat or operation is invalid, or transactional admission fails.
+    /// Returns an error when the selection revision or route pin is stale, the seat or operation
+    /// is invalid, or transactional admission fails.
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub fn admit_generate_with_seat_model(
         &self,
         command_id: CommandId,
-        external_payload_hash: &GeneratePayloadHashV1,
         run: RunId,
         attempt: AttemptId,
         task: TaskId,
@@ -136,7 +124,6 @@ impl Store {
     ) -> Result<GenerateAdmission, StoreError> {
         self.admit_generate_inner(
             command_id,
-            external_payload_hash,
             run,
             attempt,
             task,
@@ -157,7 +144,6 @@ impl Store {
     pub fn admit_seat_message_generate(
         &self,
         command_id: CommandId,
-        external_payload_hash: &GeneratePayloadHashV1,
         run: RunId,
         attempt: AttemptId,
         task: TaskId,
@@ -168,7 +154,6 @@ impl Store {
     ) -> Result<GenerateAdmission, StoreError> {
         self.admit_generate_inner(
             command_id,
-            external_payload_hash,
             run,
             attempt,
             task,
@@ -183,19 +168,12 @@ impl Store {
 
     /// Atomically admits a provider Generate command, pinning its source for the owning seat.
     ///
-    /// `payload_hash` must be the SHA-256 digest of the canonical full external Generate payload
-    /// (run, attempt, task, scope, owner, route, route source, messages, and output limit). Exact
-    /// retries return the original receipt and persisted context.
-    ///
     /// # Errors
-    ///
-    /// Returns [`StoreError::CommandPayloadConflict`] when the command ID is reused with different
-    /// payload data, or a typed validation/database error when the run cannot be admitted.
+    /// Returns a typed validation/database error when the run cannot be admitted.
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub fn admit_generate(
         &self,
         command_id: CommandId,
-        external_payload_hash: &GeneratePayloadHashV1,
         run: RunId,
         attempt: AttemptId,
         task: TaskId,
@@ -204,17 +182,7 @@ impl Store {
         owner: SeatId,
     ) -> Result<GenerateAdmission, StoreError> {
         self.admit_generate_inner(
-            command_id,
-            external_payload_hash,
-            run,
-            attempt,
-            task,
-            scope,
-            sources,
-            owner,
-            None,
-            None,
-            None,
+            command_id, run, attempt, task, scope, sources, owner, None, None, None,
         )
     }
 
@@ -222,12 +190,11 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if the wake, task input pin, project, or automatic admission
-    /// state is stale or ineligible, or if the command conflicts or persistence fails.
+    /// state is stale or ineligible, or persistence fails.
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub fn admit_wake_generate(
         &self,
         command_id: CommandId,
-        external_payload_hash: &GeneratePayloadHashV1,
         run: RunId,
         attempt: AttemptId,
         task: TaskId,
@@ -238,7 +205,6 @@ impl Store {
     ) -> Result<GenerateAdmission, StoreError> {
         self.admit_generate_inner(
             command_id,
-            external_payload_hash,
             run,
             attempt,
             task,
@@ -255,7 +221,6 @@ impl Store {
     fn admit_generate_inner(
         &self,
         command_id: CommandId,
-        external_payload_hash: &GeneratePayloadHashV1,
         run: RunId,
         attempt: AttemptId,
         task: TaskId,
@@ -266,7 +231,6 @@ impl Store {
         seat_model_admission: Option<&super::SeatModelAdmission>,
         initial_user_turn: Option<&Message>,
     ) -> Result<GenerateAdmission, StoreError> {
-        let receipt_hash = payload_hash("runtime.generate.v1", &external_payload_hash)?;
         self.with_connection(|connection| {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let project_text: Option<String> = transaction
@@ -282,32 +246,6 @@ impl Store {
         if parse_id::<ProjectId>(&project_text)? != scope.project() {
             return Err(StoreError::ProjectNotFound);
         }
-        if let Some(receipt) = replay_receipt::<CommitReceipt>(
-            &transaction,
-            command_id,
-            &receipt_hash,
-        )? {
-            let (stored_run, stored_attempt): (String, String) = transaction.query_row(
-                "SELECT run_id,attempt_id FROM generate_admissions WHERE command_id=?1",
-                [command_id.to_string()],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )?;
-            if parse_id::<RunId>(&stored_run)? != run
-                || parse_id::<AttemptId>(&stored_attempt)? != attempt
-            {
-                return Err(StoreError::CommandPayloadConflict);
-            }
-            execution::validate_run_project(&transaction, run, scope.project())?;
-            let context = load_run_context(&transaction, run)?;
-            transaction.commit()?;
-            return Ok(GenerateAdmission {
-                receipt,
-                context,
-                attempt,
-                newly_admitted: false,
-            });
-        }
-
         seat_view::ensure_automatic_admission(
             &transaction,
             scope.project(),
@@ -466,17 +404,11 @@ impl Store {
             task: Some(task),
             queue_item: None,
         };
-        save_receipt(&transaction, &receipt_hash, &receipt)?;
-        transaction.execute(
-            "INSERT INTO generate_admissions(command_id,run_id,attempt_id) VALUES(?1,?2,?3)",
-            params![command_id.to_string(), run.to_string(), attempt.to_string()],
-        )?;
         transaction.commit()?;
         Ok(GenerateAdmission {
             receipt,
             context,
             attempt,
-            newly_admitted: true,
         })
         })
     }

@@ -3,9 +3,7 @@ use hull_core::{
     ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunId, Scope, SeatId,
     SliceId, SourceRevision, TaskId, Timestamp, WorkHandoffContext,
 };
-use hull_store::{
-    CreateMissionInput, CreateSliceInput, CreateWorkInput, GeneratePayloadHashV1, Store, StoreError,
-};
+use hull_store::{CreateMissionInput, CreateSliceInput, CreateWorkInput, Store, StoreError};
 use tempfile::TempDir;
 
 fn database(directory: &TempDir) -> std::path::PathBuf {
@@ -423,7 +421,6 @@ fn blocker_gates_run_admission_and_effect_dispatch() {
     let admission_events = store.events_after(project, EventCursor::ZERO, 50).unwrap();
     let generated = store.admit_generate(
         CommandId::new(),
-        &GeneratePayloadHashV1(ContentHash::sha256(b"blocked Generate")),
         run,
         AttemptId::new(),
         task,
