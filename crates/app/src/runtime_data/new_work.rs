@@ -989,7 +989,7 @@ mod tests {
             Some("Check provider sign-in and route settings")
         );
 
-        window.update(|window, cx| {
+        window.update(|_window, cx| {
             composer.update(cx, |composer, cx| {
                 composer.status.roster_authority = RosterAuthority::Loading;
                 composer.begin_submit(cx);

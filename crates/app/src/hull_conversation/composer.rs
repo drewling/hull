@@ -4,7 +4,12 @@ use crate::composer_pill::ComposerPill;
 const MAX_COMMAND_SUGGESTION_HEIGHT: f32 = 8.0 * crate::theme::LIST_ROW_HEIGHT;
 
 impl HullConversationView {
-    pub(super) fn render_composer(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+    pub(super) fn render_composer(
+        &self,
+        window: &Window,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
         let editor_text = self.editor.read(cx).value();
         let response_active = self.sending || self.streaming_command.is_some();
         let action_disabled = if response_active {
@@ -28,6 +33,7 @@ impl HullConversationView {
                 notice,
                 std::slice::from_ref(&self.provider_notice_action_focus),
                 theme,
+                window,
                 "hull-chat-provider",
             )
             .into_any_element()
