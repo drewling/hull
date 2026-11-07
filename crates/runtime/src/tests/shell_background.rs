@@ -1,6 +1,6 @@
 use super::*;
 use futures_util::stream;
-use hull_core::{Generation, OwnerFence, ProviderCallId};
+use hull_core::ProviderCallId;
 
 #[derive(Clone)]
 enum Script {
@@ -313,7 +313,7 @@ async fn background_shell_queues_beyond_active_capacity_and_cancels_by_task_id()
 
     let shell_tasks = runtime.inner.shell_tasks.clone();
     let blocker_run = RunId::new();
-    let blocker_owner = OwnerFence::new(seat, Generation::FIRST);
+    let blocker_owner = seat;
     let mut blockers = Vec::new();
     for _ in 0..shell::MAX_ACTIVE_TASKS {
         let blocker = shell_tasks

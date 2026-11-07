@@ -126,16 +126,14 @@ async fn startup_recovery_scans_large_history_and_interrupts_stale_attempt() {
     };
     runtime
         .store_call(move |store| {
-            store.begin_run(CommandId::new(), context)?;
-            store.start_attempt(CommandId::new(), run, attempt, route_snapshot, lease.fence)?;
+            store.begin_run(context)?;
+            store.start_attempt(run, attempt, route_snapshot, None)?;
             Ok(())
         })
         .await
         .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
-    // The test seeds a stale attempt, so expire its fixture owner before restart recovery.
-    expire_owner_lease_for_test(&root.path().join("store.sqlite"), &seat);
     let runtime = test_runtime(root.path());
     runtime.reconcile_startup(project, 100).await.unwrap();
     let snapshot = runtime
@@ -154,16 +152,5 @@ async fn startup_recovery_scans_large_history_and_interrupts_stale_attempt() {
         .find(|record| record.run == run && record.attempt == attempt)
         .unwrap();
     assert_eq!(recovered_attempt.state, AttemptState::Interrupted);
-    runtime
-        .acquire_owner(
-            project,
-            seat,
-            "after-large-history-recovery".into(),
-            Timestamp::from_utc(
-                chrono::Utc::now() + chrono::Duration::seconds(OWNER_LEASE_SECONDS),
-            ),
-        )
-        .await
-        .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

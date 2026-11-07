@@ -36,7 +36,7 @@ impl Runtime {
                 successor,
                 from_owner,
                 to_owner,
-                fence,
+                seat,
                 context,
             } => {
                 let project = self
@@ -46,8 +46,7 @@ impl Runtime {
                     .await?;
                 self.store_call(move |store| {
                     store.handoff_with_context(
-                        command_id, task, source, successor, from_owner, to_owner, fence.seat,
-                        &context,
+                        command_id, task, source, successor, from_owner, to_owner, seat, &context,
                     )
                 })
                 .await
@@ -57,7 +56,7 @@ impl Runtime {
                 task,
                 item,
                 expected_queue_version,
-                fence,
+                seat,
                 reason,
             } => {
                 self.store_call(move |store| {
@@ -66,7 +65,7 @@ impl Runtime {
                         task,
                         item,
                         expected_queue_version,
-                        fence,
+                        seat,
                         reason,
                     )
                 })
@@ -103,7 +102,7 @@ impl Runtime {
                 task,
                 item,
                 expected_work_revision,
-                fence,
+                seat,
                 artifact,
             } => {
                 self.attach_work_evidence(
@@ -112,7 +111,7 @@ impl Runtime {
                     task,
                     item,
                     expected_work_revision,
-                    fence.seat,
+                    seat,
                     artifact,
                 )
                 .await
@@ -123,7 +122,7 @@ impl Runtime {
                 task,
                 item,
                 expected_work_revision,
-                fence,
+                seat,
                 evidence,
             } => {
                 self.complete_work_with_evidence(
@@ -132,7 +131,7 @@ impl Runtime {
                     task,
                     item,
                     expected_work_revision,
-                    fence.seat,
+                    seat,
                     evidence,
                 )
                 .await

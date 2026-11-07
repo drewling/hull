@@ -1,9 +1,9 @@
 //! Startup snapshot row loaders: the SQL reads behind each snapshot section.
 use super::super::{
-    AttemptRecord, ContentHash, EffectRecord, EffectState, HumanControlLeaseRecord, OwnerFence,
-    OwnerLease, ProjectId, QueueItemSnapshot, RunContext, RunId, RunRecord, SeatLifecycleRecord,
-    StartupRecoveryOwner, StoreError, load_unsettled_effects, parse_attempt_state,
-    parse_effect_state, parse_id, parse_run_state, parse_seat_lifecycle_state, parse_timestamp,
+    AttemptRecord, ContentHash, EffectRecord, EffectState, HumanControlLeaseRecord, ProjectId,
+    QueueItemSnapshot, RunContext, RunId, RunRecord, SeatLifecycleRecord, StoreError,
+    load_unsettled_effects, parse_attempt_state, parse_effect_state, parse_id, parse_run_state,
+    parse_seat_lifecycle_state, parse_timestamp,
 };
 use super::{check_projection_limit, parse_generation, parse_unsigned};
 use rusqlite::{Transaction, params};
@@ -132,35 +132,6 @@ pub(super) fn load_unsettled_effect_runs(
     Ok(run_ids)
 }
 
-pub(super) fn load_recovery_owners(
-    transaction: &Transaction<'_>,
-    project_text: &str,
-) -> Result<Vec<StartupRecoveryOwner>, StoreError> {
-    let mut statement = transaction.prepare(
-        "SELECT seat_id,generation,holder,expires_at FROM owner_leases
-         WHERE seat_id IN (
-             SELECT owner_seat FROM runs WHERE project_id=?1 AND state='running'
-         ) ORDER BY seat_id",
-    )?;
-    let rows = statement.query_map([project_text], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, i64>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, String>(3)?,
-        ))
-    })?;
-    rows.map(|row| {
-        let (seat, generation, holder, expiry) = row?;
-        Ok(StartupRecoveryOwner {
-            fence: OwnerFence::new(parse_id(&seat)?, parse_generation(generation)?),
-            holder,
-            expires_at: parse_timestamp(&expiry)?,
-        })
-    })
-    .collect()
-}
-
 pub(super) fn load_runs(
     transaction: &Transaction<'_>,
     project_text: &str,
@@ -282,40 +253,6 @@ pub(super) fn load_obligations(
             state,
             predecessor: predecessor.map(|value| parse_id(&value)).transpose()?,
             successor: successor.map(|value| parse_id(&value)).transpose()?,
-        });
-        check_projection_limit(records.len(), max_records)?;
-    }
-    Ok(records)
-}
-
-pub(super) fn load_owners(
-    transaction: &Transaction<'_>,
-    project_text: &str,
-    query_limit: i64,
-    max_records: usize,
-) -> Result<Vec<OwnerLease>, StoreError> {
-    let mut statement = transaction.prepare(
-        "SELECT seat_id,generation,expires_at FROM owner_leases
-         WHERE seat_id IN (
-             SELECT q.owner FROM queue_items q JOIN tasks t ON t.id=q.task_id WHERE t.project_id=?1
-             UNION SELECT r.owner_seat FROM runs r WHERE r.project_id=?1
-             UNION SELECT seat_id FROM seat_lifecycle WHERE project_id=?1
-             UNION SELECT seat_id FROM human_control_state WHERE project_id=?1
-         ) ORDER BY seat_id LIMIT ?2",
-    )?;
-    let rows = statement.query_map(params![project_text, query_limit], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, i64>(1)?,
-            row.get::<_, String>(2)?,
-        ))
-    })?;
-    let mut records = Vec::new();
-    for row in rows {
-        let (seat, generation, expiry) = row?;
-        records.push(OwnerLease {
-            fence: OwnerFence::new(parse_id(&seat)?, parse_generation(generation)?),
-            expires_at: parse_timestamp(&expiry)?,
         });
         check_projection_limit(records.len(), max_records)?;
     }

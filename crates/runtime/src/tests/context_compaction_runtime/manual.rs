@@ -73,14 +73,6 @@ async fn explicit_compaction_saves_summary_and_projects_transcript_history() {
 
     let run = RunId::new();
     let attempt = AttemptId::new();
-    let holder = format!("manual-compaction-source:{run}");
-    let now = Timestamp::from_utc(chrono::Utc::now());
-    let expires_at =
-        Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS));
-    let lease = runtime
-        .acquire_owner(project, seat, holder.clone(), expires_at)
-        .await
-        .unwrap();
     let earlier_run = RunId::new();
     let earlier_attempt = AttemptId::new();
     let earlier_scope = Scope::new(project, None, None).unwrap();
@@ -90,18 +82,14 @@ async fn explicit_compaction_saves_summary_and_projects_transcript_history() {
     );
     runtime
         .store_call(move |store| {
-            store.begin_run(
-                CommandId::new(),
-                RunContext::new(
-                    earlier_run,
-                    task,
-                    earlier_scope,
-                    lease.fence,
-                    vec![earlier_revision.clone()],
-                ),
-            )?;
+            store.begin_run(RunContext::new(
+                earlier_run,
+                task,
+                earlier_scope,
+                seat,
+                vec![earlier_revision.clone()],
+            ))?;
             store.start_attempt(
-                CommandId::new(),
                 earlier_run,
                 earlier_attempt,
                 AttemptRouteSnapshot {
@@ -111,7 +99,7 @@ async fn explicit_compaction_saves_summary_and_projects_transcript_history() {
                     source_revision: earlier_revision,
                     credential_ref: None,
                 },
-                lease.fence,
+                None,
             )?;
             Ok(())
         })
@@ -139,14 +127,9 @@ async fn explicit_compaction_saves_summary_and_projects_transcript_history() {
                 earlier_run,
                 earlier_attempt,
                 AttemptState::Completed,
-                lease.fence,
+                seat,
             )?;
-            store.transition_run(
-                CommandId::new(),
-                earlier_run,
-                RunState::Completed,
-                lease.fence,
-            )?;
+            store.transition_run(CommandId::new(), earlier_run, RunState::Completed, seat)?;
             Ok(())
         })
         .await
@@ -159,7 +142,7 @@ async fn explicit_compaction_saves_summary_and_projects_transcript_history() {
         run,
         task,
         Scope::new(project, None, None).unwrap(),
-        lease.fence,
+        seat,
         vec![source_revision.clone()],
     );
     let route_snapshot = AttemptRouteSnapshot {
@@ -171,8 +154,8 @@ async fn explicit_compaction_saves_summary_and_projects_transcript_history() {
     };
     runtime
         .store_call(move |store| {
-            store.begin_run(CommandId::new(), run_context)?;
-            store.start_attempt(CommandId::new(), run, attempt, route_snapshot, lease.fence)?;
+            store.begin_run(run_context)?;
+            store.start_attempt(run, attempt, route_snapshot, None)?;
             Ok(())
         })
         .await
@@ -218,15 +201,11 @@ async fn explicit_compaction_saves_summary_and_projects_transcript_history() {
                 run,
                 attempt,
                 AttemptState::Completed,
-                lease.fence,
+                seat,
             )?;
-            store.transition_run(CommandId::new(), run, RunState::Completed, lease.fence)?;
+            store.transition_run(CommandId::new(), run, RunState::Completed, seat)?;
             Ok(())
         })
-        .await
-        .unwrap();
-    runtime
-        .release_owner(project, lease.fence, holder.clone())
         .await
         .unwrap();
     let input = CompactContextInput {
@@ -317,10 +296,6 @@ async fn explicit_compaction_saves_summary_and_projects_transcript_history() {
     assert!(history[0].content().iter().any(|block| {
         matches!(block, ContentBlock::Text { text } if text == "Authored compact intent")
     }));
-    runtime
-        .release_owner(project, compactor_lease.fence, compactor_holder)
-        .await
-        .unwrap();
     let request = Message::new(
         MessageId::new(),
         Role::User,
