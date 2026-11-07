@@ -25,6 +25,8 @@ pub enum AppSeatStatus {
     Idle,
     Failed,
     Stale,
+    // Used by capture fixtures and palette tests, but not live seat snapshots.
+    #[allow(dead_code)]
     Human,
     Unknown,
 }
