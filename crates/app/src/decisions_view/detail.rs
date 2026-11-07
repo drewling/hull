@@ -36,6 +36,7 @@ impl DecisionsView {
             .id("inbox-detail-content")
             .w_full()
             .max_w(px(CHAT_COLUMN_MAX_WIDTH))
+            .px(px(spacing::LG))
             .flex()
             .flex_col()
             .gap(px(spacing::SM))
@@ -71,11 +72,11 @@ impl DecisionsView {
             .min_h_0()
             .min_w_0()
             .overflow_y_scroll()
-            .p_6()
+            .py(px(spacing::LG))
             .pb(px(spacing::XL))
             .flex()
             .flex_col()
-            .items_start()
+            .items_center()
             .child(content);
         let detail = div()
             .id("decision-detail")
@@ -434,18 +435,16 @@ impl DecisionsView {
             "Choose an answer first".to_owned()
         };
         let answer_disabled = !can_answer || self.state.answer_in_flight;
-        div()
+        let footer_content = div()
             .w_full()
-            .flex_shrink_0()
-            .px_6()
+            .max_w(px(CHAT_COLUMN_MAX_WIDTH))
+            .mx_auto()
+            .px(px(spacing::LG))
             .py_2()
             .flex()
             .items_center()
             .justify_between()
             .gap_3()
-            .border_t_1()
-            .border_color(theme.border)
-            .bg(theme.raised)
             .child(
                 div()
                     .id("inbox-keyboard-hint")
@@ -498,7 +497,14 @@ impl DecisionsView {
                                     .on_click(cx.listener(|this, _, _, cx| this.answer_footer(cx))),
                             ),
                     ),
-            )
+            );
+        div()
+            .w_full()
+            .flex_shrink_0()
+            .border_t_1()
+            .border_color(theme.border)
+            .bg(theme.raised)
+            .child(footer_content)
     }
 
     fn render_confirmation(
