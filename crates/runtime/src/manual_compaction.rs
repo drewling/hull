@@ -106,10 +106,8 @@ impl Runtime {
         .await?;
 
         let usage_seat = input.seat;
-        self.store_call(move |store| {
-            store.record_usage(CommandId::new(), usage, usage_seat)
-        })
-        .await?;
+        self.store_call(move |store| store.record_usage(CommandId::new(), usage, usage_seat))
+            .await?;
         Ok(covered_message_count)
     }
 
@@ -183,10 +181,8 @@ impl Runtime {
         let project = input.project;
         let seat = input.seat;
         let now = hull_core::Timestamp::from_utc(chrono::Utc::now());
-        self.store_call(move |store| {
-            store.manual_compaction_source(project, seat, now)
-        })
-        .await
+        self.store_call(move |store| store.manual_compaction_source(project, seat, now))
+            .await
     }
 
     async fn prepare_manual_compaction_usage(

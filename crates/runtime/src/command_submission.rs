@@ -1,10 +1,10 @@
 use super::{
     Actor, AnswerDecisionInput, AnswerDecisionSubmission, ArtifactRef, CommandId, CommandReceipt,
     CommitReceipt, CreateMissionInput, CreatePodInput, CreateSliceInput,
-    ManualAnswerLearningStatus, ModelScope, OwnerFence, ProjectId, RenamePodInput, RunId, Runtime,
+    ManualAnswerLearningStatus, ModelScope, ProjectId, RenamePodInput, RunId, Runtime,
     RuntimeCommand, RuntimeError, SetSeatPodInput, StoreError, TaskId, workflows,
 };
-use hull_core::{AnswerOrigin, DecisionResponsePayload, DecisionValue};
+use hull_core::{AnswerOrigin, DecisionResponsePayload, DecisionValue, SeatId};
 use std::{fs, path::PathBuf};
 
 const MANUAL_ANSWER_LEARNING_PAGE_SIZE: usize = 100;
@@ -16,9 +16,9 @@ impl Runtime {
         &self,
         input: CreateMissionInput,
         run: RunId,
-        fence: OwnerFence,
+        owner: SeatId,
     ) -> Result<CommitReceipt, RuntimeError> {
-        self.store_call(move |store| store.create_mission_for_lead(input, run, fence))
+        self.store_call(move |store| store.create_mission_for_lead(input, run, owner))
             .await
     }
 
@@ -26,9 +26,9 @@ impl Runtime {
         &self,
         input: CreateSliceInput,
         run: RunId,
-        fence: OwnerFence,
+        owner: SeatId,
     ) -> Result<CommitReceipt, RuntimeError> {
-        self.store_call(move |store| store.create_slice_for_lead(input, run, fence))
+        self.store_call(move |store| store.create_slice_for_lead(input, run, owner))
             .await
     }
 
@@ -422,9 +422,9 @@ impl Runtime {
         &self,
         input: CreatePodInput,
         run: RunId,
-        fence: OwnerFence,
+        owner: SeatId,
     ) -> Result<CommitReceipt, RuntimeError> {
-        self.store_call(move |store| store.create_pod_for_lead(input, run, fence))
+        self.store_call(move |store| store.create_pod_for_lead(input, run, owner))
             .await
     }
 
@@ -432,9 +432,9 @@ impl Runtime {
         &self,
         input: RenamePodInput,
         run: RunId,
-        fence: OwnerFence,
+        owner: SeatId,
     ) -> Result<CommitReceipt, RuntimeError> {
-        self.store_call(move |store| store.rename_pod_for_lead(input, run, fence))
+        self.store_call(move |store| store.rename_pod_for_lead(input, run, owner))
             .await
     }
 
@@ -442,9 +442,9 @@ impl Runtime {
         &self,
         input: SetSeatPodInput,
         run: RunId,
-        fence: OwnerFence,
+        owner: SeatId,
     ) -> Result<CommitReceipt, RuntimeError> {
-        self.store_call(move |store| store.set_seat_pod_for_lead(input, run, fence))
+        self.store_call(move |store| store.set_seat_pod_for_lead(input, run, owner))
             .await
     }
 
