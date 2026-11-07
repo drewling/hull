@@ -3,8 +3,8 @@
 use super::{
     AttemptId, CliError, CommandId, ContentBlock, ContentHash, DeliveryPolicy, Message, MessageId,
     Path, PathBuf, ProjectId, ProjectRelativePath, ProviderEffort, ProviderRequestDefaults,
-    ROSTER_LIMIT, Role, RunId, Runtime, RuntimeCommand, Scope, SeatId, SourceRevision, TaskId,
-    Timestamp, ViewAvailability, parse_id, undo,
+    ROSTER_LIMIT, Role, RunId, Runtime, RuntimeCommand, Scope, SeatId, SeatModelRoute,
+    SeatModelTarget, SourceRevision, TaskId, Timestamp, ViewAvailability, parse_id, undo,
 };
 use serde_json::{Value, json};
 use std::{env, fs};
@@ -39,6 +39,9 @@ pub(super) async fn send(
             return Err(CliError("/undo takes no arguments".into()));
         }
         return undo(runtime, project, artifact_root, seat_id).await;
+    }
+    if super::is_model_request(text) {
+        return select_model(runtime, project, seat_id, text).await;
     }
     let compact = crate::commands::parse_compact_command(text)
         .map_err(|error| CliError(error.to_string()))?;
@@ -181,11 +184,7 @@ pub(super) async fn send(
             let registry = runtime
                 .route_registry_snapshot()
                 .map_err(|error| CliError(format!("route preflight failed: {error}")))?;
-            let route_is_registered = registry
-                .routes
-                .get(&route)
-                .is_some_and(|configured| registry.providers.contains_key(&configured.provider));
-            if !route_is_registered {
+            if !route_is_registered(&registry, &route) {
                 return Err(CliError(format!(
                     "route {} is unavailable; no task was created",
                     route.as_str()
@@ -302,6 +301,80 @@ pub(super) async fn send(
     Ok(json!({ "seat": seat_id, "task": task, "run": run, "held": false, "completed": true }))
 }
 
+async fn select_model(
+    runtime: &Runtime,
+    project: ProjectId,
+    seat_id: &str,
+    text: &str,
+) -> Result<Value, CliError> {
+    let mut arguments = text.split_whitespace();
+    let _command = arguments.next();
+    let Some(route_id) = arguments.next() else {
+        return Err(CliError("/model needs one configured route ID".into()));
+    };
+    if arguments.next().is_some() {
+        return Err(CliError(
+            "/model takes exactly one configured route ID".into(),
+        ));
+    }
+
+    let seat = parse_id::<SeatId>(seat_id, "seat")?;
+    let selection = runtime.seat_model_selection(project, seat).await?;
+    let registry = runtime
+        .route_registry_snapshot()
+        .map_err(|error| CliError(format!("route preflight failed: {error}")))?;
+    let source_revision = registry
+        .host_settings
+        .as_ref()
+        .and_then(|settings| settings.route_source.clone())
+        .ok_or_else(|| {
+            CliError("provider route settings are unavailable; no model change was made".into())
+        })?;
+    let target = SeatModelTarget::Explicit(
+        SeatModelRoute::new(route_id, source_revision).map_err(|error| {
+            CliError(format!(
+                "invalid configured route ID: {error}; no model change was made"
+            ))
+        })?,
+    );
+    let route = hull_providers::RouteId::from(route_id);
+    if !route_is_registered(&registry, &route) {
+        return Err(CliError(format!(
+            "configured route {route_id} was not found or is unavailable; no model change was made"
+        )));
+    }
+
+    let receipt = runtime
+        .request_seat_model_change(
+            CommandId::new(),
+            project,
+            seat,
+            selection.selection.revision,
+            target,
+        )
+        .await
+        .map_err(|error| match error {
+            crate::RuntimeError::SeatModelRouteUnavailable => CliError(format!(
+                "configured route {route_id} became unavailable; no model change was made"
+            )),
+            error => CliError(format!("model change failed: {error}")),
+        })?;
+
+    Ok(json!({
+        "seat": seat,
+        "route_id": route_id,
+        "message": "Model selection saved for the next turn.",
+        "selection": receipt.selection,
+    }))
+}
+
+fn route_is_registered(registry: &crate::RouteRegistry, route: &hull_providers::RouteId) -> bool {
+    registry
+        .routes
+        .get(route)
+        .is_some_and(|configured| registry.providers.contains_key(&configured.provider))
+}
+
 pub(super) async fn acquire_compact_owner(
     runtime: &Runtime,
     project: ProjectId,
@@ -374,10 +447,27 @@ pub(super) async fn message_for_send(
     }
     let home = env::var_os("HOME").map(PathBuf::from);
     let registry = runtime.command_registry(project, home.as_deref()).await?;
-    let invocation = registry
-        .parse(text)
-        .map_err(|error| CliError(error.to_string()))?
-        .ok_or_else(|| CliError("slash command could not be parsed".to_owned()))?;
+    let invocation = match registry.parse(text) {
+        Ok(Some(invocation)) => {
+            if let Some(source) = invocation.entry.source.as_deref()
+                && let Some(diagnostic) =
+                    matching_command_diagnostic(&registry, &invocation.entry.name, Some(source))
+            {
+                return Err(command_diagnostic_error(&invocation.entry.name, diagnostic));
+            }
+            invocation
+        }
+        Ok(None) => return Err(CliError("slash command could not be parsed".to_owned())),
+        Err(crate::commands::CommandError::NotFound) => {
+            if let Some(name) = requested_command_name(text)
+                && let Some(diagnostic) = matching_command_diagnostic(&registry, name, None)
+            {
+                return Err(command_diagnostic_error(name, diagnostic));
+            }
+            return Err(CliError("command is not available".to_owned()));
+        }
+        Err(error) => return Err(CliError(error.to_string())),
+    };
     if invocation.entry.kind == crate::commands::CommandKind::BuiltIn {
         return Err(CliError(format!(
             "built-in command /{} is not supported by seat send; use /help for available CLI operations",
@@ -398,6 +488,45 @@ pub(super) async fn message_for_send(
                 text: expanded.original_message,
             },
         ],
+    ))
+}
+
+fn requested_command_name(text: &str) -> Option<&str> {
+    text.trim_start()
+        .strip_prefix('/')?
+        .split_whitespace()
+        .next()
+}
+
+fn matching_command_diagnostic<'a>(
+    registry: &'a crate::commands::CommandRegistry,
+    name: &str,
+    source: Option<&Path>,
+) -> Option<&'a crate::commands::CommandDiagnostic> {
+    registry.diagnostics().iter().find(|diagnostic| {
+        diagnostic.kind == crate::commands::CommandDiagnosticKind::Definition
+            && diagnostic
+                .source
+                .parent()
+                .and_then(Path::file_name)
+                .is_some_and(|directory| directory == "commands")
+            && diagnostic
+                .source
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .is_some_and(|stem| stem.eq_ignore_ascii_case(name))
+            && source.is_none_or(|source| diagnostic.source.as_path() == source)
+    })
+}
+
+fn command_diagnostic_error(
+    name: &str,
+    diagnostic: &crate::commands::CommandDiagnostic,
+) -> CliError {
+    CliError(format!(
+        "command /{name} is unavailable: {}: {}",
+        diagnostic.source.display(),
+        diagnostic.message
     ))
 }
 

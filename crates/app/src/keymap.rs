@@ -28,6 +28,9 @@ pub(crate) enum ActionId {
     OpenInbox,
     OpenAwayBriefing,
     FindInChat,
+    NextProjectHomeRow,
+    PreviousProjectHomeRow,
+    OpenProjectHomeRow,
 }
 
 impl ActionId {
@@ -53,6 +56,9 @@ impl ActionId {
             Self::OpenInbox => "open_inbox",
             Self::OpenAwayBriefing => "open_away_briefing",
             Self::FindInChat => "find_in_chat",
+            Self::NextProjectHomeRow => "next_project_home_row",
+            Self::PreviousProjectHomeRow => "previous_project_home_row",
+            Self::OpenProjectHomeRow => "open_project_home_row",
         }
     }
 }
@@ -209,6 +215,27 @@ pub(crate) const ACTION_BINDINGS: &[ActionBinding] = &[
         section: "Chat",
         chord: "secondary-f",
         context: "Hull chat",
+    },
+    ActionBinding {
+        id: ActionId::NextProjectHomeRow,
+        label: "Next Project Home row",
+        section: "Project Home",
+        chord: "j",
+        context: "Project Home",
+    },
+    ActionBinding {
+        id: ActionId::PreviousProjectHomeRow,
+        label: "Previous Project Home row",
+        section: "Project Home",
+        chord: "k",
+        context: "Project Home",
+    },
+    ActionBinding {
+        id: ActionId::OpenProjectHomeRow,
+        label: "Open selected Project Home row",
+        section: "Project Home",
+        chord: "enter",
+        context: "Project Home row selected",
     },
 ];
 

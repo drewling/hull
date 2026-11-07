@@ -1,6 +1,6 @@
 use crate::{
-    Actor, ArtifactRef, CommandId, CostAmount, EventCursor, Generation, HeldDeliveryId, PodId,
-    ProjectId, RunId, SeatId, TaskId, Timestamp, TokenUsage, UsageStatus,
+    ArtifactRef, CostAmount, EventCursor, Generation, PodId, ProjectId, RunId, SeatId, TaskId,
+    Timestamp, TokenUsage, UsageStatus,
 };
 use serde::{Deserialize, Serialize};
 
@@ -92,71 +92,6 @@ pub struct SeatUsage {
 pub enum DeliveryPolicy {
     Automatic,
     Paused,
-}
-
-/// Why an input was retained instead of being delivered to an occupant.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum HeldDeliveryReason {
-    DeliveryPaused,
-    HumanControlActive,
-    SeatBusy,
-    GenerationChanged,
-    ControlStateUnknown,
-}
-
-/// Auditable reason an operator retired a held input without submitting it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum HeldDeliveryRetirementReason {
-    UserDiscarded,
-    Superseded,
-}
-
-/// Typed origin for a held input. The command ID is the stable source identity; actor is a
-/// displayable category and is not authorization.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct HeldDeliverySource {
-    pub actor: Actor,
-    pub command: CommandId,
-}
-
-/// Durable disposition of an item that was held from automatic delivery.
-///
-/// `Submitted` records admission of a new command only. It is not proof that a provider or
-/// process received or executed that command.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "state", content = "data", rename_all = "snake_case")]
-pub enum HeldDeliveryDisposition {
-    Held,
-    Retired {
-        reason: HeldDeliveryRetirementReason,
-        actor: Actor,
-        command: CommandId,
-        at: Timestamp,
-    },
-    Submitted {
-        new_command: CommandId,
-        at: Timestamp,
-    },
-}
-
-/// Durable metadata for a held input. Payload bytes remain in their immutable artifact.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct HeldDeliveryRecord {
-    pub id: HeldDeliveryId,
-    pub project: ProjectId,
-    pub seat: SeatId,
-    /// Generation of the occupant the original submission targeted, if one existed. This is the
-    /// occupant generation observed when the hold was admitted and is immutable thereafter.
-    pub original_generation: Option<Generation>,
-    pub source: HeldDeliverySource,
-    pub payload: ArtifactRef,
-    pub reason: HeldDeliveryReason,
-    pub created_at: Timestamp,
-    pub control_revision: u64,
-    pub revision: u64,
-    pub disposition: HeldDeliveryDisposition,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

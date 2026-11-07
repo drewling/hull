@@ -29,6 +29,10 @@ const MAX_PROVIDER_RESPONSE_BYTES: usize = 1024 * 1024;
 const MAX_PROVIDER_TOOL_NAME_BYTES: usize = 64;
 const TOOL_NAME_ALIAS_PREFIX: &str = "hull_";
 
+pub(super) fn parse_scope_tokens(scopes: &str) -> Vec<String> {
+    scopes.split_ascii_whitespace().map(str::to_owned).collect()
+}
+
 pub(super) fn wire_tool_name(name: &str) -> String {
     if name.len() <= MAX_PROVIDER_TOOL_NAME_BYTES
         && !name.starts_with(TOOL_NAME_ALIAS_PREFIX)

@@ -2,8 +2,7 @@ use gpui::{AppContext, Context, Window};
 use hull_core::{CommandId, ProjectId, SeatId, TaskId};
 
 use super::{
-    NewWorkComposer, QueuedRoutineIntent, QueuedWork, RosterAuthority, StartedWork, WorkDraft,
-    WorkStartOutcome,
+    NewWorkComposer, QueuedWork, RosterAuthority, StartedWork, WorkDraft, WorkStartOutcome,
 };
 use crate::shell::runtime_data::{RuntimeProjectData, SeatMessageResult};
 
@@ -25,10 +24,7 @@ fn clear_routine_draft_after_result(
     submitted_ask: &str,
     result: &Result<(SeatId, SeatMessageResult), String>,
 ) -> bool {
-    if matches!(
-        result,
-        Ok((_, SeatMessageResult::Started(_) | SeatMessageResult::Held))
-    ) {
+    if matches!(result, Ok((_, SeatMessageResult::Started(_)))) {
         clear_accepted_routine_draft(draft, submitted_ask)
     } else {
         false
@@ -282,9 +278,6 @@ impl NewWorkComposer {
                             Ok((_, SeatMessageResult::Compacted)) => format!(
                                 "Project lead context compacted in {project_name}. Your routine request was not sent."
                             ),
-                            Ok((_, SeatMessageResult::Held)) => format!(
-                                "Routine request queued for the project lead in {project_name}."
-                            ),
                             Err(reason) => {
                                 format!("Routine request was not sent to {project_name}: {reason}")
                             }
@@ -311,20 +304,6 @@ impl NewWorkComposer {
                                 "Project lead context was compacted in {project_name}; your routine request was not sent. Review the draft and try again."
                             ));
                             this.submit_attempted = true;
-                        }
-                        Ok((owner, SeatMessageResult::Held)) => {
-                            draft.ask.clear();
-                            draft.command_instruction = None;
-                            draft.routine_intent = false;
-                            this.editor.update(cx, |editor, cx| {
-                                editor.set_value(String::new(), window, cx);
-                            });
-                            this.status.queued_routine = Some(QueuedRoutineIntent {
-                                project,
-                                owner,
-                                project_name,
-                            });
-                            this.close(window, cx);
                         }
                         Err(reason) => {
                             this.status.error = Some(reason);
