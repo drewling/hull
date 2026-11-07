@@ -531,10 +531,6 @@ fn record(
         .unwrap()
 }
 
-#[allow(
-    clippy::too_many_lines,
-    reason = "One fixture helper constructs a completed generation with its persisted attempt and evidence."
-)]
 fn completed_generation(fixture: &Fixture) -> (RunId, AttemptId) {
     let project = match &fixture.scope {
         ModelScope::Project(project) => *project,
@@ -545,6 +541,18 @@ fn completed_generation(fixture: &Fixture) -> (RunId, AttemptId) {
         .store
         .create_seat(CommandId::new(), project, seat, "M1 generator", "worker")
         .unwrap();
+    completed_generation_for_seat(fixture, seat)
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "One fixture helper constructs a completed generation with its persisted attempt and evidence."
+)]
+fn completed_generation_for_seat(fixture: &Fixture, seat: SeatId) -> (RunId, AttemptId) {
+    let project = match &fixture.scope {
+        ModelScope::Project(project) => *project,
+        ModelScope::OwnerGlobal => unreachable!("fixture uses a project scope"),
+    };
     let task = hull_core::TaskId::new();
     fixture
         .store
@@ -603,6 +611,34 @@ fn completed_generation(fixture: &Fixture) -> (RunId, AttemptId) {
         .transition_run(CommandId::new(), run, RunState::Completed, seat)
         .unwrap();
     (run, attempt)
+}
+
+fn completed_attempt_event_for_seat(fixture: &Fixture, seat: SeatId) -> hull_core::EventId {
+    let project = match &fixture.scope {
+        ModelScope::Project(project) => *project,
+        ModelScope::OwnerGlobal => unreachable!("fixture uses a project scope"),
+    };
+    let (run, attempt) = completed_generation_for_seat(fixture, seat);
+    fixture
+        .store
+        .events_after(project, EventCursor::new(0), 100)
+        .unwrap()
+        .events
+        .into_iter()
+        .find(|event| {
+            event.actor == Actor::Seat(seat)
+                && matches!(
+                    &event.event,
+                    hull_core::DomainEvent::AttemptTransitioned {
+                        run: event_run,
+                        attempt: event_attempt,
+                        state: AttemptState::Completed,
+                        ..
+                    } if *event_run == run && *event_attempt == attempt
+                )
+        })
+        .expect("completed seat attempt event is persisted")
+        .id
 }
 
 fn revision(
