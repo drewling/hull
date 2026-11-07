@@ -35,9 +35,9 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let admission = admit_landing_in_transaction(&transaction, input)?;
+            admit_landing_in_transaction(&transaction, input)?;
             transaction.commit()?;
-            Ok(admission)
+            Ok(())
         })
     }
 }
