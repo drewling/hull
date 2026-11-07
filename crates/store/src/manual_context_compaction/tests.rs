@@ -1,9 +1,9 @@
 use super::*;
 use crate::{
-    AttemptState, CommandId, ContentBlock, ContentHash, CreateTaskWithInput, HumanControlLease,
-    Message, MessageId, OwnerFence, ProjectRelativePath, Role, RunContext, RunState, Scope,
-    SourceRevision,
+    AttemptState, CommandId, ContentHash, CreateTaskWithInput, HumanControlLease, OwnerFence,
+    ProjectRelativePath, RunContext, RunState, Scope, SourceRevision,
 };
+use hull_core::{ContentBlock, Message, MessageId, Role};
 use tempfile::TempDir;
 
 struct SourceFixture {
