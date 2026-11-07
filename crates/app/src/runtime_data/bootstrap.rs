@@ -89,7 +89,6 @@ pub(crate) struct WorkStartPlan {
     pub pin_command: CommandId,
     pub run: RunId,
     pub attempt: AttemptId,
-    pub generate_command: CommandId,
 }
 
 pub(crate) struct StartedRun {
@@ -492,7 +491,6 @@ impl RuntimeProjectData {
                 pin_command: CommandId::new(),
                 run,
                 attempt: AttemptId::new(),
-                generate_command: CommandId::new(),
             },
             None,
         )
@@ -844,7 +842,6 @@ impl RuntimeProjectData {
             let _guard = guard;
             let result = runtime
                 .generate_with_seat_model_selection(
-                    plan.generate_command,
                     run,
                     attempt,
                     task,
