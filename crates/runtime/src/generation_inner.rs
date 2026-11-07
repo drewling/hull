@@ -80,6 +80,7 @@ impl Runtime {
         // This guard belongs to the user message, not an individual provider route. Keep it
         // outside the candidate loop so route fallback cannot reset repeated-failure counts.
         let mut tool_failure_loop = tool_failure_loop::ToolFailureLoop::default();
+        let mut pre_tool_use_retries = hook_runtime::PreToolUseRetryState::default();
         let mut loop_stop_requested = false;
         let mut max_turns_stop_requested = false;
         for (route_index, (attempt, route, provider)) in candidate_routes.iter().enumerate() {
@@ -538,6 +539,7 @@ impl Runtime {
                             final_text: &mut final_text,
                             protected_context: &mut protected_context,
                             turn_loop: &mut turn_loop,
+                            pre_tool_use_retries: &mut pre_tool_use_retries,
                         },
                     )
                     .await?;
