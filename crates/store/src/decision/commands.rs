@@ -50,7 +50,6 @@ impl Store {
                 || request.origin.task.is_some()
                 || request.origin.obligation.is_some()
                 || request.origin.requester != input.fence.seat
-                || request.origin.requester_generation != input.fence.generation
                 || request.scope.project() != project
                 || request.blocked.count != 0
                 || !request.blocked.items.is_empty()
@@ -350,22 +349,20 @@ impl Store {
                 .request
                 .current_holder()
                 .ok_or(StoreError::InvalidDecision)?;
-            let generation = match (answer.actor, input.fence) {
+            match (answer.actor, input.fence) {
                 (Actor::Seat(seat), Some(fence)) if current_holder == Actor::Seat(seat) && fence.seat == seat => {
                     crate::validate_fence(&transaction, fence)?;
-                    Some(fence.generation)
                 }
-                (Actor::User | Actor::System, None) if current_holder == Actor::User => None,
+                (Actor::User | Actor::System, None) if current_holder == Actor::User => {}
                 (Actor::System, Some(fence))
                     if current_holder == Actor::Seat(fence.seat) =>
                 {
                     crate::validate_fence(&transaction, fence)?;
-                    Some(fence.generation)
                 }
                 _ => return Err(StoreError::DecisionNotAuthorized),
-            };
+            }
             answer
-                .validate_for(&snapshot.request, current_holder, generation)
+                .validate_for(&snapshot.request, current_holder)
                 .map_err(|source| StoreError::caused(StoreError::InvalidDecision, source))?;
             let resolves_block = snapshot.blocker_pin.is_some();
             // Stop decisions have a source run but no task. Answering one only acknowledges it.
