@@ -206,9 +206,7 @@ pub enum StoreError {
         "This Hull data folder is already in use. Close the other Hull window or choose another data folder."
     )]
     CoordinatorAlreadyRunning,
-    #[error(
-        "This data folder was created by a different Hull version. Use a matching version or choose another data folder."
-    )]
+    #[error("Hull could not safely open this data folder. Its contents were not changed.")]
     SchemaVersionMismatch,
     #[error("Hull needs a newer local database library. Update Hull, then try again.")]
     SqliteTooOld { found: String },

@@ -472,7 +472,6 @@ fn project_seat_view(
             execution: ExecutionState::Unknown,
             quiescence: QuiescenceState::Unknown,
             control_revision: ViewAvailability::Available(control_revision),
-            held_delivery_count: ViewAvailability::Unsupported,
             reason: None,
         },
     })
