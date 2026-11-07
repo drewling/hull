@@ -1,5 +1,5 @@
-use super::{parse_id, ProjectId, SeatId, Store, StoreError, Timestamp, WakeId};
-use rusqlite::{params, OptionalExtension, TransactionBehavior};
+use super::{ProjectId, SeatId, Store, StoreError, Timestamp, WakeId, parse_id};
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

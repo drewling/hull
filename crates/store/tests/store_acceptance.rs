@@ -1,7 +1,7 @@
 use hull_core::{CommandId, EventCursor, ProjectId, SeatId, Timestamp};
 use hull_store::{
-    CommitReceipt, HumanControlLease, OwnerLease, Store, StoreError,
-    MAX_PROJECT_LIST_CHANGE_PAGE_SIZE,
+    CommitReceipt, HumanControlLease, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, OwnerLease, Store,
+    StoreError,
 };
 use tempfile::TempDir;
 
@@ -252,15 +252,21 @@ fn project_list_snapshot_and_change_pages_cover_cross_project_updates() {
 fn project_list_change_pages_reject_invalid_bounds_and_cursors() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
-    assert!(store
-        .project_list_changes_after(EventCursor::ZERO, 0)
-        .is_err());
-    assert!(store
-        .project_list_changes_after(EventCursor::ZERO, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE + 1)
-        .is_err());
-    assert!(store
-        .project_list_changes_after(EventCursor::new(i64::MAX as u64 + 1), 1)
-        .is_err());
+    assert!(
+        store
+            .project_list_changes_after(EventCursor::ZERO, 0)
+            .is_err()
+    );
+    assert!(
+        store
+            .project_list_changes_after(EventCursor::ZERO, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE + 1)
+            .is_err()
+    );
+    assert!(
+        store
+            .project_list_changes_after(EventCursor::new(i64::MAX as u64 + 1), 1)
+            .is_err()
+    );
     assert!(matches!(
         store.project_list_changes_after(EventCursor::new(1), 1),
         Err(StoreError::InvalidProjectListCursor)
