@@ -1,19 +1,19 @@
 use super::{
     Actor, AggregateId, AttemptId, AttemptState, CommandId, DomainEvent, Message, RunId, RunState,
-    Store, StoreError, Timestamp, TranscriptRecord, append_event, load_run_context,
+    SeatId, Store, StoreError, Timestamp, TranscriptRecord, append_event, load_run_context,
     next_aggregate_version, run_state_text,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
 impl Store {
-    /// Appends a message to the exact current attempt and emits its transcript event atomically.
+    /// Appends a message to a run attempt and emits its transcript event atomically.
     /// Ordinary messages require a running attempt. A covered-up-to summary may also be appended
-    /// to a completed current attempt for manual compaction.
+    /// to a completed attempt for manual compaction.
     /// Store assigns the next sequence and event identity.
     ///
     /// # Errors
     /// Returns `RunNotFound` for a missing run, `AttemptNotFound` for a missing attempt,
-    /// `WrongOwner` when the attempt is no longer current, or a persistence error.
+    /// `WrongOwner` when the run owner does not match the run context, or a persistence error.
     pub fn append_transcript(
         &self,
         run: RunId,
@@ -24,7 +24,13 @@ impl Store {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let context = load_run_context(&transaction, run)?;
-            validate_transcript_attempt(&transaction, run, attempt, message.covered_up_to().is_some())?;
+            validate_transcript_attempt(
+                &transaction,
+                run,
+                attempt,
+                context.owner,
+                message.covered_up_to().is_some(),
+            )?;
             let sequence: Option<i64> = transaction.query_row(
                 "SELECT MAX(sequence) FROM transcripts WHERE run_id=?1",
                 [run.to_string()],
@@ -103,11 +109,12 @@ pub(crate) fn validate_transcript_attempt(
     transaction: &Transaction<'_>,
     run: RunId,
     attempt: AttemptId,
+    owner: SeatId,
     is_compaction_summary: bool,
 ) -> Result<(), StoreError> {
-    let row: Option<(String, Option<String>, Option<String>)> = transaction
+    let row: Option<(String, String, Option<String>)> = transaction
         .query_row(
-            "SELECT r.state,r.current_attempt_id,a.state
+            "SELECT r.state,r.owner_seat,a.state
                FROM runs r
                LEFT JOIN attempts a ON a.run_id=r.id AND a.attempt_id=?2
               WHERE r.id=?1",
@@ -115,13 +122,13 @@ pub(crate) fn validate_transcript_attempt(
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
-    let Some((run_state, current_attempt, attempt_state)) = row else {
+    let Some((run_state, run_owner, attempt_state)) = row else {
         return Err(StoreError::RunNotFound);
     };
     let Some(attempt_state) = attempt_state else {
         return Err(StoreError::AttemptNotFound);
     };
-    if current_attempt.as_deref() != Some(attempt.to_string().as_str()) {
+    if super::parse_id::<SeatId>(&run_owner)? != owner {
         return Err(StoreError::WrongOwner);
     }
     let running = run_state == run_state_text(RunState::Running)
