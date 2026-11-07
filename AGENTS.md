@@ -26,7 +26,7 @@ Hull is a fast, lightweight Rust and GPUI desktop app for teams of AI agents. Ag
 2. Work in your own `.worktrees/<seat>` worktree. Your seat worktree is permanent.
 3. Merge feature branches into shared `dev` at any time without review or a gate (CI also merges green PR heads in). Each push to `dev` rebuilds the shared app; use it for UI review and screenshots and never build it by hand. Never merge `dev` into a feature branch. If `dev` conflicts, merge your branch into it by hand or reset `dev` to `staging`.
 4. Target `staging`, not `main`, for standalone PRs and the bottom of each stack. The reviewer merges stacks bottom-up; a merged layer auto-retargets the next.
-5. PR CI runs fmt, strict Clippy and tests (docs-only PRs skip them); nobody re-runs what CI ran. On a conflict, run `gh stack rebase` then `gh stack push`, or for a standalone PR merge `staging` into it. Green `staging` promotes to `main` automatically; a red one goes to main-lead. Staging PRs use merge commits.
+5. PR CI runs fmt, strict Clippy and tests (docs-only PRs skip Rust checks); seats do not run workspace tests locally because CI runs them. Locally run only `cargo fmt` and `cargo check -p <crate>`, plus at most one focused test when debugging a specific failure. To get a test result, push and read CI. Only CI and the `dev.sh` build (`-j2`) run full tests or full/release builds; run at most one heavy cargo process per seat. Do not rerun what CI ran. On conflicts, use `gh stack rebase` then `gh stack push`, or merge `staging` into a standalone PR. Green `staging` promotes to `main`; a red one goes to main-lead. Staging PRs use merge commits.
 6. Every pushed branch ends as a merged PR or is deleted. Seats clean up their own merged branches.
 
 The queue is only for hand-offs: `rig queue handoff` transfers work to a successor, `rig queue create` routes an unrelated follow-on. Slice SPEC/PROGRESS remain the product record.
@@ -34,8 +34,7 @@ The queue is only for hand-offs: `rig queue handoff` transfers work to a success
 ### Stacked PRs
 
 - Use `gh stack` and `~/.jcode/skills/gh-stack` for dependent work. One slice is one stack; its PROGRESS links the stack, not a PR list.
-- Split mixed logic and screen changes into a logic layer and a UI layer. Logic merges on green CI and code review; UI also needs a cold 9.
-- Once a layer is up, run `gh stack add <branch>` and start the next. Fix review findings in the lower layer, then run `gh stack rebase --upstack`.
+- Split mixed logic and screen changes into a logic layer and a UI layer. Logic merges on green CI and code review. UI layers need 9+ on their owned gaps, with the whole-screen 9+ required only on the final UI layer. Once a layer is up, run `gh stack add <branch>` and start the next. Fix lower-layer review findings, then run `gh stack rebase --upstack`.
 - The reviewer merges bottom-up with `gh stack merge` or auto-merge. Seats then run `gh stack sync --prune`.
 - Force-push is allowed on any branch (Tayo, 2026-11-06). On `staging` and `main`, prefer a revert, since `main` promotes from green `staging`.
 - Push each layer as soon as it builds, at least hourly.
@@ -67,7 +66,7 @@ The queue is only for hand-offs: `rig queue handoff` transfers work to a success
 ### Pull requests
 
 - Keep each layer to one behavior change. For new behavior aim for about 300 changed lines. Deletion and simplification PRs have no size cap: one PR can remove a whole area, as large as it needs to be, so long as it keeps GOAL capabilities and send/persist/secret safety.
-- **Merge rule:** each layer merges when CI is green, it leaks no secret, it passes the reviewer's code review (below), and, for any layer that changes visuals, the cold rubric score reaches 9 (design-researcher, see the rubric). Nothing else blocks. A bug the reviewer can show (a failing input, a broken path) blocks; a speculative crash, race or data-loss worry is a note.
+- **Merge rule:** each layer merges when CI is green, it leaks no secret and it passes the reviewer's code review. A visual layer also needs a cold rubric score of 9+ on only the gaps it owns. The final UI layer of a stack needs the one whole-screen score of 9+. A showable bug blocks; speculative crash, race or data-loss worries are notes. Nothing else blocks.
 - The bottom layer targets `staging`; upper layers target the layer below (`gh stack submit` sets this). Standalone PRs target `staging`. For any layer that changes visuals, attach one full-screen after frame from the shared `dev` build (add a before frame only when it replaces visible UI), and state honestly what still looks rough.
 - Label every PR with its conventional-commit type (`fix`, `feat`, `docs`, `refactor`, `test`, `perf`) and, when one applies, its area (`app`, `runtime`, `store`, `providers`, `voice`, `mcp`). The type and area come from the PR title prefix. Add the labels when you open the PR.
 - Include code, tests, and docs together when they deliver the same change. Owner-directed project or workflow guidance updates may be docs-only.
@@ -82,7 +81,7 @@ The queue is only for hand-offs: `rig queue handoff` transfers work to a success
   - **Quality:** code a competent reader would have to untangle (unclear names, needless indirection, copy-pasted blocks, dead code or an old path left behind).
   - **Bugs:** a defect the reviewer can show.
 - Review findings go in one PR comment, not in review files.
-- On UI PRs, design-researcher scores the whole touched screen cold, seeing only the running dev build and the reference, never the PR text, self-score or earlier review rounds, per [docs/design/ui-review-rubric.md](docs/design/ui-review-rubric.md). If it is busy, any seat that has not touched the PR can score; never the author or the designer who guided it. design-designer guides fixes during the PR and does not give the merge score. The first cold score lists every gap keeping any measure under 9 and the author fixes them in one push; a later round adds a gap only if the fix caused it. Re-review only on a new commit; the same head gets no new comment. A touched screen must reach 9, and the PR does not merge without that scored comment. Authors answer honestly; the scorer is hyper critical. A slice-named test file is a note, not a block.
+- On UI PRs, design-researcher cold-scores from the running dev build and reference only, never PR text, self-score or earlier reviews. Score only the gaps this layer owns. If design-researcher is busy, any seat untouched by the PR may score, never the author or guiding designer. design-designer guides fixes but does not score. List all owned gaps below 9; re-review only after a new commit. The final UI layer of a stack also gets the one whole-screen score. A slice-named test file is a note, not a block.
 - Write new PR and review comments in concise plain English: lead with the finding or decision and its impact, include essential evidence and the next step, and link details when useful.
 - Replacement designs delete the old code, UI, tests and docs in the same PR.
 
@@ -118,7 +117,7 @@ For code, not screen design, ten reference apps are cloned in `~/.openrig/worksp
 - Fix the cause, not the symptom. Reproduce a problem with the one obvious command before investigating, and remove whatever caused it rather than adding a workaround. A workaround names the cause it could not remove. Verify the real outcome, preserve owner data, remove temporary scaffolding. Avoid duplicate processes, ledgers, gates or seats.
 - Never wait or end a turn waiting. If blocked, unblock it yourself (merge into `dev`, rebase, fix the conflict) or take other work. A red `dev` never stops pushes to PR branches. Report only a blocker nobody in the rig can clear.
 - The lead sets priorities. A seat with nothing assigned takes the top open box in its slice PROGRESS (or the nearest open slice), puts its name on that line in the same PR and starts, without asking. One message, one owner, one outcome.
-- Process is build, check, one code review (plus the cold rubric score on UI PRs), merge. Adding a gate needs Tayo's say-so. No other gates, status PRs or proof files.
+- Process is build, check, one code review, plus owned-gap cold scores on UI layers and one whole-screen score on the final UI layer of a stack, then merge. Adding a gate needs Tayo's say-so. No other gates, status PRs or proof files.
 - Perform routine reversible reloads and restarts with a simple recovery path, without permission loops or elaborate proofs. Slow down for irreversible actions, customer impact, secrets or real risk of unrecoverable work.
 
 ## Rules

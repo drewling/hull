@@ -31,6 +31,7 @@ use std::{fs, path::PathBuf, process::ExitCode};
 enum CaptureFixture {
     Standard,
     ProjectHome,
+    BusySeatSend,
     Sidebar,
     RootlessProject,
     RevokedLead,
@@ -66,6 +67,8 @@ const TRANSCRIPT: &[(Role, &str)] = &[
     ),
     (Role::User, "Good. Add a test for the retention gap."),
 ];
+
+const BUSY_SEAT_SEND_MESSAGE: &str = "After this run finishes, review the current retry behavior.";
 
 /// Questions waiting on the user: (asking seat, question, options).
 const QUESTIONS: &[(&str, &str, &[&str])] = &[
@@ -164,6 +167,10 @@ fn parse_args(
             CaptureFixture::Sidebar,
             args.next().map(PathBuf::from).ok_or(())?,
         ),
+        Some("--busy-seat-send-fixture") => (
+            CaptureFixture::BusySeatSend,
+            args.next().map(PathBuf::from).ok_or(())?,
+        ),
         Some("--rootless-project-fixture") => (
             CaptureFixture::RootlessProject,
             args.next().map(PathBuf::from).ok_or(())?,
@@ -199,7 +206,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--project-home-fixture|--sidebar-fixture|--rootless-project-fixture|--revoked-lead-fixture|--review-links-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--project-home-fixture|--busy-seat-send-fixture|--sidebar-fixture|--rootless-project-fixture|--revoked-lead-fixture|--review-links-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -217,6 +224,7 @@ async fn seed(
     );
     let review_links_fixture = matches!(fixture, CaptureFixture::ReviewLinks);
     let ask_user_result_fixture = matches!(fixture, CaptureFixture::AskUserResult);
+    let busy_seat_send_fixture = matches!(fixture, CaptureFixture::BusySeatSend);
     let todo_fixture = matches!(
         fixture,
         CaptureFixture::Sidebar | CaptureFixture::RootlessProject | CaptureFixture::RevokedLead
@@ -266,6 +274,7 @@ async fn seed(
             task,
             ask_user_result_fixture,
             fixture == CaptureFixture::SavedSummary,
+            busy_seat_send_fixture,
         )?;
     }
     let questions = if todo_fixture {
@@ -348,6 +357,7 @@ fn format_seed_summary(
         root.display(),
         SEATS.len(),
         TRANSCRIPT.len()
+            + usize::from(matches!(fixture, CaptureFixture::BusySeatSend))
             + usize::from(matches!(
                 fixture,
                 CaptureFixture::AskUserResult | CaptureFixture::SavedSummary
@@ -361,6 +371,8 @@ fn format_seed_summary(
             ", simulated ask_user result"
         } else if matches!(fixture, CaptureFixture::SavedSummary) {
             ", simulated saved compaction summary"
+        } else if matches!(fixture, CaptureFixture::BusySeatSend) {
+            ", simulated post-send message to a busy seat"
         } else if matches!(fixture, CaptureFixture::Away) {
             ", returned from an away interval"
         } else {
@@ -552,6 +564,7 @@ fn seed_transcript(
     task: TaskId,
     include_ask_user_result: bool,
     include_saved_summary: bool,
+    include_busy_seat_send: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let fence = store
         .acquire_owner(
@@ -596,15 +609,13 @@ fn seed_transcript(
         Ok(())
     };
     let mut last_message = None;
-    for (sequence, (role, text)) in (0_u64..).zip(TRANSCRIPT) {
+    let transcript = TRANSCRIPT
+        .iter()
+        .copied()
+        .chain(include_busy_seat_send.then_some((Role::User, BUSY_SEAT_SEND_MESSAGE)));
+    for (sequence, (role, text)) in (0_u64..).zip(transcript) {
         let id = MessageId::new();
-        let message = Message::new(
-            id,
-            *role,
-            vec![ContentBlock::Text {
-                text: (*text).into(),
-            }],
-        );
+        let message = Message::new(id, role, vec![ContentBlock::Text { text: text.into() }]);
         commit_message(sequence, message)?;
         last_message = Some(id);
     }
