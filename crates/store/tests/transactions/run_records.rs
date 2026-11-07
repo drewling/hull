@@ -13,7 +13,7 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
     let (_, fence, context) = create_run(&store, project, owner);
     let run = context.run;
     let source_revision = context.sources[0].clone();
-    store.begin_run(CommandId::new(), context).unwrap();
+    store.begin_run(context).unwrap();
     let attempt = hull_core::AttemptId::new();
     let route = hull_core::AttemptRouteSnapshot {
         provider: "test-provider".to_owned(),
@@ -22,9 +22,7 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
         source_revision,
         credential_ref: None,
     };
-    store
-        .start_attempt(CommandId::new(), run, attempt, route, fence)
-        .unwrap();
+    store.start_attempt(run, attempt, route, None).unwrap();
     let estimated = hull_core::UsageRecord {
         report_key: "usage-1".to_owned(),
         run,
@@ -289,7 +287,7 @@ fn recovery_snapshot_retains_attempt_history_and_unsettled_effects_after_termina
     let (_, fence, context) = create_run(&store, project, owner);
     let run = context.run;
     let source_revision = context.sources[0].clone();
-    store.begin_run(CommandId::new(), context).unwrap();
+    store.begin_run(context).unwrap();
 
     let route = |model: &str| hull_core::AttemptRouteSnapshot {
         provider: "test-provider".to_owned(),
@@ -300,13 +298,7 @@ fn recovery_snapshot_retains_attempt_history_and_unsettled_effects_after_termina
     };
     let first_attempt = hull_core::AttemptId::new();
     store
-        .start_attempt(
-            CommandId::new(),
-            run,
-            first_attempt,
-            route("model-a"),
-            fence,
-        )
+        .start_attempt(run, first_attempt, route("model-a"), None)
         .unwrap();
     store
         .transition_attempt(
@@ -320,13 +312,7 @@ fn recovery_snapshot_retains_attempt_history_and_unsettled_effects_after_termina
 
     let second_attempt = hull_core::AttemptId::new();
     store
-        .start_attempt(
-            CommandId::new(),
-            run,
-            second_attempt,
-            route("model-b"),
-            fence,
-        )
+        .start_attempt(run, second_attempt, route("model-b"), None)
         .unwrap();
     let effect = hull_core::EffectId::new();
     store
