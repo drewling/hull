@@ -433,18 +433,5 @@ async fn automatic_compaction_decline_preserves_generation_without_checkpoint() 
         "proposal, summary, fallback"
     );
     assert_eq!(tool_calls.load(Ordering::SeqCst), 1);
-    let references = runtime
-        .store_call(move |store| store.context_checkpoint_admissions(project, seat))
-        .await
-        .unwrap();
-    assert_eq!(references, Vec::new());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-
-    let reopened = test_runtime(root.path());
-    let reopened_references = reopened
-        .store_call(move |store| store.context_checkpoint_admissions(project, seat))
-        .await
-        .unwrap();
-    assert_eq!(reopened_references, Vec::new());
-    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }

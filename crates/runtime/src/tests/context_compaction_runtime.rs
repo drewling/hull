@@ -1,7 +1,7 @@
 use super::*;
 use futures_util::stream;
 use hull_core::{
-    AttemptRouteSnapshot, ContentBlock, Message, Role, RunContext, Timestamp, TodoItem, TodoItemId,
+    AttemptRouteSnapshot, ContentBlock, Message, Role, RunContext, TodoItem, TodoItemId,
     TodoStatus, TokenUsage, ToolCall,
 };
 use hull_providers::{ProviderError, ProviderFuture, ProviderRequest, ProviderStream};
@@ -505,15 +505,8 @@ async fn seed_interrupted_compaction_run_with_history(
         ProjectRelativePath::new("route.toml").unwrap(),
         ContentHash::sha256(b"route"),
     );
-    let holder = format!("compaction-seed:{run}");
-    let now = Timestamp::from_utc(chrono::Utc::now());
-    let expiry = Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS));
     runtime.reconcile_startup(project, 100).await.unwrap();
-    let lease = runtime
-        .acquire_owner(project, seat, holder.clone(), expiry)
-        .await
-        .unwrap();
-    let run_context = RunContext::new(run, task, scope, lease.fence, vec![route_source.clone()]);
+    let run_context = RunContext::new(run, task, scope, seat, vec![route_source.clone()]);
     let route_snapshot = AttemptRouteSnapshot {
         provider: "scripted".into(),
         route: "scripted-route".into(),
@@ -523,14 +516,8 @@ async fn seed_interrupted_compaction_run_with_history(
     };
     runtime
         .store_call(move |store| {
-            store.begin_run(CommandId::new(), run_context)?;
-            store.start_attempt(
-                CommandId::new(),
-                run,
-                seed_attempt,
-                route_snapshot,
-                lease.fence,
-            )?;
+            store.begin_run(run_context)?;
+            store.start_attempt(run, seed_attempt, route_snapshot, None)?;
             Ok(())
         })
         .await
@@ -548,10 +535,9 @@ async fn seed_interrupted_compaction_run_with_history(
                 run,
                 seed_attempt,
                 AttemptState::Interrupted,
-                lease.fence,
+                seat,
             )?;
-            store.transition_run(CommandId::new(), run, RunState::Interrupted, lease.fence)?;
-            store.release_owner(project, lease.fence, &holder)?;
+            store.transition_run(CommandId::new(), run, RunState::Interrupted, seat)?;
             Ok(())
         })
         .await
