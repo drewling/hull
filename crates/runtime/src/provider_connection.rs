@@ -359,15 +359,16 @@ impl Runtime {
         data_dir: &Path,
         route_id: RouteId,
     ) -> Result<ProviderReconnectOutcome, ProviderConnectionError> {
-        let (profile, before) = {
+        let (profile, before, routes_file_existed) = {
             let _config_lock = lock_provider_routes(data_dir)
                 .map_err(|_| ProviderConnectionError::SafeUpdateUnavailable)?;
+            let routes_file_existed = host_provider_routes_path(data_dir).exists();
             let profile = profiles_for_connection(data_dir)?
                 .into_iter()
                 .find(|profile| profile.route_id == route_id.as_str())
                 .ok_or(ProviderConnectionError::ProfileUnavailable)?;
             let settings = settings_from_routes(&load_host_provider_routes(data_dir)?);
-            (profile, settings)
+            (profile, settings, routes_file_existed)
         };
 
         match auth::login(data_dir, profile.provider, &profile.route_id).await {
@@ -395,10 +396,19 @@ impl Runtime {
                 reason: "Sign-in completed, but model options could not be refreshed. Try again.",
             });
         };
+        if !same_model_settings(&before, &after) {
+            return Ok(
+                ProviderReconnectOutcome::SignInCompletedButSettingsChanged {
+                    route_id,
+                    selected_route: after.default_route,
+                },
+            );
+        }
+
         let profile_still_matches = after.route_summaries.iter().any(|summary| {
             summary.id == route_id && summary.oauth_provider == Some(profile.provider)
         });
-        if !profile_still_matches || !same_model_settings(&before, &after) {
+        if routes_file_existed && !profile_still_matches {
             return Ok(
                 ProviderReconnectOutcome::SignInCompletedButSettingsChanged {
                     route_id,
@@ -408,7 +418,14 @@ impl Runtime {
         }
 
         if before.default_route.is_none() {
-            if set_default_after_connect(data_dir, &route_id, profile.provider, false).is_err() {
+            if set_default_after_connect(
+                data_dir,
+                &route_id,
+                profile.provider,
+                !routes_file_existed,
+            )
+            .is_err()
+            {
                 return match self.refresh_host_provider_routes(data_dir) {
                     Ok(settings) => Ok(
                         ProviderReconnectOutcome::SignInCompletedButSettingsChanged {
@@ -866,6 +883,28 @@ mod tests {
                 .unwrap()
                 .default_route,
             Some(openai.clone())
+        );
+    }
+
+    #[test]
+    fn first_sign_in_initializes_routes_and_selects_connected_provider() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = host_provider_routes_path(directory.path());
+        assert!(!path.exists());
+
+        let anthropic = RouteId::from("anthropic_subscription_oauth");
+        assert!(
+            set_default_after_connect(directory.path(), &anthropic, AuthProvider::Anthropic, true,)
+                .unwrap()
+        );
+
+        let routes = load_host_provider_routes(directory.path()).unwrap();
+        assert_eq!(routes.default_route, Some(anthropic));
+        assert!(
+            routes
+                .routes
+                .iter()
+                .any(|route| route.id.as_str() == "anthropic_subscription_oauth")
         );
     }
 
