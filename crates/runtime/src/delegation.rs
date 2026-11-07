@@ -95,16 +95,6 @@ impl Runtime {
             execution_input: artifact.clone(),
             wake,
         };
-        if let Some(receipt) = self
-            .store_call({
-                let input = input.clone();
-                move |store| store.host_project_lead_work_receipt(&input)
-            })
-            .await?
-        {
-            return Ok(receipt);
-        }
-
         let artifact_root = self.inner.artifact_root.clone();
         let artifact_path = artifact_root.join(path.as_str());
         self.blocking_call(move || super::write_artifact(&artifact_path, &bytes))
@@ -175,15 +165,6 @@ impl Runtime {
             owner,
             wake,
         };
-        if let Some(receipt) = self
-            .store_call({
-                let store_input = store_input.clone();
-                move |store| store.project_lead_work_receipt(&store_input)
-            })
-            .await?
-        {
-            return Ok(receipt);
-        }
         let artifact_root = self.inner.artifact_root.clone();
         let artifact_path = artifact_root.join(path.as_str());
         self.blocking_call(move || super::write_artifact(&artifact_path, &bytes))
