@@ -2,11 +2,11 @@ use super::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionInput,
     authorize_cancel, latest_decision, save_snapshot, validate_pinned_blocker,
 };
-use crate::{CommitReceipt, Store, StoreError};
+use crate::{Store, StoreError};
 use hull_core::{
     Actor, AggregateId, AnswerOrigin, AttemptState, CommandId, DecisionHopState,
-    DecisionQuestionKind, DecisionRevision, DecisionSnapshot, DecisionState, DomainEvent,
-    EventCursor, RunState, Timestamp, WakeId,
+    DecisionQuestionKind, DecisionRevision, DecisionSnapshot, DecisionState, DomainEvent, RunState,
+    Timestamp, WakeId,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
@@ -17,36 +17,22 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error for stale ownership, active or uncertain effects, invalid decision data,
-    /// or persistence failure. Reusing the same command and payload replays the original receipt.
+    /// or persistence failure.
     #[allow(
         clippy::needless_pass_by_value,
         clippy::too_many_lines,
-        reason = "The immutable input is hashed and persisted by one atomic transaction whose checks and receipt must stay together."
+        reason = "The command checks and its domain events settle in one atomic transaction."
     )]
     pub fn stop_run_with_decision(
         &self,
         input: super::StopRunWithDecisionInput,
-    ) -> Result<CommitReceipt, StoreError> {
-        let hash = crate::payload_hash(
-            "stop_run_with_decision",
-            &(
-                input.run,
-                input.attempt,
-                input.reason,
-                input.fence,
-                &input.decision,
-            ),
-        )?;
+    ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let context = crate::load_run_context(&transaction, input.run)?;
             let project = context.scope.project();
             crate::execution::validate_run_project(&transaction, input.run, project)?;
-            if let Some(receipt) = crate::replay_receipt(&transaction, input.command_id, &hash)? {
-                return Ok(receipt);
-            }
-
             let request = &input.decision;
             if request.state != DecisionState::Open
                 || request.revision != DecisionRevision::FIRST
@@ -129,7 +115,7 @@ impl Store {
             if changed != 1 {
                 return Err(StoreError::InvalidTransition);
             }
-            let attempt_cursor = crate::append_event(
+            crate::append_event(
                 &transaction,
                 &context.scope,
                 AggregateId::Attempt(input.attempt),
@@ -212,16 +198,8 @@ impl Store {
                 },
             )?;
             save_snapshot(&transaction, &snapshot, decision_cursor)?;
-            let receipt = CommitReceipt {
-                command_id: input.command_id,
-                first_cursor: Some(attempt_cursor),
-                last_cursor: Some(decision_cursor),
-                task: Some(context.task),
-                queue_item: None,
-            };
-            crate::save_receipt(&transaction, &hash, &receipt)?;
             transaction.commit()?;
-            Ok(receipt)
+            Ok(())
         })
     }
 
@@ -230,11 +208,8 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error for invalid request state, project/work scope, actor/fence, or persistence.
-    #[allow(
-        clippy::needless_pass_by_value,
-        reason = "The owned command is hashed and persisted as one immutable receipt input."
-    )]
-    pub fn create_decision(&self, input: CreateDecisionInput) -> Result<CommitReceipt, StoreError> {
+    #[allow(clippy::needless_pass_by_value)]
+    pub fn create_decision(&self, input: CreateDecisionInput) -> Result<(), StoreError> {
         super::create::create_decision(self, &input)
     }
 
@@ -243,14 +218,11 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error for stale run or owner authority, invalid decision state, or persistence.
-    #[allow(
-        clippy::needless_pass_by_value,
-        reason = "The owned command is hashed and persisted as one immutable receipt input."
-    )]
+    #[allow(clippy::needless_pass_by_value)]
     pub fn create_decision_for_run(
         &self,
         input: super::CreateDecisionForRunInput,
-    ) -> Result<CommitReceipt, StoreError> {
+    ) -> Result<(), StoreError> {
         super::create::create_decision_for_run(self, input)
     }
 
@@ -262,23 +234,10 @@ impl Store {
     pub fn advance_decision_route(
         &self,
         input: AdvanceDecisionRouteInput,
-    ) -> Result<CommitReceipt, StoreError> {
-        let hash = crate::payload_hash(
-            "advance_decision_route",
-            &(
-                input.decision,
-                input.expected_revision,
-                input.actor,
-                input.fence,
-                &input.user_override_reason,
-            ),
-        )?;
+    ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = crate::replay_receipt(&transaction, input.command_id, &hash)? {
-                return Ok(receipt);
-            }
             let mut record = latest_decision(&transaction, input.decision)?;
             let request = &mut record.request;
             if request.state != DecisionState::Open {
@@ -352,16 +311,8 @@ impl Store {
                 },
             )?;
             save_snapshot(&transaction, &snapshot, cursor)?;
-            let receipt = CommitReceipt {
-                command_id: input.command_id,
-                first_cursor: Some(cursor),
-                last_cursor: Some(cursor),
-                task: snapshot.request.origin.task,
-                queue_item: snapshot.request.origin.obligation,
-            };
-            crate::save_receipt(&transaction, &hash, &receipt)?;
             transaction.commit()?;
-            Ok(receipt)
+            Ok(())
         })
     }
 
@@ -370,23 +321,16 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error for stale state, unauthorized actors, invalid answers, or a changed blocker pin.
-    // Keep answer, blocker update, wake intent, event, and receipt in one transaction boundary.
+    // Keep answer, blocker update, wake intent, and event in one transaction boundary.
     #[allow(
         clippy::needless_pass_by_value,
         clippy::too_many_lines,
-        reason = "Answer authorization, decision state, event, wake, and receipt must settle in one transaction."
+        reason = "Answer authorization, decision state, event, and wake must settle in one transaction."
     )]
-    pub fn answer_decision(&self, input: AnswerDecisionInput) -> Result<CommitReceipt, StoreError> {
+    pub fn answer_decision(&self, input: AnswerDecisionInput) -> Result<(), StoreError> {
         let answer = &input.answer;
-        let hash = crate::payload_hash(
-            "answer_decision",
-            &(answer, input.fence, input.continuation_wake),
-        )?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = crate::replay_receipt(&transaction, answer.command, &hash)? {
-                return Ok(receipt);
-            }
             let mut snapshot = latest_decision(&transaction, answer.decision)?;
             if snapshot.request.state != DecisionState::Open
                 || snapshot.request.revision != answer.expected_revision
@@ -463,7 +407,6 @@ impl Store {
                 },
             )?;
             save_snapshot(&transaction, &snapshot, decision_cursor)?;
-            let mut last = decision_cursor;
             if resolves_block {
                 let pin = snapshot.blocker_pin.ok_or(StoreError::DecisionBlockerChanged)?;
                 let changed = transaction.execute(
@@ -512,7 +455,7 @@ impl Store {
                         decision_answer_context(&snapshot, answer)?,
                     ],
                 )?;
-                last = crate::append_event(
+                crate::append_event(
                     &transaction,
                     &scope,
                     AggregateId::Task(task),
@@ -522,42 +465,20 @@ impl Store {
                     DomainEvent::WakeRequested { wake, task },
                 )?;
             }
-            let receipt = CommitReceipt {
-                command_id: answer.command,
-                first_cursor: Some(decision_cursor),
-                last_cursor: Some(last),
-                task: snapshot.request.origin.task,
-                queue_item: snapshot.request.origin.obligation,
-            };
-            crate::save_receipt(&transaction, &hash, &receipt)?;
             transaction.commit()?;
-            Ok(receipt)
+            Ok(())
         })
     }
 
-    /// Cancels an open decision with a durable reason and actor-bound receipt.
+    /// Cancels an open decision with a durable reason and actor.
     ///
     /// # Errors
     ///
     /// Returns an error for stale state, unauthorized actors, or an empty cancellation reason.
-    pub fn cancel_decision(&self, input: CancelDecisionInput) -> Result<CommitReceipt, StoreError> {
-        let hash = crate::payload_hash(
-            "cancel_decision",
-            &(
-                input.decision,
-                input.expected_revision,
-                input.actor,
-                input.fence,
-                &input.reason,
-                input.continuation_wake,
-            ),
-        )?;
+    pub fn cancel_decision(&self, input: CancelDecisionInput) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = crate::replay_receipt(&transaction, input.command_id, &hash)? {
-                return Ok(receipt);
-            }
             if input.reason.trim().is_empty() {
                 return Err(StoreError::InvalidDecision);
             }
@@ -596,9 +517,8 @@ impl Store {
                 },
             )?;
             save_snapshot(&transaction, &snapshot, cursor)?;
-            let mut last = cursor;
             if resolves_block {
-                last = append_cancelled_block_wake(
+                append_cancelled_block_wake(
                     &transaction,
                     &snapshot,
                     input.command_id,
@@ -607,16 +527,8 @@ impl Store {
                     continuation_context.as_deref(),
                 )?;
             }
-            let receipt = CommitReceipt {
-                command_id: input.command_id,
-                first_cursor: Some(cursor),
-                last_cursor: Some(last),
-                task: snapshot.request.origin.task,
-                queue_item: snapshot.request.origin.obligation,
-            };
-            crate::save_receipt(&transaction, &hash, &receipt)?;
             transaction.commit()?;
-            Ok(receipt)
+            Ok(())
         })
     }
 }
@@ -648,7 +560,7 @@ fn append_cancelled_block_wake(
     actor: Actor,
     wake: Option<WakeId>,
     continuation_context: Option<&str>,
-) -> Result<EventCursor, StoreError> {
+) -> Result<(), StoreError> {
     let pin = snapshot
         .blocker_pin
         .ok_or(StoreError::DecisionBlockerChanged)?;
@@ -702,7 +614,8 @@ fn append_cancelled_block_wake(
             wake,
             task: pin.task,
         },
-    )
+    )?;
+    Ok(())
 }
 
 fn decision_answer_context(
