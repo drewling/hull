@@ -9,22 +9,12 @@ async fn stopped_decision(
     create_project_and_task(runtime, project, seat, task).await;
     let run = RunId::new();
     let attempt = AttemptId::new();
-    let holder = format!("hull-runtime:{run}");
-    let lease = runtime
-        .acquire_owner(
-            project,
-            seat,
-            holder.clone(),
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-        )
-        .await
-        .unwrap();
     let source = SourceRevision::new(
         ProjectRelativePath::new("route.toml").unwrap(),
         ContentHash::sha256(b"fixture route"),
     );
     let scope = Scope::new(project, None, None).unwrap();
-    let context = RunContext::new(run, task, scope, lease.fence, vec![source.clone()]);
+    let context = RunContext::new(run, task, scope, seat, vec![source.clone()]);
     let route = AttemptRouteSnapshot {
         provider: "scripted".into(),
         route: "scripted-route".into(),
@@ -32,19 +22,15 @@ async fn stopped_decision(
         source_revision: source,
         credential_ref: None,
     };
-    let stop = crate::loop_stop::repeated_tool_failure(scope, run, attempt, seat, lease.fence);
+    let stop = crate::loop_stop::repeated_tool_failure(scope, run, attempt, seat);
     let decision = stop.decision.id;
     runtime
         .store_call(move |store| {
-            store.begin_run(CommandId::new(), context)?;
-            store.start_attempt(CommandId::new(), run, attempt, route, lease.fence)?;
+            store.begin_run(context)?;
+            store.start_attempt(run, attempt, route, None)?;
             store.stop_run_with_decision(stop)?;
             Ok(())
         })
-        .await
-        .unwrap();
-    runtime
-        .release_owner(project, lease.fence, holder)
         .await
         .unwrap();
     runtime

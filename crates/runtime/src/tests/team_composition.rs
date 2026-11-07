@@ -8,11 +8,7 @@ mod lead_capabilities;
 #[path = "team_composition/roster_cursor.rs"]
 mod roster_cursor;
 
-type TeamSnapshot = (
-    Vec<hull_core::OwnerFence>,
-    Vec<hull_store::OwnerLease>,
-    Vec<hull_store::SeatLifecycleRecord>,
-);
+type TeamSnapshot = (Vec<SeatId>, Vec<hull_store::SeatLifecycleRecord>);
 
 struct TeamCompositionProvider {
     calls: Arc<AtomicUsize>,
@@ -91,11 +87,10 @@ impl Provider for TeamCompositionProvider {
                 .into_iter()
                 .map(|run| run.context.owner)
                 .collect();
-            let owner_leases = snapshot.owners;
             observations
                 .lock()
                 .map_err(|_| ProviderError::Transient)?
-                .push((run_owners, owner_leases, snapshot.seats));
+                .push((run_owners, snapshot.seats));
 
             if request.tools().iter().any(|tool| {
                 matches!(
@@ -607,7 +602,6 @@ async fn assert_cancelled_seat_plan_read(runtime: &Runtime, project: ProjectId, 
             project,
             worker,
             RunId::new(),
-            hull_core::Generation::FIRST,
             &call,
             cancellation,
         )
@@ -622,22 +616,14 @@ fn assert_team_snapshots_preserve_runtime_ownership(
 ) {
     let observations = observations.lock().unwrap();
     assert_eq!(observations.len(), 12);
-    let (expected_owners, expected_leases, expected_lifecycle) = &observations[0];
+    let (expected_owners, expected_lifecycle) = &observations[0];
     assert_eq!(expected_owners.len(), 1);
-    assert_eq!(expected_owners[0].seat, seat);
-    assert!(expected_leases.iter().any(|lease| lease.fence.seat == seat));
-    assert!(
-        observations[..11]
-            .iter()
-            .all(|(owners, leases, lifecycle)| {
-                owners == expected_owners
-                    && leases == expected_leases
-                    && lifecycle == expected_lifecycle
-            })
-    );
-    let (owners, leases, lifecycle) = observations.last().unwrap();
+    assert_eq!(expected_owners[0], seat);
+    assert!(observations[..11]
+        .iter()
+        .all(|(owners, lifecycle)| owners == expected_owners && lifecycle == expected_lifecycle));
+    let (owners, lifecycle) = observations.last().unwrap();
     assert_eq!(owners, expected_owners);
-    assert_eq!(leases, expected_leases);
     assert_eq!(lifecycle.len(), expected_lifecycle.len() + 1);
     assert!(
         expected_lifecycle
