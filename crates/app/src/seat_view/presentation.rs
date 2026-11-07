@@ -182,7 +182,6 @@ impl SeatView {
                     .child(metadata),
             )
     }
-
 }
 
 impl SeatView {
@@ -271,7 +270,9 @@ impl SeatView {
                 .or_else(|| model_picker.status.clone())
                 .or_else(|| model_picker.credential_notice.clone()),
             recovery_notice,
-            error: self.composer_error.clone()
+            error: self
+                .composer_error
+                .clone()
                 .or_else(|| self.active_stop_error())
                 .or_else(|| {
                     (!has_recovery_notice)
@@ -474,4 +475,5 @@ impl SeatView {
                     .collect(),
                 busy: self.provider_recovery_busy,
             })
+    }
 }
