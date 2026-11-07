@@ -670,40 +670,44 @@ fn project_home_sections(
                                 .justify_start()
                                 .accessibility_label(format!("Open decision: {title}"))
                                 .child(
-                                    h_flex().w_full().min_w_0().gap(px(spacing::SM)).child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .flex()
-                                            .flex_col()
-                                            .gap(px(spacing::XXXS))
-                                            .child(
-                                                div()
-                                                    .truncate()
-                                                    .text_size(px(BODY_SIZE))
-                                                    .child(title),
-                                            )
-                                            .child(
-                                                h_flex()
-                                                    .gap(px(spacing::XS))
-                                                    .text_color(theme.text_muted)
-                                                    .child(requester)
-                                                    .child("·")
-                                                    .child(waiting),
-                                            ),
-                                    ),
+                                    h_flex()
+                                        .w_full()
+                                        .min_w_0()
+                                        .gap(px(spacing::SM))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .flex()
+                                                .flex_col()
+                                                .gap(px(spacing::XXXS))
+                                                .child(
+                                                    div()
+                                                        .truncate()
+                                                        .text_size(px(BODY_SIZE))
+                                                        .child(title),
+                                                )
+                                                .child(
+                                                    h_flex()
+                                                        .gap(px(spacing::XS))
+                                                        .text_color(theme.text_muted)
+                                                        .child(requester)
+                                                        .child("·")
+                                                        .child(waiting),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(META_SIZE))
+                                                .text_color(theme.accent)
+                                                .child("Answer"),
+                                        ),
                                 )
                                 .on_click(move |_, window, cx| {
                                     let _ = weak.update(cx, |shell, cx| {
                                         shell.open_inbox_decision(project, decision_id, window, cx);
                                     });
                                 }),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(META_SIZE))
-                                .text_color(theme.accent)
-                                .child("Answer"),
                         )
                         .child(
                             Button::new(format!("project-home-snooze-{decision_id}"))
