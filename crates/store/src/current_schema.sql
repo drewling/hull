@@ -119,12 +119,6 @@ CREATE TABLE missions(
     done_condition TEXT,
     UNIQUE(project_id,id)
 );
-CREATE TABLE owner_leases(
-    seat_id TEXT PRIMARY KEY,
-    generation INTEGER NOT NULL CHECK(generation > 0),
-    holder TEXT NOT NULL,
-    expires_at TEXT NOT NULL
-);
 CREATE TABLE pods(
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id),

@@ -2,7 +2,7 @@ use super::{
     Actor, AggregateId, ArtifactRef, AttemptRouteSnapshot, CommandId, CommitReceipt, ContentHash,
     ControlHolderId, Deserialize, DomainEvent, EventCursor, Generation, OptionalExtension,
     ProjectId, RunId, Scope, SeatId, Serialize, Store, StoreError, TaskId, Timestamp, Transaction,
-    TransactionBehavior, append_event, is_unexpired, lifecycle, params, parse_id,
+    TransactionBehavior, append_event, lifecycle, params, parse_id,
     parse_seat_lifecycle_state, parse_timestamp, payload_hash, replay_receipt, save_receipt,
 };
 use hull_core::{
@@ -67,7 +67,6 @@ pub struct EnsureNativeSeatInput {
 
 type SeatControlSessionRow = (
     String,
-    Option<i64>,
     i64,
     String,
     String,
@@ -156,46 +155,6 @@ pub(super) fn validate_project_seat(
         return Err(StoreError::SeatNotFound);
     }
     Ok(())
-}
-
-pub(super) fn validate_expected_generation(
-    transaction: &Transaction<'_>,
-    seat: SeatId,
-    expected: Option<Generation>,
-    now: Timestamp,
-) -> Result<(), StoreError> {
-    if current_occupant_generation(transaction, seat, now)? == expected {
-        Ok(())
-    } else {
-        Err(StoreError::StaleFence)
-    }
-}
-
-pub(super) fn current_occupant_generation(
-    transaction: &Transaction<'_>,
-    seat: SeatId,
-    now: Timestamp,
-) -> Result<Option<Generation>, StoreError> {
-    let lease: Option<(i64, String)> = transaction
-        .query_row(
-            "SELECT generation,expires_at FROM owner_leases WHERE seat_id=?1",
-            [seat.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    let Some((generation, expires_at)) = lease else {
-        return Ok(None);
-    };
-    if !is_unexpired(&expires_at, now.as_utc()) {
-        return Ok(None);
-    }
-    Ok(Some(
-        Generation::new(
-            u64::try_from(generation)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-        )
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-    ))
 }
 
 pub(super) fn current_control_revision(
@@ -408,7 +367,6 @@ fn project_seat_view(
     project: ProjectId,
     seat: SeatId,
     display_name: String,
-    observed_at: Timestamp,
 ) -> Result<SeatView, StoreError> {
     let lifecycle: Option<(String, String)> = transaction
         .query_row(
@@ -437,7 +395,6 @@ fn project_seat_view(
             },
         )
     };
-    let generation = current_occupant_generation(transaction, seat, observed_at)?;
     let (attention, current_run, current_task, route_label) =
         run_projection(transaction, project, seat)?;
     let (usage, _) = aggregate_usage(transaction, project, seat, false)?;
@@ -454,7 +411,7 @@ fn project_seat_view(
         project,
         seat,
         pod: ViewAvailability::Unsupported,
-        generation: ViewAvailability::Available(generation),
+        generation: ViewAvailability::Unsupported,
         display_name,
         lifecycle,
         attention,
@@ -519,7 +476,6 @@ fn seat_view_snapshot_in_transaction(
             project,
             seat,
             name,
-            observed_at,
         )?);
     }
     Ok(SeatViewSnapshot {
