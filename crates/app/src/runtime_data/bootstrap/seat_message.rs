@@ -93,9 +93,9 @@ impl RuntimeProjectData {
             .map_err(|_| "Hull stopped before the message was submitted.".to_owned())?
             .map_err(|error| format!("The message could not be sent: {error}"))?;
         let (run, attempt, completion) = match delivery {
-            SeatMessageDelivery::Submitted { run, receipt, .. } => {
+            SeatMessageDelivery::Submitted { run, .. } => {
                 let (completion_tx, completion) = oneshot::channel();
-                let _ = completion_tx.send(Ok(receipt));
+                let _ = completion_tx.send(Ok(()));
                 (run, attempt, completion)
             }
             SeatMessageDelivery::Queued {
