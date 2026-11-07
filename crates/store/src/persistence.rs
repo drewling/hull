@@ -63,7 +63,7 @@ impl Store {
         let schema_version: i64 =
             connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
         if schema_version != 0 && schema_version != CURRENT_SCHEMA_VERSION {
-            if !is_hull_store(&connection)? {
+            if !is_hull_store(&connection, schema_version)? {
                 return Err(StoreError::SchemaVersionMismatch);
             }
 
@@ -106,8 +106,15 @@ impl Store {
     }
 }
 
-fn is_hull_store(connection: &Connection) -> Result<bool, StoreError> {
-    // `user_version` is application-controlled, so require Hull's core table signatures too.
+const HULL_LEAD_SCHEMA_VERSION: i64 = 57;
+
+fn is_hull_store(connection: &Connection, schema_version: i64) -> Result<bool, StoreError> {
+    // Schema v57 introduced Hull's stable, project-free lead row. Older databases have no
+    // persisted Hull-specific identity, so their table names and user_version are insufficient.
+    if schema_version < HULL_LEAD_SCHEMA_VERSION {
+        return Ok(false);
+    }
+
     let required_columns: &[(&str, &[&str])] = &[
         ("events", &["cursor", "event_id", "project_id", "payload"]),
         ("projects", &["id", "name"]),
@@ -126,7 +133,15 @@ fn is_hull_store(connection: &Connection) -> Result<bool, StoreError> {
             return Ok(false);
         }
     }
-    Ok(true)
+    let hull_lead_exists: bool = connection.query_row(
+        "SELECT EXISTS(
+            SELECT 1 FROM seats
+            WHERE id=?1 AND project_id IS NULL AND name='Hull' AND role='lead'
+        )",
+        [hull_core::SeatId::HULL_LEAD.to_string()],
+        |row| row.get(0),
+    )?;
+    Ok(hull_lead_exists)
 }
 
 fn hull_database_path_in_data_directory(path: &Path) -> Result<PathBuf, StoreError> {
@@ -293,16 +308,16 @@ mod tests {
         let connection = Connection::open(&path).unwrap();
         connection
             .execute_batch(
-                "CREATE TABLE events(unrelated TEXT);
-                 CREATE TABLE projects(unrelated TEXT);
-                 CREATE TABLE receipts(unrelated TEXT);
-                 CREATE TABLE seats(unrelated TEXT);
+                "CREATE TABLE events(cursor INTEGER, event_id TEXT, project_id TEXT, payload TEXT);
+                 CREATE TABLE projects(id TEXT, name TEXT);
+                 CREATE TABLE receipts(command_id TEXT, payload_hash TEXT, receipt_json TEXT);
+                 CREATE TABLE seats(id TEXT, project_id TEXT, name TEXT, role TEXT, created_at TEXT);
                  CREATE TABLE preserved_data(value TEXT NOT NULL);
                  INSERT INTO preserved_data VALUES('keep');",
             )
             .unwrap();
         connection
-            .pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION + 1)
+            .pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION - 1)
             .unwrap();
         drop(connection);
 
@@ -322,7 +337,7 @@ mod tests {
         let marker: String = connection
             .query_row("SELECT value FROM preserved_data", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, CURRENT_SCHEMA_VERSION + 1);
+        assert_eq!(version, CURRENT_SCHEMA_VERSION - 1);
         assert_eq!(marker, "keep");
     }
 
