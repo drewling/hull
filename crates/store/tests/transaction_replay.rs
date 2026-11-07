@@ -411,7 +411,6 @@ fn generate_admission_replay_is_atomic_and_does_not_advance_owner_generation() {
         ProjectRelativePath::new("route.toml").unwrap(),
         ContentHash::sha256(b"route source"),
     );
-    let expires_at = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60));
     let barrier = Arc::new(Barrier::new(3));
 
     let spawn_admission = |store: Store, barrier: Arc<Barrier>| {
@@ -428,8 +427,6 @@ fn generate_admission_replay_is_atomic_and_does_not_advance_owner_generation() {
                 &scope,
                 vec![source],
                 owner,
-                "runtime-generate",
-                expires_at,
             )
         })
     };
@@ -453,8 +450,6 @@ fn generate_admission_replay_is_atomic_and_does_not_advance_owner_generation() {
             &Scope::new(project, None, None).unwrap(),
             vec![source.clone()],
             owner,
-            "runtime-generate",
-            expires_at,
         )
         .unwrap();
     assert!(!duplicate.newly_admitted);
@@ -493,11 +488,11 @@ fn generate_admission_replay_is_atomic_and_does_not_advance_owner_generation() {
             run,
             attempt,
             AttemptState::Failed,
-            first_fence,
+            first_fence.seat,
         )
         .unwrap();
     store
-        .transition_run(CommandId::new(), run, RunState::Failed, first_fence)
+        .transition_run(CommandId::new(), run, RunState::Failed, first_fence.seat)
         .unwrap();
     release_owner(&store, project, first_fence, "runtime-generate");
 
@@ -511,8 +506,6 @@ fn generate_admission_replay_is_atomic_and_does_not_advance_owner_generation() {
             &Scope::new(project, None, None).unwrap(),
             vec![source],
             owner,
-            "runtime-next",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
         )
         .unwrap();
     assert!(next.newly_admitted);
@@ -571,8 +564,6 @@ fn seat_message_admission_commits_initial_transcript_with_run() {
             &scope,
             vec![source],
             owner,
-            "runtime-seat-message",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
             &initial_user_turn,
         )
         .unwrap();
