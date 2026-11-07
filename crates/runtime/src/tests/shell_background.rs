@@ -464,18 +464,17 @@ async fn background_handle_after_runtime_restart_is_uncertain_and_not_relaunched
         .transcripts_for_run(resumed_run)
         .unwrap();
     let unknown_reason = records.iter().find_map(|record| {
-        let artifact = root
-            .path()
-            .join("artifacts")
-            .join(record.artifact.path.as_str());
-        let message: Message = serde_json::from_slice(&std::fs::read(artifact).ok()?).ok()?;
-        message.content().iter().find_map(|block| match block {
-            ContentBlock::ToolResult(result) => match result.outcome() {
-                ToolOutcome::Unknown { reason } => Some(reason.clone()),
+        record
+            .message
+            .content()
+            .iter()
+            .find_map(|block| match block {
+                ContentBlock::ToolResult(result) => match result.outcome() {
+                    ToolOutcome::Unknown { reason } => Some(reason.clone()),
+                    _ => None,
+                },
                 _ => None,
-            },
-            _ => None,
-        })
+            })
     });
     assert!(unknown_reason.as_deref().is_some_and(|reason| {
         reason.contains("uncertain") && reason.contains("not restarted")
