@@ -507,13 +507,6 @@ async fn public_wake_backoff_is_durable_and_delivery_clears_pending_wake() {
         .await
         .unwrap();
     let now = Timestamp::from_utc(chrono::Utc::now());
-    let source_expiry =
-        Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS));
-    let source_holder = "f5b-wake-source".to_owned();
-    let source_lease = runtime
-        .acquire_owner(project, source, source_holder, source_expiry)
-        .await
-        .unwrap();
     runtime
         .store_call(move |store| {
             store.handoff(
@@ -523,7 +516,7 @@ async fn public_wake_backoff_is_durable_and_delivery_clears_pending_wake() {
                 successor_item,
                 source,
                 target,
-                source_lease.fence,
+                source,
             )
         })
         .await
@@ -668,7 +661,6 @@ struct WakeIdleFixture {
     runtime: Runtime,
     project: ProjectId,
     target: SeatId,
-    fence: OwnerFence,
     wake: WakeIntent,
     now: Timestamp,
     idle_evaluation_time: Timestamp,
@@ -709,15 +701,6 @@ async fn make_wake_idle_fixture(root: &Path) -> WakeIdleFixture {
         .unwrap();
 
     let now = Timestamp::from_utc(chrono::Utc::now());
-    let source_lease = runtime
-        .acquire_owner(
-            project,
-            source,
-            "wake-idle-source".into(),
-            Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(1_200)),
-        )
-        .await
-        .unwrap();
     runtime
         .store_call(move |store| {
             store.handoff(
@@ -727,21 +710,11 @@ async fn make_wake_idle_fixture(root: &Path) -> WakeIdleFixture {
                 successor_item,
                 source,
                 target,
-                source_lease.fence,
+                source,
             )
         })
         .await
         .unwrap();
-    let target_lease = runtime
-        .acquire_owner(
-            project,
-            target,
-            "wake-idle-target".into(),
-            Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(1_200)),
-        )
-        .await
-        .unwrap();
-    let target_fence = target_lease.fence;
     runtime
         .store_call(move |store| {
             store.close_queue_item(
@@ -750,7 +723,7 @@ async fn make_wake_idle_fixture(root: &Path) -> WakeIdleFixture {
                 successor_item,
                 target,
                 QueueItemCloseReason::Completed,
-                target_fence,
+                target,
             )
         })
         .await
@@ -770,7 +743,6 @@ async fn make_wake_idle_fixture(root: &Path) -> WakeIdleFixture {
         runtime,
         project,
         target,
-        fence: target_lease.fence,
         wake,
         now,
         idle_evaluation_time,
@@ -791,7 +763,6 @@ async fn due_wake_blocks_idle_but_future_backoff_does_not() {
                 CommandId::new(),
                 fixture.project,
                 fixture.target,
-                fixture.fence,
                 fixture.source_revision.clone(),
                 fixture.idle_evaluation_time,
                 Some(fixture.last_activity),
@@ -838,7 +809,6 @@ async fn due_wake_blocks_idle_but_future_backoff_does_not() {
                 CommandId::new(),
                 fixture.project,
                 fixture.target,
-                fixture.fence,
                 fixture.source_revision.clone(),
                 fixture.idle_evaluation_time,
                 Some(fixture.last_activity),
@@ -866,7 +836,6 @@ async fn due_wake_blocks_idle_but_future_backoff_does_not() {
                 CommandId::new(),
                 fixture.project,
                 fixture.target,
-                fixture.fence,
                 fixture.source_revision,
                 retry_at,
                 Some(fixture.last_activity),
