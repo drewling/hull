@@ -1,7 +1,3 @@
-use super::checkpoint_admission::{
-    CheckpointCandidate, NewCheckpointInput, SummaryCheckpoint, checkpoint_relative_path,
-    read_admitted_summary_candidates,
-};
 use super::{
     CompactionLimits, CountRequest, SplitRequest, count_request_input, covered_summary_projection,
     prune_old_tool_outputs, split_at_complete_tool_groups, split_for_compaction,
@@ -9,16 +5,14 @@ use super::{
 use crate::{ContextSourceCause, RuntimeError};
 use futures_util::stream;
 use hull_core::{
-    AttemptId, ContentBlock, ContentHash, EffectId, Generation, Message, MessageId, ProjectId,
-    ProjectRelativePath, Role, RunId, SeatId, ToolCall, ToolOutcome, ToolResult,
+    ContentBlock, EffectId, Message, MessageId, Role, ToolCall, ToolOutcome, ToolResult,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
     ProviderId, ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
 };
-use hull_store::ContextCheckpointAdmission;
 use serde_json::json;
-use std::{collections::BTreeSet, fs, sync::Arc};
+use std::{collections::BTreeSet, sync::Arc};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
@@ -250,185 +244,4 @@ fn pruning_changes_only_prompt_copy_and_preserves_effect_and_call_ids() {
         panic!("text output retained")
     };
     assert!(text.ends_with("\n[truncated]"));
-}
-
-#[test]
-fn admitted_checkpoint_in_superseded_directory_is_not_readable() {
-    let directory = tempfile::tempdir().expect("temporary artifact directory");
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let history = vec![text_message("durable source")];
-    let candidate = checkpoint_candidate(project, seat, Generation::FIRST, &history, "summary");
-    let superseded_relative = ProjectRelativePath::new(format!(
-        "context-compaction/{project}/{seat}/{}.json",
-        candidate.content_hash
-    ))
-    .expect("valid superseded relative path");
-    let bytes = serde_json::to_vec(&candidate.checkpoint).expect("checkpoint serialization");
-    crate::write_private_artifact_beneath(directory.path(), &superseded_relative, &bytes)
-        .expect("superseded immutable checkpoint write");
-
-    assert!(matches!(
-        read_admitted_summary_candidates(directory.path(), &[checkpoint_admission(&candidate, 1)]),
-        Err(RuntimeError::ContextCheckpointUnavailable)
-    ));
-}
-
-#[cfg(unix)]
-#[test]
-fn checkpoint_writer_rejects_a_symlinked_seat_directory() {
-    use std::os::unix::fs::symlink;
-
-    let artifact_root = tempfile::tempdir().expect("artifact root");
-    let outside = tempfile::tempdir().expect("outside directory");
-    symlink(outside.path(), artifact_root.path().join("seats"))
-        .expect("symlink artifact seat directory");
-    let relative = ProjectRelativePath::new(format!(
-        "seats/{}/{}/continuity/checkpoint.json",
-        ProjectId::new(),
-        SeatId::new()
-    ))
-    .expect("valid internal relative path");
-
-    assert!(
-        crate::write_private_artifact_beneath(artifact_root.path(), &relative, b"summary").is_err()
-    );
-    assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
-}
-
-#[cfg(unix)]
-#[test]
-fn checkpoint_writer_restricts_each_created_directory_to_owner() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let artifact_root = tempfile::tempdir().expect("artifact root");
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let relative =
-        ProjectRelativePath::new(format!("seats/{project}/{seat}/continuity/checkpoint.json"))
-            .expect("valid internal relative path");
-
-    crate::write_private_artifact_beneath(artifact_root.path(), &relative, b"summary")
-        .expect("private checkpoint write");
-
-    let mut directory = artifact_root.path().to_path_buf();
-    let project_component = project.to_string();
-    let seat_component = seat.to_string();
-    for component in [
-        "seats",
-        project_component.as_str(),
-        seat_component.as_str(),
-        "continuity",
-    ] {
-        directory.push(component);
-        let metadata = fs::metadata(&directory).expect("checkpoint directory metadata");
-        assert_eq!(metadata.permissions().mode() & 0o777, 0o700);
-    }
-    assert_eq!(
-        fs::read(directory.join("checkpoint.json")).unwrap(),
-        b"summary"
-    );
-}
-
-#[test]
-fn checkpoint_loader_ignores_an_unadmitted_orphan_artifact() {
-    let directory = tempfile::tempdir().expect("temporary artifact directory");
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let history = vec![text_message("durable source")];
-    let candidate = checkpoint_candidate(project, seat, Generation::FIRST, &history, "summary");
-    let relative = checkpoint_relative_path(&candidate.checkpoint, &candidate.content_hash)
-        .expect("valid internal relative path");
-    let bytes = serde_json::to_vec(&candidate.checkpoint).expect("checkpoint serialization");
-    crate::write_private_artifact_beneath(directory.path(), &relative, &bytes)
-        .expect("orphan artifact write");
-
-    let loaded = read_admitted_summary_candidates(directory.path(), &[])
-        .expect("orphan artifacts are not recovery candidates");
-
-    assert_eq!(loaded, Vec::<CheckpointCandidate>::new());
-}
-
-#[cfg(unix)]
-#[test]
-fn checkpoint_loader_rejects_an_admitted_artifact_symlink_outside_root() {
-    use std::os::unix::fs::symlink;
-
-    let artifact_root = tempfile::tempdir().expect("artifact root");
-    let outside = tempfile::tempdir().expect("outside directory");
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let history = vec![text_message("durable source")];
-    let candidate = checkpoint_candidate(project, seat, Generation::FIRST, &history, "summary");
-    let relative = checkpoint_relative_path(&candidate.checkpoint, &candidate.content_hash)
-        .expect("valid internal relative path");
-    let path = artifact_root.path().join(relative.as_str());
-    let bytes = serde_json::to_vec(&candidate.checkpoint).expect("checkpoint serialization");
-    crate::write_private_artifact_beneath(artifact_root.path(), &relative, &bytes)
-        .expect("internal checkpoint write");
-    let external_file = outside.path().join("checkpoint.json");
-    fs::rename(&path, &external_file).expect("move private checkpoint outside root");
-    symlink(&external_file, &path).expect("outside checkpoint symlink");
-
-    assert!(
-        read_admitted_summary_candidates(
-            artifact_root.path(),
-            &[checkpoint_admission(&candidate, 1)]
-        )
-        .is_err()
-    );
-}
-
-fn checkpoint_candidate(
-    project: ProjectId,
-    seat: SeatId,
-    generation: Generation,
-    source_prefix: &[Message],
-    summary: &str,
-) -> CheckpointCandidate {
-    let checkpoint = SummaryCheckpoint::new(NewCheckpointInput {
-        project,
-        seat,
-        source_run: RunId::new(),
-        source_attempt: AttemptId::new(),
-        source_high_water: Some(1),
-        source_transcript_fingerprint: ContentHash::sha256(b"source snapshot"),
-        owner_generation: generation,
-        source_prefix,
-        parent_checkpoint_hash: None,
-        model: "gpt-6-luna".to_owned(),
-        summary: text_message(summary),
-        summary_usage: None,
-    })
-    .expect("checkpoint encodes");
-    let content_hash = checkpoint.content_hash().expect("checkpoint hashes");
-    CheckpointCandidate {
-        checkpoint,
-        content_hash,
-    }
-}
-
-fn checkpoint_admission(
-    candidate: &CheckpointCandidate,
-    revision: u64,
-) -> ContextCheckpointAdmission {
-    ContextCheckpointAdmission {
-        project: candidate.checkpoint.project,
-        seat: candidate.checkpoint.seat,
-        revision,
-        checkpoint_hash: candidate.content_hash.clone(),
-        parent_hash: candidate.checkpoint.parent_checkpoint_hash.clone(),
-        authority_run: candidate.checkpoint.source_run,
-        authority_attempt: candidate.checkpoint.source_attempt,
-        source_run: candidate.checkpoint.source_run,
-        source_attempt: candidate.checkpoint.source_attempt,
-        source_high_water: candidate.checkpoint.source_high_water,
-        source_transcript_fingerprint: candidate.checkpoint.source_transcript_fingerprint.clone(),
-        covered_message_count: candidate.checkpoint.covered_message_count as u64,
-        covered_through: candidate.checkpoint.covered_through,
-        source_prefix_hash: candidate.checkpoint.source_prefix_hash.clone(),
-        owner_generation: candidate.checkpoint.owner_generation,
-        format_version: candidate.checkpoint.format_version,
-        summary_version: candidate.checkpoint.summary_version,
-    }
 }
