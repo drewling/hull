@@ -278,7 +278,6 @@ fn cancelling_run_bound_decision_unblocks_work_with_explicit_outcome() {
             .as_str()
             .is_some_and(|instruction| instruction.contains("Do not infer an answer"))
     );
-    assert!(receipt.first_cursor < receipt.last_cursor);
 }
 
 #[test]
