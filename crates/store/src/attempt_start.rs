@@ -2,6 +2,10 @@ use super::run_state::execution_source_queue_item_id;
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "Direct attempt admission validates and commits one transaction."
+)]
 pub(crate) fn start_attempt_direct_in_transaction(
     transaction: &rusqlite::Transaction<'_>,
     command_id: CommandId,
@@ -59,13 +63,12 @@ pub(crate) fn start_attempt_direct_in_transaction(
     if !context.sources.contains(&route.source_revision) {
         return Err(StoreError::UnpinnedRouteRevision);
     }
-    if let Some(link) = decision_link {
-        if link.run != run
+    if let Some(link) = decision_link
+        && (link.run != run
             || super::decision::load_current_link(transaction, project, link.decision)?.as_ref()
-                != Some(link)
-        {
-            return Err(StoreError::InvalidTransition);
-        }
+                != Some(link))
+    {
+        return Err(StoreError::InvalidTransition);
     }
     let existing: bool = transaction.query_row(
         "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND attempt_id=?2)",

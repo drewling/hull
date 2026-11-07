@@ -44,11 +44,6 @@ CREATE TABLE events(
         0
     ))
 );
-CREATE TABLE generate_admissions(
-    command_id TEXT PRIMARY KEY REFERENCES receipts(command_id),
-    run_id TEXT NOT NULL REFERENCES runs(id),
-    attempt_id TEXT NOT NULL
-);
 CREATE TABLE host_conversation_draft(
     singleton INTEGER PRIMARY KEY CHECK(singleton=1),
     revision INTEGER NOT NULL CHECK(revision>0),

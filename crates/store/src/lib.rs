@@ -29,7 +29,6 @@ mod dispatch_certainty;
 mod effect_outbox;
 mod events;
 mod execution;
-mod generate_replay;
 mod generation_admission;
 mod host_conversation;
 mod human_control;
@@ -83,7 +82,7 @@ pub use decision::{
 };
 pub(crate) use events::{append_event, append_event_with_scope, current_cursor, validate_fence};
 pub use generation_admission::{
-    GenerateAdmission, GeneratePayloadHashV1, GenerateSeatModelControl, WakeGenerateAdmission,
+    GenerateAdmission, GenerateSeatModelControl, WakeGenerateAdmission,
 };
 pub use host_conversation::{
     HostConversationDraft, HostConversationTurn, HostConversationTurnRecovery,
