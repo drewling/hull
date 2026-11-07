@@ -326,13 +326,23 @@ impl SeatView {
             .map(|(_, _, message)| message.clone())
     }
 
-    fn model_load_disabled_reason(
+    fn composer_send_disabled_reason(
+        &self,
         model_picker: &crate::shell::runtime_data::model_picker::ModelPicker,
+        feedback: &super::ControlSendFeedback,
     ) -> Option<String> {
         model_picker
             .submission_blocker()
             .or_else(|| model_picker.first_load_blocker())
             .map(str::to_owned)
+            .or_else(|| feedback.disabled_reason.clone())
+            .or_else(|| {
+                self.provider_recovery
+                    .as_ref()
+                    .filter(|_| !model_picker.is_loading())
+                    .filter(|recovery| recovery.blocks_send || self.provider_recovery_busy)
+                    .map(|recovery| recovery.message.clone())
+            })
     }
 
     fn composer_control_feedback(&self) -> super::ControlSendFeedback {
@@ -359,6 +369,7 @@ impl SeatView {
         self.sync_recovery_focus(recovery_notice.as_ref(), window, cx);
         self.sync_send_blocked_placeholder(window, cx);
         let model_picker = self.model_picker.read(cx);
+        let send_disabled_reason = self.composer_send_disabled_reason(model_picker, &feedback);
         ComposerPill::new(ComposerPillProps {
             id_prefix: "seat-chat".to_owned(),
             title: None,
@@ -397,15 +408,7 @@ impl SeatView {
                         .then(|| model_picker.error.clone())
                         .flatten()
                 }),
-            send_disabled_reason: Self::model_load_disabled_reason(model_picker)
-                .or(feedback.disabled_reason)
-                .or_else(|| {
-                    self.provider_recovery
-                        .as_ref()
-                        .filter(|_| !model_picker.is_loading())
-                        .filter(|recovery| recovery.blocks_send || self.provider_recovery_busy)
-                        .map(|recovery| recovery.message.clone())
-                }),
+            send_disabled_reason,
             notice: self
                 .composer_notice
                 .clone()

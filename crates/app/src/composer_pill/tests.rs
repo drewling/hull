@@ -26,21 +26,45 @@ fn actionless_recovery_notice_does_not_render_a_blank_control() {
 #[test]
 fn model_focus_tracks_the_action_available_in_each_chip_state() {
     assert_eq!(
-        model_focus_target(ModelChipState::Ready, true, true, true),
+        model_focus_target(
+            ModelChipState::Ready,
+            true,
+            true,
+            true,
+            UnavailablePickerPolicy::PreferProviderSettings,
+        ),
         Some(ModelFocusTarget::Picker)
     );
     assert_eq!(
-        model_focus_target(ModelChipState::Loading, true, true, true),
+        model_focus_target(
+            ModelChipState::Loading,
+            true,
+            true,
+            true,
+            UnavailablePickerPolicy::PreferProviderSettings,
+        ),
         None
     );
     assert_eq!(
-        model_focus_target(ModelChipState::Unavailable, true, true, true),
+        model_focus_target(
+            ModelChipState::Unavailable,
+            true,
+            true,
+            true,
+            UnavailablePickerPolicy::PreferProviderSettings,
+        ),
         Some(ModelFocusTarget::ProviderSettings)
     );
     assert_eq!(
-        model_focus_target(ModelChipState::Unavailable, true, true, false),
-        None,
-        "an unavailable Seat chip must not add a provider-settings stop"
+        model_focus_target(
+            ModelChipState::Unavailable,
+            true,
+            true,
+            false,
+            UnavailablePickerPolicy::PreferProviderSettings,
+        ),
+        Some(ModelFocusTarget::Picker),
+        "without provider settings, keep the model picker focus stop"
     );
 }
 
