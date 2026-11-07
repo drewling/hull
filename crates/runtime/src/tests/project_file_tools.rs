@@ -362,19 +362,11 @@ async fn seed_project_mutation_conflict_run(
                 QueueItemId::new(),
                 seat,
             )?;
-            let fence = store
-                .acquire_owner(
-                    project,
-                    seat,
-                    "project-mutation-conflict-test",
-                    Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-                )?
-                .fence;
             let context = RunContext::new(
                 run,
                 task,
                 Scope::new(project, None, None).unwrap(),
-                fence,
+                seat,
                 vec![SourceRevision::new(
                     ProjectRelativePath::new("route.toml").unwrap(),
                     ContentHash::sha256(b"fixture route"),
@@ -386,7 +378,6 @@ async fn seed_project_mutation_conflict_run(
                 ContentHash::sha256(b"fixture route"),
             );
             store.start_attempt(
-                CommandId::new(),
                 run,
                 attempt,
                 AttemptRouteSnapshot {
@@ -396,7 +387,7 @@ async fn seed_project_mutation_conflict_run(
                     source_revision,
                     credential_ref: None,
                 },
-                fence,
+                None,
             )?;
             Ok(context)
         })
