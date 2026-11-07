@@ -1,12 +1,11 @@
 use super::occurrence_input::{
-    run_now_payload_hash, scheduled_occurrence_payload_hash, validate_run_now_occurrence,
-    validate_scheduled_occurrence_definition, validate_scheduled_occurrence_input,
+    validate_run_now_occurrence, validate_scheduled_occurrence_definition,
+    validate_scheduled_occurrence_input,
 };
 use super::{
-    Actor, AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, AggregateId,
-    CommitReceipt, DomainEvent, RunRoutineNowInput, RunRoutineNowOutcome, Store, StoreError,
-    Timestamp, TransactionBehavior, append_event, load_routine, occurrence_disposition_label,
-    parse_id, replay_receipt, routine_project, routine_task_title, save_receipt, timestamp_text,
+    Actor, AdmitScheduledOccurrenceInput, AggregateId, DomainEvent, RunRoutineNowInput, Store,
+    StoreError, Timestamp, TransactionBehavior, append_event, load_routine,
+    occurrence_disposition_label, routine_project, routine_task_title, timestamp_text,
     validate_routine_definition, validate_scope_parents, validate_seat_membership,
 };
 use hull_core::OccurrenceDisposition;
@@ -15,8 +14,7 @@ use rusqlite::{OptionalExtension, params};
 impl Store {
     /// Creates a `RunNow` occurrence, task, obligation, wake, and pinned execution input atomically.
     ///
-    /// Runtime must verify the authored payload artifact before calling this method. Exact
-    /// command retries return the original occurrence and receipt.
+    /// Runtime must verify the authored payload artifact before calling this method.
     ///
     /// # Errors
     /// Returns an error if validation, caller ID uniqueness, revision checks, or any transactional
@@ -27,8 +25,7 @@ impl Store {
         &self,
         input: RunRoutineNowInput,
         project_scope: super::ProjectId,
-    ) -> Result<RunRoutineNowOutcome, StoreError> {
-        let hash = run_now_payload_hash(&input)?;
+    ) -> Result<hull_core::Occurrence, StoreError> {
         validate_run_now_occurrence(&input)?;
         if input.title.trim().is_empty() || input.title.chars().count() > 256 {
             return Err(StoreError::InvalidRoutine);
@@ -36,34 +33,6 @@ impl Store {
 
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let receipt_project: Option<String> = transaction
-                .query_row(
-                    "SELECT project_id FROM routine_occurrences WHERE command_id=?1",
-                    [input.command_id.to_string()],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            if let Some(project) = receipt_project
-                && parse_id::<super::ProjectId>(&project)? != project_scope
-            {
-                return Err(StoreError::ProjectNotFound);
-            }
-            if let Some(receipt) = replay_receipt(&transaction, input.command_id, &hash)? {
-                let occurrence_json: String = transaction.query_row(
-                    "SELECT occurrence_json FROM routine_occurrences WHERE command_id=?1",
-                    [input.command_id.to_string()],
-                    |row| row.get(0),
-                )?;
-                let occurrence = serde_json::from_str(&occurrence_json)?;
-                transaction.commit()?;
-                return Ok(RunRoutineNowOutcome {
-                    command_id: input.command_id,
-                    receipt,
-                    occurrence,
-                    newly_created: false,
-                });
-            }
-
             let project = routine_project(&transaction, input.routine)?;
             if project != project_scope {
                 return Err(StoreError::ProjectNotFound);
@@ -156,7 +125,7 @@ impl Store {
                 ],
             )?;
 
-            let first = append_event(
+            append_event(
                 &transaction,
                 &scope,
                 AggregateId::Task(task),
@@ -209,7 +178,7 @@ impl Store {
                     artifact: payload,
                 },
             )?;
-            let last = append_event(
+            append_event(
                 &transaction,
                 &scope,
                 AggregateId::Task(task),
@@ -218,86 +187,43 @@ impl Store {
                 Actor::User,
                 DomainEvent::WakeRequested { wake, task },
             )?;
-            let receipt = CommitReceipt {
-                command_id: input.command_id,
-                first_cursor: Some(first),
-                last_cursor: Some(last),
-                task: Some(task),
-                queue_item: Some(obligation),
-            };
-            save_receipt(&transaction, &hash, &receipt)?;
             transaction.commit()?;
-            Ok(RunRoutineNowOutcome {
-                command_id: input.command_id,
-                receipt,
-                occurrence: input.occurrence,
-                newly_created: true,
-            })
+            Ok(input.occurrence)
         })
     }
 
     /// Atomically admits one resolved scheduled occurrence and advances its pinned due projection.
     ///
     /// Runtime resolves civil time and verifies the authored payload before calling this method.
-    /// The command payload, nominal key, and occurrence identifiers must be frozen across retries.
     ///
     /// # Errors
     /// Returns an error if the due/revision CAS is stale, the occurrence is not a resolved scheduled
     /// run, an active occurrence already exists, or any linked write fails. All writes roll back.
     #[allow(clippy::needless_pass_by_value)] // Commands are immutable owned retry payloads.
-    #[allow(clippy::too_many_lines)] // Due CAS, linked work, history and receipt share one Immediate transaction.
+    #[allow(clippy::too_many_lines)] // Due CAS, linked work, and history share one Immediate transaction.
     pub fn admit_scheduled_occurrence(
         &self,
         input: AdmitScheduledOccurrenceInput,
         project_scope: super::ProjectId,
-    ) -> Result<AdmitScheduledOccurrenceOutcome, StoreError> {
-        let hash = scheduled_occurrence_payload_hash(&input)?;
+    ) -> Result<hull_core::Occurrence, StoreError> {
         validate_scheduled_occurrence_input(&input)?;
 
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let receipt_project: Option<String> = transaction
-                .query_row(
-                    "SELECT project_id FROM routine_occurrences WHERE command_id=?1",
-                    [input.command_id.to_string()],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            if let Some(project) = receipt_project
-                && parse_id::<super::ProjectId>(&project)? != project_scope
-            {
-                return Err(StoreError::ProjectNotFound);
-            }
-            if let Some(receipt) = replay_receipt(&transaction, input.command_id, &hash)? {
-                let occurrence_json: String = transaction.query_row(
-                    "SELECT occurrence_json FROM routine_occurrences WHERE command_id=?1",
-                    [input.command_id.to_string()],
-                    |row| row.get(0),
-                )?;
-                let occurrence = serde_json::from_str(&occurrence_json)?;
-                transaction.commit()?;
-                return Ok(AdmitScheduledOccurrenceOutcome {
-                    command_id: input.command_id,
-                    receipt,
-                    occurrence,
-                    newly_created: false,
-                });
-            }
-
             let project = routine_project(&transaction, input.routine)?;
             if project != project_scope {
                 return Err(StoreError::ProjectNotFound);
             }
             let key_json = serde_json::to_string(&input.occurrence.key)?;
-            let existing: Option<(String, String)> = transaction
+            let existing: Option<String> = transaction
                 .query_row(
-                    "SELECT command_id,occurrence_json FROM routine_occurrences
+                    "SELECT occurrence_json FROM routine_occurrences
                      WHERE project_id=?1 AND occurrence_key_json=?2",
                     params![project.to_string(), key_json],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
+                    |row| row.get(0),
                 )
                 .optional()?;
-            if let Some((existing_command, occurrence_json)) = existing {
+            if let Some(occurrence_json) = existing {
                 let occurrence: hull_core::Occurrence = serde_json::from_str(&occurrence_json)?;
                 if occurrence.routine != input.routine
                     || occurrence.routine_revision != input.expected_revision
@@ -305,20 +231,8 @@ impl Store {
                 {
                     return Err(StoreError::RoutineRunIdentifierConflict);
                 }
-                let command_id = parse_id(&existing_command)?;
-                let receipt_json: String = transaction.query_row(
-                    "SELECT receipt_json FROM receipts WHERE command_id=?1",
-                    [existing_command],
-                    |row| row.get(0),
-                )?;
-                let receipt: CommitReceipt = serde_json::from_str(&receipt_json)?;
                 transaction.commit()?;
-                return Ok(AdmitScheduledOccurrenceOutcome {
-                    command_id,
-                    receipt,
-                    occurrence,
-                    newly_created: false,
-                });
+                return Ok(occurrence);
             }
 
             let record = load_routine(&transaction, project, input.routine)?;
@@ -450,7 +364,7 @@ impl Store {
                 )?;
             }
 
-            let (first, last) = if creates_work {
+            if creates_work {
                 let task = task.ok_or(StoreError::InvalidRoutine)?;
                 let obligation = obligation.ok_or(StoreError::InvalidRoutine)?;
                 let wake = wake.ok_or(StoreError::InvalidRoutine)?;
@@ -479,7 +393,7 @@ impl Store {
                     "INSERT INTO wake_intents(id,project_id,task_id,target_seat,state) VALUES(?1,?2,?3,?4,'pending')",
                     params![wake.to_string(), project.to_string(), task.to_string(), definition.target.to_string()],
                 )?;
-                let first = append_event(&transaction, scope, AggregateId::Task(task), 1,
+                append_event(&transaction, scope, AggregateId::Task(task), 1,
                     input.command_id, Actor::System, DomainEvent::TaskCreated { task, title })?;
                 append_event(&transaction, scope, AggregateId::QueueItem(obligation), 1,
                     input.command_id, Actor::System, DomainEvent::QueueItemCreated {
@@ -495,163 +409,11 @@ impl Store {
                     input.command_id, Actor::System, DomainEvent::WorkExecutionInputPinned {
                         task, revision: 1, artifact: payload,
                     })?;
-                let last = append_event(&transaction, scope, AggregateId::Task(task), 4,
+                append_event(&transaction, scope, AggregateId::Task(task), 4,
                     input.command_id, Actor::System, DomainEvent::WakeRequested { wake, task })?;
-                (Some(first), Some(last))
-            } else {
-                (None, None)
-            };
-            let receipt = CommitReceipt {
-                command_id: input.command_id,
-                first_cursor: first,
-                last_cursor: last,
-                task,
-                queue_item: obligation,
-            };
-            save_receipt(&transaction, &hash, &receipt)?;
+            }
             transaction.commit()?;
-            Ok(AdmitScheduledOccurrenceOutcome {
-                command_id: input.command_id,
-                receipt,
-                occurrence,
-                newly_created: true,
-            })
-        })
-    }
-
-    /// Resolves an exact retry or competing scheduler's already-committed nominal occurrence.
-    ///
-    /// Runtime calls this before touching authored artifact files or checking the now-advanced
-    /// routine projection.
-    ///
-    /// # Errors
-    /// Returns an error if a command ID was reused with different input or a durable record is
-    /// malformed.
-    pub fn scheduled_occurrence_replay(
-        &self,
-        input: &AdmitScheduledOccurrenceInput,
-    ) -> Result<Option<AdmitScheduledOccurrenceOutcome>, StoreError> {
-        let hash = scheduled_occurrence_payload_hash(input)?;
-        validate_scheduled_occurrence_input(input)?;
-        self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            let project = routine_project(&transaction, input.routine)?;
-            let receipt_project: Option<String> = transaction
-                .query_row(
-                    "SELECT project_id FROM routine_occurrences WHERE command_id=?1",
-                    [input.command_id.to_string()],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            if let Some(receipt_project) = receipt_project
-                && parse_id::<super::ProjectId>(&receipt_project)? != project
-            {
-                return Err(StoreError::CommandPayloadConflict);
-            }
-            if let Some(receipt) = replay_receipt(&transaction, input.command_id, &hash)? {
-                let occurrence_json: String = transaction.query_row(
-                    "SELECT occurrence_json FROM routine_occurrences WHERE command_id=?1",
-                    [input.command_id.to_string()],
-                    |row| row.get(0),
-                )?;
-                let occurrence = serde_json::from_str(&occurrence_json)?;
-                transaction.commit()?;
-                return Ok(Some(AdmitScheduledOccurrenceOutcome {
-                    command_id: input.command_id,
-                    receipt,
-                    occurrence,
-                    newly_created: false,
-                }));
-            }
-
-            let key_json = serde_json::to_string(&input.occurrence.key)?;
-            let existing: Option<(String, String)> = transaction
-                .query_row(
-                    "SELECT command_id,occurrence_json FROM routine_occurrences
-                     WHERE project_id=?1 AND occurrence_key_json=?2",
-                    params![project.to_string(), key_json],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()?;
-            let Some((existing_command, occurrence_json)) = existing else {
-                transaction.commit()?;
-                return Ok(None);
-            };
-            let occurrence: hull_core::Occurrence = serde_json::from_str(&occurrence_json)?;
-            if occurrence.routine != input.routine
-                || occurrence.routine_revision != input.expected_revision
-                || occurrence.key != input.occurrence.key
-            {
-                return Err(StoreError::RoutineRunIdentifierConflict);
-            }
-            let command_id = parse_id(&existing_command)?;
-            let receipt_json: String = transaction.query_row(
-                "SELECT receipt_json FROM receipts WHERE command_id=?1",
-                [existing_command],
-                |row| row.get(0),
-            )?;
-            let receipt = serde_json::from_str(&receipt_json)?;
-            transaction.commit()?;
-            Ok(Some(AdmitScheduledOccurrenceOutcome {
-                command_id,
-                receipt,
-                occurrence,
-                newly_created: false,
-            }))
-        })
-    }
-
-    /// Checks whether a `RunNow` command already committed, returning its exact durable result.
-    ///
-    /// Runtime uses this before filesystem verification so an exact retry remains replayable even
-    /// if the authored file has since changed or disappeared.
-    ///
-    /// # Errors
-    /// Returns an error when the command ID has a conflicting payload, the input is invalid, or
-    /// the persisted receipt/occurrence cannot be decoded.
-    pub fn routine_run_now_replay(
-        &self,
-        input: &RunRoutineNowInput,
-    ) -> Result<Option<RunRoutineNowOutcome>, StoreError> {
-        let hash = run_now_payload_hash(input)?;
-        validate_run_now_occurrence(input)?;
-        if input.title.trim().is_empty() || input.title.chars().count() > 256 {
-            return Err(StoreError::InvalidRoutine);
-        }
-        self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            let project = routine_project(&transaction, input.routine)?;
-            let receipt_project: Option<String> = transaction
-                .query_row(
-                    "SELECT project_id FROM routine_occurrences WHERE command_id=?1",
-                    [input.command_id.to_string()],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            if let Some(receipt_project) = receipt_project
-                && parse_id::<super::ProjectId>(&receipt_project)? != project
-            {
-                return Err(StoreError::CommandPayloadConflict);
-            }
-            let Some(receipt) = replay_receipt(&transaction, input.command_id, &hash)? else {
-                transaction.commit()?;
-                return Ok(None);
-            };
-            let occurrence_json: String = transaction.query_row(
-                "SELECT occurrence_json FROM routine_occurrences WHERE command_id=?1",
-                [input.command_id.to_string()],
-                |row| row.get(0),
-            )?;
-            let occurrence = serde_json::from_str(&occurrence_json)?;
-            transaction.commit()?;
-            Ok(Some(RunRoutineNowOutcome {
-                command_id: input.command_id,
-                receipt,
-                occurrence,
-                newly_created: false,
-            }))
+            Ok(occurrence)
         })
     }
 }

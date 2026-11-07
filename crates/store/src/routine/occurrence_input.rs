@@ -1,47 +1,15 @@
-//! Immutable occurrence command inputs shared by admission and exact replay.
+//! Immutable occurrence command input validation shared by admission.
 //!
 //! This module validates caller payloads only. Store transactions still recheck the
 //! current routine revision, linked work and control state in the parent module.
 
-use super::{AdmitScheduledOccurrenceInput, RunRoutineNowInput, StoreError, payload_hash};
+use super::{AdmitScheduledOccurrenceInput, RunRoutineNowInput, StoreError};
 use hull_core::{
     NominalScheduledOccurrenceKey, OccurrenceDisposition, OccurrenceKey, OccurrenceTiming,
     RoutineDefinition,
 };
 
 const MAX_SCHEDULED_HISTORY_ROWS: usize = 128;
-
-pub(super) fn scheduled_occurrence_payload_hash(
-    input: &AdmitScheduledOccurrenceInput,
-) -> Result<hull_core::ContentHash, StoreError> {
-    payload_hash(
-        "admit_scheduled_occurrence_v1",
-        &(
-            input.routine,
-            input.expected_revision,
-            &input.expected_due,
-            &input.following_due,
-            input.scheduled_at,
-            &input.occurrence,
-            &input.history,
-        ),
-    )
-}
-
-pub(super) fn run_now_payload_hash(
-    input: &RunRoutineNowInput,
-) -> Result<hull_core::ContentHash, StoreError> {
-    payload_hash(
-        "run_routine_now_v1",
-        &(
-            input.routine,
-            input.expected_revision,
-            input.requested_at,
-            &input.occurrence,
-            &input.title,
-        ),
-    )
-}
 
 pub(super) fn validate_run_now_occurrence(input: &RunRoutineNowInput) -> Result<(), StoreError> {
     let occurrence = &input.occurrence;
@@ -77,15 +45,12 @@ fn validate_scheduled_history(
         let OccurrenceKey::Scheduled(key) = &occurrence.key else {
             return Err(StoreError::InvalidRoutine);
         };
-        if record.command_id == input.command_id
-            || occurrence.id == input.occurrence.id
+        if occurrence.id == input.occurrence.id
             || occurrence.routine != input.routine
             || occurrence.routine_revision != input.expected_revision
             || !nominal_key_precedes(key, anchor_key)
             || input.history[..index].iter().any(|prior| {
-                prior.command_id == record.command_id
-                    || prior.occurrence.id == occurrence.id
-                    || prior.occurrence.key == occurrence.key
+                prior.occurrence.id == occurrence.id || prior.occurrence.key == occurrence.key
             })
         {
             return Err(StoreError::InvalidRoutine);
