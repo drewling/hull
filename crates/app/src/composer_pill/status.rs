@@ -160,12 +160,17 @@ impl ComposerPill {
                     &self.props.id_prefix,
                 ));
             if let Some(label) = match state {
-                VoiceControlState::Recording => Some(format!(
-                    "Recording {}",
-                    crate::voice_controls::format_recording_elapsed(Duration::from_secs(
-                        crate::voice_controls::capture_fixture_elapsed_seconds(),
-                    ))
-                )),
+                VoiceControlState::Recording => {
+                    let elapsed =
+                        crate::voice_controls::format_recording_elapsed(Duration::from_secs(
+                            crate::voice_controls::capture_fixture_elapsed_seconds(),
+                        ));
+                    Some(if self.props.send_label == "Send work" {
+                        format!("Recording {elapsed} · Stop and insert transcript")
+                    } else {
+                        format!("Recording {elapsed}")
+                    })
+                }
                 VoiceControlState::Transcribing => Some("Transcribing…".to_owned()),
                 _ => None,
             } {
@@ -175,6 +180,7 @@ impl ComposerPill {
                 row = row.child(
                     div()
                         .min_w_0()
+                        .truncate()
                         .text_size(px(META_SIZE))
                         .text_color(theme.text_muted)
                         .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
@@ -199,10 +205,15 @@ impl ComposerPill {
                         .child(
                             div()
                                 .min_w_0()
+                                .truncate()
                                 .text_size(px(META_SIZE))
                                 .text_color(theme.text_muted)
                                 .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
-                                .child(status),
+                                .child(if self.props.send_label == "Send work" {
+                                    format!("{status} · Stop and insert transcript")
+                                } else {
+                                    status.to_owned()
+                                }),
                         )
                         .into_any_element(),
                 );
