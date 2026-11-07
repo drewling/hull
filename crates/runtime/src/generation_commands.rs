@@ -9,7 +9,7 @@ use hull_store::{CommitReceipt, WakeGenerateAdmission};
 
 impl Runtime {
     /// Generates a fresh turn using the seat's saved route selection, applying any pending target
-    /// atomically with Store admission. Exact command replay is resolved before route lookup.
+    /// atomically with Store admission.
     ///
     /// # Errors
     /// Returns an error if the selected route cannot be resolved, request preparation fails, or
@@ -17,7 +17,6 @@ impl Runtime {
     #[allow(clippy::too_many_arguments)]
     pub async fn generate_with_seat_model_selection(
         &self,
-        command_id: CommandId,
         run: RunId,
         attempt: AttemptId,
         task: TaskId,
@@ -33,7 +32,7 @@ impl Runtime {
         let source_path = ProjectRelativePath::new("hull-cli/provider-routes.json")
             .map_err(|_| RuntimeError::SeatModelRouteUnavailable)?;
         self.generate(
-            command_id,
+            CommandId::new(),
             run,
             attempt,
             task,
