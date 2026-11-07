@@ -486,7 +486,7 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
             waiting_task,
             waiting_item,
             1,
-            waiting_fence,
+            waiting_fence.seat,
             Some("Awaiting human confirmation".to_owned()),
         )
         .unwrap();
