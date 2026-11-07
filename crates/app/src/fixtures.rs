@@ -32,14 +32,6 @@ pub enum AppSeatStatus {
     Idle,
     Failed,
     Stale,
-    #[cfg_attr(
-        not(any(test, feature = "offscreen-capture")),
-        expect(
-            dead_code,
-            reason = "Human-held status is supported for presentation but not emitted by runtime seat snapshots"
-        )
-    )]
-    Human,
     Unknown,
 }
 
@@ -51,7 +43,6 @@ impl AppSeatStatus {
             Self::Idle => "Idle",
             Self::Failed => "Failed",
             Self::Stale => "Stale",
-            Self::Human => "You",
             Self::Unknown => "Unknown",
         }
     }
