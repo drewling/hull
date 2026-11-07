@@ -194,7 +194,7 @@ fn record_activity_for_failed_run(
             hull_core::ToolOutcome::Success {
                 content: Vec::new(),
             },
-            fence,
+            fence.seat,
         )
         .unwrap();
     store

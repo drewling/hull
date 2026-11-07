@@ -286,6 +286,22 @@ mod tests {
     }
 
     #[test]
+    fn second_store_writer_fails_closed_until_coordinator_lock_is_released() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("hull.sqlite3");
+        let first_store = Store::open(&path).unwrap();
+
+        let Err(error) = Store::open_with_lock_wait(&path, Duration::ZERO) else {
+            panic!("a second Store writer must not open the same data folder");
+        };
+        assert!(matches!(error, StoreError::CoordinatorAlreadyRunning));
+
+        drop(first_store);
+        let reopened = Store::open_with_lock_wait(&path, Duration::ZERO);
+        assert!(reopened.is_ok());
+    }
+
+    #[test]
     fn opening_v56_store_rejects_old_schema_without_modifying_it() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("v56.sqlite3");

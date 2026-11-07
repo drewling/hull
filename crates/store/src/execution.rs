@@ -518,29 +518,17 @@ impl Store {
             if expected_project.is_some_and(|project| project != context.scope.project()) {
                 return Err(StoreError::ProjectNotFound);
             }
-            let current: Option<(String, String, i64)> = transaction
+            let current: Option<(String, String)> = transaction
                 .query_row(
-                    "SELECT state,owner_seat,owner_generation FROM attempts WHERE run_id=?1 AND attempt_id=?2",
+                    "SELECT state,owner_seat FROM attempts WHERE run_id=?1 AND attempt_id=?2",
                     params![run.to_string(), attempt.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()?;
             let Some(current) = current else {
                 return Err(StoreError::AttemptNotFound);
             };
-            let attempt_fence = OwnerFence::new(
-                parse_id(&current.1)?,
-                Generation::new(
-                    u64::try_from(current.2)
-                        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-                )
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-            );
-            let authorized_attempt = if recovery_authorized {
-                attempt_fence.seat == fence.seat
-            } else {
-                attempt_fence == fence
-            };
+            let authorized_attempt = parse_id::<hull_core::SeatId>(&current.1)? == fence.seat;
             if !authorized_attempt
                 || parse_attempt_state(&current.0)? != AttemptState::Running
                 || state == AttemptState::Running
@@ -606,24 +594,18 @@ impl Store {
             let closed_source = super::run_state::validate_cancel_run_attempt_fence(
                 &transaction, run, attempt, fence,
             )?;
-            let attempt_row: Option<(String, String, i64)> = transaction
+            let attempt_row: Option<(String, String)> = transaction
                 .query_row(
-                    "SELECT state,owner_seat,owner_generation FROM attempts WHERE run_id=?1 AND attempt_id=?2",
+                    "SELECT state,owner_seat FROM attempts WHERE run_id=?1 AND attempt_id=?2",
                     params![run.to_string(), attempt.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()?;
-            let Some((attempt_state, owner_seat, owner_generation)) = attempt_row else {
+            let Some((attempt_state, owner_seat)) = attempt_row else {
                 return Err(StoreError::AttemptNotFound);
             };
-            let attempt_fence = OwnerFence::new(
-                parse_id(&owner_seat)?,
-                Generation::new(
-                    u64::try_from(owner_generation).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-                )
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-            );
-            if attempt_fence != fence || parse_attempt_state(&attempt_state)? != AttemptState::Running
+            if parse_id::<hull_core::SeatId>(&owner_seat)? != fence.seat
+                || parse_attempt_state(&attempt_state)? != AttemptState::Running
             {
                 return Err(StoreError::InvalidTransition);
             }
@@ -875,24 +857,20 @@ impl Store {
             for run in run_ids {
                 let attempt_records = {
                     let mut statement = transaction.prepare(
-                        "SELECT attempt_id,state,route_json,owner_seat,owner_generation FROM attempts WHERE run_id=?1 ORDER BY rowid LIMIT 10001",
+                        "SELECT attempt_id,state,route_json,owner_seat FROM attempts WHERE run_id=?1 ORDER BY rowid LIMIT 10001",
                     )?;
                     let rows = statement.query_map([run.to_string()], |row| {
-                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?, row.get::<_, i64>(4)?))
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?))
                     })?;
                     let mut items = Vec::new();
                     for row in rows {
-                        let (attempt, state, route, seat, generation) = row?;
+                        let (attempt, state, route, seat) = row?;
                         items.push(AttemptRecord {
                             run,
                             attempt: parse_id(&attempt)?,
                             state: parse_attempt_state(&state)?,
                             route: serde_json::from_str(&route)?,
-                            owner: OwnerFence::new(
-                                parse_id(&seat)?,
-                                Generation::new(u64::try_from(generation).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?)
-                                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-                            ),
+                            owner: parse_id(&seat)?,
                         });
                     }
                     items
