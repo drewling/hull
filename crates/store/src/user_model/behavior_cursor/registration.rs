@@ -117,7 +117,7 @@ fn validate_registration(
     {
         return Err(StoreError::UserModelNotAuthorized);
     }
-    authorize_actor(transaction, input.actor, None, &input.scope)?;
+    authorize_actor(transaction, input.actor, &input.scope)?;
     if input.expected_state.get() == 0 {
         ensure_model(transaction, input.model, &input.scope)?;
     } else {
