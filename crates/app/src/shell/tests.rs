@@ -161,7 +161,6 @@ fn seat_detail_focus_fixture() -> (
         status: AppSeatStatus::Idle,
         age: String::new(),
         activity_detail: String::new(),
-        held: None,
     });
     (root, executor, data, runtime_seat, fixture)
 }

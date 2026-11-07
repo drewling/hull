@@ -57,6 +57,8 @@ Tab order: Name, Goal, Done condition (mission only), Mode chip, Project, Seat, 
 
 Mission, goal, done condition (placeholder wording only), slice, project lead. Not "workspace" or "autopilot". "Defined" and "Open-ended" are Tayo's names. product-partner approved (05:10Z) the chip names and menu lines, both prompts, validation lines, "Project lead" and the chip tooltip, with the helper, toast and failure rewritten as above. Still proposals: the Name input copy, and the derived Name, locked Project lead and hidden Schedule behaviours. Full list: "Ad-hoc", "Defined", "Open-ended", the three menu lines, both placeholders, the open-ended helper, "Mission name", "Name the mission", "Add a goal", "Say when it is done", "Create mission (⌘↵)", "Mission created: {name}", "Could not create the mission. Try again.", "Project lead", "Choose how to start this work".
 
+The seat chip always reads "Seat · Auto" or "Seat · {seat name}", never bare, because the model chip can also say "Auto". Its accessible name is "Seat, {Auto or seat name}".
+
 ## Model chip: loading and unavailable
 
 Seen on a fresh store: "Loading model…" plus a status line for 10 s or more, then "Saved model unavailable" with no reason or next step, and the composer jumps when it resolves.
@@ -94,7 +96,7 @@ Frames needed (core-qa or ui-impl-2): empty with three chips, chips gone after t
 
 While the mic is recording in the New Work composer:
 - **One active control.** Stop is the single filled control: a solid `status_danger` square button, 28 px, tooltip "Stop recording (Esc)". The mic becomes a plain `text_muted` icon with no ring, and is not clickable while recording (disabled look not needed, it simply does not act).
-- **Status line.** "Recording" with an elapsed time in `m:ss`, `META_SIZE`, tabular figures so the width does not jump, and a small pulsing dot in `status_danger` before it (about 1.2 s ease, a static dot when reduced motion is on). The status line keeps its one-line height so nothing moves.
+- **Status line.** One line, `META_SIZE`: a small pulsing dot in `status_danger` (about 1.2 s ease, a static dot when reduced motion is on), then "Recording {m:ss}" with tabular figures so the width does not jump, then " · " and "Stop and insert transcript" in `text_muted`. Example: "Recording 0:07 · Stop and insert transcript". This is plain text that names what the square Stop control does, not a second button or a second target. It truncates from the right at narrow widths, so the time never clips. The status line keeps its one-line height so nothing moves.
 - **Level.** No level meter in V1. The pulsing dot and the running timer are the live feedback.
 - **Send.** The send arrow is disabled while recording (muted fill, tooltip "Stop recording first"). When recording ends, the transcribed text fills the ask and Send follows the normal enabled rule.
 - **Cancel.** Esc stops and keeps what was transcribed so far. No separate discard button.

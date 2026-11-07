@@ -1,9 +1,9 @@
 //! Seeds a scratch Hull data directory with real Runtime records for native UI captures.
 //!
 //! Run `cargo run -p hull-runtime --example capture_seed -- <empty-scratch-dir>`, then launch the
-//! app with `--data-dir <dir>`. It writes one project, several seats with task titles, and one
-//! seat whose task has a committed transcript. Nothing is faked in the app: every row comes from
-//! the Store through the Runtime, the same path a real workspace uses.
+//! app with `--data-dir <dir>`. The Project Home mode writes a synthetic named project with seats,
+//! active work and open questions. Its loading/error capture states are injected only by the
+//! offscreen-capture app and are not Runtime-backed failures.
 
 #[path = "capture_seed/root_preflight.rs"]
 mod root_preflight;
@@ -14,19 +14,23 @@ use hull_core::{
     DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionRevision,
     DecisionRouteHop, DecisionState, DecisionUrgency, Message, MessageId, MissionId, PodId,
     PresenceMode, ProjectId, ProjectRelativePath, QueueItemId, ReviewLink, Role, RunContext, RunId,
-    Scope, SeatId, SetPresenceInput, SliceId, SourceRevision, TaskId, Timestamp, TodoItem,
-    TodoItemId, TodoPlanContent, TodoStatus, ToolCallId, ToolOutcome, ToolResult,
+    RunState, Scope, SeatId, SetPresenceInput, SliceId, SourceRevision, TaskId, Timestamp,
+    TodoItem, TodoItemId, TodoPlanContent, TodoStatus, ToolCallId, ToolOutcome, ToolResult,
 };
 use hull_runtime::{
     CreateMissionInput, CreatePodInput, CreateSliceInput, ProjectLeadState, Runtime,
     RuntimeCommand, SetSeatPodInput, ShutdownMode,
 };
-use hull_store::{AdvanceDecisionRouteInput, CreateDecisionInput, ReplaceSeatTodoPlanInput, Store};
+use hull_store::{
+    AdvanceDecisionRouteInput, CreateDecisionInput, CreateWorkInput, ReplaceSeatTodoPlanInput,
+    Store,
+};
 use std::{fs, path::PathBuf, process::ExitCode};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CaptureFixture {
     Standard,
+    ProjectHome,
     BusySeatSend,
     Sidebar,
     RootlessProject,
@@ -155,6 +159,10 @@ fn parse_args(
 ) -> Result<(CaptureFixture, PathBuf), ()> {
     let first = args.next().ok_or(())?;
     let (fixture, root) = match first.to_str() {
+        Some("--project-home-fixture") => (
+            CaptureFixture::ProjectHome,
+            args.next().map(PathBuf::from).ok_or(())?,
+        ),
         Some("--sidebar-fixture") => (
             CaptureFixture::Sidebar,
             args.next().map(PathBuf::from).ok_or(())?,
@@ -198,7 +206,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--busy-seat-send-fixture|--sidebar-fixture|--rootless-project-fixture|--revoked-lead-fixture|--review-links-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--project-home-fixture|--busy-seat-send-fixture|--sidebar-fixture|--rootless-project-fixture|--revoked-lead-fixture|--review-links-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -209,12 +217,18 @@ async fn seed(
 ) -> Result<String, Box<dyn std::error::Error>> {
     let sidebar_fixture = matches!(
         fixture,
-        CaptureFixture::Sidebar | CaptureFixture::RootlessProject | CaptureFixture::RevokedLead
+        CaptureFixture::Sidebar
+            | CaptureFixture::ProjectHome
+            | CaptureFixture::RootlessProject
+            | CaptureFixture::RevokedLead
     );
     let review_links_fixture = matches!(fixture, CaptureFixture::ReviewLinks);
     let ask_user_result_fixture = matches!(fixture, CaptureFixture::AskUserResult);
     let busy_seat_send_fixture = matches!(fixture, CaptureFixture::BusySeatSend);
-    let todo_fixture = sidebar_fixture;
+    let todo_fixture = matches!(
+        fixture,
+        CaptureFixture::Sidebar | CaptureFixture::RootlessProject | CaptureFixture::RevokedLead
+    );
     fs::create_dir_all(root)?;
     let project = ProjectId::new();
     fs::write(root.join("project-id"), project.as_uuid().to_string())?;
@@ -225,7 +239,11 @@ async fn seed(
         .submit(RuntimeCommand::CreateProject {
             command_id: CommandId::new(),
             project,
-            name: "Hull".into(),
+            name: if fixture == CaptureFixture::ProjectHome {
+                "Capture project".into()
+            } else {
+                "Hull".into()
+            },
             root: if fixture == CaptureFixture::RootlessProject {
                 None
             } else {
@@ -241,9 +259,11 @@ async fn seed(
         None
     };
 
-    if sidebar_fixture {
-        seed_sidebar_fixture(&runtime, &store, project, &seat_ids).await?;
-    }
+    let project_home_scope = if sidebar_fixture {
+        Some(seed_sidebar_fixture(&runtime, &store, project, &seat_ids).await?)
+    } else {
+        None
+    };
     if !review_links_fixture {
         let (seat, task) = transcript_seat.ok_or("no seat with a task")?;
         seed_transcript(
@@ -264,6 +284,31 @@ async fn seed(
     } else {
         seed_questions(&store, project, &seat_ids)?
     };
+    if fixture == CaptureFixture::ProjectHome {
+        let designer = seat_ids
+            .iter()
+            .find_map(|(name, seat)| (*name == "Designer").then_some(*seat))
+            .ok_or("project-home fixture is missing Designer")?;
+        let failed_task = TaskId::new();
+        let scope =
+            project_home_scope.ok_or("project-home fixture is missing its mission scope")?;
+        let source_revision = SourceRevision::new(
+            ProjectRelativePath::new("review/checklist.md")?,
+            ContentHash::sha256(b"capture seed failed review checklist"),
+        );
+        store.create_work(CreateWorkInput {
+            command_id: CommandId::new(),
+            task: failed_task,
+            scope,
+            title: "Resolve the failed review check".to_owned(),
+            outcome: "Confirm the review checklist is complete".to_owned(),
+            done_condition: "The checklist has a passing review result".to_owned(),
+            first_obligation: QueueItemId::new(),
+            owner: designer,
+            source_revision: Some(source_revision.clone()),
+        })?;
+        seed_failed_project_run(&store, designer, failed_task, scope, source_revision)?;
+    }
     if matches!(fixture, CaptureFixture::RevokedLead) {
         seed_revoked_lead_fixture(&runtime, project).await?;
     }
@@ -318,7 +363,9 @@ fn format_seed_summary(
                 CaptureFixture::AskUserResult | CaptureFixture::SavedSummary
             )),
         question_count,
-        if matches!(fixture, CaptureFixture::ReviewLinks) {
+        if matches!(fixture, CaptureFixture::ProjectHome) {
+            ", synthetic Project Home capture data"
+        } else if matches!(fixture, CaptureFixture::ReviewLinks) {
             " with typed review links"
         } else if matches!(fixture, CaptureFixture::AskUserResult) {
             ", simulated ask_user result"
@@ -395,7 +442,7 @@ async fn seed_sidebar_fixture(
     store: &Store,
     project: ProjectId,
     seats: &[(&str, SeatId)],
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<Scope, Box<dyn std::error::Error>> {
     let pods = [(PodId::new(), "Build team"), (PodId::new(), "Review team")];
     for (pod, name) in pods {
         store.create_pod(CreatePodInput {
@@ -437,17 +484,22 @@ async fn seed_sidebar_fixture(
             },
         })
         .await?;
+    let mut project_home_scope = None;
     for name in ["Project tree", "Needs You and seats"] {
+        let slice = SliceId::new();
         runtime
             .submit(RuntimeCommand::CreateSlice {
                 input: CreateSliceInput {
                     command_id: CommandId::new(),
                     parent: Scope::new(project, Some(mission), None)?,
-                    slice: SliceId::new(),
+                    slice,
                     name: name.into(),
                 },
             })
             .await?;
+        if name == "Project tree" {
+            project_home_scope = Some(Scope::new(project, Some(mission), Some(slice))?);
+        }
     }
     let second_mission = MissionId::new();
     runtime
@@ -472,6 +524,30 @@ async fn seed_sidebar_fixture(
             },
         })
         .await?;
+    project_home_scope.ok_or_else(|| "project-home mission slice was not created".into())
+}
+
+fn seed_failed_project_run(
+    store: &Store,
+    seat: SeatId,
+    task: TaskId,
+    scope: Scope,
+    source_revision: SourceRevision,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let fence = store
+        .acquire_owner(
+            scope.project(),
+            seat,
+            "capture-seed-failed-run",
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+        )?
+        .fence;
+    let run = RunId::new();
+    store.begin_run(
+        CommandId::new(),
+        RunContext::new(run, task, scope, fence, vec![source_revision]),
+    )?;
+    store.transition_run(CommandId::new(), run, RunState::Failed, fence)?;
     Ok(())
 }
 

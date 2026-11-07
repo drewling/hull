@@ -178,6 +178,37 @@ fn snoozed_decisions_are_removed_from_the_shared_needs_you_projection() {
     assert_ne!(visible[0].decision.request.id, first_id);
 }
 
+#[test]
+fn needs_you_preview_expands_and_clears_hidden_selection_on_collapse() {
+    let (template, _) = crate::decisions::tests::fixture();
+    let project = template.request.scope.project();
+    let rows = (0..7)
+        .map(|index| {
+            let mut decision = template.clone();
+            decision.request.id = hull_core::DecisionId::new();
+            NeedsYouRow {
+                decision,
+                requester_name: Some(format!("Seat {index}")),
+                waiting_seconds: index,
+            }
+        })
+        .collect();
+    let selection = ProjectSelection::new(project, hull_core::CommandId::new());
+    let mut home = ProjectHomeModel::new(selection, "Project");
+    home.needs_you = ProjectHomeSection::Ready(NeedsYouSection { rows, next: None });
+
+    assert_eq!(home.selectable_rows().len(), NEEDS_YOU_PREVIEW_COUNT);
+    home.toggle_needs_you_expanded();
+    assert_eq!(home.selectable_rows().len(), 7);
+    let hidden = *home.selectable_rows().last().expect("expanded row exists");
+    home.selected_row = Some(hidden);
+
+    home.toggle_needs_you_expanded();
+
+    assert_eq!(home.selectable_rows().len(), NEEDS_YOU_PREVIEW_COUNT);
+    assert_eq!(home.selected_row, None);
+}
+
 fn snapshot(
     project: ProjectId,
     cursor: hull_core::EventCursor,
@@ -214,7 +245,7 @@ fn snapshot(
                     execution: ExecutionState::Unknown,
                     quiescence: QuiescenceState::Unknown,
                     control_revision: ViewAvailability::Unknown,
-                    held_delivery_count: ViewAvailability::Unknown,
+                    held_delivery_count: ViewAvailability::Unsupported,
                     reason: None,
                 },
             })

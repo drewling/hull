@@ -31,6 +31,7 @@ mod loop_stop_retry;
 pub use loop_stop_retry::{InterruptedRunDecisionLink, RetryStoppedDecision};
 mod manual_compaction;
 mod mcp_session_counts;
+mod message_helpers;
 mod portable_instruction_update;
 mod presence;
 mod project_active_work;
@@ -63,6 +64,11 @@ mod runtime_command;
 mod runtime_control;
 mod runtime_error;
 mod runtime_lifecycle;
+mod terminal_state;
+use message_helpers::{
+    close_mcp_sessions, has_hook_completion, hook_diagnostic_message, latest_user_prompt,
+    tool_call_activity_outcome, tool_outcome_class,
+};
 mod runtime_read;
 mod seat_credentials;
 pub mod seat_model;
@@ -149,8 +155,8 @@ pub use seat_credentials::{
 pub use seat_model::{SeatModelRouteStatus, SeatModelSelectionView, SeatModelUnavailableReason};
 pub use seat_view::{
     ControlLease, DeliverSeatMessageInput, EnsureNativeSeatForStart, SeatControlAcquisition,
-    SeatMessageDelivery, SeatMessageExecution, SeatTranscriptRun, SubmitHeldDeliveryInput,
-    TranscriptContentPage, TranscriptMessageBlock,
+    SeatMessageDelivery, SeatMessageExecution, SeatTranscriptRun, TranscriptContentPage,
+    TranscriptMessageBlock,
 };
 pub use tool_activity::{
     ToolActivityPhase, ToolActivitySnapshot, ToolActivitySubscription, ToolCallActivityEvent,
@@ -179,19 +185,18 @@ pub use hull_store::{
     DecisionInboxPage, DecisionNotification, DecisionNotificationEligibility,
     DecisionNotificationKind, DecisionOutboxCursor, DecisionOutboxPage, DeleteRoutineInput,
     DueWakePage, EditRoutineInput, EnsureNativeSeatReceipt, EventPage, EvidenceEpisodePage,
-    EvidencePageCursor, HeldDeliveryCursor, HeldDeliveryInput, HeldDeliveryPage,
-    HostConversationDraft, HostConversationTurn, HostConversationTurnRecovery,
+    EvidencePageCursor, HostConversationDraft, HostConversationTurn, HostConversationTurnRecovery,
     HostConversationTurnState, MAX_DUE_WAKE_PAGE_SIZE, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE,
     ModelSourcePage, ModelSourcePageCursor, PendingWorkObligations, PodRecord,
     ProjectActiveWorkCandidate, ProjectActiveWorkPage, ProjectLeadDesignation,
     ProjectLeadProvision, ProjectLeadState, ProjectListChangePage, ProjectListItem,
     ProjectListPage, ProjectListSnapshot, ProjectMissionSnapshot, ProjectRecord, ProjectRoster,
     ProjectSeatCursor, ProjectSeatPage, QueueItemState, RemoveModelSourceInput, RenamePodInput,
-    ReplaceSeatTodoPlanInput, RetireHeldDeliveryInput, RoutineLastRun, RoutineLastRunState,
-    RoutineListItem, RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput,
-    RunRoutineNowOutcome, SeatModelSelectionReceipt, SeatRecord, SeatTurnLimit,
-    SetRoutinePausedInput, SetSeatPodInput, Store, StoreError, UserModelSnapshot, WakeFailure,
-    WakeIntent, WorkCancellationRecord, WorkSnapshot,
+    ReplaceSeatTodoPlanInput, RoutineLastRun, RoutineLastRunState, RoutineListItem,
+    RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome,
+    SeatModelSelectionReceipt, SeatRecord, SeatTurnLimit, SetRoutinePausedInput, SetSeatPodInput,
+    Store, StoreError, UserModelSnapshot, WakeFailure, WakeIntent, WorkCancellationRecord,
+    WorkSnapshot,
 };
 pub use lifecycle::{WakeBackoffPolicy, WakeRetryDecision, decide_wake_retry};
 pub use manual_compaction::CompactContextInput;
@@ -264,220 +269,13 @@ fn is_route_fallback_error(error: &RuntimeError) -> bool {
         hull_providers::FailureKind::RateLimited | hull_providers::FailureKind::Transient
     ) || matches!(provider_error, ProviderError::MaxTokens { .. })
 }
-
 #[cfg(test)]
-mod fallback_shutdown_regression {
-    use super::*;
-    use hull_core::ProjectRelativePath;
-
-    struct GatedFailure {
-        started: Arc<Notify>,
-        release: Arc<Notify>,
-    }
-
-    impl hull_providers::Provider for GatedFailure {
-        fn capabilities(&self, _: &Route) -> hull_providers::CapabilityAvailability {
-            [Capability::Streaming].into_iter().collect()
-        }
-
-        fn stream(
-            &self,
-            _: ProviderRequest,
-            _: CancellationToken,
-        ) -> hull_providers::ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-            Box::pin(async move {
-                self.started.notify_one();
-                self.release.notified().await;
-                Err(ProviderError::Transient)
-            })
-        }
-    }
-
-    struct PendingProvider;
-
-    impl hull_providers::Provider for PendingProvider {
-        fn capabilities(&self, _: &Route) -> hull_providers::CapabilityAvailability {
-            [Capability::Streaming].into_iter().collect()
-        }
-
-        fn stream(
-            &self,
-            _: ProviderRequest,
-            _: CancellationToken,
-        ) -> hull_providers::ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-            Box::pin(async { Ok(Box::pin(futures_util::stream::pending()) as ProviderStream) })
-        }
-    }
-
-    #[allow(
-        clippy::too_many_lines,
-        reason = "This reproduces the ordered provider, SQLite, and shutdown scheduling boundary end to end."
-    )]
-    #[tokio::test]
-    async fn shutdown_cancel_active_reloads_attempt_after_fallback_lock_wait() {
-        let root = tempfile::tempdir().unwrap();
-        let started = Arc::new(Notify::new());
-        let release = Arc::new(Notify::new());
-        let routes = ["first", "second"]
-            .into_iter()
-            .map(|name| {
-                Route::new(
-                    RouteId::from(name),
-                    ProviderId::from(name),
-                    "https://example.invalid",
-                    "fixture",
-                    None,
-                    hull_providers::RouteCapabilities {
-                        required: [Capability::Streaming].into_iter().collect(),
-                        available: [Capability::Streaming].into_iter().collect(),
-                    },
-                )
-            })
-            .collect();
-        let runtime = Runtime::new(
-            Store::open(root.path().join("store.sqlite")).unwrap(),
-            root.path().join("artifacts"),
-            routes,
-            vec![
-                ProviderRegistration {
-                    id: ProviderId::from("first"),
-                    name: "first".into(),
-                    adapter: Arc::new(GatedFailure {
-                        started: started.clone(),
-                        release: release.clone(),
-                    }),
-                },
-                ProviderRegistration {
-                    id: ProviderId::from("second"),
-                    name: "second".into(),
-                    adapter: Arc::new(PendingProvider),
-                },
-            ],
-        )
-        .unwrap();
-        let project = ProjectId::new();
-        let owner = SeatId::new();
-        let task = TaskId::new();
-        let run = RunId::new();
-        runtime
-            .submit(RuntimeCommand::CreateProject {
-                command_id: CommandId::new(),
-                project,
-                name: "shutdown-fallback-race".into(),
-                root: Some(std::env::temp_dir()),
-            })
-            .await
-            .unwrap();
-        runtime
-            .submit(RuntimeCommand::CreateSeat {
-                command_id: CommandId::new(),
-                project,
-                seat: owner,
-                name: "Shutdown fallback owner".into(),
-                role: "implementer".into(),
-            })
-            .await
-            .unwrap();
-        runtime
-            .submit(RuntimeCommand::CreateTask {
-                command_id: CommandId::new(),
-                project,
-                task,
-                title: "shutdown fallback race".into(),
-                queue_item: QueueItemId::new(),
-                owner,
-            })
-            .await
-            .unwrap();
-
-        let mut generation = {
-            let runtime = runtime.clone();
-            tokio::spawn(async move {
-                runtime
-                    .submit(RuntimeCommand::GenerateRoutes {
-                        command_id: CommandId::new(),
-                        run,
-                        task,
-                        scope: Scope::new(project, None, None).unwrap(),
-                        owner,
-                        routes: vec![
-                            (AttemptId::new(), RouteId::from("first")),
-                            (AttemptId::new(), RouteId::from("second")),
-                        ],
-                        route_source: SourceRevision::new(
-                            ProjectRelativePath::new("routes/test.toml").unwrap(),
-                            ContentHash::sha256(b"shutdown fallback race"),
-                        ),
-                        messages: Vec::new(),
-                        max_output_tokens: Some(1),
-                    })
-                    .await
-            })
-        };
-        tokio::select! {
-            () = started.notified() => {}
-            result = &mut generation => {
-                panic!("generation ended before provider start: {result:?}");
-            }
-            () = tokio::time::sleep(std::time::Duration::from_secs(3)) => {
-                generation.abort();
-                let result = generation.await;
-                panic!("provider did not start before timeout: {result:?}");
-            }
-        }
-        let finalization = runtime
-            .inner
-            .active
-            .lock()
-            .unwrap()
-            .get(&run)
-            .unwrap()
-            .finalization
-            .clone();
-        let held = finalization.lock().await;
-        release.notify_one();
-        // On this single-thread Tokio runtime, let generation enqueue first on the fair mutex.
-        for _ in 0..10 {
-            tokio::task::yield_now().await;
-        }
-        let shutdown = {
-            let runtime = runtime.clone();
-            tokio::spawn(async move { runtime.shutdown(ShutdownMode::CancelActive).await })
-        };
-        for _ in 0..10 {
-            tokio::task::yield_now().await;
-        }
-        drop(held);
-        let result = tokio::time::timeout(std::time::Duration::from_secs(3), shutdown)
-            .await
-            .unwrap()
-            .unwrap();
-        if result.is_err() {
-            generation.abort();
-        }
-        assert!(
-            result.is_ok(),
-            "shutdown used a stale pre-fallback attempt: {result:?}"
-        );
-        assert!(matches!(
-            generation.await.unwrap(),
-            Err(RuntimeError::Provider(ProviderError::Cancelled))
-        ));
-    }
-}
+mod fallback_shutdown_regression;
 
 const DEFAULT_STARTUP_RECOVERY_LIMIT: usize = 10_000;
 const MAX_PROJECT_FILE_BYTES: usize = 1_048_576;
 /// Stable public receipt returned by accepted commands.
 pub type CommandReceipt = CommitReceipt;
-
-enum GenerateOutcome {
-    Submitted(CommandReceipt),
-    Held {
-        record: Box<hull_core::HeldDeliveryRecord>,
-        receipt: CommandReceipt,
-    },
-}
 
 /// Host-constructed read scope for local-user decision pages.
 ///
@@ -573,7 +371,6 @@ struct ActiveRun {
 
 struct QueuedSeatMessage {
     input: DeliverSeatMessageInput,
-    admission: hull_store::SeatMessageAdmissionInput,
     use_seat_model_selection: bool,
     started: oneshot::Sender<Result<QueuedSeatMessageStart, RuntimeError>>,
     completion: oneshot::Sender<Result<CommandReceipt, RuntimeError>>,
@@ -581,10 +378,6 @@ struct QueuedSeatMessage {
 
 pub enum QueuedSeatMessageStart {
     Started(RunAdmitted),
-    Held {
-        record: Box<hull_core::HeldDeliveryRecord>,
-        receipt: CommandReceipt,
-    },
 }
 
 struct QueuedSeatMessages {
@@ -1126,63 +919,6 @@ impl Runtime {
         self.inner.store_workers.track(operation).await
     }
 
-    async fn run_terminal_state(
-        &self,
-        project: ProjectId,
-        run: RunId,
-        mut cursor: EventCursor,
-    ) -> Result<Option<RunState>, RuntimeError> {
-        let mut state = None;
-        loop {
-            let page = self
-                .store_call(move |store| store.events_after(project, cursor, 1_000))
-                .await?;
-            if page.events.is_empty() || page.next_cursor <= cursor {
-                return Ok(state);
-            }
-            for envelope in page.events {
-                if let hull_core::DomainEvent::RunTransitioned {
-                    run: event_run,
-                    state: event_state,
-                } = envelope.event
-                    && event_run == run
-                {
-                    state = Some(event_state);
-                }
-            }
-            cursor = page.next_cursor;
-        }
-    }
-
-    async fn attempt_terminal_state(
-        &self,
-        project: ProjectId,
-        attempt: AttemptId,
-        mut cursor: EventCursor,
-    ) -> Result<Option<AttemptState>, RuntimeError> {
-        let mut state = None;
-        loop {
-            let page = self
-                .store_call(move |store| store.events_after(project, cursor, 1_000))
-                .await?;
-            if page.events.is_empty() || page.next_cursor <= cursor {
-                return Ok(state);
-            }
-            for envelope in page.events {
-                if let hull_core::DomainEvent::AttemptTransitioned {
-                    attempt: event_attempt,
-                    state: event_state,
-                    ..
-                } = envelope.event
-                    && event_attempt == attempt
-                {
-                    state = Some(event_state);
-                }
-            }
-            cursor = page.next_cursor;
-        }
-    }
-
     fn start_lease_heartbeat(
         &self,
         project: ProjectId,
@@ -1229,76 +965,6 @@ pub(crate) use transcript_artifacts::write_artifact;
 pub(crate) use transcript_artifacts::{
     CheckpointArtifactReadError, read_checkpoint_artifact_beneath, write_private_artifact_beneath,
 };
-
-fn has_hook_completion(messages: &[Message]) -> bool {
-    messages.iter().any(|message| {
-        message.role() == Role::System
-            && message.content().iter().any(|block| {
-                matches!(block, ContentBlock::Text { text }
-                    if text.starts_with("hull_hook.SessionStartComplete:"))
-            })
-    })
-}
-
-fn hook_diagnostic_message(source: &str, detail: &str) -> Message {
-    Message::new(
-        MessageId::new(),
-        Role::System,
-        vec![ContentBlock::Text {
-            text: format!("Hook diagnostic from {source}: {detail}"),
-        }],
-    )
-}
-
-fn latest_user_prompt(messages: &[Message]) -> Option<String> {
-    messages.iter().rev().find_map(|message| {
-        if message.role() != Role::User {
-            return None;
-        }
-        let text = message
-            .content()
-            .iter()
-            .filter_map(|block| match block {
-                ContentBlock::Text { text } => Some(text.as_str()),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        (!text.trim().is_empty()).then_some(text)
-    })
-}
-
-const fn tool_outcome_class(outcome: &ToolOutcome) -> &'static str {
-    match outcome {
-        ToolOutcome::Success { .. } => "success",
-        ToolOutcome::Error { .. } => "error",
-        ToolOutcome::Denied { .. } => "denied",
-        ToolOutcome::Unknown { .. } => "unknown",
-        ToolOutcome::Cancelled => "cancelled",
-    }
-}
-
-const fn tool_call_activity_outcome(outcome: &ToolOutcome) -> ToolCallActivityOutcome {
-    match outcome {
-        ToolOutcome::Success { .. } => ToolCallActivityOutcome::Success,
-        ToolOutcome::Error { .. } => ToolCallActivityOutcome::Error,
-        ToolOutcome::Denied { .. } => ToolCallActivityOutcome::Denied,
-        ToolOutcome::Unknown { .. } => ToolCallActivityOutcome::Unknown,
-        ToolOutcome::Cancelled => ToolCallActivityOutcome::Cancelled,
-    }
-}
-
-async fn close_mcp_sessions(sessions: &[Arc<McpSession>]) -> Result<(), McpError> {
-    let mut first_error = None;
-    for session in sessions {
-        if let Err(error) = session.close().await
-            && first_error.is_none()
-        {
-            first_error = Some(error);
-        }
-    }
-    first_error.map_or(Ok(()), Err)
-}
 
 #[cfg(test)]
 mod tests;

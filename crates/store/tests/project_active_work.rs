@@ -19,7 +19,7 @@ fn create_project_with_seat(store: &Store, name: &str) -> (ProjectId, SeatId) {
 }
 
 #[test]
-fn active_work_is_project_scoped_bounded_and_keeps_scope_and_pending_owners() {
+fn active_work_is_project_scoped_complete_and_keeps_scope_and_pending_owners() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let (project, seat) = create_project_with_seat(&store, "Hull");
@@ -57,8 +57,8 @@ fn active_work_is_project_scoped_bounded_and_keeps_scope_and_pending_owners() {
         .project_active_work(project)
         .expect("active work should be readable");
     assert_eq!(page.project, project);
-    assert_eq!(page.items.len(), 8);
-    assert!(page.has_more);
+    assert_eq!(page.items.len(), 9);
+    assert!(!page.has_more);
     assert_eq!(page.work_cursor, last_cursor.unwrap());
     assert!(page.items.iter().all(|item| item.scope
         == hull_core::ViewAvailability::Available(Scope::new(project, None, None).unwrap())));

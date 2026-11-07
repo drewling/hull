@@ -51,13 +51,11 @@ pub(crate) use todo::TodoPlanLoadState;
 pub(crate) use voice::VoiceTaskError;
 
 use hull_core::{
-    Actor, AttemptId, CommandId, ContentBlock, EventCursor, Message, MessageId, ProjectId,
-    QueueItemId, Role, RunId, Scope, SeatId, SeatView as RuntimeSeatView, SeatViewSnapshot, TaskId,
-    ViewAvailability,
+    Actor, AttemptId, CommandId, EventCursor, Message, MessageId, ProjectId, QueueItemId, Role,
+    RunId, Scope, SeatId, SeatView as RuntimeSeatView, TaskId, ViewAvailability,
 };
 use hull_runtime::{
-    CommandReceipt, ConfiguredRouteSummary, HostProviderRouteSettings, ProjectEventSubscription,
-    ProjectListChangePage, ProjectListEventSubscription, ProjectListPage, ProjectListSnapshot,
+    CommandReceipt, HostProviderRouteSettings, ProjectListChangePage, ProjectListEventSubscription,
     ProvisionalOutput, Runtime, RuntimeCommand, RuntimeError, open_project_free_host_runtime,
 };
 use hull_runtime::{CreateWorkInput, StoreError};
@@ -113,192 +111,6 @@ pub(crate) enum WorkStartOutcome {
 pub(crate) enum SeatMessageResult {
     Started(StartedRun),
     Compacted,
-    Held,
-}
-
-fn message_blocks(instruction: Option<String>, text: String) -> Vec<ContentBlock> {
-    instruction
-        .map(|instruction| vec![ContentBlock::Text { text: instruction }])
-        .into_iter()
-        .flatten()
-        .chain(std::iter::once(ContentBlock::Text { text }))
-        .collect()
-}
-
-fn is_prompt_command(text: &str) -> bool {
-    text.trim_start().starts_with('/')
-}
-
-fn expand_registered_prompt_command(
-    registry: &hull_runtime::commands::CommandRegistry,
-    original_message: &str,
-) -> Result<Option<hull_runtime::commands::ExpandedCommand>, String> {
-    use hull_runtime::commands::{CommandError, CommandKind};
-
-    let Ok(Some(invocation)) = registry.parse(original_message) else {
-        return Ok(None);
-    };
-    if invocation.entry.kind == CommandKind::BuiltIn {
-        return Ok(None);
-    }
-    registry
-        .expand(&invocation, registry.project_root())
-        .map(Some)
-        .map_err(|error| match error {
-            CommandError::NotFound => {
-                "That command is not available. Check its name and project command files."
-                    .to_owned()
-            }
-            _ => "The command could not be loaded. Check its file and any referenced project files, then try again."
-                .to_owned(),
-        })
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ProjectSelection {
-    project: ProjectId,
-    scope: Option<Scope>,
-    request_id: CommandId,
-}
-
-impl ProjectSelection {
-    pub const fn new(project: ProjectId, request_id: CommandId) -> Self {
-        Self {
-            project,
-            scope: None,
-            request_id,
-        }
-    }
-
-    pub const fn new_with_scope(
-        project: ProjectId,
-        scope: Option<Scope>,
-        request_id: CommandId,
-    ) -> Self {
-        Self {
-            project,
-            scope,
-            request_id,
-        }
-    }
-
-    pub const fn project(self) -> ProjectId {
-        self.project
-    }
-}
-
-#[derive(Default)]
-pub struct ProjectSelectionEpoch {
-    current: Option<ProjectSelection>,
-}
-
-impl ProjectSelectionEpoch {
-    pub fn select(&mut self, project: ProjectId) -> ProjectSelection {
-        self.select_with_scope(project, None)
-    }
-
-    pub fn select_with_scope(
-        &mut self,
-        project: ProjectId,
-        scope: Option<Scope>,
-    ) -> ProjectSelection {
-        let selection = ProjectSelection::new_with_scope(project, scope, CommandId::new());
-        self.current = Some(selection);
-        selection
-    }
-
-    pub fn is_current(&self, selection: ProjectSelection) -> bool {
-        self.current == Some(selection)
-    }
-}
-
-#[derive(Clone, Debug)]
-pub enum ProjectLoadError {
-    Busy,
-    Runtime(Arc<RuntimeError>),
-    ExecutorStopped,
-    TaskFailed(Arc<JoinError>),
-}
-
-impl PartialEq for ProjectLoadError {
-    fn eq(&self, other: &Self) -> bool {
-        matches!(
-            (self, other),
-            (Self::Busy, Self::Busy)
-                | (Self::Runtime(_), Self::Runtime(_))
-                | (Self::ExecutorStopped, Self::ExecutorStopped)
-                | (Self::TaskFailed(_), Self::TaskFailed(_))
-        )
-    }
-}
-
-impl Eq for ProjectLoadError {}
-
-impl std::fmt::Display for ProjectLoadError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Busy => formatter.write_str("project data is busy"),
-            Self::Runtime(_) => formatter.write_str("project data operation failed"),
-            Self::ExecutorStopped => formatter.write_str("project data executor stopped"),
-            Self::TaskFailed(_) => formatter.write_str("project data task failed"),
-        }
-    }
-}
-
-impl std::error::Error for ProjectLoadError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Runtime(error) => Some(error.as_ref()),
-            Self::TaskFailed(error) => Some(error.as_ref()),
-            Self::Busy | Self::ExecutorStopped => None,
-        }
-    }
-}
-
-impl From<RuntimeError> for ProjectLoadError {
-    fn from(error: RuntimeError) -> Self {
-        Self::Runtime(Arc::new(error))
-    }
-}
-
-pub struct ProjectLoadOutcome {
-    pub selection: ProjectSelection,
-    pub result: Result<SeatViewSnapshot, ProjectLoadError>,
-}
-
-pub struct ProjectListLoadOutcome {
-    #[cfg(test)]
-    pub offset: usize,
-    pub result: Result<ProjectListPage, ProjectLoadError>,
-}
-
-pub struct ProjectListSnapshotLoadOutcome {
-    pub offset: usize,
-    pub result: Result<ProjectListSnapshot, ProjectLoadError>,
-}
-
-#[derive(Debug)]
-pub enum ProjectCommandError {
-    ExecutorStopped,
-    Runtime(RuntimeError),
-}
-
-impl std::fmt::Display for ProjectCommandError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::ExecutorStopped => formatter.write_str("project command executor stopped"),
-            Self::Runtime(error) => write!(formatter, "project command failed: {error}"),
-        }
-    }
-}
-
-impl std::error::Error for ProjectCommandError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Runtime(error) => Some(error),
-            Self::ExecutorStopped => None,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -351,19 +163,22 @@ impl std::ops::DerefMut for RuntimeProjectData {
     }
 }
 
-pub(crate) struct DefaultRoutePresentation {
-    pub disabled_reason: Option<String>,
-}
-
-struct ResolvedStartRoute {
-    route: hull_runtime::RouteId,
-    route_source: hull_core::SourceRevision,
-    defaults: hull_runtime::ProviderRequestDefaults,
-}
-
-fn sign_in_reason(provider_name: &str) -> String {
-    format!("Sign in to {provider_name} to start work.")
-}
+#[path = "bootstrap/project_event_subscription.rs"]
+mod project_event_subscription;
+#[path = "bootstrap/project_load.rs"]
+mod project_load;
+#[path = "bootstrap/prompt_commands.rs"]
+mod prompt_commands;
+#[path = "bootstrap/provider_routes.rs"]
+mod provider_routes;
+pub(crate) use project_load::{
+    ProjectCommandError, ProjectListLoadOutcome, ProjectListSnapshotLoadOutcome,
+};
+pub use project_load::{
+    ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch,
+};
+use prompt_commands::{expand_registered_prompt_command, is_prompt_command, message_blocks};
+use provider_routes::ResolvedStartRoute;
 
 impl RuntimeProjectData {
     #[cfg(test)]
@@ -438,122 +253,6 @@ impl RuntimeProjectData {
 
     pub(crate) fn data_dir(&self) -> Option<&std::path::Path> {
         self.project_contexts.data_dir()
-    }
-
-    pub(crate) fn subscribe_project_events(
-        &self,
-        cursor: EventCursor,
-    ) -> Result<ProjectEventSubscription, ProjectLoadError> {
-        #[cfg(test)]
-        if let Some(observer) = self
-            .event_subscribed_cursor
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-        {
-            let _ = observer.send(cursor);
-        }
-        let _guard = self
-            .tracker
-            .begin_operation()
-            .ok_or(ProjectLoadError::ExecutorStopped)?;
-        self.runtime
-            .subscribe_project_events(self.project, cursor)
-            .map_err(ProjectLoadError::from)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn signal_event_page_wait_for_test(&mut self, sender: mpsc::Sender<()>) {
-        *self
-            .event_page_wait_started
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sender);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn observe_event_subscriptions_for_test(&self, sender: mpsc::Sender<EventCursor>) {
-        *self
-            .event_subscribed_cursor
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sender);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn fail_next_event_page_for_test(&self) {
-        self.fail_next_event_page
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-    }
-
-    #[cfg(test)]
-    pub(crate) async fn wait_event_projection_barrier_for_test(&self) {
-        let barrier = self
-            .event_projection_barrier
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
-        if let Some((started, release)) = barrier {
-            let _ = started.send(());
-            release.notified().await;
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn observe_event_apply_for_test(&self, sender: mpsc::Sender<bool>) {
-        *self
-            .event_apply_result
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sender);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn report_event_apply_for_test(&self, applied: bool) {
-        if let Some(observer) = self
-            .event_apply_result
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-        {
-            let _ = observer.send(applied);
-        }
-    }
-
-    pub(crate) async fn next_project_event_page(
-        &self,
-        mut subscription: ProjectEventSubscription,
-    ) -> Result<(ProjectEventSubscription, hull_runtime::EventPage), ProjectLoadError> {
-        #[cfg(test)]
-        let fail_next_page = self.fail_next_event_page.clone();
-        #[cfg(test)]
-        let wait_started = self.event_page_wait_started.clone();
-        self.run_on_executor(async move {
-            #[cfg(test)]
-            if fail_next_page.swap(false, std::sync::atomic::Ordering::SeqCst) {
-                return Err(ProjectLoadError::Busy);
-            }
-            let page = {
-                let page_future = subscription.next_page();
-                tokio::pin!(page_future);
-                #[cfg(test)]
-                let mut wait_signal = wait_started
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .take();
-                std::future::poll_fn(|cx| {
-                    let result = page_future.as_mut().poll(cx);
-                    #[cfg(test)]
-                    if result.is_pending()
-                        && let Some(sender) = wait_signal.take()
-                    {
-                        let _ = sender.send(());
-                    }
-                    result
-                })
-                .await
-                .map_err(ProjectLoadError::from)?
-            };
-            Ok((subscription, page))
-        })
-        .await
     }
 }
 
@@ -800,79 +499,6 @@ impl RuntimeProjectData {
         .await
         .map_err(|error| error.to_string())
         .map(SeatMessageResult::Started)
-    }
-
-    pub(crate) async fn discover_commands(
-        &self,
-    ) -> Result<hull_runtime::commands::CommandRegistry, String> {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => return Err("Hull is busy. Try searching again.".to_owned()),
-            ReadAdmission::Closed => {
-                return Err("Hull stopped. Reopen the project and try again.".to_owned());
-            }
-        };
-        let runtime = self.runtime.clone();
-        let project = self.project;
-        let user_root = std::env::var_os("HOME").map(PathBuf::from);
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                runtime
-                    .command_registry(project, user_root.as_deref())
-                    .await
-                    .map_err(|_| {
-                        "Commands could not be loaded. Reopen the project and try again.".to_owned()
-                    })
-            })
-            .await
-            .map_err(|_| "Hull stopped. Reopen the project and try again.".to_owned())?
-    }
-
-    pub(crate) async fn expand_prompt_command(
-        &self,
-        original_message: &str,
-    ) -> Result<hull_runtime::commands::ExpandedCommand, String> {
-        use hull_runtime::commands::CommandKind;
-
-        let registry = self.discover_commands().await?;
-        let invocation = registry
-            .parse(original_message)
-            .map_err(|error| match error {
-                hull_runtime::commands::CommandError::NotFound => {
-                    "That command is not available. Check its name and project command files."
-                        .to_owned()
-                }
-                _ => {
-                    "Command arguments could not be read. Check the quoting and required arguments."
-                        .to_owned()
-                }
-            })?
-            .ok_or_else(|| "Start the message with a slash command.".to_owned())?;
-        if invocation.entry.kind == CommandKind::BuiltIn {
-            return Err(format!(
-                "`/{}` is an app operation and cannot be used as a work prompt.",
-                invocation.entry.name
-            ));
-        }
-        registry
-            .expand(&invocation, registry.project_root())
-            .map_err(|_| {
-                "The command could not be loaded. Check its file and any referenced project files, then try again.".to_owned()
-            })
-    }
-
-    pub(crate) fn default_route_presentation(&self) -> DefaultRoutePresentation {
-        let settings = self.current_route_settings();
-        match settings.and_then(|settings| Self::resolve_default_route_with_settings(&settings)) {
-            Ok(route) => DefaultRoutePresentation {
-                disabled_reason: (!route.has_credential_metadata)
-                    .then(|| sign_in_reason(route.provider_name)),
-            },
-            Err(reason) => DefaultRoutePresentation {
-                disabled_reason: Some(reason),
-            },
-        }
     }
 
     /// Returns a project-scoped view sharing the same Runtime and read/shutdown tracker.
@@ -1123,82 +749,6 @@ impl RuntimeProjectData {
         })?;
         self.persist_start_work(&runtime, &dispatch_plan).await?;
         self.dispatch_start_run(runtime, dispatch_plan, guard).await
-    }
-
-    fn resolve_default_route_with_settings(
-        settings: &HostProviderRouteSettings,
-    ) -> Result<ConfiguredRouteSummary, String> {
-        let route = settings
-            .default_route
-            .as_ref()
-            .ok_or_else(|| "No default provider route is configured.".to_owned())?;
-        settings
-            .route_summaries
-            .iter()
-            .find(|summary| &summary.id == route)
-            .cloned()
-            .ok_or_else(|| {
-                "The default provider route is not available. Check provider settings.".to_owned()
-            })
-    }
-
-    fn current_route_settings(&self) -> Result<HostProviderRouteSettings, String> {
-        if self.project_contexts.data_dir().is_none() {
-            return Ok(self.route_settings.clone());
-        }
-        let active = self
-            .runtime
-            .active_host_provider_route_settings()
-            .map_err(|_| "Provider settings could not be refreshed. Try again.".to_owned())?;
-        #[cfg(test)]
-        if active
-            .as_ref()
-            .is_some_and(|settings| settings.default_route.is_none())
-            && self.route_settings.default_route.is_some()
-        {
-            return Ok(self.route_settings.clone());
-        }
-        Ok(active.unwrap_or_else(|| self.route_settings.clone()))
-    }
-
-    fn resolve_start_route(&self) -> Result<ResolvedStartRoute, String> {
-        let settings = self.current_route_settings()?;
-        Self::resolve_start_route_with_settings(&settings)
-    }
-
-    fn resolve_start_route_with_settings(
-        settings: &HostProviderRouteSettings,
-    ) -> Result<ResolvedStartRoute, String> {
-        let route = settings
-            .default_route
-            .as_ref()
-            .ok_or_else(|| "No default provider route is configured.".to_owned())?;
-        let summary = settings
-            .route_summaries
-            .iter()
-            .find(|summary| &summary.id == route)
-            .ok_or_else(|| {
-                "The default provider route is not available. Check provider settings.".to_owned()
-            })?;
-        if !summary.has_credential_metadata {
-            return Err(sign_in_reason(summary.provider_name));
-        }
-        let route = summary.id.clone();
-        let route_source = settings
-            .route_source
-            .clone()
-            .ok_or_else(|| "The provider route source is unavailable.".to_owned())?;
-        let defaults = settings
-            .request_defaults
-            .iter()
-            .find(|(configured, _)| *configured == route)
-            .map(|(_, defaults)| *defaults)
-            .unwrap_or_default();
-        Ok(ResolvedStartRoute {
-            route,
-            route_source,
-            defaults,
-        })
     }
 
     async fn persist_start_work(

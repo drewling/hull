@@ -34,4 +34,3 @@ Code references are separate (`~/.openrig/workspace/reference`, gpui-component).
 ## Added by Tayo (2026-11-07), polish inspiration only
 - [tayo-chat-tool-calls-composer.png](tayo-chat-tool-calls-composer.png): chat with collapsed tool rows (status icon, muted label, chevron, Stop pill), nested rows under a left rule, code result with line numbers, right-aligned user bubble, one-container composer.
 - [tayo-agents-page-grid.png](tayo-agents-page-grid.png): Agents page. Sidebar with muted section labels, tab-style title row, sort and filter toolbar, three-column card grid.
-

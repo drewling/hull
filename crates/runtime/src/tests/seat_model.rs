@@ -56,11 +56,8 @@ async fn seat_message_uses_the_saved_route_instead_of_the_host_default() {
     runtime
         .deliver_seat_message_with_seat_model_selection(DeliverSeatMessageInput {
             command_id: CommandId::new(),
-            delivery: HeldDeliveryId::new(),
             project,
             seat,
-            expected_generation: None,
-            expected_control_revision: 0,
             message: Message::new(
                 MessageId::new(),
                 Role::User,
@@ -155,11 +152,8 @@ async fn active_turn_messages_start_in_fifo_order_after_the_turn_finishes() {
 
     let send = |text: &'static str| DeliverSeatMessageInput {
         command_id: CommandId::new(),
-        delivery: HeldDeliveryId::new(),
         project,
         seat,
-        expected_generation: None,
-        expected_control_revision: 0,
         message: Message::new(
             MessageId::new(),
             Role::User,

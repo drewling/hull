@@ -10,7 +10,6 @@ fn started_run_selects_its_seat_after_the_roster_refresh() {
         status: AppSeatStatus::Idle,
         age: String::new(),
         activity_detail: String::new(),
-        held: None,
     };
     let started_seat = AppSeat {
         id: "started-seat".to_owned(),
@@ -20,7 +19,6 @@ fn started_run_selects_its_seat_after_the_roster_refresh() {
         status: AppSeatStatus::Running,
         age: String::new(),
         activity_detail: String::new(),
-        held: None,
     };
 
     let first_roster = [existing_seat.clone()];
@@ -107,7 +105,7 @@ fn right_clicking_a_project_sidebar_row_opens_its_action_menu(test_cx: &mut gpui
 }
 
 #[test]
-fn uncertain_project_sidebar_does_not_present_recorded_seat_activity_as_live() {
+fn uncertain_project_sidebar_keeps_task_title_without_live_status_claim() {
     let seat = AppSeat {
         id: "builder".to_owned(),
         name: "Builder".to_owned(),
@@ -116,7 +114,6 @@ fn uncertain_project_sidebar_does_not_present_recorded_seat_activity_as_live() {
         status: AppSeatStatus::Running,
         age: "7h".to_owned(),
         activity_detail: "Active 7h".to_owned(),
-        held: None,
     };
 
     let unconfirmed = sidebar_seats_for_unconfirmed_status(std::slice::from_ref(&seat), true, &[]);
@@ -124,7 +121,7 @@ fn uncertain_project_sidebar_does_not_present_recorded_seat_activity_as_live() {
     assert_eq!(unconfirmed[0].age, "");
     assert_eq!(
         unconfirmed[0].current_task.as_deref(),
-        Some("Recorded task: Resume the interrupted project task")
+        Some("Resume the interrupted project task")
     );
     assert_eq!(unconfirmed[0].activity_detail, "Live status unconfirmed");
 
@@ -136,7 +133,6 @@ fn uncertain_project_sidebar_does_not_present_recorded_seat_activity_as_live() {
         status: AppSeatStatus::Running,
         age: "2m".to_owned(),
         activity_detail: "Active 2m".to_owned(),
-        held: None,
     };
     let per_seat =
         sidebar_seats_for_unconfirmed_status(&[seat, other], false, &["builder".to_owned()]);
@@ -210,13 +206,12 @@ fn accessibility_label_helper_preserves_full_name_and_status_details() {
             "Review the task",
             "helper-123456",
             "Waiting",
-            Some(2),
             "Last active 2026-10-23 11:20 UTC"
         ),
-        "Review the task, helper-123456, Waiting, 2 messages waiting, Last active 2026-10-23 11:20 UTC"
+        "Review the task, helper-123456, Waiting, Last active 2026-10-23 11:20 UTC"
     );
     assert_eq!(
-        seat_accessibility_label("No current task", "worker", "Idle", None, "Never active"),
+        seat_accessibility_label("No current task", "worker", "Idle", "Never active"),
         "No current task, worker, Idle, Never active"
     );
     assert_eq!(seat_task_label(None), "No current task");
