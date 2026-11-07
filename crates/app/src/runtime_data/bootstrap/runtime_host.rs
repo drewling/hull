@@ -208,12 +208,6 @@ impl Drop for RuntimeHost {
 }
 
 fn legacy_rootless_fallback_root() -> Option<PathBuf> {
-    #[cfg(feature = "offscreen-capture")]
-    if std::env::var_os("HULL_OFFSCREEN_SCENARIO").is_some()
-        && std::env::var("HULL_CAPTURE_NO_LEGACY_ROOTLESS_FALLBACK").as_deref() == Ok("1")
-    {
-        return None;
-    }
     std::env::current_dir().ok()
 }
 

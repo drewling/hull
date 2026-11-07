@@ -21,6 +21,8 @@ After slice 01. Implement the bounded command-hook subset in [GOAL-V2](../../../
 4. **Persist and own execution.** Use existing Runtime effect and transcript paths. Record invocation identity, source, bounded output and applied result with credentials redacted. Respect existing process ownership, cancellation and configurable timeout. Do not recursively run hooks, duplicate side effects on retry, blindly replay uncertain effects after restart, or bypass root, owner, human-control or terminal harness fences.
 5. **Share app and CLI semantics.** A Stop hook may continue only within existing configured headless limits. Unattended work remains unlimited by default. Hooks cannot reset counters, revive a terminal run or defeat cancellation or human takeover.
 
+**Timed-out pre-tool retry decision:** If a `PreToolUse` hook times out, do not dispatch the tool. Show the timeout and tell the model the action was blocked. Within that run, an identical tool request under the same effective hook configuration returns the same blocked result without spawning the timed-out hook again. A different request or a later run is a new event; configuration changes apply to the next event. Do not present a timed-out hook as a successful veto or assume its side effects did not occur. This is intended behavior, not evidence that it is implemented.
+
 ## Proof contract
 
 - [x] Core hook behavior. Context hooks and prompt/pre-tool veto work through app and CLI, with prevented work undispatched and results recorded. Separate App and CLI runs recorded context and prompt veto on 6 Nov, and pre-tool veto with the write prevented in earlier runs. See PROGRESS for each run and its limits. This does not close the failure/recovery or Stop boxes below.
