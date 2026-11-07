@@ -2,7 +2,7 @@
 
 State: in progress. The user-model contract is in [docs/architecture/user-model.md](../../../../docs/architecture/user-model.md).
 
-External import is out of scope. Learned has no import UI; Runtime/Store import APIs and stored imported evidence remain compatibility-only.
+External import is out of scope. Learned has no import UI. The separate Runtime/Store file-import APIs and `ImportedAttributed` evidence-write path were removed, so no user-model import workflow is supported.
 
 ## Acceptance gaps
 
