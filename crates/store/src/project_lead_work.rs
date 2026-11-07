@@ -3,7 +3,7 @@ use super::{
     append_event, project_lead, validate_run_owner, validate_scope_parents,
     validate_seat_membership,
 };
-use hull_core::{ArtifactRef, ContentHash, SeatId, WakeId};
+use hull_core::{ArtifactRef, SeatId, WakeId};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
@@ -31,7 +31,7 @@ pub struct CreateHostDelegatedProjectLeadWorkInput {
 impl Store {
     /// Creates user-attributed lead work only from its matching pending host turn.
     ///
-    /// The pending turn text and hash, unique literal active-project-name match, project lead, and
+    /// The pending turn text, unique literal active-project-name match, project lead, and
     /// lead membership are rechecked atomically with the task, pinned input, receipt, events, and
     /// wake intent. No seat or project identity supplied by a model is trusted.
     ///
@@ -57,19 +57,17 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let source: Option<(String, String, String)> = transaction
+            let source: Option<(String, String)> = transaction
                 .query_row(
-                    "SELECT payload_hash,user_text,state FROM host_conversation_turns WHERE command_id=?1",
+                    "SELECT user_text,state FROM host_conversation_turns WHERE command_id=?1",
                     [work.command_id.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()?;
-            let Some((source_hash, stored_text, state)) = source else {
+            let Some((stored_text, state)) = source else {
                 return Err(StoreError::InvalidTransition);
             };
-            if stored_text != input.source_user_text
-                || source_hash != ContentHash::sha256(stored_text.as_bytes()).to_string()
-            {
+            if stored_text != input.source_user_text {
                 return Err(StoreError::CommandPayloadConflict);
             }
             if state != "pending" {
@@ -89,12 +87,8 @@ impl Store {
             validate_seat_membership(&transaction, work.scope.project(), work.owner)?;
 
             insert_lead_work_rows(&transaction, work, artifact, input.wake)?;
-            let (first, input_cursor) = append_lead_work_events(
-                &transaction,
-                work,
-                artifact,
-                hull_core::Actor::User,
-            )?;
+            let (first, input_cursor) =
+                append_lead_work_events(&transaction, work, artifact, hull_core::Actor::User)?;
             let receipt = CommitReceipt {
                 command_id: work.command_id,
                 first_cursor: Some(first),
