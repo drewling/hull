@@ -33,7 +33,7 @@ fn resolve_block_pins_blocker_and_admits_exactly_one_wake_atomically() {
         .create_decision(CreateDecisionInput {
             command_id: CommandId::new(),
             actor: Actor::Seat(requester),
-            fence,
+            owner: fence.seat,
             request,
         })
         .unwrap();
@@ -62,7 +62,7 @@ fn resolve_block_pins_blocker_and_admits_exactly_one_wake_atomically() {
             proposal: None,
             note: None,
         },
-        fence: Some(fence),
+        owner: Some(fence.seat),
         continuation_wake: Some(wake),
     };
     let receipt = store.answer_decision(answer.clone()).unwrap();
@@ -112,7 +112,7 @@ fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
         .create_decision(CreateDecisionInput {
             command_id: CommandId::new(),
             actor: Actor::Seat(requester),
-            fence,
+            owner: fence.seat,
             request,
         })
         .unwrap();
@@ -136,7 +136,7 @@ fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
             proposal: None,
             note: None,
         },
-        fence: Some(fence),
+        owner: Some(fence.seat),
         continuation_wake: Some(WakeId::new()),
     };
     assert!(matches!(
