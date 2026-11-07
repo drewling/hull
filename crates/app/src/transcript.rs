@@ -4097,10 +4097,9 @@ pub(crate) mod tests {
             }],
         );
 
-        assert!(transcript_message_for_display(
-            &message,
-            &std::collections::HashSet::new()
-        ).is_some());
+        assert!(
+            transcript_message_for_display(&message, &std::collections::HashSet::new()).is_some()
+        );
         assert_eq!(
             transcript_display_message(&message),
             Some(("Hook", "Invalid JSON output".to_owned()))

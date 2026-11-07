@@ -420,14 +420,13 @@ impl SeatView {
             } else if has_active_task && self.control != ControlPresentation::YouHaveControl {
                 Some("This seat is working. Sending is paused.".to_owned())
             } else {
-                Self::model_load_disabled_reason(model_picker)
-                    .or_else(|| {
-                        self.provider_recovery
-                            .as_ref()
-                            .filter(|_| !model_picker.is_loading())
-                            .filter(|recovery| recovery.blocks_send || self.provider_recovery_busy)
-                            .map(|recovery| recovery.message.clone())
-                    })
+                Self::model_load_disabled_reason(model_picker).or_else(|| {
+                    self.provider_recovery
+                        .as_ref()
+                        .filter(|_| !model_picker.is_loading())
+                        .filter(|recovery| recovery.blocks_send || self.provider_recovery_busy)
+                        .map(|recovery| recovery.message.clone())
+                })
             },
             notice: self.composer_notice.clone().or_else(|| {
                 (!has_recovery_notice)
