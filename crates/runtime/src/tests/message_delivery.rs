@@ -149,7 +149,7 @@ async fn user_seat_message_uses_generate_admission_and_replays_once() {
         transcript_page
             .blocks
             .iter()
-            .any(|block| &block.message == &expected_message),
+            .any(|block| block.message == expected_message),
         "the admitted user message must appear in the durable transcript page after Runtime reopens"
     );
 }
