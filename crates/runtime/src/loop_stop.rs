@@ -1,8 +1,8 @@
 use hull_core::{
     Actor, AttemptId, CommandId, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId,
     DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionRevision,
-    DecisionRouteHop, DecisionState, DecisionUrgency, RunId, RunStopReason, Scope,
-    SeatId, Timestamp,
+    DecisionRouteHop, DecisionState, DecisionUrgency, RunId, RunStopReason, Scope, SeatId,
+    Timestamp,
 };
 use hull_store::StopRunWithDecisionInput;
 
@@ -108,9 +108,7 @@ fn stopped_run_with_decision(
 #[cfg(test)]
 mod tests {
     use super::{max_turns, repeated_tool_failure};
-    use hull_core::{
-        AttemptId, DecisionQuestionKind, DecisionResponseKind, RunId, Scope, SeatId,
-    };
+    use hull_core::{AttemptId, DecisionQuestionKind, DecisionResponseKind, RunId, Scope, SeatId};
 
     #[test]
     fn max_turns_stop_creates_an_urgent_user_decision() {
