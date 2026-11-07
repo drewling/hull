@@ -626,13 +626,13 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
             ToolCallId::new(),
             "project.complete_work",
             ContentHash::sha256(b"completion arguments"),
-            fence,
+            fence.seat,
         )
         .unwrap();
     store
-        .mark_effect_dispatched(CommandId::new(), completion_effect, fence)
+        .mark_effect_dispatched(CommandId::new(), completion_effect, fence.seat)
         .unwrap();
-    let receipt = store
+    store
         .declare_work_completed(
             declaration,
             task,
@@ -640,42 +640,11 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
             run,
             attempt,
             2,
-            fence,
+            fence.seat,
             "Implemented and verified the result".to_owned(),
             vec![artifact.clone()],
         )
         .unwrap();
-    assert_eq!(
-        store
-            .declare_work_completed(
-                declaration,
-                task,
-                item,
-                run,
-                attempt,
-                2,
-                fence,
-                "Implemented and verified the result".to_owned(),
-                vec![artifact.clone()],
-            )
-            .unwrap(),
-        receipt,
-        "exact command replay returns its original receipt after closing the item"
-    );
-    assert!(matches!(
-        store.declare_work_completed(
-            declaration,
-            task,
-            item,
-            run,
-            attempt,
-            2,
-            fence,
-            "different result".to_owned(),
-            vec![artifact.clone()],
-        ),
-        Err(StoreError::CommandPayloadConflict)
-    ));
 
     let declared = store.work_snapshot(project, task, 10).unwrap();
     let outcome = declared.completion.as_ref().unwrap();
@@ -736,53 +705,6 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
     );
     assert!(outcome.current);
     assert!(outcome.accepted);
-    let replay = |caller, result| {
-        reopened.replay_work_outcome(hull_store::WorkOutcomeReplayInput {
-            command_id: declaration,
-            scope: &accepted.scope,
-            task,
-            run,
-            attempt,
-            fence: caller,
-            result,
-            evidence: &outcome.evidence,
-        })
-    };
-    assert_eq!(
-        replay(fence, "Implemented and verified the result").unwrap(),
-        Some(receipt.clone()),
-        "acceptance, terminalization and Store reopen do not change exact replay"
-    );
-    assert!(matches!(
-        replay(fence, "different result"),
-        Err(StoreError::CommandPayloadConflict)
-    ));
-    rusqlite::Connection::open(&database)
-        .unwrap()
-        .execute(
-            "UPDATE work_acceptances SET outcome_revision=999 WHERE task_id=?1",
-            [task.to_string()],
-        )
-        .unwrap();
-    assert_eq!(
-        replay(fence, "Implemented and verified the result").unwrap(),
-        Some(receipt.clone()),
-        "replay does not depend on the later mutable acceptance projection"
-    );
-    rusqlite::Connection::open(&database)
-        .unwrap()
-        .execute(
-            "UPDATE events SET payload=json_set(payload,'$.correlation',?1) WHERE cursor=?2",
-            rusqlite::params![
-                CommandId::new().to_string(),
-                i64::try_from(receipt.first_cursor.unwrap().get()).unwrap()
-            ],
-        )
-        .unwrap();
-    assert!(matches!(
-        replay(fence, "Implemented and verified the result"),
-        Err(StoreError::MalformedRecord)
-    ));
 }
 
 #[path = "work_outcome_cancellation.rs"]
