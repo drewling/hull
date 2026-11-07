@@ -5,8 +5,8 @@ use std::{
 };
 
 use hull_core::{
-    ContentHash, EffectId, Generation, McpCall, OwnerFence, ProjectId, RunContext, RunId, Scope,
-    SeatId, TaskId, Timestamp, ToolCall, ToolCallId,
+    ContentHash, EffectId, McpCall, ProjectId, RunContext, RunId, Scope, SeatId, TaskId, Timestamp,
+    ToolCall, ToolCallId,
 };
 use hull_mcp::{
     EffectBroker, InvocationError, McpError, McpSession, SessionKey, StdioServer, TransportIdentity,
@@ -44,7 +44,7 @@ fn make_call(project: ProjectId, catalog: ContentHash, schema: ContentHash) -> M
         RunId::new(),
         TaskId::new(),
         scope,
-        OwnerFence::new(SeatId::new(), Generation::FIRST),
+        SeatId::new(),
         Vec::new(),
     );
     McpCall::new(
