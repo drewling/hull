@@ -7,7 +7,7 @@ fn decision_retry_replays_after_a_later_stop_but_cannot_retry_that_stop() {
     let project = create_project(&store);
     let owner = SeatId::new();
     let (fence, run, prior_attempt) = start_attempt(&store, project, owner);
-    let stop = loop_stop_input(project, owner, fence, run, prior_attempt);
+    let stop = loop_stop_input(project, owner, run, prior_attempt);
     store.stop_run_with_decision(stop.clone()).unwrap();
     let pin = store
         .interrupted_run_for_decision(project, stop.decision.id)
@@ -37,7 +37,7 @@ fn decision_retry_replays_after_a_later_stop_but_cannot_retry_that_stop() {
             command, &payload, &pin, attempt, &route, fence.seat,
         )
         .unwrap();
-    let next_stop = loop_stop_input(project, owner, fence, run, attempt);
+    let next_stop = loop_stop_input(project, owner, run, attempt);
     store.stop_run_with_decision(next_stop).unwrap();
 
     assert_eq!(
@@ -83,7 +83,7 @@ fn concurrent_decision_retries_admit_only_one_new_attempt() {
     let project = create_project(&store);
     let owner = SeatId::new();
     let (fence, run, prior) = start_attempt(&store, project, owner);
-    let stop = loop_stop_input(project, owner, fence, run, prior);
+    let stop = loop_stop_input(project, owner, run, prior);
     store.stop_run_with_decision(stop.clone()).unwrap();
     let pin = store
         .interrupted_run_for_decision(project, stop.decision.id)
