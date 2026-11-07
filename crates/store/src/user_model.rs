@@ -2,8 +2,8 @@ use super::{CommitReceipt, StoreError, current_cursor};
 use hull_core::{
     Actor, AggregateId, AttemptState, CommandId, DomainEvent, EventCursor, EventEnvelope,
     EvidenceCursor, EvidenceEpisode, EvidenceTrust, JournalScope, LearningControls, ModelScope,
-    ModelSource, ModelSourceId, ModelStateRevision, OwnerFence, ProjectId, SourceStatus,
-    UserModelChange, UserModelEvent, UserModelId, UserModelRevision,
+    ModelSource, ModelSourceId, ModelStateRevision, ProjectId, SourceStatus, UserModelChange,
+    UserModelEvent, UserModelId, UserModelRevision,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -91,15 +91,13 @@ pub struct ModelSourcePage {
     pub event_cursor: EventCursor,
 }
 
-/// One evidence write, including its exact expected model state and optional seat fence.
+/// One evidence write, including its exact expected model state and actor identity.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RecordEvidenceInput {
     /// Idempotency command identity.
     pub command_id: CommandId,
     /// Actual initiating actor.
     pub actor: Actor,
-    /// Required for a seat actor and forbidden for user/system actors.
-    pub fence: Option<OwnerFence>,
     /// Model identity.
     pub model: UserModelId,
     /// Explicit model scope, validated against source and episode.
@@ -136,8 +134,6 @@ pub struct ReplaceUserModelInput {
     pub command_id: CommandId,
     /// Actual initiating actor.
     pub actor: Actor,
-    /// Required for a seat actor and forbidden for user/system actors.
-    pub fence: Option<OwnerFence>,
     /// Complete validated candidate revision with state/evidence/lineage pins.
     pub revision: UserModelRevision,
 }
@@ -416,21 +412,25 @@ fn require_model(
 fn authorize_actor(
     transaction: &Transaction<'_>,
     actor: Actor,
-    fence: Option<OwnerFence>,
     scope: &ModelScope,
 ) -> Result<(), super::StoreError> {
-    match (actor, fence) {
-        (Actor::Seat(seat), Some(fence)) if fence.seat == seat => {
-            super::validate_fence(transaction, fence)?;
+    match actor {
+        Actor::Seat(seat) => {
             if let Some(project) = project_id(scope) {
                 super::validate_seat_membership(transaction, project, seat)?;
+            } else {
+                let exists: bool = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM seats WHERE id=?1)",
+                    [seat.to_string()],
+                    |row| row.get(0),
+                )?;
+                if !exists {
+                    return Err(super::StoreError::UserModelNotAuthorized);
+                }
             }
             Ok(())
         }
-        (Actor::Seat(_), _) | (Actor::User | Actor::System, Some(_)) => {
-            Err(super::StoreError::UserModelNotAuthorized)
-        }
-        (Actor::User | Actor::System, None) => Ok(()),
+        Actor::User | Actor::System => Ok(()),
     }
 }
 
