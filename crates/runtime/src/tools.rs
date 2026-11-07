@@ -94,6 +94,13 @@ pub(crate) fn host_tool_registrations_with_user_root(
 pub type ToolFuture<'a> =
     Pin<Box<dyn Future<Output = Result<ToolOutcome, ToolFailure>> + Send + 'a>>;
 
+pub(crate) fn tool_error(code: &str, message: impl Into<String>) -> ToolOutcome {
+    ToolOutcome::Error {
+        code: code.to_owned(),
+        message: message.into(),
+    }
+}
+
 /// Safe tool execution failure. Runtime deliberately maps it to a generic persisted error.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("tool execution failed")]
