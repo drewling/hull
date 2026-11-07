@@ -271,11 +271,7 @@ fn dispatch_input(h: &Harness) -> WakeDispatchInput {
     WakeDispatchInput {
         project: h.project,
         wake: h.wake.clone(),
-        claim_command_id: CommandId::new(),
         generate_command_id: CommandId::new(),
-        holder: format!("runtime:wake:{}", h.wake.id),
-        now: Timestamp::from_utc(chrono::Utc::now()),
-        expires_at: Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(30)),
         route: Some(h.route.clone()),
         route_source: Some(SourceRevision::new(
             ProjectRelativePath::new("routes/wake-test.toml").unwrap(),
@@ -287,7 +283,7 @@ fn dispatch_input(h: &Harness) -> WakeDispatchInput {
 }
 
 #[tokio::test]
-async fn missing_execution_input_is_unavailable_before_wake_claim() {
+async fn missing_execution_input_leaves_wake_pending() {
     let h = harness(false, false).await;
     let input = dispatch_input(&h);
     let outcome = h.runtime.dispatch_wake(input.clone()).await.unwrap();
@@ -299,22 +295,13 @@ async fn missing_execution_input_is_unavailable_before_wake_claim() {
         }
     ));
     assert_eq!(h.provider.calls.load(Ordering::SeqCst), 0);
-    let claim = h
+    let pending = h
         .runtime
-        .claim_wake(
-            input.claim_command_id,
-            h.project,
-            h.wake.id,
-            input.holder.clone(),
-            input.now,
-            input.expires_at,
-        )
+        .pending_wakes_due(h.project, Timestamp::now(), 16)
         .await
         .unwrap();
-    h.runtime
-        .release_owner(h.project, claim.lease.fence, input.holder)
-        .await
-        .unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].id, h.wake.id);
     h.runtime
         .shutdown(hull_runtime::ShutdownMode::Drain)
         .await
@@ -322,7 +309,7 @@ async fn missing_execution_input_is_unavailable_before_wake_claim() {
 }
 
 #[tokio::test]
-async fn wake_dispatch_uses_authored_input_and_claimed_owner_fence() {
+async fn wake_dispatch_uses_authored_input_and_admits_generation() {
     let h = harness(true, false).await;
     let before = h
         .runtime

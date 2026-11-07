@@ -32,6 +32,7 @@ pub struct EventEnvelope {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum JournalScope {
     Project(Scope),
+    Host,
     OwnerGlobal,
 }
 
@@ -40,7 +41,7 @@ impl JournalScope {
     pub const fn project_scope(&self) -> Option<&Scope> {
         match self {
             Self::Project(scope) => Some(scope),
-            Self::OwnerGlobal => None,
+            Self::Host | Self::OwnerGlobal => None,
         }
     }
 
@@ -48,7 +49,7 @@ impl JournalScope {
     pub const fn project(&self) -> Option<ProjectId> {
         match self {
             Self::Project(scope) => Some(scope.project()),
-            Self::OwnerGlobal => None,
+            Self::Host | Self::OwnerGlobal => None,
         }
     }
 }
@@ -71,6 +72,13 @@ impl Serialize for JournalScope {
 
                 let mut marker = serializer.serialize_struct("JournalScope", 1)?;
                 marker.serialize_field("kind", "owner_global")?;
+                marker.end()
+            }
+            Self::Host => {
+                use serde::ser::SerializeStruct;
+
+                let mut marker = serializer.serialize_struct("JournalScope", 1)?;
+                marker.serialize_field("kind", "host")?;
                 marker.end()
             }
         }
@@ -129,6 +137,11 @@ impl<'de> Deserialize<'de> for JournalScope {
                 && object.get("kind").and_then(serde_json::Value::as_str) == Some("owner_global")
             {
                 return Ok(Self::OwnerGlobal);
+            }
+            if object.len() == 1
+                && object.get("kind").and_then(serde_json::Value::as_str) == Some("host")
+            {
+                return Ok(Self::Host);
             }
             return Err(serde::de::Error::custom(
                 "malformed or ambiguous journal scope marker",
@@ -458,33 +471,6 @@ pub enum DomainEvent {
         wake: crate::WakeId,
         task: crate::TaskId,
     },
-    FileWriteIntent {
-        path: ProjectRelativePath,
-        expected_hash: Option<crate::ContentHash>,
-        new_hash: crate::ContentHash,
-    },
-    FileWriteSettled {
-        command: CommandId,
-        project: crate::ProjectId,
-        run: RunId,
-        path: ProjectRelativePath,
-        new_hash: crate::ContentHash,
-        status: FileWriteStatus,
-        observed_hash: Option<crate::ContentHash>,
-        conflict_reason: Option<FileWriteConflictReason>,
-    },
-    FileWriteBatchIntent {
-        batch: CommandId,
-        member: CommandId,
-        path: ProjectRelativePath,
-        expected_hash: Option<crate::ContentHash>,
-        new_hash: Option<crate::ContentHash>,
-    },
-    FileWriteBatchSettled {
-        batch: CommandId,
-        outcome: FileWriteBatchOutcome,
-        members: Vec<FileWriteBatchMemberOutcome>,
-    },
     DecisionCreated {
         snapshot: DecisionSnapshot,
     },
@@ -590,6 +576,19 @@ mod journal_scope_tests {
     }
 
     #[test]
+    fn host_journal_scope_uses_a_distinct_explicit_marker() {
+        assert_eq!(
+            serde_json::to_string(&JournalScope::Host).unwrap(),
+            r#"{"kind":"host"}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<JournalScope>(r#"{"kind":"host"}"#).unwrap(),
+            JournalScope::Host
+        );
+        assert_eq!(JournalScope::Host.project(), None);
+    }
+
+    #[test]
     fn user_model_change_is_a_typed_owner_global_journal_event() {
         let model = UserModelId::new();
         let change = UserModelChange {
@@ -619,41 +618,6 @@ mod journal_scope_tests {
         );
         assert_eq!(JournalScope::OwnerGlobal.project(), None);
     }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FileWriteStatus {
-    Installed,
-    Conflict,
-    MissingStage,
-    CorruptStage,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FileWriteBatchOutcome {
-    Installed,
-    RolledBack,
-    Conflict,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct FileWriteBatchMemberOutcome {
-    pub command: CommandId,
-    pub path: ProjectRelativePath,
-    pub new_hash: Option<crate::ContentHash>,
-    pub observed_hash: Option<crate::ContentHash>,
-    pub conflict_reason: Option<FileWriteConflictReason>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FileWriteConflictReason {
-    TargetChanged,
-    PostInstallHashMismatch,
-    ProjectRootChanged,
-    SourceRevisionChanged,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

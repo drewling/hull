@@ -1,7 +1,7 @@
 use crate::{
     Actor, CommandId, CreateMissionInput, CreatePodInput, CreateSliceInput, CreateWorkInput,
-    OwnerFence, PodId, ProjectId, RenamePodInput, RunId, Runtime, RuntimeCommand, RuntimeError,
-    SeatId, SetSeatPodInput, ToolCall, ToolOutcome,
+    OwnerFence, PodId, ProjectId, ProjectSeatCursor, RenamePodInput, RunId, Runtime,
+    RuntimeCommand, RuntimeError, SeatId, SetSeatPodInput, StoreError, ToolCall, ToolOutcome,
 };
 use hull_core::{
     ContentBlock, Message, MessageId, MissionId, ProjectRelativePath, QueueItemId, Role, Scope,
@@ -16,17 +16,36 @@ const PROJECT_SEAT_PLAN_RESULT_LIMIT_BYTES: usize = 64 * 1024;
 pub(super) async fn list_project_seats(
     runtime: &Runtime,
     project: ProjectId,
+    call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Arguments {
+        cursor: Option<ProjectSeatCursor>,
+    }
+
     if cancellation.is_cancelled() {
         return ToolOutcome::Cancelled;
     }
-    let roster = match runtime
-        .project_roster(project, PROJECT_SEAT_LOOKUP_LIMIT)
+    let Ok(arguments) = serde_json::from_value::<Arguments>(call.arguments().clone()) else {
+        return ToolOutcome::Error {
+            code: "invalid_arguments".into(),
+            message: "pass the previous project.list_seats next_cursor unchanged".into(),
+        };
+    };
+    let page = match runtime
+        .project_seat_page(project, arguments.cursor, PROJECT_SEAT_LOOKUP_LIMIT)
         .await
     {
-        Ok(roster) if roster.project.id == project => roster,
-        Ok(_) | Err(_) => {
+        Ok(page) => page,
+        Err(RuntimeError::Store(StoreError::InvalidProjectRosterCursor)) => {
+            return ToolOutcome::Error {
+                code: "invalid_project_roster_cursor".into(),
+                message: "pass the previous project.list_seats next_cursor unchanged".into(),
+            };
+        }
+        Err(_) => {
             return ToolOutcome::Error {
                 code: "project_roster_unavailable".into(),
                 message: "the current project roster is unavailable".into(),
@@ -36,7 +55,8 @@ pub(super) async fn list_project_seats(
     if cancellation.is_cancelled() {
         return ToolOutcome::Cancelled;
     }
-    let seats = roster
+    let truncated = page.next_cursor.is_some();
+    let seats = page
         .seats
         .into_iter()
         .filter(|seat| seat.project == project)
@@ -51,7 +71,8 @@ pub(super) async fn list_project_seats(
         .collect::<Vec<_>>();
     let result = serde_json::json!({
         "seats": seats,
-        "truncated": roster.has_more
+        "truncated": truncated,
+        "next_cursor": page.next_cursor
     });
     match serde_json::to_string(&result) {
         Ok(text) => ToolOutcome::Success {

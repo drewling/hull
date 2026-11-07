@@ -925,7 +925,7 @@ async fn runtime_disconnect_after_server_receipt_is_unknown_and_not_replayed_aft
     )
     .unwrap();
     let recovery = reopened_store_observer
-        .startup_recovery_snapshot(project, 100)
+        .startup_recovery_snapshot(project)
         .unwrap();
     assert!(
         !reopened_store_observer

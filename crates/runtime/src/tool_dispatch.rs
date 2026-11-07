@@ -2,8 +2,8 @@ use super::bounded_process::{ProcessRunConfig, run_bounded_process};
 use super::hook_runtime::PreToolUseRejection;
 use super::project_shell::validate_project_shell_arguments;
 use super::{
-    MAX_PROJECT_FILE_BYTES, NativeSearchContext, PreToolUseSpec, Runtime, RuntimeError, StoreError,
-    ToolExecutionContext, ToolFailure, tool_outcome_class,
+    NativeSearchContext, PreToolUseSpec, Runtime, RuntimeError, StoreError, ToolExecutionContext,
+    ToolFailure, tool_outcome_class,
 };
 use crate::team_composition;
 use crate::{
@@ -258,15 +258,16 @@ impl Runtime {
                 .await;
             let hook_result = match hook_result {
                 Ok(result) => result,
-                Err(error @ RuntimeError::Provider(ProviderError::Cancelled)) => {
-                    self.record_tool_call_not_dispatched(
-                        context,
-                        attempt,
-                        &call,
-                        ToolCallNoDispatchOutcome::Cancelled,
-                    )
-                    .await?;
-                    return Err(error);
+                Err(RuntimeError::Provider(ProviderError::Cancelled)) => {
+                    return self
+                        .not_dispatched_result(
+                            context,
+                            attempt,
+                            &call,
+                            ToolCallNoDispatchOutcome::Cancelled,
+                            ToolOutcome::Cancelled,
+                        )
+                        .await;
                 }
                 Err(RuntimeError::InvalidToolArguments) => {
                     return self
@@ -370,6 +371,18 @@ impl Runtime {
         } else {
             None
         };
+
+        if cancellation.is_cancelled() {
+            return self
+                .not_dispatched_result(
+                    context,
+                    attempt,
+                    &call,
+                    ToolCallNoDispatchOutcome::Cancelled,
+                    ToolOutcome::Cancelled,
+                )
+                .await;
+        }
 
         let arguments = serde_json::to_vec(call.arguments())
             .map_err(|_| RuntimeError::CommandPayloadEncoding)?;
@@ -687,7 +700,7 @@ impl Runtime {
             )
             .await
         } else if let ToolBackend::ProjectListSeats { project } = &registration.backend {
-            team_composition::list_project_seats(self, *project, cancellation.clone()).await
+            team_composition::list_project_seats(self, *project, &call, cancellation.clone()).await
         } else if let ToolBackend::ProjectListMissions { project } = &registration.backend {
             team_composition::list_project_missions(self, *project, cancellation.clone()).await
         } else if let ToolBackend::ProjectCreateMission { project } = &registration.backend {
@@ -1090,28 +1103,32 @@ impl Runtime {
             )
             .await
         {
-            Ok(Some(result)) => project_mutation::staged_write_outcome(&result),
+            Ok(Some(result)) => project_mutation::project_write_outcome(&result),
             Ok(None) => ToolOutcome::Error {
                 code: "write_conflict".into(),
                 message: "project file changed before the write could be installed".into(),
             },
-            Err(RuntimeError::Provider(ProviderError::Cancelled)) => ToolOutcome::Unknown {
+            Err(project_mutation::ProjectMutationWriteError::Runtime(RuntimeError::Provider(
+                ProviderError::Cancelled,
+            ))) => ToolOutcome::Unknown {
                 reason: "write was admitted but did not start".into(),
             },
-            Err(RuntimeError::EffectOutcomeUncertain) => ToolOutcome::Unknown {
-                reason: "project write installation outcome requires reconciliation".into(),
+            Err(project_mutation::ProjectMutationWriteError::Runtime(
+                RuntimeError::EffectOutcomeUncertain,
+            )) => ToolOutcome::Unknown {
+                reason: "project write may have completed; check the file before retrying".into(),
             },
-            Err(RuntimeError::Store(error))
-                if error.is_kind(&StoreError::InvalidStagedWritePath) =>
-            {
-                ToolOutcome::Error {
-                    code: "invalid_path".into(),
-                    message: "project-relative path or root is invalid".into(),
-                }
-            }
-            Err(_) => ToolOutcome::Error {
-                code: "write_prepare_failed".into(),
-                message: "project write could not be staged".into(),
+            Err(project_mutation::ProjectMutationWriteError::InvalidPath) => ToolOutcome::Error {
+                code: "invalid_path".into(),
+                message: "project-relative path or root is invalid".into(),
+            },
+            Err(project_mutation::ProjectMutationWriteError::Io) => ToolOutcome::Error {
+                code: "write_failed".into(),
+                message: "project file could not be atomically replaced".into(),
+            },
+            Err(project_mutation::ProjectMutationWriteError::Runtime(_)) => ToolOutcome::Error {
+                code: "write_failed".into(),
+                message: "project file could not be written".into(),
             },
         }
     }
@@ -1304,10 +1321,8 @@ fn validate_tool_backend(
     if matches!(backend, ToolBackend::ProjectEdit { .. })
         && (call.arguments()["old_string"]
             .as_str()
-            .is_none_or(|value| value.is_empty() || value.len() > MAX_PROJECT_FILE_BYTES)
-            || call.arguments()["new_string"]
-                .as_str()
-                .is_none_or(|value| value.len() > MAX_PROJECT_FILE_BYTES)
+            .is_none_or(str::is_empty)
+            || call.arguments()["new_string"].as_str().is_none()
             || call
                 .arguments()
                 .get("replace_all")
@@ -1323,6 +1338,35 @@ mod validation_tests {
     use super::*;
     use hull_core::{Generation, OwnerFence, RunId, Scope, SeatId, TaskId, ToolCallId};
     use serde_json::json;
+
+    #[test]
+    fn project_edit_accepts_old_and_new_strings_above_one_mebibyte() {
+        let project = ProjectId::new();
+        let context = RunContext::new(
+            RunId::new(),
+            TaskId::new(),
+            Scope::new(project, None, None).expect("valid project scope"),
+            OwnerFence::new(SeatId::new(), Generation::FIRST),
+            Vec::new(),
+        );
+        let large_text = "x".repeat(1024 * 1024 + 1);
+        let call = ToolCall::new(
+            ToolCallId::new(),
+            "project.edit",
+            json!({
+                "path": "large.txt",
+                "old_string": large_text.clone(),
+                "new_string": large_text
+            }),
+        )
+        .expect("valid edit tool call");
+        let backend = ToolBackend::ProjectEdit {
+            project,
+            root: PathBuf::from("project"),
+        };
+
+        assert!(validate_tool_backend(&backend, &context, &call).is_ok());
+    }
 
     #[test]
     fn own_routine_backend_is_scoped_to_its_project() {

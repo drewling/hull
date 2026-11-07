@@ -3,7 +3,6 @@ use crate::{
     RouteId, RouteRegistry, Runtime, RuntimeError, ToolDispatchMode,
 };
 use hull_core::{AttemptId, RunId, Scope, Timestamp};
-use hull_store::WakeGenerateAdmission;
 use std::collections::HashSet;
 
 type CandidateRoute = (AttemptId, Route, ProviderRegistration);
@@ -15,7 +14,6 @@ pub(super) struct RoutePreparationInput<'a> {
     pub(super) route_id: &'a RouteId,
     pub(super) route_source: &'a hull_core::SourceRevision,
     pub(super) route_plan: Option<&'a [(AttemptId, RouteId)]>,
-    pub(super) wake_admission: Option<&'a WakeGenerateAdmission>,
     pub(super) tool_dispatch: ToolDispatchMode,
     pub(super) route_registry: Option<&'a RouteRegistry>,
 }
@@ -65,10 +63,7 @@ impl Runtime {
         let expiry = Timestamp::from_utc(
             chrono::Utc::now() + chrono::Duration::seconds(OWNER_LEASE_SECONDS),
         );
-        let admission_holder = input.wake_admission.map_or_else(
-            || format!("hull-runtime:pid:{}:{}", std::process::id(), input.run),
-            |wake| wake.holder.clone(),
-        );
+        let admission_holder = format!("hull-runtime:pid:{}:{}", std::process::id(), input.run);
 
         Ok(PreparedGenerationRoutes {
             route: primary.route,

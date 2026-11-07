@@ -1,8 +1,6 @@
 use crate::{Runtime, RuntimeError};
-use hull_core::{
-    ContentBlock, ContentHash, OwnerFence, ProjectId, ProjectRelativePath, RunContext, ToolOutcome,
-};
-use hull_store::{FileWriteReceipt, ProjectMutationCapture, StagedWriteRecord};
+use hull_core::{ContentHash, OwnerFence, ProjectId, ProjectRelativePath, RunContext};
+use hull_store::{ProjectFileWriteError, ProjectMutationAfterImage, atomic_replace_project_file};
 use std::{
     io::{Cursor, Read, Seek},
     path::PathBuf,
@@ -19,26 +17,29 @@ pub(crate) struct ProjectMutationContext {
 }
 
 pub(crate) struct ProjectMutationWriteResult {
-    pub(crate) record: StagedWriteRecord,
+    pub(crate) path: ProjectRelativePath,
+    pub(crate) new_hash: ContentHash,
     pub(crate) undo_unavailable: bool,
 }
 
-struct StagedProjectWriteInput<R> {
-    project: ProjectId,
-    root: PathBuf,
-    mutation: ProjectMutationContext,
-    path: ProjectRelativePath,
-    expected_hash: Option<ContentHash>,
-    after: R,
+#[derive(Debug)]
+pub(crate) enum ProjectMutationWriteError {
+    Runtime(RuntimeError),
+    InvalidPath,
+    Io,
 }
 
-struct PreparedProjectWriteInstall {
-    project: ProjectId,
-    root: PathBuf,
-    context: ProjectMutationContext,
-    path: ProjectRelativePath,
-    capture: ProjectMutationCapture,
-    prepared: FileWriteReceipt,
+impl From<RuntimeError> for ProjectMutationWriteError {
+    fn from(error: RuntimeError) -> Self {
+        match error {
+            RuntimeError::Store(error)
+                if error.is_kind(&hull_store::StoreError::InvalidProjectFilePath) =>
+            {
+                Self::InvalidPath
+            }
+            error => Self::Runtime(error),
+        }
+    }
 }
 
 impl ProjectMutationContext {
@@ -52,8 +53,8 @@ impl ProjectMutationContext {
 }
 
 impl Runtime {
-    /// Captures this round's first before-image, then installs the project file through Store's
-    /// durable staged-write protocol. Repeated writes to one path retain the original before-image.
+    /// Captures this round's first before-image, then atomically replaces one project file.
+    /// Repeated writes to one path retain the original before-image.
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn write_project_file_for_turn(
         &self,
@@ -64,7 +65,7 @@ impl Runtime {
         expected_hash: Option<ContentHash>,
         bytes: Vec<u8>,
         cancellation: CancellationToken,
-    ) -> Result<Option<ProjectMutationWriteResult>, RuntimeError> {
+    ) -> Result<Option<ProjectMutationWriteResult>, ProjectMutationWriteError> {
         self.write_project_file_from_reader_for_turn(
             project,
             root,
@@ -77,10 +78,9 @@ impl Runtime {
         .await
     }
 
-    /// Captures and installs a project mutation from a seekable output without materializing the
-    /// after-image in memory. It shares the ordinary single-file capture, conflict, and recovery
-    /// path with byte-backed project writes.
+    /// Captures and atomically installs a project mutation from a seekable output.
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_lines)] // Admission, before-image capture, hash checks, and install outcomes stay ordered here.
     pub(crate) async fn write_project_file_from_reader_for_turn<R>(
         &self,
         project: ProjectId,
@@ -90,15 +90,15 @@ impl Runtime {
         expected_hash: Option<ContentHash>,
         after: R,
         cancellation: CancellationToken,
-    ) -> Result<Option<ProjectMutationWriteResult>, RuntimeError>
+    ) -> Result<Option<ProjectMutationWriteResult>, ProjectMutationWriteError>
     where
         R: Read + Seek + Send + 'static,
     {
         let _admission = self.project_write_admission_gate(project).await;
         if cancellation.is_cancelled() {
-            return Err(RuntimeError::Provider(
+            return Err(ProjectMutationWriteError::Runtime(RuntimeError::Provider(
                 hull_providers::ProviderError::Cancelled,
-            ));
+            )));
         }
         let run = context.run.run;
         let fence = context.fence();
@@ -120,8 +120,6 @@ impl Runtime {
             })
             .await?;
 
-        // Even calls without an explicit expected hash use the observed hash. This makes the
-        // before-image and the installed write refer to the same file version.
         if expected_hash
             .as_ref()
             .is_some_and(|expected| Some(expected) != capture.observed_hash.as_ref())
@@ -130,144 +128,83 @@ impl Runtime {
                 .await;
             return Ok(None);
         }
-        let input = StagedProjectWriteInput {
-            project,
-            root,
-            mutation: context.clone(),
-            path,
-            expected_hash: capture.observed_hash.clone(),
-            after,
-        };
-        let prepared = self.prepare_staged_project_write(input, capture).await?;
         if cancellation.is_cancelled() {
-            return Err(RuntimeError::EffectOutcomeUncertain);
+            self.discard_capture_if_new(project, context, &path, capture.newly_captured)
+                .await;
+            return Err(ProjectMutationWriteError::Runtime(RuntimeError::Provider(
+                hull_providers::ProviderError::Cancelled,
+            )));
         }
-        self.install_project_write_for_turn(prepared).await
-    }
 
-    async fn prepare_staged_project_write<R>(
-        &self,
-        input: StagedProjectWriteInput<R>,
-        capture: ProjectMutationCapture,
-    ) -> Result<PreparedProjectWriteInstall, RuntimeError>
-    where
-        R: Read + Seek + Send + 'static,
-    {
-        let StagedProjectWriteInput {
-            project,
-            root,
-            mutation,
-            path,
-            expected_hash,
-            after,
-        } = input;
-        let command_id = hull_core::CommandId::new();
-        let run = mutation.run.run;
-        let fence = mutation.fence();
-        let tool_round = mutation.tool_round;
-        let store_root = root.clone();
-        let store_path = path.clone();
-        let prepared = if capture.undo_unavailable_on_install {
-            self.store_call(move |store| {
-                store.prepare_staged_write_for_mutation_round_from_reader(
-                    command_id,
-                    store_root,
-                    project,
-                    run,
-                    store_path,
-                    expected_hash,
-                    after,
-                    fence,
-                    tool_round,
-                )
-            })
-            .await
-        } else {
-            self.store_call(move |store| {
-                store.prepare_staged_write_from_reader(
-                    command_id,
-                    store_root,
-                    project,
-                    run,
-                    store_path,
-                    expected_hash,
-                    after,
-                    fence,
-                )
-            })
-            .await
+        let write_root = root.clone();
+        let write_path = path.clone();
+        let observed_hash = capture.observed_hash.clone();
+        let installed = tokio::task::spawn_blocking(move || {
+            atomic_replace_project_file(
+                &write_root,
+                &write_path,
+                observed_hash.as_ref(),
+                Some(after),
+            )
+        })
+        .await
+        .map_err(|_| ProjectMutationWriteError::Runtime(RuntimeError::EffectOutcomeUncertain))?;
+
+        let Some(new_hash) = (match installed {
+            Ok(hash) => hash,
+            Err(ProjectFileWriteError::Conflict) => {
+                self.discard_capture_if_new(project, context, &path, capture.newly_captured)
+                    .await;
+                return Ok(None);
+            }
+            Err(ProjectFileWriteError::InvalidPath) => {
+                self.discard_capture_if_new(project, context, &path, capture.newly_captured)
+                    .await;
+                return Err(ProjectMutationWriteError::InvalidPath);
+            }
+            Err(ProjectFileWriteError::Io) => {
+                self.discard_capture_if_new(project, context, &path, capture.newly_captured)
+                    .await;
+                return Err(ProjectMutationWriteError::Io);
+            }
+        }) else {
+            return Err(ProjectMutationWriteError::Io);
         };
-        match prepared {
-            Ok(prepared) => Ok(PreparedProjectWriteInstall {
-                project,
-                root,
-                context: mutation,
-                path,
-                capture,
-                prepared,
-            }),
-            Err(error) => {
-                self.discard_capture_if_new(project, &mutation, &path, capture.newly_captured)
-                    .await;
-                Err(error)
-            }
-        }
-    }
 
-    async fn install_project_write_for_turn(
-        &self,
-        input: PreparedProjectWriteInstall,
-    ) -> Result<Option<ProjectMutationWriteResult>, RuntimeError> {
-        let PreparedProjectWriteInstall {
-            project,
-            root,
-            context,
-            path,
-            capture,
-            prepared,
-        } = input;
-        let run = context.run.run;
-        let fence = context.fence();
-        let seat = fence.seat;
-        let tool_round = context.tool_round;
-        let installed = self
-            .store_call(move |store| store.install_staged_write(root, prepared.command_id, fence))
-            .await;
-        match installed {
-            Ok(record) if record.status == hull_core::FileWriteStatus::Installed => {
-                let completed_path = record.path.clone();
-                let after_hash = record.new_hash.clone();
-                if capture.snapshot_available {
-                    self.store_call(move |store| {
-                        store.complete_project_mutation_snapshot(
-                            project,
-                            run,
-                            seat,
-                            tool_round,
-                            &completed_path,
-                            &after_hash,
-                            fence,
-                        )
-                    })
-                    .await
-                    .map_err(|_| RuntimeError::EffectOutcomeUncertain)?;
-                }
-                Ok(Some(ProjectMutationWriteResult {
-                    record,
-                    undo_unavailable: !capture.snapshot_available
-                        || capture.undo_unavailable_on_install,
-                }))
-            }
-            Ok(record) => {
-                self.discard_capture_if_new(project, &context, &path, capture.newly_captured)
-                    .await;
-                Ok(Some(ProjectMutationWriteResult {
-                    record,
-                    undo_unavailable: false,
-                }))
-            }
-            Err(_) => Err(RuntimeError::EffectOutcomeUncertain),
+        if capture.snapshot_available {
+            let image = ProjectMutationAfterImage {
+                path: path.clone(),
+                after_hash: Some(new_hash.clone()),
+            };
+            self.store_call(move |store| {
+                store.complete_project_mutation_snapshots(
+                    project,
+                    run,
+                    seat,
+                    tool_round,
+                    std::slice::from_ref(&image),
+                    fence,
+                )
+            })
+            .await
+            .map_err(|_| {
+                ProjectMutationWriteError::Runtime(RuntimeError::EffectOutcomeUncertain)
+            })?;
+        } else if capture.undo_unavailable_on_install {
+            self.store_call(move |store| {
+                store.mark_project_mutation_undo_unavailable(project, run, seat, tool_round, fence)
+            })
+            .await
+            .map_err(|_| {
+                ProjectMutationWriteError::Runtime(RuntimeError::EffectOutcomeUncertain)
+            })?;
         }
+
+        Ok(Some(ProjectMutationWriteResult {
+            path,
+            new_hash,
+            undo_unavailable: !capture.snapshot_available || capture.undo_unavailable_on_install,
+        }))
     }
 
     async fn discard_capture_if_new(
@@ -293,28 +230,17 @@ impl Runtime {
     }
 }
 
-pub(crate) fn staged_write_outcome(result: &ProjectMutationWriteResult) -> ToolOutcome {
-    let record = &result.record;
-    match record.status {
-        hull_core::FileWriteStatus::Installed => ToolOutcome::Success {
-            content: vec![ContentBlock::Text {
-                text: if result.undo_unavailable {
-                    format!(
-                        "installed {} {}; undo is unavailable for this tool round because a complete before-image was not retained",
-                        record.path, record.new_hash
-                    )
-                } else {
-                    format!("installed {} {}", record.path, record.new_hash)
-                },
-            }],
-        },
-        hull_core::FileWriteStatus::Conflict => ToolOutcome::Error {
-            code: "write_conflict".into(),
-            message: "project file changed before the write could be installed".into(),
-        },
-        _ => ToolOutcome::Error {
-            code: "write_stage_invalid".into(),
-            message: "project write stage is unavailable or corrupt".into(),
-        },
+pub(crate) fn project_write_outcome(result: &ProjectMutationWriteResult) -> hull_core::ToolOutcome {
+    hull_core::ToolOutcome::Success {
+        content: vec![hull_core::ContentBlock::Text {
+            text: if result.undo_unavailable {
+                format!(
+                    "installed {} {}; undo is unavailable for this tool round because a complete before-image was not retained",
+                    result.path, result.new_hash
+                )
+            } else {
+                format!("installed {} {}", result.path, result.new_hash)
+            },
+        }],
     }
 }

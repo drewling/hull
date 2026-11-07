@@ -1,15 +1,14 @@
 use super::{
     Actor, AggregateId, AttemptId, CommandId, CommitReceipt, ContentHash, DomainEvent, EventCursor,
-    EventEnvelope, Generation, OwnerFence, ProjectId, QueueItemId, RunId, SeatId, Store,
-    StoreError, TaskId, append_event, next_aggregate_version, parse_id, payload_hash,
-    replay_receipt, save_receipt,
+    EventEnvelope, OwnerFence, ProjectId, QueueItemId, RunId, SeatId, Store, StoreError, TaskId,
+    append_event, next_aggregate_version, parse_id, payload_hash, replay_receipt, save_receipt,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
 mod no_dispatch;
 
-/// The exact Store evidence Runtime observed when whole-work completion succeeded.
+/// Request context for admitting a follow-up after Runtime observes whole-work completion.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CompletedOutcomeLandingInput {
     pub command_id: CommandId,
@@ -107,7 +106,8 @@ fn admit_landing_in_transaction(
         return Err(StoreError::InvalidTransition);
     }
 
-    validate_landing_binding(transaction, input, project)?;
+    let (task, item) = validate_landing_binding(transaction, input, project)?;
+    validate_completion_receipt(transaction, input, project, task, item)?;
     let version = next_aggregate_version(transaction, "attempt", &input.attempt.to_string())?;
     let cursor = append_event(
         transaction,
@@ -122,13 +122,11 @@ fn admit_landing_in_transaction(
         },
     )?;
     let changed = transaction.execute(
-        "UPDATE attempts SET provider_dispatch_certainty='may_have_dispatched' WHERE run_id=?1 AND attempt_id=?2 AND state='running' AND owner_seat=?3 AND owner_generation=?4",
+        "UPDATE attempts SET provider_dispatch_certainty='may_have_dispatched' WHERE run_id=?1 AND attempt_id=?2 AND state='running' AND owner_seat=?3 AND EXISTS(SELECT 1 FROM runs WHERE id=?1 AND state='running' AND current_attempt_id=?2)",
         params![
             input.run.to_string(),
             input.attempt.to_string(),
             input.fence.seat.to_string(),
-            i64::try_from(input.fence.generation.get())
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
         ],
     )?;
     if changed != 1 {
@@ -164,8 +162,7 @@ fn validate_landing_binding(
     transaction: &Transaction<'_>,
     input: &CompletedOutcomeLandingInput,
     project: ProjectId,
-) -> Result<(), StoreError> {
-    super::validate_fence(transaction, input.fence)?;
+) -> Result<(TaskId, QueueItemId), StoreError> {
     let run_row: Option<RunRow> = transaction
         .query_row(
             "SELECT project_id,state,task_id,source_queue_item_id,current_attempt_id FROM runs WHERE id=?1",
@@ -185,25 +182,17 @@ fn validate_landing_binding(
     let task = parse_id::<TaskId>(&task_text)?;
     let source = source_text.ok_or(StoreError::WrongOwner)?;
     let item = parse_id::<QueueItemId>(&source)?;
-    let attempt_row: Option<(String, String, i64)> = transaction
+    let attempt_row: Option<(String, String)> = transaction
         .query_row(
-            "SELECT state,owner_seat,owner_generation FROM attempts WHERE run_id=?1 AND attempt_id=?2",
+            "SELECT state,owner_seat FROM attempts WHERE run_id=?1 AND attempt_id=?2",
             params![input.run.to_string(), input.attempt.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
-    let Some((attempt_state, owner_text, generation)) = attempt_row else {
+    let Some((attempt_state, owner_text)) = attempt_row else {
         return Err(StoreError::AttemptNotFound);
     };
-    let stored_fence = OwnerFence::new(
-        parse_id::<SeatId>(&owner_text)?,
-        Generation::new(
-            u64::try_from(generation)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-        )
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-    );
-    if attempt_state != "running" || stored_fence != input.fence {
+    if attempt_state != "running" || parse_id::<SeatId>(&owner_text)? != input.fence.seat {
         return Err(StoreError::WrongOwner);
     }
 
@@ -254,11 +243,10 @@ fn validate_landing_binding(
         return Err(StoreError::WrongOwner);
     }
 
-    validate_completion_receipt(transaction, input, project, task, item)?;
-    Ok(())
+    Ok((task, item))
 }
 
-fn validate_completion_receipt(
+pub(super) fn validate_completion_receipt(
     transaction: &Transaction<'_>,
     input: &CompletedOutcomeLandingInput,
     project: ProjectId,
@@ -359,7 +347,7 @@ mod tests {
     use super::{CompletedOutcomeLandingInput, Store};
     use crate::{CreateWorkInput, RecordToolCallNotDispatchedInput};
     use hull_core::{
-        AttemptId, AttemptRouteSnapshot, CommandId, ContentHash, Generation, OwnerFence, ProjectId,
+        AttemptId, AttemptRouteSnapshot, CommandId, ContentHash, OwnerFence, ProjectId,
         ProjectRelativePath, QueueItemId, RunContext, RunId, Scope, SeatId, SourceRevision, TaskId,
         Timestamp, ToolActivityCategory, ToolCallId, ToolCallNoDispatchOutcome,
     };
@@ -368,8 +356,8 @@ mod tests {
     struct Fixture {
         _directory: TempDir,
         store: Store,
+        project: ProjectId,
         task: TaskId,
-        seat: SeatId,
         run: RunId,
         attempt: AttemptId,
         fence: OwnerFence,
@@ -458,8 +446,8 @@ mod tests {
         Fixture {
             _directory: directory,
             store,
+            project,
             task,
-            seat,
             run,
             attempt,
             fence,
@@ -520,7 +508,39 @@ mod tests {
     }
 
     #[test]
-    fn landing_admission_rejects_stale_revision_and_wrong_attempt_fence() {
+    fn one_completed_outcome_cannot_admit_a_second_landing_with_another_completion_id() {
+        let fixture = completed_fixture();
+        let first = fixture
+            .store
+            .admit_completed_outcome_landing(&input(&fixture, CommandId::new()))
+            .unwrap();
+        assert!(first.newly_admitted);
+        let first_cursor = first
+            .receipt
+            .last_cursor
+            .expect("admitted landing has an event cursor");
+
+        let mut second = input(&fixture, CommandId::new());
+        second.completion_command_id = CommandId::new();
+        assert!(
+            fixture
+                .store
+                .admit_completed_outcome_landing(&second)
+                .is_err()
+        );
+        assert!(
+            fixture
+                .store
+                .events_after(fixture.project, first_cursor, 1)
+                .unwrap()
+                .events
+                .is_empty(),
+            "a rejected retry must not append a second event"
+        );
+    }
+
+    #[test]
+    fn landing_admission_rejects_stale_revision_and_wrong_owner() {
         let fixture = completed_fixture();
         let rejects = |input: &CompletedOutcomeLandingInput| {
             fixture
@@ -533,15 +553,8 @@ mod tests {
         assert!(rejects(&stale));
 
         let mut wrong_fence = input(&fixture, CommandId::new());
-        wrong_fence.fence = OwnerFence::new(
-            fixture.seat,
-            Generation::new(fixture.fence.generation.get() + 1).unwrap(),
-        );
+        wrong_fence.fence = OwnerFence::new(SeatId::new(), fixture.fence.generation);
         assert!(rejects(&wrong_fence));
-
-        let mut wrong_completion = input(&fixture, CommandId::new());
-        wrong_completion.completion_command_id = CommandId::new();
-        assert!(rejects(&wrong_completion));
 
         fixture
             .store
@@ -554,6 +567,20 @@ mod tests {
             })
             .unwrap();
         assert!(rejects(&input(&fixture, CommandId::new())));
+    }
+
+    #[test]
+    fn landing_admission_rejects_a_noncurrent_attempt() {
+        let fixture = completed_fixture();
+        let mut input = input(&fixture, CommandId::new());
+        input.attempt = AttemptId::new();
+
+        assert!(
+            fixture
+                .store
+                .admit_completed_outcome_landing(&input)
+                .is_err()
+        );
     }
 
     #[test]
@@ -594,7 +621,10 @@ mod tests {
                 fixture.completion_command_id,
                 fixture.outcome_revision,
             );
-        assert!(changed_call.is_err());
+        assert!(matches!(
+            changed_call,
+            Err(crate::StoreError::CommandPayloadConflict)
+        ));
 
         let conflicting_outcome = fixture
             .store
@@ -632,7 +662,7 @@ mod tests {
     }
 
     #[test]
-    fn completed_work_no_dispatch_rejects_stale_or_unrelated_receipts() {
+    fn completed_work_no_dispatch_rejects_stale_or_unrelated_completion_evidence() {
         let fixture = completed_fixture();
         let call = ToolCallId::new();
         let record = |command_id, fence| RecordToolCallNotDispatchedInput {
@@ -669,10 +699,7 @@ mod tests {
                 .is_err()
         );
 
-        let wrong_fence = OwnerFence::new(
-            fixture.seat,
-            Generation::new(fixture.fence.generation.get() + 1).unwrap(),
-        );
+        let wrong_fence = OwnerFence::new(SeatId::new(), fixture.fence.generation);
         let wrong_owner = record(CommandId::new(), wrong_fence);
         assert!(
             fixture

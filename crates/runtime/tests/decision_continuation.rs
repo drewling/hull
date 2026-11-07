@@ -452,14 +452,11 @@ async fn runtime_decision_reads_bind_project_context_and_freeze_cursor_high_wate
 }
 
 #[test]
-fn local_user_decision_context_rejects_empty_and_over_limit_scope() {
+fn local_user_decision_context_requires_projects_and_accepts_large_scopes() {
     assert!(matches!(
         DecisionReadContext::for_local_user(Vec::new()),
         Err(RuntimeError::InvalidDecisionReadContext)
     ));
-    let too_many = (0..10_001).map(|_| ProjectId::new()).collect();
-    assert!(matches!(
-        DecisionReadContext::for_local_user(too_many),
-        Err(RuntimeError::InvalidDecisionReadContext)
-    ));
+    let many_projects = (0..10_001).map(|_| ProjectId::new()).collect();
+    assert!(DecisionReadContext::for_local_user(many_projects).is_ok());
 }

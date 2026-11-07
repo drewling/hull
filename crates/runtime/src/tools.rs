@@ -516,7 +516,7 @@ impl ToolRegistration {
         }
     }
 
-    /// Registers a staged-write tool bound to one project root.
+    /// Registers an atomic project-file write tool bound to one project root.
     #[must_use]
     pub fn project_file_write(project: ProjectId, root: impl Into<PathBuf>) -> Self {
         let schema = schema(
@@ -567,7 +567,7 @@ impl ToolRegistration {
         }
     }
 
-    /// Registers bounded ripgrep-backed project content search.
+    /// Registers ripgrep-backed project content search.
     #[must_use]
     pub fn project_grep(project: ProjectId, root: impl Into<PathBuf>) -> Self {
         let schema = schema(
@@ -581,7 +581,7 @@ impl ToolRegistration {
                     "case_insensitive": {"type": "boolean"},
                     "context": {"type": "integer"},
                     "output_mode": {"type": "string", "enum": ["files_with_matches", "content", "count"]},
-                    "head_limit": {"type": "integer"}
+                    "head_limit": {"type": "integer", "description": "Maximum results to return. Increase this value when the response reports omitted results."}
                 },
                 "required": ["pattern"],
                 "additionalProperties": false
@@ -596,7 +596,7 @@ impl ToolRegistration {
         }
     }
 
-    /// Registers bounded newest-first project path globbing.
+    /// Registers newest-first project path globbing.
     #[must_use]
     pub fn project_glob(project: ProjectId, root: impl Into<PathBuf>) -> Self {
         let schema = schema(
@@ -606,7 +606,7 @@ impl ToolRegistration {
                 "properties": {
                     "pattern": {"type": "string"},
                     "path": {"type": "string"},
-                    "head_limit": {"type": "integer"}
+                    "head_limit": {"type": "integer", "description": "Maximum results to return. Increase this value when the response reports omitted results."}
                 },
                 "required": ["pattern"],
                 "additionalProperties": false
@@ -621,7 +621,7 @@ impl ToolRegistration {
         }
     }
 
-    /// Registers a bounded, ignore-aware project directory tree with page continuation.
+    /// Registers an ignore-aware project directory tree.
     #[must_use]
     pub fn project_list_dir(project: ProjectId, root: impl Into<PathBuf>) -> Self {
         let schema = schema(
@@ -631,7 +631,7 @@ impl ToolRegistration {
                 "properties": {
                     "path": {"type": "string"},
                     "depth": {"type": "integer"},
-                    "max_entries": {"type": "integer"}
+                    "max_entries": {"type": "integer", "description": "Maximum entries to return. Increase this value when the response reports omitted entries."}
                 },
                 "additionalProperties": false
             }),
@@ -948,7 +948,20 @@ impl ToolRegistration {
             "project.list_seats",
             serde_json::json!({
                 "type": "object",
-                "properties": {},
+                "properties": {
+                    "cursor": {
+                        "type": ["object", "null"],
+                        "properties": {
+                            "project": {"type": "string"},
+                            "high_water": {"type": "integer"},
+                            "created_at": {"type": "string"},
+                            "seat": {"type": "string"}
+                        },
+                        "required": ["project", "high_water", "created_at", "seat"],
+                        "additionalProperties": false,
+                        "description": "Pass the previous page's next_cursor unchanged. It continues the roster as it existed at the first page's project event high-water; seats created later are excluded. Omit or pass null for the first page."
+                    }
+                },
                 "required": [],
                 "additionalProperties": false
             }),
@@ -1044,9 +1057,11 @@ impl ToolRegistration {
     /// completion or cancellation. Explicit deadlines have no Hull-defined 24-hour maximum and
     /// must fit the platform timer range.
     ///
-    /// Runtime resolves the root from the current project when the tool is invoked. The shell
-    /// command is provided by the model and is not subject to the fixed-executable argument
-    /// restrictions of [`Self::bounded_process`].
+    /// Runtime resolves the root from the current project when the tool is invoked. A `start`
+    /// returns its task ID immediately and may report `queued` while active process capacity is
+    /// occupied. Use that ID with `read` or `cancel`; queued tasks start when capacity is available.
+    /// The shell command is provided by the model and is not subject to the fixed-executable
+    /// argument restrictions of [`Self::bounded_process`].
     #[must_use]
     pub fn project_shell() -> Self {
         let schema = schema(
@@ -1054,13 +1069,20 @@ impl ToolRegistration {
             serde_json::json!({
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["run", "start", "read", "cancel"]},
+                    "action": {
+                        "type": "string",
+                        "enum": ["run", "start", "read", "cancel"],
+                        "description": "start returns a task_id immediately and may report queued while active process capacity is occupied. Use that task_id with read or cancel."
+                    },
                     "command": {"type": "string"},
                     "timeout_seconds": {
                         "type": "integer",
                         "description": "Optional positive whole-command deadline in seconds. Omit to run until completion or cancellation. No Hull-defined upper cap; platform timer range applies."
                     },
-                    "task_id": {"type": "string"},
+                    "task_id": {
+                        "type": "string",
+                        "description": "Use the task_id returned by start with read or cancel, including while its status is queued."
+                    },
                     "after_offset": {"type": "integer"},
                     "max_bytes": {"type": "integer"}
                 },
@@ -1375,8 +1397,16 @@ mod tests {
         assert_eq!(registration.backend.requires_project_lead(), Some(project));
         assert_eq!(registration.schema().schema["additionalProperties"], false);
         assert_eq!(
-            registration.schema().schema["properties"],
-            serde_json::json!({})
+            registration.schema().schema["properties"]["cursor"]["type"],
+            serde_json::json!(["object", "null"])
+        );
+        assert_eq!(
+            registration.schema().schema["properties"]["cursor"]["required"],
+            serde_json::json!(["project", "high_water", "created_at", "seat"])
+        );
+        assert_eq!(
+            registration.schema().schema["properties"]["cursor"]["additionalProperties"],
+            false
         );
     }
 

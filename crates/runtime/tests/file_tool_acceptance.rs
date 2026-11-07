@@ -435,17 +435,6 @@ async fn assert_file_effect_event_order(runtime: &Runtime, project: ProjectId, r
         matches!(event,
         hull_core::DomainEvent::EffectIntent { run: event_run, .. } if *event_run == run)
     });
-    let file_write_intent =
-        position(&|event| matches!(event, hull_core::DomainEvent::FileWriteIntent { .. }));
-    let file_write_settled = position(&|event| {
-        matches!(
-            event,
-            hull_core::DomainEvent::FileWriteSettled {
-                status: hull_core::FileWriteStatus::Installed,
-                ..
-            }
-        )
-    });
     let effect_settled = position(&|event| {
         matches!(
             event,
@@ -461,9 +450,7 @@ async fn assert_file_effect_event_order(runtime: &Runtime, project: ProjectId, r
             if *event_run == run)
     });
     assert!(proposal < effect_intent);
-    assert!(effect_intent < file_write_intent);
-    assert!(file_write_intent < file_write_settled);
-    assert!(file_write_settled < effect_settled);
+    assert!(effect_intent < effect_settled);
     assert!(effect_settled < tool_result_commit);
 }
 

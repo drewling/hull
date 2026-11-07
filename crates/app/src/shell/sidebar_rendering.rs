@@ -55,13 +55,18 @@ pub(super) fn project_list_rows(
             }),
     );
     if loading && projects.is_empty() {
-        rows = rows.children((0..3).map(|_| {
+        rows = rows.children([140., 104.].map(|width| {
             div()
                 .h(px(PROJECT_LIST_ROW_HEIGHT))
-                .px(px(16.))
+                .pl(px(34.))
                 .flex()
                 .items_center()
-                .child(div().w(px(140.)).h(px(META_SIZE)).bg(theme.hover))
+                .child(
+                    div()
+                        .w(px(width))
+                        .h(px(META_SIZE))
+                        .bg(theme.skeleton_fill()),
+                )
         }));
     } else if error && projects.is_empty() {
         let weak = shell.clone();

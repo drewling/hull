@@ -14,12 +14,12 @@ The Rust source defines concrete signatures. This index replaces the foundation'
 
 ## Cross-crate contracts
 
-The saved seat plan remains Store authority across compaction and restart. Re-read it for continuation rather than reconstructing it from a summary; the project's lead reads that same plan through `project.read_seat_plan`. Actual compaction and restart proof remains open in [Slice 12](../../missions/hull-v1/slices/12-harness-completeness/PROGRESS.md).
+The saved seat plan remains Store authority across compaction and restart, and Runtime reloads it into continuation context. The project's lead can read the same plan through `project.read_seat_plan`. Runtime regression coverage verifies the persisted plan across compaction and restart. Real-run continuation and remaining real-seat acceptance remain open in [Slice 12](../../missions/hull-v1/slices/12-harness-completeness/PROGRESS.md).
 
 - [Durability and events](durability-and-events.md) owns transaction, filesystem reconciliation, effect settlement and cursor rules.
 - [Domain](domain.md) owns task, obligation, seat and scope meaning. Queue completion is not task acceptance.
 - [Autonomy](autonomy.md) owns the single-switch policy. Transport callbacks and command receipts protect dispatch and replay, not per-action approval.
-- [Seat view](seat-view-ui.md) owns control, held delivery and transcript boundaries.
+- [Seat view](seat-view-ui.md) owns transcript, draft-preservation and normal next-turn delivery boundaries.
 - [Decision runtime](decision-runtime.md), [Routine scheduler](routine-scheduler.md), [User model](user-model.md) and [Voice](voice.md) own their feature contracts.
 
 ## Hull conversation streaming

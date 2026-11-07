@@ -1,11 +1,11 @@
 use super::{
     AttemptId, AttemptRecord, ContentHash, EffectRecord, EffectState, EventCursor, Generation,
-    GenerationRetrySnapshot, HumanControlLeaseRecord, OwnerFence, OwnerLease, PendingStagedWrite,
-    ProjectId, ProjectRelativePath, QueueItemSnapshot, RunContext, RunId, RunRecord,
-    SeatLifecycleRecord, StartupRecoveryOwner, StartupRecoverySnapshot, StartupSnapshot, Store,
-    StoreError, Timestamp, WakeIntent, current_cursor, load_unsettled_effects, parse_attempt_state,
-    parse_effect_state, parse_id, parse_run_state, parse_seat_lifecycle_state, parse_timestamp,
-    parse_wake_failure, parse_wake_state, parse_wake_stop_reason,
+    GenerationRetrySnapshot, HumanControlLeaseRecord, OwnerFence, OwnerLease, ProjectId,
+    QueueItemSnapshot, RunContext, RunId, RunRecord, SeatLifecycleRecord, StartupRecoveryOwner,
+    StartupRecoverySnapshot, StartupSnapshot, Store, StoreError, Timestamp, WakeIntent,
+    current_cursor, load_unsettled_effects, parse_attempt_state, parse_effect_state, parse_id,
+    parse_run_state, parse_seat_lifecycle_state, parse_timestamp, parse_wake_failure,
+    parse_wake_state, parse_wake_stop_reason,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use std::collections::HashSet;
@@ -199,25 +199,23 @@ impl Store {
     ///
     /// The queries select only active runs, attempts, and unsettled effects, so completed history
     /// is not materialized just to find the recovery projection. The method returns no partial
-    /// result on a database or decoding error. Pending staged writes retain their caller-selected
-    /// limit because filesystem reconciliation is independently bounded.
+    /// result on a database or decoding error.
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::ProjectNotFound`] for an unknown project, or a database,
-    /// deserialization, or pending-staged-write limit error if the complete view is unavailable.
+    /// Returns [`StoreError::ProjectNotFound`] for an unknown project, or a database or
+    /// deserialization error if the complete view is unavailable.
     pub fn startup_recovery_snapshot(
         &self,
         project: ProjectId,
-        max_pending_staged_writes: usize,
     ) -> Result<StartupRecoverySnapshot, StoreError> {
-        self.startup_recovery_snapshot_with_hook(project, max_pending_staged_writes, || {})
+        self.startup_recovery_snapshot_with_hook(project, || {})
     }
 
     /// Returns whether durable project state requires startup recovery before new work begins.
     ///
-    /// The query covers active runs and attempts, unresolved external effects, staged writes, and
-    /// pending patch snapshots in one SQLite read transaction.
+    /// The query covers active runs and attempts, unresolved external effects, and pending
+    /// mutation snapshots in one SQLite read transaction.
     ///
     /// # Errors
     ///
@@ -237,12 +235,8 @@ impl Store {
     fn startup_recovery_snapshot_with_hook(
         &self,
         project: ProjectId,
-        max_pending_staged_writes: usize,
         mut after_runs_loaded: impl FnMut(),
     ) -> Result<StartupRecoverySnapshot, StoreError> {
-        if max_pending_staged_writes == 0 {
-            return Err(StoreError::LimitExceeded);
-        }
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
             let project_text = project.to_string();
@@ -253,8 +247,6 @@ impl Store {
             let attempts = load_recovery_attempts(&transaction, &project_text)?;
             let unsettled_effect_runs = load_unsettled_effect_runs(&transaction, &project_text)?;
             let owners = load_recovery_owners(&transaction, &project_text)?;
-            let staged_writes =
-                load_pending_staged_writes(&transaction, project, max_pending_staged_writes)?;
             let pending_project_mutation_snapshots: bool = transaction.query_row(
                 "SELECT EXISTS(
                      SELECT 1 FROM project_mutation_snapshots s
@@ -271,7 +263,6 @@ impl Store {
                 attempts,
                 unsettled_effect_runs,
                 owners,
-                staged_writes,
                 pending_project_mutation_snapshots,
             })
         })
@@ -355,7 +346,6 @@ impl Store {
                 query_limit,
                 max_records,
             )?;
-            let staged_writes = load_pending_staged_writes(&transaction, project, max_records)?;
             enforce_combined_limit(
                 max_records,
                 [
@@ -367,7 +357,6 @@ impl Store {
                     owners.len(),
                     seats.len(),
                     human_control_leases.len(),
-                    staged_writes.len(),
                 ],
             )?;
             transaction.commit()?;
@@ -382,7 +371,6 @@ impl Store {
                 owners,
                 seats,
                 human_control_leases,
-                staged_writes,
             })
         })
     }
@@ -403,7 +391,6 @@ pub(crate) fn project_has_recovery_blockers(
              ))
              OR EXISTS(SELECT 1 FROM attempts a JOIN runs r ON r.id=a.run_id WHERE r.project_id=?1 AND a.state='running')
              OR EXISTS(SELECT 1 FROM effects e JOIN runs r ON r.id=e.run_id WHERE r.project_id=?1 AND e.state IN ('intent','dispatched','unknown'))
-             OR EXISTS(SELECT 1 FROM staged_writes WHERE project_id=?1 AND state='pending')
              OR EXISTS(SELECT 1 FROM project_mutation_snapshots s
                        JOIN project_mutation_rounds r ON r.id=s.round_id
                        WHERE r.project_id=?1 AND s.state='pending')",
@@ -612,56 +599,6 @@ fn load_pending_wakes(
         });
     }
     Ok(wakes)
-}
-
-fn load_pending_staged_writes(
-    transaction: &Transaction<'_>,
-    project: ProjectId,
-    limit: usize,
-) -> Result<Vec<PendingStagedWrite>, StoreError> {
-    let query_limit = i64::try_from(limit.saturating_add(1))
-        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
-    let mut statement = transaction.prepare(
-        "SELECT s.command_id,s.project_id,s.root_identity,s.run_id,s.path,s.expected_hash,s.new_hash,r.context_json
-         FROM staged_writes s JOIN runs r ON r.id=s.run_id
-         WHERE s.project_id=?1 AND s.state='pending' ORDER BY s.rowid LIMIT ?2",
-    )?;
-    let rows = statement.query_map(params![project.to_string(), query_limit], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, String>(3)?,
-            row.get::<_, String>(4)?,
-            row.get::<_, Option<String>>(5)?,
-            row.get::<_, String>(6)?,
-            row.get::<_, String>(7)?,
-        ))
-    })?;
-    let mut writes = Vec::new();
-    for row in rows {
-        if writes.len() == limit {
-            return Err(StoreError::LimitExceeded);
-        }
-        let (command, project, root, run, path, expected, new_hash, context_json) = row?;
-        let context: RunContext = serde_json::from_str(&context_json)?;
-        writes.push(PendingStagedWrite {
-            command_id: parse_id(&command)?,
-            project: parse_id(&project)?,
-            root_identity: root,
-            run: parse_id(&run)?,
-            path: ProjectRelativePath::new(path)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-            expected_hash: expected
-                .map(ContentHash::new)
-                .transpose()
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-            new_hash: ContentHash::new(new_hash)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-            owner_fence: context.owner,
-        });
-    }
-    Ok(writes)
 }
 
 fn ensure_project_exists(
@@ -1155,7 +1092,7 @@ mod tests {
         assert_generation_retry_snapshot_selection(&fixture);
         let next_snapshot = fixture
             .store
-            .startup_recovery_snapshot(fixture.project, 10_000)
+            .startup_recovery_snapshot(fixture.project)
             .unwrap();
         assert!(
             next_snapshot
@@ -1449,7 +1386,7 @@ mod tests {
         let mut triggered = false;
         let snapshot = fixture
             .store
-            .startup_recovery_snapshot_with_hook(fixture.project, 10_000, || {
+            .startup_recovery_snapshot_with_hook(fixture.project, || {
                 if triggered {
                     return;
                 }

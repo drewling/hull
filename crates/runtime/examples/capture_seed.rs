@@ -9,13 +9,13 @@
 mod root_preflight;
 
 use hull_core::{
-    Actor, ArtifactRef, BlockedWorkContext, CommandId, ContentBlock, ContentHash, DecisionHopState,
-    DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind,
-    DecisionRequest, DecisionResponseKind, DecisionRevision, DecisionRouteHop, DecisionState,
-    DecisionUrgency, Message, MessageId, MissionId, PodId, ProjectId, ProjectRelativePath,
-    QueueItemId, ReviewLink, Role, RunContext, RunId, Scope, SeatId, SliceId, SourceRevision,
-    TaskId, Timestamp, TodoItem, TodoItemId, TodoPlanContent, TodoStatus, ToolCallId, ToolOutcome,
-    ToolResult,
+    Actor, ArtifactRef, AwayIntervalId, BlockedWorkContext, CommandId, ContentBlock, ContentHash,
+    DecisionHopState, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
+    DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionRevision,
+    DecisionRouteHop, DecisionState, DecisionUrgency, Message, MessageId, MissionId, PodId,
+    PresenceMode, ProjectId, ProjectRelativePath, QueueItemId, ReviewLink, Role, RunContext, RunId,
+    Scope, SeatId, SetPresenceInput, SliceId, SourceRevision, TaskId, Timestamp, TodoItem,
+    TodoItemId, TodoPlanContent, TodoStatus, ToolCallId, ToolOutcome, ToolResult,
 };
 use hull_runtime::{
     CreateMissionInput, CreatePodInput, CreateSliceInput, ProjectLeadState, Runtime,
@@ -27,11 +27,14 @@ use std::{fs, path::PathBuf, process::ExitCode};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CaptureFixture {
     Standard,
+    BusySeatSend,
     Sidebar,
     RootlessProject,
     RevokedLead,
     ReviewLinks,
     AskUserResult,
+    SavedSummary,
+    Away,
 }
 
 const SEATS: &[(&str, &str, Option<&str>)] = &[
@@ -60,6 +63,8 @@ const TRANSCRIPT: &[(Role, &str)] = &[
     ),
     (Role::User, "Good. Add a test for the retention gap."),
 ];
+
+const BUSY_SEAT_SEND_MESSAGE: &str = "After this run finishes, review the current retry behavior.";
 
 /// Questions waiting on the user: (asking seat, question, options).
 const QUESTIONS: &[(&str, &str, &[&str])] = &[
@@ -154,6 +159,10 @@ fn parse_args(
             CaptureFixture::Sidebar,
             args.next().map(PathBuf::from).ok_or(())?,
         ),
+        Some("--busy-seat-send-fixture") => (
+            CaptureFixture::BusySeatSend,
+            args.next().map(PathBuf::from).ok_or(())?,
+        ),
         Some("--rootless-project-fixture") => (
             CaptureFixture::RootlessProject,
             args.next().map(PathBuf::from).ok_or(())?,
@@ -170,6 +179,14 @@ fn parse_args(
             CaptureFixture::AskUserResult,
             args.next().map(PathBuf::from).ok_or(())?,
         ),
+        Some("--saved-summary-fixture") => (
+            CaptureFixture::SavedSummary,
+            args.next().map(PathBuf::from).ok_or(())?,
+        ),
+        Some("--away-fixture") => (
+            CaptureFixture::Away,
+            args.next().map(PathBuf::from).ok_or(())?,
+        ),
         Some(value) if value.starts_with('-') => return Err(()),
         Some(_) | None => (CaptureFixture::Standard, PathBuf::from(first)),
     };
@@ -181,7 +198,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--sidebar-fixture|--rootless-project-fixture|--revoked-lead-fixture|--review-links-fixture|--ask-user-result-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--busy-seat-send-fixture|--sidebar-fixture|--rootless-project-fixture|--revoked-lead-fixture|--review-links-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -196,6 +213,7 @@ async fn seed(
     );
     let review_links_fixture = matches!(fixture, CaptureFixture::ReviewLinks);
     let ask_user_result_fixture = matches!(fixture, CaptureFixture::AskUserResult);
+    let busy_seat_send_fixture = matches!(fixture, CaptureFixture::BusySeatSend);
     let todo_fixture = sidebar_fixture;
     fs::create_dir_all(root)?;
     let project = ProjectId::new();
@@ -217,6 +235,11 @@ async fn seed(
         .await?;
 
     let (seat_ids, transcript_seat) = create_capture_seats(&runtime, &store, project).await?;
+    let away_interval = if fixture == CaptureFixture::Away {
+        Some(set_presence(&store, PresenceMode::Away, None)?)
+    } else {
+        None
+    };
 
     if sidebar_fixture {
         seed_sidebar_fixture(&runtime, &store, project, &seat_ids).await?;
@@ -230,6 +253,8 @@ async fn seed(
             seat,
             task,
             ask_user_result_fixture,
+            fixture == CaptureFixture::SavedSummary,
+            busy_seat_send_fixture,
         )?;
     }
     let questions = if todo_fixture {
@@ -241,6 +266,9 @@ async fn seed(
     };
     if matches!(fixture, CaptureFixture::RevokedLead) {
         seed_revoked_lead_fixture(&runtime, project).await?;
+    }
+    if let Some(interval) = away_interval {
+        set_presence(&store, PresenceMode::Present, Some(interval))?;
     }
     runtime.shutdown(ShutdownMode::Drain).await?;
     let summary = format_seed_summary(root, project, fixture, questions.len());
@@ -255,6 +283,24 @@ async fn seed(
     }
 }
 
+/// Starts or ends the app-wide Away interval as the user, so the questions and transcript seeded
+/// in between show up in the returned "While you were away" briefing.
+fn set_presence(
+    store: &Store,
+    mode: PresenceMode,
+    interval: Option<AwayIntervalId>,
+) -> Result<AwayIntervalId, Box<dyn std::error::Error>> {
+    let interval = interval.unwrap_or_else(AwayIntervalId::new);
+    store.set_presence(SetPresenceInput {
+        command_id: CommandId::new(),
+        actor: Actor::User,
+        expected_revision: store.away_policy()?.revision,
+        mode,
+        interval: Some(interval),
+    })?;
+    Ok(interval)
+}
+
 fn format_seed_summary(
     root: &std::path::Path,
     project: ProjectId,
@@ -265,12 +311,23 @@ fn format_seed_summary(
         "seeded {} with project {project}, {} seats, {} transcript messages, {} open questions{}",
         root.display(),
         SEATS.len(),
-        TRANSCRIPT.len() + usize::from(matches!(fixture, CaptureFixture::AskUserResult)),
+        TRANSCRIPT.len()
+            + usize::from(matches!(fixture, CaptureFixture::BusySeatSend))
+            + usize::from(matches!(
+                fixture,
+                CaptureFixture::AskUserResult | CaptureFixture::SavedSummary
+            )),
         question_count,
         if matches!(fixture, CaptureFixture::ReviewLinks) {
             " with typed review links"
         } else if matches!(fixture, CaptureFixture::AskUserResult) {
             ", simulated ask_user result"
+        } else if matches!(fixture, CaptureFixture::SavedSummary) {
+            ", simulated saved compaction summary"
+        } else if matches!(fixture, CaptureFixture::BusySeatSend) {
+            ", simulated post-send message to a busy seat"
+        } else if matches!(fixture, CaptureFixture::Away) {
+            ", returned from an away interval"
         } else {
             ""
         }
@@ -430,6 +487,8 @@ fn seed_transcript(
     seat: SeatId,
     task: TaskId,
     include_ask_user_result: bool,
+    include_saved_summary: bool,
+    include_busy_seat_send: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let fence = store
         .acquire_owner(
@@ -473,15 +532,28 @@ fn seed_transcript(
         )?;
         Ok(())
     };
-    for (sequence, (role, text)) in (0_u64..).zip(TRANSCRIPT) {
+    let mut last_message = None;
+    let transcript = TRANSCRIPT
+        .iter()
+        .copied()
+        .chain(include_busy_seat_send.then_some((Role::User, BUSY_SEAT_SEND_MESSAGE)));
+    for (sequence, (role, text)) in (0_u64..).zip(transcript) {
+        let id = MessageId::new();
+        let message = Message::new(id, role, vec![ContentBlock::Text { text: text.into() }]);
+        commit_message(sequence, message)?;
+        last_message = Some(id);
+    }
+    if include_saved_summary {
+        let covered = last_message.ok_or("summary requires a preceding message")?;
         let message = Message::new(
             MessageId::new(),
-            *role,
+            Role::User,
             vec![ContentBlock::Text {
-                text: (*text).into(),
+                text: "## Objective\nResume the interrupted project task.\n\n## Decisions\nKeep no session, live output, ended output and retention gaps distinct.\n\n## Next\nAdd a test for the retention gap.".into(),
             }],
-        );
-        commit_message(sequence, message)?;
+        )
+        .with_covered_up_to(covered);
+        commit_message(u64::try_from(TRANSCRIPT.len())?, message)?;
     }
     if include_ask_user_result {
         let response = serde_json::to_string(&serde_json::json!({

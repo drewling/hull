@@ -8,8 +8,7 @@ use std::{
 use tokio_util::sync::CancellationToken;
 
 const MAX_DEPTH: usize = 5;
-const MAX_ENTRIES: usize = 500;
-const MAX_VISITED_ENTRIES: usize = 20_000;
+const DEFAULT_ENTRIES: usize = 500;
 const COLLAPSED_DIRS: [&str; 5] = [".git", "node_modules", "target", "dist", ".venv"];
 
 #[derive(Default)]
@@ -41,12 +40,10 @@ pub(super) async fn list_dir(
         .get("path")
         .and_then(serde_json::Value::as_str)
         .map(str::to_owned);
-    let depth = bounded_limit(args.get("depth"), 2, MAX_DEPTH);
-    let limit = bounded_limit(args.get("max_entries"), MAX_ENTRIES, MAX_ENTRIES).max(1);
-    match tokio::task::spawn_blocking(move || {
-        list_dir_sync(&root, path.as_deref(), depth, limit, MAX_VISITED_ENTRIES)
-    })
-    .await
+    let depth = bounded_limit(args.get("depth"), 2).min(MAX_DEPTH);
+    let limit = bounded_limit(args.get("max_entries"), DEFAULT_ENTRIES).max(1);
+    match tokio::task::spawn_blocking(move || list_dir_sync(&root, path.as_deref(), depth, limit))
+        .await
     {
         Ok(Ok(text)) => ToolOutcome::Success {
             content: vec![ContentBlock::Text { text }],
@@ -63,28 +60,18 @@ fn list_dir_sync(
     selected: Option<&str>,
     depth: usize,
     limit: usize,
-    scan_limit: usize,
 ) -> Result<String, ()> {
     let (canonical_root, base) = resolve_base(root, selected)?;
     let heading = selected
         .filter(|selected| !selected.is_empty() && *selected != ".")
         .unwrap_or(".");
-    let (entries, scan_more) = scan_directory(&canonical_root, &base, depth, scan_limit)?;
+    let entries = scan_directory(&canonical_root, &base, depth)?;
     let end = limit.min(entries.len());
     let truncated = entries.len() - end;
     let mut lines = entries[..end].to_vec();
     if truncated > 0 {
-        lines.push(if scan_more {
-            format!(
-                "[Known entries omitted by display limit: {truncated}; unchecked entries may remain.]"
-            )
-        } else {
-            format!("[{truncated} entries omitted]")
-        });
-    }
-    if scan_more {
         lines.push(format!(
-            "[Directory listing incomplete under {heading:?}: traversal stopped at its scan limit; additional entries were not checked.]"
+            "[{truncated} entries omitted; increase max_entries to see more]"
         ));
     }
     Ok(if lines.is_empty() {
@@ -102,19 +89,12 @@ fn is_collapsed_name(entry: &DirEntry) -> bool {
             .is_some_and(|name| COLLAPSED_DIRS.contains(&name))
 }
 
-fn scan_directory(
-    canonical_root: &Path,
-    base: &Path,
-    depth: usize,
-    scan_limit: usize,
-) -> Result<(Vec<String>, bool), ()> {
+fn scan_directory(canonical_root: &Path, base: &Path, depth: usize) -> Result<Vec<String>, ()> {
     let mut tree = Node {
         directory: true,
         ..Node::default()
     };
     insert_collapsed_children(&mut tree, canonical_root, base, "");
-    let mut entries_seen = 0usize;
-    let mut scan_more = false;
     let mut builder = WalkBuilder::new(base);
     builder
         .hidden(false)
@@ -137,11 +117,6 @@ fn scan_directory(
         }
         let rel = entry.path().strip_prefix(base).map_err(|_| ())?;
         let relative = rel.to_string_lossy().replace('\\', "/");
-        entries_seen += 1;
-        if entries_seen > scan_limit {
-            scan_more = true;
-            break;
-        }
         let is_directory = kind.is_dir();
         insert(&mut tree, &relative, is_directory, false);
         if is_directory && entry.depth() < depth {
@@ -150,7 +125,7 @@ fn scan_directory(
     }
     let mut entries = Vec::new();
     collect_children(&tree, 0, depth, &mut entries);
-    Ok((entries, scan_more))
+    Ok(entries)
 }
 
 fn insert_collapsed_children(tree: &mut Node, root: &Path, parent: &Path, relative_parent: &str) {
@@ -229,17 +204,16 @@ fn is_confined(root: &Path, path: &Path) -> bool {
     fs::canonicalize(path).is_ok_and(|resolved| resolved.starts_with(root))
 }
 
-fn bounded_limit(value: Option<&serde_json::Value>, default: usize, maximum: usize) -> usize {
+fn bounded_limit(value: Option<&serde_json::Value>, default: usize) -> usize {
     value
         .and_then(serde_json::Value::as_u64)
         .and_then(|number| usize::try_from(number).ok())
         .unwrap_or(default)
-        .min(maximum)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_VISITED_ENTRIES, list_dir_sync as scan};
+    use super::list_dir_sync as scan;
     use std::fs;
 
     #[test]
@@ -249,15 +223,9 @@ mod tests {
         fs::create_dir(temp.path().join("node_modules")).unwrap();
         fs::write(temp.path().join("z.txt"), "z").unwrap();
         fs::write(temp.path().join("src/a.rs"), "a").unwrap();
-        let output = scan(temp.path(), None, 2, 500, MAX_VISITED_ENTRIES).unwrap();
-        assert_eq!(
-            scan(temp.path(), Some("."), 2, 500, MAX_VISITED_ENTRIES).unwrap(),
-            output
-        );
-        assert_eq!(
-            scan(temp.path(), Some(""), 2, 500, MAX_VISITED_ENTRIES).unwrap(),
-            output
-        );
+        let output = scan(temp.path(), None, 2, 500).unwrap();
+        assert_eq!(scan(temp.path(), Some("."), 2, 500).unwrap(), output);
+        assert_eq!(scan(temp.path(), Some(""), 2, 500).unwrap(), output);
         assert!(output.find("src/").unwrap() < output.find("z.txt").unwrap());
         assert!(output.contains("node_modules/ [ignored]"));
         assert!(output.contains("src/\n  a.rs"));
@@ -270,7 +238,7 @@ mod tests {
         fs::write(outside.path().join("secret"), "secret").unwrap();
         #[cfg(unix)]
         std::os::unix::fs::symlink(outside.path(), temp.path().join("escape")).unwrap();
-        let output = scan(temp.path(), None, 2, 500, MAX_VISITED_ENTRIES).unwrap();
+        let output = scan(temp.path(), None, 2, 500).unwrap();
         assert!(!output.contains("secret"));
     }
 
@@ -280,10 +248,10 @@ mod tests {
         fs::write(temp.path().join("a.txt"), "a").unwrap();
         fs::write(temp.path().join("b.txt"), "b").unwrap();
 
-        let output = scan(temp.path(), None, 2, 1, MAX_VISITED_ENTRIES).unwrap();
+        let output = scan(temp.path(), None, 2, 1).unwrap();
 
         assert!(output.contains("a.txt"));
-        assert!(output.contains("[1 entries omitted]"));
+        assert!(output.contains("1 entries omitted; increase max_entries to see more"));
         assert!(!output.contains("b.txt"));
     }
 
@@ -294,36 +262,35 @@ mod tests {
         fs::create_dir_all(temp.path().join("z-dir/sub")).unwrap();
         fs::write(temp.path().join("z-dir/sub/file.txt"), "content").unwrap();
 
-        let output = scan(temp.path(), None, 1, 1, MAX_VISITED_ENTRIES).unwrap();
+        let output = scan(temp.path(), None, 1, 1).unwrap();
 
-        assert!(output.contains("[1 entries omitted]"));
-        assert!(!output.contains("[2 entries omitted]"));
+        assert!(output.contains("1 entries omitted; increase max_entries to see more"));
+        assert!(!output.contains("2 entries omitted; increase max_entries to see more"));
     }
 
     #[test]
-    fn directory_listing_discloses_known_and_unchecked_entries_at_both_limits() {
+    fn directory_listing_discloses_known_entries_omitted_by_the_requested_display_limit() {
         let temp = tempfile::tempdir().unwrap();
         for name in ["a.txt", "b.txt", "c.txt"] {
             fs::write(temp.path().join(name), name).unwrap();
         }
 
-        let output = scan(temp.path(), None, 2, 1, 2).unwrap();
+        let output = scan(temp.path(), None, 2, 1).unwrap();
 
-        assert!(output.contains("Known entries omitted by display limit: 1"));
-        assert!(output.contains("Directory listing incomplete under \".\""));
-        assert!(output.contains("additional entries were not checked"));
+        assert!(output.contains("2 entries omitted; increase max_entries to see more"));
     }
 
     #[test]
-    fn directory_listing_discloses_scan_cutoff_without_inventing_omitted_count() {
+    fn directory_listing_finishes_after_the_former_scan_ceiling() {
         let temp = tempfile::tempdir().unwrap();
-        fs::write(temp.path().join("a.txt"), "a").unwrap();
-        fs::write(temp.path().join("b.txt"), "b").unwrap();
+        let entries = 20_001;
+        for index in 0..entries {
+            fs::write(temp.path().join(format!("entry-{index:05}.txt")), "").unwrap();
+        }
 
-        let output = scan(temp.path(), None, 2, 500, 1).unwrap();
+        let output = scan(temp.path(), None, 2, entries + 1).unwrap();
 
-        assert!(output.contains("Directory listing incomplete under \".\""));
-        assert!(output.contains("additional entries were not checked"));
-        assert!(!output.contains("entries omitted"));
+        assert_eq!(output.lines().count(), entries + 1);
+        assert!(!output.contains("traversal stopped"));
     }
 }

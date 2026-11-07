@@ -653,10 +653,7 @@ async fn different_seats_start_while_a_long_shell_tool_is_running() {
         .start_work(make_plan(seat_b, "Start independent work"))
         .await
         .unwrap_or_else(|error| {
-            panic!(
-                "seat B must start while seat A's shell tool is active; RuntimeError variant: {}",
-                error.runtime_error_variant()
-            )
+            panic!("seat B must start while seat A's shell tool is active: {error}")
         });
     started_b.completion.await.unwrap().unwrap();
     started_a.completion.await.unwrap().unwrap();

@@ -1,3 +1,4 @@
+use crate::project_mutation::ProjectMutationWriteError;
 use crate::{ProjectMutationContext, Runtime, RuntimeError};
 use hull_core::{
     ContentBlock, ContentHash, ProjectId, ProjectRelativePath, RunContext, RunId, SeatId, ToolCall,
@@ -161,14 +162,8 @@ pub(super) async fn edit(
     let old_string = call.arguments()["old_string"].as_str().unwrap_or_default();
     let new_string = call.arguments()["new_string"].as_str().unwrap_or_default();
     let replace_all = call.arguments()["replace_all"].as_bool().unwrap_or(false);
-    if old_string.is_empty() || old_string.len() > crate::MAX_PROJECT_FILE_BYTES {
-        return error(
-            "invalid_edit",
-            "old_string must be non-empty and within the edit limit",
-        );
-    }
-    if new_string.len() > crate::MAX_PROJECT_FILE_BYTES {
-        return error("edit_too_large", "new_string exceeds the edit limit");
+    if old_string.is_empty() {
+        return error("invalid_edit", "old_string must be non-empty");
     }
 
     let Some(read_hash) = take_read_hash(
@@ -210,12 +205,6 @@ pub(super) async fn edit(
                 "old_string must match the file exactly once unless replace_all is true",
             );
         }
-        Err(ReplaceOutputError::TooLarge) => {
-            return error(
-                "edit_too_large",
-                "edited file exceeds the project file limit",
-            );
-        }
         Err(ReplaceOutputError::Io) => {
             return error("edit_failed", "edited project file could not be prepared");
         }
@@ -233,7 +222,7 @@ pub(super) async fn edit(
         )
         .await
     {
-        Ok(Some(result)) if result.record.status == hull_core::FileWriteStatus::Installed => {
+        Ok(Some(result)) => {
             invalidate_read(runtime, project, run.owner.seat, run.run, path.as_str());
             ToolOutcome::Success {
                 content: vec![ContentBlock::Text {
@@ -251,22 +240,33 @@ pub(super) async fn edit(
                 }],
             }
         }
-        Ok(Some(_) | None) => {
+        Ok(None) => {
             invalidate_read(runtime, project, run.owner.seat, run.run, path.as_str());
             error(
                 "edit_conflict",
                 "project file changed before the edit could be installed",
             )
         }
-        Err(RuntimeError::Provider(hull_providers::ProviderError::Cancelled)) => {
+        Err(ProjectMutationWriteError::Runtime(RuntimeError::Provider(
+            hull_providers::ProviderError::Cancelled,
+        ))) => ToolOutcome::Unknown {
+            reason: "edit was admitted but did not start".into(),
+        },
+        Err(ProjectMutationWriteError::Runtime(RuntimeError::EffectOutcomeUncertain)) => {
             ToolOutcome::Unknown {
-                reason: "edit was admitted but did not start".into(),
+                reason: "project edit may have been installed; read the file before retrying"
+                    .into(),
             }
         }
-        Err(RuntimeError::EffectOutcomeUncertain) => ToolOutcome::Unknown {
-            reason: "project edit installation outcome requires reconciliation".into(),
-        },
-        Err(_) => error("edit_failed", "project edit could not be staged"),
+        Err(ProjectMutationWriteError::InvalidPath) => {
+            error("edit_failed", "project edit target is no longer valid")
+        }
+        Err(ProjectMutationWriteError::Io) => {
+            error("edit_failed", "edited project file could not be installed")
+        }
+        Err(ProjectMutationWriteError::Runtime(_)) => {
+            error("edit_failed", "project edit could not be installed")
+        }
     }
 }
 
@@ -278,7 +278,6 @@ pub(super) fn error(code: &str, message: &str) -> ToolOutcome {
 }
 
 enum ReplaceOutputError {
-    TooLarge,
     Io,
 }
 
@@ -362,8 +361,7 @@ fn write_edit_part(
 ) -> Result<(), ReplaceOutputError> {
     let next_len = output_len
         .checked_add(bytes.len())
-        .filter(|len| *len <= crate::MAX_PROJECT_FILE_BYTES)
-        .ok_or(ReplaceOutputError::TooLarge)?;
+        .ok_or(ReplaceOutputError::Io)?;
     output
         .write_all(bytes)
         .map_err(|_| ReplaceOutputError::Io)?;
@@ -579,11 +577,12 @@ mod tests {
     }
 
     #[test]
-    fn replacement_output_stops_at_the_project_file_limit() {
-        let replacement = "y".repeat(crate::MAX_PROJECT_FILE_BYTES / 2 + 1);
-        assert!(matches!(
-            replace_text_to_file("xx", "x", &replacement, true),
-            Err(super::ReplaceOutputError::TooLarge)
-        ));
+    fn replacement_output_can_exceed_one_mebibyte() {
+        let replacement = "y".repeat(1024 * 1024 + 1);
+        let (edited, count) = replace_text("x", "x", &replacement, false).unwrap();
+
+        assert_eq!(count, 1);
+        assert_eq!(edited.len(), replacement.len());
+        assert!(edited.bytes().all(|byte| byte == b'y'));
     }
 }

@@ -456,11 +456,7 @@ async fn assert_dispatched_continuation(h: &Harness) {
         .dispatch_wake(WakeDispatchInput {
             project: h.project,
             wake: pending[0].clone(),
-            claim_command_id: CommandId::new(),
             generate_command_id: CommandId::new(),
-            holder: format!("automatic-answer-wake:{}", h.wake),
-            now: Timestamp::now(),
-            expires_at: Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(30)),
             route: Some(h.route.clone()),
             route_source: Some(SourceRevision::new(
                 ProjectRelativePath::new("routes/automatic-answer-test.toml").unwrap(),

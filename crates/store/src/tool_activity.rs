@@ -6,7 +6,7 @@ use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 use crate::{
     CommitReceipt, Store, StoreError, append_event, load_run_context, next_aggregate_version,
-    payload_hash, replay_receipt, save_receipt, validate_run_owner_fence,
+    payload_hash, replay_receipt, save_receipt, validate_fence, validate_run_owner_fence,
 };
 
 /// A definitive tool-call result produced before an effect intent was admitted.
@@ -26,7 +26,8 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error for a stale owner, invalid run/attempt, existing effect intent, conflicting
-    /// replay, or database failure.
+    /// replay, or database failure. A cancellation result may be recorded after the run's atomic
+    /// cancellation transition when its attempt is cancelled and the call has no effect record.
     #[allow(
         clippy::too_many_lines,
         reason = "Validation, idempotent replay, and the redacted event write must remain atomic in one transaction."
@@ -52,23 +53,47 @@ impl Store {
             if let Some(receipt) = replay_receipt(&transaction, input.command_id, &payload)? {
                 return Ok(receipt);
             }
-            let project = validate_run_owner_fence(&transaction, input.run, input.fence)?;
+            let run_state: String = transaction
+                .query_row(
+                    "SELECT state FROM runs WHERE id=?1",
+                    [input.run.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .ok_or(StoreError::RunNotFound)?;
+            let cancelled_after_attempt = run_state == "cancelled"
+                && input.outcome == ToolCallNoDispatchOutcome::Cancelled;
+            let project = if cancelled_after_attempt {
+                validate_fence(&transaction, input.fence)?;
+                if context.owner != input.fence {
+                    return Err(StoreError::WrongOwner);
+                }
+                context.scope.project()
+            } else {
+                validate_run_owner_fence(&transaction, input.run, input.fence)?
+            };
             if context.scope.project() != project {
                 return Err(StoreError::MalformedRecord);
             }
-            let attempt_state: Option<String> = transaction
+            let attempt_row: Option<(String, String, i64)> = transaction
                 .query_row(
-                    "SELECT state FROM attempts WHERE run_id=?1 AND attempt_id=?2",
+                    "SELECT state,owner_seat,owner_generation FROM attempts WHERE run_id=?1 AND attempt_id=?2",
                     params![input.run.to_string(), input.attempt.to_string()],
-                    |row| row.get(0),
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                 )
                 .optional()?;
-            if attempt_state.as_deref() != Some("running") {
-                return Err(if attempt_state.is_some() {
-                    StoreError::InvalidTransition
-                } else {
-                    StoreError::AttemptNotFound
-                });
+            let Some((attempt_state, owner_seat, owner_generation)) = attempt_row else {
+                return Err(StoreError::AttemptNotFound);
+            };
+            let attempt_owner_matches = owner_seat == input.fence.seat.to_string()
+                && u64::try_from(owner_generation).ok() == Some(input.fence.generation.get());
+            let valid_attempt_state = if cancelled_after_attempt {
+                attempt_state == "cancelled" && attempt_owner_matches
+            } else {
+                attempt_state == "running"
+            };
+            if !valid_attempt_state {
+                return Err(StoreError::InvalidTransition);
             }
             let effect_exists: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM effects WHERE run_id=?1 AND attempt_id=?2 AND call_id=?3)",

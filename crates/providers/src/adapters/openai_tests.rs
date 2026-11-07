@@ -57,6 +57,7 @@ fn responses_request_maps_effort_and_output_cap() {
     let body = super::request_body(&request, false).expect("valid OpenAI request");
 
     assert_eq!(body["reasoning"]["effort"], "low");
+    assert_eq!(body["stream"], true);
     assert_eq!(body["max_output_tokens"], 128);
 }
 
@@ -262,14 +263,11 @@ fn siwc_responses_request_uses_instructions_without_system_input_or_output_cap()
         ],
         Vec::new(),
         Some(128),
-    )
-    .with_effort(Some(ProviderEffort::Low));
+    );
 
     let body = super::request_body(&provider_request, true).expect("valid SIWC request");
 
     assert_eq!(body["instructions"], "Hull-specific instruction");
-    assert_eq!(body["stream"], true);
-    assert_eq!(body["reasoning"]["effort"], "low");
     assert!(body.get("max_output_tokens").is_none());
     let input = body["input"].as_array().expect("Responses input");
     assert_eq!(input.len(), 1);
