@@ -12,7 +12,7 @@ Some Runtime and Store pieces are implemented, but no V2 slice has passed accept
 
 ## Everyday app use
 
-Connect a provider before sending work. Press **⌘N** to describe a task, **⌘K** to find seats and actions, and use Inbox to answer questions from seats. These shared-dev screenshots show UI states, not live model output; the Inbox uses seeded example questions.
+Open a project folder and connect a provider before sending work. Press **⌘N** to describe a task, **⌘K** to find seats and actions, and use Inbox to answer questions from seats. These shared-dev screenshots show UI states, not live model output; the Inbox uses seeded example questions.
 
 ![The command palette showing the Settings action in a fresh app.](../assets/readme/palette.webp)
 
