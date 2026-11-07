@@ -3,8 +3,8 @@
 use super::{
     AttemptId, CliError, CommandId, ContentBlock, ContentHash, DeliveryPolicy, Message, MessageId,
     Path, PathBuf, ProjectId, ProjectRelativePath, ProviderEffort, ProviderRequestDefaults,
-    ROSTER_LIMIT, Role, RunId, Runtime, RuntimeCommand, Scope, SeatId, SourceRevision, TaskId,
-    Timestamp, ViewAvailability, parse_id, undo,
+    ROSTER_LIMIT, Role, RunId, Runtime, RuntimeCommand, Scope, SeatId, SeatModelRoute,
+    SeatModelTarget, SourceRevision, TaskId, Timestamp, ViewAvailability, parse_id, undo,
 };
 use serde_json::{Value, json};
 use std::{env, fs};
@@ -39,6 +39,9 @@ pub(super) async fn send(
             return Err(CliError("/undo takes no arguments".into()));
         }
         return undo(runtime, project, artifact_root, seat_id).await;
+    }
+    if super::is_model_request(text) {
+        return select_model(runtime, project, seat_id, text).await;
     }
     let compact = crate::commands::parse_compact_command(text)
         .map_err(|error| CliError(error.to_string()))?;
@@ -181,11 +184,7 @@ pub(super) async fn send(
             let registry = runtime
                 .route_registry_snapshot()
                 .map_err(|error| CliError(format!("route preflight failed: {error}")))?;
-            let route_is_registered = registry
-                .routes
-                .get(&route)
-                .is_some_and(|configured| registry.providers.contains_key(&configured.provider));
-            if !route_is_registered {
+            if !route_is_registered(&registry, &route) {
                 return Err(CliError(format!(
                     "route {} is unavailable; no task was created",
                     route.as_str()
@@ -300,6 +299,80 @@ pub(super) async fn send(
             .map_err(|error| generation_cli_error(error, task, seat_id))?;
     }
     Ok(json!({ "seat": seat_id, "task": task, "run": run, "held": false, "completed": true }))
+}
+
+async fn select_model(
+    runtime: &Runtime,
+    project: ProjectId,
+    seat_id: &str,
+    text: &str,
+) -> Result<Value, CliError> {
+    let mut arguments = text.split_whitespace();
+    let _command = arguments.next();
+    let Some(route_id) = arguments.next() else {
+        return Err(CliError("/model needs one configured route ID".into()));
+    };
+    if arguments.next().is_some() {
+        return Err(CliError(
+            "/model takes exactly one configured route ID".into(),
+        ));
+    }
+
+    let seat = parse_id::<SeatId>(seat_id, "seat")?;
+    let selection = runtime.seat_model_selection(project, seat).await?;
+    let registry = runtime
+        .route_registry_snapshot()
+        .map_err(|error| CliError(format!("route preflight failed: {error}")))?;
+    let source_revision = registry
+        .host_settings
+        .as_ref()
+        .and_then(|settings| settings.route_source.clone())
+        .ok_or_else(|| {
+            CliError("provider route settings are unavailable; no model change was made".into())
+        })?;
+    let target = SeatModelTarget::Explicit(
+        SeatModelRoute::new(route_id, source_revision).map_err(|error| {
+            CliError(format!(
+                "invalid configured route ID: {error}; no model change was made"
+            ))
+        })?,
+    );
+    let route = hull_providers::RouteId::from(route_id);
+    if !route_is_registered(&registry, &route) {
+        return Err(CliError(format!(
+            "configured route {route_id} was not found or is unavailable; no model change was made"
+        )));
+    }
+
+    let receipt = runtime
+        .request_seat_model_change(
+            CommandId::new(),
+            project,
+            seat,
+            selection.selection.revision,
+            target,
+        )
+        .await
+        .map_err(|error| match error {
+            crate::RuntimeError::SeatModelRouteUnavailable => CliError(format!(
+                "configured route {route_id} became unavailable; no model change was made"
+            )),
+            error => CliError(format!("model change failed: {error}")),
+        })?;
+
+    Ok(json!({
+        "seat": seat,
+        "route_id": route_id,
+        "message": "Model selection saved for the next turn.",
+        "selection": receipt.selection,
+    }))
+}
+
+fn route_is_registered(registry: &crate::RouteRegistry, route: &hull_providers::RouteId) -> bool {
+    registry
+        .routes
+        .get(route)
+        .is_some_and(|configured| registry.providers.contains_key(&configured.provider))
 }
 
 pub(super) async fn acquire_compact_owner(
