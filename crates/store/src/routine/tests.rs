@@ -158,7 +158,7 @@ fn start_routine_run(fixture: &Fixture, holder: &str) -> (Occurrence, RunId, Own
                 run,
                 outcome.task.unwrap(),
                 routine.definition.scope,
-                owner.fence,
+                owner.fence.seat,
                 Vec::new(),
             ),
         )
