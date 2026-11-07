@@ -312,30 +312,15 @@ pub(super) fn loading_section_placeholder(
     row_count: usize,
     fixed_row_height: Option<f32>,
 ) -> impl IntoElement {
-    loading_section_placeholder_with_frame(title, theme, row_count, fixed_row_height, true)
-}
-
-pub(super) fn loading_section_placeholder_unframed(
-    title: &'static str,
-    theme: &Theme,
-    row_count: usize,
-) -> impl IntoElement {
-    loading_section_placeholder_with_frame(title, theme, row_count, None, false)
-}
-
-fn loading_section_placeholder_with_frame(
-    title: &'static str,
-    theme: &Theme,
-    row_count: usize,
-    fixed_row_height: Option<f32>,
-    framed: bool,
-) -> impl IntoElement {
-    let mut list = div().w_full().flex().flex_col().when(framed, |list| {
-        list.border_1()
-            .border_color(theme.border)
-            .rounded(px(SURFACE_RADIUS))
-            .overflow_hidden()
-    });
+    let mut list = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .border_1()
+        .border_color(theme.border)
+        .rounded(px(SURFACE_RADIUS))
+        .bg(theme.raised)
+        .overflow_hidden();
     for index in 0..row_count {
         // Same anatomy and padding as a loaded row: dot, title and meta lines, age.
         let bar = |width: gpui::Length, height: f32| {

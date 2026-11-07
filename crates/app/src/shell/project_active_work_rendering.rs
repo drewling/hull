@@ -1,4 +1,6 @@
-use super::project_home_rendering::{project_home_error_section, project_home_loading_section};
+use super::project_home_rendering::{
+    project_home_error_section, project_home_loading_section, project_home_raised_group,
+};
 use super::{
     AppShell, BODY_SIZE, META_SIZE, ProjectHomeModel, ProjectHomeSection, SURFACE_RADIUS, Theme,
     spacing,
@@ -51,15 +53,7 @@ fn project_home_active_work_rows(
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
 ) -> impl IntoElement {
-    let mut list = div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .border_1()
-        .border_color(theme.border)
-        .rounded(px(SURFACE_RADIUS))
-        .bg(theme.raised)
-        .overflow_hidden();
+    let mut list = div().w_full().flex().flex_col();
     let visible_count = if model.active_work_expanded {
         snapshot.items.len()
     } else {
@@ -73,7 +67,7 @@ fn project_home_active_work_rows(
         .flex()
         .flex_col()
         .gap(px(spacing::XS))
-        .child(list);
+        .child(project_home_raised_group(list, theme));
     if snapshot.items.len() > 8 {
         let weak = shell.clone();
         let label = if model.active_work_expanded {
@@ -157,14 +151,7 @@ fn project_home_active_work_row(
         last_seen_age.as_deref(),
     );
     let cancellation_declaration = cancellation_declaration_label(item.cancellation.as_ref());
-    let status_color = if matches!(
-        &item.observed_active_seat_ids,
-        hull_core::ViewAvailability::Available(seats) if !seats.is_empty()
-    ) {
-        theme.status_running
-    } else {
-        theme.text_muted
-    };
+    let status_color = active_work_status_color(item, recovery_issue, status_unconfirmed, theme);
     let title = item.title.clone();
 
     h_flex()
@@ -360,6 +347,47 @@ fn active_work_status_label(
         return "Pending".to_owned();
     }
     "Unknown".to_owned()
+}
+
+fn active_work_status_color(
+    item: &hull_runtime::ProjectActiveWorkItem,
+    recovery_issue: Option<crate::shell::runtime_data::ProjectRecoveryIssue>,
+    status_unconfirmed: bool,
+    theme: &Theme,
+) -> gpui::Rgba {
+    if matches!(
+        &item.observed_active_seat_ids,
+        hull_core::ViewAvailability::Available(seats) if !seats.is_empty()
+    ) {
+        return theme.status_running;
+    }
+    if matches!(
+        &item.recorded_running_seat_ids,
+        hull_core::ViewAvailability::Available(seats) if !seats.is_empty()
+    ) {
+        return theme.text_muted;
+    }
+    if recovery_issue.is_some() {
+        return theme.status_waiting;
+    }
+    if status_unconfirmed
+        || matches!(
+            item.observed_active_seat_ids,
+            hull_core::ViewAvailability::Unknown
+                | hull_core::ViewAvailability::Unavailable
+                | hull_core::ViewAvailability::Unsupported
+        )
+        || item.observed_active_seat_ids_coverage != hull_core::ViewAvailability::Available(())
+    {
+        return theme.text_muted;
+    }
+    if matches!(
+        &item.pending_obligations,
+        hull_core::ViewAvailability::Available(pending) if pending.count > 0
+    ) {
+        return theme.status_waiting;
+    }
+    theme.text_muted
 }
 
 fn recorded_running_last_seen_age(
@@ -573,6 +601,40 @@ mod tests {
                 (seat_id == recorded_seat).then(|| "Builder".to_owned())
             }),
             "Builder"
+        );
+    }
+
+    #[test]
+    fn active_work_colors_confirmed_statuses_and_mutes_stale_or_unknown_ones() {
+        let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
+        let pending = pending_item(ViewAvailability::Available(Vec::new()));
+        let running = pending_item(ViewAvailability::Available(vec![SeatId::new()]));
+        let paused = Some(ProjectRecoveryIssue::MissingRoot);
+        let recorded_only = hull_runtime::ProjectActiveWorkItem {
+            recorded_running_seat_ids: ViewAvailability::Available(vec![SeatId::new()]),
+            ..pending_item(ViewAvailability::Available(Vec::new()))
+        };
+        let unknown = pending_item(ViewAvailability::Unknown);
+
+        assert_eq!(
+            active_work_status_color(&running, None, false, &theme),
+            theme.status_running
+        );
+        assert_eq!(
+            active_work_status_color(&pending, None, false, &theme),
+            theme.status_waiting
+        );
+        assert_eq!(
+            active_work_status_color(&pending, paused, false, &theme),
+            theme.status_waiting
+        );
+        assert_eq!(
+            active_work_status_color(&recorded_only, None, false, &theme),
+            theme.text_muted
+        );
+        assert_eq!(
+            active_work_status_color(&unknown, None, false, &theme),
+            theme.text_muted
         );
     }
 

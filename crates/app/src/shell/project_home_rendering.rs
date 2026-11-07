@@ -612,7 +612,11 @@ fn project_home_sections(
                             });
                         }),
                 );
-            sections = sections.child(project_home_section("Needs you", empty, theme));
+            sections = sections.child(project_home_section(
+                "Needs you",
+                project_home_raised_group(empty, theme),
+                theme,
+            ));
         } else if !visible_rows.is_empty() {
             let mut rows = div().flex().flex_col().w_full();
             for (index, row) in visible_rows.iter().enumerate() {
@@ -623,7 +627,6 @@ fn project_home_sections(
                 let project = row.decision.request.scope.project();
                 let group_id = format!("project-home-needs-row-{decision_id}");
                 let weak = shell.clone();
-                let weak_answer = shell.clone();
                 let weak_snooze = shell.clone();
                 let focus_handle = window
                     .use_keyed_state(
@@ -639,6 +642,7 @@ fn project_home_sections(
                         .track_focus(&focus_handle)
                         .tab_stop(false)
                         .w_full()
+                        .text_size(px(META_SIZE))
                         .h(px(PROJECT_HOME_DECISION_ROW_HEIGHT))
                         .items_center()
                         .gap(px(spacing::XS))
@@ -682,7 +686,6 @@ fn project_home_sections(
                                             .child(
                                                 h_flex()
                                                     .gap(px(spacing::XS))
-                                                    .text_size(px(META_SIZE))
                                                     .text_color(theme.text_muted)
                                                     .child(requester)
                                                     .child("·")
@@ -697,18 +700,10 @@ fn project_home_sections(
                                 }),
                         )
                         .child(
-                            Button::new(format!("project-home-answer-{decision_id}"))
-                                .label("Answer")
-                                .ghost()
-                                .h(px(CONTROL_HEIGHT_SM))
-                                .opacity(0.)
-                                .group_hover(group_id.clone(), |style| style.opacity(1.))
-                                .focus(|style| style.opacity(1.))
-                                .on_click(move |_, window, cx| {
-                                    let _ = weak_answer.update(cx, |shell, cx| {
-                                        shell.open_inbox_decision(project, decision_id, window, cx);
-                                    });
-                                }),
+                            div()
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.accent)
+                                .child("Answer"),
                         )
                         .child(
                             Button::new(format!("project-home-snooze-{decision_id}"))
@@ -791,7 +786,7 @@ fn project_home_sections(
                 .w_full()
                 .gap(px(spacing::XS))
                 .child(section_heading(heading, trailing, theme))
-                .child(rows);
+                .child(project_home_raised_group(rows, theme));
             sections = sections.child(section);
         }
     }
@@ -844,6 +839,22 @@ pub(super) fn project_home_section(
         .child(content)
 }
 
+pub(super) fn project_home_raised_group(
+    content: impl IntoElement,
+    theme: &Theme,
+) -> impl IntoElement {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .border_1()
+        .border_color(theme.border)
+        .rounded(px(SURFACE_RADIUS))
+        .bg(theme.raised)
+        .overflow_hidden()
+        .child(content)
+}
+
 pub(super) fn project_home_loading_section(
     title: &'static str,
     theme: &Theme,
@@ -853,10 +864,11 @@ pub(super) fn project_home_loading_section(
 }
 
 fn project_home_needs_you_loading_section(theme: &Theme) -> impl IntoElement {
-    super::widgets::loading_section_placeholder_unframed(
+    super::widgets::loading_section_placeholder(
         "Needs you",
         theme,
         NEEDS_YOU_PREVIEW_COUNT,
+        Some(PROJECT_HOME_DECISION_ROW_HEIGHT),
     )
 }
 
@@ -868,23 +880,28 @@ pub(super) fn project_home_error_section(
     let weak = shell.clone();
     project_home_section(
         title,
-        h_flex()
-            .items_center()
-            .gap(px(spacing::SM))
-            .child(
-                div()
-                    .text_color(theme.status_error)
-                    .child("Couldn't load this project"),
-            )
-            .child(
-                Button::new(format!("retry-project-home-{title}"))
-                    .label("Retry")
-                    .small()
-                    .ghost()
-                    .on_click(move |_, _, cx| {
-                        let _ = weak.update(cx, AppShell::request_project_home_load);
-                    }),
-            ),
+        project_home_raised_group(
+            h_flex()
+                .items_center()
+                .gap(px(spacing::SM))
+                .px(px(spacing::MD))
+                .py(px(spacing::SM))
+                .child(
+                    div()
+                        .text_color(theme.status_error)
+                        .child("Couldn't load this project"),
+                )
+                .child(
+                    Button::new(format!("retry-project-home-{title}"))
+                        .label("Retry")
+                        .small()
+                        .ghost()
+                        .on_click(move |_, _, cx| {
+                            let _ = weak.update(cx, AppShell::request_project_home_load);
+                        }),
+                ),
+            theme,
+        ),
         theme,
     )
 }
