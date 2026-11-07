@@ -276,7 +276,9 @@ fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
     test_cx: &mut gpui::TestAppContext,
 ) {
     use crate::shell::runtime_data::RuntimeProjectData;
-    use hull_core::{CommandId, DecisionResponsePayload, DecisionValue, ProjectId};
+    use hull_core::{
+        CommandId, DecisionConstraint, DecisionResponsePayload, DecisionValue, ProjectId,
+    };
     use hull_runtime::{DecisionInboxFilter, Runtime, RuntimeCommand, Store};
 
     test_cx.executor().allow_parking();
@@ -318,6 +320,7 @@ fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
         let decision = view.update(cx, |view, cx| {
             view.load_task = None;
             let (mut snapshot, _) = crate::decisions::tests::fixture();
+            snapshot.request.response_options.truncate(1);
             snapshot.request.scope =
                 hull_core::Scope::new(project, None, None).expect("project scope");
             let decision = snapshot.request.id;
@@ -328,6 +331,12 @@ fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
             view.state.inbox_count = crate::decisions::InboxCountState::Ready(1);
             assert!(view.state.select(Some(decision)));
             view.detail_open = true;
+            let request = &view.state.selected().expect("selected question").request;
+            assert!(!footer_can_answer(
+                request,
+                "",
+                view.selected_answer_choice().is_some(),
+            ));
             view.choice_focus_handle.focus(window, cx);
             (decision, option)
         });
@@ -373,6 +382,19 @@ fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
             assert_eq!(view.state.draft, draft);
             assert_eq!(view.editor.read(cx).value(), draft);
             assert_eq!(view.choice_selection, Some((decision, 0)));
+            view.state.rows[0].request.response_options[0].constraints = vec![
+                DecisionConstraint::AllowedValues(vec![DecisionValue::Text("Keep".into())]),
+            ];
+            let request = &view.state.selected().expect("selected question").request;
+            assert!(manual_answer_payload(request, "invalid retained draft").is_none());
+            assert!(footer_can_answer(
+                request,
+                "invalid retained draft",
+                view.selected_answer_choice().is_some(),
+            ));
+            view.state.rows[0].request.response_options[0]
+                .constraints
+                .clear();
         });
     });
 

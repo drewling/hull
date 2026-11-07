@@ -242,11 +242,10 @@ pub(super) fn footer_can_answer(
     draft: &str,
     choice_selected: bool,
 ) -> bool {
-    if !draft.trim().is_empty() {
-        return manual_answer_payload(request, draft).is_some();
+    if choice_selected {
+        return true;
     }
-    let choices = detail::answer_choices(request, "");
-    !choices.is_empty() && (choices.len() == 1 || choice_selected)
+    manual_answer_payload(request, draft).is_some()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
