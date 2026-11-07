@@ -1,5 +1,5 @@
 use crate::{
-    ArtifactRef, CostAmount, EventCursor, Generation, PodId, ProjectId, RunId, SeatId, TaskId,
+    CostAmount, EventCursor, Generation, Message, PodId, ProjectId, RunId, SeatId, TaskId,
     Timestamp, TokenUsage, UsageStatus,
 };
 use serde::{Deserialize, Serialize};
@@ -241,19 +241,19 @@ impl TranscriptCursor {
     }
 }
 
-/// Durable transcript reference returned by Store without loading artifact bytes.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+/// Durable transcript message stored for a run and sequence.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TranscriptRecord {
     pub run: RunId,
     pub sequence: u64,
-    pub artifact: ArtifactRef,
+    pub message: Message,
     /// Available on paged transcript reads for showing when the message was committed.
     #[serde(default)]
     pub committed_at: Option<Timestamp>,
 }
 
-/// One bounded page of durable transcript artifact references.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+/// One bounded page of durable transcript messages.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TranscriptPage {
     pub project: ProjectId,
     pub run: RunId,
