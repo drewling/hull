@@ -142,6 +142,7 @@ Advisory only. This audit changes no code or authority document and is not autho
 ### Recovery and consistency boundaries
 
 - Project Home active-work seat snapshot handling is split into its own module without behavior changes.
+- Away briefing rendering is split into its own module without behavior changes.
 - Project Home tests are moved into a separate module without behavior changes.
 
 - **Owner generations and leases: approved cut (2026-11-06).** Remove execution-owner generations, leases, and transactional fences. Keep Store's OS coordinator file lock and Runtime's CancellationToken plus attempt-ID guard so cancelled work cannot land late. The earlier preservation boundary for takeover and held delivery was superseded by Tayo's 2026-11-06 send-path decision in the slice SPEC. Keep restart/lost-result and completed-outcome no-double-completion proofs; simplify completed-outcome and startup paths only after this cut and the receipt cuts. Sources: `crates/store/src/lifecycle.rs`, `run_state.rs`, `crates/runtime/src/runtime_control.rs`, and `startup_reconciliation.rs`.
@@ -168,3 +169,4 @@ The earlier wording proposals for GOAL.md, PRODUCT.md and DECISIONS.md are rejec
 - File split: `decisions_view.rs` (1,631 lines) now keeps the view and key handling, with reload and history in `decisions_view/loading.rs` and answer submission and payload rules in `decisions_view/answer.rs`. Pure move, no behavior change.
 - [x] File split: `crates/app/src/transcript.rs` presentation/rendering moved to `crates/app/src/transcript/presentation.rs` (pure move; no behavior change).
 - [x] File split, second pass: `crates/runtime/src/project_apply_patch.rs` (1,166 lines) keeps planning and apply (~700), with `project_apply_patch/parse.rs`, `write.rs` and `tests.rs`. Pure move, visibility widened to `pub(super)` only.
+- [x] File split, second pass: `crates/store/src/briefing.rs` (1,285 lines) now keeps the briefing queries (302), with its tests in `briefing/tests.rs`. Pure move, no other change.
