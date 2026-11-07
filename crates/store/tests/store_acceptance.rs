@@ -31,6 +31,23 @@ fn test_acquire_owner(
     store.acquire_owner(project, seat, holder, expires_at)
 }
 
+fn test_owner_fence(
+    store: &Store,
+    project: ProjectId,
+    seat: SeatId,
+    holder: &str,
+) -> hull_core::OwnerFence {
+    test_acquire_owner(
+        store,
+        project,
+        seat,
+        holder,
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+    )
+    .unwrap()
+    .fence
+}
+
 fn test_release_owner(
     store: &Store,
     project: ProjectId,
