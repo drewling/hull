@@ -531,7 +531,7 @@ mod tests {
                 hull_core::QueueItemId::new(),
                 seat,
                 successor_seat,
-                fence,
+                fence.seat,
             )
             .unwrap();
         assert!(matches!(

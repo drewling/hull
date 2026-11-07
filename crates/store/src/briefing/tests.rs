@@ -167,7 +167,7 @@ fn record_activity_for_failed_run(
             call: hull_core::ToolCallId::new(),
             category: ToolActivityCategory::Team,
             outcome: hull_core::ToolCallNoDispatchOutcome::Denied,
-            fence,
+            owner: fence.seat,
         })
         .unwrap();
     let effect = hull_core::EffectId::new();
@@ -180,11 +180,11 @@ fn record_activity_for_failed_run(
             hull_core::ToolCallId::new(),
             "project.read_file",
             ContentHash::sha256(b"private arguments"),
-            fence,
+            fence.seat,
         )
         .unwrap();
     store
-        .mark_effect_dispatched(CommandId::new(), effect, fence)
+        .mark_effect_dispatched(CommandId::new(), effect, fence.seat)
         .unwrap();
     store
         .settle_effect(

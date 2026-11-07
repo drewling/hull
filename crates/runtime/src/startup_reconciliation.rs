@@ -164,7 +164,7 @@ impl Runtime {
                 continue;
             }
 
-            let owner_seat = run.context.owner.seat;
+            let owner_seat = run.context.owner;
             let observed_owner = snapshot
                 .owners
                 .iter()
@@ -280,7 +280,7 @@ fn ensure_no_live_owner_for_running_runs(
         .filter(|run| matches!(run.state, RunState::Running | RunState::Uncertain))
         .any(|run| {
             snapshot.owners.iter().any(|owner| {
-                owner.fence.seat == run.context.owner.seat
+                owner.fence.seat == run.context.owner
                     && owner.expires_at.as_utc() > now
                     && owner_holder_process_is_alive(&owner.holder)
             })
@@ -316,7 +316,7 @@ fn locally_active_running_runs(
                     && owner_holder_process_is_alive(&owner.holder)
             });
             (run.state == RunState::Running
-                && run.context.owner == *fence
+                && run.context.owner == fence.seat
                 && has_matching_running_attempt
                 && has_matching_live_owner)
                 .then_some(*run_id)

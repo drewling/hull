@@ -48,7 +48,7 @@ impl Runtime {
             call: call.id(),
             category: hull_core::tool_activity::classify_tool_name(call.name()),
             outcome,
-            fence: context.owner,
+            owner: context.owner,
         };
         self.store_call(move |store| store.record_tool_call_not_dispatched(input))
             .await?;
@@ -70,7 +70,7 @@ impl Runtime {
             call: call.id(),
             category: hull_core::tool_activity::classify_tool_name(call.name()),
             outcome: ToolCallNoDispatchOutcome::NotDispatched,
-            fence: context.owner,
+            owner: context.owner,
         };
         self.store_call(move |store| {
             store.record_completed_work_tool_call_not_dispatched(
@@ -369,7 +369,7 @@ impl Runtime {
                 .await?;
             let registered_root = has_registered_root.then_some(root.as_path());
             let working_directory = self
-                .resolved_seat_working_directory(project, context.owner.seat, registered_root)
+                .resolved_seat_working_directory(project, context.owner, registered_root)
                 .await?;
             Some(working_directory.unwrap_or(root))
         } else {
@@ -393,7 +393,7 @@ impl Runtime {
         let arguments_hash = ContentHash::sha256(&arguments);
         let effect = EffectId::new();
         let run = context.run;
-        let fence = context.owner;
+        let owner = context.owner;
         let call_id = call.id();
         let tool_name = call.name().to_owned();
         if !is_mcp {
@@ -408,7 +408,7 @@ impl Runtime {
                         call_id,
                         &tool_name,
                         arguments_hash_for_intent,
-                        fence,
+                        owner,
                         lead_project,
                     )
                 })
@@ -423,7 +423,7 @@ impl Runtime {
                         call_id,
                         &tool_name,
                         arguments_hash_for_intent,
-                        fence,
+                        owner,
                     )
                 })
                 .await
@@ -461,7 +461,7 @@ impl Runtime {
             let effect_for_dispatch = effect;
             let admission = self
                 .store_call(move |store| {
-                    store.mark_effect_dispatched(CommandId::new(), effect_for_dispatch, fence)
+                    store.mark_effect_dispatched(CommandId::new(), effect_for_dispatch, owner)
                 })
                 .await;
             if admission.is_err() {
@@ -591,7 +591,7 @@ impl Runtime {
             team_composition::create_pod(
                 self,
                 *project,
-                context.owner.seat,
+                context.owner,
                 context.run,
                 context.owner,
                 &call,
@@ -602,7 +602,7 @@ impl Runtime {
             team_composition::create_seat(
                 self,
                 *project,
-                context.owner.seat,
+                context.owner,
                 context.run,
                 context.owner,
                 &call,
@@ -613,7 +613,7 @@ impl Runtime {
             team_composition::set_seat_pod(
                 self,
                 *project,
-                context.owner.seat,
+                context.owner,
                 context.run,
                 context.owner,
                 &call,
@@ -647,7 +647,7 @@ impl Runtime {
             team_composition::rename_pod(
                 self,
                 *project,
-                context.owner.seat,
+                context.owner,
                 context.run,
                 context.owner,
                 &call,
@@ -730,9 +730,8 @@ impl Runtime {
             team_composition::read_project_seat_plan(
                 self,
                 *project,
-                context.owner.seat,
+                context.owner,
                 context.run,
-                context.owner.generation,
                 &call,
                 cancellation.clone(),
             )
@@ -877,7 +876,7 @@ impl Runtime {
             "tool execution finished"
         );
         let effect_for_settlement = effect;
-        let recorded_dispatch_seat = fence.seat;
+        let recorded_dispatch_seat = owner;
         let outcome_for_settlement = outcome.clone();
         self.store_call(move |store| {
             store.settle_effect(

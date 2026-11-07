@@ -247,7 +247,6 @@ async fn record_work_outcome(
     let task = context.run.task;
     let project = context.run.scope.project();
     let command_id = CommandId::from_uuid(call.id().as_uuid());
-    let fence = context.run.owner;
     match replay_work_outcome(runtime, &context, command_id, &declaration).await {
         Ok(true) => return kind.success(task),
         Ok(false) => {}
@@ -268,7 +267,7 @@ async fn record_work_outcome(
         return kind.rejected();
     }
     let mut active = snapshot.obligations.iter().filter(|obligation| {
-        obligation.owner == context.run.owner.seat
+        obligation.owner == context.run.owner
             && obligation.state == QueueItemState::Pending
             && obligation.blocked_reason.is_none()
     });
@@ -300,7 +299,7 @@ async fn record_work_outcome(
                         run,
                         attempt,
                         expected_revision,
-                        fence,
+                        context.run.owner,
                         result,
                         evidence,
                     )
@@ -317,7 +316,7 @@ async fn record_work_outcome(
                         run,
                         attempt,
                         expected_revision,
-                        fence,
+                        context.run.owner,
                         reason,
                         evidence,
                     )
@@ -350,7 +349,7 @@ async fn replay_work_outcome(
                         task: context.run.task,
                         run: context.run.run,
                         attempt: context.attempt,
-                        fence: context.run.owner,
+                        owner: context.run.owner,
                         result: &result,
                         evidence: &evidence,
                     })
@@ -368,7 +367,7 @@ async fn replay_work_outcome(
                         task: context.run.task,
                         run: context.run.run,
                         attempt: context.attempt,
-                        fence: context.run.owner,
+                        owner: context.run.owner,
                         reason: &reason,
                         evidence: &evidence,
                     })
