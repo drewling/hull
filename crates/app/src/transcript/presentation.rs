@@ -543,6 +543,9 @@ fn render_plain_message_row(
     } else {
         body.clone()
     };
+    let is_user_message = role == "You";
+    let suffix = key.suffix();
+    let message_group = format!("transcript-message-row-{suffix}");
     let rendered_message = if let Some(result) = &inbox_question {
         render_inbox_question_details(result, expanded, theme)
     } else {
@@ -552,7 +555,6 @@ fn render_plain_message_row(
         )
     };
     let message_target = TranscriptCopyTarget::Message(key);
-    let suffix = key.suffix();
     let message_copy = crate::components::copy_button(
         format!("transcript-message-copy-{suffix}"),
         if inbox_question.is_some() {
@@ -569,31 +571,56 @@ fn render_plain_message_row(
                 let _ = weak.update(cx, |this, cx| this.show_copied(message_target, cx));
             }
         },
-    );
-    let row = div()
+    )
+    .opacity(0.)
+    .group_hover(message_group.clone(), |style| style.opacity(1.))
+    .focus(|style| style.opacity(1.))
+    .absolute()
+    .top_0()
+    .right_0();
+    let rendered_message =
+        if is_user_message && research_result.is_none() && inbox_question.is_none() {
+            div().w_full().flex().justify_end().child(
+                div()
+                    .max_w(px(crate::theme::CHAT_COLUMN_MAX_WIDTH * 0.8))
+                    .rounded(px(crate::theme::SURFACE_RADIUS))
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.raised)
+                    .px(px(crate::theme::spacing::MD))
+                    .py(px(crate::theme::spacing::SM))
+                    .child(rendered_message),
+            )
+        } else {
+            rendered_message
+        };
+    let mut row = div()
         .w_full()
+        .relative()
+        .group(message_group)
         .flex()
         .flex_col()
         .gap(px(crate::theme::spacing::XS))
         .px(px(crate::theme::spacing::MD))
-        .py(px(crate::theme::spacing::SM));
-    row.child(
-        div()
-            .w_full()
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(render_message_row_labels(
-                role,
-                key,
-                expanded,
-                research_result.as_ref(),
-                inbox_question.as_ref(),
-                render_context,
-            ))
-            .child(message_copy),
-    )
-    .child(rendered_message)
+        .py(px(crate::theme::spacing::SM))
+        .child(message_copy);
+    if !is_user_message || research_result.is_some() || inbox_question.is_some() {
+        row = row.child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .child(render_message_row_labels(
+                    role,
+                    key,
+                    expanded,
+                    research_result.as_ref(),
+                    inbox_question.as_ref(),
+                    render_context,
+                )),
+        );
+    }
+    row.child(rendered_message)
 }
 
 fn render_compaction_summary_row(

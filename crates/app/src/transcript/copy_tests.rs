@@ -15,7 +15,7 @@ use std::time::Duration;
     clippy::too_many_lines,
     reason = "Exercises both rendered copy actions and their feedback lifetime."
 )]
-fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppContext) {
+fn user_message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(gpui_kit::init);
     let directory = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
@@ -77,7 +77,7 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
                 },
                 message: Message::new(
                     MessageId::new(),
-                    Role::Assistant,
+                    Role::User,
                     vec![ContentBlock::Text { text: body.into() }],
                 ),
                 committed_at: None,
@@ -95,7 +95,7 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
         Box::leak(format!("transcript-message-copy-{}", key.suffix()).into_boxed_str());
     let message = window
         .debug_bounds(message_id)
-        .expect("message copy is visible");
+        .expect("message copy remains mounted for activation");
     window.simulate_click(message.center(), gpui::Modifiers::default());
     window.update(|_, cx| {
         assert_eq!(
