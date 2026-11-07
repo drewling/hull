@@ -5,8 +5,8 @@ use super::{
 use crate::provider_stream::ProviderTurn;
 use crate::{Provider, Route, tool_failure_loop, turn_loop};
 use hull_core::{
-    AttemptId, CommandId, ContentBlock, Message, MessageId, OwnerFence, ProjectId, Role,
-    RunContext, RunId, SeatId,
+    AttemptId, CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunContext, RunId,
+    SeatId,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -18,7 +18,6 @@ pub(super) struct ToolTurnInput<'a> {
     pub(super) attempt: AttemptId,
     pub(super) context: &'a RunContext,
     pub(super) owner: SeatId,
-    pub(super) fence: OwnerFence,
     pub(super) operation_ref: ProjectId,
     pub(super) provider_adapter: &'a std::sync::Arc<dyn Provider>,
     pub(super) route: &'a Route,
@@ -59,7 +58,6 @@ pub(super) async fn run(
         attempt,
         context,
         owner,
-        fence,
         operation_ref,
         provider_adapter,
         route,
@@ -95,15 +93,7 @@ pub(super) async fn run(
     let assistant_message = Message::new(MessageId::new(), Role::Assistant, assistant_content);
     *transcript_sequence = transcript_sequence.saturating_add(1);
     runtime
-        .persist_transcript(
-            project,
-            run,
-            attempt,
-            *transcript_sequence,
-            assistant_message.clone(),
-            fence,
-            operation_ref,
-        )
+        .persist_transcript(run, attempt, assistant_message.clone())
         .await?;
     for call in &turn.tool_calls {
         runtime.inner.tool_activity.publish_call_event(
@@ -247,7 +237,6 @@ pub(super) async fn run(
                     attempt,
                     call.clone(),
                     tool_round,
-                    transcript_sequence,
                     cancellation.clone(),
                     operation_ref,
                     native_search,
@@ -283,15 +272,7 @@ pub(super) async fn run(
         );
         *transcript_sequence = transcript_sequence.saturating_add(1);
         if let Err(error) = runtime
-            .persist_transcript(
-                project,
-                run,
-                attempt,
-                *transcript_sequence,
-                result_message.clone(),
-                fence,
-                operation_ref,
-            )
+            .persist_transcript(run, attempt, result_message.clone())
             .await
         {
             runtime
@@ -356,9 +337,7 @@ pub(super) async fn run(
                 attempt,
                 &effective_call,
                 &outcome,
-                transcript_sequence,
                 cancellation.clone(),
-                operation_ref,
             )
             .await?;
         protected_context.extend(feedback.iter().cloned());
