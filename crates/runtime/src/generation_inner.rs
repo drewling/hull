@@ -825,7 +825,7 @@ impl Runtime {
                     .store_call(move |store| store.stop_run_with_decision(stop))
                     .await
                 {
-                    Ok(_) => active_run.terminal_persisted.store(true, Ordering::Release),
+                    Ok(()) => active_run.terminal_persisted.store(true, Ordering::Release),
                     Err(error) => {
                         finalization_error.get_or_insert(error);
                     }
@@ -841,7 +841,7 @@ impl Runtime {
                     .store_call(move |store| store.stop_run_with_decision(stop))
                     .await
                 {
-                    Ok(_) => active_run.terminal_persisted.store(true, Ordering::Release),
+                    Ok(()) => active_run.terminal_persisted.store(true, Ordering::Release),
                     Err(error) => {
                         finalization_error.get_or_insert(error);
                     }
