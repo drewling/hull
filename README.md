@@ -10,10 +10,10 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/hero.webp" width="100%" alt="The Hull project home in light mode, with eleven questions waiting in the inbox and four seats in the sidebar.">
+  <img src="assets/readme/hero.webp" width="100%" alt="The Hull project home in light mode, with active work and seeded questions in the Inbox.">
 </p>
 
-<p align="center"><sub>Screenshots show demo UI states. Some use seeded data; none show live model output.</sub></p>
+<p align="center"><sub>Screenshots use demo or seeded data. They show app UI, not live model output or real project data.</sub></p>
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
@@ -26,7 +26,7 @@
 Hull is for people who already hand real work to AI agents and want to run several of them as a team instead of juggling terminals. It is written in Rust with [GPUI](https://www.gpui.rs), the framework behind Zed, for a fast native Mac app.
 
 > [!NOTE]
-> Hull is pre-alpha and macOS only. It builds and runs, but it is not ready for daily use yet. See [Where it is today](#where-it-is-today).
+> Hull is alpha and macOS only. It builds and runs, but important workflows remain in progress. See [Where it is today](#where-it-is-today).
 
 ## What you get
 
@@ -60,7 +60,7 @@ Press ⌘K to find seats and app actions. In a project, it also finds prompt com
 
 <img src="assets/readme/palette.webp" width="100%" alt="The command palette searching Settings, with actions to open settings or shortcuts">
 
-There is also a `hull` command line that shares the app's data, so you can check status or run a one-off task from scripts.
+The `hull` CLI shares the app's data. `hull -p` runs one prompt through a CLI seat and saves the run and transcript. See the [CLI guide](docs/usage.md#the-hull-cli) for setup and commands.
 
 ## Where it is today
 
@@ -94,7 +94,7 @@ cargo run --release -p hull-app
 ```
 
 > [!IMPORTANT]
-> The checked-in `.cargo/config.toml` points to the maintainer's `/Users/light/.hull-target`. The export above uses an ignored, local `target/` directory instead, without editing the shared config. Keep using this shell for the Cargo commands below, or set `CARGO_TARGET_DIR` to another writable directory.
+> `CARGO_TARGET_DIR=target` uses the ignored local `target/` folder instead of the maintainer's machine-specific Cargo target path. Keep this shell setting for the Cargo commands below, or choose another writable target folder.
 
 Hull stores its data in `~/Library/Application Support/Hull`. To try it without touching that, use a scratch folder:
 
@@ -102,22 +102,18 @@ Hull stores its data in `~/Library/Application Support/Hull`. To try it without 
 cargo run --release -p hull-app -- --data-dir ~/hull-scratch
 ```
 
-Then sign in to a model provider. Hull uses your existing ChatGPT or Claude sign-in and keeps the session in the macOS Keychain:
+After launch, open **Settings → Providers** and sign in to OpenAI or Anthropic. Hull keeps provider credentials in the macOS Keychain.
+
+Build the CLI separately. The commands below use the default app data directory. If you launched with `--data-dir ~/hull-scratch`, set `HULL_DATA_DIR=~/hull-scratch` before running them. Use `./target/release/hull` if you have not added it to `PATH`:
 
 ```sh
 cargo build --release -p hull-runtime --bin hull
-export HULL_DATA_DIR=~/hull-scratch      # same folder as the app
-hull auth login openai                   # or: hull auth login anthropic
-hull auth status
+./target/release/hull auth status  # show local credential-reference metadata
+./target/release/hull status
+./target/release/hull -p "hi"
 ```
 
-`hull` is in your Cargo target folder under `release/`. Once you are signed in:
-
-```sh
-hull status        # projects, seats and open questions
-hull seats
-hull -p "hi"       # one task, printed to stdout
-```
+`hull -p` runs one prompt through the CLI seat and saves its run and transcript in Hull's data. See [Using Hull](docs/usage.md#the-hull-cli) for the other commands and their effects.
 
 On first launch, Hull has no project open. Choose a project folder, then press ⌘N, describe a first job, and send it. Hull creates a seat for that task.
 
