@@ -8,7 +8,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::scroll::ScrollableElement;
 use gpui_component::{Icon, Sizable, h_flex};
 use gpui_kit::assets::IconName;
-use hull_core::{TodoItem, TodoPlan, TodoStatus};
+use hull_core::{AttentionReason, SeatAttention, TodoItem, TodoPlan, TodoStatus};
 
 use crate::{
     seat_view::SeatViewTarget,
@@ -18,6 +18,9 @@ use crate::{
         TODO_PLAN_ITEM_ROW_HEIGHT, TODO_PLAN_SCROLL_MAX_HEIGHT, Theme, spacing,
     },
 };
+
+const SEAT_RECOVERY_STEP_TITLE: &str = "Resume work after seat recovery";
+const SEAT_RECOVERY_SUMMARY: &str = "Waiting: this seat needs to be restarted";
 
 pub(crate) struct SeatTodoView {
     data: RuntimeProjectData,
@@ -31,12 +34,14 @@ pub(crate) struct SeatTodoView {
     load_task: Option<Task<()>>,
     load_generation: u64,
     cue_measure_scheduled: bool,
+    attention: SeatAttention,
 }
 
 impl SeatTodoView {
     pub(crate) fn new(
         data: RuntimeProjectData,
         target: SeatViewTarget,
+        attention: SeatAttention,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -52,6 +57,7 @@ impl SeatTodoView {
             load_task: None,
             load_generation: 0,
             cue_measure_scheduled: false,
+            attention,
         };
         view.load(cx);
         view
@@ -61,13 +67,19 @@ impl SeatTodoView {
         &mut self,
         data: RuntimeProjectData,
         target: SeatViewTarget,
+        attention: SeatAttention,
         cx: &mut Context<Self>,
     ) {
         if self.target == target {
+            if self.attention != attention {
+                self.attention = attention;
+                cx.notify();
+            }
             return;
         }
         self.data = data;
         self.target = target;
+        self.attention = attention;
         self.state = TodoPlanLoadState::Loading;
         self.expanded = false;
         self.has_completed_initial_load = false;
@@ -142,16 +154,24 @@ impl SeatTodoView {
     }
 
     fn render_header(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let (summary, error) = match &self.state {
-            TodoPlanLoadState::Loading => ("Loading saved steps…".to_owned(), None),
-            TodoPlanLoadState::Failed(error) => (String::new(), Some(error)),
-            TodoPlanLoadState::Ready(plan) => (plan_summary(plan), None),
+        let (summary, error, waiting) = match &self.state {
+            TodoPlanLoadState::Loading => ("Loading saved steps…".to_owned(), None, false),
+            TodoPlanLoadState::Failed(error) => (String::new(), Some(error), false),
+            TodoPlanLoadState::Ready(plan) => {
+                let (summary, waiting) = plan_summary(plan, seat_needs_restart(self.attention));
+                (summary, None, waiting)
+            }
         };
-        let summary_color = error.map_or(self.theme.text_muted, |_| self.theme.status_error);
+        let summary_color = match error {
+            Some(_) => self.theme.status_error,
+            None if waiting => self.theme.status_waiting,
+            None => self.theme.text_muted,
+        };
         let refresh = matches!(&self.state, TodoPlanLoadState::Failed(_))
             .then(|| self.render_plan_refresh(cx));
         h_flex()
             .w_full()
+            .pt(px(spacing::XS))
             .min_w_0()
             .items_center()
             .gap(px(spacing::SM))
@@ -312,7 +332,11 @@ impl SeatTodoView {
                             cx.on_next_frame(window, |_, _, cx| cx.notify());
                         }),
                     )
-                    .child(render_plan(plan, &self.theme))
+                    .child(render_plan(
+                        plan,
+                        &self.theme,
+                        seat_needs_restart(self.attention),
+                    ))
                     .into_any_element(),
             })
             .when(has_more_steps, |content| {
@@ -325,6 +349,15 @@ impl SeatTodoView {
                 )
             })
     }
+}
+
+fn seat_needs_restart(attention: SeatAttention) -> bool {
+    matches!(
+        attention,
+        SeatAttention::NeedsAttention {
+            reason: AttentionReason::Stale
+        }
+    )
 }
 
 impl Render for SeatTodoView {
@@ -341,40 +374,80 @@ impl Render for SeatTodoView {
                 cx.on_next_frame(window, |_, _, cx| cx.notify());
             });
         }
-        let mut panel = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .px(px(spacing::MD))
-            .py(px(spacing::XS))
-            .bg(self.theme.surface)
-            .border_b_1()
-            .border_color(self.theme.border);
+        let mut panel = div().w_full().flex().flex_col();
         panel = panel.child(self.render_header(cx));
         if self.expanded {
             panel = panel.child(self.render_expanded_plan(cx));
         }
-        panel
+        div()
+            .w_full()
+            .flex()
+            .justify_center()
+            .child(div().w_full().max_w(px(CHAT_COLUMN_MAX_WIDTH)).child(panel))
     }
 }
 
-fn render_plan(plan: &TodoPlan, theme: &Theme) -> impl IntoElement {
+fn render_plan(plan: &TodoPlan, theme: &Theme, needs_restart: bool) -> impl IntoElement {
     let mut content = div().w_full().flex().flex_col().gap(px(spacing::XXS));
     for item in &plan.items {
-        content = content.child(todo_item_row(item, theme));
+        content = content.child(todo_item_row(item, theme, needs_restart));
     }
     content
 }
 
-pub(crate) fn plan_summary(plan: &TodoPlan) -> String {
+fn is_seat_recovery_wait(item: &TodoItem, needs_restart: bool) -> bool {
+    let title = item
+        .title
+        .strip_prefix("Blocked: ")
+        .unwrap_or(item.title.as_str());
+    let restart_reason = item
+        .blocked_reason
+        .as_deref()
+        .is_some_and(|reason| reason.eq_ignore_ascii_case("The seat has not checked in"));
+    item.blocked_reason.is_some()
+        && title == SEAT_RECOVERY_STEP_TITLE
+        && (needs_restart || !restart_reason)
+}
+
+fn plan_item_copy(item: &TodoItem, needs_restart: bool) -> (&str, Option<&str>) {
+    if is_seat_recovery_wait(item, needs_restart) {
+        (SEAT_RECOVERY_SUMMARY, None)
+    } else {
+        (&item.title, item.blocked_reason.as_deref())
+    }
+}
+
+pub(crate) fn plan_summary(plan: &TodoPlan, needs_restart: bool) -> (String, bool) {
     let completed = plan
         .items
         .iter()
         .filter(|item| item.status == TodoStatus::Completed)
         .count();
     let mut summary = format!("{completed} of {} done", plan.items.len());
-    let current_step = plan
-        .items
+    let current_step = selected_plan_step(plan);
+    let Some(item) = current_step else {
+        return (summary, false);
+    };
+    if is_seat_recovery_wait(item, needs_restart) || restart_block_is_selected(item, needs_restart)
+    {
+        summary.push_str(" · ");
+        summary.push_str(SEAT_RECOVERY_SUMMARY);
+        return (summary, true);
+    }
+    if item.blocked_reason.as_deref().is_some_and(|reason| {
+        reason.eq_ignore_ascii_case("The seat has not checked in")
+            && item.title == SEAT_RECOVERY_STEP_TITLE
+    }) {
+        summary.push_str(" · Blocked: ");
+    } else {
+        summary.push_str(" · ");
+    }
+    summary.push_str(&item.title);
+    (summary, false)
+}
+
+fn selected_plan_step(plan: &TodoPlan) -> Option<&TodoItem> {
+    plan.items
         .iter()
         .find(|item| item.blocked_reason.is_some())
         .or_else(|| {
@@ -386,15 +459,21 @@ pub(crate) fn plan_summary(plan: &TodoPlan) -> String {
             plan.items
                 .iter()
                 .find(|item| item.status == TodoStatus::Pending)
-        });
-    if let Some(item) = current_step {
-        summary.push_str(" · ");
-        summary.push_str(&item.title);
-    }
-    summary
+        })
 }
 
-fn todo_item_row(item: &TodoItem, theme: &Theme) -> impl IntoElement {
+fn restart_block_is_selected(item: &TodoItem, needs_restart: bool) -> bool {
+    let Some(reason) = item.blocked_reason.as_deref() else {
+        return false;
+    };
+    needs_restart
+        && (reason.eq_ignore_ascii_case("The seat has not checked in")
+            || reason.eq_ignore_ascii_case("Waiting for the seat to become available"))
+}
+
+fn todo_item_row(item: &TodoItem, theme: &Theme, needs_restart: bool) -> impl IntoElement {
+    let recovery_wait = is_seat_recovery_wait(item, needs_restart);
+    let (title, reason) = plan_item_copy(item, needs_restart);
     let (icon, color) = if item.blocked_reason.is_some() {
         (IconName::TriangleAlert, theme.status_waiting)
     } else {
@@ -405,7 +484,9 @@ fn todo_item_row(item: &TodoItem, theme: &Theme) -> impl IntoElement {
             TodoStatus::Cancelled => (IconName::CircleX, theme.text_faint),
         }
     };
-    let title_color = if item.status == TodoStatus::Completed {
+    let title_color = if recovery_wait {
+        theme.status_waiting
+    } else if item.status == TodoStatus::Completed {
         theme.text_muted
     } else {
         theme.text
@@ -419,16 +500,16 @@ fn todo_item_row(item: &TodoItem, theme: &Theme) -> impl IntoElement {
             .text_size(px(BODY_SIZE))
             .text_color(title_color)
             .truncate()
-            .child(item.title.clone()),
+            .child(title.to_owned()),
     );
-    if let Some(reason) = &item.blocked_reason {
+    if let Some(reason) = reason {
         details = details.child(
             div()
                 .w_full()
                 .text_size(px(META_SIZE))
                 .text_color(theme.status_waiting)
                 .whitespace_normal()
-                .child(reason.clone()),
+                .child(reason.to_owned()),
         );
     }
     div()
@@ -527,12 +608,13 @@ mod tests {
             epoch: 2,
         };
         let theme = crate::theme::Theme::for_appearance(gpui::WindowAppearance::Light, false);
-        let (view, window) = test_cx
-            .add_window_view(|_, cx| SeatTodoView::new(data.clone(), old_target, &theme, cx));
+        let (view, window) = test_cx.add_window_view(|_, cx| {
+            SeatTodoView::new(data.clone(), old_target, SeatAttention::None, &theme, cx)
+        });
 
         window.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.set_target(data.clone(), current_target, cx);
+                view.set_target(data.clone(), current_target, SeatAttention::None, cx);
                 view.apply_projection(
                     old_target,
                     Ok(TodoPlan {
@@ -572,7 +654,7 @@ mod tests {
                     seat: hull_core::SeatId::new(),
                     epoch: 3,
                 };
-                view.set_target(data.clone(), blocked_target, cx);
+                view.set_target(data.clone(), blocked_target, SeatAttention::None, cx);
                 let blocked_plan = TodoPlan {
                     project,
                     seat: blocked_target.seat,
@@ -589,7 +671,10 @@ mod tests {
                     !view.expanded,
                     "a blocked plan stays collapsed on its seat's first load"
                 );
-                assert_eq!(plan_summary(&blocked_plan), "0 of 1 done · Blocked step");
+                assert_eq!(
+                    plan_summary(&blocked_plan, false),
+                    ("0 of 1 done · Blocked step".to_owned(), false)
+                );
             });
         });
 
@@ -626,8 +711,9 @@ mod tests {
             "Empty seat plan test",
         );
         let theme = crate::theme::Theme::for_appearance(gpui::WindowAppearance::Light, false);
-        let (view, window) =
-            test_cx.add_window_view(|_, cx| SeatTodoView::new(data.clone(), target, &theme, cx));
+        let (view, window) = test_cx.add_window_view(|_, cx| {
+            SeatTodoView::new(data.clone(), target, SeatAttention::None, &theme, cx)
+        });
 
         window.update(|_, cx| {
             view.update(cx, |view, cx| {
@@ -689,7 +775,8 @@ mod tests {
         let view_slot = std::rc::Rc::new(std::cell::RefCell::new(None));
         let view_slot_for_window = view_slot.clone();
         let (_root, window) = test_cx.add_window_view(move |window, cx| {
-            let view = cx.new(|cx| SeatTodoView::new(data.clone(), target, &theme, cx));
+            let view = cx
+                .new(|cx| SeatTodoView::new(data.clone(), target, SeatAttention::None, &theme, cx));
             *view_slot_for_window.borrow_mut() = Some(view.clone());
             gpui_kit::base::Root::new(view, window, cx)
         });
@@ -835,12 +922,18 @@ mod tests {
             ],
         };
 
-        assert_eq!(plan_summary(&plan), "1 of 2 done · Next step");
+        assert_eq!(
+            plan_summary(&plan, false),
+            ("1 of 2 done · Next step".to_owned(), false)
+        );
 
         let mut blocked_plan = plan;
         blocked_plan.items[1].status = TodoStatus::InProgress;
         blocked_plan.items[1].blocked_reason = Some("Needs input".into());
-        assert_eq!(plan_summary(&blocked_plan), "1 of 2 done · Next step");
+        assert_eq!(
+            plan_summary(&blocked_plan, false),
+            ("1 of 2 done · Next step".to_owned(), false)
+        );
     }
 
     #[test]
@@ -892,6 +985,134 @@ mod tests {
             ],
         };
 
-        assert_eq!(plan_summary(&plan), "1 of 3 done · Wait for approval");
+        assert_eq!(
+            plan_summary(&plan, false),
+            ("1 of 3 done · Wait for approval".to_owned(), false)
+        );
+        let mut blocked_before_active = plan;
+        blocked_before_active.items[1].status = TodoStatus::Pending;
+        blocked_before_active.items[2].status = TodoStatus::InProgress;
+        assert_eq!(
+            plan_summary(&blocked_before_active, false),
+            ("1 of 3 done · Wait for approval".to_owned(), false)
+        );
+    }
+
+    #[test]
+    fn stale_seat_plan_summary_only_marks_the_selected_restart_block_as_waiting() {
+        let mut plan = TodoPlan {
+            project: hull_core::ProjectId::new(),
+            seat: hull_core::SeatId::new(),
+            revision: 1,
+            items: vec![TodoItem {
+                id: hull_core::TodoItemId::new(),
+                title: "Resume work after seat recovery".into(),
+                status: TodoStatus::InProgress,
+                blocked_reason: Some("Waiting for the seat to become available".into()),
+            }],
+        };
+
+        assert_eq!(
+            plan_summary(
+                &plan,
+                seat_needs_restart(SeatAttention::NeedsAttention {
+                    reason: AttentionReason::Stale,
+                }),
+            ),
+            (
+                "0 of 1 done · Waiting: this seat needs to be restarted".to_owned(),
+                true
+            )
+        );
+        assert_eq!(
+            plan_item_copy(&plan.items[0], true),
+            (SEAT_RECOVERY_SUMMARY, None)
+        );
+        plan.items[0].blocked_reason = Some("The seat has not checked in".into());
+        assert_eq!(
+            plan_summary(&plan, true),
+            (
+                "0 of 1 done · Waiting: this seat needs to be restarted".to_owned(),
+                true
+            )
+        );
+        assert_eq!(
+            plan_item_copy(&plan.items[0], true),
+            (SEAT_RECOVERY_SUMMARY, None)
+        );
+        assert_eq!(
+            plan_summary(
+                &plan,
+                seat_needs_restart(SeatAttention::NeedsAttention {
+                    reason: AttentionReason::Waiting,
+                }),
+            ),
+            (
+                "0 of 1 done · Blocked: Resume work after seat recovery".to_owned(),
+                false
+            )
+        );
+
+        plan.items[0].title = "Wait for approval".into();
+        plan.items[0].blocked_reason = Some("Needs lead confirmation".into());
+        assert_eq!(
+            plan_summary(
+                &plan,
+                seat_needs_restart(SeatAttention::NeedsAttention {
+                    reason: AttentionReason::Stale,
+                }),
+            ),
+            ("0 of 1 done · Wait for approval".to_owned(), false)
+        );
+
+        plan.items.push(TodoItem {
+            id: hull_core::TodoItemId::new(),
+            title: "Review approval outcome".into(),
+            status: TodoStatus::Pending,
+            blocked_reason: Some("Needs lead confirmation".into()),
+        });
+        plan.items[0].title = "Continue current work".into();
+        plan.items[0].blocked_reason = None;
+        assert_eq!(
+            plan_summary(
+                &plan,
+                seat_needs_restart(SeatAttention::NeedsAttention {
+                    reason: AttentionReason::Stale,
+                }),
+            ),
+            ("0 of 2 done · Review approval outcome".to_owned(), false)
+        );
+    }
+
+    #[test]
+    fn seat_recovery_plan_summary_uses_person_facing_waiting_language() {
+        let plan = TodoPlan {
+            project: hull_core::ProjectId::new(),
+            seat: hull_core::SeatId::new(),
+            revision: 1,
+            items: vec![
+                TodoItem {
+                    id: hull_core::TodoItemId::new(),
+                    title: "Finished step".into(),
+                    status: TodoStatus::Completed,
+                    blocked_reason: None,
+                },
+                TodoItem {
+                    id: hull_core::TodoItemId::new(),
+                    title: "Blocked: Resume work after seat recovery".into(),
+                    status: TodoStatus::InProgress,
+                    blocked_reason: Some("Waiting for the seat to become available".into()),
+                },
+            ],
+        };
+
+        assert_eq!(
+            plan_summary(&plan, false),
+            (format!("1 of 2 done · {SEAT_RECOVERY_SUMMARY}"), true)
+        );
+        assert_eq!(
+            plan_item_copy(&plan.items[1], false),
+            (SEAT_RECOVERY_SUMMARY, None)
+        );
     }
 }
