@@ -61,15 +61,6 @@ fn fixture() -> Fixture {
             "worker",
         )
         .unwrap();
-    let fence = super::test_acquire_owner(
-        &store,
-        project,
-        requester,
-        "m1-evidence-fixture",
-        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-    )
-    .unwrap()
-    .fence;
     let decision = hull_core::DecisionId::new();
     let option = DecisionOptionId::new();
     let now = Timestamp::now();
@@ -120,7 +111,7 @@ fn fixture() -> Fixture {
         .create_decision(CreateDecisionInput {
             command_id: CommandId::new(),
             actor: Actor::Seat(requester),
-            fence,
+            owner: requester,
             request,
         })
         .unwrap();
@@ -130,7 +121,7 @@ fn fixture() -> Fixture {
             decision,
             expected_revision: hull_core::DecisionRevision::FIRST,
             actor: Actor::Seat(requester),
-            fence: Some(fence),
+            owner: Some(requester),
             user_override_reason: None,
         })
         .unwrap();
@@ -150,7 +141,7 @@ fn fixture() -> Fixture {
                 proposal: None,
                 note: None,
             },
-            fence: None,
+            owner: None,
             continuation_wake: None,
         })
         .unwrap();
