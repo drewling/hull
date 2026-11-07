@@ -100,6 +100,7 @@ pub(crate) struct DecisionsView {
     confirmation_confirm_focus: FocusHandle,
     confirmation_focus: ConfirmationFocusState,
     choice_selection: Option<(DecisionId, usize)>,
+    choice_focus: Option<(DecisionId, usize)>,
     focus_first_row_pending: bool,
     state: InboxState,
     data: RuntimeProjectData,
@@ -307,6 +308,7 @@ impl DecisionsView {
         let subscription = cx.subscribe(&editor, |this, editor, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.state.draft = editor.read(cx).value().to_string();
+                this.choice_selection = None;
                 this.invalidate_answer_voice(cx);
                 cx.notify();
             }
@@ -324,6 +326,7 @@ impl DecisionsView {
             confirmation_confirm_focus,
             confirmation_focus: ConfirmationFocusState::Idle,
             choice_selection: None,
+            choice_focus: None,
             focus_first_row_pending: false,
             state: InboxState::default(),
             data,
@@ -577,7 +580,7 @@ impl DecisionsView {
             self.direct_decision_loading = None;
             self.cancel_answer_recording(cx);
             self.inbox_voice = voice::InboxVoice::default();
-            self.choice_selection = Some((id, 0));
+            self.choice_selection = None;
             self.detail_open = true;
             self.editor_decision = Some(id);
             focus_inbox_after_selection(window.bounds().size.width, &self.focus_handle, window, cx);

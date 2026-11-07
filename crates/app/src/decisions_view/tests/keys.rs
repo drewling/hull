@@ -21,6 +21,11 @@ fn inbox_key_routes_respect_row_choice_and_editor_focus() {
         ..routing_context()
     });
     assert_eq!(choice_j, InboxKeyRoute::LocalChoice);
+    assert_eq!(
+        inbox_choice_key(InboxFocusStop::Choices, "space", true),
+        InboxChoiceKey::Local,
+        "Space should activate the focused radio choice, not submit the answer"
+    );
 
     let editor_digit = inbox_key_route(InboxKeyRoutingContext {
         focus: InboxFocusStop::Editor,
