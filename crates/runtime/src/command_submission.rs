@@ -123,8 +123,7 @@ impl Runtime {
             None
         };
 
-        self
-            .store_call(move |store| store.answer_decision(input))
+        self.store_call(move |store| store.answer_decision(input))
             .await?;
         if let Some(registration) = registration {
             let target = match project {
@@ -388,17 +387,20 @@ impl Runtime {
             }
             RuntimeCommand::CreateDecision(input) => {
                 let command_id = input.command_id;
-                self.store_call(move |store| store.create_decision(input)).await?;
+                self.store_call(move |store| store.create_decision(input))
+                    .await?;
                 Ok(decision_receipt(command_id))
             }
             RuntimeCommand::AdvanceDecisionRoute(input) => {
                 let command_id = input.command_id;
-                self.store_call(move |store| store.advance_decision_route(input)).await?;
+                self.store_call(move |store| store.advance_decision_route(input))
+                    .await?;
                 Ok(decision_receipt(command_id))
             }
             RuntimeCommand::CancelDecision(input) => {
                 let command_id = input.command_id;
-                self.store_call(move |store| store.cancel_decision(input)).await?;
+                self.store_call(move |store| store.cancel_decision(input))
+                    .await?;
                 Ok(decision_receipt(command_id))
             }
             _ => Err(RuntimeError::InvalidCommandDispatch),
