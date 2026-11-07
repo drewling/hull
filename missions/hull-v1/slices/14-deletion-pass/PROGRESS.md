@@ -142,6 +142,7 @@ Advisory only. This audit changes no code or authority document and is not autho
 ### Recovery and consistency boundaries
 
 - Project Home active-work seat snapshot handling is split into its own module without behavior changes.
+- Shell sidebar widgets are split into their own module without behavior changes.
 - Project Home tests are moved into a separate module without behavior changes.
 
 - **Owner generations and leases: approved cut (2026-11-06).** Remove execution-owner generations, leases, and transactional fences. Keep Store's OS coordinator file lock and Runtime's CancellationToken plus attempt-ID guard so cancelled work cannot land late. The earlier preservation boundary for takeover and held delivery was superseded by Tayo's 2026-11-06 send-path decision in the slice SPEC. Keep restart/lost-result and completed-outcome no-double-completion proofs; simplify completed-outcome and startup paths only after this cut and the receipt cuts. Sources: `crates/store/src/lifecycle.rs`, `run_state.rs`, `crates/runtime/src/runtime_control.rs`, and `startup_reconciliation.rs`.
