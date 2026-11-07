@@ -336,8 +336,7 @@ async fn start_created_work(
             }
             Err(error) => return Err(error.into()),
         };
-        let completion =
-            complete_created_work(runtime, project, task, obligation, seat, run, lease.fence).await;
+        let completion = complete_created_work(runtime, project, task, obligation, seat, run).await;
         let release = runtime.release_owner(project, lease.fence, holder).await;
         match (completion, release) {
             (Err(error), _) => return Err(error),
@@ -357,7 +356,6 @@ async fn complete_created_work(
     obligation: QueueItemId,
     seat: SeatId,
     run: RunId,
-    fence: hull_core::OwnerFence,
 ) -> Result<&'static str, CliError> {
     let snapshot = runtime.work_snapshot(project, task, 500).await?;
     if snapshot.task != task || snapshot.scope.project() != project {
@@ -381,7 +379,6 @@ async fn complete_created_work(
         || item.state != QueueItemState::Pending
         || item.owner != seat
         || item.blocked_reason.is_some()
-        || fence.seat != seat
     {
         return Ok(work_obligations_status(&snapshot.obligations));
     }
@@ -395,7 +392,7 @@ async fn complete_created_work(
             task,
             item: obligation,
             expected_work_revision: snapshot.revision,
-            fence,
+            seat,
             evidence: vec![evidence],
         })
         .await
