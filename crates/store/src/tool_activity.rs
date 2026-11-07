@@ -106,7 +106,7 @@ impl Store {
                 AggregateId::Run(input.run),
                 next_aggregate_version(&transaction, "run", &input.run.to_string())?,
                 input.command_id,
-                Actor::Seat(context.owner.seat),
+                Actor::Seat(context.owner),
                 DomainEvent::ToolCallNotDispatched {
                     run: input.run,
                     attempt: input.attempt,
