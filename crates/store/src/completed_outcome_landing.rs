@@ -1,7 +1,7 @@
 use super::{
     Actor, AggregateId, AttemptId, CommandId, CommitReceipt, ContentHash, DomainEvent, EventCursor,
-    EventEnvelope, ProjectId, QueueItemId, RunId, SeatId, Store, StoreError, TaskId,
-    append_event, next_aggregate_version, parse_id, payload_hash, replay_receipt, save_receipt,
+    EventEnvelope, ProjectId, QueueItemId, RunId, SeatId, Store, StoreError, TaskId, append_event,
+    next_aggregate_version, parse_id, payload_hash, replay_receipt, save_receipt,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -464,7 +464,7 @@ mod tests {
             completion_command_id: fixture.completion_command_id,
             run: fixture.run,
             attempt: fixture.attempt,
-            fence: fixture.fence,
+            owner: fixture.fence.seat,
             outcome_revision: fixture.outcome_revision,
         }
     }
@@ -482,7 +482,7 @@ mod tests {
             call,
             category: ToolActivityCategory::ProjectFile,
             outcome,
-            fence: fixture.fence,
+            owner: fixture.fence.seat,
         }
     }
 
@@ -554,9 +554,9 @@ mod tests {
         stale.outcome_revision -= 1;
         assert!(rejects(&stale));
 
-        let mut wrong_fence = input(&fixture, CommandId::new());
-        wrong_fence.fence = OwnerFence::new(SeatId::new(), fixture.fence.generation);
-        assert!(rejects(&wrong_fence));
+        let mut wrong_owner = input(&fixture, CommandId::new());
+        wrong_owner.owner = SeatId::new();
+        assert!(rejects(&wrong_owner));
 
         fixture
             .store
@@ -667,8 +667,8 @@ mod tests {
     fn completed_work_no_dispatch_rejects_stale_or_unrelated_completion_evidence() {
         let fixture = completed_fixture();
         let call = ToolCallId::new();
-        let record = |command_id, fence| RecordToolCallNotDispatchedInput {
-            fence,
+        let record = |command_id, owner| RecordToolCallNotDispatchedInput {
+            owner,
             ..no_dispatch_input(
                 &fixture,
                 command_id,
@@ -677,7 +677,7 @@ mod tests {
             )
         };
 
-        let stale = record(CommandId::new(), fixture.fence);
+        let stale = record(CommandId::new(), fixture.fence.seat);
         assert!(
             fixture
                 .store
@@ -689,7 +689,7 @@ mod tests {
                 .is_err()
         );
 
-        let unrelated = record(CommandId::new(), fixture.fence);
+        let unrelated = record(CommandId::new(), fixture.fence.seat);
         assert!(
             fixture
                 .store
@@ -701,8 +701,7 @@ mod tests {
                 .is_err()
         );
 
-        let wrong_fence = OwnerFence::new(SeatId::new(), fixture.fence.generation);
-        let wrong_owner = record(CommandId::new(), wrong_fence);
+        let wrong_owner = record(CommandId::new(), SeatId::new());
         assert!(
             fixture
                 .store
