@@ -87,70 +87,15 @@ impl Runtime {
             let model_name = route.model.clone();
 
             let project = scope.project();
-            let has_project_team_tools = has_tools
-                && (self
-                    .inner
-                    .tools
-                    .iter()
-                    .any(|((tool_project, _), registration)| {
-                        (tool_project.is_none() || *tool_project == Some(project))
-                            && registration.backend.requires_project_lead().is_some()
-                    })
-                    || self
-                        .inner
-                        .project_host_contexts
-                        .read()
-                        .is_ok_and(|contexts| {
-                            contexts.get(&project).is_some_and(|context| {
-                                context.tools.values().any(|registration| {
-                                    registration.backend.requires_project_lead().is_some()
-                                })
-                            })
-                        }));
             let mut pre_dispatch_error = pre_dispatch_error.take();
-            let project_lead_matches = if has_project_team_tools && pre_dispatch_error.is_none() {
-                self.active_project_lead_matches(project, lease.fence)
-                    .await?
-            } else {
-                false
-            };
-            let mut tool_schemas = self
-                .inner
-                .tools
-                .iter()
-                .filter(|_| has_tools)
-                .filter(|((tool_project, _), _)| {
-                    tool_project.is_none() || *tool_project == Some(project)
-                })
-                .filter(|(_, registration)| {
-                    registration.backend.requires_project_lead().is_none() || project_lead_matches
-                })
-                .map(|(_, registration)| registration)
-                .map(|registration| registration.schema().clone())
-                .collect::<Vec<_>>();
-            if has_tools
-                && let Ok(contexts) = self.inner.project_host_contexts.read()
-                && let Some(context) = contexts.get(&project)
-            {
-                tool_schemas.extend(
-                    context
-                        .tools
-                        .values()
-                        .filter(|registration| {
-                            registration.backend.requires_project_lead().is_none()
-                                || project_lead_matches
-                        })
-                        .map(|registration| registration.schema().clone()),
-                );
-            }
-            if pre_dispatch_error.is_none()
-                && has_tools
-                && !tool_schemas.iter().any(|schema| schema.name == "skill")
-                && let Some(registration) = self.project_skill_registration(project).await
-            {
-                tool_schemas.push(registration.schema().clone());
-            }
-            tool_schemas.sort_by(|left, right| left.name.cmp(&right.name));
+            let tool_schemas = setup::prepare_tool_schemas(
+                self,
+                project,
+                has_tools,
+                pre_dispatch_error.is_none(),
+                lease.fence,
+            )
+            .await?;
             let prior_history = context_compaction::covered_summary_projection(&prior_chat_history);
             let prior_hook_call_ids = hook_runtime::hook_audit_call_ids(&prior_history);
             let mut conversation = prompt_messages.clone();

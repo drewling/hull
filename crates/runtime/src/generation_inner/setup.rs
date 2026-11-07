@@ -2,6 +2,7 @@ use crate::{
     ContentBlock, Message, MessageId, Role, Runtime, RuntimeError, generation_activation,
     has_hook_completion, hook_runtime, hooks, latest_user_prompt,
 };
+use hull_core::{OwnerFence, ProjectId, ToolSchema};
 
 pub(super) async fn prepare(
     runtime: &Runtime,
@@ -110,4 +111,73 @@ pub(super) async fn prepare(
     }
 
     Ok((prompt_veto, pre_dispatch_error))
+}
+
+pub(super) async fn prepare_tool_schemas(
+    runtime: &Runtime,
+    project: ProjectId,
+    has_tools: bool,
+    dispatch_ready: bool,
+    fence: OwnerFence,
+) -> Result<Vec<ToolSchema>, RuntimeError> {
+    let has_project_team_tools = has_tools
+        && (runtime
+            .inner
+            .tools
+            .iter()
+            .any(|((tool_project, _), registration)| {
+                (tool_project.is_none() || *tool_project == Some(project))
+                    && registration.backend.requires_project_lead().is_some()
+            })
+            || runtime
+                .inner
+                .project_host_contexts
+                .read()
+                .is_ok_and(|contexts| {
+                    contexts.get(&project).is_some_and(|context| {
+                        context.tools.values().any(|registration| {
+                            registration.backend.requires_project_lead().is_some()
+                        })
+                    })
+                }));
+    let project_lead_matches = if has_project_team_tools && dispatch_ready {
+        runtime.active_project_lead_matches(project, fence).await?
+    } else {
+        false
+    };
+    let mut tool_schemas = runtime
+        .inner
+        .tools
+        .iter()
+        .filter(|_| has_tools)
+        .filter(|((tool_project, _), _)| tool_project.is_none() || *tool_project == Some(project))
+        .filter(|(_, registration)| {
+            registration.backend.requires_project_lead().is_none() || project_lead_matches
+        })
+        .map(|(_, registration)| registration)
+        .map(|registration| registration.schema().clone())
+        .collect::<Vec<_>>();
+    if has_tools
+        && let Ok(contexts) = runtime.inner.project_host_contexts.read()
+        && let Some(context) = contexts.get(&project)
+    {
+        tool_schemas.extend(
+            context
+                .tools
+                .values()
+                .filter(|registration| {
+                    registration.backend.requires_project_lead().is_none() || project_lead_matches
+                })
+                .map(|registration| registration.schema().clone()),
+        );
+    }
+    if dispatch_ready
+        && has_tools
+        && !tool_schemas.iter().any(|schema| schema.name == "skill")
+        && let Some(registration) = runtime.project_skill_registration(project).await
+    {
+        tool_schemas.push(registration.schema().clone());
+    }
+    tool_schemas.sort_by(|left, right| left.name.cmp(&right.name));
+    Ok(tool_schemas)
 }
