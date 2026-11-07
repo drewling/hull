@@ -30,15 +30,6 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
             seat,
         )
         .unwrap();
-    let fence = store
-        .acquire_owner(
-            project,
-            seat,
-            "runtime-transcript-page-test",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
-        )
-        .unwrap()
-        .fence;
     let run = RunId::new();
     let attempt = AttemptId::new();
     let source_revision = SourceRevision::new(
@@ -46,20 +37,16 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
         ContentHash::sha256(b"runtime transcript instructions"),
     );
     store
-        .begin_run(
-            CommandId::new(),
-            RunContext::new(
-                run,
-                task,
-                Scope::new(project, None, None).unwrap(),
-                fence,
-                vec![source_revision.clone()],
-            ),
-        )
+        .begin_run(RunContext::new(
+            run,
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            vec![source_revision.clone()],
+        ))
         .unwrap();
     store
         .start_attempt(
-            CommandId::new(),
             run,
             attempt,
             AttemptRouteSnapshot {
@@ -69,31 +56,21 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
                 source_revision,
                 credential_ref: None,
             },
-            fence,
+            None,
         )
         .unwrap();
-    let artifact = |sequence| {
-        let message = Message::new(
+    let message = |sequence| {
+        Message::new(
             MessageId::new(),
             Role::User,
             vec![ContentBlock::Text {
                 text: format!("transcript message {sequence}"),
             }],
-        );
-        let bytes = serde_json::to_vec(&message).unwrap();
-        let path = ProjectRelativePath::new(format!("transcript/{sequence}.json")).unwrap();
-        let full_path = directory.path().join("artifacts").join(path.as_str());
-        std::fs::create_dir_all(full_path.parent().unwrap()).unwrap();
-        std::fs::write(&full_path, &bytes).unwrap();
-        ArtifactRef {
-            path,
-            content_hash: ContentHash::sha256(&bytes),
-            media_type: Some("application/json".into()),
-        }
+        )
     };
     for sequence in 0..2 {
         store
-            .commit_transcript(CommandId::new(), run, artifact(sequence), sequence, fence)
+            .append_transcript(run, attempt, message(sequence))
             .unwrap();
     }
     let events_before_read = runtime
@@ -147,9 +124,7 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
         content_first.blocks[0].message.content(),
         [ContentBlock::Text { text }] if text == "transcript message 0"
     ));
-    store
-        .commit_transcript(CommandId::new(), run, artifact(2), 2, fence)
-        .unwrap();
+    store.append_transcript(run, attempt, message(2)).unwrap();
 
     let second = runtime
         .transcript_page(project, run, Some(continuation), 1, 4096)
@@ -195,14 +170,11 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
             run,
             attempt,
             hull_core::AttemptState::Completed,
-            fence,
+            seat,
         )
         .unwrap();
     store
-        .transition_run(CommandId::new(), run, hull_core::RunState::Completed, fence)
-        .unwrap();
-    store
-        .release_owner(project, fence, "runtime-transcript-page-test")
+        .transition_run(CommandId::new(), run, hull_core::RunState::Completed, seat)
         .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
