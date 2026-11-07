@@ -3,9 +3,7 @@ use crate::{
     CancelDecisionInput, CommandId, CreateDecisionInput, CreateMissionInput, CreatePodInput,
     CreateSliceInput, CreateWorkInput, ProjectId, RenamePodInput, RunId, SetSeatPodInput, TaskId,
 };
-use hull_core::{
-    Message, OwnerFence, QueueItemId, Scope, SeatId, SourceRevision, WorkHandoffContext,
-};
+use hull_core::{Message, QueueItemId, Scope, SeatId, SourceRevision, WorkHandoffContext};
 use hull_providers::{ProviderEffort, RouteId};
 use std::path::PathBuf;
 
@@ -83,7 +81,7 @@ pub enum RuntimeCommand {
         successor: QueueItemId,
         from_owner: SeatId,
         to_owner: SeatId,
-        fence: OwnerFence,
+        seat: SeatId,
         context: WorkHandoffContext,
     },
     SetObligationBlocked {
@@ -91,7 +89,7 @@ pub enum RuntimeCommand {
         task: TaskId,
         item: QueueItemId,
         expected_queue_version: u64,
-        fence: OwnerFence,
+        seat: SeatId,
         reason: Option<String>,
     },
     AttachWorkEvidence {
@@ -100,7 +98,7 @@ pub enum RuntimeCommand {
         task: TaskId,
         item: QueueItemId,
         expected_work_revision: u64,
-        fence: OwnerFence,
+        seat: SeatId,
         artifact: ArtifactRef,
     },
     CompleteWorkWithEvidence {
@@ -109,7 +107,7 @@ pub enum RuntimeCommand {
         task: TaskId,
         item: QueueItemId,
         expected_work_revision: u64,
-        fence: OwnerFence,
+        seat: SeatId,
         evidence: Vec<ArtifactRef>,
     },
     AcceptWork {

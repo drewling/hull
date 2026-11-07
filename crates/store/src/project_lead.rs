@@ -1,7 +1,7 @@
 use super::{
     Actor, AggregateId, CommandId, CommitReceipt, DomainEvent, ProjectId, Scope, SeatId, Store,
-    StoreError, Timestamp, append_event, lifecycle, next_aggregate_version, payload_hash,
-    project_receipt, replay_receipt, save_receipt, timestamp_text,
+    StoreError, Timestamp, append_event, lifecycle, next_aggregate_version, project_receipt,
+    timestamp_text,
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -46,7 +46,7 @@ impl Store {
     /// Provisions a new dedicated lead seat only for an uninitialized project.
     ///
     /// A revoked project remains revoked. Call `restore_project_lead` only from a trusted host
-    /// recovery path. The seat, project event, and receipt commit atomically.
+    /// recovery path. The seat and project event commit atomically.
     ///
     /// # Errors
     /// Returns an error if the project is missing, revoked, malformed, or persistence fails.
@@ -86,16 +86,9 @@ impl Store {
         expected_current: SeatId,
         next_lead: SeatId,
     ) -> Result<CommitReceipt, StoreError> {
-        let hash = payload_hash(
-            "transfer_project_lead.v1",
-            &(project, expected_current, next_lead),
-        )?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &hash)? {
-                return Ok(receipt);
-            }
             let current = read_designation(&transaction, project)?;
             let Some(current_lead) = current.seat.filter(|_| {
                 current.state == ProjectLeadState::Designated
@@ -108,7 +101,6 @@ impl Store {
             validate_member(&transaction, project, next_lead)?;
             if current_lead == next_lead {
                 let receipt = project_receipt(command_id, None);
-                save_receipt(&transaction, &hash, &receipt)?;
                 transaction.commit()?;
                 return Ok(receipt);
             }
@@ -130,7 +122,6 @@ impl Store {
                 },
             )?;
             let receipt = project_receipt(command_id, Some(cursor));
-            save_receipt(&transaction, &hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
@@ -148,13 +139,9 @@ impl Store {
         project: ProjectId,
         expected_current: SeatId,
     ) -> Result<CommitReceipt, StoreError> {
-        let hash = payload_hash("revoke_project_lead.v1", &(project, expected_current))?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &hash)? {
-                return Ok(receipt);
-            }
             let current = read_designation(&transaction, project)?;
             let Some(current_lead) = current.seat.filter(|_| {
                 current.state == ProjectLeadState::Designated
@@ -179,7 +166,6 @@ impl Store {
                 DomainEvent::ProjectLeadRevoked { seat: current_lead },
             )?;
             let receipt = project_receipt(command_id, Some(cursor));
-            save_receipt(&transaction, &hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
@@ -193,21 +179,9 @@ fn provision_lead(
     new_seat: SeatId,
     restore: bool,
 ) -> Result<ProjectLeadProvision, StoreError> {
-    let operation = if restore {
-        "restore_project_lead.v1"
-    } else {
-        "ensure_project_lead.v1"
-    };
-    let hash = payload_hash(operation, &(project, new_seat))?;
     let created_at = Timestamp::now();
     store.with_connection(|connection| {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if let Some(receipt) = replay_receipt(&transaction, command_id, &hash)? {
-            return Ok(ProjectLeadProvision {
-                designation: read_designation(&transaction, project)?,
-                receipt: Some(receipt),
-            });
-        }
         let current = read_designation(&transaction, project)?;
         match current.state {
             ProjectLeadState::Designated => {
@@ -281,7 +255,6 @@ fn provision_lead(
             task: None,
             queue_item: None,
         };
-        save_receipt(&transaction, &hash, &receipt)?;
         transaction.commit()?;
         Ok(ProjectLeadProvision {
             designation: ProjectLeadDesignation {
@@ -409,9 +382,9 @@ mod tests {
         assert!(first.receipt.is_some());
         assert_lead_starts_awake(&store, project, lead);
         let retry = store
-            .ensure_project_lead(provision_command, project, lead)
-            .expect("replay provision");
-        assert_eq!(retry.receipt, first.receipt);
+            .ensure_project_lead(CommandId::new(), project, lead)
+            .expect("return existing designation");
+        assert_eq!(retry.receipt, None);
         assert_eq!(retry.designation.seat, Some(lead));
 
         store

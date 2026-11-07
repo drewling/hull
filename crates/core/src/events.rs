@@ -1,6 +1,6 @@
 use crate::{
     ArtifactRef, AttemptId, AwayPolicyEvent, CommandId, ControlHolderId, DecisionAnswer,
-    DecisionId, DecisionRequest, DeliveryPolicy, EffectId, EventCursor, EventId, Generation,
+    DecisionId, DecisionRequest, DeliveryPolicy, EffectId, EventCursor, EventId, Message,
     ProjectId, ProjectRelativePath, QueueItemId, RoutineDefinition, RoutineId, RoutineRevision,
     RunId, Scope, SeatId, TaskId, Timestamp, TodoPlan, ToolActivityCategory, ToolCallId,
     ToolCallNoDispatchOutcome, UserModelChange, UserModelId,
@@ -190,7 +190,6 @@ pub struct DecisionBlockerPin {
     pub item: QueueItemId,
     pub queue_version: u64,
     pub owner: SeatId,
-    pub owner_generation: Option<Generation>,
     /// `None` means no persisted human-control row existed at request creation.
     pub control_revision: Option<u64>,
 }
@@ -373,10 +372,6 @@ pub enum DomainEvent {
         #[serde(default)]
         context: Option<crate::WorkHandoffContext>,
     },
-    OwnershipGenerationChanged {
-        seat: crate::SeatId,
-        generation: crate::Generation,
-    },
     RunTransitioned {
         run: RunId,
         state: RunState,
@@ -423,7 +418,7 @@ pub enum DomainEvent {
     },
     TranscriptCommitted {
         run: RunId,
-        artifact: ArtifactRef,
+        message: Message,
         sequence: u64,
     },
     ContextCheckpointInvalidated {

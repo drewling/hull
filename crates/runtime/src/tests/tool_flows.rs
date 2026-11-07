@@ -68,7 +68,7 @@ async fn public_tool_proposal_is_committed_executed_and_returned_before_next_gen
         .await
         .unwrap()
         .events;
-    let proposal_commit = events
+    let result_commit = events
         .iter()
         .position(|event| {
             matches!(
@@ -95,7 +95,7 @@ async fn public_tool_proposal_is_committed_executed_and_returned_before_next_gen
         .iter()
         .position(|event| matches!(event.event, hull_core::DomainEvent::EffectSettled { .. }))
         .unwrap();
-    let result_commit = events
+    let assistant_commit = events
         .iter()
         .position(|event| {
             matches!(
@@ -108,9 +108,9 @@ async fn public_tool_proposal_is_committed_executed_and_returned_before_next_gen
             )
         })
         .unwrap();
-    assert!(proposal_commit < effect_intent);
     assert!(effect_intent < effect_settled);
     assert!(effect_settled < result_commit);
+    assert!(result_commit < assistant_commit);
 
     let records = runtime
         .inner
@@ -122,28 +122,14 @@ async fn public_tool_proposal_is_committed_executed_and_returned_before_next_gen
         .transcripts_for_run(run)
         .unwrap();
     assert_eq!(records.len(), 4);
-    let system_prompt: Message = serde_json::from_slice(
-        &fs::read(
-            root.path()
-                .join("artifacts")
-                .join(records[0].artifact.path.as_str()),
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(system_prompt.role(), Role::System);
-    let proposal: Message = serde_json::from_slice(
-        &fs::read(
-            root.path()
-                .join("artifacts")
-                .join(records[1].artifact.path.as_str()),
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    let persisted_call = proposal
-        .content()
+    assert!(
+        records
+            .iter()
+            .any(|record| record.message.role() == Role::System)
+    );
+    let persisted_call = records
         .iter()
+        .flat_map(|record| record.message.content())
         .find_map(|block| match block {
             ContentBlock::ToolCall(call) => Some(call),
             _ => None,
@@ -153,18 +139,9 @@ async fn public_tool_proposal_is_committed_executed_and_returned_before_next_gen
         persisted_call.provider_call_id().unwrap().as_str(),
         "provider-call-1"
     );
-    let result: Message = serde_json::from_slice(
-        &fs::read(
-            root.path()
-                .join("artifacts")
-                .join(records[2].artifact.path.as_str()),
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    let persisted_result = result
-        .content()
+    let persisted_result = records
         .iter()
+        .flat_map(|record| record.message.content())
         .find_map(|block| match block {
             ContentBlock::ToolResult(result) => Some(result),
             _ => None,
@@ -172,24 +149,6 @@ async fn public_tool_proposal_is_committed_executed_and_returned_before_next_gen
         .unwrap();
     assert_eq!(persisted_result.call_id(), persisted_call.id());
     assert_eq!(receipt.last_cursor, receipt.first_cursor);
-
-    let replay = runtime
-        .submit(generate_command(
-            command_id,
-            run,
-            attempt,
-            task,
-            scope,
-            seat,
-            message_id,
-            "echo hello",
-            Some(64),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(replay, receipt);
-    assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
-    assert_eq!(tool_calls.load(Ordering::SeqCst), 1);
 
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
@@ -200,21 +159,8 @@ async fn public_tool_proposal_is_committed_executed_and_returned_before_next_gen
         Vec::new(),
     )
     .unwrap();
-    let replay_after_reopen = reopened
-        .submit(generate_command(
-            command_id,
-            run,
-            attempt,
-            task,
-            scope,
-            seat,
-            message_id,
-            "echo hello",
-            Some(64),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(replay_after_reopen, receipt);
+    let reopened_history = reopened.load_transcript_history(run).await.unwrap();
+    assert_eq!(reopened_history.len(), records.len());
     assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
     assert_eq!(tool_calls.load(Ordering::SeqCst), 1);
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
@@ -516,7 +462,7 @@ async fn imported_seat_instructions_reach_generation_with_pinned_source() {
         max_output_tokens: Some(64),
         effort: None,
     };
-    let first_receipt = runtime
+    runtime
         .submit(make_generate(command_id, run_id, attempt))
         .await
         .unwrap();
@@ -546,12 +492,6 @@ async fn imported_seat_instructions_reach_generation_with_pinned_source() {
         "CHANGED_PORTABLE_BUILDER_INSTRUCTION",
     )
     .unwrap();
-    let replayed_receipt = runtime
-        .submit(make_generate(command_id, run_id, attempt))
-        .await
-        .unwrap();
-    assert_eq!(replayed_receipt, first_receipt);
-
     assert!(matches!(
         runtime
             .submit(make_generate(

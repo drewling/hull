@@ -1,9 +1,9 @@
 use super::{
-    AggregateId, CommitReceipt, CreateWorkInput, DomainEvent, OwnerFence, ProjectId, RunId, Store,
-    StoreError, append_event, load_run_context, payload_hash, project_lead, replay_receipt,
-    save_receipt, validate_run_owner_fence, validate_scope_parents, validate_seat_membership,
+    AggregateId, CommitReceipt, CreateWorkInput, DomainEvent, ProjectId, RunId, Store, StoreError,
+    append_event, project_lead, validate_run_owner, validate_scope_parents,
+    validate_seat_membership,
 };
-use hull_core::{ArtifactRef, ContentHash, WakeId};
+use hull_core::{ArtifactRef, ContentHash, SeatId, WakeId};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
@@ -13,7 +13,7 @@ pub struct CreateProjectLeadWorkInput {
     pub work: CreateWorkInput,
     pub execution_input: ArtifactRef,
     pub run: RunId,
-    pub fence: OwnerFence,
+    pub owner: SeatId,
     pub wake: WakeId,
 }
 
@@ -29,21 +29,6 @@ pub struct CreateHostDelegatedProjectLeadWorkInput {
 }
 
 impl Store {
-    /// Resolves an exact host-delegation receipt before Runtime writes its immutable input artifact.
-    ///
-    /// The mutation method repeats this receipt check and all authorization checks in its write
-    /// transaction. The source turn may already be completed on an identical replay.
-    ///
-    /// # Errors
-    /// Returns a payload conflict or persistence error when the command ID was used differently.
-    pub fn host_project_lead_work_receipt(
-        &self,
-        input: &CreateHostDelegatedProjectLeadWorkInput,
-    ) -> Result<Option<CommitReceipt>, StoreError> {
-        let hash = host_project_lead_work_payload_hash(input)?;
-        self.with_connection(|connection| replay_receipt(connection, input.work.command_id, &hash))
-    }
-
     /// Creates user-attributed lead work only from its matching pending host turn.
     ///
     /// The pending turn text and hash, unique literal active-project-name match, project lead, and
@@ -52,14 +37,13 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error for a missing, altered, or settled source turn, an ambiguous/stale project
-    /// name, unavailable lead, invalid scope/input, conflicting replay, or persistence failure.
+    /// name, unavailable lead, invalid scope/input, or persistence failure.
     pub fn create_host_project_lead_work(
         &self,
         input: &CreateHostDelegatedProjectLeadWorkInput,
     ) -> Result<CommitReceipt, StoreError> {
         let work = &input.work;
         let artifact = &input.execution_input;
-        let hash = host_project_lead_work_payload_hash(input)?;
         if input.source_user_text.is_empty()
             || work.scope.project().to_string()
                 != artifact.path.as_str().split('/').next().unwrap_or("")
@@ -73,10 +57,6 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, work.command_id, &hash)? {
-                return Ok(receipt);
-            }
-
             let source: Option<(String, String, String)> = transaction
                 .query_row(
                     "SELECT payload_hash,user_text,state FROM host_conversation_turns WHERE command_id=?1",
@@ -122,41 +102,25 @@ impl Store {
                 task: Some(work.task),
                 queue_item: Some(work.first_obligation),
             };
-            save_receipt(&transaction, &hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
     }
 
-    /// Resolves an exact lead-work receipt before Runtime writes its immutable input artifact.
+    /// Creates lead-delegated work and pins its authored input in one transaction.
     ///
-    /// The mutation method repeats this receipt check inside its write transaction.
-    ///
-    /// # Errors
-    /// Returns a payload conflict or persistence error when the command ID was used differently.
-    pub fn project_lead_work_receipt(
-        &self,
-        input: &CreateProjectLeadWorkInput,
-    ) -> Result<Option<CommitReceipt>, StoreError> {
-        let hash = project_lead_work_payload_hash(input)?;
-        self.with_connection(|connection| replay_receipt(connection, input.work.command_id, &hash))
-    }
-
-    /// Creates lead-delegated work and pins its authored input in one receipt-backed transaction.
-    ///
-    /// The active run fence and project lead designation are checked again in the write transaction,
+    /// The active run owner and project lead designation are checked again in the write transaction,
     /// so a transfer or revocation between tool admission and this mutation cannot authorize stale work.
     ///
     /// # Errors
     /// Returns an error if the run is not the designated project's active lead, the scope or target
-    /// seat is invalid, a replay conflicts, or persistence fails.
+    /// seat is invalid, or persistence fails.
     pub fn create_project_lead_work(
         &self,
         input: &CreateProjectLeadWorkInput,
     ) -> Result<CommitReceipt, StoreError> {
         let work = &input.work;
         let artifact = &input.execution_input;
-        let hash = project_lead_work_payload_hash(input)?;
         if work.scope.project().to_string()
             != artifact.path.as_str().split('/').next().unwrap_or("")
             || artifact
@@ -169,10 +133,7 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, work.command_id, &hash)? {
-                return Ok(receipt);
-            }
-            validate_project_lead_run(&transaction, work.scope.project(), input.run, input.fence)?;
+            validate_project_lead_run(&transaction, work.scope.project(), input.run, input.owner)?;
             validate_scope_parents(&transaction, &work.scope)?;
             validate_seat_membership(&transaction, work.scope.project(), work.owner)?;
             insert_lead_work_rows(&transaction, work, artifact, input.wake)?;
@@ -180,7 +141,7 @@ impl Store {
                 &transaction,
                 work,
                 artifact,
-                hull_core::Actor::Seat(input.fence.seat),
+                hull_core::Actor::Seat(input.owner),
             )?;
             let receipt = CommitReceipt {
                 command_id: work.command_id,
@@ -189,34 +150,10 @@ impl Store {
                 task: Some(work.task),
                 queue_item: Some(work.first_obligation),
             };
-            save_receipt(&transaction, &hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
     }
-}
-
-fn host_project_lead_work_payload_hash(
-    input: &CreateHostDelegatedProjectLeadWorkInput,
-) -> Result<hull_core::ContentHash, StoreError> {
-    let work = &input.work;
-    payload_hash(
-        "create_host_project_lead_work.v1",
-        &(
-            work.task,
-            &work.scope,
-            &work.title,
-            &work.outcome,
-            &work.done_condition,
-            work.first_obligation,
-            work.owner,
-            &work.source_revision,
-            &input.source_user_text,
-            &input.project_name,
-            &input.execution_input,
-            input.wake,
-        ),
-    )
 }
 
 fn validate_unique_active_project_match(
@@ -270,29 +207,6 @@ pub fn literal_project_name_match(text: &str, name: &str) -> bool {
 
 fn is_name_character(character: char) -> bool {
     character.is_alphanumeric() || character == '_'
-}
-
-fn project_lead_work_payload_hash(
-    input: &CreateProjectLeadWorkInput,
-) -> Result<hull_core::ContentHash, StoreError> {
-    let work = &input.work;
-    payload_hash(
-        "create_project_lead_work.v1",
-        &(
-            work.task,
-            &work.scope,
-            &work.title,
-            &work.outcome,
-            &work.done_condition,
-            work.first_obligation,
-            work.owner,
-            &work.source_revision,
-            &input.execution_input,
-            input.run,
-            input.fence,
-            input.wake,
-        ),
-    )
 }
 
 fn insert_lead_work_rows(
@@ -415,13 +329,10 @@ fn validate_project_lead_run(
     transaction: &Transaction<'_>,
     project: ProjectId,
     run: RunId,
-    fence: OwnerFence,
+    owner: SeatId,
 ) -> Result<(), StoreError> {
-    validate_run_owner_fence(transaction, run, fence)?;
-    let context = load_run_context(transaction, run)?;
-    if context.scope.project() != project
-        || !project_lead::lead_matches(transaction, project, fence.seat)?
-    {
+    validate_run_owner(transaction, run, project, owner)?;
+    if !project_lead::lead_matches(transaction, project, owner)? {
         return Err(StoreError::ProjectLeadUnavailable);
     }
     Ok(())
@@ -432,7 +343,7 @@ mod tests {
     use super::*;
     use hull_core::{
         CommandId, ContentHash, ProjectRelativePath, RunContext, Scope, SeatId, SourceRevision,
-        TaskId, Timestamp,
+        TaskId,
     };
 
     #[test]
@@ -464,7 +375,7 @@ mod tests {
             )
             .unwrap();
 
-        let (run, fence) = start_lead_run(&store, project, lead, lead_task);
+        let run = start_lead_run(&store, project, lead, lead_task);
 
         let task = TaskId::new();
         let first_obligation = hull_core::QueueItemId::new();
@@ -491,7 +402,7 @@ mod tests {
             },
             execution_input: artifact,
             run,
-            fence,
+            owner: lead,
             wake: hull_core::WakeId::new(),
         };
         let receipt = store.create_project_lead_work(&input).unwrap();
@@ -505,17 +416,9 @@ mod tests {
         let snapshot = store.work_snapshot(project, task, 8).unwrap();
         assert_eq!(snapshot.obligations[0].owner, worker);
         assert_eq!(snapshot.execution_input.as_ref().unwrap().revision, 1);
-        let mut conflicting_replay = input.clone();
-        conflicting_replay.work.title = "Different assignment".into();
-        assert!(matches!(
-            store.create_project_lead_work(&conflicting_replay),
-            Err(StoreError::CommandPayloadConflict)
-        ));
-
         store
             .revoke_project_lead(CommandId::new(), project, lead)
             .unwrap();
-        assert_eq!(store.create_project_lead_work(&input).unwrap(), receipt);
         let mut stale_input = input.clone();
         stale_input.work.task = TaskId::new();
         stale_input.work.first_obligation = hull_core::QueueItemId::new();
@@ -533,7 +436,6 @@ mod tests {
         assert_eq!(reopened_snapshot.obligations, snapshot.obligations);
         assert!(reopened_snapshot.cursor > snapshot.cursor);
         assert_eq!(reopened.pending_wakes(project).unwrap(), wakes);
-        assert_eq!(reopened.create_project_lead_work(&input).unwrap(), receipt);
     }
 
     #[test]
@@ -614,21 +516,11 @@ mod tests {
             store.create_host_project_lead_work(&wrong_lead),
             Err(StoreError::ProjectLeadUnavailable)
         ));
-        assert!(
-            store
-                .host_project_lead_work_receipt(&input)
-                .unwrap()
-                .is_none()
-        );
         assert_eq!(store.pending_wakes(project).unwrap().len(), 0);
 
         let receipt = store.create_host_project_lead_work(&input).unwrap();
         assert_eq!(receipt.task, Some(task));
         assert_eq!(receipt.queue_item, Some(first_obligation));
-        assert_eq!(
-            store.create_host_project_lead_work(&input).unwrap(),
-            receipt
-        );
         assert_eq!(store.pending_wakes(project).unwrap()[0].target, lead);
         let events = store
             .events_after(project, hull_core::EventCursor::ZERO, 32)
@@ -673,45 +565,24 @@ mod tests {
         store
             .complete_host_conversation_turn(command_id, "Recorded for Atlas Project.")
             .unwrap();
-        assert_eq!(
-            store.create_host_project_lead_work(&input).unwrap(),
-            receipt
-        );
         assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
     }
 
-    fn start_lead_run(
-        store: &Store,
-        project: ProjectId,
-        lead: SeatId,
-        task: TaskId,
-    ) -> (RunId, OwnerFence) {
-        let fence = store
-            .acquire_owner(
-                project,
-                lead,
-                "lead-delegation-test",
-                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-            )
-            .unwrap()
-            .fence;
+    fn start_lead_run(store: &Store, project: ProjectId, lead: SeatId, task: TaskId) -> RunId {
         let run = RunId::new();
         let source_revision = SourceRevision::new(
             ProjectRelativePath::new("lead-task.md").unwrap(),
             ContentHash::sha256(b"lead task"),
         );
         store
-            .begin_run(
-                CommandId::new(),
-                RunContext::new(
-                    run,
-                    task,
-                    Scope::new(project, None, None).unwrap(),
-                    fence,
-                    vec![source_revision],
-                ),
-            )
+            .begin_run(RunContext::new(
+                run,
+                task,
+                Scope::new(project, None, None).unwrap(),
+                lead,
+                vec![source_revision],
+            ))
             .unwrap();
-        (run, fence)
+        run
     }
 }
