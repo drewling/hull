@@ -484,5 +484,4 @@ pub(super) struct SummaryFailure {
 #[cfg(test)]
 mod checkpoint_admission;
 #[cfg(test)]
-#[path = "context_compaction/tests.rs"]
 mod tests;
