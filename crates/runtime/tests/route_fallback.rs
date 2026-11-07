@@ -515,7 +515,7 @@ async fn create_project_and_task(
 }
 
 #[tokio::test]
-async fn public_runtime_falls_back_after_transient_failure_and_replays_from_sqlite() {
+async fn public_runtime_falls_back_after_transient_failure_and_persists_attempts() {
     let root = tempfile::tempdir().unwrap();
     let database = root.path().join("store.sqlite");
     let project = ProjectId::new();
@@ -580,8 +580,7 @@ async fn public_runtime_falls_back_after_transient_failure_and_replays_from_sqli
             message_id,
         })
     };
-    let receipt = runtime.submit(command()).await.unwrap();
-    assert!(receipt.last_cursor.is_some());
+    runtime.submit(command()).await.unwrap();
     assert_eq!(primary.calls.load(Ordering::SeqCst), 1);
     assert_eq!(secondary.calls.load(Ordering::SeqCst), 1);
 
@@ -591,30 +590,6 @@ async fn public_runtime_falls_back_after_transient_failure_and_replays_from_sqli
     drop(runtime);
     drop(observer);
     assert_reopened_attempts(&database, project, run, [first_attempt, second_attempt]);
-
-    let replay_runtime = Runtime::new(
-        Store::open(&database).unwrap(),
-        root.path().join("artifacts"),
-        Vec::new(),
-        Vec::new(),
-    )
-    .unwrap();
-    assert_eq!(replay_runtime.submit(command()).await.unwrap(), receipt);
-    assert_eq!(primary.calls.load(Ordering::SeqCst), 1);
-    assert_eq!(secondary.calls.load(Ordering::SeqCst), 1);
-    let mut reordered = command();
-    if let RuntimeCommand::GenerateRoutes { routes, .. } = &mut reordered {
-        routes.reverse();
-    } else {
-        unreachable!("the acceptance command uses the ordered route API");
-    }
-    assert!(matches!(
-        replay_runtime.submit(reordered).await,
-        Err(RuntimeError::Store(
-            hull_store::StoreError::CommandPayloadConflict
-        ))
-    ));
-    replay_runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]

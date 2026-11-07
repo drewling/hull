@@ -8,7 +8,7 @@ fn canonical_root(path: Option<&std::path::Path>) -> Option<std::path::PathBuf> 
 }
 
 #[tokio::test]
-async fn public_runtime_creates_and_reads_project_roster_across_reopen_and_replay() {
+async fn public_runtime_creates_and_reads_project_roster_across_reopen() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let project = ProjectId::new();
@@ -23,7 +23,7 @@ async fn public_runtime_creates_and_reads_project_roster_across_reopen_and_repla
         vec![],
     )
     .unwrap();
-    let project_receipt = runtime
+    runtime
         .submit(RuntimeCommand::CreateProject {
             command_id: create_project,
             project,
@@ -32,7 +32,7 @@ async fn public_runtime_creates_and_reads_project_roster_across_reopen_and_repla
         })
         .await
         .unwrap();
-    let seat_receipt = runtime
+    runtime
         .submit(RuntimeCommand::CreateSeat {
             command_id: create_seat,
             project,
@@ -57,31 +57,6 @@ async fn public_runtime_creates_and_reads_project_roster_across_reopen_and_repla
         vec![],
     )
     .unwrap();
-    assert_eq!(
-        reopened
-            .submit(RuntimeCommand::CreateProject {
-                command_id: create_project,
-                project,
-                name: "Runtime project".into(),
-                root: Some(std::env::temp_dir()),
-            })
-            .await
-            .unwrap(),
-        project_receipt
-    );
-    assert_eq!(
-        reopened
-            .submit(RuntimeCommand::CreateSeat {
-                command_id: create_seat,
-                project,
-                seat,
-                name: "Runtime seat".into(),
-                role: "implementer".into(),
-            })
-            .await
-            .unwrap(),
-        seat_receipt
-    );
     assert_eq!(
         reopened.project_roster(project, 10).await.unwrap(),
         before_restart

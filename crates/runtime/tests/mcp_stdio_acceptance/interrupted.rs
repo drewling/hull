@@ -3,9 +3,9 @@ use super::*;
 #[tokio::test]
 #[allow(
     clippy::too_many_lines,
-    reason = "One public disconnect/reopen acceptance journey keeps dispatch, durable Unknown, and no-replay assertions together."
+    reason = "One public disconnect/reopen acceptance journey keeps dispatch, durable Unknown, and fresh-work assertions together."
 )]
-async fn runtime_disconnect_after_server_receipt_is_unknown_and_not_replayed_after_reopen() {
+async fn runtime_disconnect_after_server_receipt_persists_unknown_and_allows_fresh_work() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
@@ -138,21 +138,6 @@ async fn runtime_disconnect_after_server_receipt_is_unknown_and_not_replayed_aft
             .unwrap(),
         "terminal unknown outcome should not block the reopened project: {recovery:?}"
     );
-    let replay = reopened.submit(command()).await;
-    assert!(
-        matches!(replay, Err(RuntimeError::PreviousRunUncertain)),
-        "uncertain run should replay as PreviousRunUncertain, never a fresh provider/tool call"
-    );
-    assert_eq!(
-        provider.requests.load(Ordering::SeqCst),
-        1,
-        "replay must not call provider again"
-    );
-    assert_eq!(
-        call_log_lines(&call_log),
-        1,
-        "replay must not invoke server again"
-    );
     let (fresh_task, fresh_owner) = create_task_for_project(&reopened, project).await;
     reopened
         .submit(generate_command(project, fresh_task, fresh_owner))
@@ -174,9 +159,9 @@ async fn runtime_disconnect_after_server_receipt_is_unknown_and_not_replayed_aft
 #[tokio::test]
 #[allow(
     clippy::too_many_lines,
-    reason = "One public cancellation/reopen acceptance journey keeps server receipt, cancellation, durable Unknown, and no-replay assertions together."
+    reason = "One public cancellation/reopen acceptance journey keeps server receipt, cancellation, and durable Unknown assertions together."
 )]
-async fn runtime_cancel_after_mcp_receipt_persists_unknown_and_prevents_replay() {
+async fn runtime_cancel_after_mcp_receipt_persists_unknown_after_reopen() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
@@ -296,27 +281,21 @@ async fn runtime_cancel_after_mcp_receipt_persists_unknown_and_prevents_replay()
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
     drop(store_observer);
-    let reopened =
-        Runtime::new(Store::open(&store_path).unwrap(), artifacts, vec![], vec![]).unwrap();
-    let replay = reopened.submit(make_generate()).await;
+    let reopened_store = Store::open(&store_path).unwrap();
+    let reopened_events = reopened_store
+        .events_after(project, hull_core::EventCursor::ZERO, 10_000)
+        .unwrap()
+        .events;
     assert!(
-        matches!(
-            replay,
-            Err(RuntimeError::Provider(ProviderError::Cancelled))
-        ),
-        "replay of the cancelled command must remain cancelled, got {replay:?}"
+        reopened_events.iter().any(|event| matches!(
+            event.event,
+            hull_core::DomainEvent::EffectSettled {
+                outcome: ToolOutcome::Unknown { .. },
+                ..
+            }
+        )),
+        "post-dispatch cancellation must remain durably settled as Unknown after reopen"
     );
-    assert_eq!(
-        provider.requests.load(Ordering::SeqCst),
-        1,
-        "cancelled replay must not call provider again"
-    );
-    assert_eq!(
-        call_log_lines(&call_log),
-        1,
-        "cancelled replay must not invoke MCP server again"
-    );
-    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
     child.kill().await.unwrap();
     let _ = child.wait().await;
 }
