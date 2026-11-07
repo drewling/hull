@@ -85,6 +85,7 @@ fn parse_screen(value: &str) -> Result<AppScreen, String> {
         "no-seats" => Ok(AppScreen::NoSeats),
         "loading" => Ok(AppScreen::Loading),
         "error" => Ok(AppScreen::LoadError),
+        "unknown-run" => Ok(AppScreen::UnknownRun),
         _ => Err(format!("invalid --capture-fixture state: {value}")),
     }
 }
@@ -152,7 +153,7 @@ fn resolve_path(path: &Path) -> Result<PathBuf, String> {
 pub fn usage() -> &'static str {
     #[cfg(any(test, feature = "offscreen-capture"))]
     {
-        "Usage: hull [--data-dir PATH] [--capture-fixture populated|disconnected|no-project|no-seats|loading|error]"
+        "Usage: hull [--data-dir PATH] [--capture-fixture populated|disconnected|no-project|no-seats|loading|error|unknown-run]"
     }
     #[cfg(not(any(test, feature = "offscreen-capture")))]
     {

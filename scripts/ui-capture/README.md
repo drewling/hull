@@ -19,4 +19,6 @@ Use only the fixture flags required by the screen being reviewed, and keep their
 
 `dev.sh shot` invokes the offscreen renderer, which does not open or move a native window and does not need Accessibility permission. `capture.sh` is its internal worker; use `dev.sh shot` rather than launching the worker directly.
 
+For the capture-only Runtime-backed Seat View Unknown state, seed an isolated scratch directory as above, then add `--capture-fixture unknown-run` to the app arguments after `--data-dir "$DATA"`. This loads the real Runtime snapshot and overrides only the selected seat's run projection in memory. Capture it with the existing `workbench.scn` route; Stale fixtures remain unchanged.
+
 When changing offscreen-capture Rust code or fixtures, compile with `cargo check -p hull-app --features offscreen-capture`; the default app check does not include that code.

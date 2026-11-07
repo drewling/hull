@@ -48,9 +48,16 @@ pub(super) fn initial_destination(
 ) -> AppDestination {
     #[cfg(any(test, feature = "offscreen-capture"))]
     let fixture_mode = launch.fixture.is_some();
+    #[cfg(any(test, feature = "offscreen-capture"))]
+    let unknown_run_capture = launch
+        .fixture
+        .as_ref()
+        .is_some_and(|snapshot| snapshot.screen == AppScreen::UnknownRun);
     #[cfg(not(any(test, feature = "offscreen-capture")))]
     let fixture_mode = false;
-    if fixture_mode {
+    #[cfg(not(any(test, feature = "offscreen-capture")))]
+    let unknown_run_capture = false;
+    if fixture_mode && !unknown_run_capture {
         AppDestination::Seats
     } else {
         AppDestination::ProjectHome

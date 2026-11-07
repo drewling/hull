@@ -254,6 +254,24 @@ impl AppShell {
             .text_size(px(BODY_SIZE))
             .font_family(".AppleSystemUIFont");
 
+        let capture_snapshot = if self.capture_unknown_run_fixture {
+            let mut snapshot = self.snapshot.clone();
+            let selected_ids = self
+                .selected_index
+                .and_then(|index| snapshot.seats.get(index))
+                .map(|seat| vec![seat.id.clone()])
+                .unwrap_or_default();
+            snapshot.seats = super::sidebar_rendering::sidebar_seats_for_unconfirmed_status(
+                &snapshot.seats,
+                false,
+                &selected_ids,
+            );
+            Some(snapshot)
+        } else {
+            None
+        };
+        let sidebar_snapshot = capture_snapshot.as_ref().unwrap_or(&self.snapshot);
+
         if layout.sidebar_visible {
             let selected_project = self
                 .runtime_data
@@ -271,7 +289,7 @@ impl AppShell {
                 cx,
                 layout.sidebar_width,
                 layout.narrow,
-                &self.snapshot,
+                sidebar_snapshot,
                 &self.project_items,
                 selected_project,
                 self.project_home.as_ref(),
@@ -709,12 +727,20 @@ impl AppShell {
     ) -> gpui::AnyElement {
         if let Some(index) = self.selected_index {
             let seat_id = self.snapshot.seats.get(index).map(|seat| seat.id.as_str());
-            let runtime_seat = seat_id.and_then(|seat_id| {
+            let mut runtime_seat = seat_id.and_then(|seat_id| {
                 self.runtime_seats
                     .iter()
                     .find(|seat| seat.seat.to_string() == seat_id)
                     .cloned()
             });
+            if self.capture_unknown_run_fixture
+                && let Some(seat) = runtime_seat.as_mut()
+            {
+                seat.attention = hull_core::SeatAttention::Unknown;
+                seat.current_run = hull_core::ViewAvailability::Unknown;
+                seat.last_activity = hull_core::LastActivity::Unknown;
+                seat.delivery.execution = hull_core::ExecutionState::Unknown;
+            }
             if let (Some(data), Some(runtime_seat)) = (self.runtime_data.clone(), runtime_seat) {
                 let role = self
                     .project_home

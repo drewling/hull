@@ -401,6 +401,12 @@ pub(super) fn main_region(
                 .h_full()
                 .child(loading_main(snapshot, theme, loading_scroll_handle, cx))
         }
+        AppScreen::UnknownRun => {
+            div()
+                .flex_1()
+                .h_full()
+                .child(loading_main(snapshot, theme, loading_scroll_handle, cx))
+        }
         AppScreen::LoadError => div()
             .flex_1()
             .w_full()

@@ -179,6 +179,7 @@ pub struct AppShell {
     window_title_is_settings: bool,
     snapshot: AppSnapshot,
     capture_mode: bool,
+    capture_unknown_run_fixture: bool,
     away: away::AwayUiState,
     runtime_data_dir: Option<std::path::PathBuf>,
     runtime_host: Option<Arc<RuntimeHost>>,
@@ -301,16 +302,27 @@ impl AppShell {
             cx.set_global(KeymapState::load());
         }
         #[cfg(any(test, feature = "offscreen-capture"))]
-        let snapshot = launch
+        let capture_unknown_run_fixture = launch
             .fixture
-            .clone()
-            .unwrap_or_else(|| AppSnapshot::loading("Hull".to_owned()));
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.screen == AppScreen::UnknownRun);
+        #[cfg(any(test, feature = "offscreen-capture"))]
+        let snapshot = if capture_unknown_run_fixture {
+            AppSnapshot::loading("Hull".to_owned())
+        } else {
+            launch
+                .fixture
+                .clone()
+                .unwrap_or_else(|| AppSnapshot::loading("Hull".to_owned()))
+        };
         #[cfg(not(any(test, feature = "offscreen-capture")))]
         let snapshot = AppSnapshot::loading("Hull".to_owned());
         #[cfg(any(test, feature = "offscreen-capture"))]
-        let capture_mode = launch.fixture.is_some();
+        let capture_mode = launch.fixture.is_some() && !capture_unknown_run_fixture;
         #[cfg(not(any(test, feature = "offscreen-capture")))]
         let capture_mode = false;
+        #[cfg(not(any(test, feature = "offscreen-capture")))]
+        let capture_unknown_run_fixture = false;
         #[cfg(feature = "offscreen-capture")]
         let capture_new_work_recording = if launch
             .fixture
@@ -428,6 +440,7 @@ impl AppShell {
             window_title_is_settings: false,
             snapshot,
             capture_mode,
+            capture_unknown_run_fixture,
             away: away::AwayUiState::default(),
             runtime_data_dir: launch.data_dir,
             runtime_host: None,

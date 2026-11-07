@@ -23,6 +23,14 @@ pub enum AppScreen {
     )]
     Disconnected,
     Populated,
+    #[cfg_attr(
+        not(any(test, feature = "offscreen-capture")),
+        expect(
+            dead_code,
+            reason = "Constructed only by offscreen-capture and test fixtures"
+        )
+    )]
+    UnknownRun,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
