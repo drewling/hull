@@ -6,6 +6,7 @@ use gpui_component::{
     button::{Button, ButtonVariants},
     menu::{DropdownMenu, PopupMenuItem},
 };
+use hull_core::{SeatUsage, UsageCoverage, ViewAvailability};
 
 #[cfg(target_os = "macos")]
 use crate::composer_pill::Listener;
@@ -17,7 +18,7 @@ use crate::{
     theme::{CHAT_COLUMN_MAX_WIDTH, COMPOSER_INPUT_SIZE, META_SIZE, TITLE_SIZE, spacing},
 };
 
-use super::SeatView;
+use super::{RuntimeSeatView, SeatView};
 use crate::voice_capture::VoiceHost;
 
 impl SeatView {
@@ -182,6 +183,57 @@ impl SeatView {
                     .child(metadata),
             )
     }
+}
+
+impl SeatView {
+    fn task_title(&self) -> &str {
+        match &self.seat.current_task {
+            ViewAvailability::Available(Some(task)) => &task.title,
+            _ => &self.seat.display_name,
+        }
+    }
+
+    fn model_label(&self) -> Option<&str> {
+        model_label(&self.seat)
+    }
+
+    fn cost_label(&self) -> Option<String> {
+        cost_label(&self.seat.usage)
+    }
+}
+
+fn model_label(seat: &RuntimeSeatView) -> Option<&str> {
+    match &seat.route_label {
+        ViewAvailability::Available(Some(label)) if !label.trim().is_empty() => Some(label),
+        _ => None,
+    }
+}
+
+fn cost_label(availability: &ViewAvailability<SeatUsage>) -> Option<String> {
+    let ViewAvailability::Available(usage) = availability else {
+        return None;
+    };
+    if usage.costs.is_empty() || usage.cost_coverage == UsageCoverage::Unknown {
+        return None;
+    }
+    let amounts = usage
+        .costs
+        .iter()
+        .map(|amount| {
+            format!(
+                "{} {}.{:06}",
+                amount.currency.as_str(),
+                amount.micros / 1_000_000,
+                amount.micros % 1_000_000
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" · ");
+    Some(match usage.cost_coverage {
+        UsageCoverage::Complete => format!("Cost {amounts}"),
+        UsageCoverage::Partial => format!("At least {amounts}"),
+        UsageCoverage::Unknown => return None,
+    })
 }
 
 impl SeatView {
