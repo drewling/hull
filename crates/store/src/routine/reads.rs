@@ -1,0 +1,169 @@
+use super::{
+    MAX_ROUTINE_LIST_LIMIT, ProjectId, RoutineDefinition, RoutineId, RoutineListItem,
+    RoutineListPage, RoutineSchedulerPage, Store, StoreError, TransactionBehavior,
+    latest_terminal_run, load_routine_optional, params, parse_timestamp, routine_project_optional,
+    validate_project_exists,
+};
+
+impl Store {
+    /// Reads one project-scoped routine. Deleted definitions remain available for audit.
+    ///
+    /// # Errors
+    /// Returns an error if the database read or stored definition decoding fails.
+    pub fn routine(
+        &self,
+        project: ProjectId,
+        routine: RoutineId,
+    ) -> Result<Option<RoutineListItem>, StoreError> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            let record = load_routine_optional(&transaction, project, routine)?;
+            transaction.commit()?;
+            Ok(record)
+        })
+    }
+
+    /// Reads a routine by its globally unique ID together with its owning project.
+    ///
+    /// This lookup exists for trusted Runtime operations that must verify project-scoped files
+    /// before committing a routine command.
+    ///
+    /// # Errors
+    /// Returns an error if the database read or stored definition decoding fails.
+    pub fn routine_with_project(
+        &self,
+        routine: RoutineId,
+    ) -> Result<Option<(ProjectId, RoutineListItem)>, StoreError> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            let project = routine_project_optional(&transaction, routine)?;
+            let result = match project {
+                Some(project) => load_routine_optional(&transaction, project, routine)?
+                    .map(|item| (project, item)),
+                None => None,
+            };
+            transaction.commit()?;
+            Ok(result)
+        })
+    }
+
+    /// Reads a bounded, stable page of routine definitions, including soft-deleted records.
+    ///
+    /// # Errors
+    /// Returns an error if the page bounds are invalid or the database read fails.
+    pub fn list_routines(
+        &self,
+        project: ProjectId,
+        offset: usize,
+        limit: usize,
+    ) -> Result<RoutineListPage, StoreError> {
+        if limit == 0 || limit > MAX_ROUTINE_LIST_LIMIT {
+            return Err(StoreError::LimitExceeded);
+        }
+        let query_limit = i64::try_from(limit + 1)
+            .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+        let query_offset = i64::try_from(offset)
+            .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+        let next_offset = offset.checked_add(limit).ok_or(StoreError::LimitExceeded)?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            validate_project_exists(&transaction, project)?;
+            let mut statement = transaction.prepare(
+                "SELECT definition_json,deleted_at FROM routines WHERE project_id=?1
+                 ORDER BY deleted_at IS NOT NULL,updated_at DESC,routine_id LIMIT ?2 OFFSET ?3",
+            )?;
+            let mut rows =
+                statement.query(params![project.to_string(), query_limit, query_offset])?;
+            let mut routines = Vec::with_capacity(limit);
+            let mut has_more = false;
+            while let Some(row) = rows.next()? {
+                if routines.len() == limit {
+                    has_more = true;
+                    break;
+                }
+                let definition: RoutineDefinition =
+                    serde_json::from_str(&row.get::<_, String>(0)?)?;
+                routines.push(RoutineListItem {
+                    last_run: latest_terminal_run(&transaction, project, definition.id)?,
+                    definition,
+                    deleted_at: row
+                        .get::<_, Option<String>>(1)?
+                        .as_deref()
+                        .map(parse_timestamp)
+                        .transpose()?,
+                });
+            }
+            drop(rows);
+            drop(statement);
+            transaction.commit()?;
+            Ok(RoutineListPage {
+                routines,
+                next_offset: has_more.then_some(next_offset),
+            })
+        })
+    }
+
+    /// Reads a bounded project-local scheduler page ordered by immutable routine identity.
+    ///
+    /// Unlike the presentation list, this cursor is unaffected when a due routine's updated time
+    /// changes during admission.
+    ///
+    /// # Errors
+    /// Returns an error if bounds are invalid or the project/database read fails.
+    pub fn scheduler_routines(
+        &self,
+        project: ProjectId,
+        after: Option<RoutineId>,
+        limit: usize,
+    ) -> Result<RoutineSchedulerPage, StoreError> {
+        if limit == 0 || limit > MAX_ROUTINE_LIST_LIMIT {
+            return Err(StoreError::LimitExceeded);
+        }
+        let query_limit = i64::try_from(limit + 1)
+            .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            validate_project_exists(&transaction, project)?;
+            let mut statement = transaction.prepare(
+                "SELECT routine_id,definition_json FROM routines
+                 WHERE project_id=?1 AND deleted_at IS NULL
+                   AND (?2 IS NULL OR routine_id>?2)
+                 ORDER BY routine_id LIMIT ?3",
+            )?;
+            let mut rows = statement.query(params![
+                project.to_string(),
+                after.map(|id| id.to_string()),
+                query_limit,
+            ])?;
+            let mut routines = Vec::with_capacity(limit);
+            let mut has_more = false;
+            while let Some(row) = rows.next()? {
+                if routines.len() == limit {
+                    has_more = true;
+                    break;
+                }
+                let definition: RoutineDefinition =
+                    serde_json::from_str(&row.get::<_, String>(1)?)?;
+                routines.push(RoutineListItem {
+                    definition,
+                    deleted_at: None,
+                    last_run: None,
+                });
+            }
+            drop(rows);
+            drop(statement);
+            transaction.commit()?;
+            let next_after = has_more
+                .then(|| routines.last().map(|item| item.definition.id))
+                .flatten();
+            Ok(RoutineSchedulerPage {
+                routines,
+                next_after,
+            })
+        })
+    }
+}

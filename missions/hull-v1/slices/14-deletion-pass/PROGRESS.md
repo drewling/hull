@@ -1,6 +1,7 @@
 # Progress: Slice 14 Deletion pass
 
 Status: active. Target: 50k+ Rust lines removed.
+Provider adapter tests are split into streaming and request error modules without behavior changes.
 Runtime user model facade ingestion tests are split into a module without behavior changes.
 
 Context compaction Runtime tests are split into manual, retry and generation modules; behavior is unchanged.
@@ -143,6 +144,7 @@ Advisory only. This audit changes no code or authority document and is not autho
 
 ### Recovery and consistency boundaries
 
+- Store routine read methods moved into a separate module without behavior changes.
 - Project Home active-work seat snapshot handling is split into its own module without behavior changes.
 - Away briefing rendering is split into its own module without behavior changes.
 - Project Home tests are moved into a separate module without behavior changes.
