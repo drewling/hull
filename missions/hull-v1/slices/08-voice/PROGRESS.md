@@ -13,6 +13,8 @@ State: in progress.
 
 In the scratch app, New Work's Dictate control reported `To record, run hull voice install in Terminal.` Installing into the scratch data directory with the shared dev CLI failed because the downloaded archive did not match its published size or SHA-256. No integrity check was bypassed and no microphone permission was changed. Recording and transcription were therefore not demonstrated; the acceptance gap stays open.
 
+GitHub's release asset metadata on 7 Nov reports 487,211,443 bytes and SHA-256 `1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9`. The installer pins 487,170,055 bytes and `5793d0fd397c5778d2cf2126994d58e9d56b1be7c04d13c7a15bb1b4eafb16bf`; the response Content-Length matches the new metadata. The check therefore rejects the current upstream asset. The asset was not downloaded and independently hashed in this investigation. Main-lead was notified; no check was bypassed.
+
 ## Safety conditions
 
 Dictation inserts editable text only. Never auto-run, send or answer. Cancel must discard pending speech without losing unrelated draft text. Missing model, denied permission and transcription failure must report the actual condition, preserve drafts and leave ordinary typing available. Do not change the owner's permissions for acceptance.
