@@ -43,8 +43,8 @@ mod tests {
     use super::*;
     use hull_core::{
         Actor, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId, ContentHash,
-        ProjectRelativePath, RunContext, RunId, RunState, Scope, SourceRevision, TaskId,
-        TodoItem, TodoItemId, TodoPlanContent, TodoStatus,
+        ProjectRelativePath, RunContext, RunId, RunState, Scope, SourceRevision, TaskId, TodoItem,
+        TodoItemId, TodoPlanContent, TodoStatus,
     };
     use hull_runtime::{ReplaceSeatTodoPlanInput, Store};
     use std::{fs, path::PathBuf, time::Duration};
@@ -85,15 +85,13 @@ mod tests {
             ContentHash::sha256(b"saved plan"),
         );
         store
-            .begin_run(
-                RunContext::new(
-                    run,
-                    task,
-                    Scope::new(project, None, None).unwrap(),
-                    seat,
-                    vec![source_revision.clone()],
-                ),
-            )
+            .begin_run(RunContext::new(
+                run,
+                task,
+                Scope::new(project, None, None).unwrap(),
+                seat,
+                vec![source_revision.clone()],
+            ))
             .unwrap();
         store
             .start_attempt(
