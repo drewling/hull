@@ -17,7 +17,7 @@ concurrency:
 jobs:
   build:
     name: build shared dev app and CLI
-    runs-on: [self-hosted, macOS, ARM64, hull-local]
+    runs-on: [self-hosted, macOS, ARM64, hull-integrate]
     timeout-minutes: 90
     steps:
       - name: Check out source

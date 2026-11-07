@@ -1,6 +1,8 @@
 # Progress: Slice 14 Deletion pass
 
 Status: active. Target: 50k+ Rust lines removed.
+Provider adapter tests are split into streaming and request error modules without behavior changes.
+Runtime user model facade ingestion tests are split into a module without behavior changes.
 
 Context compaction Runtime tests are split into manual, retry and generation modules; behavior is unchanged.
 Latest quick count (2026-11-04 02:35Z, `git ls-files 'crates/*.rs' | xargs cat | wc -l` at `origin/staging` a341d15a0): 256,423 lines, about 30.8k below the 287,218 start. Refactor, test and perf PRs merged since 01:00Z net -5,741 (provider, app and store test cuts). The per-bucket table below is from 01:57Z.
@@ -42,6 +44,7 @@ Buckets are non-overlapping and sum to the total. The tests bucket includes file
 - Store mirror follow-up (#1878): removed `seat_view/start.rs::paused_idle_seat_can_be_selected_for_new_work`; the retained public Store test `tests/seat_start.rs::start_ignores_delivery_policy_and_explicit_paused_selection_is_allowed` covers automatic and explicit selection of a paused idle seat through the Store API. Human-control blocking, running-seat eligibility, and durable/replay safety coverage remain. Focused acceptance passed, all 147 Store tests passed, and strict Store Clippy, workspace fmt, and `git diff --check` passed.
 - Store mirror audit completion (this PR): reviewed the remaining start, away/briefing, project-definition, seat-model, project-lead, and seat-turn candidates against public Store tests; no other exact same-transition and same-failure duplicate was found. Retained coverage for concurrency, persistence/reopen, malformed journals, atomic import/replay, and failed-route behavior.
 - Store transaction-test split (this PR): moved tests into behavior-focused modules; pure move with no behavior change.
+- Project event test split (core-impl-3): moved the existing inline tests into `shell/project_events/tests.rs`; production behavior and test assertions are unchanged.
 - [ ] 3. App mirror tests, ui-impl and ui-impl-2 (8k; active, shell cuts and decisions/bootstrap cuts in progress; ui-impl-2 removed the internal seat-view refresh-backoff assertion, keeping the send-guard and held-delivery replay tests)
 - Seat view file split (core-app-split): moved send/draft lifecycle, seat-control lifecycle, and display helpers into responsibility-focused modules without behavior changes.
 - [ ] 4. Non-send receipts and payload hashes, core-store-split (6k)
@@ -88,6 +91,7 @@ Buckets are non-overlapping and sum to the total. The tests bucket includes file
 ## Batch 4 (est. lines)
 
 - [x] File split, core-impl-2: `crates/app/src/runtime_data/bootstrap/tests.rs` (pure moves, 2026-11-07).
+- File split, core-impl-3: project events, project loading, provider routes, and prompt commands moved out of `crates/app/src/runtime_data/bootstrap.rs` (pure moves with module wiring only, 2026-11-07).
 
 - [x] 27. Runtime inline tests in `todo.rs`, `web_fetch.rs`, and `ask_user.rs`, core-impl (audit complete 2026-11-06). Removed the ask-user host test's source-obligation and answer/continuation assertion block because `work_routing_acceptance::ask_user_generate_replay_records_one_decision_and_dispatches_one_continuation` proves source binding and blocking, replay idempotency, answering, and continuation dispatch; `automatic_answer_continuation` verifies the question and selected answer in provider context. Kept direct host-tool replay, canonical artifact authorization, invalid-attempt, and tamper checks. No safe duplicate was found in `todo.rs` or `web_fetch.rs`; durable todo, worker cancellation, SSRF, DNS pinning, redirect, output-bound, and fetch cancellation coverage remains. Workspace formatting, strict Runtime Clippy, all Runtime targets, and focused host-replay and public acceptance tests passed.
 
@@ -142,8 +146,13 @@ Advisory only. This audit changes no code or authority document and is not autho
 
 ### Recovery and consistency boundaries
 
+- Store routine read methods moved into a separate module without behavior changes.
 - Project Home active-work seat snapshot handling is split into its own module without behavior changes.
+- Shell sidebar widgets are split into their own module without behavior changes.
+- Away briefing rendering is split into its own module without behavior changes.
 - Project Home tests are moved into a separate module without behavior changes.
+- Provider route tests are moved into a separate module without behavior changes.
+- Work routing ask-user acceptance tests are moved into a separate module without behavior changes.
 
 - **Owner generations and leases: approved cut (2026-11-06).** Remove execution-owner generations, leases, and transactional fences. Keep Store's OS coordinator file lock and Runtime's CancellationToken plus attempt-ID guard so cancelled work cannot land late. The earlier preservation boundary for takeover and held delivery was superseded by Tayo's 2026-11-06 send-path decision in the slice SPEC. Keep restart/lost-result and completed-outcome no-double-completion proofs; simplify completed-outcome and startup paths only after this cut and the receipt cuts. Sources: `crates/store/src/lifecycle.rs`, `run_state.rs`, `crates/runtime/src/runtime_control.rs`, and `startup_reconciliation.rs`.
 - **Partial R3 Store attempt-authority cut (#1854, #1864).** #1854 changed usage updates, completed-outcome landing, and effect admission/dispatch to authorize against the current run attempt and owner seat, preserving exact-attempt rejection, receipt replay, no-double-completion, and dispatch-seat settlement. #1864 removed persistent per-attempt wake claims and duplicate recovery lease APIs; process-local awake-seat tracking starts empty after restart. Both PRs merged to staging with green CI. R3 remains open because execution-owner generations and leases, Runtime lease paths, and broader cancellation/restart proofs remain.
@@ -165,5 +174,7 @@ The earlier wording proposals for GOAL.md, PRODUCT.md and DECISIONS.md are rejec
 - [ ] R6. Completed-outcome landing and startup snapshots: core-impl-2, after the owner-generation and cancel cuts and the receipt cuts (active claim: core-app-split, 2026-11-06; R3 and R4 remain open, and startup recovery/retry projections still serve live reconciliation).
 
 - Send-path first cut (this PR): removed the CLI-only held-delivery record and `cli/held/*.json` artifact path, plus pipe-mode handling of a held result. Normal automatic CLI sends still create their task input and proceed; a paused or human-controlled CLI send now returns an explicit error without creating a task. CLI user sends no longer require generation or control-revision pins; compaction retains its generation fence. Runtime send unification and the app/store paths remain open. Workspace fmt, the focused paused-send regression, and strict Runtime Clippy passed.
+- [ ] Hull Conversation file split, core-qa (2026-11-07).
 - File split: `decisions_view.rs` (1,631 lines) now keeps the view and key handling, with reload and history in `decisions_view/loading.rs` and answer submission and payload rules in `decisions_view/answer.rs`. Pure move, no behavior change.
 - [x] File split: `crates/app/src/transcript.rs` presentation/rendering moved to `crates/app/src/transcript/presentation.rs` (pure move; no behavior change).
+- [x] File split, second pass: `crates/store/src/briefing.rs` (1,285 lines) now keeps the briefing queries (302), with its tests in `briefing/tests.rs`. Pure move, no other change.
