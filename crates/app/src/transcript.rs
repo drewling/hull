@@ -2140,42 +2140,49 @@ fn render_plain_message_row(
         render_context,
     );
     let is_user_message = role == "You";
-    let rendered_message = div()
-        .w_full()
-        .when(is_user_message, |content| {
-            content
+    let rendered_message = if is_user_message {
+        div().w_full().flex().justify_end().child(
+            div()
+                .max_w(px(CHAT_COLUMN_MAX_WIDTH * 0.8))
+                .min_w_0()
                 .rounded(px(crate::theme::SURFACE_RADIUS))
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.raised)
                 .px(px(crate::theme::spacing::SM))
                 .py(px(crate::theme::spacing::SM))
-        })
-        .child(rendered_message);
-    let row = div()
+                .child(rendered_message),
+        )
+    } else {
+        div().w_full().child(rendered_message)
+    };
+    let has_details = research_result.is_some() || inbox_question.is_some();
+    let mut row = div()
         .w_full()
         .group(row_group)
+        .relative()
         .flex()
         .flex_col()
         .gap(px(crate::theme::spacing::XS))
         .px(px(crate::theme::spacing::MD))
         .py(px(crate::theme::spacing::SM));
-    row.child(
+    if has_details {
+        row = row.child(render_message_row_labels(
+            key,
+            expanded,
+            research_result.as_ref(),
+            inbox_question.as_ref(),
+            render_context,
+        ));
+    }
+    row = row.child(rendered_message);
+    row.children(message_copy.map(|button| {
         div()
-            .w_full()
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(render_message_row_labels(
-                key,
-                expanded,
-                research_result.as_ref(),
-                inbox_question.as_ref(),
-                render_context,
-            ))
-            .children(message_copy),
-    )
-    .child(rendered_message)
+            .absolute()
+            .top(px(crate::theme::spacing::SM))
+            .right(px(crate::theme::spacing::MD))
+            .child(button)
+    }))
 }
 
 fn render_message_copy_button(
@@ -3310,10 +3317,10 @@ fn render_message_content(
     }
 
     let mut message_content = div()
-        .w_full()
         .flex()
         .flex_col()
-        .gap(px(crate::theme::spacing::SM));
+        .gap(px(crate::theme::spacing::SM))
+        .when(role != "You", |content| content.w_full());
     let mut code_index = 0;
     let mut text_index = 0;
     let key_suffix = key.suffix();
@@ -3332,7 +3339,7 @@ fn render_message_content(
             TranscriptSegment::Text(text) if !text.is_empty() => {
                 message_content = message_content.child(
                     div()
-                        .w_full()
+                        .when(role != "You", |text| text.w_full())
                         .text_size(px(crate::theme::BODY_SIZE))
                         .text_color(context.theme.text)
                         .child(text),
