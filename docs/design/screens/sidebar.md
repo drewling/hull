@@ -44,7 +44,7 @@ What Hull has learned
 When Needs you is expanded it lists the open questions, newest first, with a "N more in Inbox" row after the first few.
 
 - **Title.** Same size and weight as a seat name in the same sidebar. Never smaller, so a question reads at least as strongly as the seat that asked it.
-- **Who asks.** A second line under the title in `META_SIZE`, `text_muted`: "{Seat name} asks". One line, truncated with an ellipsis. The row is 44 px high, like a seat row with a task line. If the asker is unknown, show no second line and keep the row at 28 px. Never write "Unknown".
+- **Who asks.** A second line under the title in `META_SIZE`, `text_muted`: "{Seat name} asks". One line, truncated with an ellipsis. The row uses `SIDEBAR_DETAIL_ROW_HEIGHT`, like a seat row with a second line. If the asker is unknown, show no second line and keep the row at `SEAT_ROW_HEIGHT`. Never write "Unknown".
 - **Count.** Only the row that owns the question shows the `status_waiting` count.
 - **States.** Hover fills the full row, selected and pressed as other rows, and a visible keyboard focus ring on question rows and the "more" row. Enter opens that question in the Inbox. The "more" row opens the Inbox filtered to the project.
 
@@ -54,7 +54,7 @@ Each row's count is the sum of the open questions at or below it, so a collapsed
 
 ## Rows and indent
 
-- One height for every row: `sidebar::ROW_HEIGHT`, single line, truncated with an ellipsis.
+- Single-line rows use `SEAT_ROW_HEIGHT`, truncated with an ellipsis. Rows with a second line use `SIDEBAR_DETAIL_ROW_HEIGHT`. Seat rows always have two lines: the current task, or "No current task", followed by the seat name in `META_SIZE` and `text_muted`.
 - Indent one `spacing::MD` (16 px) per level. The chevron sits in a fixed 16 px slot so names line up at each level whether or not the row has children.
 - Chevron: `ChevronRight` closed, `ChevronDown` open, `text_faint`, rotating with the short theme transition. Group rows ("Missions", "Seats", and pod names when multiple pods exist) use `LABEL_SIZE` muted with no icon.
 - Hover, selected and focus fill the full width with square corners, from `theme.rs`, same as every row today.
