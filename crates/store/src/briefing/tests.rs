@@ -4,21 +4,18 @@ use hull_core::{
     ContentHash, DecisionAnswer, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId,
     DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
     DecisionResponsePayload, DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency,
-    DecisionValue, OwnerFence, PresenceMode, ProjectId, ProjectRelativePath, QueueItemCloseReason,
-    QueueItemId, RunId, RunState, Scope, SeatId, TaskId, Timestamp, ToolActivityCategory,
-    ToolActivityOutcome, ToolActivitySummary, ToolCallId, ToolCallNoDispatchOutcome,
+    DecisionValue, PresenceMode, ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId,
+    RunId, RunState, Scope, SeatId, TaskId, Timestamp, ToolActivityCategory, ToolActivityOutcome,
+    ToolActivitySummary, ToolCallId, ToolCallNoDispatchOutcome,
 };
 
-fn acquire_test_owner(store: &Store, project: ProjectId, seat: SeatId, holder: &str) -> OwnerFence {
+fn ensure_test_seat(store: &Store, project: ProjectId, seat: SeatId) {
     let snapshot = store.seat_view_snapshot(project, 500).unwrap();
     if !snapshot.seats.iter().any(|record| record.seat == seat) {
         store
             .create_seat(CommandId::new(), project, seat, "Briefing seat", "Worker")
             .unwrap();
     }
-    let expiry = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5));
-    let lease = store.acquire_owner(project, seat, holder, expiry).unwrap();
-    lease.fence
 }
 
 #[test]
@@ -36,7 +33,7 @@ fn oversized_event_returns_folded_prefix_and_explicit_incomplete_scope() {
     }
 
     let owner = SeatId::new();
-    let fence = acquire_test_owner(&store, blocked_project, owner, "briefing-overflow-test");
+    ensure_test_seat(&store, blocked_project, owner);
     let (completed_task, completed_item) = create_work(&store, blocked_project, owner);
     let interval = AwayIntervalId::new();
     store
@@ -48,7 +45,7 @@ fn oversized_event_returns_folded_prefix_and_explicit_incomplete_scope() {
             interval: Some(interval),
         })
         .unwrap();
-    complete_work(&store, completed_task, completed_item, owner, fence);
+    complete_work(&store, completed_task, completed_item, owner);
     let _later_work = create_work(&store, blocked_project, owner);
 
     let oversized_bytes = MAX_EVENT_PAYLOAD_BYTES + 1;
@@ -120,7 +117,7 @@ fn start_activity_run(
     store: &Store,
     project: ProjectId,
     task: TaskId,
-    fence: OwnerFence,
+    owner: SeatId,
 ) -> (hull_core::RunId, hull_core::AttemptId) {
     let run = hull_core::RunId::new();
     let attempt = hull_core::AttemptId::new();
@@ -132,7 +129,7 @@ fn start_activity_run(
         run,
         task,
         Scope::new(project, None, None).unwrap(),
-        fence.seat,
+        owner,
         vec![source_revision.clone()],
     );
     store.begin_run(context).unwrap();
@@ -157,7 +154,7 @@ fn record_activity_for_failed_run(
     store: &Store,
     run: hull_core::RunId,
     attempt: hull_core::AttemptId,
-    fence: OwnerFence,
+    owner: SeatId,
 ) {
     store
         .record_tool_call_not_dispatched(crate::RecordToolCallNotDispatchedInput {
@@ -167,7 +164,7 @@ fn record_activity_for_failed_run(
             call: hull_core::ToolCallId::new(),
             category: ToolActivityCategory::Team,
             outcome: hull_core::ToolCallNoDispatchOutcome::Denied,
-            owner: fence.seat,
+            owner,
         })
         .unwrap();
     let effect = hull_core::EffectId::new();
@@ -180,11 +177,11 @@ fn record_activity_for_failed_run(
             hull_core::ToolCallId::new(),
             "project.read_file",
             ContentHash::sha256(b"private arguments"),
-            fence.seat,
+            owner,
         )
         .unwrap();
     store
-        .mark_effect_dispatched(CommandId::new(), effect, fence.seat)
+        .mark_effect_dispatched(CommandId::new(), effect, owner)
         .unwrap();
     store
         .settle_effect(
@@ -193,7 +190,7 @@ fn record_activity_for_failed_run(
             hull_core::ToolOutcome::Success {
                 content: Vec::new(),
             },
-            fence.seat,
+            owner,
         )
         .unwrap();
     store
@@ -202,11 +199,11 @@ fn record_activity_for_failed_run(
             run,
             attempt,
             hull_core::AttemptState::Failed,
-            fence.seat,
+            owner,
         )
         .unwrap();
     store
-        .transition_run(CommandId::new(), run, RunState::Failed, fence.seat)
+        .transition_run(CommandId::new(), run, RunState::Failed, owner)
         .unwrap();
 }
 
@@ -219,7 +216,7 @@ fn away_briefing_projects_bounded_tool_activity_for_the_terminal_run() {
     store
         .create_project(CommandId::new(), project, "tool activity")
         .unwrap();
-    let fence = acquire_test_owner(&store, project, owner, "briefing-tool-activity-test");
+    ensure_test_seat(&store, project, owner);
     let (task, _) = create_work(&store, project, owner);
     let interval = AwayIntervalId::new();
     store
@@ -232,8 +229,8 @@ fn away_briefing_projects_bounded_tool_activity_for_the_terminal_run() {
         })
         .unwrap();
 
-    let (run, attempt) = start_activity_run(&store, project, task, fence);
-    record_activity_for_failed_run(&store, run, attempt, fence);
+    let (run, attempt) = start_activity_run(&store, project, task, owner);
+    record_activity_for_failed_run(&store, run, attempt, owner);
     let page = store
         .briefing_page(BriefingPageInput {
             interval,
@@ -283,7 +280,7 @@ fn away_briefing_first_page_handles_more_than_4096_activity_runs() {
     store
         .create_project(CommandId::new(), project, "many activity runs")
         .unwrap();
-    let fence = acquire_test_owner(&store, project, owner, "briefing-many-activity-runs");
+    ensure_test_seat(&store, project, owner);
     let (task, _) = create_work(&store, project, owner);
     let interval = AwayIntervalId::new();
     store
@@ -296,8 +293,8 @@ fn away_briefing_first_page_handles_more_than_4096_activity_runs() {
         })
         .unwrap();
 
-    let (run, attempt) = start_activity_run(&store, project, task, fence);
-    record_activity_for_failed_run(&store, run, attempt, fence);
+    let (run, attempt) = start_activity_run(&store, project, task, owner);
+    record_activity_for_failed_run(&store, run, attempt, owner);
     let scope = Scope::new(project, None, None).unwrap();
     store
         .with_connection(|connection| {
@@ -597,7 +594,6 @@ fn briefing_includes_pre_away_evidence_linked_to_the_completed_obligation() {
     store
         .create_seat(CommandId::new(), project, owner, "owner", "worker")
         .unwrap();
-    let fence = acquire_test_owner(&store, project, owner, "briefing-evidence-test");
     let task = TaskId::new();
     let item = QueueItemId::new();
     store
@@ -639,7 +635,6 @@ fn briefing_includes_pre_away_evidence_linked_to_the_completed_obligation() {
             item,
             owner,
             QueueItemCloseReason::Completed,
-            fence,
         )
         .unwrap();
 
@@ -793,7 +788,6 @@ fn briefing_includes_pre_interval_waiting_from_its_source_event() {
     store
         .create_seat(CommandId::new(), project, owner, "owner", "worker")
         .unwrap();
-    let fence = acquire_test_owner(&store, project, owner, "briefing-waiting-test");
     let task = TaskId::new();
     let item = QueueItemId::new();
     store
@@ -815,13 +809,13 @@ fn briefing_includes_pre_interval_waiting_from_its_source_event() {
             task,
             item,
             1,
-            fence,
+            owner,
             Some("waiting".into()),
         )
         .unwrap();
     let first_blocked_cursor = blocked.last_cursor.unwrap();
     let unblocked = store
-        .set_obligation_blocked(CommandId::new(), task, item, 2, fence, None)
+        .set_obligation_blocked(CommandId::new(), task, item, 2, owner, None)
         .unwrap();
     let unblocked_cursor = unblocked.last_cursor.unwrap();
     let blocked_again = store
@@ -830,7 +824,7 @@ fn briefing_includes_pre_interval_waiting_from_its_source_event() {
             task,
             item,
             3,
-            fence,
+            owner,
             Some("waiting again".into()),
         )
         .unwrap();
@@ -888,7 +882,7 @@ fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, Que
     (task, item)
 }
 
-fn complete_work(store: &Store, task: TaskId, item: QueueItemId, owner: SeatId, fence: OwnerFence) {
+fn complete_work(store: &Store, task: TaskId, item: QueueItemId, owner: SeatId) {
     store
         .close_queue_item(
             CommandId::new(),
@@ -896,7 +890,6 @@ fn complete_work(store: &Store, task: TaskId, item: QueueItemId, owner: SeatId, 
             item,
             owner,
             QueueItemCloseReason::Completed,
-            fence,
         )
         .unwrap();
 }
@@ -921,7 +914,6 @@ fn evidence_briefing_fixture(
     store
         .create_seat(CommandId::new(), project, owner, "owner", "worker")
         .unwrap();
-    let fence = acquire_test_owner(&store, project, owner, "briefing-evidence-limit-test");
     let task = TaskId::new();
     let item = QueueItemId::new();
     store
@@ -966,6 +958,6 @@ fn evidence_briefing_fixture(
             interval: Some(interval),
         })
         .unwrap();
-    complete_work(&store, task, item, owner, fence);
+    complete_work(&store, task, item, owner);
     (directory, store, project, interval, task, evidence)
 }

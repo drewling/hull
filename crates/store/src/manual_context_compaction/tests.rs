@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    AttemptState, CommandId, ContentHash, CreateTaskWithInput, HumanControlLease, OwnerFence,
+    AttemptState, CommandId, ContentHash, CreateTaskWithInput, HumanControlLease,
     ProjectRelativePath, RunContext, RunState, Scope, SourceRevision,
 };
 use hull_core::{ContentBlock, Message, MessageId, Role};
@@ -13,7 +13,6 @@ struct SourceFixture {
     seat: SeatId,
     run: RunId,
     attempt: AttemptId,
-    fence: OwnerFence,
     input: ArtifactRef,
     messages: Vec<Message>,
 }
@@ -77,15 +76,6 @@ fn source_fixture(completed: bool) -> SourceFixture {
         task,
         input,
     } = source_fixture_base();
-    let lease = store
-        .acquire_owner(
-            project,
-            seat,
-            "manual-compaction-test",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )
-        .unwrap();
-    let fence = lease.fence;
     let source_revision = SourceRevision::new(
         ProjectRelativePath::new("instructions.md").unwrap(),
         ContentHash::sha256(b"instructions"),
@@ -145,11 +135,11 @@ fn source_fixture(completed: bool) -> SourceFixture {
                 run,
                 attempt,
                 AttemptState::Completed,
-                fence.seat,
+                seat,
             )
             .unwrap();
         store
-            .transition_run(CommandId::new(), run, RunState::Completed, fence.seat)
+            .transition_run(CommandId::new(), run, RunState::Completed, seat)
             .unwrap();
     }
 
@@ -160,7 +150,6 @@ fn source_fixture(completed: bool) -> SourceFixture {
         seat,
         run,
         attempt,
-        fence,
         input,
         messages,
     }
@@ -227,7 +216,7 @@ fn manual_compaction_source_rejects_a_human_controlled_seat() {
             Some(HumanControlLease {
                 project: fixture.project,
                 seat: fixture.seat,
-                generation: fixture.fence.generation,
+                generation: hull_core::Generation::FIRST,
                 control_revision: 1,
                 expires_at,
             }),

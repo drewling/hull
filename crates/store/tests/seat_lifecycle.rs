@@ -54,6 +54,7 @@ fn startup_snapshot_is_project_scoped_bounded_and_survives_reopen() {
         store
             .create_project(CommandId::new(), project, "snapshot")
             .unwrap();
+        super::ensure_test_seat(&store, project, seat).unwrap();
         let (task, _) = task_with_owner(&store, project, seat);
         begin_run(&store, project, task, seat);
         super::test_set_seat_lifecycle(

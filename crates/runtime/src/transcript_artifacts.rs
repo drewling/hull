@@ -120,11 +120,8 @@ impl Runtime {
         ))
     }
 
-    pub(super) async fn load_transcript_records(
-        &self,
-        records: Vec<TranscriptRecord>,
-    ) -> Result<Vec<Message>, RuntimeError> {
-        Ok(records.into_iter().map(|record| record.message).collect())
+    pub(super) fn load_transcript_records(records: Vec<TranscriptRecord>) -> Vec<Message> {
+        records.into_iter().map(|record| record.message).collect()
     }
 }
 

@@ -109,7 +109,6 @@ async fn designated_lead_can_create_seat_and_manage_project_pods() {
         provider,
         observed_runtime,
         project,
-        seat,
         roster,
     )
     .await;
