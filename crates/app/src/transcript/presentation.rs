@@ -534,6 +534,41 @@ fn plain_message_content(message: &Message, display_text: String) -> PlainMessag
     }
 }
 
+fn render_message_copy_button(
+    key: TranscriptMessageKey,
+    display_sequence: u64,
+    role: &str,
+    copy_body: String,
+    is_inbox_question: bool,
+    message_group: &str,
+    render_context: &TranscriptRenderContext<'_>,
+) -> gpui_component::button::Button {
+    let message_target = TranscriptCopyTarget::Message(key);
+    crate::components::copy_button(
+        format!("transcript-message-copy-{}", key.suffix()),
+        if is_inbox_question {
+            format!("Copy full tool response for message {display_sequence}")
+        } else {
+            message_copy_accessibility_label(role, display_sequence)
+        },
+        copy_body,
+        render_context.copied_target == Some(message_target),
+        render_context.theme,
+        {
+            let weak = render_context.weak.clone();
+            move |_, cx| {
+                let _ = weak.update(cx, |this, cx| this.show_copied(message_target, cx));
+            }
+        },
+    )
+    .opacity(0.)
+    .group_hover(message_group.to_owned(), |style| style.opacity(1.))
+    .focus(|style| style.opacity(1.))
+    .absolute()
+    .top_0()
+    .right_0()
+}
+
 fn render_plain_message_row(
     message: &Message,
     key: TranscriptMessageKey,
@@ -543,8 +578,6 @@ fn render_plain_message_row(
     render_context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
     let theme = render_context.theme;
-    let weak = render_context.weak;
-    let copied_target = render_context.copied_target;
     let expanded_message_details = render_context.expanded_message_details;
     let expanded = expanded_message_details.contains(&key);
     if message.covered_up_to().is_some() {
@@ -577,30 +610,15 @@ fn render_plain_message_row(
             |result| render_research_result_details(result, expanded, theme),
         )
     };
-    let message_target = TranscriptCopyTarget::Message(key);
-    let message_copy = crate::components::copy_button(
-        format!("transcript-message-copy-{suffix}"),
-        if inbox_question.is_some() {
-            format!("Copy full tool response for message {display_sequence}")
-        } else {
-            message_copy_accessibility_label(role, display_sequence)
-        },
+    let message_copy = render_message_copy_button(
+        key,
+        display_sequence,
+        role,
         copy_body,
-        copied_target == Some(message_target),
-        theme,
-        {
-            let weak = weak.clone();
-            move |_, cx| {
-                let _ = weak.update(cx, |this, cx| this.show_copied(message_target, cx));
-            }
-        },
-    )
-    .opacity(0.)
-    .group_hover(message_group.clone(), |style| style.opacity(1.))
-    .focus(|style| style.opacity(1.))
-    .absolute()
-    .top_0()
-    .right_0();
+        inbox_question.is_some(),
+        &message_group,
+        render_context,
+    );
     let rendered_message =
         if is_user_message && research_result.is_none() && inbox_question.is_none() {
             div().w_full().flex().justify_end().child(
