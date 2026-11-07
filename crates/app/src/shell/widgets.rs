@@ -584,7 +584,6 @@ pub(super) fn status_mark_path(status: AppSeatStatus) -> &'static str {
         AppSeatStatus::Idle | AppSeatStatus::Unknown => "status/idle.svg",
         AppSeatStatus::Failed => "status/failed.svg",
         AppSeatStatus::Stale => "status/stale.svg",
-        AppSeatStatus::Human => "status/you.svg",
     }
 }
 

@@ -237,7 +237,6 @@ impl Theme {
             AppSeatStatus::Waiting | AppSeatStatus::Stale => self.status_waiting,
             AppSeatStatus::Idle | AppSeatStatus::Unknown => self.text_faint,
             AppSeatStatus::Failed => self.status_error,
-            AppSeatStatus::Human => self.status_human,
         }
     }
 
@@ -514,7 +513,6 @@ mod tests {
                     AppSeatStatus::Unknown,
                     AppSeatStatus::Failed,
                     AppSeatStatus::Stale,
-                    AppSeatStatus::Human,
                 ] {
                     let color = theme.status_mark_color(status, increase_contrast);
                     for background in [theme.surface, theme.hover, theme.selected] {
