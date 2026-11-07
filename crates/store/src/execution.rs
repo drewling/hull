@@ -3,13 +3,13 @@ use super::attempt_start::start_attempt_direct_in_transaction;
 use super::run_state::execution_source_queue_item_id;
 use super::{
     Actor, AggregateId, AttemptAdmission, AttemptId, AttemptRecord, AttemptRouteSnapshot,
-    AttemptState, CommandId, CommitReceipt, DomainEvent, ProjectId,
-    QueueItemId, RecoverySnapshot, RunContext, RunId, RunRecord, RunState, Store, StoreError,
-    Timestamp, append_event, append_event_with_scope, current_cursor,
-    load_run_context, load_unsettled_effects, next_aggregate_version, parse_attempt_state,
-    parse_id, parse_run_state, payload_hash, replay_receipt, run_state_text, save_receipt,
-    start_attempt_in_transaction, validate_completed_outcome_attempt_owner,
-    validate_run_attempt_owner, validate_run_recovery_owner, validate_run_terminal_owner,
+    AttemptState, CommandId, CommitReceipt, DomainEvent, ProjectId, QueueItemId, RecoverySnapshot,
+    RunContext, RunId, RunRecord, RunState, Store, StoreError, Timestamp, append_event,
+    append_event_with_scope, current_cursor, load_run_context, load_unsettled_effects,
+    next_aggregate_version, parse_attempt_state, parse_id, parse_run_state, payload_hash,
+    replay_receipt, run_state_text, save_receipt, start_attempt_in_transaction,
+    validate_completed_outcome_attempt_owner, validate_run_attempt_owner,
+    validate_run_recovery_owner, validate_run_terminal_owner,
 };
 use hull_core::{HostRunContext, JournalScope, SeatId};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -209,7 +209,13 @@ impl Store {
     /// Returns [`StoreError::RunNotFound`] if the run does not exist and
     /// [`StoreError::MalformedRecord`] if the row is not a valid fixed-lead Host run.
     pub fn load_host_run_context(&self, run: RunId) -> Result<HostRunContext, StoreError> {
-        type HostRunRow = (Option<String>, Option<String>, Option<String>, String, String);
+        type HostRunRow = (
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            String,
+            String,
+        );
 
         self.with_connection(|connection| {
             let row: Option<HostRunRow> = connection
@@ -228,8 +234,7 @@ impl Store {
                     },
                 )
                 .optional()?;
-            let Some((project, task, source_item, owner_seat, context_json)) = row
-            else {
+            let Some((project, task, source_item, owner_seat, context_json)) = row else {
                 return Err(StoreError::RunNotFound);
             };
             let context: HostRunContext = serde_json::from_str(&context_json)

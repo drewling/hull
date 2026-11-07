@@ -1,10 +1,10 @@
 use super::{
-    append_event, current_cursor, is_unexpired, next_aggregate_version, parse_id, timestamp_text,
-    validate_fence, Actor, AggregateId, CommandId, ContentHash, DomainEvent, Generation,
-    LifecyclePreconditions, OwnerFence, ProjectId, ProjectRelativePath, Scope, SeatId,
-    SeatLifecycleState, SourceRevision, Store, StoreError, Timestamp,
+    Actor, AggregateId, CommandId, ContentHash, DomainEvent, Generation, LifecyclePreconditions,
+    OwnerFence, ProjectId, ProjectRelativePath, Scope, SeatId, SeatLifecycleState, SourceRevision,
+    Store, StoreError, Timestamp, append_event, current_cursor, is_unexpired,
+    next_aggregate_version, parse_id, timestamp_text, validate_fence,
 };
-use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
 pub(super) fn initialize_seat_lifecycle(
