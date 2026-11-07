@@ -1,9 +1,7 @@
 use gpui::Context;
-use hull_core::{RunId, ViewAvailability};
+use hull_core::RunId;
 
-use super::{
-    ControlPresentation, PendingSentDraft, SeatView, SeatViewTarget, unknown_run_blocks_send,
-};
+use super::{PendingSentDraft, SeatView, SeatViewTarget, unknown_run_blocks_send};
 
 impl SeatView {
     pub(super) fn send_message(&mut self, cx: &mut Context<Self>) {
@@ -23,11 +21,6 @@ impl SeatView {
         if let Some(reason) = model_blocker {
             self.composer_error = Some(reason.to_owned());
             cx.notify();
-            return;
-        }
-        if matches!(self.seat.current_task, ViewAvailability::Available(Some(_)))
-            && self.control != ControlPresentation::YouHaveControl
-        {
             return;
         }
         let run = RunId::new();

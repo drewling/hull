@@ -207,15 +207,22 @@ fn long_ordinary_names_are_end_ellipsized_without_splitting_unicode() {
 fn accessibility_label_helper_preserves_full_name_and_status_details() {
     assert_eq!(
         seat_accessibility_label(
+            "Review the task",
             "helper-123456",
             "Waiting",
             Some(2),
             "Last active 2026-10-23 11:20 UTC"
         ),
-        "helper-123456, Waiting, 2 messages waiting, Last active 2026-10-23 11:20 UTC"
+        "Review the task, helper-123456, Waiting, 2 messages waiting, Last active 2026-10-23 11:20 UTC"
     );
     assert_eq!(
-        seat_accessibility_label("worker", "Idle", None, "Never active"),
-        "worker, Idle, Never active"
+        seat_accessibility_label("No current task", "worker", "Idle", None, "Never active"),
+        "No current task, worker, Idle, Never active"
+    );
+    assert_eq!(seat_task_label(None), "No current task");
+    assert_eq!(seat_task_label(Some("  ".to_owned())), "No current task");
+    assert_eq!(
+        seat_task_label(Some("Review task".to_owned())),
+        "Review task"
     );
 }

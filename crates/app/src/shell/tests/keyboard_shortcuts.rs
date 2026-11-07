@@ -555,13 +555,3 @@ fn cmd_shift_s_schedules_only_on_a_fresh_platform_shortcut() {
     assert!(!is_schedule_shortcut(true, true, "x", false));
     assert!(!is_schedule_shortcut(true, true, "s", true));
 }
-
-#[test]
-fn cmd_shift_t_toggles_seat_control_only_on_a_fresh_platform_shortcut() {
-    assert!(is_seat_control_shortcut(true, true, "t", false));
-    assert!(is_seat_control_shortcut(true, true, "T", false));
-    assert!(!is_seat_control_shortcut(true, false, "t", false));
-    assert!(!is_seat_control_shortcut(false, true, "t", false));
-    assert!(!is_seat_control_shortcut(true, true, "x", false));
-    assert!(!is_seat_control_shortcut(true, true, "t", true));
-}
