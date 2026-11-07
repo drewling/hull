@@ -892,13 +892,8 @@ fn assert_cancelled_event_order(
     )));
 }
 
-async fn transcript_path_for_run(
-    runtime: &Runtime,
-    project: ProjectId,
-    run: RunId,
-    artifact_root: &std::path::Path,
-) -> std::path::PathBuf {
-    let artifact = runtime
+async fn transcript_message_for_run(runtime: &Runtime, project: ProjectId, run: RunId) -> Message {
+    runtime
         .events_after(project, EventCursor::ZERO)
         .await
         .unwrap()
@@ -907,13 +902,12 @@ async fn transcript_path_for_run(
         .find_map(|event| match event.event {
             hull_core::DomainEvent::TranscriptCommitted {
                 run: committed_run,
-                artifact,
+                message,
                 sequence: 2,
-            } if committed_run == run => Some(artifact),
+            } if committed_run == run => Some(message),
             _ => None,
         })
-        .unwrap();
-    artifact_root.join("artifacts").join(artifact.path.as_str())
+        .unwrap()
 }
 
 async fn create_due_wake(runtime: &Runtime, project: ProjectId, seat: SeatId) -> hull_core::WakeId {
@@ -978,7 +972,6 @@ async fn create_due_wakes(
             .admit_scheduled_occurrence(project, frozen)
             .await
             .unwrap()
-            .occurrence
             .wake
             .unwrap();
         wakes.push(wake);

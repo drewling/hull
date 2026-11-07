@@ -14,7 +14,7 @@ use hull_core::{
 
 use super::{
     SkillToolProvider, create_test_seat, generate_command, test_runtime_with_tools,
-    transcript_path_for_run,
+    transcript_message_for_run,
 };
 
 async fn create_skill_project(
@@ -174,9 +174,8 @@ async fn runtime_exposes_skill_metadata_then_loads_the_body_on_request() {
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     assert!(saw_index.load(Ordering::SeqCst));
     assert!(saw_body.load(Ordering::SeqCst));
-    let transcript_path = transcript_path_for_run(&runtime, project, first_run, root.path()).await;
-    let transcript_before_refresh = fs::read(&transcript_path).unwrap();
-    assert!(String::from_utf8_lossy(&transcript_before_refresh).contains("PRIVATE_SKILL_BODY"));
+    let transcript_before_refresh = transcript_message_for_run(&runtime, project, first_run).await;
+    assert!(format!("{transcript_before_refresh:?}").contains("PRIVATE_SKILL_BODY"));
 
     write_skill(
         &project_root,
@@ -194,7 +193,7 @@ async fn runtime_exposes_skill_metadata_then_loads_the_body_on_request() {
     .await;
     assert_eq!(calls.load(Ordering::SeqCst), 4);
     assert_eq!(
-        fs::read(transcript_path).unwrap(),
+        transcript_message_for_run(&runtime, project, first_run).await,
         transcript_before_refresh
     );
 
