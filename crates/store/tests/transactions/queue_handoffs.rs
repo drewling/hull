@@ -197,13 +197,6 @@ fn failed_handoff_rolls_back_source_events_and_wake() {
             SeatId::new(),
         )
         .unwrap();
-    let lease = acquire_owner(
-        &store,
-        project,
-        owner,
-        "holder",
-        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-    );
     let before = store.snapshot(project).unwrap();
     let before_cursor = before.cursor;
     // The source update occurs before the colliding successor INSERT. SQLite must roll it back.
@@ -252,14 +245,13 @@ fn failed_handoff_rolls_back_source_events_and_wake() {
         .unwrap();
     assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
 
-    assert_terminal_queue_item_cannot_be_handed_off(&store, project, owner, lease.fence);
+    assert_terminal_queue_item_cannot_be_handed_off(&store, project, owner);
 }
 
 fn assert_terminal_queue_item_cannot_be_handed_off(
     store: &Store,
     project: ProjectId,
     owner: SeatId,
-    fence: OwnerFence,
 ) {
     let task = TaskId::new();
     let source = QueueItemId::new();
@@ -280,7 +272,7 @@ fn assert_terminal_queue_item_cannot_be_handed_off(
             source,
             owner,
             QueueItemCloseReason::Completed,
-            fence,
+            owner,
         )
         .unwrap();
     let terminal_cursor = store.snapshot(project).unwrap().cursor;
