@@ -434,21 +434,6 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     assert_eq!(count_calls.load(Ordering::SeqCst), 1);
     assert_landing_wrote_final_turn(&runtime, project, run).await;
-    runtime
-        .submit(generate_command(
-            generation_command_id,
-            run,
-            generation_attempt,
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            user_message_id,
-            "Complete the work explicitly",
-            Some(64),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
     let store = Store::open(root.path().join("store.sqlite")).unwrap();

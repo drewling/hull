@@ -2,7 +2,6 @@ use super::{
     Actor, AggregateId, CommandId, CommitReceipt, ContentHash, DomainEvent, EventCursor, MissionId,
     ProjectId, ProjectRelativePath, Scope, SeatId, SliceId, Store, StoreError, Timestamp,
     append_event, lifecycle, next_aggregate_version, normalize_project_name, parse_id,
-    payload_hash, replay_receipt, save_receipt,
 };
 use hull_core::PodId;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -83,19 +82,6 @@ pub struct PortableProjectDefinitionSources {
     pub references: Vec<PortableSourceReference>,
 }
 
-#[derive(Serialize)]
-// Keep this v1 payload stable. manifest_hash is persisted separately, not receipt identity.
-struct ImportPayload<'a> {
-    project: ProjectId,
-    name: &'a str,
-    root: &'a str,
-    source_hash: &'a ContentHash,
-    project_lead_seat_id: SeatId,
-    seats: &'a [ImportProjectDefinitionSeat],
-    pods: &'a [ImportProjectDefinitionPod],
-    missions: &'a [ImportProjectDefinitionMission],
-}
-
 impl Store {
     /// Materializes a complete portable project definition in one local Store transaction.
     ///
@@ -104,8 +90,7 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns an error for invalid graph input, an existing-project conflict, a database failure,
-    /// or a command ID already used with a different payload.
+    /// Returns an error for invalid graph input, an existing-project conflict, or a database failure.
     #[allow(clippy::needless_pass_by_value)] // Store commands take ownership of their serialized payload.
     pub fn import_project_definition(
         &self,
@@ -114,43 +99,12 @@ impl Store {
         validate_definition(&input)?;
         let root_text = input.root.to_str().ok_or(StoreError::InvalidProjectRoot)?;
         let normalized_name = normalize_project_name(&input.name)?;
-        let hash = payload_hash(
-            "import_portable_project_definition.v1",
-            &ImportPayload {
-                project: input.project,
-                name: &normalized_name,
-                root: root_text,
-                source_hash: &input.source_hash,
-                project_lead_seat_id: input.project_lead_seat_id,
-                seats: &input.seats,
-                pods: &input.pods,
-                missions: &input.missions,
-            },
-        )?;
         let created_at = Timestamp::now();
         let outcome = self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) =
-                replay_receipt::<CommitReceipt>(&transaction, input.command_id, &hash)?
-            {
-                let outcome = if receipt.first_cursor.is_some() {
-                    ProjectDefinitionImportOutcome::Created(receipt)
-                } else {
-                    ProjectDefinitionImportOutcome::Unchanged
-                };
-                return Ok(outcome);
-            }
             if project_row_exists(&transaction, input.project)? {
                 if project_matches(&transaction, &input, &normalized_name, root_text)? {
-                    let receipt = CommitReceipt {
-                        command_id: input.command_id,
-                        first_cursor: None,
-                        last_cursor: None,
-                        task: None,
-                        queue_item: None,
-                    };
-                    save_receipt(&transaction, &hash, &receipt)?;
                     transaction.commit()?;
                     return Ok(ProjectDefinitionImportOutcome::Unchanged);
                 }
@@ -178,7 +132,6 @@ impl Store {
                 task: None,
                 queue_item: None,
             };
-            save_receipt(&transaction, &hash, &receipt)?;
             transaction.commit()?;
             Ok(ProjectDefinitionImportOutcome::Created(receipt))
         })?;

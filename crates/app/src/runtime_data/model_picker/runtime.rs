@@ -1,5 +1,5 @@
 use hull_core::{CommandId, SeatId, SeatModelTarget};
-use hull_runtime::{HostProviderRouteSettings, SeatModelSelectionReceipt, SeatModelSelectionView};
+use hull_runtime::{HostProviderRouteSettings, SeatModelSelection, SeatModelSelectionView};
 
 use super::super::{ReadAdmission, RuntimeProjectData};
 
@@ -69,7 +69,7 @@ impl RuntimeProjectData {
         seat: SeatId,
         expected_revision: u64,
         target: SeatModelTarget,
-    ) -> Result<SeatModelSelectionReceipt, String> {
+    ) -> Result<SeatModelSelection, String> {
         let guard = self
             .tracker
             .begin_operation()

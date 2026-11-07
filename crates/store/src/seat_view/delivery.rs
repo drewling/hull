@@ -1,16 +1,15 @@
 use super::{
     Actor, AggregateId, CommandId, CommitReceipt, DeliveryPolicy, DomainEvent, Generation,
-    OptionalExtension, ProjectId, Scope, SeatId, Store, StoreError, Timestamp, TransactionBehavior,
-    append_event, current_control_revision, empty_receipt, payload_hash, policy_text,
-    replay_receipt, save_receipt, validate_expected_generation, validate_project_seat,
+    OptionalExtension, ProjectId, Scope, SeatId, Store, StoreError, TransactionBehavior,
+    append_event, current_control_revision, empty_receipt, policy_text, validate_project_seat,
 };
 use rusqlite::params;
 
 impl Store {
-    /// Changes the persisted desired policy with occupant-generation and control-revision CAS.
+    /// Changes the persisted desired policy with control-revision CAS.
     ///
-    /// Exact retries remain idempotent after validating the project and seat. Reopening a paused
-    /// seat to automatic delivery only succeeds when durable project recovery blockers are absent.
+    /// Reopening a paused seat to automatic delivery only succeeds when durable project recovery
+    /// blockers are absent.
     ///
     /// # Errors
     /// Returns an error if the project/seat is missing, a precondition conflicts, an automatic
@@ -20,33 +19,14 @@ impl Store {
         command_id: CommandId,
         project: ProjectId,
         seat: SeatId,
-        expected_generation: Option<Generation>,
+        _expected_generation: Option<Generation>,
         expected_control_revision: u64,
         policy: DeliveryPolicy,
     ) -> Result<CommitReceipt, StoreError> {
-        let payload_hash = payload_hash(
-            "set_seat_delivery_policy",
-            &(
-                project,
-                seat,
-                expected_generation,
-                expected_control_revision,
-                policy,
-            ),
-        )?;
         self.with_connection(|connection| {
                 let transaction =
                     connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
                 validate_project_seat(&transaction, project, seat)?;
-                if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
-                    return Ok(receipt);
-                }
-                validate_expected_generation(
-                    &transaction,
-                    seat,
-                    expected_generation,
-                    Timestamp::now(),
-                )?;
                 let current_policy: Option<String> = transaction
                     .query_row(
                         "SELECT desired_policy FROM seat_delivery_controls WHERE project_id=?1 AND seat_id=?2",
@@ -93,7 +73,6 @@ impl Store {
                     },
                 )?;
                 let receipt = empty_receipt(command_id, cursor);
-                save_receipt(&transaction, &payload_hash, &receipt)?;
                 transaction.commit()?;
                 Ok(receipt)
         })

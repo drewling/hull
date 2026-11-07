@@ -54,9 +54,9 @@ fn create_test_mission(
 #[test]
 #[allow(
     clippy::too_many_lines,
-    reason = "One Store lifecycle test protects command replay, membership transitions, scope rejection, and reopen persistence as a connected contract."
+    reason = "One Store lifecycle test protects membership transitions, scope rejection, and reopen persistence as a connected contract."
 )]
-fn pod_membership_commands_replay_and_persist_project_local_assignments() {
+fn pod_membership_commands_persist_project_local_assignments() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("team-composition.sqlite3");
     let store = Store::open(&database).unwrap();
@@ -94,7 +94,11 @@ fn pod_membership_commands_replay_and_persist_project_local_assignments() {
         actor: Actor::Seat(seat),
     };
     let first_receipt = store.create_pod(create_first.clone()).unwrap();
-    assert_eq!(store.create_pod(create_first).unwrap(), first_receipt);
+    assert!(first_receipt.first_cursor.is_some());
+    assert!(matches!(
+        store.create_pod(create_first),
+        Err(StoreError::PodAlreadyExists)
+    ));
     assert!(matches!(
         store.create_pod(CreatePodInput {
             command_id: CommandId::new(),
@@ -133,17 +137,14 @@ fn pod_membership_commands_replay_and_persist_project_local_assignments() {
         actor: Actor::Seat(seat),
     };
     let assignment_receipt = store.set_seat_pod(assignment).unwrap();
-    assert_eq!(store.set_seat_pod(assignment).unwrap(), assignment_receipt);
-    assert!(matches!(
-        store.set_seat_pod(SetSeatPodInput {
-            command_id: assign_command,
-            project,
-            seat,
-            pod: Some(second_pod),
-            actor: Actor::Seat(seat),
-        }),
-        Err(StoreError::CommandPayloadConflict)
-    ));
+    assert!(assignment_receipt.first_cursor.is_some());
+    let unchanged_assignment = store
+        .set_seat_pod(SetSeatPodInput {
+            command_id: CommandId::new(),
+            ..assignment
+        })
+        .unwrap();
+    assert!(unchanged_assignment.first_cursor.is_none());
     assert_eq!(
         store.project_roster(project, 10).unwrap().seats[0].pod,
         Some(first_pod)
@@ -218,9 +219,9 @@ fn pod_membership_commands_replay_and_persist_project_local_assignments() {
 #[test]
 #[allow(
     clippy::too_many_lines,
-    reason = "One Store lifecycle test protects rename atomicity, replay/no-op receipts, project scope, and the emitted event contract."
+    reason = "One Store lifecycle test protects rename atomicity, domain no-op receipts, project scope, and the emitted event contract."
 )]
-fn pod_rename_is_project_scoped_and_replay_safe() {
+fn pod_rename_is_project_scoped_and_domain_noop_safe() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path().join("team-composition.sqlite3")).unwrap();
     let (project, seat) = create_project_with_seat(&store, "Team project", "Lead", "lead");
@@ -241,14 +242,13 @@ fn pod_rename_is_project_scoped_and_replay_safe() {
     let receipt = store.rename_pod(rename.clone()).unwrap();
     assert!(receipt.first_cursor.is_some());
     assert_eq!(receipt.last_cursor, receipt.first_cursor);
-    assert_eq!(store.rename_pod(rename.clone()).unwrap(), receipt);
-    assert!(matches!(
-        store.rename_pod(RenamePodInput {
-            name: "Changed payload".to_owned(),
+    let no_op = store
+        .rename_pod(RenamePodInput {
+            command_id: CommandId::new(),
             ..rename.clone()
-        }),
-        Err(StoreError::CommandPayloadConflict)
-    ));
+        })
+        .unwrap();
+    assert!(no_op.first_cursor.is_none());
     assert!(matches!(
         store.rename_pod(RenamePodInput {
             command_id: CommandId::new(),

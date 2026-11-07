@@ -14,7 +14,7 @@ struct RecoveryFixture {
     store: Store,
     project: ProjectId,
     task: TaskId,
-    owner: crate::OwnerFence,
+    owner: SeatId,
     running_context: RunContext,
     running_attempt: AttemptId,
     route: AttemptRouteSnapshot,
@@ -39,7 +39,7 @@ fn startup_and_generation_snapshots_handle_long_history_and_retry_state() {
             attempt: fixture.running_attempt,
             state: AttemptState::Running,
             route: fixture.route.clone(),
-            owner: fixture.owner.seat,
+            owner: fixture.owner,
         }]
     );
     assert!(snapshot.unsettled_effect_runs.is_empty());
@@ -97,10 +97,10 @@ fn startup_and_generation_snapshots_handle_long_history_and_retry_state() {
         .seat_lifecycle_records(fixture.project, 1)
         .unwrap();
     assert_eq!(lifecycle_records.len(), 1);
-    assert_eq!(lifecycle_records[0].seat, fixture.owner.seat);
+    assert_eq!(lifecycle_records[0].seat, fixture.owner);
     let idle = fixture
         .store
-        .seat_idle_snapshot(fixture.project, fixture.owner.seat, Timestamp::now(), 16)
+        .seat_idle_snapshot(fixture.project, fixture.owner, Timestamp::now(), 16)
         .unwrap();
     assert_eq!(idle.running_runs, 2); // Original run plus the concurrent write after the snapshot.
     assert_eq!(idle.running_attempts, 1);
@@ -127,7 +127,7 @@ fn assert_generation_retry_snapshot_selection(fixture: &RecoveryFixture) {
         attempt: fixture.running_attempt,
         state: AttemptState::Running,
         route: fixture.route.clone(),
-        owner: fixture.owner.seat,
+        owner: fixture.owner,
     };
     assert_eq!(retry_snapshot.run, Some(running_run));
     assert_eq!(
@@ -150,7 +150,7 @@ fn assert_generation_retry_snapshot_selection(fixture: &RecoveryFixture) {
                 fixture.running_context.run.to_string(),
                 latest_attempt_id.to_string(),
                 serde_json::to_string(&fixture.route).unwrap(),
-                fixture.owner.seat.to_string(),
+                fixture.owner.to_string(),
             ],
         )
         .unwrap();
@@ -159,7 +159,7 @@ fn assert_generation_retry_snapshot_selection(fixture: &RecoveryFixture) {
         attempt: latest_attempt_id,
         state: AttemptState::Interrupted,
         route: fixture.route.clone(),
-        owner: fixture.owner.seat,
+        owner: fixture.owner,
     };
     let retry_snapshot = fixture
         .store
@@ -227,15 +227,7 @@ fn recovery_fixture() -> RecoveryFixture {
         })
         .unwrap();
 
-    let lease = store
-        .acquire_owner(
-            project,
-            seat,
-            "recovery-scan-test",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )
-        .unwrap();
-    let owner = lease.fence;
+    let owner = seat;
     let running_attempt = AttemptId::new();
     let route = fixture_route();
     let running_context =
@@ -257,7 +249,7 @@ fn seed_recovery_history(
     project: ProjectId,
     seat: SeatId,
     task: TaskId,
-    owner: crate::OwnerFence,
+    owner: SeatId,
     running_attempt: AttemptId,
     route: &AttemptRouteSnapshot,
 ) -> RunContext {
@@ -282,8 +274,8 @@ fn seed_recovery_history(
             };
             transaction
                 .execute(
-                    "INSERT INTO runs(id,project_id,task_id,context_json,state,owner_seat,owner_generation)
-                     VALUES(?1,?2,?3,?4,?5,?6,?7)",
+                    "INSERT INTO runs(id,project_id,task_id,context_json,state,owner_seat)
+                     VALUES(?1,?2,?3,?4,?5,?6)",
                     params![
                         run.to_string(),
                         project.to_string(),
@@ -291,7 +283,6 @@ fn seed_recovery_history(
                         serde_json::to_string(&context).unwrap(),
                         state,
                         seat.to_string(),
-                        1_i64,
                     ],
                 )
                 .unwrap();
@@ -304,7 +295,7 @@ fn seed_recovery_history(
                             run.to_string(),
                             running_attempt.to_string(),
                             serde_json::to_string(&route).unwrap(),
-                            owner.seat.to_string(),
+                            owner.to_string(),
                         ],
                     )
                     .unwrap();
@@ -357,7 +348,7 @@ fn assert_clone_write_waits_for_snapshot(
             let writer_finished = writer_finished.clone();
             writer = Some(thread::spawn(move || {
                 writer_started.send(()).unwrap();
-                let result = writer_store.begin_run(CommandId::new(), context);
+                let result = writer_store.begin_run(context);
                 writer_finished.send((run, result.is_ok())).unwrap();
             }));
             started_rx.recv_timeout(Duration::from_secs(2)).unwrap();

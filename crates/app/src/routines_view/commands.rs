@@ -279,19 +279,11 @@ impl RoutinesView {
             let (outcome_selection, command_id, result) = match command {
                 PendingCommand::Pause(input) => {
                     let outcome = data.set_routine_paused(selection, input).await;
-                    (
-                        outcome.selection,
-                        outcome.command_id,
-                        outcome.result.map(|_| ()),
-                    )
+                    (outcome.selection, outcome.command_id, outcome.result)
                 }
                 PendingCommand::Delete(input) => {
                     let outcome = data.delete_routine(selection, input).await;
-                    (
-                        outcome.selection,
-                        outcome.command_id,
-                        outcome.result.map(|_| ()),
-                    )
+                    (outcome.selection, outcome.command_id, outcome.result)
                 }
                 PendingCommand::RunNow(input) => {
                     let outcome = data.run_routine_now(selection, input).await;
@@ -303,19 +295,11 @@ impl RoutinesView {
                 }
                 PendingCommand::Create(input) => {
                     let outcome = data.create_routine(selection, input).await;
-                    (
-                        outcome.selection,
-                        outcome.command_id,
-                        outcome.result.map(|_| ()),
-                    )
+                    (outcome.selection, outcome.command_id, outcome.result)
                 }
                 PendingCommand::Edit(input) => {
                     let outcome = data.edit_routine(selection, input).await;
-                    (
-                        outcome.selection,
-                        outcome.command_id,
-                        outcome.result.map(|_| ()),
-                    )
+                    (outcome.selection, outcome.command_id, outcome.result)
                 }
             };
             let _ = this.update(cx, move |view, cx| {

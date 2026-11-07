@@ -505,31 +505,24 @@ async fn failed_start_attempt_is_terminalized_releases_owner_and_keeps_seat() {
     let scope = Scope::new(project, None, None).unwrap();
     let failed_run = RunId::new();
     let failed_attempt = AttemptId::new();
-    let holder = format!("hull-runtime:{failed_run}");
     let source = SourceRevision::new(
         ProjectRelativePath::new("route.toml").unwrap(),
         ContentHash::sha256(b"route"),
     );
-    let expires_at =
-        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(OWNER_LEASE_SECONDS));
     let admission = runtime
         .store_call(move |store| {
             store.admit_generate(
                 CommandId::new(),
-                &GeneratePayloadHashV1(ContentHash::sha256(b"admitted-generate")),
                 failed_run,
                 failed_attempt,
                 task,
                 &scope,
                 vec![source],
                 seat,
-                &holder,
-                expires_at,
             )
         })
         .await;
     let admission = admission.unwrap();
-    assert!(admission.newly_admitted);
 
     runtime
         .cleanup_failed_attempt_admission(
@@ -537,7 +530,6 @@ async fn failed_start_attempt_is_terminalized_releases_owner_and_keeps_seat() {
             failed_run,
             failed_attempt,
             admission.context.owner,
-            format!("hull-runtime:{failed_run}"),
         )
         .await
         .unwrap();

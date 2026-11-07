@@ -2,10 +2,9 @@ use super::super::{
     RegisterModelSourceInput, advance, authorize_actor, changed_receipt, empty_receipt,
     ensure_model, read_state_controls, require_model, to_i64,
 };
-use crate::{Store, StoreError, replay_receipt, save_receipt};
+use crate::{Store, StoreError};
 use hull_core::{
-    Actor, ContentHash, EventCursor, ModelScope, ModelSource, ModelStateRevision, SourceStatus,
-    UserModelEvent,
+    Actor, EventCursor, ModelScope, ModelSource, ModelStateRevision, SourceStatus, UserModelEvent,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
@@ -13,7 +12,7 @@ impl Store {
     /// Registers or explicitly reactivates a project learning source before answers are committed.
     ///
     /// The cursor boundary is captured in this transaction before the caller appends an answer.
-    /// Replaying a receipt never resets an existing cursor. Removed sources get a fresh cursor.
+    /// An existing registration keeps its cursor. Removed sources get a fresh cursor.
     ///
     /// # Errors
     /// Returns an error for an invalid actor, scope, source, stale model state, or missing schema.
@@ -21,11 +20,10 @@ impl Store {
         &self,
         input: RegisterModelSourceInput,
     ) -> Result<crate::CommitReceipt, StoreError> {
-        let payload = crate::payload_hash("register_model_source", &input)?;
         self.with_connection(move |connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            register_model_source_in_transaction(transaction, &input, &payload)
+            register_model_source_in_transaction(transaction, &input)
         })
     }
 }
@@ -40,21 +38,17 @@ enum ExistingRegistration {
 fn register_model_source_in_transaction(
     transaction: rusqlite::Transaction<'_>,
     input: &RegisterModelSourceInput,
-    payload: &ContentHash,
 ) -> Result<crate::CommitReceipt, StoreError> {
-    if let Some(receipt) = replay_receipt(&transaction, input.command_id, payload)? {
-        transaction.commit()?;
-        return Ok(receipt);
-    }
     if let Some(answer_command) = input.before_answer {
         let answer_already_committed: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM receipts WHERE command_id=?1)",
+            "SELECT EXISTS(SELECT 1 FROM events
+             WHERE json_extract(payload,'$.event.kind')='decision_answered'
+               AND json_extract(payload,'$.event.data.answer.command')=?1)",
             [answer_command.to_string()],
             |row| row.get(0),
         )?;
         if answer_already_committed {
             let receipt = empty_receipt(input.command_id);
-            save_receipt(&transaction, payload, &receipt)?;
             transaction.commit()?;
             return Ok(receipt);
         }
@@ -63,7 +57,6 @@ fn register_model_source_in_transaction(
     let existing = existing_registration(&transaction, project, input)?;
     if existing == ExistingRegistration::ActiveSame {
         let receipt = empty_receipt(input.command_id);
-        save_receipt(&transaction, payload, &receipt)?;
         transaction.commit()?;
         return Ok(receipt);
     }
@@ -106,7 +99,6 @@ fn register_model_source_in_transaction(
             source: input.source.id(),
         },
     )?;
-    save_receipt(&transaction, payload, &receipt)?;
     transaction.commit()?;
     Ok(receipt)
 }
@@ -125,7 +117,7 @@ fn validate_registration(
     {
         return Err(StoreError::UserModelNotAuthorized);
     }
-    authorize_actor(transaction, input.actor, None, &input.scope)?;
+    authorize_actor(transaction, input.actor, &input.scope)?;
     if input.expected_state.get() == 0 {
         ensure_model(transaction, input.model, &input.scope)?;
     } else {

@@ -2,20 +2,14 @@ use super::*;
 use hull_core::{MissionId, SliceId, UsageCoverage};
 use hull_store::{CreateMissionInput, CreateSliceInput, CreateWorkInput};
 
-fn scoped_attempt(
-    store: &Store,
-    scope: Scope,
-    seat: SeatId,
-    fence: OwnerFence,
-) -> (RunId, AttemptId) {
-    scoped_attempt_for_provider(store, scope, seat, fence, "anthropic")
+fn scoped_attempt(store: &Store, scope: Scope, seat: SeatId) -> (RunId, AttemptId) {
+    scoped_attempt_for_provider(store, scope, seat, "anthropic")
 }
 
 fn scoped_attempt_for_provider(
     store: &Store,
     scope: Scope,
     seat: SeatId,
-    fence: OwnerFence,
     provider: &str,
 ) -> (RunId, AttemptId) {
     let task = TaskId::new();
@@ -38,15 +32,17 @@ fn scoped_attempt_for_provider(
     );
     let run = RunId::new();
     store
-        .begin_run(
-            CommandId::new(),
-            RunContext::new(run, task, scope, fence, vec![source.clone()]),
-        )
+        .begin_run(RunContext::new(
+            run,
+            task,
+            scope,
+            seat,
+            vec![source.clone()],
+        ))
         .unwrap();
     let attempt = AttemptId::new();
     store
         .start_attempt(
-            CommandId::new(),
             run,
             attempt,
             AttemptRouteSnapshot {
@@ -56,7 +52,7 @@ fn scoped_attempt_for_provider(
                 source_revision: source,
                 credential_ref: None,
             },
-            fence,
+            None,
         )
         .unwrap();
     (run, attempt)
@@ -67,7 +63,6 @@ fn report_provider_tokens(
     store: &Store,
     scope: Scope,
     seat: SeatId,
-    fence: OwnerFence,
     run: RunId,
     attempt: AttemptId,
     provider: &str,
@@ -89,9 +84,7 @@ fn report_provider_tokens(
         status: UsageStatus::ProviderReported,
         terminal_reason: TerminalReason::Completed,
     };
-    store
-        .record_usage(CommandId::new(), record, fence.seat)
-        .unwrap();
+    store.record_usage(CommandId::new(), record, seat).unwrap();
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -99,7 +92,6 @@ fn report(
     store: &Store,
     scope: Scope,
     seat: SeatId,
-    fence: OwnerFence,
     run: RunId,
     attempt: AttemptId,
     currency: &str,
@@ -125,11 +117,9 @@ fn report(
         terminal_reason: TerminalReason::Completed,
     };
     store
-        .record_usage(CommandId::new(), record.clone(), fence.seat)
+        .record_usage(CommandId::new(), record.clone(), seat)
         .unwrap();
-    store
-        .record_usage(CommandId::new(), record, fence.seat)
-        .unwrap();
+    store.record_usage(CommandId::new(), record, seat).unwrap();
 }
 
 #[test]
@@ -139,15 +129,6 @@ fn mission_usage_includes_slices_once_and_reports_missing_attempts() {
     let project = ProjectId::new();
     let seat = SeatId::new();
     super::create_roster(&store, project, &[seat]);
-    let fence = super::super::test_acquire_owner(
-        &store,
-        project,
-        seat,
-        "mission-usage",
-        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-    )
-    .unwrap()
-    .fence;
     let mission = MissionId::new();
     let other = MissionId::new();
     for id in [mission, other] {
@@ -193,8 +174,8 @@ fn mission_usage_includes_slices_once_and_reports_missing_attempts() {
         (Scope::new(project, Some(other), None).unwrap(), "USD", 999),
         (Scope::new(project, None, None).unwrap(), "USD", 999),
     ] {
-        let (run, attempt) = scoped_attempt(&store, scope, seat, fence);
-        report(&store, scope, seat, fence, run, attempt, currency, amount);
+        let (run, attempt) = scoped_attempt(&store, scope, seat);
+        report(&store, scope, seat, run, attempt, currency, amount);
     }
     let complete = store.mission_usage(project, mission).unwrap();
     assert_eq!(complete.cost_coverage, UsageCoverage::Complete);
@@ -215,7 +196,6 @@ fn mission_usage_includes_slices_once_and_reports_missing_attempts() {
         &store,
         Scope::new(project, Some(mission), Some(slice)).unwrap(),
         seat,
-        fence,
     );
     let partial = store.mission_usage(project, mission).unwrap();
     assert_eq!(partial.cost_coverage, UsageCoverage::Partial);
@@ -233,15 +213,6 @@ fn mission_token_total_adds_anthropic_cache_buckets_without_recounting_openai() 
     let project = ProjectId::new();
     let seat = SeatId::new();
     super::create_roster(&store, project, &[seat]);
-    let fence = super::super::test_acquire_owner(
-        &store,
-        project,
-        seat,
-        "mission-token-total",
-        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-    )
-    .unwrap()
-    .fence;
     let mission = MissionId::new();
     let incomplete_mission = MissionId::new();
     for id in [mission, incomplete_mission] {
@@ -280,8 +251,8 @@ fn mission_token_total_adds_anthropic_cache_buckets_without_recounting_openai() 
         ),
     ] {
         let scope = Scope::new(project, Some(mission), None).unwrap();
-        let (run, attempt) = scoped_attempt_for_provider(&store, scope, seat, fence, provider);
-        report_provider_tokens(&store, scope, seat, fence, run, attempt, provider, tokens);
+        let (run, attempt) = scoped_attempt_for_provider(&store, scope, seat, provider);
+        report_provider_tokens(&store, scope, seat, run, attempt, provider, tokens);
     }
 
     let complete = store.mission_usage(project, mission).unwrap();
@@ -296,13 +267,11 @@ fn mission_token_total_adds_anthropic_cache_buckets_without_recounting_openai() 
     assert_eq!(complete.total_tokens, Some(145));
 
     let incomplete_scope = Scope::new(project, Some(incomplete_mission), None).unwrap();
-    let (run, attempt) =
-        scoped_attempt_for_provider(&store, incomplete_scope, seat, fence, "anthropic");
+    let (run, attempt) = scoped_attempt_for_provider(&store, incomplete_scope, seat, "anthropic");
     report_provider_tokens(
         &store,
         incomplete_scope,
         seat,
-        fence,
         run,
         attempt,
         "anthropic",
