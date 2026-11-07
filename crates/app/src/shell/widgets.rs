@@ -394,40 +394,7 @@ pub(super) fn main_region(
     cx: &mut Context<AppShell>,
 ) -> gpui::Div {
     let content = match snapshot.screen {
-        AppScreen::NoProject => empty_state(
-            "No project open",
-            "Choose a folder to add a project.",
-            theme,
-        )
-        .child(
-            Button::new("empty-open-folder")
-                .label("Open folder")
-                .when_some(Keystroke::parse("secondary-o").ok(), |button, shortcut| {
-                    button.child(Kbd::new(shortcut))
-                })
-                .primary()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.create_project_from_picker(cx);
-                })),
-        )
-        .child({
-            let settings = cx.entity().downgrade();
-            Button::new("empty-provider-settings")
-                .label("Sign in to a provider")
-                .ghost()
-                .text_color(theme.accent)
-                .on_click(move |_, window, cx| {
-                    let _ = settings.update(cx, |shell, cx| shell.open_settings(window, cx));
-                })
-        })
-        .when_some(project_notice, |state, notice| {
-            state.child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.status_error)
-                    .child(notice.to_owned()),
-            )
-        }),
+        AppScreen::NoProject => no_project_empty_state(project_notice, theme, cx),
         AppScreen::Loading => {
             div()
                 .flex_1()
@@ -492,6 +459,65 @@ pub(super) fn main_region(
         .flex_col()
         .bg(theme.bg)
         .child(content)
+}
+
+pub(super) const NO_PROJECT_OPEN_FOLDER_BUTTON_ID: &str = "no-project-open-folder";
+pub(super) const NO_PROJECT_OPEN_FOLDER_SCOPE_ID: &str = "no-project-open-folder-scope";
+
+pub(super) fn no_project_empty_state(
+    project_notice: Option<&str>,
+    theme: &Theme,
+    cx: &mut Context<AppShell>,
+) -> gpui::Div {
+    empty_state(
+        "No project open",
+        "Choose a folder to add a project.",
+        theme,
+    )
+    .child(
+        div()
+            .id(NO_PROJECT_OPEN_FOLDER_SCOPE_ID)
+            .flex()
+            .justify_center()
+            .child(
+                Button::new(NO_PROJECT_OPEN_FOLDER_BUTTON_ID)
+                    .label("Open folder")
+                    .when_some(Keystroke::parse("secondary-o").ok(), |button, shortcut| {
+                        button.child(Kbd::new(shortcut))
+                    })
+                    .primary()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.create_project_from_picker(cx);
+                    }))
+                    .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                        if !event.is_held
+                            && matches!(event.keystroke.key.as_str(), "enter" | "space")
+                        {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            this.create_project_from_picker(cx);
+                        }
+                    })),
+            ),
+    )
+    .when_some(project_notice, |state, notice| {
+        state.child(
+            div()
+                .text_size(px(META_SIZE))
+                .text_color(theme.status_error)
+                .child(notice.to_owned()),
+        )
+    })
+    .child({
+        let settings = cx.entity().downgrade();
+        Button::new("no-project-provider-settings")
+            .label("Sign in to a provider")
+            .ghost()
+            .text_color(theme.accent)
+            .on_click(move |_, window, cx| {
+                let _ = settings.update(cx, |shell, cx| shell.open_settings(window, cx));
+            })
+    })
 }
 
 pub(super) fn detail_header(
