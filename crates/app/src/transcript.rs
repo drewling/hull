@@ -1,9 +1,9 @@
 //! Bounded, virtualized transcript for one selected seat run.
 mod activity;
-#[cfg(feature = "offscreen-capture")]
-pub(crate) mod capture;
 #[cfg(test)]
 mod copy_tests;
+#[cfg(test)]
+mod scroll_tests;
 mod toolbar;
 
 use gpui::{
@@ -535,13 +535,14 @@ impl TranscriptView {
         view.list.set_scroll_handler(move |event, _, cx| {
             // Runs are newest first, so older runs come after the visible history.
             if event.visible_range.end >= event.count {
-                let _ = weak.update(cx, TranscriptView::request_older_run);
+                // ListState invokes this while its RefCell is mutably borrowed. Loading an older
+                // run can splice the same state, so defer the update until the callback returns.
+                let weak = weak.clone();
+                cx.defer(move |cx| {
+                    let _ = weak.update(cx, TranscriptView::request_older_run);
+                });
             }
         });
-        #[cfg(feature = "offscreen-capture")]
-        if capture::install(&mut view, cx) {
-            return view;
-        }
         view.load_history(cx);
         view
     }

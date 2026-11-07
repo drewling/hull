@@ -127,37 +127,6 @@ struct PendingRunStream {
     authored_message: Option<Message>,
 }
 
-fn portable_import_capture_notice(capture_mode: bool) -> Option<PortableImportNotice> {
-    #[cfg(feature = "offscreen-capture")]
-    {
-        if !capture_mode && std::env::var_os("HULL_CAPTURE_OFFSCREEN").is_none() {
-            return None;
-        }
-        let state = std::env::var("HULL_CAPTURE_PORTABLE_IMPORT_NOTICE").ok()?;
-        let (message, choose_folder) = match state.as_str() {
-            "validation" => (
-                "Could not import Example Project: its project definition or referenced files are invalid.",
-                true,
-            ),
-            "conflict" => (
-                "Your local projects and seats are unchanged. Example Project conflicts with an existing project definition.",
-                true,
-            ),
-            "success" => ("Example Project and its team were imported.", false),
-            _ => return None,
-        };
-        Some(PortableImportNotice {
-            message: message.to_owned(),
-            choose_folder,
-        })
-    }
-    #[cfg(not(feature = "offscreen-capture"))]
-    {
-        let _ = capture_mode;
-        None
-    }
-}
-
 #[derive(Clone)]
 struct SidebarSelection {
     rail_index: usize,
@@ -191,8 +160,6 @@ mod runtime_startup_tests;
 pub struct AppShell {
     inbox: Option<gpui::Entity<crate::decisions_view::DecisionsView>>,
     inbox_subscription: Option<Subscription>,
-    capture_decision: Option<hull_core::DecisionId>,
-    capture_answered: bool,
     routines_view: Option<gpui::Entity<RoutinesView>>,
     hull_conversation: Option<gpui::Entity<HullConversationView>>,
     hull_conversation_subscription: Option<Subscription>,
@@ -439,8 +406,6 @@ impl AppShell {
         let mut shell = Self {
             inbox: None,
             inbox_subscription: None,
-            capture_decision: launch.capture_decision,
-            capture_answered: launch.capture_answered,
             routines_view: None,
             hull_conversation: None,
             hull_conversation_subscription: None,
@@ -482,7 +447,7 @@ impl AppShell {
             rename_input,
             _rename_subscription: rename_subscription,
             project_notice: None,
-            portable_import_notice: portable_import_capture_notice(capture_mode),
+            portable_import_notice: None,
             runtime_seats: Vec::new(),
             pending_run_stream: None,
             started_seat_to_select: None,

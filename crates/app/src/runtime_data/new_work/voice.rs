@@ -188,8 +188,6 @@ mod tests {
                         fixture: Some(crate::fixtures::fixture_snapshot(
                             crate::fixtures::AppScreen::NoSeats,
                         )),
-                        capture_decision: None,
-                        capture_answered: false,
                     },
                 )
             });
@@ -251,8 +249,6 @@ mod tests {
                         fixture: Some(crate::fixtures::fixture_snapshot(
                             crate::fixtures::AppScreen::NoSeats,
                         )),
-                        capture_decision: None,
-                        capture_answered: false,
                     },
                 )
             });

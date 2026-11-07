@@ -1435,8 +1435,6 @@ mod tests {
                         fixture: Some(crate::fixtures::AppSnapshot::loading(
                             "Fresh routine test".to_owned(),
                         )),
-                        capture_decision: None,
-                        capture_answered: false,
                     },
                 )
             });
@@ -1595,8 +1593,6 @@ mod tests {
                         fixture: Some(crate::fixtures::AppSnapshot::loading(
                             "Routine conflict test".to_owned(),
                         )),
-                        capture_decision: None,
-                        capture_answered: false,
                     },
                 )
             });

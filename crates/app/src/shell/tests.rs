@@ -94,8 +94,6 @@ fn delayed_root_recovery_does_not_restore_focus_after_navigation_away_and_back(
                 crate::launch::AppLaunch {
                     data_dir: None,
                     fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
-                    capture_decision: None,
-                    capture_answered: false,
                 },
             )
         });
@@ -285,8 +283,6 @@ fn successful_root_recovery_restores_focus_to_project_home_title(
                 crate::launch::AppLaunch {
                     data_dir: None,
                     fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
-                    capture_decision: None,
-                    capture_answered: false,
                 },
             )
         });
@@ -396,8 +392,6 @@ fn pathless_missing_root_renders_notice_without_retry(test_cx: &mut gpui::TestAp
                 crate::launch::AppLaunch {
                     data_dir: None,
                     fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
-                    capture_decision: None,
-                    capture_answered: false,
                 },
             )
         });
@@ -450,8 +444,6 @@ fn new_shortcuts_shell(
             crate::launch::AppLaunch {
                 data_dir: None,
                 fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
-                capture_decision: None,
-                capture_answered: false,
             },
         )
     })
@@ -494,8 +486,6 @@ fn new_work_focus_restoration_returns_to_its_opener(test_cx: &mut gpui::TestAppC
                 crate::launch::AppLaunch {
                     data_dir: None,
                     fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
-                    capture_decision: None,
-                    capture_answered: false,
                 },
             )
         });
@@ -529,8 +519,6 @@ fn escape_dismisses_import_notice_after_palette_and_sidebar_overlay(
                 crate::launch::AppLaunch {
                     data_dir: None,
                     fixture: Some(fixture_snapshot(AppScreen::Populated)),
-                    capture_decision: None,
-                    capture_answered: false,
                 },
             )
         });
@@ -666,8 +654,6 @@ fn inbox_detail_and_voice_consume_escape_before_import_notice(test_cx: &mut gpui
                 crate::launch::AppLaunch {
                     data_dir: None,
                     fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
-                    capture_decision: None,
-                    capture_answered: false,
                 },
             )
         });
@@ -812,8 +798,6 @@ fn leaving_inbox_for_settings_discards_late_review_link_authorization(
                 crate::launch::AppLaunch {
                     data_dir: None,
                     fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
-                    capture_decision: None,
-                    capture_answered: false,
                 },
             )
         });
@@ -896,8 +880,6 @@ fn add_project_picker_cancellation_leaves_project_state_unchanged(
                 crate::launch::AppLaunch {
                     data_dir: None,
                     fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
-                    capture_decision: None,
-                    capture_answered: false,
                 },
             )
         }),
@@ -939,8 +921,6 @@ fn add_project_picker_selection_handles_the_selected_folder_without_a_runtime(
                 crate::launch::AppLaunch {
                     data_dir: None,
                     fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
-                    capture_decision: None,
-                    capture_answered: false,
                 },
             )
         }),
@@ -1044,8 +1024,6 @@ fn opening_portable_folder_selects_and_lists_imported_project(test_cx: &mut gpui
                 crate::launch::AppLaunch {
                     data_dir: None,
                     fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
-                    capture_decision: None,
-                    capture_answered: false,
                 },
             )
         });
@@ -1215,8 +1193,6 @@ fn rebinding_command_palette_moves_the_shortcut_to_the_new_key(test_cx: &mut gpu
                 crate::launch::AppLaunch {
                     data_dir: None,
                     fixture: Some(fixture_snapshot(AppScreen::Populated)),
-                    capture_decision: None,
-                    capture_answered: false,
                 },
             )
         }),
@@ -1245,8 +1221,6 @@ fn command_palette_control_n_and_control_p_move_between_results(
                 crate::launch::AppLaunch {
                     data_dir: None,
                     fixture: Some(fixture_snapshot(AppScreen::Populated)),
-                    capture_decision: None,
-                    capture_answered: false,
                 },
             )
         }),
@@ -1305,8 +1279,6 @@ fn toggle_sidebar_dispatch_matches_full_custom_chords(test_cx: &mut gpui::TestAp
                 crate::launch::AppLaunch {
                     data_dir: None,
                     fixture: Some(fixture_snapshot(AppScreen::Populated)),
-                    capture_decision: None,
-                    capture_answered: false,
                 },
             )
         }),
@@ -1364,8 +1336,6 @@ fn opening_settings_does_not_focus_filter_until_commanded(test_cx: &mut gpui::Te
                 crate::launch::AppLaunch {
                     data_dir: None,
                     fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
-                    capture_decision: None,
-                    capture_answered: false,
                 },
             )
         }),
@@ -1725,8 +1695,6 @@ fn schedule_work_palette_activation_closes_the_palette(test_cx: &mut gpui::TestA
                 crate::launch::AppLaunch {
                     data_dir: None,
                     fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
-                    capture_decision: None,
-                    capture_answered: false,
                 },
             )
         }),
@@ -1998,8 +1966,6 @@ fn first_tab_on_project_home_starts_in_the_sidebar(test_cx: &mut gpui::TestAppCo
                 crate::launch::AppLaunch {
                     data_dir: None,
                     fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
-                    capture_decision: None,
-                    capture_answered: false,
                 },
             )
         }),
@@ -2033,8 +1999,6 @@ fn project_home_question_actions_are_keyboard_reachable(test_cx: &mut gpui::Test
                 crate::launch::AppLaunch {
                     data_dir: None,
                     fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
-                    capture_decision: None,
-                    capture_answered: false,
                 },
             )
         }),
