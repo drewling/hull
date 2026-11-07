@@ -2,8 +2,8 @@ use super::{
     Actor, AggregateId, ArtifactRef, AttemptRouteSnapshot, CommandId, CommitReceipt, ContentHash,
     ControlHolderId, Deserialize, DomainEvent, EventCursor, Generation, OptionalExtension,
     ProjectId, RunId, Scope, SeatId, Serialize, Store, StoreError, TaskId, Timestamp, Transaction,
-    TransactionBehavior, append_event, is_unexpired, lifecycle, params, parse_id,
-    parse_seat_lifecycle_state, parse_timestamp, payload_hash, replay_receipt, save_receipt,
+    TransactionBehavior, append_event, lifecycle, params, parse_id, parse_seat_lifecycle_state,
+    parse_timestamp, payload_hash, replay_receipt, save_receipt,
 };
 use hull_core::{
     DeliveryGuardState, DeliveryPolicy, ExecutionState, LastActivity, QuiescenceState,
@@ -163,21 +163,19 @@ pub(super) fn validate_expected_generation(
 pub(super) fn current_occupant_generation(
     transaction: &Transaction<'_>,
     seat: SeatId,
-    now: Timestamp,
+    _now: Timestamp,
 ) -> Result<Option<Generation>, StoreError> {
-    let lease: Option<(i64, String)> = transaction
+    // Temporary active-run token until the generation projection is removed in PR1b.
+    let generation: Option<i64> = transaction
         .query_row(
-            "SELECT generation,expires_at FROM owner_leases WHERE seat_id=?1",
+            "SELECT rowid FROM runs WHERE owner_seat=?1 AND state='running' ORDER BY rowid DESC LIMIT 1",
             [seat.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.get(0),
         )
         .optional()?;
-    let Some((generation, expires_at)) = lease else {
+    let Some(generation) = generation else {
         return Ok(None);
     };
-    if !is_unexpired(&expires_at, now.as_utc()) {
-        return Ok(None);
-    }
     Ok(Some(
         Generation::new(
             u64::try_from(generation)
