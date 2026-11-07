@@ -4,10 +4,9 @@ use super::bounded_process::{ProcessRunConfig, run_bounded_process};
 use super::{
     AttemptId, CancellationToken, CommandId, ContentBlock, ContentHash, EffectId, Message,
     MessageId, PathBuf, PreToolUseSpec, ProviderError, Role, RunContext, Runtime, RuntimeError,
-    Timestamp, ToolCall, ToolCallId, ToolOutcome, ToolResult, hook_diagnostic_message, hooks,
+    ToolCall, ToolCallId, ToolOutcome, ToolResult, hook_diagnostic_message, hooks,
     project_shell_environment, tool_outcome_class, tool_schema,
 };
-use crate::ProjectId;
 
 mod audit;
 mod precompact;
@@ -20,7 +19,6 @@ struct HookExecutionSpec<'a> {
     context: &'a RunContext,
     attempt: AttemptId,
     event_input: serde_json::Value,
-    operation: ProjectId,
 }
 
 struct PreparedHookInvocation {
@@ -156,25 +154,14 @@ impl Runtime {
             attempt,
             schema,
             mut call,
-            sequence,
             cancellation,
-            operation,
             retry_state,
         } = spec;
         let config = self.load_hook_config(paths, cancellation.clone()).await?;
         for diagnostic in config.diagnostics {
             let message = hook_diagnostic_message(diagnostic.source.label(), diagnostic.message);
-            *sequence = sequence.saturating_add(1);
-            self.persist_transcript(
-                context.scope.project(),
-                context.run,
-                attempt,
-                *sequence,
-                message,
-                context.owner,
-                operation,
-            )
-            .await?;
+            self.persist_transcript(context.run, attempt, message)
+                .await?;
         }
         let handlers = config
             .handlers
@@ -216,9 +203,7 @@ impl Runtime {
                         context,
                         attempt,
                         event_input: input,
-                        operation,
                     },
-                    sequence,
                     cancellation.clone(),
                 )
                 .await;
@@ -294,32 +279,20 @@ impl Runtime {
         Ok(Ok(call))
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) async fn run_user_prompt_submit_hooks(
         &self,
         paths: hooks::HookConfigPaths,
         context: &RunContext,
         attempt: AttemptId,
-        mut sequence: u64,
         prompt: String,
         cancellation: CancellationToken,
-        operation: ProjectId,
-    ) -> Result<(Vec<Message>, hooks::BeforeDispatchDecision, u64), RuntimeError> {
+    ) -> Result<(Vec<Message>, hooks::BeforeDispatchDecision), RuntimeError> {
         let config = self.load_hook_config(&paths, cancellation.clone()).await?;
         let mut transcript = Vec::new();
         for diagnostic in config.diagnostics {
             let message = hook_diagnostic_message(diagnostic.source.label(), diagnostic.message);
-            sequence = sequence.saturating_add(1);
-            self.persist_transcript(
-                context.scope.project(),
-                context.run,
-                attempt,
-                sequence,
-                message.clone(),
-                context.owner,
-                operation,
-            )
-            .await?;
+            self.persist_transcript(context.run, attempt, message.clone())
+                .await?;
             transcript.push(message);
         }
         let handlers = config
@@ -340,9 +313,7 @@ impl Runtime {
                         context,
                         attempt,
                         event_input: serde_json::json!({ "prompt": &prompt }),
-                        operation,
                     },
-                    &mut sequence,
                     cancellation.clone(),
                     hooks::user_prompt_submit_decision,
                 )
@@ -367,32 +338,17 @@ impl Runtime {
                 Err(reason) => {
                     let failure = hook_failure_detail(&handler, &outcome, reason);
                     let diagnostic = hook_diagnostic_message(handler.source.label(), &failure);
-                    sequence = sequence.saturating_add(1);
-                    self.persist_transcript(
-                        context.scope.project(),
-                        context.run,
-                        attempt,
-                        sequence,
-                        diagnostic.clone(),
-                        context.owner,
-                        operation,
-                    )
-                    .await?;
+                    self.persist_transcript(context.run, attempt, diagnostic.clone())
+                        .await?;
                     transcript.push(diagnostic);
-                    self.persist_hook_completion(
-                        context,
-                        attempt,
-                        &mut sequence,
-                        "failed",
-                        operation,
-                    )
-                    .await?;
+                    self.persist_hook_completion(context, attempt, "failed")
+                        .await?;
                     return Err(RuntimeError::HookFailed(failure));
                 }
             }
         }
         let status = if veto.is_some() { "vetoed" } else { "accepted" };
-        self.persist_hook_completion(context, attempt, &mut sequence, status, operation)
+        self.persist_hook_completion(context, attempt, status)
             .await?;
         let decision = match veto {
             Some(reason) => hooks::BeforeDispatchDecision::Veto { reason },
@@ -400,19 +356,16 @@ impl Runtime {
                 additional_context: (!contexts.is_empty()).then(|| contexts.join("\n\n")),
             },
         };
-        Ok((transcript, decision, sequence))
+        Ok((transcript, decision))
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) async fn run_post_tool_use_hooks(
         &self,
         context: &RunContext,
         attempt: AttemptId,
         call: &ToolCall,
         tool_outcome: &ToolOutcome,
-        sequence: &mut u64,
         cancellation: CancellationToken,
-        operation: ProjectId,
     ) -> Result<Vec<Message>, RuntimeError> {
         let Some(paths) = self.hook_paths_for_project(context.scope.project()) else {
             return Ok(Vec::new());
@@ -423,11 +376,9 @@ impl Runtime {
             self.persist_hook_diagnostic(
                 context,
                 attempt,
-                sequence,
                 diagnostic.source.label(),
                 diagnostic.message,
                 &mut visible_messages,
-                operation,
             )
             .await?;
         }
@@ -454,9 +405,7 @@ impl Runtime {
                         context,
                         attempt,
                         event_input,
-                        operation,
                     },
-                    sequence,
                     cancellation.clone(),
                 )
                 .await?;
@@ -473,17 +422,8 @@ impl Runtime {
                             ),
                         }],
                     );
-                    *sequence = sequence.saturating_add(1);
-                    self.persist_transcript(
-                        context.scope.project(),
-                        context.run,
-                        attempt,
-                        *sequence,
-                        message.clone(),
-                        context.owner,
-                        operation,
-                    )
-                    .await?;
+                    self.persist_transcript(context.run, attempt, message.clone())
+                        .await?;
                     visible_messages.push(message);
                 }
                 Ok(None) => {}
@@ -491,11 +431,9 @@ impl Runtime {
                     self.persist_hook_diagnostic(
                         context,
                         attempt,
-                        sequence,
                         handler.source.label(),
                         reason,
                         &mut visible_messages,
-                        operation,
                     )
                     .await?;
                 }
@@ -504,16 +442,13 @@ impl Runtime {
         Ok(visible_messages)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) async fn run_stop_hooks(
         &self,
         paths: &hooks::HookConfigPaths,
         context: &RunContext,
         attempt: AttemptId,
         event_input: serde_json::Value,
-        sequence: &mut u64,
         cancellation: CancellationToken,
-        operation: ProjectId,
     ) -> Result<Option<String>, RuntimeError> {
         let config = self.load_hook_config(paths, cancellation.clone()).await?;
         let mut visible_messages = Vec::new();
@@ -521,11 +456,9 @@ impl Runtime {
             self.persist_hook_diagnostic(
                 context,
                 attempt,
-                sequence,
                 diagnostic.source.label(),
                 diagnostic.message,
                 &mut visible_messages,
-                operation,
             )
             .await?;
         }
@@ -543,9 +476,7 @@ impl Runtime {
                         context,
                         attempt,
                         event_input: event_input.clone(),
-                        operation,
                     },
-                    sequence,
                     cancellation.clone(),
                 )
                 .await?;
@@ -558,11 +489,9 @@ impl Runtime {
                     self.persist_hook_diagnostic(
                         context,
                         attempt,
-                        sequence,
                         handler.source.label(),
                         reason,
                         &mut visible_messages,
-                        operation,
                     )
                     .await?;
                 }
@@ -573,11 +502,9 @@ impl Runtime {
                 self.persist_hook_diagnostic(
                     context,
                     attempt,
-                    sequence,
                     "Stop hook",
                     "continuation was not admitted because the run was cancelled",
                     &mut visible_messages,
-                    operation,
                 )
                 .await?;
                 return Ok(None);
@@ -588,29 +515,17 @@ impl Runtime {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) async fn persist_hook_diagnostic(
         &self,
         context: &RunContext,
         attempt: AttemptId,
-        sequence: &mut u64,
         source: &'static str,
         reason: &'static str,
         visible_messages: &mut Vec<Message>,
-        operation: ProjectId,
     ) -> Result<(), RuntimeError> {
         let message = hook_diagnostic_message(source, reason);
-        *sequence = sequence.saturating_add(1);
-        self.persist_transcript(
-            context.scope.project(),
-            context.run,
-            attempt,
-            *sequence,
-            message.clone(),
-            context.owner,
-            operation,
-        )
-        .await?;
+        self.persist_transcript(context.run, attempt, message.clone())
+            .await?;
         visible_messages.push(message);
         Ok(())
     }
@@ -629,11 +544,10 @@ impl Runtime {
     async fn execute_hook_handler(
         &self,
         spec: HookExecutionSpec<'_>,
-        sequence: &mut u64,
         cancellation: CancellationToken,
     ) -> Result<(Vec<Message>, ToolOutcome), RuntimeError> {
         let (messages, outcome, ()) = self
-            .execute_hook_handler_with_output(spec, sequence, cancellation, |_| ())
+            .execute_hook_handler_with_output(spec, cancellation, |_| ())
             .await?;
         Ok((messages, outcome))
     }
@@ -641,7 +555,6 @@ impl Runtime {
     async fn execute_hook_handler_with_output<F, Output>(
         &self,
         spec: HookExecutionSpec<'_>,
-        sequence: &mut u64,
         cancellation: CancellationToken,
         before_redaction: F,
     ) -> Result<(Vec<Message>, ToolOutcome, Output), RuntimeError>
@@ -655,10 +568,9 @@ impl Runtime {
             context,
             attempt,
             event_input,
-            operation,
         } = spec;
         let invocation = Self::prepare_hook_invocation(paths, handler, context, event_input)?;
-        self.record_hook_invocation(context, attempt, sequence, &invocation, operation)
+        self.record_hook_invocation(context, attempt, &invocation)
             .await?;
         // This host-built payload is already serialized in memory. Do not add a
         // separate fixed stdin ceiling to otherwise supported hook event input.
@@ -703,17 +615,8 @@ impl Runtime {
                 outcome.clone(),
             ))],
         );
-        *sequence = sequence.saturating_add(1);
-        self.persist_transcript(
-            context.scope.project(),
-            context.run,
-            attempt,
-            *sequence,
-            result.clone(),
-            context.owner,
-            operation,
-        )
-        .await?;
+        self.persist_transcript(context.run, attempt, result.clone())
+            .await?;
         Ok((
             vec![invocation.call_message, result],
             outcome,
@@ -786,21 +689,10 @@ impl Runtime {
         &self,
         context: &RunContext,
         attempt: AttemptId,
-        sequence: &mut u64,
         invocation: &PreparedHookInvocation,
-        operation: ProjectId,
     ) -> Result<(), RuntimeError> {
-        *sequence = sequence.saturating_add(1);
-        self.persist_transcript(
-            context.scope.project(),
-            context.run,
-            attempt,
-            *sequence,
-            invocation.call_message.clone(),
-            context.owner,
-            operation,
-        )
-        .await?;
+        self.persist_transcript(context.run, attempt, invocation.call_message.clone())
+            .await?;
         let Some(ContentBlock::ToolCall(call)) = invocation.call_message.content().first() else {
             return Err(RuntimeError::CommandPayloadEncoding);
         };
@@ -827,7 +719,6 @@ impl Runtime {
         })
         .await?;
         self.store_call(move |store| {
-            store.validate_owner(fence, Timestamp::from_utc(chrono::Utc::now()))?;
             store.mark_effect_dispatched(CommandId::new(), effect_id, fence)
         })
         .await?;
@@ -838,11 +729,8 @@ impl Runtime {
         &self,
         context: &RunContext,
         attempt: AttemptId,
-        sequence: &mut u64,
         status: &str,
-        operation: ProjectId,
     ) -> Result<(), RuntimeError> {
-        *sequence = sequence.saturating_add(1);
         let message = Message::new(
             MessageId::new(),
             Role::System,
@@ -850,38 +738,26 @@ impl Runtime {
                 text: format!("hull_hook.UserPromptSubmitComplete: {status}"),
             }],
         );
-        self.persist_transcript(
-            context.scope.project(),
-            context.run,
-            attempt,
-            *sequence,
-            message,
-            context.owner,
-            operation,
-        )
-        .await?;
+        self.persist_transcript(context.run, attempt, message)
+            .await?;
         Ok(())
     }
 
     #[allow(
         clippy::too_many_lines,
-        reason = "The ordered hook event persists invocation, effect, result, diagnostics, and context as one recovery-aware sequence."
+        reason = "Hook invocation, effect persistence, completion, and cancellation checks share one lifecycle."
     )]
-    #[allow(clippy::too_many_arguments)]
     pub(super) async fn run_session_start_hooks(
         &self,
         paths: hooks::HookConfigPaths,
         context: &RunContext,
         attempt: AttemptId,
         matcher: &str,
-        mut sequence: u64,
         cancellation: CancellationToken,
-        operation: ProjectId,
-    ) -> Result<(Vec<Message>, u64), RuntimeError> {
+    ) -> Result<Vec<Message>, RuntimeError> {
         let config = self.load_hook_config(&paths, cancellation.clone()).await?;
         let mut transcript = Vec::new();
         for diagnostic in config.diagnostics {
-            sequence = sequence.saturating_add(1);
             let message = Message::new(
                 MessageId::new(),
                 Role::System,
@@ -893,16 +769,8 @@ impl Runtime {
                     ),
                 }],
             );
-            self.persist_transcript(
-                context.scope.project(),
-                context.run,
-                attempt,
-                sequence,
-                message.clone(),
-                context.owner,
-                operation,
-            )
-            .await?;
+            self.persist_transcript(context.run, attempt, message.clone())
+                .await?;
             transcript.push(message);
         }
 
@@ -927,9 +795,7 @@ impl Runtime {
                         context,
                         attempt,
                         event_input: serde_json::json!({ "matcher": matcher }),
-                        operation,
                     },
-                    &mut sequence,
                     cancellation.clone(),
                     hooks::session_start_context,
                 )
@@ -951,17 +817,8 @@ impl Runtime {
                         ),
                     }],
                 );
-                sequence = sequence.saturating_add(1);
-                self.persist_transcript(
-                    context.scope.project(),
-                    context.run,
-                    attempt,
-                    sequence,
-                    diagnostic.clone(),
-                    context.owner,
-                    operation,
-                )
-                .await?;
+                self.persist_transcript(context.run, attempt, diagnostic.clone())
+                    .await?;
                 transcript.push(diagnostic);
             }
 
@@ -973,21 +830,11 @@ impl Runtime {
                         text: format!("{}{additional_context}", hooks::SESSION_START_CONTEXT_LABEL),
                     }],
                 );
-                sequence = sequence.saturating_add(1);
-                self.persist_transcript(
-                    context.scope.project(),
-                    context.run,
-                    attempt,
-                    sequence,
-                    message.clone(),
-                    context.owner,
-                    operation,
-                )
-                .await?;
+                self.persist_transcript(context.run, attempt, message.clone())
+                    .await?;
                 transcript.push(message);
             }
         }
-        sequence = sequence.saturating_add(1);
         let completion = Message::new(
             MessageId::new(),
             Role::System,
@@ -995,17 +842,9 @@ impl Runtime {
                 text: format!("hull_hook.SessionStartComplete: {handler_count} handler(s)"),
             }],
         );
-        self.persist_transcript(
-            context.scope.project(),
-            context.run,
-            attempt,
-            sequence,
-            completion,
-            context.owner,
-            operation,
-        )
-        .await?;
-        Ok((transcript, sequence))
+        self.persist_transcript(context.run, attempt, completion)
+            .await?;
+        Ok(transcript)
     }
 }
 
