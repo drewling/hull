@@ -134,7 +134,6 @@ impl Store {
                     owner,
                     initial_dispatch_certainty: Some("not_dispatched"),
                 },
-                &receipt_hash,
             )?;
             transaction.execute(
                 "INSERT INTO generate_admissions(command_id,run_id,attempt_id) VALUES(?1,?2,?3)",

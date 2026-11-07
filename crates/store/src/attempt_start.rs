@@ -59,38 +59,14 @@ pub(crate) fn start_attempt_direct_in_transaction(
     if !context.sources.contains(&route.source_revision) {
         return Err(StoreError::UnpinnedRouteRevision);
     }
-    if let Some(link) = decision_link {
-        if link.run != run
+    if let Some(link) = decision_link
+        && (link.run != run
             || super::decision::load_current_link(transaction, project, link.decision)?.as_ref()
-                != Some(link)
-        {
-            return Err(StoreError::InvalidTransition);
-        }
-    }
-    let existing: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND attempt_id=?2)",
-        params![run.to_string(), attempt.to_string()],
-        |row| row.get(0),
-    )?;
-    if existing {
+                != Some(link))
+    {
         return Err(StoreError::InvalidTransition);
     }
-    let has_unsettled_effect: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM effects WHERE run_id=?1 AND state IN ('intent','dispatched','unknown'))",
-        [run.to_string()],
-        |row| row.get(0),
-    )?;
-    if has_unsettled_effect {
-        return Err(StoreError::InvalidTransition);
-    }
-    let has_running_attempt: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND state='running')",
-        [run.to_string()],
-        |row| row.get(0),
-    )?;
-    if has_running_attempt {
-        return Err(StoreError::InvalidTransition);
-    }
+    ensure_attempt_start_available(transaction, run, attempt)?;
     if retrying_interrupted_run {
         restart_interrupted_run(transaction, command_id, run, &context, project, owner)?;
     }
@@ -126,7 +102,6 @@ pub(crate) fn start_attempt_in_transaction(
     attempt: AttemptId,
     route: &AttemptRouteSnapshot,
     admission: AttemptAdmission,
-    receipt_hash: &ContentHash,
 ) -> Result<(CommitReceipt, RunContext), StoreError> {
     let AttemptAdmission {
         owner,
@@ -143,30 +118,7 @@ pub(crate) fn start_attempt_in_transaction(
     if !context.sources.contains(&route.source_revision) {
         return Err(StoreError::UnpinnedRouteRevision);
     }
-    let existing: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND attempt_id=?2)",
-        params![run.to_string(), attempt.to_string()],
-        |row| row.get(0),
-    )?;
-    if existing {
-        return Err(StoreError::InvalidTransition);
-    }
-    let has_unsettled_effect: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM effects WHERE run_id=?1 AND state IN ('intent','dispatched','unknown'))",
-        [run.to_string()],
-        |row| row.get(0),
-    )?;
-    if has_unsettled_effect {
-        return Err(StoreError::InvalidTransition);
-    }
-    let has_running_attempt: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND state='running')",
-        [run.to_string()],
-        |row| row.get(0),
-    )?;
-    if has_running_attempt {
-        return Err(StoreError::InvalidTransition);
-    }
+    ensure_attempt_start_available(transaction, run, attempt)?;
     let mut first_cursor = None;
     if retrying_interrupted_run {
         first_cursor = Some(restart_interrupted_run(
@@ -214,7 +166,6 @@ pub(crate) fn start_attempt_in_transaction(
         task: Some(context.task),
         queue_item: None,
     };
-    save_receipt(transaction, receipt_hash, &receipt)?;
     Ok((receipt, context))
 }
 
@@ -286,5 +237,37 @@ fn insert_running_attempt_for_seat(
             dispatch_certainty,
         ],
     )?;
+    Ok(())
+}
+
+fn ensure_attempt_start_available(
+    transaction: &rusqlite::Transaction<'_>,
+    run: RunId,
+    attempt: AttemptId,
+) -> Result<(), StoreError> {
+    let existing: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND attempt_id=?2)",
+        params![run.to_string(), attempt.to_string()],
+        |row| row.get(0),
+    )?;
+    if existing {
+        return Err(StoreError::InvalidTransition);
+    }
+    let has_unsettled_effect: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM effects WHERE run_id=?1 AND state IN ('intent','dispatched','unknown'))",
+        [run.to_string()],
+        |row| row.get(0),
+    )?;
+    if has_unsettled_effect {
+        return Err(StoreError::InvalidTransition);
+    }
+    let has_running_attempt: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND state='running')",
+        [run.to_string()],
+        |row| row.get(0),
+    )?;
+    if has_running_attempt {
+        return Err(StoreError::InvalidTransition);
+    }
     Ok(())
 }
