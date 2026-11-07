@@ -24,15 +24,15 @@ pub(super) fn create_decision_for_run(
     let project = store.with_connection(|connection| {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
         let project =
-            crate::validate_run_attempt_fence(&transaction, input.run, input.attempt, input.fence)
-                .map(|(project, _)| project)?;
+            crate::validate_run_attempt_owner(&transaction, input.run, input.attempt, input.owner)?
+                .0;
         transaction.commit()?;
         Ok(project)
     })?;
     let ordinary = CreateDecisionInput {
         command_id: input.command_id,
         actor: input.actor,
-        fence: input.fence,
+        owner: input.owner,
         request: input.request,
     };
     create_decision_inner(store, &ordinary, Some((input.run, input.attempt, project)))
@@ -58,7 +58,7 @@ fn validate_run_decision_authority(
     input: &CreateDecisionInput,
 ) -> Result<(), StoreError> {
     crate::execution::validate_run_project(transaction, run, project)?;
-    let run_project = crate::validate_run_attempt_fence(transaction, run, attempt, input.fence)?.0;
+    let run_project = crate::validate_run_attempt_owner(transaction, run, attempt, input.owner)?.0;
     let context = crate::load_run_context(transaction, run)?;
     let (run_task_text, source_item_text, run_control_revision): (String, Option<String>, i64) =
         transaction.query_row(
@@ -75,14 +75,14 @@ fn validate_run_decision_authority(
     let run_control_revision = u64::try_from(run_control_revision)
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
     if run_control_revision
-        != crate::current_human_control_revision(transaction, project, input.fence.seat)?
+        != crate::current_human_control_revision(transaction, project, input.owner)?
     {
         return Err(StoreError::RevisionConflict);
     }
     if run_project != project
         || context.task != run_task
-        || input.actor != Actor::Seat(input.fence.seat)
-        || input.request.origin.requester != input.fence.seat
+        || input.actor != Actor::Seat(input.owner)
+        || input.request.origin.requester != input.owner
         || input.request.origin.task != Some(run_task)
         || (source_item.is_none() && !queue_less_task)
         || input.request.origin.obligation != source_item
@@ -91,7 +91,7 @@ fn validate_run_decision_authority(
         return Err(StoreError::InvalidDecisionState);
     }
     crate::validate_scope_parents(transaction, &input.request.scope)?;
-    crate::validate_seat_membership(transaction, project, input.fence.seat)?;
+    crate::validate_seat_membership(transaction, project, input.owner)?;
     for hop in &input.request.route {
         if let Actor::Seat(seat) = hop.holder {
             crate::validate_seat_membership(transaction, project, seat)?;
@@ -125,7 +125,7 @@ fn persist_decision_create(
             .skip(1)
             .any(|hop| hop.state != DecisionHopState::Waiting)
         || input.actor != Actor::Seat(request.origin.requester)
-        || input.fence.seat != request.origin.requester
+        || input.owner != request.origin.requester
     {
         return Err(StoreError::InvalidDecisionState);
     }
@@ -140,7 +140,7 @@ fn persist_decision_create(
             crate::validate_seat_membership(&transaction, request.scope.project(), seat)?;
         }
     }
-    crate::validate_fence(&transaction, input.fence)?;
+    crate::validate_seat_membership(&transaction, request.scope.project(), input.owner)?;
     let pin = match (source_run, request.origin.task, request.origin.obligation) {
         (Some(_), Some(task), Some(item)) => Some(block_source_obligation(
             &transaction,

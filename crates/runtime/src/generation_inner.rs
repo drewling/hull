@@ -310,7 +310,6 @@ impl Runtime {
                                     cancellation: cancellation.clone(),
                                     dispatch_context: crate::dispatch_certainty::ProviderDispatchContext::Store {
                                         project,
-                                        seat: owner,
                                         owner,
                                         certainty: crate::dispatch_certainty::DispatchCertainty::Track,
                                     },
@@ -437,7 +436,6 @@ impl Runtime {
                             effort,
                             cancellation: &cancellation,
                             project,
-                            owner,
                             owner,
                             call_kind,
                             completed_landing,

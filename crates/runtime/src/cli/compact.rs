@@ -1,6 +1,6 @@
 //! Explicit CLI compaction dispatch, never an ordinary seat message.
 
-use super::{CliError, CommandId, Runtime};
+use super::{CliError, Runtime};
 use crate::CompactContextInput;
 use serde_json::{Value, json};
 
