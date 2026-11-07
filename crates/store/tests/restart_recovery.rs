@@ -223,7 +223,7 @@ fn unsettled_effect_keeps_interrupted_run_recovery_required_and_blocks_retry() {
             hull_core::ToolCallId::new(),
             "fixture_tool",
             ContentHash::sha256(b"arguments"),
-            fence,
+            fence.seat,
         )
         .unwrap();
     store
