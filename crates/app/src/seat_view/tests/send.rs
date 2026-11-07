@@ -342,3 +342,218 @@ fn seat_send_waits_for_initial_model_selection(test_cx: &mut gpui::TestAppContex
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();
 }
+
+struct BlockingSeatProvider {
+    started: Arc<Notify>,
+    cancelled_streams: Arc<AtomicUsize>,
+}
+
+struct ActiveStreamDrop {
+    cancelled_streams: Arc<AtomicUsize>,
+    completed: bool,
+}
+
+impl Drop for ActiveStreamDrop {
+    fn drop(&mut self) {
+        if !self.completed {
+            self.cancelled_streams.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+}
+
+impl Provider for BlockingSeatProvider {
+    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+        [Capability::Streaming].into_iter().collect()
+    }
+
+    fn stream(
+        &self,
+        _request: ProviderRequest,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        let started = self.started.clone();
+        let cancelled_streams = self.cancelled_streams.clone();
+        Box::pin(async move {
+            let response = stream::once(async move {
+                let mut stream_drop = ActiveStreamDrop {
+                    cancelled_streams,
+                    completed: false,
+                };
+                started.notify_one();
+                std::future::pending::<()>().await;
+                stream_drop.completed = true;
+                Ok(ProviderEvent::Completed)
+            });
+            Ok(Box::pin(response) as ProviderStream)
+        })
+    }
+}
+
+fn seat_stop_test_route() -> Route {
+    Route::new(
+        RouteId::from("seat-stop-test-route"),
+        ProviderId::from("seat-stop-test-provider"),
+        "https://example.invalid",
+        "fixture-model",
+        None,
+        RouteCapabilities {
+            required: CapabilityRequirements::from_iter([Capability::Streaming]),
+            available: CapabilityAvailability::from_iter([Capability::Streaming]),
+        },
+    )
+}
+
+#[gpui::test]
+async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(gpui_kit::init);
+    let directory = TempDir::new().unwrap();
+    let artifact_root = directory.path().join("artifacts");
+    let database = directory.path().join("hull.sqlite3");
+    let project = hull_core::ProjectId::new();
+    let seat_id = hull_core::SeatId::new();
+    let task = hull_core::TaskId::new();
+    let provider_started = Arc::new(Notify::new());
+    let cancelled_streams = Arc::new(AtomicUsize::new(0));
+    let store = Store::open(&database).unwrap();
+    let runtime = Runtime::new(
+        store,
+        &artifact_root,
+        vec![seat_stop_test_route()],
+        vec![ProviderRegistration {
+            id: ProviderId::from("seat-stop-test-provider"),
+            name: "seat-stop-fixture".into(),
+            adapter: Arc::new(BlockingSeatProvider {
+                started: provider_started.clone(),
+                cancelled_streams: cancelled_streams.clone(),
+            }),
+        }],
+    )
+    .unwrap();
+    let tokio_runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+
+    tokio_runtime
+        .block_on(runtime.submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "Seat stop test".into(),
+            root: Some(directory.path().to_owned()),
+        }))
+        .unwrap();
+    tokio_runtime
+        .block_on(runtime.submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat: seat_id,
+            name: "Builder".into(),
+            role: "implementer".into(),
+        }))
+        .unwrap();
+    tokio_runtime
+        .block_on(runtime.submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task,
+            title: "Active work".into(),
+            queue_item: QueueItemId::new(),
+            owner: seat_id,
+        }))
+        .unwrap();
+    tokio_runtime
+        .block_on(runtime.set_seat_delivery_policy(
+            CommandId::new(),
+            project,
+            seat_id,
+            None,
+            0,
+            DeliveryPolicy::Paused,
+        ))
+        .unwrap();
+    tokio_runtime
+        .block_on(runtime.set_seat_delivery_policy(
+            CommandId::new(),
+            project,
+            seat_id,
+            None,
+            1,
+            DeliveryPolicy::Automatic,
+        ))
+        .unwrap();
+
+    let run = RunId::new();
+    let initial_generate = {
+        let runtime = runtime.clone();
+        tokio_runtime.spawn(async move {
+            runtime
+                .submit(RuntimeCommand::Generate {
+                    command_id: CommandId::new(),
+                    run,
+                    attempt: AttemptId::new(),
+                    task,
+                    scope: Scope::new(project, None, None).unwrap(),
+                    owner: seat_id,
+                    route: RouteId::from("seat-stop-test-route"),
+                    route_source: SourceRevision::new(
+                        ProjectRelativePath::new("routes/stop.toml").unwrap(),
+                        ContentHash::sha256(b"seat stop fixture route"),
+                    ),
+                    messages: Vec::new(),
+                    effort: None,
+                    max_output_tokens: Some(8),
+                })
+                .await
+        })
+    };
+    tokio_runtime
+        .block_on(async {
+            tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                provider_started.notified(),
+            )
+            .await
+        })
+        .expect("fake provider entered its active stream within 10 seconds");
+
+    let seat = tokio_runtime
+        .block_on(runtime.seat_view_snapshot(project, 10))
+        .unwrap()
+        .seats
+        .remove(0);
+    let target = SeatViewTarget {
+        project,
+        seat: seat_id,
+        epoch: 1,
+    };
+    let data = RuntimeProjectData::for_test(
+        runtime.clone(),
+        tokio_runtime.handle().clone(),
+        project,
+        "Seat stop test",
+    );
+    let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let view = cx.new(|cx| SeatView::new(data, None, target, seat, &theme, window, cx));
+        SeatViewFocusHarness { view }
+    });
+    let view = window.update(|_, cx| harness.read(cx).view.clone());
+    test_cx.update(|window, cx| window.draw(cx).clear(cx));
+    let stop_bounds = test_cx
+        .debug_bounds("seat-view-stop-run")
+        .expect("an active seat run exposes its Stop control");
+    test_cx.simulate_click(stop_bounds.center(), Modifiers::default());
+    test_cx
+        .condition(&view, |_, _| cancelled_streams.load(Ordering::SeqCst) == 1)
+        .await;
+
+    assert!(tokio_runtime.block_on(initial_generate).unwrap().is_err());
+    let stopped = tokio_runtime
+        .block_on(runtime.seat_view_snapshot(project, 10))
+        .unwrap();
+    assert!(matches!(
+        stopped.seats[0].current_run,
+        ViewAvailability::Available(None)
+    ));
+}
