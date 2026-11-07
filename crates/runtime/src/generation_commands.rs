@@ -137,7 +137,7 @@ impl Runtime {
             let prior_route = snapshot.latest_attempt.as_ref().map(|record| &record.route);
             if context.task != task
                 || context.scope != scope
-                || context.owner.seat != owner
+                || context.owner != owner
                 || prior_route.is_none_or(|prior| {
                     prior.route != route.as_str() || prior.source_revision != route_source
                 })
@@ -296,7 +296,7 @@ impl Runtime {
             attempt,
             context.task,
             context.scope,
-            context.owner.seat,
+            context.owner,
             RouteId::from(route.route.as_str()),
             route.source_revision,
             messages,
