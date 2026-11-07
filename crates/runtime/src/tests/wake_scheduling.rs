@@ -115,7 +115,6 @@ async fn busy_wake_stays_pending_before_unavailable_route_uses_current_route() {
     let blocker = tokio::spawn(async move {
         blocker_runtime
             .generate_with_seat_model_selection(
-                CommandId::new(),
                 RunId::new(),
                 AttemptId::new(),
                 blocker_task,

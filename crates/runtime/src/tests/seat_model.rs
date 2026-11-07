@@ -128,7 +128,6 @@ async fn active_turn_messages_start_in_fifo_order_after_the_turn_finishes() {
     let active_turn = tokio::spawn(async move {
         active_runtime
             .generate_with_seat_model_selection(
-                CommandId::new(),
                 active_run,
                 AttemptId::new(),
                 task,
@@ -302,7 +301,6 @@ async fn unavailable_host_default_rejects_before_generation_side_effects() {
 
     let result = runtime
         .generate_with_seat_model_selection(
-            CommandId::new(),
             RunId::new(),
             AttemptId::new(),
             task,
@@ -462,7 +460,6 @@ async fn pending_route_changes_apply_last_target_after_the_admitted_route_finish
     let generation = tokio::spawn(async move {
         generation_runtime
             .generate_with_seat_model_selection(
-                CommandId::new(),
                 run,
                 attempt,
                 task,
@@ -551,7 +548,6 @@ async fn pending_route_changes_apply_last_target_after_the_admitted_route_finish
     let next_generation = tokio::spawn(async move {
         next_runtime
             .generate_with_seat_model_selection(
-                CommandId::new(),
                 next_run,
                 next_attempt,
                 task,
@@ -652,7 +648,6 @@ async fn failed_pending_route_preserves_current_route_for_the_next_generation() 
     let active_generation = tokio::spawn(async move {
         active_runtime
             .generate_with_seat_model_selection(
-                CommandId::new(),
                 active_run,
                 active_attempt,
                 task,
@@ -699,7 +694,6 @@ async fn failed_pending_route_preserves_current_route_for_the_next_generation() 
 
     let busy_selection = runtime
         .generate_with_seat_model_selection(
-            CommandId::new(),
             RunId::new(),
             AttemptId::new(),
             task,
@@ -734,7 +728,6 @@ async fn failed_pending_route_preserves_current_route_for_the_next_generation() 
     active_generation.await.unwrap().unwrap();
     let unavailable = runtime
         .generate_with_seat_model_selection(
-            CommandId::new(),
             RunId::new(),
             AttemptId::new(),
             task,
@@ -769,7 +762,6 @@ async fn failed_pending_route_preserves_current_route_for_the_next_generation() 
     let next_generation = tokio::spawn(async move {
         next_runtime
             .generate_with_seat_model_selection(
-                CommandId::new(),
                 next_run,
                 next_attempt,
                 task,

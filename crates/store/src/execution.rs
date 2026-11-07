@@ -1,13 +1,15 @@
+use super::InterruptedRunDecisionLink;
+use super::attempt_start::start_attempt_direct_in_transaction;
 use super::run_state::execution_source_queue_item_id;
 use super::{
     Actor, AggregateId, AttemptAdmission, AttemptId, AttemptRecord, AttemptRouteSnapshot,
     AttemptState, CommandId, CommitReceipt, DomainEvent, Generation, OwnerFence, ProjectId,
     QueueItemId, RecoverySnapshot, RunContext, RunId, RunRecord, RunState, Store, StoreError,
-    Timestamp, append_event, append_event_with_scope, current_cursor, load_run_context,
-    load_unsettled_effects, next_aggregate_version, parse_attempt_state, parse_id, parse_run_state,
-    payload_hash, replay_receipt, run_state_text, save_receipt, start_attempt_in_transaction,
-    validate_completed_outcome_attempt_fence, validate_fence, validate_run_attempt_fence,
-    validate_run_recovery_fence, validate_run_terminal_fence,
+    Timestamp, append_event, append_event_with_scope, current_cursor, is_unexpired,
+    load_run_context, load_unsettled_effects, next_aggregate_version, parse_attempt_state,
+    parse_id, parse_run_state, payload_hash, replay_receipt, run_state_text, save_receipt,
+    start_attempt_in_transaction, validate_completed_outcome_attempt_fence,
+    validate_run_attempt_fence, validate_run_recovery_fence, validate_run_terminal_fence,
 };
 use hull_core::{HostRunContext, JournalScope, SeatId};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -48,24 +50,12 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns a typed store error if the command conflicts, the fence or task owner is invalid,
+    /// Returns a typed store error if the task owner is invalid,
     /// the task/project is missing, or persistence fails.
-    #[allow(
-        clippy::needless_pass_by_value,
-        reason = "The owned run command is hashed and persisted as one immutable admission receipt input."
-    )]
-    pub fn begin_run(
-        &self,
-        command_id: CommandId,
-        context: RunContext,
-    ) -> Result<CommitReceipt, StoreError> {
-        let payload_hash = payload_hash("begin_run", &context)?;
-        let receipt = self.with_connection(|connection| {
+    #[allow(clippy::needless_pass_by_value)]
+    pub fn begin_run(&self, context: RunContext) -> Result<(), StoreError> {
+        self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
-                return Ok(receipt);
-            }
-            validate_fence(&transaction, context.owner)?;
             let project = context.scope.project();
             let task = context.task;
             let project_text: Option<String> = transaction
@@ -84,18 +74,19 @@ impl Store {
             super::seat_view::ensure_automatic_admission(
                 &transaction,
                 project,
-                context.owner.seat,
+                context.owner,
                 Timestamp::now(),
             )?;
+            let owner_generation = active_owner_generation(&transaction, context.owner)?;
             let human_control_revision = super::current_human_control_revision(
                 &transaction,
                 project,
-                context.owner.seat,
+                context.owner,
             )?;
             let source_queue_item = execution_source_queue_item_id(
                 &transaction,
                 task,
-                context.owner.seat,
+                context.owner,
             )?;
             let existing: Option<String> = transaction
                 .query_row(
@@ -114,8 +105,8 @@ impl Store {
                     project.to_string(),
                     task.to_string(),
                     serde_json::to_string(&context)?,
-                    context.owner.seat.to_string(),
-                    i64::try_from(context.owner.generation.get()).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                    context.owner.to_string(),
+                    i64::try_from(owner_generation.get()).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                     source_queue_item.map(|item| item.to_string()),
                     i64::try_from(human_control_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                 ],
@@ -132,25 +123,16 @@ impl Store {
                 &context.scope,
                 AggregateId::Run(context.run),
                 1,
-                command_id,
-                Actor::Seat(context.owner.seat),
+                CommandId::new(),
+                Actor::Seat(context.owner),
                 DomainEvent::RunTransitioned {
                     run: context.run,
                     state: RunState::Running,
                 },
             )?;
-            let receipt = CommitReceipt {
-                command_id,
-                first_cursor: Some(current_cursor(&transaction)?),
-                last_cursor: Some(current_cursor(&transaction)?),
-                task: Some(context.task),
-                queue_item: None,
-            };
-            save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
-            Ok(receipt)
-        })?;
-        Ok(receipt)
+            Ok(())
+        })
     }
 
     /// Persists an initial project-free run for the fixed Hull lead seat.
@@ -175,11 +157,11 @@ impl Store {
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }
-            if context.owner.seat != SeatId::HULL_LEAD {
+            if context.owner != SeatId::HULL_LEAD {
                 return Err(StoreError::WrongOwner);
             }
             super::lifecycle::validate_hull_lead_seat(&transaction)?;
-            validate_fence(&transaction, context.owner)?;
+            let owner_generation = active_owner_generation(&transaction, context.owner)?;
             let existing: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM runs WHERE id=?1)",
                 [context.run.to_string()],
@@ -197,7 +179,7 @@ impl Store {
                     context.run.to_string(),
                     serde_json::to_string(&context)?,
                     SeatId::HULL_LEAD.to_string(),
-                    i64::try_from(context.owner.generation.get()).map_err(|source| {
+                    i64::try_from(owner_generation.get()).map_err(|source| {
                         StoreError::caused(StoreError::MalformedRecord, source)
                     })?,
                 ],
@@ -269,7 +251,7 @@ impl Store {
             let context: HostRunContext = serde_json::from_str(&context_json)
                 .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
             let owner_seat = parse_id::<SeatId>(&owner_seat)?;
-            let owner_generation = Generation::new(
+            let _owner_generation = Generation::new(
                 u64::try_from(owner_generation)
                     .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
             )
@@ -278,10 +260,8 @@ impl Store {
                 || task.is_some()
                 || source_item.is_some()
                 || context.run != run
-                || context.owner.seat != SeatId::HULL_LEAD
+                || context.owner != SeatId::HULL_LEAD
                 || owner_seat != SeatId::HULL_LEAD
-                || context.owner.seat != owner_seat
-                || context.owner.generation != owner_generation
             {
                 return Err(StoreError::MalformedRecord);
             }
@@ -293,24 +273,31 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns a typed store error if the run/fence is invalid, the route source is not pinned,
+    /// Returns a typed store error if the run is invalid, the route source is not pinned,
     /// the attempt already exists, or persistence fails.
-    #[allow(
-        clippy::needless_pass_by_value,
-        clippy::too_many_lines,
-        reason = "Attempt admission, ownership fence, event, receipt, and replay checks share one atomic transaction."
-    )]
+    #[allow(clippy::needless_pass_by_value, clippy::too_many_lines)]
     pub fn start_attempt(
         &self,
-        command_id: CommandId,
         run: RunId,
         attempt: AttemptId,
         route: AttemptRouteSnapshot,
-        fence: OwnerFence,
-    ) -> Result<CommitReceipt, StoreError> {
-        self.start_attempt_with_initial_dispatch_certainty(
-            command_id, run, attempt, &route, fence, None,
-        )
+        decision_link: Option<InterruptedRunDecisionLink>,
+    ) -> Result<(), StoreError> {
+        let command_id = CommandId::new();
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            start_attempt_direct_in_transaction(
+                &transaction,
+                command_id,
+                run,
+                attempt,
+                &route,
+                decision_link.as_ref(),
+            )?;
+            transaction.commit()?;
+            Ok(())
+        })
     }
 
     /// Starts an attempt whose provider dispatch is instrumented by Runtime.
@@ -948,4 +935,28 @@ pub(crate) fn validate_run_project(
         return Err(StoreError::ProjectNotFound);
     }
     Ok(())
+}
+
+fn active_owner_generation(
+    transaction: &rusqlite::Transaction<'_>,
+    owner: SeatId,
+) -> Result<Generation, StoreError> {
+    let lease: Option<(i64, String)> = transaction
+        .query_row(
+            "SELECT generation,expires_at FROM owner_leases WHERE seat_id=?1",
+            [owner.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((generation, expires_at)) = lease else {
+        return Err(StoreError::StaleFence);
+    };
+    if !is_unexpired(&expires_at, chrono::Utc::now()) {
+        return Err(StoreError::StaleFence);
+    }
+    Generation::new(
+        u64::try_from(generation)
+            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+    )
+    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
 }

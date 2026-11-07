@@ -150,22 +150,15 @@ async fn configured_seat_turn_limit_runs_one_tools_off_landing_call() {
         .await
         .unwrap()
         .events;
-    let transcript_paths = events
+    let transcript_messages = events
         .into_iter()
         .filter_map(|event| match event.event {
             hull_core::DomainEvent::TranscriptCommitted {
                 run: committed_run,
-                artifact,
+                message,
                 ..
-            } if committed_run == run => Some(artifact.path),
+            } if committed_run == run => Some(message),
             _ => None,
-        })
-        .collect::<Vec<_>>();
-    let transcript_messages = transcript_paths
-        .into_iter()
-        .map(|path| {
-            let bytes = fs::read(root.path().join("artifacts").join(path.as_str())).unwrap();
-            serde_json::from_slice::<Message>(&bytes).unwrap()
         })
         .collect::<Vec<_>>();
     assert!(transcript_messages.iter().any(|message| {
