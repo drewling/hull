@@ -62,16 +62,7 @@ async fn stop_exit_two_runs_one_continuation_with_the_authored_reason() {
         .transcripts_for_run(run)
         .unwrap()
         .iter()
-        .filter_map(|record| {
-            let path = root
-                .path()
-                .join("artifacts")
-                .join(record.artifact.path.as_str());
-            std::fs::read(path)
-                .ok()
-                .and_then(|bytes| serde_json::from_slice::<Message>(&bytes).ok())
-        })
-        .flat_map(|message| message.content().to_vec())
+        .flat_map(|record| record.message.content().to_vec())
         .map(|block| format!("{block:?}"))
         .collect::<Vec<_>>();
     assert_eq!(
@@ -190,15 +181,7 @@ async fn run_post_tool_use_feedback_case(fail_after_tool: bool) {
         .unwrap();
     let messages = records
         .iter()
-        .map(|record| {
-            let bytes = std::fs::read(
-                root.path()
-                    .join("artifacts")
-                    .join(record.artifact.path.as_str()),
-            )
-            .unwrap();
-            serde_json::from_slice::<Message>(&bytes).unwrap()
-        })
+        .map(|record| record.message.clone())
         .collect::<Vec<_>>();
     assert!(
         messages.iter().any(|message| {

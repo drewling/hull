@@ -1,7 +1,7 @@
 use super::{create_project, start_run};
 use hull_core::{
-    Actor, AttemptState, CommandId, ContentHash, EffectId, OwnerFence, ProjectId, RunId, RunState,
-    SeatId, Timestamp, ToolCallId,
+    Actor, AttemptState, CommandId, ContentHash, EffectId, ProjectId, RunId, RunState, SeatId,
+    Timestamp, ToolCallId,
 };
 use hull_store::{Store, StoreError, WorkCancellationReplayInput};
 use tempfile::TempDir;
@@ -21,7 +21,7 @@ fn check_completion_cancellation(reopen: bool) {
     let store = Store::open(directory.path().join("cancel-after-outcome.sqlite3")).unwrap();
     let project = create_project(&store, "Cancellation outcome project");
     let owner = SeatId::new();
-    let (task, item, run, attempt, fence) = start_run(&store, project, owner);
+    let (task, item, run, attempt, _fence) = start_run(&store, project, owner);
     let effect = EffectId::new();
     store
         .record_effect_intent(
@@ -32,11 +32,11 @@ fn check_completion_cancellation(reopen: bool) {
             ToolCallId::new(),
             "project.complete_work",
             ContentHash::sha256(b"completion arguments"),
-            fence,
+            owner,
         )
         .unwrap();
     store
-        .mark_effect_dispatched(CommandId::new(), effect, fence)
+        .mark_effect_dispatched(CommandId::new(), effect, owner)
         .unwrap();
     store
         .declare_work_completed(
@@ -46,13 +46,13 @@ fn check_completion_cancellation(reopen: bool) {
             run,
             attempt,
             1,
-            fence,
+            owner,
             "Work completed before the run was cancelled".to_owned(),
             Vec::new(),
         )
         .unwrap();
     assert!(matches!(
-        store.cancel_run_attempt(CommandId::new(), run, attempt, fence),
+        store.cancel_run_attempt(CommandId::new(), run, attempt, owner),
         Err(StoreError::InvalidTransition)
     ));
     if reopen {
@@ -62,7 +62,7 @@ fn check_completion_cancellation(reopen: bool) {
             project,
             run,
             effect,
-            fence,
+            owner,
         );
         return;
     }
@@ -71,11 +71,11 @@ fn check_completion_cancellation(reopen: bool) {
             CommandId::new(),
             effect,
             hull_core::ToolOutcome::Success { content: vec![] },
-            fence.seat,
+            owner,
         )
         .unwrap();
     store
-        .cancel_run_attempt(CommandId::new(), run, attempt, fence)
+        .cancel_run_attempt(CommandId::new(), run, attempt, owner)
         .unwrap();
     let snapshot = store.work_snapshot(project, task, 10).unwrap();
     assert_eq!(
@@ -104,7 +104,7 @@ fn cancellation_snapshot_reads_persisted_record_after_reopen() {
     let store = Store::open(&database).unwrap();
     let project = create_project(&store, "Cancellation reader project");
     let owner = SeatId::new();
-    let (task, item, run, attempt, fence) = start_run(&store, project, owner);
+    let (task, item, run, attempt, _fence) = start_run(&store, project, owner);
     let before = store.work_snapshot(project, task, 10).unwrap();
     drop(store);
 
@@ -138,7 +138,7 @@ fn cancellation_snapshot_reads_persisted_record_after_reopen() {
             run,
             attempt,
             before.revision,
-            fence,
+            owner,
             "Must not complete after cancellation".to_owned(),
             Vec::new(),
         ),
@@ -164,7 +164,7 @@ fn declared_work_cancellation_is_durable_and_exactly_replayable() {
     let store = Store::open(&database).unwrap();
     let project = create_project(&store, "Declared cancellation project");
     let owner = SeatId::new();
-    let (task, item, run, attempt, fence) = start_run(&store, project, owner);
+    let (task, item, run, attempt, _fence) = start_run(&store, project, owner);
     let before = store.work_snapshot(project, task, 10).unwrap();
     let command_id = CommandId::new();
     let reason = "Work is no longer needed";
@@ -177,7 +177,7 @@ fn declared_work_cancellation_is_durable_and_exactly_replayable() {
             run,
             attempt,
             before.revision,
-            fence,
+            owner,
             reason.to_owned(),
             Vec::new(),
         )
@@ -208,7 +208,7 @@ fn declared_work_cancellation_is_durable_and_exactly_replayable() {
             task,
             run,
             attempt,
-            fence,
+            owner,
             reason,
             evidence: &[],
         })
@@ -231,7 +231,7 @@ fn declared_work_cancellation_is_durable_and_exactly_replayable() {
                 run,
                 attempt,
                 before.revision,
-                fence,
+                owner,
                 reason.to_owned(),
                 Vec::new(),
             )
@@ -245,7 +245,7 @@ fn check_completion_settlement_after_reopen(
     project: ProjectId,
     run: RunId,
     effect: EffectId,
-    fence: OwnerFence,
+    owner: SeatId,
 ) {
     let store = Store::open(database).unwrap();
     let snapshot = store.recovery_snapshot(project).unwrap();
@@ -262,7 +262,7 @@ fn check_completion_settlement_after_reopen(
             CommandId::new(),
             effect,
             hull_core::ToolOutcome::Success { content: vec![] },
-            fence.seat,
+            owner,
         )
         .unwrap();
     assert_eq!(store.recovery_snapshot(project).unwrap().effects.len(), 0);

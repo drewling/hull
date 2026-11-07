@@ -1,14 +1,12 @@
 use hull_core::{
-    Actor, BlockedWorkContext, CommandId, DecisionAnswer, DecisionHopState, DecisionId,
-    DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
-    DecisionResponseKind, DecisionResponsePayload, DecisionRevision, DecisionRouteHop,
-    DecisionState, DecisionUrgency, DecisionValue, Generation, OwnerFence, ProjectId, QueueItemId,
+    Actor, BlockedWorkContext, CommandId, DecisionHopState, DecisionId, DecisionOption,
+    DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
+    DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, ProjectId, QueueItemId,
     ReviewLink, Scope, SeatId, TaskId, Timestamp,
 };
 use hull_runtime::{DecisionReadContext, Runtime, RuntimeCommand, RuntimeError};
 use hull_store::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, CreateWorkInput, Store,
-    StoreError,
+    AdvanceDecisionRouteInput, CreateDecisionInput, CreateWorkInput, Store, StoreError,
 };
 use tempfile::TempDir;
 
@@ -55,11 +53,7 @@ async fn create_project_and_seat_at_root(
         .unwrap();
 }
 
-fn create_work_and_fence(
-    store: &Store,
-    project: ProjectId,
-    seat: SeatId,
-) -> (TaskId, QueueItemId, OwnerFence) {
+fn create_work(store: &Store, project: ProjectId, seat: SeatId) -> (TaskId, QueueItemId, SeatId) {
     let task = TaskId::new();
     let item = QueueItemId::new();
     store
@@ -75,16 +69,7 @@ fn create_work_and_fence(
             source_revision: None,
         })
         .unwrap();
-    let fence = store
-        .acquire_owner(
-            project,
-            seat,
-            "w3b-runtime-acceptance",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )
-        .unwrap()
-        .fence;
-    (task, item, fence)
+    (task, item, seat)
 }
 
 fn decision_request(
@@ -92,7 +77,6 @@ fn decision_request(
     requester: SeatId,
     task: TaskId,
     item: QueueItemId,
-    generation: Generation,
     created_at: Timestamp,
 ) -> DecisionRequest {
     DecisionRequest {
@@ -104,7 +88,6 @@ fn decision_request(
             task: Some(task),
             obligation: Some(item),
             requester,
-            requester_generation: generation,
         },
         route: vec![
             DecisionRouteHop {
@@ -147,7 +130,7 @@ async fn create_and_route_to_user(
     project: ProjectId,
     requester: SeatId,
     created_at: Timestamp,
-) -> (DecisionRequest, OwnerFence) {
+) -> (DecisionRequest, SeatId) {
     create_and_route_to_user_with_review_links(
         runtime,
         store,
@@ -166,10 +149,9 @@ async fn create_and_route_to_user_with_review_links(
     requester: SeatId,
     created_at: Timestamp,
     review_links: Vec<ReviewLink>,
-) -> (DecisionRequest, OwnerFence) {
-    let (task, item, fence) = create_work_and_fence(store, project, requester);
-    let mut request =
-        decision_request(project, requester, task, item, fence.generation, created_at);
+) -> (DecisionRequest, SeatId) {
+    let (task, item, owner) = create_work(store, project, requester);
+    let mut request = decision_request(project, requester, task, item, created_at);
     request.evidence = review_links
         .iter()
         .filter_map(|link| match link {
@@ -182,7 +164,7 @@ async fn create_and_route_to_user_with_review_links(
         .submit(RuntimeCommand::CreateDecision(CreateDecisionInput {
             command_id: CommandId::new(),
             actor: Actor::Seat(requester),
-            fence,
+            owner,
             request: request.clone(),
         }))
         .await
@@ -194,36 +176,13 @@ async fn create_and_route_to_user_with_review_links(
                 decision: request.id,
                 expected_revision: DecisionRevision::FIRST,
                 actor: Actor::Seat(requester),
-                fence: Some(fence),
+                owner: Some(owner),
                 user_override_reason: None,
             },
         ))
         .await
         .unwrap();
-    store
-        .release_owner(project, fence, "w3b-runtime-acceptance")
-        .unwrap();
-    (request, fence)
-}
-
-fn manual_answer(request: &DecisionRequest, command: CommandId) -> AnswerDecisionInput {
-    AnswerDecisionInput {
-        answer: DecisionAnswer {
-            decision: request.id,
-            expected_revision: DecisionRevision::new(2).unwrap(),
-            command,
-            actor: Actor::User,
-            origin: hull_core::AnswerOrigin::Manual,
-            selected_option: request.response_options[0].id,
-            payload: DecisionResponsePayload::Choose {
-                value: DecisionValue::Text("keep".into()),
-            },
-            proposal: None,
-            note: None,
-        },
-        fence: None,
-        continuation_wake: None,
-    }
+    (request, owner)
 }
 
 #[tokio::test]
@@ -299,50 +258,6 @@ async fn assert_review_url_activation(
             .unwrap(),
         None
     );
-}
-
-#[tokio::test]
-async fn runtime_decision_command_replay_precedes_fresh_state_validation() {
-    let directory = TempDir::new().unwrap();
-    let database = directory.path().join("w3b.sqlite3");
-    let (runtime, store) = make_runtime(&directory, &database);
-    let project = ProjectId::new();
-    let requester = SeatId::new();
-    create_project_and_seat(&runtime, project, requester).await;
-
-    let (request, _) = Box::pin(create_and_route_to_user(
-        &runtime,
-        &store,
-        project,
-        requester,
-        Timestamp::from_utc(chrono::Utc::now()),
-    ))
-    .await;
-    let command = CommandId::new();
-    let answer = manual_answer(&request, command);
-    let receipt = runtime
-        .submit(RuntimeCommand::AnswerDecision(answer.clone()))
-        .await
-        .unwrap();
-
-    // The decision is now terminal and no longer at revision 2. Exact replay must still resolve
-    // from its receipt before checking that stale pre-answer revision.
-    assert_eq!(
-        runtime
-            .submit(RuntimeCommand::AnswerDecision(answer.clone()))
-            .await
-            .unwrap(),
-        receipt
-    );
-
-    let mut changed = answer;
-    changed.answer.note = Some("different payload under the same command id".into());
-    assert!(matches!(
-        runtime
-            .submit(RuntimeCommand::AnswerDecision(changed))
-            .await,
-        Err(RuntimeError::Store(StoreError::CommandPayloadConflict))
-    ));
 }
 
 #[tokio::test]

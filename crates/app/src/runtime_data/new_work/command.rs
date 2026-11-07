@@ -109,7 +109,6 @@ pub(super) fn work_start_plan(
         pin_command: CommandId::new(),
         run: RunId::new(),
         attempt: AttemptId::new(),
-        generate_command: CommandId::new(),
     })
 }
 
@@ -534,7 +533,6 @@ mod tests {
             pin_command: CommandId::new(),
             run: hull_core::RunId::new(),
             attempt: hull_core::AttemptId::new(),
-            generate_command: CommandId::new(),
         };
 
         assert_eq!(

@@ -1,10 +1,10 @@
 use super::{
-    ContentBlock, Message, MessageId, Role, Runtime, RuntimeError, StoreError, Timestamp,
-    ToolDispatchMode, hooks,
+    ContentBlock, Message, MessageId, Role, Runtime, RuntimeError, StoreError, ToolDispatchMode,
+    hooks,
 };
 use crate::provider_stream::ProviderTurn;
 use crate::turn_loop;
-use hull_core::{AttemptId, OwnerFence, ProjectId, RunContext, RunId, SeatId};
+use hull_core::{AttemptId, ProjectId, RunContext, RunId, SeatId, Timestamp};
 use tokio_util::sync::CancellationToken;
 
 pub(super) struct ProviderResponseInput<'a> {
@@ -18,8 +18,6 @@ pub(super) struct ProviderResponseInput<'a> {
     pub(super) attempt: AttemptId,
     pub(super) context: &'a RunContext,
     pub(super) owner: SeatId,
-    pub(super) fence: OwnerFence,
-    pub(super) operation_ref: ProjectId,
     pub(super) cancellation: &'a CancellationToken,
 }
 
@@ -60,8 +58,6 @@ pub(super) async fn run(
         attempt,
         context,
         owner,
-        fence,
-        operation_ref,
         cancellation,
     } = input;
     let ProviderResponseState {
@@ -95,17 +91,7 @@ pub(super) async fn run(
                 vec![ContentBlock::Text { text: notice }],
             );
             *transcript_sequence = transcript_sequence.saturating_add(1);
-            runtime
-                .persist_transcript(
-                    project,
-                    run,
-                    attempt,
-                    *transcript_sequence,
-                    note,
-                    fence,
-                    operation_ref,
-                )
-                .await?;
+            runtime.persist_transcript(run, attempt, note).await?;
         }
         *final_text = turn.text;
         if !completed_work_landing_turn {
@@ -136,21 +122,18 @@ pub(super) async fn run(
                     "last_assistant_message": &*final_text,
                     "stop_hook_active": *stop_continuation_used,
                 }),
-                transcript_sequence,
                 cancellation.clone(),
-                operation_ref,
             )
             .await?
     {
         let control_project = project;
         let control_seat = owner;
-        let generation = fence.generation;
         let now = Timestamp::from_utc(chrono::Utc::now());
         let human_has_control = runtime
             .store_call(move |store| {
                 store
                     .human_control_lease(control_project, control_seat, now)
-                    .map(|lease| lease.is_some_and(|lease| lease.generation == generation))
+                    .map(|lease| lease.is_some())
             })
             .await?;
         if human_has_control {
@@ -173,18 +156,10 @@ pub(super) async fn run(
             );
             *transcript_sequence = transcript_sequence.saturating_add(1);
             match runtime
-                .persist_transcript(
-                    project,
-                    run,
-                    attempt,
-                    *transcript_sequence,
-                    continuation.clone(),
-                    fence,
-                    operation_ref,
-                )
+                .persist_transcript(run, attempt, continuation.clone())
                 .await
             {
-                Ok(_) => {}
+                Ok(()) => {}
                 Err(RuntimeError::Store(StoreError::HumanControlActive)) => {
                     *stopped_for_takeover = true;
                     return Ok(ProviderResponseAction::Stop);
@@ -202,11 +177,9 @@ pub(super) async fn run(
             .persist_hook_diagnostic(
                 context,
                 attempt,
-                transcript_sequence,
                 "Stop hook",
                 "continuation was not admitted because the remaining turn budget is exhausted",
                 &mut diagnostics,
-                operation_ref,
             )
             .await?;
     }

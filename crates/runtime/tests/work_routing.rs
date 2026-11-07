@@ -2,7 +2,7 @@ use futures_util::stream;
 use hull_core::{
     Actor, ArtifactRef, AttemptId, CommandId, ContentBlock, ContentHash, Message, MessageId,
     MissionId, ProjectId, ProjectRelativePath, ProviderCallId, QueueItemId, Role, RunId, Scope,
-    SeatId, SliceId, SourceRevision, TaskId, Timestamp, TokenUsage,
+    SeatId, SliceId, SourceRevision, TaskId, TokenUsage,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderError,
@@ -279,17 +279,6 @@ fn write_artifact(root: &Path, artifact: &ArtifactRef, bytes: &[u8]) -> PathBuf 
 )]
 async fn public_runtime_routes_generates_completes_reopens_and_accepts_work() {
     let h = harness().await;
-    let holder = "w6a-first-seat".to_owned();
-    let first_owner = h
-        .runtime
-        .acquire_owner(
-            h.project,
-            h.first_seat,
-            holder.clone(),
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )
-        .await
-        .unwrap();
     let successor = QueueItemId::new();
     h.runtime
         .submit(RuntimeCommand::HandoffWork {
@@ -299,7 +288,7 @@ async fn public_runtime_routes_generates_completes_reopens_and_accepts_work() {
             successor,
             from_owner: h.first_seat,
             to_owner: h.successor_seat,
-            fence: first_owner.fence,
+            seat: h.first_seat,
             context: hull_core::WorkHandoffContext {
                 summary: "Continue the current work.".into(),
                 next_action: "Review the existing task and proceed.".into(),
@@ -308,22 +297,7 @@ async fn public_runtime_routes_generates_completes_reopens_and_accepts_work() {
         })
         .await
         .unwrap();
-    h.runtime
-        .release_owner(h.project, first_owner.fence, holder)
-        .await
-        .unwrap();
 
-    let successor_holder = "w6a-successor-seat".to_owned();
-    let owner = h
-        .runtime
-        .acquire_owner(
-            h.project,
-            h.successor_seat,
-            successor_holder.clone(),
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )
-        .await
-        .unwrap();
     let initial = h
         .runtime
         .work_snapshot(h.project, h.task, 32)
@@ -346,7 +320,6 @@ async fn public_runtime_routes_generates_completes_reopens_and_accepts_work() {
             .scope,
         Scope::new(h.project, None, None).unwrap()
     );
-    let stale_fence = first_owner.fence;
 
     let stale_write = h
         .runtime
@@ -355,7 +328,7 @@ async fn public_runtime_routes_generates_completes_reopens_and_accepts_work() {
             task: h.task,
             item: successor,
             expected_queue_version: active.queue_version,
-            fence: stale_fence,
+            seat: h.first_seat,
             reason: Some("stale owner must not mutate work".into()),
         })
         .await;
@@ -377,7 +350,7 @@ async fn public_runtime_routes_generates_completes_reopens_and_accepts_work() {
             task: h.task,
             item: successor,
             expected_queue_version: active.queue_version,
-            fence: owner.fence,
+            seat: h.successor_seat,
             reason: Some("waiting for review".into()),
         })
         .await
@@ -426,13 +399,9 @@ async fn public_runtime_routes_generates_completes_reopens_and_accepts_work() {
             task: h.task,
             item: successor,
             expected_queue_version: active.queue_version,
-            fence: owner.fence,
+            seat: h.successor_seat,
             reason: None,
         })
-        .await
-        .unwrap();
-    h.runtime
-        .release_owner(h.project, owner.fence, successor_holder.clone())
         .await
         .unwrap();
 
@@ -466,17 +435,7 @@ async fn public_runtime_routes_generates_completes_reopens_and_accepts_work() {
         effort: None,
         max_output_tokens: Some(64),
     };
-    let generate_receipt = h.runtime.submit(generate()).await.unwrap();
-    let owner = h
-        .runtime
-        .acquire_owner(
-            h.project,
-            h.successor_seat,
-            successor_holder.clone(),
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )
-        .await
-        .unwrap();
+    h.runtime.submit(generate()).await.unwrap();
     assert_eq!(
         fs::read_to_string(h.project_root.join(GENERATED_PATH)).unwrap(),
         GENERATED_CONTENT
@@ -493,7 +452,7 @@ async fn public_runtime_routes_generates_completes_reopens_and_accepts_work() {
         task: h.task,
         item: successor,
         expected_work_revision: 1,
-        fence: owner.fence,
+        seat: h.successor_seat,
         artifact: attached.clone(),
     };
     let attached_receipt = h.runtime.submit(attach()).await.unwrap();
@@ -507,7 +466,7 @@ async fn public_runtime_routes_generates_completes_reopens_and_accepts_work() {
             task: h.task,
             item: successor,
             expected_work_revision: 1,
-            fence: owner.fence,
+            seat: h.successor_seat,
             artifact: attached.clone(),
         })
         .await
@@ -524,7 +483,7 @@ async fn public_runtime_routes_generates_completes_reopens_and_accepts_work() {
         task: h.task,
         item: successor,
         expected_work_revision: 2,
-        fence: owner.fence,
+        seat: h.successor_seat,
         evidence: vec![completion_evidence.clone()],
     };
     let completion_receipt = h.runtime.submit(complete()).await.unwrap();
@@ -550,10 +509,6 @@ async fn public_runtime_routes_generates_completes_reopens_and_accepts_work() {
             .state,
         QueueItemState::Completed
     );
-    h.runtime
-        .release_owner(h.project, owner.fence, successor_holder)
-        .await
-        .unwrap();
     h.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(h.runtime);
 
@@ -577,12 +532,10 @@ async fn public_runtime_routes_generates_completes_reopens_and_accepts_work() {
             .state,
         QueueItemState::Completed
     ));
-    assert_eq!(reopened.submit(generate()).await.unwrap(), generate_receipt);
     assert_eq!(h.provider.calls.load(Ordering::SeqCst), 2);
     assert_eq!(
         fs::read_to_string(h.project_root.join(GENERATED_PATH)).unwrap(),
-        GENERATED_CONTENT,
-        "replaying the persisted Generate receipt must not invoke the tool again"
+        GENERATED_CONTENT
     );
 
     let accept_id = CommandId::new();
@@ -611,11 +564,7 @@ async fn public_runtime_routes_generates_completes_reopens_and_accepts_work() {
         seat_accept.is_err(),
         "seat ownership is not user acceptance authority"
     );
-    let acceptance_receipt = reopened.submit(user_accept()).await.unwrap();
-    assert_eq!(
-        reopened.submit(user_accept()).await.unwrap(),
-        acceptance_receipt
-    );
+    reopened.submit(user_accept()).await.unwrap();
     let accepted = reopened.work_snapshot(h.project, h.task, 32).await.unwrap();
     assert!(accepted.acceptance.is_some());
     assert_eq!(accepted.revision, 4);
@@ -630,17 +579,6 @@ async fn public_runtime_routes_generates_completes_reopens_and_accepts_work() {
 )]
 async fn public_runtime_rejects_unscoped_or_unverified_work_artifacts_without_mutation() {
     let h = harness().await;
-    let holder = "w6a-evidence-owner".to_owned();
-    let owner = h
-        .runtime
-        .acquire_owner(
-            h.project,
-            h.first_seat,
-            holder.clone(),
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )
-        .await
-        .unwrap();
     let scope = h
         .runtime
         .work_snapshot(h.project, h.task, 16)
@@ -658,7 +596,7 @@ async fn public_runtime_rejects_unscoped_or_unverified_work_artifacts_without_mu
             task: h.task,
             item: h.first_obligation,
             expected_work_revision: scope.revision.saturating_sub(1),
-            fence: owner.fence,
+            seat: h.first_seat,
             artifact: stale_revision_artifact,
         })
         .await;
@@ -735,7 +673,7 @@ async fn public_runtime_rejects_unscoped_or_unverified_work_artifacts_without_mu
             task: h.task,
             item: h.first_obligation,
             expected_work_revision: scope.revision,
-            fence: owner.fence,
+            seat: h.first_seat,
             artifact: evidence(h.project, "work/foreign-hint.txt", b"bytes"),
         })
         .await;
@@ -755,7 +693,7 @@ async fn public_runtime_rejects_unscoped_or_unverified_work_artifacts_without_mu
             task: h.task,
             item: h.first_obligation,
             expected_work_revision: scope.revision,
-            fence: owner.fence,
+            seat: h.first_seat,
             artifact: invalid_namespace,
         })
         .await;
@@ -770,7 +708,7 @@ async fn public_runtime_rejects_unscoped_or_unverified_work_artifacts_without_mu
             task: h.task,
             item: h.first_obligation,
             expected_work_revision: scope.revision,
-            fence: owner.fence,
+            seat: h.first_seat,
             artifact: missing,
         })
         .await;
@@ -791,7 +729,7 @@ async fn public_runtime_rejects_unscoped_or_unverified_work_artifacts_without_mu
             task: h.task,
             item: h.first_obligation,
             expected_work_revision: scope.revision,
-            fence: owner.fence,
+            seat: h.first_seat,
             artifact: hash_mismatch,
         })
         .await;
@@ -818,7 +756,7 @@ async fn public_runtime_rejects_unscoped_or_unverified_work_artifacts_without_mu
                 task: h.task,
                 item: h.first_obligation,
                 expected_work_revision: scope.revision,
-                fence: owner.fence,
+                seat: h.first_seat,
                 artifact: symlink_artifact,
             })
             .await;
@@ -832,9 +770,5 @@ async fn public_runtime_rejects_unscoped_or_unverified_work_artifacts_without_mu
         .unwrap();
     assert_eq!(after.revision, scope.revision);
     assert_eq!(after.evidence, Vec::new());
-    h.runtime
-        .release_owner(h.project, owner.fence, holder)
-        .await
-        .unwrap();
     h.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

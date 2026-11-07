@@ -3,7 +3,7 @@ use super::{
     MAX_PROJECT_ROSTER_LIMIT, OptionalExtension, PodRecord, ProjectId, ProjectRecord,
     ProjectRoster, ProjectSeatCursor, ProjectSeatPage, Scope, SeatId, SeatRecord, Store,
     StoreError, Timestamp, TransactionBehavior, append_event, lifecycle, params, parse_id,
-    parse_timestamp, payload_hash, replay_receipt, save_receipt, validate_project_exists,
+    parse_timestamp, validate_project_exists,
 };
 use std::path::PathBuf;
 
@@ -13,7 +13,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error if the project does not exist, the seat ID is already registered, the
-    /// role is invalid, the command payload conflicts with an earlier receipt, or persistence fails.
+    /// role is invalid, or persistence fails.
     pub fn create_seat(
         &self,
         command_id: CommandId,
@@ -22,14 +22,10 @@ impl Store {
         name: &str,
         role: &str,
     ) -> Result<CommitReceipt, StoreError> {
-        let payload_hash = payload_hash("create_seat", &(project, seat, name, role))?;
         let created_at = Timestamp::now();
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
-                return Ok(receipt);
-            }
             if role.trim().is_empty()
                 || role.chars().count() > 128
                 || role.chars().any(char::is_control)
@@ -91,7 +87,6 @@ impl Store {
                 task: None,
                 queue_item: None,
             };
-            save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })

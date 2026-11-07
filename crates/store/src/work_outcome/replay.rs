@@ -2,8 +2,8 @@
 use super::{WorkOutcomePayload, payload_hash, replay_receipt, validate_result};
 use crate::{CommitReceipt, Store, StoreError};
 use hull_core::{
-    Actor, AggregateId, ArtifactRef, AttemptId, CommandId, DomainEvent, EventEnvelope, OwnerFence,
-    RunId, Scope, TaskId,
+    Actor, AggregateId, ArtifactRef, AttemptId, CommandId, DomainEvent, EventEnvelope, RunId,
+    Scope, SeatId, TaskId,
 };
 use rusqlite::{Connection, OptionalExtension};
 
@@ -15,7 +15,7 @@ pub struct WorkOutcomeReplayInput<'a> {
     pub task: TaskId,
     pub run: RunId,
     pub attempt: AttemptId,
-    pub fence: OwnerFence,
+    pub owner: SeatId,
     pub result: &'a str,
     pub evidence: &'a [ArtifactRef],
 }
@@ -119,7 +119,7 @@ fn matched_payload<'a>(
     };
     if event.scope.project_scope() != Some(input.scope)
         || event.aggregate != AggregateId::Task(input.task)
-        || event.actor != Actor::Seat(input.fence.seat)
+        || event.actor != Actor::Seat(input.owner)
         || *task != input.task
         || *run != input.run
         || *attempt != input.attempt
@@ -137,7 +137,7 @@ fn matched_payload<'a>(
         run: *run,
         attempt: *attempt,
         expected_work_revision,
-        fence: input.fence,
+        owner: input.owner,
         result: input.result,
         evidence: input.evidence,
     })

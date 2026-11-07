@@ -4,7 +4,7 @@ use hull_core::{
     CommandId, ContentBlock, ContentHash, DecisionAnswer, DecisionHopState, DecisionId,
     DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
     DecisionResponseKind, DecisionResponsePayload, DecisionRevision, DecisionRouteHop,
-    DecisionState, DecisionUrgency, Generation, Message, MessageId, PresenceMode, ProjectId,
+    DecisionState, DecisionUrgency, Message, MessageId, PresenceMode, ProjectId,
     ProjectRelativePath, QueueItemId, Role, Scope, SeatId, SetPresenceInput, SourceRevision,
     TaskId, Timestamp, WakeId,
 };
@@ -187,23 +187,13 @@ async fn create_routed_block(
     task: TaskId,
     obligation: QueueItemId,
 ) -> (DecisionId, DecisionOptionId) {
-    let owner_name = "automatic-answer-continuation-test".to_owned();
-    let owner = runtime
-        .acquire_owner(
-            project,
-            seat,
-            owner_name.clone(),
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(2)),
-        )
-        .await
-        .unwrap();
     runtime
         .submit(RuntimeCommand::SetObligationBlocked {
             command_id: CommandId::new(),
             task,
             item: obligation,
             expected_queue_version: 1,
-            fence: owner.fence,
+            seat,
             reason: Some("Waiting for a routine decision".into()),
         })
         .await
@@ -216,7 +206,6 @@ async fn create_routed_block(
         seat,
         task,
         obligation,
-        generation: owner.fence.generation,
         decision,
         option,
         created_at,
@@ -226,7 +215,7 @@ async fn create_routed_block(
         .submit(RuntimeCommand::CreateDecision(CreateDecisionInput {
             command_id: CommandId::new(),
             actor: Actor::Seat(seat),
-            fence: owner.fence,
+            owner: seat,
             request,
         }))
         .await
@@ -238,14 +227,10 @@ async fn create_routed_block(
                 decision,
                 expected_revision: DecisionRevision::FIRST,
                 actor: Actor::Seat(seat),
-                fence: Some(owner.fence),
+                owner: Some(seat),
                 user_override_reason: None,
             },
         ))
-        .await
-        .unwrap();
-    runtime
-        .release_owner(project, owner.fence, owner_name)
         .await
         .unwrap();
     (decision, option)
@@ -256,7 +241,6 @@ struct DecisionFixture {
     seat: SeatId,
     task: TaskId,
     obligation: QueueItemId,
-    generation: Generation,
     decision: DecisionId,
     option: DecisionOptionId,
     created_at: Timestamp,
@@ -267,7 +251,6 @@ fn decision_request(fixture: &DecisionFixture) -> DecisionRequest {
     let seat = fixture.seat;
     let task = fixture.task;
     let obligation = fixture.obligation;
-    let generation = fixture.generation;
     let decision = fixture.decision;
     let option = fixture.option;
     let created_at = fixture.created_at;
@@ -281,7 +264,6 @@ fn decision_request(fixture: &DecisionFixture) -> DecisionRequest {
             task: Some(task),
             obligation: Some(obligation),
             requester: seat,
-            requester_generation: generation,
         },
         route: vec![
             DecisionRouteHop {
@@ -394,7 +376,7 @@ fn automatic_answer(h: &Harness) -> AnswerDecisionInput {
             proposal: None,
             note: Some("Routine work, reversible action, no external side effect".into()),
         },
-        fence: None,
+        owner: None,
         continuation_wake: Some(h.wake),
     }
 }
@@ -506,19 +488,10 @@ async fn assert_dispatched_continuation(h: &Harness) {
 async fn automatic_resolve_block_answer_commits_and_dispatches_one_continuation() {
     let h = Box::pin(harness()).await;
     let answer = automatic_answer(&h);
-    let receipt = h
-        .runtime
-        .submit(RuntimeCommand::AnswerDecision(answer.clone()))
+    h.runtime
+        .submit(RuntimeCommand::AnswerDecision(answer))
         .await
         .unwrap();
-    assert_eq!(
-        h.runtime
-            .submit(RuntimeCommand::AnswerDecision(answer))
-            .await
-            .unwrap(),
-        receipt,
-        "exact replay returns the original automatic-answer receipt"
-    );
 
     let history = h
         .runtime

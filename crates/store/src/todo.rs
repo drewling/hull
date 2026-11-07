@@ -1,6 +1,6 @@
 use hull_core::{
-    Actor, AggregateId, CommandId, DomainEvent, MAX_TODO_PLAN_SERIALIZED_BYTES, OwnerFence,
-    ProjectId, RunId, Scope, SeatId, Timestamp, TodoItem, TodoPlan, TodoPlanContent, TodoPlanError,
+    Actor, AggregateId, CommandId, DomainEvent, MAX_TODO_PLAN_SERIALIZED_BYTES, ProjectId, RunId,
+    Scope, SeatId, Timestamp, TodoItem, TodoPlan, TodoPlanContent, TodoPlanError,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -14,7 +14,7 @@ pub struct ReplaceSeatTodoPlanInput {
     pub seat: SeatId,
     pub run: RunId,
     pub actor: Actor,
-    pub fence: OwnerFence,
+    pub owner: SeatId,
     pub expected_revision: u64,
     pub content: TodoPlanContent,
 }
@@ -56,27 +56,25 @@ impl Store {
         })
     }
 
-    /// Reads another seat's plan for the active project lead in the live owner generation.
+    /// Reads another seat's plan for the active project lead.
     ///
-    /// Lead authorization, owner fencing, target membership, and plan loading share one read
+    /// Run ownership, lead authorization, target membership, and plan loading share one read
     /// transaction so a transfer cannot produce a mixed authorization snapshot.
     ///
     /// # Errors
-    /// Returns `TodoNotAuthorized` for a stale/non-lead owner or project mismatch, `SeatNotFound`
+    /// Returns `TodoNotAuthorized` for a non-lead owner or project mismatch, `SeatNotFound`
     /// for a target outside the project, or a storage/projection error.
     pub fn get_seat_todo_plan_for_project_lead(
         &self,
         run: RunId,
-        fence: OwnerFence,
+        owner: SeatId,
         project: ProjectId,
         target_seat: SeatId,
     ) -> Result<TodoPlan, StoreError> {
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
-            let run_project = crate::validate_run_owner_fence(&transaction, run, fence)?;
-            if run_project != project
-                || !crate::project_lead::lead_matches(&transaction, project, fence.seat)?
-            {
+            crate::validate_run_owner(&transaction, run, project, owner)?;
+            if !crate::project_lead::lead_matches(&transaction, project, owner)? {
                 return Err(StoreError::TodoNotAuthorized);
             }
             crate::validate_project_seat(&transaction, project, target_seat)?;
@@ -86,15 +84,15 @@ impl Store {
         })
     }
 
-    /// Atomically replaces one seat's todo plan, typed journal event, and replay receipt.
+    /// Atomically replaces one seat's todo plan and typed journal event.
     ///
-    /// The live run fence authorizes the seat. An exact command replay is returned before the
-    /// current plan revision is checked.
+    /// The live run owner authorizes the seat, and the expected plan revision is checked before
+    /// any mutation.
     ///
     /// # Errors
     ///
-    /// Returns an error when the plan is invalid, the fence is stale, the expected revision does
-    /// not match, the command conflicts with a prior payload, or persistence fails.
+    /// Returns an error when the plan is invalid, the run owner is invalid, the expected revision does
+    /// not match, or persistence fails.
     pub fn replace_seat_todo_plan(
         &self,
         input: ReplaceSeatTodoPlanInput,
@@ -106,35 +104,13 @@ impl Store {
                 TodoPlanError::SerializedPlanTooLarge => StoreError::TodoPlanTooLarge,
                 source => StoreError::caused(StoreError::InvalidTodoPlan, source),
             })?;
-        let hash = crate::payload_hash(
-            "replace_seat_todo_plan",
-            &(
-                input.project,
-                input.seat,
-                input.run,
-                input.actor,
-                input.fence,
-                input.expected_revision,
-                &input.content,
-            ),
-        )?;
         self.with_connection(move |connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) =
-                crate::replay_receipt::<CommitReceipt>(&transaction, input.command_id, &hash)?
-            {
-                let plan = load_plan(&transaction, input.project, input.seat)?;
-                return Ok(SeatTodoPlanCommit { receipt, plan });
-            }
-
-            if input.actor != Actor::Seat(input.seat)
-                || input.fence.seat != input.seat
-                || crate::validate_run_owner_fence(&transaction, input.run, input.fence)?
-                    != input.project
-            {
+            if input.actor != Actor::Seat(input.seat) || input.owner != input.seat {
                 return Err(StoreError::TodoNotAuthorized);
             }
+            crate::validate_run_owner(&transaction, input.run, input.project, input.owner)?;
             input.content.validate().map_err(|source| match source {
                 TodoPlanError::SerializedPlanTooLarge => StoreError::TodoPlanTooLarge,
                 source => StoreError::caused(StoreError::InvalidTodoPlan, source),
@@ -189,7 +165,6 @@ impl Store {
                 task: None,
                 queue_item: None,
             };
-            crate::save_receipt(&transaction, &hash, &receipt)?;
             transaction.commit()?;
             Ok(SeatTodoPlanCommit { receipt, plan })
         })

@@ -5,7 +5,7 @@ use hull_core::{
 use rusqlite::{Transaction, TransactionBehavior};
 use std::collections::HashSet;
 
-use crate::{CommitReceipt, Store, StoreError, append_event_with_scope};
+use crate::{Store, StoreError, append_event_with_scope};
 
 // The previous bounded scan admitted any single event up to its 32 MiB total byte ceiling.
 // Keep that compatibility bound while streaming an otherwise unbounded journal.
@@ -34,7 +34,7 @@ impl Store {
         clippy::needless_pass_by_value,
         reason = "The owned presence command is consumed by the Store's transactional event write."
     )]
-    pub fn set_presence(&self, input: SetPresenceInput) -> Result<CommitReceipt, StoreError> {
+    pub fn set_presence(&self, input: SetPresenceInput) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -69,15 +69,8 @@ impl Store {
                 _ => return Err(StoreError::AwayPolicyConflict),
             };
             let Some((interval_id, starting)) = transition else {
-                let receipt = CommitReceipt {
-                    command_id: input.command_id,
-                    first_cursor: None,
-                    last_cursor: None,
-                    task: None,
-                    queue_item: None,
-                };
                 transaction.commit()?;
-                return Ok(receipt);
+                return Ok(());
             };
             let revision = current.revision.next().ok_or(StoreError::MalformedRecord)?;
             let change = if starting {
@@ -93,7 +86,7 @@ impl Store {
             };
             // The event's aggregate version is the checked policy revision. AwayPolicy has no ID,
             // so do not use next_aggregate_version(kind, id), whose JSON id lookup cannot match it.
-            let event_cursor = append_event_with_scope(
+            append_event_with_scope(
                 &transaction,
                 JournalScope::OwnerGlobal,
                 AggregateId::AwayPolicy,
@@ -102,15 +95,8 @@ impl Store {
                 input.actor,
                 DomainEvent::AwayPolicyChanged { change },
             )?;
-            let receipt = CommitReceipt {
-                command_id: input.command_id,
-                first_cursor: Some(event_cursor),
-                last_cursor: Some(event_cursor),
-                task: None,
-                queue_item: None,
-            };
             transaction.commit()?;
-            Ok(receipt)
+            Ok(())
         })
     }
 
@@ -366,7 +352,7 @@ mod tests {
             })
             .unwrap();
         let second_interval = AwayIntervalId::new();
-        let second_start = store
+        store
             .set_presence(SetPresenceInput {
                 command_id: CommandId::new(),
                 actor: Actor::User,
@@ -380,11 +366,8 @@ mod tests {
         let connection = rusqlite::Connection::open(&database).unwrap();
         connection
             .execute(
-                "UPDATE events SET payload=json_set(payload,'$.event.data.change.interval',?1) WHERE cursor=?2",
-                params![
-                    first_interval.to_string(),
-                    i64::try_from(second_start.first_cursor.unwrap().get()).unwrap(),
-                ],
+                "UPDATE events SET payload=json_set(payload,'$.event.data.change.interval',?1) WHERE json_extract(payload,'$.event.data.change.interval')=?2",
+                params![first_interval.to_string(), second_interval.to_string()],
             )
             .unwrap();
         drop(connection);

@@ -205,7 +205,7 @@ pub(super) fn validate_tool_backend(
 #[cfg(test)]
 mod validation_tests {
     use super::*;
-    use hull_core::{Generation, OwnerFence, ProjectId, RunId, Scope, SeatId, TaskId, ToolCallId};
+    use hull_core::{ProjectId, RunId, Scope, SeatId, TaskId, ToolCallId};
     use serde_json::json;
     use std::path::PathBuf;
 
@@ -216,7 +216,7 @@ mod validation_tests {
             RunId::new(),
             TaskId::new(),
             Scope::new(project, None, None).expect("valid project scope"),
-            OwnerFence::new(SeatId::new(), Generation::FIRST),
+            SeatId::new(),
             Vec::new(),
         );
         let large_text = "x".repeat(1024 * 1024 + 1);
@@ -245,7 +245,7 @@ mod validation_tests {
             RunId::new(),
             TaskId::new(),
             Scope::new(project, None, None).expect("valid project scope"),
-            OwnerFence::new(SeatId::new(), Generation::FIRST),
+            SeatId::new(),
             Vec::new(),
         );
         let call = ToolCall::new(ToolCallId::new(), "project.create_own_routine", json!({}))
@@ -258,7 +258,7 @@ mod validation_tests {
             RunId::new(),
             TaskId::new(),
             Scope::new(ProjectId::new(), None, None).expect("valid foreign project scope"),
-            OwnerFence::new(SeatId::new(), Generation::FIRST),
+            SeatId::new(),
             Vec::new(),
         );
         assert!(matches!(
