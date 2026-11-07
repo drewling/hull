@@ -1,4 +1,5 @@
-use super::{MAX_PROVIDER_HTTP_ERROR_MESSAGE_CHARS, SafeProviderHttpErrorMessage};
+use super::super::SafeProviderHttpErrorMessage;
+use super::super::safe_message::MAX_PROVIDER_HTTP_ERROR_MESSAGE_CHARS;
 
 #[test]
 fn provider_http_error_message_keeps_only_allowlisted_structure_and_reason() {
