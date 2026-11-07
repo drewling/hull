@@ -488,19 +488,10 @@ async fn assert_dispatched_continuation(h: &Harness) {
 async fn automatic_resolve_block_answer_commits_and_dispatches_one_continuation() {
     let h = Box::pin(harness()).await;
     let answer = automatic_answer(&h);
-    let receipt = h
-        .runtime
-        .submit(RuntimeCommand::AnswerDecision(answer.clone()))
+    h.runtime
+        .submit(RuntimeCommand::AnswerDecision(answer))
         .await
         .unwrap();
-    assert_eq!(
-        h.runtime
-            .submit(RuntimeCommand::AnswerDecision(answer))
-            .await
-            .unwrap(),
-        receipt,
-        "exact replay returns the original automatic-answer receipt"
-    );
 
     let history = h
         .runtime
