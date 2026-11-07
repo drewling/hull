@@ -4,7 +4,7 @@ use crate::{
     generation_setup::{PreparedGenerationRoutes, RoutePreparationInput},
 };
 use hull_core::{
-    ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, ContentBlock, ContentHash,
+    AttemptId, AttemptRouteSnapshot, AttemptState, ContentBlock, ContentHash,
     EventCursor, Message, MessageId, Role, RunContext, RunState, SourceRevision,
 };
 use hull_store::{CommitReceipt, GeneratePayloadHashV1, OwnerLease, ProjectLeadState};
@@ -88,7 +88,7 @@ struct FirstAdmissionInput {
     expiry: hull_core::Timestamp,
     wake_admission: Option<hull_store::WakeGenerateAdmission>,
     seat_model_admission: Option<hull_store::SeatModelAdmission>,
-    initial_user_turn: Option<ArtifactRef>,
+    initial_user_turn: Option<Message>,
 }
 
 struct FirstAdmission(Box<AdmissionState>);
@@ -578,7 +578,7 @@ async fn prepare_retry_admission(
     let (transcript_history, transcript_snapshot) = runtime
         .load_transcript_history_with_snapshot(input.run)
         .await?;
-    let prior_transcript_sequence = transcript_snapshot.high_water.unwrap_or_default();
+    let prior_transcript_sequence = transcript_snapshot;
     let holder = routes.admission_holder.clone();
     let expiry = routes.expiry;
     let owner = input.owner;
@@ -623,20 +623,7 @@ async fn prepare_first_admission(
     } else {
         None
     };
-    let initial_user_turn = match initial_user_turn_message.as_ref() {
-        Some(message) => Some(
-            runtime
-                .write_transcript_artifact(
-                    input.scope.project(),
-                    input.run,
-                    input.attempt,
-                    1,
-                    message,
-                )
-                .await?,
-        ),
-        None => None,
-    };
+    let initial_user_turn = initial_user_turn_message.clone();
     let prior_transcript_sequence = u64::from(initial_user_turn.is_some());
     let admission_input = FirstAdmissionInput {
         payload_hash,
@@ -739,7 +726,7 @@ fn admit_first_generate(
             expiry,
             &wake,
         )
-    } else if let Some(artifact) = initial_user_turn {
+    } else if let Some(message) = initial_user_turn {
         store.admit_seat_message_generate(
             command_id,
             &payload_hash,
@@ -751,7 +738,7 @@ fn admit_first_generate(
             owner,
             &holder,
             expiry,
-            &artifact,
+            &message,
         )
     } else {
         store.admit_generate(

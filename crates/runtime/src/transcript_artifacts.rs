@@ -2,8 +2,8 @@
 
 use crate::{Runtime, RuntimeError};
 use hull_core::{
-    ArtifactRef, AttemptId, CommandId, ContentBlock, ContentHash, Message, OwnerFence, ProjectId,
-    ProjectRelativePath, Role, RunId, ToolOutcome, TranscriptRecord,
+    ArtifactRef, ContentBlock, ContentHash, Message, OwnerFence, ProjectId, ProjectRelativePath,
+    Role, RunId, ToolOutcome, TranscriptRecord,
 };
 use std::{
     collections::HashSet,
@@ -11,27 +11,6 @@ use std::{
     io::Write,
     path::Path,
 };
-
-struct TranscriptWriteRequest {
-    project: ProjectId,
-    run: RunId,
-    attempt: AttemptId,
-    sequence: u64,
-    message: Message,
-    fence: OwnerFence,
-    require_current_owner: bool,
-}
-
-pub(super) struct ManualCompactionSummaryWriteRequest {
-    pub(super) project: ProjectId,
-    pub(super) run: RunId,
-    pub(super) attempt: AttemptId,
-    pub(super) sequence: u64,
-    pub(super) message: Message,
-    pub(super) current_owner: OwnerFence,
-    pub(super) source_owner: OwnerFence,
-    pub(super) expected_source: hull_store::ContextTranscriptSnapshot,
-}
 
 impl Runtime {
     pub(super) async fn load_completed_chat_history(
@@ -56,10 +35,7 @@ impl Runtime {
                 )?;
                 history.extend(input.messages);
                 for transcript in source.transcripts() {
-                    history.push(read_transcript(
-                        &artifact_root.join(transcript.artifact.path.as_str()),
-                        &transcript.artifact.content_hash,
-                    )?);
+                    history.push(transcript.message.clone());
                 }
             }
             let hook_call_ids = crate::hook_runtime::hook_audit_call_ids(&history);
@@ -81,153 +57,59 @@ impl Runtime {
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn persist_transcript(
         &self,
-        project: ProjectId,
+        _project: ProjectId,
         run: RunId,
-        attempt: AttemptId,
-        sequence: u64,
+        attempt: hull_core::AttemptId,
+        _sequence: u64,
         message: Message,
-        fence: OwnerFence,
+        _fence: OwnerFence,
         _operation: ProjectId,
-    ) -> Result<ArtifactRef, RuntimeError> {
-        self.persist_transcript_with_owner_check(TranscriptWriteRequest {
-            project,
-            run,
-            attempt,
-            sequence,
-            message,
-            fence,
-            require_current_owner: false,
-        })
-        .await
+    ) -> Result<(), RuntimeError> {
+        self.store_call(move |store| store.append_transcript(run, attempt, message))
+            .await
     }
 
     pub(super) async fn persist_compaction_summary(
         &self,
-        project: ProjectId,
+        _project: ProjectId,
         run: RunId,
-        attempt: AttemptId,
-        sequence: u64,
+        attempt: hull_core::AttemptId,
+        _sequence: u64,
         message: Message,
-        fence: OwnerFence,
-    ) -> Result<ArtifactRef, RuntimeError> {
-        self.persist_transcript_with_owner_check(TranscriptWriteRequest {
-            project,
-            run,
-            attempt,
-            sequence,
-            message,
-            fence,
-            require_current_owner: true,
-        })
-        .await
+        _fence: OwnerFence,
+    ) -> Result<(), RuntimeError> {
+        self.store_call(move |store| store.append_transcript(run, attempt, message))
+            .await
     }
 
     pub(super) async fn persist_manual_compaction_summary(
         &self,
-        request: ManualCompactionSummaryWriteRequest,
-    ) -> Result<ArtifactRef, RuntimeError> {
-        let ManualCompactionSummaryWriteRequest {
-            project,
-            run,
-            attempt,
-            sequence,
-            message,
-            current_owner,
-            source_owner,
-            expected_source,
-        } = request;
-        let bytes = serde_json::to_vec(&message).map_err(artifact_write_cause)?;
-        let path = ProjectRelativePath::new(format!(
-            "{project}/transcripts/{run}-{attempt}-{sequence}.json"
-        ))
-        .map_err(artifact_write_cause)?;
-        let full_path = self.inner.artifact_root.join(path.as_str());
-        let artifact = ArtifactRef {
-            path,
-            content_hash: ContentHash::sha256(&bytes),
-            media_type: Some("application/json".to_owned()),
-        };
-        tokio::task::spawn_blocking(move || write_artifact(&full_path, &bytes))
+        run: RunId,
+        attempt: hull_core::AttemptId,
+        message: Message,
+    ) -> Result<(), RuntimeError> {
+        self.store_call(move |store| store.append_transcript(run, attempt, message))
             .await
-            .map_err(RuntimeError::StoreWorkerFailedCause)??;
-        self.store_call(move |store| {
-            store.commit_manual_compaction_summary(
-                hull_store::CommitManualCompactionSummaryInput {
-                    command_id: CommandId::new(),
-                    run,
-                    attempt,
-                    artifact: artifact.clone(),
-                    sequence,
-                    current_owner,
-                    source_owner,
-                    expected_source,
-                },
-            )?;
-            Ok(artifact)
-        })
-        .await
     }
 
-    async fn persist_transcript_with_owner_check(
-        &self,
-        request: TranscriptWriteRequest,
-    ) -> Result<ArtifactRef, RuntimeError> {
-        let TranscriptWriteRequest {
-            project,
-            run,
-            attempt,
-            sequence,
-            message,
-            fence,
-            require_current_owner,
-        } = request;
-        let artifact = self
-            .write_transcript_artifact(project, run, attempt, sequence, &message)
-            .await?;
-        self.store_call(move |store| {
-            if require_current_owner {
-                store.commit_transcript_for_current_owner(
-                    CommandId::new(),
-                    run,
-                    artifact.clone(),
-                    sequence,
-                    fence,
-                )?;
-            } else {
-                store.commit_transcript(
-                    CommandId::new(),
-                    run,
-                    artifact.clone(),
-                    sequence,
-                    fence,
-                )?;
-            }
-            Ok(artifact)
-        })
-        .await
-    }
-
-    pub(super) async fn write_transcript_artifact(
+    pub(super) async fn write_message_artifact(
         &self,
         project: ProjectId,
         run: RunId,
-        attempt: AttemptId,
         sequence: u64,
         message: &Message,
     ) -> Result<ArtifactRef, RuntimeError> {
         let bytes = serde_json::to_vec(message).map_err(artifact_write_cause)?;
-        let path = ProjectRelativePath::new(format!(
-            "{project}/transcripts/{run}-{attempt}-{sequence}.json"
-        ))
-        .map_err(artifact_write_cause)?;
+        let path = ProjectRelativePath::new(format!("{project}/transcripts/{run}-{sequence}.json"))
+            .map_err(artifact_write_cause)?;
         let full_path = self.inner.artifact_root.join(path.as_str());
-        let hash = ContentHash::sha256(&bytes);
+        let content_hash = ContentHash::sha256(&bytes);
         tokio::task::spawn_blocking(move || write_artifact(&full_path, &bytes))
             .await
             .map_err(RuntimeError::StoreWorkerFailedCause)??;
         Ok(ArtifactRef {
             path,
-            content_hash: hash,
+            content_hash,
             media_type: Some("application/json".to_owned()),
         })
     }
@@ -245,45 +127,22 @@ impl Runtime {
     pub(super) async fn load_transcript_history_with_snapshot(
         &self,
         run: RunId,
-    ) -> Result<(Vec<Message>, hull_store::ContextTranscriptSnapshot), RuntimeError> {
-        let (transcripts, snapshot) = self
-            .store_call(move |store| store.context_transcripts_with_snapshot(run))
+    ) -> Result<(Vec<Message>, u64), RuntimeError> {
+        let records = self
+            .store_call(move |store| store.transcripts_for_run(run))
             .await?;
-        let artifact_root = self.inner.artifact_root.clone();
-        let history = tokio::task::spawn_blocking(move || {
-            transcripts
-                .into_iter()
-                .map(|transcript| {
-                    read_transcript(
-                        &artifact_root.join(transcript.artifact.path.as_str()),
-                        &transcript.artifact.content_hash,
-                    )
-                })
-                .collect::<Result<Vec<_>, RuntimeError>>()
-        })
-        .await
-        .map_err(RuntimeError::StoreWorkerFailedCause)??;
-        Ok((history, snapshot))
+        let high_water = records.last().map_or(0, |record| record.sequence);
+        Ok((
+            records.into_iter().map(|record| record.message).collect(),
+            high_water,
+        ))
     }
 
     pub(super) async fn load_transcript_records(
         &self,
         records: Vec<TranscriptRecord>,
     ) -> Result<Vec<Message>, RuntimeError> {
-        let artifact_root = self.inner.artifact_root.clone();
-        tokio::task::spawn_blocking(move || {
-            records
-                .into_iter()
-                .map(|record| {
-                    read_transcript(
-                        &artifact_root.join(record.artifact.path.as_str()),
-                        &record.artifact.content_hash,
-                    )
-                })
-                .collect()
-        })
-        .await
-        .map_err(RuntimeError::StoreWorkerFailedCause)?
+        Ok(records.into_iter().map(|record| record.message).collect())
     }
 }
 
@@ -331,10 +190,12 @@ fn artifact_write_cause(error: impl std::error::Error + Send + Sync + 'static) -
     RuntimeError::ArtifactWriteCause(Box::new(error))
 }
 
+#[cfg(test)]
 fn transcript_read_cause(error: impl std::error::Error + Send + Sync + 'static) -> RuntimeError {
     RuntimeError::TranscriptReadCause(Box::new(error))
 }
 
+#[cfg(test)]
 pub(super) fn read_transcript(
     path: &Path,
     expected_hash: &ContentHash,

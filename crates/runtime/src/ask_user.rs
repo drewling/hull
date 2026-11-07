@@ -394,23 +394,11 @@ fn build_decision_request(
 }
 
 async fn load_run_artifacts(
-    artifact_root: PathBuf,
+    _artifact_root: PathBuf,
     records: Vec<hull_core::TranscriptRecord>,
 ) -> Result<Vec<ArtifactRef>, ()> {
-    tokio::task::spawn_blocking(move || {
-        let mut messages = Vec::with_capacity(records.len());
-        for record in records {
-            let message = crate::transcript_artifacts::read_transcript(
-                &artifact_root.join(record.artifact.path.as_str()),
-                &record.artifact.content_hash,
-            )
-            .map_err(|_| ())?;
-            messages.push(message);
-        }
-        Ok(crate::transcript_artifacts::image_artifacts(&messages))
-    })
-    .await
-    .map_err(|_| ())?
+    let messages = records.into_iter().map(|record| record.message).collect::<Vec<_>>();
+    Ok(crate::transcript_artifacts::image_artifacts(&messages))
 }
 
 async fn load_run_artifacts_for_run(
