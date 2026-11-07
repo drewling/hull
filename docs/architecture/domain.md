@@ -53,7 +53,7 @@ Queue states are conceptually pending, claimed, blocked and terminal. Terminal r
 
 Run lifecycle is conceptually starting, running, stopping, suspended/recoverable and terminal. Provider health and blocked work are separate dimensions, not dozens of combinations in one status enum. Idle seat shutdown ends the live occupant, not its seat, task or continuity state.
 
-Removing seat take-control, hand-back and held delivery is the product direction (Tayo, 2026-11-06), not shipped behavior: Store still enforces human-control admission fences and held-delivery handling. In the ordinary, unheld path, messages sent while a seat is running queue for its next turn. Automatic messages and Inbox answers never write into or clear a user's unsent composer draft. Stop work stays a separate operation.
+Removing seat take-control and hand-back is the product direction (Tayo, 2026-11-06). PR #1976 removed Store's held-delivery persistence and admission path. Store still guards automatic admission against paused delivery, an acquired control session and active human-control state. Otherwise, messages sent while a seat is running queue for its next turn. Automatic messages and Inbox answers never write into or clear a user's unsent composer draft. Stop work stays a separate operation.
 
 `Runtime::send_message_to_seat` is the target shared path, not the current implementation. Active-seat chat currently uses `Runtime::deliver_seat_message_with_seat_model_selection`, while idle-seat chat starts through App bootstrap. See [seat view integration](seat-view-ui.md) for the remaining callers and migration boundary.
 
