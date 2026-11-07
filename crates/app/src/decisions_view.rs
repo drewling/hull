@@ -1,6 +1,9 @@
 //! Native inbox. Presentation is disposable, every answer goes through Runtime.
 mod answer;
-use answer::*;
+use answer::{
+    ConfirmationKeyAction, confirmation_key_action, default_accept_payload, footer_can_answer,
+    manual_answer_payload, option_payloads,
+};
 mod detail;
 mod keyboard;
 mod loading;
