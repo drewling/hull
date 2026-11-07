@@ -513,30 +513,40 @@ impl AppShell {
         });
     }
 
+    fn prepare_no_project_open_folder_focus(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.snapshot.screen != AppScreen::NoProject
+            || self.selected_index.is_some()
+            || (self.destination != AppDestination::ProjectHome && !self.destination.is_inbox())
+        {
+            return;
+        }
+
+        self.no_project_open_folder_focus = window
+            .with_id(widgets::NO_PROJECT_OPEN_FOLDER_SCOPE_ID, |window| {
+                window.with_id(std::any::type_name::<Button>(), |window| {
+                    window.use_keyed_state(
+                        widgets::NO_PROJECT_OPEN_FOLDER_BUTTON_ID,
+                        cx,
+                        |_, cx| cx.focus_handle().tab_stop(true),
+                    )
+                })
+            })
+            .read(cx)
+            .clone();
+        self.schedule_no_project_open_folder_focus(window, cx);
+    }
+
     fn render_main_content(
         &mut self,
         theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        if self.snapshot.screen == AppScreen::NoProject
-            && self.selected_index.is_none()
-            && (self.destination == AppDestination::ProjectHome || self.destination.is_inbox())
-        {
-            self.no_project_open_folder_focus = window
-                .with_id(widgets::NO_PROJECT_OPEN_FOLDER_SCOPE_ID, |window| {
-                    window.with_id(std::any::type_name::<Button>(), |window| {
-                        window.use_keyed_state(
-                            widgets::NO_PROJECT_OPEN_FOLDER_BUTTON_ID,
-                            cx,
-                            |_, cx| cx.focus_handle().tab_stop(true),
-                        )
-                    })
-                })
-                .read(cx)
-                .clone();
-            self.schedule_no_project_open_folder_focus(window, cx);
-        }
+        self.prepare_no_project_open_folder_focus(window, cx);
         if self.destination == AppDestination::HullConversation {
             if self.hull_conversation.is_none()
                 && let Some(error) = self.runtime_startup_error.clone()
