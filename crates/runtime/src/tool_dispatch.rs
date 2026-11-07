@@ -17,7 +17,7 @@ use crate::{
 };
 use hull_core::{
     AttemptId, CommandId, ContentHash, EffectId, McpCall, ProjectId, ProjectRelativePath,
-    RunContext, Timestamp, ToolCall, ToolCallNoDispatchOutcome, ToolOutcome,
+    RunContext, ToolCall, ToolCallNoDispatchOutcome, ToolOutcome,
 };
 use hull_mcp::{EffectBroker, InvocationError, McpError, McpSession};
 use hull_providers::ProviderError;
@@ -256,9 +256,7 @@ impl Runtime {
                     attempt,
                     schema: &registration.schema().schema,
                     call: call.clone(),
-                    sequence: transcript_sequence,
                     cancellation: cancellation.clone(),
-                    operation,
                     retry_state,
                 })
                 .await;
@@ -463,7 +461,6 @@ impl Runtime {
             let effect_for_dispatch = effect;
             let admission = self
                 .store_call(move |store| {
-                    store.validate_owner(fence, Timestamp::from_utc(chrono::Utc::now()))?;
                     store.mark_effect_dispatched(CommandId::new(), effect_for_dispatch, fence)
                 })
                 .await;
