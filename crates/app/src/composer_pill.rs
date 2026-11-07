@@ -413,8 +413,7 @@ impl ComposerPill {
         if let Some(handler) = handler {
             let accessibility_label = label
                 .strip_prefix("Seat · ")
-                .map(|name| format!("Seat, {name}"))
-                .unwrap_or_else(|| format!("Choose {label}"));
+                .map_or_else(|| format!("Choose {label}"), |name| format!("Seat, {name}"));
             let visible_label = crate::format::ellipsize(&label, CHIP_LABEL_MAX_CHARS);
             let key_handler = handler.clone();
             let button = Button::new(id.clone())
