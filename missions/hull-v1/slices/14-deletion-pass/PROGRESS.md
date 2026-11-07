@@ -1,6 +1,7 @@
 # Progress: Slice 14 Deletion pass
 
 Status: active. Target: 50k+ Rust lines removed.
+Provider adapter tests are split into streaming and request error modules without behavior changes.
 Runtime user model facade ingestion tests are split into a module without behavior changes.
 
 Context compaction Runtime tests are split into manual, retry and generation modules; behavior is unchanged.
