@@ -68,7 +68,7 @@ impl Runtime {
                     return Err(McpError::Broker("Runtime scope validation failed".into()));
                 }
                 let run = request.context.run;
-                let fence = request.context.owner;
+                let owner = request.context.owner;
                 let call_id = request.call.id();
                 let tool_name = request.call.name().to_owned();
                 intent_attempted.store(true, Ordering::Release);
@@ -82,7 +82,7 @@ impl Runtime {
                             call_id,
                             &tool_name,
                             arguments_hash,
-                            fence,
+                            owner,
                         )
                     })
                     .await
@@ -95,7 +95,7 @@ impl Runtime {
                 dispatch_attempted.store(true, Ordering::Release);
                 let admission = runtime
                     .store_call(move |store| {
-                        store.mark_effect_dispatched(CommandId::new(), effect, fence)
+                        store.mark_effect_dispatched(CommandId::new(), effect, owner)
                     })
                     .await;
                 if admission.is_err() {

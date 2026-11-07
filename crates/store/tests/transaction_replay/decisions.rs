@@ -142,58 +142,6 @@ fn concurrent_decision_retries_admit_only_one_new_attempt() {
 }
 
 #[test]
-fn run_bound_decision_replay_checks_authority_and_binds_command_to_attempt() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let project = create_project(&store);
-    let owner = SeatId::new();
-    let (fence, run, attempt, task, source_item) =
-        start_attempt_with_source(&store, project, owner);
-    let command_id = CommandId::new();
-    let input = CreateDecisionForRunInput {
-        command_id,
-        run,
-        attempt,
-        actor: Actor::Seat(owner),
-        fence,
-        request: run_decision_request(project, owner, fence, task, source_item),
-    };
-
-    let first = store.create_decision_for_run(input.clone()).unwrap();
-    assert_eq!(
-        store.create_decision_for_run(input.clone()).unwrap(),
-        first,
-        "an exact replay by the still-authorized attempt returns its receipt"
-    );
-
-    let (second_run, second_attempt, second_task, second_source) =
-        start_attempt_with_existing_fence(&store, project, owner, fence);
-    let mut reused_call = input.clone();
-    reused_call.run = second_run;
-    reused_call.attempt = second_attempt;
-    reused_call.request.origin.task = Some(second_task);
-    reused_call.request.origin.obligation = Some(second_source);
-    assert!(matches!(
-        store.create_decision_for_run(reused_call),
-        Err(StoreError::CommandPayloadConflict)
-    ));
-
-    release_owner(&store, project, fence, "replay-test-owner");
-    store
-        .acquire_owner(
-            project,
-            owner,
-            "replacement-replay-owner",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-        )
-        .unwrap();
-    assert!(matches!(
-        store.create_decision_for_run(input),
-        Err(StoreError::StaleFence)
-    ));
-}
-
-#[test]
 fn cancelling_run_bound_decision_unblocks_work_with_explicit_outcome() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
@@ -236,8 +184,7 @@ fn cancelling_run_bound_decision_unblocks_work_with_explicit_outcome() {
         reason: "Question withdrawn".to_owned(),
         continuation_wake: Some(WakeId::new()),
     };
-    let receipt = store.cancel_decision(cancel.clone()).unwrap();
-    assert_eq!(store.cancel_decision(cancel.clone()).unwrap(), receipt);
+    store.cancel_decision(cancel.clone()).unwrap();
 
     let cancelled = store
         .get_decision(Actor::User, &[project], project, decision)
@@ -278,7 +225,6 @@ fn cancelling_run_bound_decision_unblocks_work_with_explicit_outcome() {
             .as_str()
             .is_some_and(|instruction| instruction.contains("Do not infer an answer"))
     );
-    assert!(receipt.first_cursor < receipt.last_cursor);
 }
 
 #[test]

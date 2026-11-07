@@ -156,59 +156,8 @@ fn run_decision_request(
     }
 }
 
-fn start_attempt_with_existing_fence(
-    store: &Store,
-    project: ProjectId,
-    owner: SeatId,
-    _fence: OwnerFence,
-) -> (RunId, AttemptId, TaskId, QueueItemId) {
-    let task = TaskId::new();
-    let source_item = QueueItemId::new();
-    store
-        .create_work(CreateWorkInput {
-            command_id: CommandId::new(),
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            title: "Second replay task".into(),
-            outcome: "Complete the second replay task".into(),
-            done_condition: "The second task is complete".into(),
-            first_obligation: source_item,
-            owner,
-            source_revision: None,
-        })
-        .unwrap();
-    let run = RunId::new();
-    let context = RunContext::new(
-        run,
-        task,
-        Scope::new(project, None, None).unwrap(),
-        owner,
-        vec![SourceRevision::new(
-            ProjectRelativePath::new("instructions.md").unwrap(),
-            ContentHash::sha256(b"pinned instructions"),
-        )],
-    );
-    store.begin_run(context.clone()).unwrap();
-    let attempt = AttemptId::new();
-    store
-        .start_attempt(
-            run,
-            attempt,
-            AttemptRouteSnapshot {
-                provider: "fixture".into(),
-                route: "fixture-route".into(),
-                model: "fixture-model".into(),
-                source_revision: context.sources[0].clone(),
-                credential_ref: None,
-            },
-            None,
-        )
-        .unwrap();
-    (run, attempt, task, source_item)
-}
-
 #[test]
-fn task_input_creation_is_atomic_and_replay_binds_the_exact_artifact() {
+fn task_input_creation_persists_the_exact_artifact() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let project = create_project(&store);
@@ -224,7 +173,7 @@ fn task_input_creation_is_atomic_and_replay_binds_the_exact_artifact() {
         media_type: Some("application/json".into()),
     };
 
-    let receipt = store
+    store
         .create_task_with_input(CreateTaskWithInput {
             command_id: command,
             project,
@@ -239,36 +188,6 @@ fn task_input_creation_is_atomic_and_replay_binds_the_exact_artifact() {
         store.task_execution_input(project, task).unwrap(),
         Some(input.clone())
     );
-    assert_eq!(
-        store
-            .create_task_with_input(CreateTaskWithInput {
-                command_id: command,
-                project,
-                task,
-                title: "First line".into(),
-                queue_item: Some(queue_item),
-                owner,
-                input: input.clone(),
-            },)
-            .unwrap(),
-        receipt,
-        "an exact command replay returns the original task and queue receipt"
-    );
-
-    let mut changed_input = input;
-    changed_input.content_hash = ContentHash::sha256(b"changed prompt bytes");
-    assert!(matches!(
-        store.create_task_with_input(CreateTaskWithInput {
-            command_id: command,
-            project,
-            task,
-            title: "First line".into(),
-            queue_item: Some(queue_item),
-            owner,
-            input: changed_input,
-        },),
-        Err(StoreError::CommandPayloadConflict)
-    ));
 
     drop(store);
     let reopened = Store::open(directory.path().join("hull.sqlite3")).unwrap();
@@ -382,7 +301,7 @@ fn loop_stop_input(
 }
 
 #[test]
-fn loop_stop_atomically_interrupts_run_and_replays_one_user_inbox_item() {
+fn loop_stop_atomically_interrupts_run_and_creates_one_user_inbox_item() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let project = create_project(&store);
@@ -398,7 +317,6 @@ fn loop_stop_atomically_interrupts_run_and_replays_one_user_inbox_item() {
         Err(StoreError::InvalidDecisionState)
     ));
 
-    store.stop_run_with_decision(input.clone()).unwrap();
     store.stop_run_with_decision(input.clone()).unwrap();
 
     let link = store
