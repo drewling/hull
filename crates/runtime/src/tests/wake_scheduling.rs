@@ -720,7 +720,6 @@ async fn make_wake_idle_fixture(root: &Path) -> WakeIdleFixture {
                 successor_item,
                 target,
                 QueueItemCloseReason::Completed,
-                target,
             )
         })
         .await
