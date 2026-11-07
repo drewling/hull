@@ -346,18 +346,6 @@ impl SeatView {
             .map(|(_, _, message)| message.clone())
     }
 
-    fn composer_control_feedback(&self) -> super::ControlSendFeedback {
-        super::control_send_feedback(
-            self.control,
-            matches!(
-                &self.seat.current_task,
-                hull_core::ViewAvailability::Available(Some(_))
-            ),
-            super::unknown_run_blocks_send(&self.seat.current_run),
-            &self.seat.display_name,
-        )
-    }
-
     fn model_load_disabled_reason(
         model_picker: &crate::shell::runtime_data::model_picker::ModelPicker,
     ) -> Option<String> {
@@ -368,8 +356,11 @@ impl SeatView {
     }
 
     fn composer_pill(&mut self, window: &mut Window, cx: &mut Context<Self>) -> ComposerPill {
-        let feedback = self.composer_control_feedback();
         let is_run_unknown = super::unknown_run_blocks_send(&self.seat.current_run);
+        let has_active_task = matches!(
+            &self.seat.current_task,
+            hull_core::ViewAvailability::Available(Some(_))
+        );
         let (voice_state, voice_status) = self.voice_presentation(cx);
         let voice_unavailable = self.voice_model_availability.is_missing();
         self.model_picker.update(cx, |picker, cx| {
@@ -419,17 +410,17 @@ impl SeatView {
             error: if has_recovery_notice {
                 None
             } else {
-                feedback
-                    .inline_notice
-                    .or_else(|| self.composer_error.clone())
+                self.composer_error
+                    .clone()
                     .or_else(|| self.active_stop_error())
                     .or_else(|| model_picker.error.clone())
             },
             send_disabled_reason: if is_run_unknown {
-                feedback.disabled_reason.clone()
+                Some(super::unknown_run_send_message(&self.seat.display_name))
+            } else if has_active_task && self.control != ControlPresentation::YouHaveControl {
+                Some("This seat is working. Sending is paused.".to_owned())
             } else {
                 Self::model_load_disabled_reason(model_picker)
-                    .or_else(|| feedback.disabled_reason.clone())
                     .or_else(|| {
                         self.provider_recovery
                             .as_ref()
@@ -442,7 +433,6 @@ impl SeatView {
                 (!has_recovery_notice)
                     .then(|| model_picker.notice())
                     .flatten()
-                    .or(feedback.notice)
             }),
             progress: None,
             sending: self.composer_sending,
