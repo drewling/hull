@@ -373,16 +373,6 @@ pub(super) mod tests {
                 .await
                 .unwrap();
             let now = Timestamp::now();
-            let fence = runtime
-                .acquire_owner(
-                    project,
-                    seat,
-                    "app-answer-test".into(),
-                    Timestamp::from_utc(now.as_utc() + std::time::Duration::from_secs(300)),
-                )
-                .await
-                .unwrap()
-                .fence;
             snapshot.request.scope = Scope::new(project, None, None).unwrap();
             snapshot.request.origin = DecisionOrigin {
                 task: Some(task),
@@ -406,7 +396,7 @@ pub(super) mod tests {
                 .submit(RuntimeCommand::CreateDecision(CreateDecisionInput {
                     command_id: CommandId::new(),
                     actor: Actor::Seat(seat),
-                    fence,
+                    owner: seat,
                     request: snapshot.request,
                 }))
                 .await
@@ -418,14 +408,10 @@ pub(super) mod tests {
                         decision: id,
                         expected_revision: DecisionRevision::FIRST,
                         actor: Actor::Seat(seat),
-                        fence: Some(fence),
+                        owner: Some(seat),
                         user_override_reason: None,
                     },
                 ))
-                .await
-                .unwrap();
-            runtime
-                .release_owner(project, fence, "app-answer-test".into())
                 .await
                 .unwrap();
             answer.answer.expected_revision = DecisionRevision::new(2).unwrap();
