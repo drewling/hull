@@ -136,7 +136,7 @@ fn pod_membership_commands_persist_project_local_assignments() {
         pod: Some(first_pod),
         actor: Actor::Seat(seat),
     };
-    let assignment_receipt = store.set_seat_pod(assignment.clone()).unwrap();
+    let assignment_receipt = store.set_seat_pod(assignment).unwrap();
     assert!(assignment_receipt.first_cursor.is_some());
     let unchanged_assignment = store
         .set_seat_pod(SetSeatPodInput {
