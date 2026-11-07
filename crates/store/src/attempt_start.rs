@@ -129,16 +129,16 @@ pub(crate) fn start_attempt_in_transaction(
     receipt_hash: &ContentHash,
 ) -> Result<(CommitReceipt, RunContext), StoreError> {
     let AttemptAdmission {
-        fence,
+        owner,
         initial_dispatch_certainty,
     } = admission;
     let (project, retrying_interrupted_run) =
-        validate_run_owner_fence_for_attempt_start(transaction, run, fence)?;
-    seat_view::ensure_automatic_admission(transaction, project, fence.seat, Timestamp::now())?;
+        validate_run_owner_for_attempt_start(transaction, run, owner)?;
+    seat_view::ensure_automatic_admission(transaction, project, owner, Timestamp::now())?;
     let context = load_run_context(transaction, run)?;
     let task = context.task;
     if !is_queue_less_execution_task(transaction, task)? {
-        validate_unblocked_pending_obligation(transaction, task, fence.seat)?;
+        validate_unblocked_pending_obligation(transaction, task, owner)?;
     }
     if !context.sources.contains(&route.source_revision) {
         return Err(StoreError::UnpinnedRouteRevision);
@@ -175,7 +175,7 @@ pub(crate) fn start_attempt_in_transaction(
             run,
             &context,
             project,
-            fence.seat,
+            owner,
         )?);
     }
     insert_running_attempt(
@@ -183,7 +183,7 @@ pub(crate) fn start_attempt_in_transaction(
         run,
         attempt,
         route,
-        fence,
+        owner,
         initial_dispatch_certainty,
     )?;
     let pinned = transaction.execute(
@@ -199,7 +199,7 @@ pub(crate) fn start_attempt_in_transaction(
         AggregateId::Attempt(attempt),
         1,
         command_id,
-        Actor::Seat(fence.seat),
+        Actor::Seat(owner),
         DomainEvent::AttemptTransitioned {
             run,
             attempt,
@@ -262,7 +262,7 @@ fn insert_running_attempt(
     run: RunId,
     attempt: AttemptId,
     route: &AttemptRouteSnapshot,
-    fence: OwnerFence,
+    owner: SeatId,
     dispatch_certainty: Option<&'static str>,
 ) -> Result<(), StoreError> {
     insert_running_attempt_for_seat(
@@ -270,7 +270,7 @@ fn insert_running_attempt(
         run,
         attempt,
         route,
-        fence.seat,
+        owner,
         dispatch_certainty,
     )
 }
