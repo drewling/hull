@@ -65,7 +65,8 @@ Buckets are non-overlapping and sum to the total. The tests bucket includes file
   - Verified 2026-11-06: `cargo fmt --all -- --check`, `git diff --check origin/staging...HEAD`, strict Runtime Clippy, and `cargo test -p hull-runtime --test runtime_acceptance user_model_rewrite` (1 passed).
 - [x] 13. Briefing, away, startup snapshot: the original audit found no safe briefing/startup production cut. #1223 removed the redundant away interval pre-scan, reviewed by core-qa. Follow-up in this PR removes per-effect identity lookups from the general briefing event fold. The separate tool-activity scan still resolves effect identity for dispatch and settlement events it counts. No tests were deleted. The full Store package tests, formatting, and strict Store Clippy passed.
 - [ ] 14. Project home and events, ui-impl (2k)
-- Routines view split (this PR): moved the existing test module to `crates/app/src/routines_view/tests.rs`. No behavior changed.
+  - [x] File split: `crates/app/src/shell/tests.rs` into behavior-based test modules (pure moves).
+  - [x] File split: `crates/app/src/routines_view/tests.rs` (pure moves, 2026-11-07). No behavior changed.
 - [x] 15. Store project and team plumbing, core-impl-3 (partial cut: removed unused project-mutation eviction-history tracking, 81 deletions, 3 additions, 78 net). Current-tree audit: Runtime retains portable project import/export and root validation in `crates/runtime/src/project_definition.rs`, team/pod workflows in `crates/runtime/src/team_composition.rs`, and project undo in `crates/runtime/src/project_undo.rs`. No further dead path is evidenced.
 - [x] 16. Provider auth adapters and tests, core-impl-3 (46 test-fixture lines removed in PRs #1267 and #1270. Current-tree review retains refresh/rotation, cross-process serialization, and secret-safe diagnostics. Coverage includes `refresh_waiter_uses_keychain_profile_rotated_by_another_process`, `separate_descriptors_serialize_on_the_same_credential_lock`, `lock_file_name_does_not_disclose_credential_reference`, and both OAuth safe-diagnostics tests. No further auth deletion is evidenced.)
 
@@ -80,6 +81,8 @@ Buckets are non-overlapping and sum to the total. The tests bucket includes file
 - [x] 23. Workflows and terminal modules, core-impl-3 (audited, 0 lines, terminal.rs gone in #1224)
 
 ## Batch 4 (est. lines)
+
+- [x] File split, core-impl-2: `crates/app/src/runtime_data/bootstrap/tests.rs` (pure moves, 2026-11-07).
 
 - [x] 27. Runtime inline tests in `todo.rs`, `web_fetch.rs`, and `ask_user.rs`, core-impl (audit complete 2026-11-06). Removed the ask-user host test's source-obligation and answer/continuation assertion block because `work_routing_acceptance::ask_user_generate_replay_records_one_decision_and_dispatches_one_continuation` proves source binding and blocking, replay idempotency, answering, and continuation dispatch; `automatic_answer_continuation` verifies the question and selected answer in provider context. Kept direct host-tool replay, canonical artifact authorization, invalid-attempt, and tamper checks. No safe duplicate was found in `todo.rs` or `web_fetch.rs`; durable todo, worker cancellation, SSRF, DNS pinning, redirect, output-bound, and fetch cancellation coverage remains. Workspace formatting, strict Runtime Clippy, all Runtime targets, and focused host-replay and public acceptance tests passed.
 
