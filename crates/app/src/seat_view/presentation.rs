@@ -15,12 +15,10 @@ use crate::{
         ComposerFocusMode, ComposerPill, ComposerPillHandlers, ComposerPillProps,
         ComposerRecoveryAction, ComposerRecoveryNotice,
     },
-    theme::{META_SIZE, TITLE_SIZE, spacing},
+    theme::{CHAT_COLUMN_MAX_WIDTH, META_SIZE, TITLE_SIZE, spacing},
 };
 
-use super::{
-    CONTROL_CHIP_WIDTH, ControlPresentation, RuntimeSeatView, SeatView, control_send_feedback,
-};
+use super::{ControlPresentation, RuntimeSeatView, SeatView, control_send_feedback};
 use crate::voice_capture::VoiceHost;
 
 impl SeatView {
@@ -179,17 +177,16 @@ impl SeatView {
         .flatten()
         .collect::<Vec<_>>()
         .join(" · ");
+        let seat_status = crate::fixtures::app_seat_status_for_view(&self.seat);
         let status = match self.control {
-            ControlPresentation::Observing | ControlPresentation::ControlReady => div()
-                .w(px(CONTROL_CHIP_WIDTH))
-                .flex()
-                .justify_center()
-                .child(crate::components::status_chip(
-                    crate::fixtures::app_seat_status_for_view(&self.seat),
+            ControlPresentation::Observing | ControlPresentation::ControlReady => {
+                let chip = crate::components::status_chip(
+                    seat_status,
                     format!("seat-view-status-{}", self.target.seat),
                     &self.theme,
-                ))
-                .into_any_element(),
+                );
+                div().flex().justify_center().child(chip).into_any_element()
+            }
             ControlPresentation::TakingControl => self.control_status("Taking control"),
             ControlPresentation::YouHaveControl => self.control_status("You have control"),
             ControlPresentation::HandingBack => self.control_status("Handing back"),
@@ -360,7 +357,7 @@ impl SeatView {
             input_label: format!("Message {}", self.seat.display_name),
             send_label: "Send message".to_owned(),
             empty_send_label: "Send message unavailable: Write a message".to_owned(),
-            max_width: 720.,
+            max_width: CHAT_COLUMN_MAX_WIDTH,
             show_schedule: false,
             show_routine: false,
             routine_selected: false,
