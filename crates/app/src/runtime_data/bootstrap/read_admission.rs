@@ -1,11 +1,11 @@
-use super::*;
+use super::{Arc, CancellationToken, HashMap, MAX_ACTIVE_READS, Mutex, Notify};
 
-struct Reads {
-    accepting: bool,
-    active: usize,
-    foreground: usize,
-    cancellable: HashMap<u64, CancellationToken>,
-    next_cancellable_id: u64,
+pub(super) struct Reads {
+    pub(super) accepting: bool,
+    pub(super) active: usize,
+    pub(super) foreground: usize,
+    pub(super) cancellable: HashMap<u64, CancellationToken>,
+    pub(super) next_cancellable_id: u64,
 }
 
 pub(super) enum ReadAdmission {
@@ -15,7 +15,7 @@ pub(super) enum ReadAdmission {
 }
 
 pub(in crate::shell::runtime_data) struct ReadTracker {
-    reads: Mutex<Reads>,
+    pub(super) reads: Mutex<Reads>,
     changed: Notify,
 }
 
