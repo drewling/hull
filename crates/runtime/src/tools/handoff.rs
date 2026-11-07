@@ -76,7 +76,7 @@ pub(crate) async fn handoff_work(
         next_action: arguments.next_action,
         evidence: arguments.evidence,
     };
-    if handoff_context.validate().is_err() || arguments.to_owner == context.run.owner.seat {
+    if handoff_context.validate().is_err() || arguments.to_owner == context.run.owner {
         return invalid_arguments();
     }
 
@@ -92,13 +92,12 @@ pub(crate) async fn handoff_work(
     };
     let call_uuid = call.id().as_uuid();
     let successor = QueueItemId::from_uuid(call_uuid);
-    let Some(source) = handoff_source(&snapshot, context.run.owner.seat, successor) else {
+    let Some(source) = handoff_source(&snapshot, context.run.owner, successor) else {
         return handoff_rejected();
     };
     let task = context.run.task;
     let to_owner = arguments.to_owner;
-    let from_owner = context.run.owner.seat;
-    let fence = context.run.owner;
+    let from_owner = context.run.owner;
     match runtime
         .store_call(move |store| {
             store.handoff_with_context(
@@ -108,7 +107,6 @@ pub(crate) async fn handoff_work(
                 successor,
                 from_owner,
                 to_owner,
-                fence,
                 &handoff_context,
             )
         })
@@ -231,15 +229,6 @@ mod tests {
             })
             .unwrap();
 
-        let fence = store
-            .acquire_owner(
-                project,
-                owner,
-                "handoff-retry-test",
-                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(2)),
-            )
-            .unwrap()
-            .fence;
         let runtime = Runtime::new(
             store.clone(),
             directory.path().to_path_buf(),
@@ -252,7 +241,7 @@ mod tests {
                 RunId::new(),
                 task,
                 Scope::new(project, None, None).unwrap(),
-                fence,
+                owner,
                 Vec::new(),
             ),
             attempt: AttemptId::new(),
