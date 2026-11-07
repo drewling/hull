@@ -18,7 +18,7 @@ use crate::{
     theme::{CHAT_COLUMN_MAX_WIDTH, COMPOSER_INPUT_SIZE, META_SIZE, TITLE_SIZE, spacing},
 };
 
-use super::{ControlPresentation, RuntimeSeatView, SeatView};
+use super::{ControlPresentation, RuntimeSeatView, SeatView, control_send_feedback};
 use crate::voice_capture::VoiceHost;
 
 fn header_role(role: &str) -> String {

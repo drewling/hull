@@ -1146,12 +1146,7 @@ impl RenderOnce for ComposerPill {
             px(std::iter::repeat_n(LINE_HEIGHT, presentation.lines).sum::<f32>() + 12.0);
         let examples_visible = self.props.show_examples && presentation.ask_is_empty;
         let examples_interactive = examples_visible && !voice_busy && !self.props.sending;
-        let schedule_shortcut = cx
-            .try_global::<KeymapState>()
-            .and_then(|keymap| keymap::display_state_chord(ActionId::ScheduleWork, keymap));
-        let dictate_shortcut = cx
-            .try_global::<KeymapState>()
-            .and_then(|keymap| keymap::display_state_chord(ActionId::Dictate, keymap));
+        let (schedule_shortcut, dictate_shortcut) = toolbar_shortcuts(cx);
         let toolbar = self.toolbar(
             window,
             &theme,
@@ -1194,4 +1189,26 @@ impl RenderOnce for ComposerPill {
         }
         self.composer_container(recovery_notice, title, pill, examples, focus_order)
     }
+}
+
+fn composer_focus_border_active(
+    props: &ComposerPillProps,
+    has_send_handler: bool,
+    voice_busy: bool,
+    window: &Window,
+    cx: &mut App,
+) -> bool {
+    props.editor.read(cx).focus_handle(cx).is_focused(window)
+        && !props.sending
+        && !voice_busy
+        && has_send_handler
+        && props.send_disabled_reason.is_none()
+}
+
+fn toolbar_shortcuts(cx: &App) -> (Option<String>, Option<String>) {
+    let keymap = cx.try_global::<KeymapState>();
+    (
+        keymap.and_then(|keymap| keymap::display_state_chord(ActionId::ScheduleWork, keymap)),
+        keymap.and_then(|keymap| keymap::display_state_chord(ActionId::Dictate, keymap)),
+    )
 }
