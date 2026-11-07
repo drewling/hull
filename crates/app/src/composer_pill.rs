@@ -94,6 +94,7 @@ pub(crate) struct ComposerRecoveryAction {
 #[derive(Clone)]
 pub(crate) struct ComposerRecoveryNotice {
     pub message: String,
+    pub muted_message: bool,
     pub action_label: String,
     pub actions: Vec<ComposerRecoveryAction>,
     pub busy: bool,

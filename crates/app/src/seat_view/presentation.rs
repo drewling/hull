@@ -475,6 +475,7 @@ impl SeatView {
             };
             return Some(ComposerRecoveryNotice {
                 message: super::unknown_run_send_message(&self.seat.display_name),
+                muted_message: true,
                 action_label,
                 actions: refresh_action.into_iter().collect(),
                 busy: false,
@@ -489,6 +490,7 @@ impl SeatView {
             .as_ref()
             .map(|recovery| ComposerRecoveryNotice {
                 message: recovery.message.clone(),
+                muted_message: false,
                 action_label: if self.provider_recovery_busy {
                     "Working…".to_owned()
                 } else {

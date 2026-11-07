@@ -272,6 +272,7 @@ fn unknown_seat_status_hides_stop_and_blocks_send_without_losing_draft(
             assert_eq!(notice.action_label, "Refresh");
             assert_eq!(notice.actions.len(), 1);
             assert_eq!(notice.actions[0].label, "Refresh");
+            assert!(notice.muted_message);
 
             view.editor.update(cx, |editor, editor_cx| {
                 editor.set_value("keep this draft", window, editor_cx);

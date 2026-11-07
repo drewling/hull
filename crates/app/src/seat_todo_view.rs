@@ -19,6 +19,9 @@ use crate::{
     },
 };
 
+const SEAT_RECOVERY_STEP_TITLE: &str = "Resume work after seat recovery";
+const SEAT_RECOVERY_SUMMARY: &str = "Waiting: this seat needs to be restarted";
+
 pub(crate) struct SeatTodoView {
     data: RuntimeProjectData,
     target: SeatViewTarget,
@@ -142,12 +145,19 @@ impl SeatTodoView {
     }
 
     fn render_header(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let (summary, error) = match &self.state {
-            TodoPlanLoadState::Loading => ("Loading saved steps…".to_owned(), None),
-            TodoPlanLoadState::Failed(error) => (String::new(), Some(error)),
-            TodoPlanLoadState::Ready(plan) => (plan_summary(plan), None),
+        let (summary, error, waiting) = match &self.state {
+            TodoPlanLoadState::Loading => ("Loading saved steps…".to_owned(), None, false),
+            TodoPlanLoadState::Failed(error) => (String::new(), Some(error), false),
+            TodoPlanLoadState::Ready(plan) => {
+                let (summary, waiting) = plan_summary(plan);
+                (summary, None, waiting)
+            }
         };
-        let summary_color = error.map_or(self.theme.text_muted, |_| self.theme.status_error);
+        let summary_color = match error {
+            Some(_) => self.theme.status_error,
+            None if waiting => self.theme.status_waiting,
+            None => self.theme.text_muted,
+        };
         let refresh = matches!(&self.state, TodoPlanLoadState::Failed(_))
             .then(|| self.render_plan_refresh(cx));
         h_flex()
@@ -362,7 +372,23 @@ fn render_plan(plan: &TodoPlan, theme: &Theme) -> impl IntoElement {
     content
 }
 
-pub(crate) fn plan_summary(plan: &TodoPlan) -> String {
+fn is_seat_recovery_wait(item: &TodoItem) -> bool {
+    let title = item
+        .title
+        .strip_prefix("Blocked: ")
+        .unwrap_or(item.title.as_str());
+    item.blocked_reason.is_some() && title == SEAT_RECOVERY_STEP_TITLE
+}
+
+fn plan_item_copy(item: &TodoItem) -> (&str, Option<&str>) {
+    if is_seat_recovery_wait(item) {
+        (SEAT_RECOVERY_SUMMARY, None)
+    } else {
+        (&item.title, item.blocked_reason.as_deref())
+    }
+}
+
+pub(crate) fn plan_summary(plan: &TodoPlan) -> (String, bool) {
     let completed = plan
         .items
         .iter()
@@ -383,14 +409,20 @@ pub(crate) fn plan_summary(plan: &TodoPlan) -> String {
                 .iter()
                 .find(|item| item.status == TodoStatus::Pending)
         });
-    if let Some(item) = current_step {
+    let recovery_wait = current_step.is_some_and(is_seat_recovery_wait);
+    if recovery_wait {
+        summary.push_str(" · ");
+        summary.push_str(SEAT_RECOVERY_SUMMARY);
+    } else if let Some(item) = current_step {
         summary.push_str(" · ");
         summary.push_str(&item.title);
     }
-    summary
+    (summary, recovery_wait)
 }
 
 fn todo_item_row(item: &TodoItem, theme: &Theme) -> impl IntoElement {
+    let recovery_wait = is_seat_recovery_wait(item);
+    let (title, reason) = plan_item_copy(item);
     let (icon, color) = if item.blocked_reason.is_some() {
         (IconName::TriangleAlert, theme.status_waiting)
     } else {
@@ -401,7 +433,9 @@ fn todo_item_row(item: &TodoItem, theme: &Theme) -> impl IntoElement {
             TodoStatus::Cancelled => (IconName::CircleX, theme.text_faint),
         }
     };
-    let title_color = if item.status == TodoStatus::Completed {
+    let title_color = if recovery_wait {
+        theme.status_waiting
+    } else if item.status == TodoStatus::Completed {
         theme.text_muted
     } else {
         theme.text
@@ -415,16 +449,16 @@ fn todo_item_row(item: &TodoItem, theme: &Theme) -> impl IntoElement {
             .text_size(px(BODY_SIZE))
             .text_color(title_color)
             .truncate()
-            .child(item.title.clone()),
+            .child(title.to_owned()),
     );
-    if let Some(reason) = &item.blocked_reason {
+    if let Some(reason) = reason {
         details = details.child(
             div()
                 .w_full()
                 .text_size(px(META_SIZE))
                 .text_color(theme.status_waiting)
                 .whitespace_normal()
-                .child(reason.clone()),
+                .child(reason.to_owned()),
         );
     }
     div()
@@ -585,7 +619,10 @@ mod tests {
                     !view.expanded,
                     "a blocked plan stays collapsed on its seat's first load"
                 );
-                assert_eq!(plan_summary(&blocked_plan), "0 of 1 done · Blocked step");
+                assert_eq!(
+                    plan_summary(&blocked_plan),
+                    ("0 of 1 done · Blocked step".to_owned(), false)
+                );
             });
         });
 
@@ -831,12 +868,18 @@ mod tests {
             ],
         };
 
-        assert_eq!(plan_summary(&plan), "1 of 2 done · Next step");
+        assert_eq!(
+            plan_summary(&plan),
+            ("1 of 2 done · Next step".to_owned(), false)
+        );
 
         let mut blocked_plan = plan;
         blocked_plan.items[1].status = TodoStatus::InProgress;
         blocked_plan.items[1].blocked_reason = Some("Needs input".into());
-        assert_eq!(plan_summary(&blocked_plan), "1 of 2 done · Next step");
+        assert_eq!(
+            plan_summary(&blocked_plan),
+            ("1 of 2 done · Next step".to_owned(), false)
+        );
     }
 
     #[test]
@@ -888,6 +931,41 @@ mod tests {
             ],
         };
 
-        assert_eq!(plan_summary(&plan), "1 of 3 done · Wait for approval");
+        assert_eq!(
+            plan_summary(&plan),
+            ("1 of 3 done · Wait for approval".to_owned(), false)
+        );
+    }
+
+    #[test]
+    fn seat_recovery_plan_summary_uses_person_facing_waiting_language() {
+        let plan = TodoPlan {
+            project: hull_core::ProjectId::new(),
+            seat: hull_core::SeatId::new(),
+            revision: 1,
+            items: vec![
+                TodoItem {
+                    id: hull_core::TodoItemId::new(),
+                    title: "Finished step".into(),
+                    status: TodoStatus::Completed,
+                    blocked_reason: None,
+                },
+                TodoItem {
+                    id: hull_core::TodoItemId::new(),
+                    title: "Blocked: Resume work after seat recovery".into(),
+                    status: TodoStatus::InProgress,
+                    blocked_reason: Some("Waiting for the seat to become available".into()),
+                },
+            ],
+        };
+
+        assert_eq!(
+            plan_summary(&plan),
+            (format!("1 of 2 done · {SEAT_RECOVERY_SUMMARY}"), true)
+        );
+        assert_eq!(
+            plan_item_copy(&plan.items[1]),
+            (SEAT_RECOVERY_SUMMARY, None)
+        );
     }
 }

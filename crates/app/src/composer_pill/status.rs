@@ -319,7 +319,11 @@ impl ComposerPill {
                     .flex_1()
                     .id(format!("{id_prefix}.recovery-status"))
                     .role(gpui::Role::Status)
-                    .text_color(theme.status_waiting)
+                    .text_color(if notice.muted_message {
+                        theme.text_muted
+                    } else {
+                        theme.status_waiting
+                    })
                     .child(notice.message),
             )
             .children(actions)

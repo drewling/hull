@@ -213,6 +213,7 @@ fn model_chip_transition_keeps_layout_stable_and_sign_in_keyboard_accessible(
             this.provider_settings_opened = false;
             this.props.recovery_notice = Some(ComposerRecoveryNotice {
                 message: "Sign in to Anthropic to use this provider.".to_owned(),
+                muted_message: false,
                 action_label: "Sign in to Anthropic".to_owned(),
                 actions: vec![ComposerRecoveryAction {
                     label: "Sign in to Anthropic".to_owned(),

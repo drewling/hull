@@ -399,6 +399,7 @@ impl HullConversationView {
         }));
         self.provider_notice = Some(ComposerRecoveryNotice {
             message,
+            muted_message: false,
             action_label: action_label.clone(),
             actions: vec![ComposerRecoveryAction {
                 label: action_label,

@@ -8,6 +8,7 @@ fn recovery_action_is_visible(notice: &ComposerRecoveryNotice) -> bool {
 fn actionless_recovery_notice_does_not_render_a_blank_control() {
     let notice = ComposerRecoveryNotice {
         message: "The run state is unknown.".to_owned(),
+        muted_message: true,
         action_label: String::new(),
         actions: Vec::new(),
         busy: false,
