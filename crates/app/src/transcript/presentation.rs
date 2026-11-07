@@ -1067,7 +1067,7 @@ pub(super) struct ResearchTranscript {
 }
 
 impl ResearchTranscript {
-    fn copy_text(&self) -> String {
+    pub(super) fn copy_text(&self) -> String {
         std::iter::once(self.summary.clone())
             .chain(self.details.clone())
             .collect::<Vec<_>>()
