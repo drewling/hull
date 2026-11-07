@@ -86,7 +86,6 @@ fn handoff_rejects_foreign_seat_without_mutation_and_preserves_scope_versions() 
         .unwrap();
     let (mission, slice) = create_mission_and_slice(&store, project);
     let (task, item) = create_scoped_work(&store, project, mission, slice, owner);
-    let fence = owner_fence(&store, project, owner);
     let command = CommandId::new();
     let successor = QueueItemId::new();
 
@@ -111,12 +110,12 @@ fn handoff_rejects_foreign_seat_without_mutation_and_preserves_scope_versions() 
             task,
             item,
             1,
-            fence,
+            owner,
             Some("blocked".to_owned()),
         )
         .unwrap();
     store
-        .set_obligation_blocked(CommandId::new(), task, item, 2, fence, None)
+        .set_obligation_blocked(CommandId::new(), task, item, 2, owner, None)
         .unwrap();
     store
         .handoff(
@@ -162,19 +161,18 @@ fn close_after_blocker_preserves_scope_and_allocates_next_aggregate_version() {
     let (project, owner) = create_project_and_owner(&store);
     let (mission, slice) = create_mission_and_slice(&store, project);
     let (task, item) = create_scoped_work(&store, project, mission, slice, owner);
-    let fence = owner_fence(&store, project, owner);
     store
         .set_obligation_blocked(
             CommandId::new(),
             task,
             item,
             1,
-            fence,
+            owner,
             Some("blocked".to_owned()),
         )
         .unwrap();
     store
-        .set_obligation_blocked(CommandId::new(), task, item, 2, fence, None)
+        .set_obligation_blocked(CommandId::new(), task, item, 2, owner, None)
         .unwrap();
 
     store
@@ -184,7 +182,6 @@ fn close_after_blocker_preserves_scope_and_allocates_next_aggregate_version() {
             item,
             owner,
             QueueItemCloseReason::Completed,
-            fence,
         )
         .unwrap();
     let events = store
@@ -217,7 +214,6 @@ fn empty_evidence_cannot_complete_or_accept_work() {
     let store = Store::open(database(&directory)).unwrap();
     let (project, owner) = create_project_and_owner(&store);
     let (task, item) = create_work(&store, project, owner);
-    let fence = owner_fence(&store, project, owner);
 
     assert!(matches!(
         store.complete_work_with_evidence(CommandId::new(), task, item, 1, owner, Vec::new()),
@@ -230,7 +226,6 @@ fn empty_evidence_cannot_complete_or_accept_work() {
             item,
             owner,
             QueueItemCloseReason::Completed,
-            fence,
         )
         .unwrap();
     assert!(matches!(
