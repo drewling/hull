@@ -52,7 +52,7 @@ Batch 1 total about 54k. Do production items 4, 6, 7 and 9 first, because they r
 | # | Area | Measured | Est. removed | Owner |
 |---|------|----------|--------------|-------|
 | 11 | Decisions view (`decisions` 1555, `decisions_view` 1715, `detail` 1810, `voice` 1140, `keyboard` 472, `proposal` 418, tests 2051) | ~9.2k | 3k | ui-impl-2 |
-| 12 | User model (store 990, core 381, app `user_model_view` ~5.1k incl. `recovery_focus_tests` 1435, runtime `user_model_facade` tests 2128, store `user_model` tests 1773) | ~10.5k | 4k | core-app-split |
+| 12 | User model (audited 2026-11-07; no safe code deletion found. Preserve current privacy, provenance, persistence, learning, correction/forget, and keyboard behavior) | ~10.5k | 0 | core-app-split |
 | 13 | Briefing, away, startup snapshot (`briefing` 1978, `startup_snapshot` 1488, `away` 600, app `shell/away` 1439, store `tests/away` 2027) | ~7.5k | 4k | core-impl-2 |
 | 14 | Project home and events (`project_home` 2315, `shell/project_events` 1836, `project_home_rendering` 1151, `widgets` 1390) | ~6.7k | 2k | ui-impl |
 | 15 | Store project and team plumbing (`project_definition` 1131, `team_composition` 1105, `seat_working_directory` 852, `project_mutation` 822) | ~3.9k | 1.5k | core-impl-3 |
