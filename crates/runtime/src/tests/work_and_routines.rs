@@ -90,7 +90,7 @@ async fn public_work_facade_routes_completes_and_accepts_with_replay_before_file
             successor,
             from_owner: first_seat,
             to_owner: second_seat,
-            owner: first_seat,
+            seat: first_seat,
             context: hull_core::WorkHandoffContext {
                 summary: "Continue the current work.".into(),
                 next_action: "Review the existing task and proceed.".into(),
@@ -125,7 +125,7 @@ async fn public_work_facade_routes_completes_and_accepts_with_replay_before_file
             task,
             item: successor,
             expected_queue_version: active.queue_version,
-            owner: second_seat,
+            seat: second_seat,
             reason: Some("waiting on review input".into()),
         })
         .await
@@ -146,7 +146,7 @@ async fn public_work_facade_routes_completes_and_accepts_with_replay_before_file
             task,
             item: successor,
             expected_queue_version: active.queue_version,
-            owner: second_seat,
+            seat: second_seat,
             reason: None,
         })
         .await
@@ -168,7 +168,7 @@ async fn public_work_facade_routes_completes_and_accepts_with_replay_before_file
         task,
         item: successor,
         expected_work_revision: 1,
-        owner: second_seat,
+        seat: second_seat,
         evidence: vec![artifact.clone()],
     };
     let receipt = runtime.submit(complete_command()).await.unwrap();
