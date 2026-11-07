@@ -1,6 +1,6 @@
 use super::{
-    Actor, AggregateId, AttemptId, AttemptState, CommandId, DomainEvent, Message, RunId,
-    RunState, Store, StoreError, Timestamp, TranscriptRecord, append_event, load_run_context,
+    Actor, AggregateId, AttemptId, AttemptState, CommandId, DomainEvent, Message, RunId, RunState,
+    Store, StoreError, Timestamp, TranscriptRecord, append_event, load_run_context,
     next_aggregate_version, run_state_text,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
@@ -75,8 +75,9 @@ impl Store {
                     let (sequence, message) = row?;
                     Ok(TranscriptRecord {
                         run,
-                        sequence: u64::try_from(sequence)
-                            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                        sequence: u64::try_from(sequence).map_err(|source| {
+                            StoreError::caused(StoreError::MalformedRecord, source)
+                        })?,
                         message: serde_json::from_str(&message)?,
                         committed_at: None,
                     })

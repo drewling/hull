@@ -182,7 +182,7 @@ impl Store {
             }
             validate_fence(&transaction, fence)?;
             validate_work_revision(&transaction, task, expected_work_revision)?;
-            validate_evidence_obligation(&transaction, task, item, fence)?;
+            validate_evidence_obligation(&transaction, task, item, fence.seat)?;
             let scope = work_scope(&transaction, task)?;
             let cursor = insert_work_evidence(
                 &transaction,
@@ -271,7 +271,7 @@ impl Store {
             }
             validate_work_revision(&transaction, task, expected_work_revision)?;
             validate_work_not_cancelled(&transaction, task)?;
-            validate_evidence_obligation(&transaction, task, item, fence)?;
+            validate_evidence_obligation(&transaction, task, item, fence.seat)?;
             let scope = work_scope(&transaction, task)?;
             let mut first_cursor = None;
             for artifact in &evidence {

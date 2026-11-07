@@ -301,8 +301,7 @@ CREATE TABLE transcripts(
     sequence INTEGER NOT NULL CHECK(sequence >= 0),
     attempt_id TEXT NOT NULL,
     message_json TEXT NOT NULL,
-    PRIMARY KEY(run_id,sequence),
-    FOREIGN KEY(run_id,attempt_id) REFERENCES attempts(run_id,attempt_id)
+    PRIMARY KEY(run_id,sequence)
 );
 CREATE TABLE usage_records(
     run_id TEXT NOT NULL,

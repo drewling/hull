@@ -76,7 +76,8 @@ impl Store {
         current_task: TaskId,
     ) -> Result<Vec<ChatHistorySource>, StoreError> {
         self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             validate_project_seat(&transaction, project, seat)?;
             let current_project: Option<String> = transaction
                 .query_row(
