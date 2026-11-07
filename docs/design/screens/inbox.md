@@ -21,6 +21,8 @@ Question, context and source, then the answer choice rows ("Choose an answer"), 
 
 **Compact detail width.** When the detail replaces the list, its pane fills the full width and its content column is `CHAT_COLUMN_MAX_WIDTH` (720 px) at most, centred in the pane with `spacing::LG` side padding, as in the [Gumloop ask-input reference](../references/gumloop-agent-asks-input.jpg). The question, choices, editor and footer share that one column, so none of them hug the left edge of a wide pane. At wide widths the detail pane keeps the same rule inside its own pane.
 
+**Answer stays with the question.** The primary action stays in the detail footer (I5), not inside the editor, and does not move. The footer is part of the same centred column: when the question, choices and editor are shorter than the pane, the footer sits directly under the editor (`spacing::LG` below it), so the answer and the button read as one group. Only when the content is taller than the pane does the footer pin to the bottom edge of the pane, with the content scrolling above it. It never floats at the bottom of a tall empty pane away from the choices.
+
 ## Review links
 
 Shipped: an Inbox question may include an optional list of review links after its context and before the answer choices. Each clickable, keyboard-accessible row shows the asker's label and the destination for an HTTP(S) URL, project-root file or Hull-managed artifact. Hide the section when there are no links. Do not fetch, preview or open anything on render.
