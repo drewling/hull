@@ -33,7 +33,7 @@ Running App first-use evidence (5 Nov 2026): `hull-app` was built from `core.imp
 ## Open gaps
 
 
-- Prove CLI-authored input is visible in the durable transcript page and verify the matching App path. The current Runtime check proves the task-input artifact and follow-up request only; it does not prove transcript-page visibility or App behavior.
+- The Runtime CLI transcript gap was resolved by PR #1976, merged 7 Nov 2026 at staging `b235afb6e`. Initial user-turn artifacts now enter the durable transcript atomically with run admission. The `cli_slash_send_pins_expansion_and_reuses_authored_message_once` regression passed locally and verifies the labelled expansion and original message appear once after a follow-up. Remaining: verify the matching App path and full app/CLI acceptance.
 - Prove skill and command behavior through the running App with the same fixture used by CLI, including failed skill-load recovery and App expansion of arguments/file context. The 5 Nov run shows the simple skill and command paths, one malformed-definition diagnostic, and command recovery only; it does not establish CLI parity or the remaining contract.
 - Complete remaining built-in operation dispatch and cross-surface parsing/argument proof. `/undo` now dispatches to the existing CLI seat operation; `/clear` and `/model` remain unavailable here, `/init` is preview-only, and this increment does not prove app dispatch or full operation support.
 
