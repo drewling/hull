@@ -16,6 +16,7 @@ pub(crate) struct HullRow {
     id: ElementId,
     theme: Theme,
     selected: bool,
+    radio_checked: Option<bool>,
     accessibility_label: Option<SharedString>,
     tooltip: Option<SharedString>,
     on_click: Option<Box<RowClickHandler>>,
@@ -34,6 +35,7 @@ impl HullRow {
             id: id.into(),
             theme: *theme,
             selected: false,
+            radio_checked: None,
             accessibility_label: None,
             tooltip: None,
             on_click: None,
@@ -49,6 +51,11 @@ impl HullRow {
 
     pub(crate) fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
+        self
+    }
+
+    pub(crate) fn radio(mut self, checked: bool) -> Self {
+        self.radio_checked = Some(checked);
         self
     }
 
@@ -115,6 +122,16 @@ impl RenderOnce for HullRow {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let theme = self.theme;
         let mut row = theme.list_row(div().id(self.id).flex().items_start(), self.selected);
+        if let Some(checked) = self.radio_checked {
+            row = row
+                .role(gpui::Role::RadioButton)
+                .aria_toggled(if checked {
+                    gpui::Toggled::True
+                } else {
+                    gpui::Toggled::False
+                })
+                .aria_selected(checked);
+        }
         if let Some(group) = self.group {
             row = row.group(group);
         }
