@@ -35,7 +35,8 @@ impl Store {
     ///
     /// The first page freezes the run's current high-water sequence and project event cursor.
     /// Continuations preserve those values, so later commits do not shift the page boundary.
-    /// `max_bytes` bounds the serialized messages returned in the page.
+    /// `max_bytes` bounds serialized artifact-reference metadata; artifact bytes are loaded and
+    /// verified separately by Runtime when rendering transcript content.
     ///
     /// # Errors
     /// Returns an error for invalid membership/cursor, a sequence gap, an over-limit page, or

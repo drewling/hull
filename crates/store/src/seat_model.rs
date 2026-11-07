@@ -41,6 +41,62 @@ impl Store {
         self.with_connection(|connection| load_selection(connection, project, seat))
     }
 
+    /// Applies the matching deferred choice once the seat is idle and Runtime has resolved it.
+    ///
+    /// `None` means the selection changed, no matching choice is pending, or the seat is still
+    /// active. Route availability is resolved by Runtime before calling this method.
+    ///
+    /// # Errors
+    /// Returns an error when the seat is missing or the selection cannot be persisted.
+    pub fn apply_pending_seat_model_change(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+        expected_revision: u64,
+        expected_target: &SeatModelTarget,
+    ) -> Result<Option<SeatModelSelection>, StoreError> {
+        validate_target(expected_target)?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            validate_seat(&transaction, project, seat)?;
+            let current = load_selection(&transaction, project, seat)?;
+            if current.revision != expected_revision
+                || current.pending.as_ref() != Some(expected_target)
+                || current.outcome == Some(SeatModelSelectionOutcome::Failed)
+                || seat_has_active_generation(&transaction, project, seat)?
+            {
+                transaction.commit()?;
+                return Ok(None);
+            }
+            let revision = current
+                .revision
+                .checked_add(1)
+                .ok_or(StoreError::MalformedRecord)?;
+            let command_id = CommandId::new();
+            persist_selection(
+                &transaction,
+                project,
+                seat,
+                revision,
+                expected_target.clone(),
+                None,
+                SeatModelSelectionOutcome::Applied,
+                command_id,
+                Actor::System,
+            )?;
+            transaction.commit()?;
+            Ok(Some(SeatModelSelection {
+                project,
+                seat,
+                revision,
+                current: expected_target.clone(),
+                pending: None,
+                outcome: Some(SeatModelSelectionOutcome::Applied),
+            }))
+        })
+    }
+
     /// Replays an earlier seat model request without consulting current host route configuration.
     ///
     /// # Errors
