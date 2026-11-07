@@ -2143,6 +2143,7 @@ fn render_plain_message_row(
     let rendered_message = if is_user_message {
         div().w_full().flex().justify_end().child(
             div()
+                .relative()
                 .max_w(px(CHAT_COLUMN_MAX_WIDTH * 0.8))
                 .min_w_0()
                 .rounded(px(crate::theme::SURFACE_RADIUS))
@@ -2151,10 +2152,24 @@ fn render_plain_message_row(
                 .bg(theme.raised)
                 .px(px(crate::theme::spacing::SM))
                 .py(px(crate::theme::spacing::SM))
-                .child(rendered_message),
+                .child(rendered_message)
+                .children(message_copy.map(|button| {
+                    div()
+                        .absolute()
+                        .top(px(0.))
+                        .left(px(-crate::theme::spacing::XL))
+                        .child(button)
+                })),
         )
     } else {
-        div().w_full().child(rendered_message)
+        div()
+            .w_full()
+            .relative()
+            .pr(px(crate::theme::spacing::XL))
+            .child(rendered_message)
+            .children(
+                message_copy.map(|button| div().absolute().top(px(0.)).right(px(0.)).child(button)),
+            )
     };
     let has_details = research_result.is_some() || inbox_question.is_some();
     let mut row = div()
@@ -2175,14 +2190,7 @@ fn render_plain_message_row(
             render_context,
         ));
     }
-    row = row.child(rendered_message);
-    row.children(message_copy.map(|button| {
-        div()
-            .absolute()
-            .top(px(crate::theme::spacing::SM))
-            .right(px(crate::theme::spacing::MD))
-            .child(button)
-    }))
+    row.child(rendered_message)
 }
 
 fn render_message_copy_button(
