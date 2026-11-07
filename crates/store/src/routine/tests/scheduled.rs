@@ -162,7 +162,7 @@ fn scheduled_overlap_is_held_without_creating_a_second_task_or_wake() {
 #[test]
 fn interrupted_routine_run_survives_reopen_and_keeps_the_next_occurrence_held() {
     let fixture = fixture();
-    let (run_now, run, fence) = start_routine_run(&fixture, "routine-lifecycle-test");
+    let (run_now, run, seat) = start_routine_run(&fixture);
     let routine = fixture
         .store
         .routine_with_project(fixture.input.routine)
@@ -172,7 +172,7 @@ fn interrupted_routine_run_survives_reopen_and_keeps_the_next_occurrence_held() 
     let task = run_now.task.unwrap();
     fixture
         .store
-        .transition_run(CommandId::new(), run, RunState::Interrupted, fence.seat)
+        .transition_run(CommandId::new(), run, RunState::Interrupted, seat)
         .unwrap();
     let scheduled = scheduled_input(
         &fixture,
@@ -221,10 +221,10 @@ fn interrupted_routine_run_survives_reopen_and_keeps_the_next_occurrence_held() 
 #[test]
 fn uncertain_effect_run_remains_blocking_after_its_run_state_changes() {
     let fixture = fixture();
-    let (run_now, run, fence) = start_routine_run(&fixture, "uncertain-routine-test");
+    let (run_now, run, seat) = start_routine_run(&fixture);
     fixture
         .store
-        .transition_run(CommandId::new(), run, RunState::Uncertain, fence.seat)
+        .transition_run(CommandId::new(), run, RunState::Uncertain, seat)
         .unwrap();
 
     let stored_run_now = persisted_occurrence(&fixture.store, fixture.input.occurrence.id);
@@ -299,10 +299,10 @@ fn completed_and_cancelled_runs_keep_distinct_occurrence_outcomes() {
             .unwrap()
             .unwrap()
             .0;
-        let (_, run, fence) = start_routine_run(&fixture, "terminal-routine-test");
+        let (_, run, seat) = start_routine_run(&fixture);
         fixture
             .store
-            .transition_run(CommandId::new(), run, run_state, fence.seat)
+            .transition_run(CommandId::new(), run, run_state, seat)
             .unwrap();
         let stored_run_now = persisted_occurrence(&fixture.store, fixture.input.occurrence.id);
         assert_eq!(stored_run_now.run, Some(run));
@@ -340,10 +340,6 @@ fn scheduled_work_stays_linked_but_undeliverable_under_human_control() {
     let seat = item.definition.target;
     let now = Timestamp::now();
     let expiry = Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(5));
-    let owner = fixture
-        .store
-        .acquire_owner(project, seat, "routine-test", expiry)
-        .unwrap();
     fixture
         .store
         .set_human_control_lease(
@@ -354,7 +350,7 @@ fn scheduled_work_stays_linked_but_undeliverable_under_human_control() {
             Some(crate::HumanControlLease {
                 project,
                 seat,
-                generation: owner.fence.generation,
+                generation: hull_core::Generation::FIRST,
                 control_revision: 1,
                 expires_at: expiry,
             }),
