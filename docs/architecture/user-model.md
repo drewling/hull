@@ -13,7 +13,7 @@ The model may inform ordinary decisions, but proposed answers in the Inbox remai
 - Core owns the typed model, source, evidence and confidence values, with no SQL or provider dependencies.
 - Store owns episodes, complete model replacements, source removal, command receipts and event cursors. Provider calls do not run inside transactions.
 - Runtime owns ingestion, bounded model jobs, request assembly, configured provider dispatch, usage accounting and restart-safe cleanup through the existing harness. Ordinary in-project data use does not require a separate disclosure/consent prompt.
-- App reads and mutates through Runtime. It shows the model, Hull-observed sources, corrections, uncertainty and automatic-answer history. It exposes no external import UI; Runtime/Store import APIs and stored imported evidence remain compatibility-only.
+- App reads and mutates through Runtime. It shows the model, Hull-observed sources, corrections, uncertainty and automatic-answer history. It exposes no external import UI. The separate Runtime/Store file-import APIs and `ImportedAttributed` evidence-write path were removed.
 - QA's existing evaluation measures real answer quality. Synthetic fixtures prove mechanics, not that Hull understands this owner. This contract does not create a separate quality-acceptance gate.
 
 ## Data and consistency
