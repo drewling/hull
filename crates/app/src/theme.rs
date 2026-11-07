@@ -59,6 +59,7 @@ pub struct Theme {
     pub status_waiting: Rgba,
     pub status_error: Rgba,
     pub status_human: Rgba,
+    pub overlay_scrim_strong: Rgba,
     pub overlay_scrim: Rgba,
 }
 
@@ -125,6 +126,7 @@ impl Theme {
                 status_waiting: rgb(0x00fb_bf24),
                 status_error: rgb(0x00f8_7171),
                 status_human: rgb(0x00c4_a5ff),
+                overlay_scrim_strong: rgba(0x0000_00d9),
                 overlay_scrim: rgba(0x0000_00a6),
             }
         } else {
@@ -159,6 +161,7 @@ impl Theme {
                 status_waiting: rgb(0x008a_4d00),
                 status_error: rgb(0x00b4_2318),
                 status_human: rgb(0x007a_3fd1),
+                overlay_scrim_strong: rgba(0x0000_00d9),
                 overlay_scrim: rgba(0x0000_008c),
             }
         }
@@ -310,7 +313,6 @@ pub const ROUTINE_TITLE_MAX_WIDTH: f32 = 220.0;
 
 /// Text typed into the composer. One step above `BODY_SIZE` so drafts read as input.
 pub const COMPOSER_INPUT_SIZE: f32 = 14.0;
-pub const RECOVERY_NOTICE_MIN_MESSAGE_WIDTH: f32 = 240.0;
 /// Every button and input. Matches gpui-component `Size::Medium`.
 pub const CONTROL_HEIGHT: f32 = 28.0;
 /// Compact chips and pickers inside a toolbar or row.

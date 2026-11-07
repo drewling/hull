@@ -1,8 +1,9 @@
 use std::path::PathBuf;
 
 use hull_runtime::{
-    ProviderConnectOutcome, ProviderConnectionError, ProviderConnectionOption,
-    ProviderReconnectOutcome, ProviderRecoveryStatus, ProviderRouteSelectionOutcome, RouteId,
+    PROVIDER_CHECK_FAILED_MESSAGE, ProviderConnectOutcome, ProviderConnectionError,
+    ProviderConnectionOption, ProviderReconnectOutcome, ProviderRecoveryStatus,
+    ProviderRouteSelectionOutcome, RouteId,
 };
 
 use super::RuntimeHostData;
@@ -13,7 +14,7 @@ impl RuntimeHostData {
     pub(crate) fn provider_recovery_status(&self) -> ProviderRecoveryStatus {
         let Some(data_dir) = self.project_contexts.data_dir() else {
             return ProviderRecoveryStatus::Unavailable {
-                reason: "Provider settings are unavailable. Reopen the project and try again.",
+                reason: PROVIDER_CHECK_FAILED_MESSAGE,
             };
         };
         self.runtime.provider_recovery_status(data_dir)
