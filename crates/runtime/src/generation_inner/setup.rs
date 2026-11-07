@@ -62,33 +62,9 @@ async fn prepare_session_start(
 pub(super) async fn prepare(
     runtime: &Runtime,
     activation: &mut generation_activation::GenerationActivation,
-    persist_user_turn: bool,
 ) -> Result<(Option<String>, Option<RuntimeError>), RuntimeError> {
     let operation_ref = activation.scope.project();
     prepare_session_start(runtime, activation).await?;
-
-    if persist_user_turn {
-        for message in activation
-            .messages
-            .iter()
-            .filter(|message| message.role() == Role::User)
-        {
-            activation.prior_transcript_sequence =
-                activation.prior_transcript_sequence.saturating_add(1);
-            runtime
-                .persist_transcript(
-                    activation.scope.project(),
-                    activation.run,
-                    activation.attempt,
-                    activation.prior_transcript_sequence,
-                    message.clone(),
-                    activation.lease.fence,
-                    operation_ref,
-                )
-                .await?;
-            activation.transcript_history.push(message.clone());
-        }
-    }
 
     let mut prompt_veto = None;
     let mut pre_dispatch_error = None;

@@ -594,6 +594,76 @@ fn generate_admission_replay_is_atomic_and_does_not_advance_owner_generation() {
 }
 
 #[test]
+fn seat_message_admission_commits_initial_transcript_with_run() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let task = TaskId::new();
+    super::ensure_test_seat(&store, project, owner).unwrap();
+    store
+        .create_task(
+            CommandId::new(),
+            project,
+            task,
+            "Seat message admission",
+            QueueItemId::new(),
+            owner,
+        )
+        .unwrap();
+
+    let command = CommandId::new();
+    let run = RunId::new();
+    let attempt = AttemptId::new();
+    let scope = Scope::new(project, None, None).unwrap();
+    let source = SourceRevision::new(
+        ProjectRelativePath::new("route.toml").unwrap(),
+        ContentHash::sha256(b"route source"),
+    );
+    let artifact = ArtifactRef {
+        path: ProjectRelativePath::new(format!("{project}/transcripts/{run}-{attempt}-1.json"))
+            .unwrap(),
+        content_hash: ContentHash::sha256(b"initial user turn"),
+        media_type: Some("application/json".to_owned()),
+    };
+    let admitted = store
+        .admit_seat_message_generate(
+            command,
+            &GeneratePayloadHashV1(ContentHash::sha256(b"seat message payload")),
+            run,
+            attempt,
+            task,
+            &scope,
+            vec![source],
+            owner,
+            "runtime-seat-message",
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+            &artifact,
+        )
+        .unwrap();
+
+    let (transcripts, snapshot) = store.context_transcripts_with_snapshot(run).unwrap();
+    assert_eq!(snapshot.high_water, Some(1));
+    assert_eq!(transcripts.len(), 1);
+    assert_eq!(transcripts[0].artifact, artifact);
+    assert!(
+        admitted.receipt.last_cursor.unwrap().get() > admitted.receipt.first_cursor.unwrap().get()
+    );
+    let events = store
+        .events_after(project, EventCursor::ZERO, 100)
+        .unwrap()
+        .events;
+    assert!(events.iter().any(|event| matches!(
+        &event.event,
+        hull_core::DomainEvent::TranscriptCommitted {
+            run: event_run,
+            artifact: event_artifact,
+            sequence: 1,
+        } if *event_run == run && *event_artifact == artifact
+    )));
+}
+
+#[test]
 #[allow(
     clippy::too_many_lines,
     reason = "One transaction scenario verifies transcript receipts before and after owner release and handoff."

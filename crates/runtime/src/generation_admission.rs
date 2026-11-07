@@ -4,8 +4,8 @@ use crate::{
     generation_setup::{PreparedGenerationRoutes, RoutePreparationInput},
 };
 use hull_core::{
-    AttemptId, AttemptRouteSnapshot, AttemptState, ContentBlock, ContentHash, EventCursor, Message,
-    MessageId, Role, RunContext, RunState, SourceRevision,
+    ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, ContentBlock, ContentHash,
+    EventCursor, Message, MessageId, Role, RunContext, RunState, SourceRevision,
 };
 use hull_store::{CommitReceipt, GeneratePayloadHashV1, OwnerLease, ProjectLeadState};
 
@@ -88,6 +88,7 @@ struct FirstAdmissionInput {
     expiry: hull_core::Timestamp,
     wake_admission: Option<hull_store::WakeGenerateAdmission>,
     seat_model_admission: Option<hull_store::SeatModelAdmission>,
+    initial_user_turn: Option<ArtifactRef>,
 }
 
 struct FirstAdmission(Box<AdmissionState>);
@@ -618,6 +619,30 @@ async fn prepare_first_admission(
     payload_hash: GeneratePayloadHashV1,
     wake_admission: Option<hull_store::WakeGenerateAdmission>,
 ) -> Result<FirstAdmission, RuntimeError> {
+    let initial_user_turn_message = if input.persist_user_turn {
+        input
+            .messages
+            .iter()
+            .find(|message| message.role() == Role::User)
+            .cloned()
+    } else {
+        None
+    };
+    let initial_user_turn = match initial_user_turn_message.as_ref() {
+        Some(message) => Some(
+            runtime
+                .write_transcript_artifact(
+                    input.scope.project(),
+                    input.run,
+                    input.attempt,
+                    1,
+                    message,
+                )
+                .await?,
+        ),
+        None => None,
+    };
+    let prior_transcript_sequence = if initial_user_turn.is_some() { 1 } else { 0 };
     let admission_input = FirstAdmissionInput {
         payload_hash,
         command_id: input.command_id,
@@ -632,6 +657,7 @@ async fn prepare_first_admission(
         expiry: routes.expiry,
         wake_admission,
         seat_model_admission: input.seat_model_admission.clone(),
+        initial_user_turn,
     };
     let decision = runtime
         .store_call(move |store| admit_first_generate(&store, admission_input))
@@ -644,8 +670,8 @@ async fn prepare_first_admission(
     Ok(FirstAdmission(Box::new(AdmissionState {
         admission: decision,
         lease,
-        transcript_history: Vec::new(),
-        prior_transcript_sequence: 0,
+        transcript_history: initial_user_turn_message.into_iter().collect(),
+        prior_transcript_sequence,
     })))
 }
 
@@ -668,6 +694,7 @@ fn admit_first_generate(
         expiry,
         wake_admission,
         seat_model_admission,
+        initial_user_turn,
     } = input;
     let mut sources = vec![route_source];
     if let Some(source) = portable_instruction_source {
@@ -694,8 +721,13 @@ fn admit_first_generate(
             hull_store::GenerateSeatModelControl {
                 selection: &selection,
                 wake: wake_admission.as_ref(),
+                initial_user_turn: initial_user_turn.as_ref(),
             },
         );
+    }
+
+    if wake_admission.is_some() && initial_user_turn.is_some() {
+        return Err(hull_store::StoreError::InvalidTransition);
     }
 
     if let Some(wake) = wake_admission {
@@ -711,6 +743,20 @@ fn admit_first_generate(
             &holder,
             expiry,
             &wake,
+        )
+    } else if let Some(artifact) = initial_user_turn {
+        store.admit_seat_message_generate(
+            command_id,
+            &payload_hash,
+            run,
+            attempt,
+            task,
+            &scope,
+            sources,
+            owner,
+            &holder,
+            expiry,
+            &artifact,
         )
     } else {
         store.admit_generate(
