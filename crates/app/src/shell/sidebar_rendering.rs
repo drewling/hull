@@ -390,7 +390,12 @@ fn project_sidebar_tree(
         .flex()
         .flex_col()
         .when_some(root_status, gpui::ParentElement::child)
-        .child(needs_you_sidebar_section(home, theme, shell))
+        .child(needs_you_sidebar_section(
+            home,
+            theme,
+            shell,
+            selection.destination == super::AppDestination::ProjectHome,
+        ))
         .child(mission_sidebar_section(
             window, cx, home, theme, selection, shell,
         ))
