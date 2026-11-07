@@ -5,8 +5,8 @@ use super::{ProjectLoadError, ProjectSelection, ReadAdmission, RuntimeProjectDat
 use hull_core::{CommandId, RoutineDefinition, RoutineId};
 use hull_runtime::{AuthoredRoutineInput, RoutineNextRunPreview};
 use hull_runtime::{
-    CommitReceipt, CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, RoutineListItem,
-    RunRoutineNowInput, RunRoutineNowOutcome, SetRoutinePausedInput,
+    CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, RoutineListItem, RunRoutineNowInput,
+    RunRoutineNowOutcome, SetRoutinePausedInput,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -82,7 +82,7 @@ impl RuntimeProjectData {
         &self,
         selection: ProjectSelection,
         input: CreateRoutineInput,
-    ) -> RoutineCommandOutcome<CommitReceipt> {
+    ) -> RoutineCommandOutcome<()> {
         let command_id = input.command_id;
         let result = if selection.project() == self.project
             && input.definition.scope.project() == self.project
@@ -111,7 +111,7 @@ impl RuntimeProjectData {
         &self,
         selection: ProjectSelection,
         input: EditRoutineInput,
-    ) -> RoutineCommandOutcome<CommitReceipt> {
+    ) -> RoutineCommandOutcome<()> {
         let command_id = input.command_id;
         let result = if selection.project() == self.project
             && input.definition.scope.project() == self.project
@@ -141,7 +141,7 @@ impl RuntimeProjectData {
         &self,
         selection: ProjectSelection,
         input: SetRoutinePausedInput,
-    ) -> RoutineCommandOutcome<CommitReceipt> {
+    ) -> RoutineCommandOutcome<()> {
         let command_id = input.command_id;
         let result = if selection.project() == self.project {
             let runtime = self.runtime.clone();
@@ -176,7 +176,7 @@ impl RuntimeProjectData {
         &self,
         selection: ProjectSelection,
         input: DeleteRoutineInput,
-    ) -> RoutineCommandOutcome<CommitReceipt> {
+    ) -> RoutineCommandOutcome<()> {
         let command_id = input.command_id;
         let result = if selection.project() == self.project {
             let runtime = self.runtime.clone();
