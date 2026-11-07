@@ -32,7 +32,7 @@ fn cancelled_run_cannot_dispatch_an_admitted_effect() {
         )
         .unwrap();
     store
-        .cancel_run_attempt(CommandId::new(), run, attempt, fence)
+        .cancel_run_attempt(CommandId::new(), run, attempt, fence.seat)
         .unwrap();
 
     assert!(matches!(
@@ -112,7 +112,7 @@ fn no_dispatch_record_is_unique_per_tool_call_after_attempt_completion() {
             run,
             attempt,
             hull_core::AttemptState::Failed,
-            fence,
+            fence.seat,
         )
         .unwrap();
     assert!(matches!(
@@ -174,7 +174,7 @@ fn cancelled_no_dispatch_can_be_recorded_after_run_cancellation_only_without_eff
         )
         .unwrap();
     store
-        .cancel_run_attempt(CommandId::new(), run, attempt, fence)
+        .cancel_run_attempt(CommandId::new(), run, attempt, fence.seat)
         .unwrap();
 
     let cancelled_input = |call| RecordToolCallNotDispatchedInput {
