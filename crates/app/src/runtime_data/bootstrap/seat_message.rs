@@ -100,17 +100,26 @@ impl RuntimeProjectData {
             }
             SeatMessageDelivery::Queued {
                 started,
-                completion,
+                completion: queued_completion,
                 ..
-            } => match started
-                .await
-                .map_err(|_| "The queued message stopped before it could start.".to_owned())?
-                .map_err(|error| format!("The queued message could not start: {error}"))?
-            {
-                hull_runtime::QueuedSeatMessageStart::Started(admitted) => {
-                    (admitted.run, admitted.attempt, completion)
-                }
-            },
+            } => {
+                let (completion_tx, completion) = oneshot::channel();
+                tokio::spawn(async move {
+                    if let Ok(result) = queued_completion.await {
+                        let _ = completion_tx.send(result.map(|_| ()));
+                    }
+                });
+                let (run, attempt) = match started
+                    .await
+                    .map_err(|_| "The queued message stopped before it could start.".to_owned())?
+                    .map_err(|error| format!("The queued message could not start: {error}"))?
+                {
+                    hull_runtime::QueuedSeatMessageStart::Started(admitted) => {
+                        (admitted.run, admitted.attempt)
+                    }
+                };
+                (run, attempt, completion)
+            }
         };
         Ok(SeatMessageResult::Started(StartedRun {
             project,
