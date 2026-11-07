@@ -128,6 +128,15 @@ fn interrupted_run_persists_and_only_explicit_new_attempt_restarts_it() {
             .iter()
             .any(|a| a.run == run && a.attempt == retry && a.state == AttemptState::Running)
     );
+    drop(store);
+    let store = Store::open(&database).unwrap();
+    let snapshot = store.startup_snapshot(project, 100).unwrap();
+    assert!(
+        snapshot
+            .attempts
+            .iter()
+            .any(|a| { a.run == run && a.attempt == retry && a.state == AttemptState::Running })
+    );
     store
         .transition_attempt(CommandId::new(), run, retry, AttemptState::Completed, fence)
         .unwrap();
@@ -197,7 +206,8 @@ fn interrupted_run_cannot_start_without_an_interrupted_attempt() {
 #[test]
 fn unsettled_effect_keeps_interrupted_run_recovery_required_and_blocks_retry() {
     let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let store = Store::open(&database).unwrap();
     let (project, run, fence, route) = setup(&store);
     let attempt = AttemptId::new();
     store
@@ -233,6 +243,8 @@ fn unsettled_effect_keeps_interrupted_run_recovery_required_and_blocks_retry() {
         store.start_attempt(run, AttemptId::new(), route, None),
         Err(StoreError::InvalidTransition)
     ));
+    drop(store);
+    let store = Store::open(&database).unwrap();
     let snapshot = store.recovery_snapshot(project).unwrap();
     assert!(
         snapshot
