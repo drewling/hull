@@ -140,7 +140,6 @@ async fn public_runtime_file_tool_persists_effect_and_result_and_replay_does_not
     assert_file_effect_event_order(&acceptance.runtime, acceptance.project, acceptance.run).await;
     assert_persisted_file_tool_correlation(
         &acceptance.store_observer,
-        &acceptance.artifacts,
         acceptance.project,
         acceptance.run,
     );
@@ -454,20 +453,10 @@ async fn assert_file_effect_event_order(runtime: &Runtime, project: ProjectId, r
     assert!(effect_settled < tool_result_commit);
 }
 
-fn assert_persisted_file_tool_correlation(
-    store: &Store,
-    artifacts: &std::path::Path,
-    project: ProjectId,
-    run: RunId,
-) {
+fn assert_persisted_file_tool_correlation(store: &Store, project: ProjectId, run: RunId) {
     let records = store.transcripts_for_run(run).unwrap();
     assert_eq!(records.len(), 4);
-    let read_transcript = |sequence: usize| -> Message {
-        serde_json::from_slice(
-            &fs::read(artifacts.join(records[sequence].artifact.path.as_str())).unwrap(),
-        )
-        .unwrap()
-    };
+    let read_transcript = |sequence: usize| -> Message { records[sequence].message.clone() };
     let system_prompt = read_transcript(0);
     assert_eq!(system_prompt.role(), Role::System);
     assert!(system_prompt.content().iter().any(|block| matches!(
