@@ -152,16 +152,13 @@ fn start_routine_run(fixture: &Fixture, holder: &str) -> (Occurrence, RunId, Own
     let run = RunId::new();
     fixture
         .store
-        .begin_run(
-            CommandId::new(),
-            hull_core::RunContext::new(
-                run,
-                outcome.task.unwrap(),
-                routine.definition.scope,
-                owner.fence.seat,
-                Vec::new(),
-            ),
-        )
+        .begin_run(hull_core::RunContext::new(
+            run,
+            outcome.task.unwrap(),
+            routine.definition.scope,
+            owner.fence.seat,
+            Vec::new(),
+        ))
         .unwrap();
     (outcome, run, owner.fence)
 }
