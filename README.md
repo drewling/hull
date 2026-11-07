@@ -102,13 +102,12 @@ Hull stores its data in `~/Library/Application Support/Hull`. To try it without 
 cargo run --release -p hull-app -- --data-dir ~/hull-scratch
 ```
 
-After launch, open **Settings → Providers** and sign in to OpenAI or Anthropic. Hull keeps provider credentials in the macOS Keychain. If you launched with `--data-dir`, use that same folder for the CLI.
+After launch, open **Settings → Providers** and sign in to OpenAI or Anthropic. Hull keeps provider credentials in the macOS Keychain.
 
-Build the CLI separately. Set `HULL_DATA_DIR` only when you want it to use a non-default data folder. Use `./target/release/hull` if you have not added it to `PATH`:
+Build the CLI separately. The commands below use the default app data directory. If you launched with `--data-dir ~/hull-scratch`, set `HULL_DATA_DIR=~/hull-scratch` before running them. Use `./target/release/hull` if you have not added it to `PATH`:
 
 ```sh
 cargo build --release -p hull-runtime --bin hull
-export HULL_DATA_DIR=~/hull-scratch  # match --data-dir if you launched the app with one
 ./target/release/hull auth status  # show local credential-reference metadata
 ./target/release/hull status
 ./target/release/hull -p "hi"
