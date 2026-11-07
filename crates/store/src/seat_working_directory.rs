@@ -1,5 +1,5 @@
 use super::{
-    Actor, AggregateId, AttemptId, CommandId, CommitReceipt, DomainEvent, OwnerFence, ProjectId,
+    Actor, AggregateId, AttemptId, CommandId, CommitReceipt, DomainEvent, ProjectId,
     ProjectRelativePath, RunId, Scope, SeatId, SeatWorkingDirectory, Store, StoreError,
     TransactionBehavior, append_event, next_aggregate_version, payload_hash, replay_receipt,
     save_receipt,
@@ -24,9 +24,9 @@ pub struct SeatWorkingDirectoryReceipt {
     pub working_directory: SeatWorkingDirectory,
 }
 
-/// Changes a seat's working directory on behalf of one active, owner-fenced run attempt.
+/// Changes a seat's working directory on behalf of one active run attempt.
 ///
-/// The project is explicit, and the target seat is derived from `fence`, so callers cannot
+/// The project and owner seat are explicit, so callers cannot
 /// redirect an agent mutation to another project or seat.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SetSeatWorkingDirectoryForRunInput {
@@ -34,7 +34,7 @@ pub struct SetSeatWorkingDirectoryForRunInput {
     pub project: ProjectId,
     pub run: RunId,
     pub attempt: AttemptId,
-    pub fence: OwnerFence,
+    pub owner: SeatId,
     pub expected_revision: u64,
     pub path: Option<ProjectRelativePath>,
 }
@@ -95,11 +95,11 @@ impl Store {
     /// Looks up a prior run-bound working-directory command without changing state.
     ///
     /// Call this before Runtime validates the path against the filesystem. It validates the
-    /// explicit project, active run attempt, owner fence, and source handoff before inspecting the
+    /// explicit project, active run attempt, owner seat, and source handoff before inspecting the
     /// receipt, so an old owner cannot use replay to bypass current authorization.
     ///
     /// # Errors
-    /// Returns an error when the run/project/fence is invalid, the attempt has been handed off,
+    /// Returns an error when the run/project/owner is invalid, the attempt has been handed off,
     /// the command ID conflicts, or the persisted receipt/event cannot be decoded.
     pub fn replay_seat_working_directory_for_run(
         &self,
@@ -121,7 +121,7 @@ impl Store {
                 &transaction,
                 input.command_id,
                 project,
-                input.fence.seat,
+                input.owner,
             )?;
             transaction.commit()?;
             Ok(Some(SeatWorkingDirectoryReceipt {
@@ -133,19 +133,19 @@ impl Store {
 
     /// Saves or clears the calling seat's project-relative working directory for its active run.
     ///
-    /// The explicit project, active run attempt, and owner fence are checked in the same
+    /// The explicit project, active run attempt, and owner seat are checked in the same
     /// immediate transaction as replay and persistence. Runtime remains responsible for resolving
     /// and validating the path against the project filesystem.
     ///
     /// # Errors
-    /// Returns an error when the run/project/fence is invalid, the attempt has been handed off,
+    /// Returns an error when the run/project/owner is invalid, the attempt has been handed off,
     /// the expected revision is stale, the command ID conflicts, or persistence fails.
     pub fn set_seat_working_directory_for_run(
         &self,
         input: SetSeatWorkingDirectoryForRunInput,
     ) -> Result<SeatWorkingDirectoryReceipt, StoreError> {
         let project = input.project;
-        let seat = input.fence.seat;
+        let seat = input.owner;
         let command_hash = working_directory_run_command_hash(project, &input)?;
         self.with_connection(|connection| {
             let transaction =
@@ -173,12 +173,11 @@ fn validate_working_directory_run(
     input: &SetSeatWorkingDirectoryForRunInput,
     project: ProjectId,
 ) -> Result<(), StoreError> {
-    // Authorization precedes receipt lookup as well as mutation. A stale owner must not be able
-    // to replay a command after another generation has taken ownership or its source was handed
-    // off.
+    // Authorization precedes receipt lookup as well as mutation. A different owner or a handed-off
+    // source must not be able to replay a command.
     crate::execution::validate_run_project(transaction, input.run, project)?;
     let (_, handed_off) =
-        crate::validate_run_attempt_fence(transaction, input.run, input.attempt, input.fence)?;
+        crate::validate_run_attempt_owner(transaction, input.run, input.attempt, input.owner)?;
     if handed_off {
         return Err(StoreError::WrongOwner);
     }
@@ -207,7 +206,7 @@ fn working_directory_run_command_hash(
             project,
             input.run,
             input.attempt,
-            input.fence,
+            input.owner,
             input.expected_revision,
             &input.path,
         ),
@@ -379,7 +378,7 @@ fn working_directory_from_command(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_core::{AttemptRouteSnapshot, ContentHash, RunContext, SourceRevision, Timestamp};
+    use hull_core::{AttemptRouteSnapshot, ContentHash, RunContext, SourceRevision};
     use tempfile::TempDir;
 
     #[test]
@@ -421,15 +420,6 @@ mod tests {
             })
             .unwrap();
 
-        let fence = store
-            .acquire_owner(
-                project,
-                seat,
-                "working-directory-test",
-                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-            )
-            .unwrap()
-            .fence;
         let run = RunId::new();
         let source = SourceRevision::new(
             ProjectRelativePath::new("instructions.md").unwrap(),
@@ -440,7 +430,7 @@ mod tests {
                 run,
                 task,
                 Scope::new(project, None, None).unwrap(),
-                fence.seat,
+                seat,
                 vec![source.clone()],
             ))
             .unwrap();
@@ -465,7 +455,7 @@ mod tests {
             project,
             run,
             attempt,
-            fence,
+            owner: seat,
             expected_revision: 0,
             path: Some(ProjectRelativePath::new("apps/worker").unwrap()),
         };
@@ -498,16 +488,16 @@ mod tests {
             Err(StoreError::ProjectNotFound)
         ));
         let wrong_owner_replay = SetSeatWorkingDirectoryForRunInput {
-            fence: OwnerFence::new(SeatId::new(), fence.generation),
+            owner: SeatId::new(),
             ..input.clone()
         };
         assert!(matches!(
             store.replay_seat_working_directory_for_run(&wrong_owner_replay),
-            Err(StoreError::StaleFence)
+            Err(StoreError::WrongOwner)
         ));
         assert!(matches!(
             store.set_seat_working_directory_for_run(wrong_owner_replay),
-            Err(StoreError::StaleFence)
+            Err(StoreError::WrongOwner)
         ));
         let conflicting_replay = SetSeatWorkingDirectoryForRunInput {
             path: Some(ProjectRelativePath::new("apps/another-worker").unwrap()),
@@ -531,7 +521,7 @@ mod tests {
                 hull_core::QueueItemId::new(),
                 seat,
                 successor_seat,
-                fence.seat,
+                seat,
             )
             .unwrap();
         assert!(matches!(
