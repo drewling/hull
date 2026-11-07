@@ -436,21 +436,17 @@ mod tests {
             ContentHash::sha256(b"pinned instructions"),
         );
         store
-            .begin_run(
-                CommandId::new(),
-                RunContext::new(
-                    run,
-                    task,
-                    Scope::new(project, None, None).unwrap(),
-                    fence,
-                    vec![source.clone()],
-                ),
-            )
+            .begin_run(RunContext::new(
+                run,
+                task,
+                Scope::new(project, None, None).unwrap(),
+                fence.seat,
+                vec![source.clone()],
+            ))
             .unwrap();
         let attempt = AttemptId::new();
         store
             .start_attempt(
-                CommandId::new(),
                 run,
                 attempt,
                 AttemptRouteSnapshot {
@@ -460,7 +456,7 @@ mod tests {
                     source_revision: source,
                     credential_ref: None,
                 },
-                fence,
+                None,
             )
             .unwrap();
 
