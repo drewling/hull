@@ -76,7 +76,7 @@ fn seat_control_shortcut_and_unavailable_action_keep_shell_keyboard_live(
                         can_hand_back_control: false,
                     }),
                 ));
-            shell.palette.set_query("hand");
+            shell.palette.insert_text("hand");
             shell.palette.open();
             shell.focus_handle.focus(window, cx);
         });
@@ -632,7 +632,7 @@ fn schedule_work_palette_activation_closes_the_palette(test_cx: &mut gpui::TestA
             shell
                 .palette
                 .replace_items(app_palette_results(&shell.snapshot, None, None));
-            shell.palette.set_query("schedule");
+            shell.palette.insert_text("schedule");
             let schedule_work = crate::palette::PaletteResultId::Command(
                 crate::palette::PaletteCommandId::ScheduleWork,
             );
