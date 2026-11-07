@@ -6,8 +6,8 @@ use hull_core::{
     Actor, AggregateId, BlockedWorkContext, CommandId, DecisionId, DecisionOption,
     DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
     DecisionRevision, DecisionRouteHop, DecisionSnapshot, DecisionState, DecisionUrgency,
-    DomainEvent, EventCursor, EventEnvelope, EventId, Generation, JournalScope, OwnerFence,
-    ProjectId, RunId, RunState, Scope, SeatId, Timestamp,
+    DomainEvent, EventCursor, EventEnvelope, EventId, JournalScope, ProjectId, RunId, RunState,
+    Scope, SeatId, Timestamp,
 };
 use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode, Store};
 use std::{
@@ -116,16 +116,6 @@ fn create_routed_decision(
         .expect("decision work is created");
 
     let now = Timestamp::now();
-    let holder = "project-event-inbox-test";
-    let fence = executor
-        .block_on(runtime.acquire_owner(
-            project,
-            requester,
-            holder.to_owned(),
-            Timestamp::from_utc(now.as_utc() + std::time::Duration::from_secs(300)),
-        ))
-        .expect("requester acquires its work")
-        .fence;
     let mut request = match inbox_decision_event(project).event {
         DomainEvent::DecisionCreated { snapshot } => snapshot.request,
         _ => unreachable!("decision fixture has a create event"),
@@ -135,7 +125,6 @@ fn create_routed_decision(
         task: Some(task),
         obligation: Some(obligation),
         requester,
-        requester_generation: fence.generation,
     };
     request.route = vec![
         DecisionRouteHop {
@@ -156,7 +145,7 @@ fn create_routed_decision(
             hull_runtime::CreateDecisionInput {
                 command_id: CommandId::new(),
                 actor: Actor::Seat(requester),
-                fence,
+                owner: requester,
                 request,
             },
         )))
@@ -168,14 +157,11 @@ fn create_routed_decision(
                 decision,
                 expected_revision: DecisionRevision::FIRST,
                 actor: Actor::Seat(requester),
-                fence: Some(fence),
+                owner: Some(requester),
                 user_override_reason: None,
             },
         )))
         .expect("decision is routed to the user");
-    executor
-        .block_on(runtime.release_owner(project, fence, holder.to_owned()))
-        .expect("requester releases its work");
     decision
 }
 
@@ -183,7 +169,7 @@ fn create_inbox_count_fixture_owner(
     executor: &tokio::runtime::Runtime,
     runtime: &Runtime,
     project: ProjectId,
-) -> (SeatId, OwnerFence) {
+) -> SeatId {
     let requester = SeatId::new();
     executor
         .block_on(runtime.submit(RuntimeCommand::CreateSeat {
@@ -195,17 +181,7 @@ fn create_inbox_count_fixture_owner(
         }))
         .expect("inbox count requester is created");
 
-    let now = Timestamp::now();
-    let fence = executor
-        .block_on(runtime.acquire_owner(
-            project,
-            requester,
-            "project-event-inbox-count-test".to_owned(),
-            Timestamp::from_utc(now.as_utc() + std::time::Duration::from_secs(300)),
-        ))
-        .expect("inbox count requester acquires its owner fence")
-        .fence;
-    (requester, fence)
+    requester
 }
 
 fn create_inbox_count_fixture_decision(
@@ -213,7 +189,6 @@ fn create_inbox_count_fixture_decision(
     runtime: &Runtime,
     project: ProjectId,
     requester: SeatId,
-    fence: OwnerFence,
     name: &str,
 ) {
     let mut request = match inbox_decision_event(project).event {
@@ -227,7 +202,6 @@ fn create_inbox_count_fixture_decision(
         task: None,
         obligation: None,
         requester,
-        requester_generation: fence.generation,
     };
     request.route = vec![
         DecisionRouteHop {
@@ -248,7 +222,7 @@ fn create_inbox_count_fixture_decision(
             hull_runtime::CreateDecisionInput {
                 command_id: CommandId::new(),
                 actor: Actor::Seat(requester),
-                fence,
+                owner: requester,
                 request,
             },
         )))
@@ -260,7 +234,7 @@ fn create_inbox_count_fixture_decision(
                 decision,
                 expected_revision: DecisionRevision::FIRST,
                 actor: Actor::Seat(requester),
-                fence: Some(fence),
+                owner: Some(requester),
                 user_override_reason: None,
             },
         )))
@@ -428,7 +402,6 @@ fn inbox_decision_event(project: ProjectId) -> EventEnvelope {
                         task: None,
                         obligation: None,
                         requester: SeatId::new(),
-                        requester_generation: Generation::FIRST,
                     },
                     route: vec![DecisionRouteHop {
                         holder: Actor::User,
@@ -599,15 +572,8 @@ fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
     let runtime =
         Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).expect("Runtime starts");
     let (project, _) = open_test_project(&executor, &runtime, root.path(), "Global Inbox");
-    let (requester, fence) = create_inbox_count_fixture_owner(&executor, &runtime, project);
-    create_inbox_count_fixture_decision(
-        &executor,
-        &runtime,
-        project,
-        requester,
-        fence,
-        "First question",
-    );
+    let requester = create_inbox_count_fixture_owner(&executor, &runtime, project);
+    create_inbox_count_fixture_decision(&executor, &runtime, project, requester, "First question");
     let data = runtime_data(runtime.clone(), &executor, project, "Global Inbox");
     test_cx.update(gpui_kit::init);
     let (harness, window) = test_cx.add_window_view(shell_harness_view);
@@ -647,7 +613,6 @@ fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
             &runtime,
             project,
             requester,
-            fence,
             &format!("Question {index}"),
         );
     }

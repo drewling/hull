@@ -77,19 +77,10 @@ fn portable_definition_import_is_atomic_and_exact_reopen_is_a_noop() {
         Some(input.project_lead_seat_id)
     );
 
-    let replay = store
+    let unchanged = store
         .import_project_definition(input.clone())
-        .expect("replay same command");
-    assert_eq!(replay, ProjectDefinitionImportOutcome::Created(receipt));
-
-    let mut unchanged = input.clone();
-    unchanged.command_id = CommandId::new();
-    assert_eq!(
-        store
-            .import_project_definition(unchanged)
-            .expect("same source and graph should reopen without writes"),
-        ProjectDefinitionImportOutcome::Unchanged
-    );
+        .expect("same source and graph should reopen without writes");
+    assert_eq!(unchanged, ProjectDefinitionImportOutcome::Unchanged);
 
     let sources = store
         .portable_project_definition_sources(input.project)
@@ -104,7 +95,7 @@ fn portable_definition_import_is_atomic_and_exact_reopen_is_a_noop() {
 }
 
 #[test]
-fn portable_import_receipt_replays_after_store_reopen() {
+fn portable_import_metadata_survives_store_reopen() {
     let (directory, store) = open_store();
     let database = directory.path().join("store.sqlite");
     let input = definition(directory.path().join("workspace"));
@@ -118,11 +109,13 @@ fn portable_import_receipt_replays_after_store_reopen() {
     drop(store);
 
     let reopened = Store::open(&database).expect("reopen current Store database");
+    let mut unchanged = input.clone();
+    unchanged.command_id = CommandId::new();
     assert_eq!(
         reopened
-            .import_project_definition(input.clone())
-            .expect("replay original import after reopen"),
-        created
+            .import_project_definition(unchanged)
+            .expect("same definition is unchanged after reopen"),
+        ProjectDefinitionImportOutcome::Unchanged
     );
     assert_eq!(
         reopened

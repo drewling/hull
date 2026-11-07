@@ -2,8 +2,8 @@ use super::{
     Actor, AggregateId, ArtifactRef, AttemptRouteSnapshot, CommandId, CommitReceipt, ContentHash,
     ControlHolderId, Deserialize, DomainEvent, EventCursor, Generation, OptionalExtension,
     ProjectId, RunId, Scope, SeatId, Serialize, Store, StoreError, TaskId, Timestamp, Transaction,
-    TransactionBehavior, append_event, is_unexpired, lifecycle, params, parse_id,
-    parse_seat_lifecycle_state, parse_timestamp, payload_hash, replay_receipt, save_receipt,
+    TransactionBehavior, append_event, lifecycle, params, parse_id, parse_seat_lifecycle_state,
+    parse_timestamp, payload_hash, replay_receipt, save_receipt,
 };
 use hull_core::{
     DeliveryGuardState, DeliveryPolicy, ExecutionState, LastActivity, QuiescenceState,
@@ -35,7 +35,7 @@ const MAX_SEAT_VIEW_LIMIT: usize = 500;
 const MAX_TRANSCRIPT_PAGE_LIMIT: usize = 100;
 const MAX_TRANSCRIPT_PAGE_BYTES: usize = 1_048_576;
 
-/// Stable result of ensuring an eligible native seat for a Start request.
+/// Result of ensuring an eligible native seat for a Start request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct EnsureNativeSeatReceipt {
     pub command_id: CommandId,
@@ -43,18 +43,7 @@ pub struct EnsureNativeSeatReceipt {
     pub created: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-struct StoredNativeSeatReceipt {
-    command_id: CommandId,
-    first_cursor: Option<EventCursor>,
-    last_cursor: Option<EventCursor>,
-    task: Option<TaskId>,
-    queue_item: Option<hull_core::QueueItemId>,
-    seat: SeatId,
-    created: bool,
-}
-
-/// Input for a receipt-backed, project-scoped native seat selection or creation.
+/// Input for project-scoped native seat selection or creation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct EnsureNativeSeatInput {
     pub command_id: CommandId,
@@ -158,37 +147,22 @@ pub(super) fn validate_project_seat(
     Ok(())
 }
 
-pub(super) fn validate_expected_generation(
-    transaction: &Transaction<'_>,
-    seat: SeatId,
-    expected: Option<Generation>,
-    now: Timestamp,
-) -> Result<(), StoreError> {
-    if current_occupant_generation(transaction, seat, now)? == expected {
-        Ok(())
-    } else {
-        Err(StoreError::StaleFence)
-    }
-}
-
 pub(super) fn current_occupant_generation(
     transaction: &Transaction<'_>,
     seat: SeatId,
-    now: Timestamp,
+    _now: Timestamp,
 ) -> Result<Option<Generation>, StoreError> {
-    let lease: Option<(i64, String)> = transaction
+    // Temporary active-run token until the generation projection is removed in PR1b.
+    let generation: Option<i64> = transaction
         .query_row(
-            "SELECT generation,expires_at FROM owner_leases WHERE seat_id=?1",
+            "SELECT rowid FROM runs WHERE owner_seat=?1 AND state='running' ORDER BY rowid DESC LIMIT 1",
             [seat.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.get(0),
         )
         .optional()?;
-    let Some((generation, expires_at)) = lease else {
+    let Some(generation) = generation else {
         return Ok(None);
     };
-    if !is_unexpired(&expires_at, now.as_utc()) {
-        return Ok(None);
-    }
     Ok(Some(
         Generation::new(
             u64::try_from(generation)
@@ -554,7 +528,7 @@ fn create_native_assistant(
     project: ProjectId,
     seat: SeatId,
     command_id: CommandId,
-) -> Result<(SeatId, bool, Option<EventCursor>), StoreError> {
+) -> Result<(SeatId, bool), StoreError> {
     let mut statement = transaction.prepare("SELECT name FROM seats WHERE project_id=?1")?;
     let existing_names = statement
         .query_map([project.to_string()], |row| row.get::<_, String>(0))?
@@ -580,7 +554,7 @@ fn create_native_assistant(
     )?;
     let scope = Scope::new(project, None, None)
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-    let cursor = append_event(
+    append_event(
         transaction,
         &scope,
         AggregateId::Seat(seat),
@@ -593,7 +567,7 @@ fn create_native_assistant(
             role: role.to_owned(),
         },
     )?;
-    Ok((seat, true, Some(cursor)))
+    Ok((seat, true))
 }
 
 fn next_native_assistant_name(existing_names: &[String]) -> String {

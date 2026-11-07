@@ -1,7 +1,7 @@
 use crate::{Runtime, RuntimeCommand, RuntimeError, WorkExecutionInputV1};
 use hull_core::{
-    ArtifactRef, CommandId, ContentHash, Message, OwnerFence, ProjectId, ProjectRelativePath,
-    QueueItemId, TaskId,
+    ArtifactRef, CommandId, ContentHash, Message, ProjectId, ProjectRelativePath, QueueItemId,
+    SeatId, TaskId,
 };
 use hull_store::{CommitReceipt, WorkSnapshot};
 use std::{
@@ -36,7 +36,7 @@ impl Runtime {
                 successor,
                 from_owner,
                 to_owner,
-                fence,
+                seat,
                 context,
             } => {
                 let project = self
@@ -46,7 +46,7 @@ impl Runtime {
                     .await?;
                 self.store_call(move |store| {
                     store.handoff_with_context(
-                        command_id, task, source, successor, from_owner, to_owner, fence, &context,
+                        command_id, task, source, successor, from_owner, to_owner, seat, &context,
                     )
                 })
                 .await
@@ -56,7 +56,7 @@ impl Runtime {
                 task,
                 item,
                 expected_queue_version,
-                fence,
+                seat,
                 reason,
             } => {
                 self.store_call(move |store| {
@@ -65,7 +65,7 @@ impl Runtime {
                         task,
                         item,
                         expected_queue_version,
-                        fence,
+                        seat,
                         reason,
                     )
                 })
@@ -102,7 +102,7 @@ impl Runtime {
                 task,
                 item,
                 expected_work_revision,
-                fence,
+                seat,
                 artifact,
             } => {
                 self.attach_work_evidence(
@@ -111,7 +111,7 @@ impl Runtime {
                     task,
                     item,
                     expected_work_revision,
-                    fence,
+                    seat,
                     artifact,
                 )
                 .await
@@ -122,7 +122,7 @@ impl Runtime {
                 task,
                 item,
                 expected_work_revision,
-                fence,
+                seat,
                 evidence,
             } => {
                 self.complete_work_with_evidence(
@@ -131,7 +131,7 @@ impl Runtime {
                     task,
                     item,
                     expected_work_revision,
-                    fence,
+                    seat,
                     evidence,
                 )
                 .await
@@ -258,7 +258,7 @@ impl Runtime {
         task: TaskId,
         item: QueueItemId,
         expected_work_revision: u64,
-        fence: OwnerFence,
+        owner: SeatId,
         artifact: ArtifactRef,
     ) -> Result<CommitReceipt, RuntimeError> {
         let replay_artifact = artifact.clone();
@@ -269,7 +269,7 @@ impl Runtime {
                     task,
                     item,
                     expected_work_revision,
-                    fence,
+                    owner,
                     &replay_artifact,
                 )
             })
@@ -286,7 +286,7 @@ impl Runtime {
                 task,
                 item,
                 expected_work_revision,
-                fence,
+                owner,
                 artifact,
             )
         })
@@ -304,7 +304,7 @@ impl Runtime {
         task: TaskId,
         item: QueueItemId,
         expected_work_revision: u64,
-        fence: OwnerFence,
+        owner: SeatId,
         evidence: Vec<ArtifactRef>,
     ) -> Result<CommitReceipt, RuntimeError> {
         let replay_evidence = evidence.clone();
@@ -315,7 +315,7 @@ impl Runtime {
                     task,
                     item,
                     expected_work_revision,
-                    fence,
+                    owner,
                     &replay_evidence,
                 )
             })
@@ -332,7 +332,7 @@ impl Runtime {
                 task,
                 item,
                 expected_work_revision,
-                fence,
+                owner,
                 evidence,
             )
         })

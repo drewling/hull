@@ -390,7 +390,6 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
             pin_command: CommandId::new(),
             run,
             attempt: AttemptId::new(),
-            generate_command: CommandId::new(),
         })
         .await
         .unwrap();
@@ -624,7 +623,6 @@ async fn different_seats_start_while_a_long_shell_tool_is_running() {
             pin_command: CommandId::new(),
             run: RunId::new(),
             attempt: AttemptId::new(),
-            generate_command: CommandId::new(),
         }
     };
 
@@ -817,7 +815,6 @@ fn app_hook_work_plan(project: ProjectId, title: &str, prompt: &str) -> WorkStar
         pin_command: CommandId::new(),
         run: RunId::new(),
         attempt: AttemptId::new(),
-        generate_command: CommandId::new(),
     }
 }
 
