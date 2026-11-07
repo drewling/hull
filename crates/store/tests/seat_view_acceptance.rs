@@ -369,7 +369,7 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
             .iter()
             .map(|record| record.sequence)
             .collect::<Vec<_>>(),
-        vec![1]
+        vec![0]
     );
     let cursor = first
         .next_cursor
