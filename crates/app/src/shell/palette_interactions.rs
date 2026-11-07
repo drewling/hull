@@ -227,10 +227,6 @@ impl AppShell {
             PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat) => {
                 self.open_selected_seat_from_palette(window, cx);
             }
-            PaletteResultId::Command(PaletteCommandId::ClearSearch) => {
-                self.palette.set_query("");
-                self.palette_notice = None;
-            }
             PaletteResultId::Command(
                 command @ (PaletteCommandId::OpenHull
                 | PaletteCommandId::OpenInbox
