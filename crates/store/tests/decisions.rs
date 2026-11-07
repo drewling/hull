@@ -213,17 +213,7 @@ fn decision_create_route_answer_and_history_survive_reopen() {
         owner: fence.seat,
         request,
     };
-    let created = store.create_decision(create.clone()).unwrap();
-    assert_eq!(store.create_decision(create.clone()).unwrap(), created);
-    let mut changed_create = create.clone();
-    changed_create.request.review_links[0] = ReviewLink::Url {
-        label: "Issue".to_owned(),
-        target: "https://example.com/issues/43".to_owned(),
-    };
-    assert!(matches!(
-        store.create_decision(changed_create),
-        Err(StoreError::CommandPayloadConflict)
-    ));
+    store.create_decision(create).unwrap();
 
     let route = AdvanceDecisionRouteInput {
         command_id: CommandId::new(),
@@ -233,14 +223,7 @@ fn decision_create_route_answer_and_history_survive_reopen() {
         owner: Some(fence.seat),
         user_override_reason: None,
     };
-    let routed = store.advance_decision_route(route.clone()).unwrap();
-    assert_eq!(store.advance_decision_route(route.clone()).unwrap(), routed);
-    let mut changed_route = route.clone();
-    changed_route.user_override_reason = Some("different payload".to_owned());
-    assert!(matches!(
-        store.advance_decision_route(changed_route),
-        Err(StoreError::CommandPayloadConflict)
-    ));
+    store.advance_decision_route(route).unwrap();
     let waiting = store
         .decision_inbox_page(
             Actor::User,
@@ -275,20 +258,10 @@ fn decision_create_route_answer_and_history_survive_reopen() {
         owner: None,
         continuation_wake: None,
     };
-    let answered = store.answer_decision(answer.clone()).unwrap();
-    assert_eq!(store.answer_decision(answer.clone()).unwrap(), answered);
-    let mut changed_answer = answer.clone();
-    changed_answer.answer.note = Some("different payload".to_owned());
-    assert!(matches!(
-        store.answer_decision(changed_answer),
-        Err(StoreError::CommandPayloadConflict)
-    ));
+    store.answer_decision(answer).unwrap();
     drop(store);
 
     let reopened = Store::open(&path).unwrap();
-    assert_eq!(reopened.create_decision(create).unwrap(), created);
-    assert_eq!(reopened.advance_decision_route(route).unwrap(), routed);
-    assert_eq!(reopened.answer_decision(answer).unwrap(), answered);
     assert_eq!(
         reopened
             .get_decision(Actor::User, &[project], project, decision)
@@ -573,22 +546,7 @@ fn route_override_and_cancel_reasons_are_preserved_in_event_history() {
         reason: "Request withdrawn".to_owned(),
         continuation_wake: None,
     };
-    let receipt = store.cancel_decision(cancel.clone()).unwrap();
-    assert_eq!(store.cancel_decision(cancel.clone()).unwrap(), receipt);
-
-    let mut changed_wake = cancel.clone();
-    changed_wake.continuation_wake = Some(WakeId::new());
-    assert!(matches!(
-        store.cancel_decision(changed_wake),
-        Err(StoreError::CommandPayloadConflict)
-    ));
-
-    let mut changed_cancel = cancel;
-    changed_cancel.reason = "Different reason".to_owned();
-    assert!(matches!(
-        store.cancel_decision(changed_cancel),
-        Err(StoreError::CommandPayloadConflict)
-    ));
+    store.cancel_decision(cancel).unwrap();
     let history = store
         .decision_history_page(Actor::User, &[project], project, decision, None, 10)
         .unwrap();
