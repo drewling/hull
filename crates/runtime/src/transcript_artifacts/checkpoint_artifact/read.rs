@@ -108,9 +108,12 @@ mod tests {
         let target = root.path().join("requests/one.json");
         std::fs::remove_file(&target).unwrap();
         std::os::unix::fs::symlink(outside, target).unwrap();
-        assert!(matches!(
-            read_checkpoint_artifact_beneath(root.path(), &path),
-            Err(CheckpointArtifactReadError::Unsafe)
-        ));
+        match read_checkpoint_artifact_beneath(root.path(), &path) {
+            Err(CheckpointArtifactReadError::Unsafe) => {}
+            Err(CheckpointArtifactReadError::Unavailable(error)) => {
+                panic!("expected unsafe path, got unavailable: {error:?}")
+            }
+            Ok(_) => panic!("symlink replacement must be rejected"),
+        }
     }
 }
