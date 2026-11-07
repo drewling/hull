@@ -16,30 +16,16 @@ mod render;
 mod tests;
 
 use gpui::{
-    Bounds, Context, Entity, FocusHandle, Focusable, Pixels, ScrollHandle, Task, Window, point,
-    prelude::*, px,
+    Bounds, Context, Entity, FocusHandle, Pixels, ScrollHandle, Task, Window, point, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
-use hull_core::{
-    Actor, CommandId, EvidenceEpisode, EvidenceEpisodeInput, EvidenceTrust, LearningControls,
-    ModelScope,
-};
-use hull_runtime::CorrectUserModelEvidenceInput;
-use std::time::Duration;
+use hull_core::{CommandId, ModelScope};
 use std::{cell::Cell, cell::RefCell, rc::Rc};
 
 use crate::shell::runtime_data::{
     ProjectSelection, RuntimeProjectData, user_model::UserModelBundle,
 };
-use interaction::{
-    BeliefEscapeTarget, BeliefRowId, CorrectionKeyAction, CorrectionTarget,
-    ForgetConfirmationKeyAction, UpdateKeyAction, UpdateReadiness, UserModelActivity,
-    UserModelTabStop, belief_escape_target, correction_key_action, correction_key_chord,
-    forget_confirmation_key_action, model_controls_enabled, model_update_state_reason,
-    move_belief_selection, next_user_model_tab_stop, schedule_list_focus_restore,
-    selected_belief_action, selected_belief_source, toggle_selected_belief_expansion,
-    update_disabled_reason, update_key_action,
-};
+use interaction::{BeliefRowId, CorrectionTarget, UserModelActivity};
 
 struct EvidenceRenderContext<'a> {
     row_id: &'a BeliefRowId,
