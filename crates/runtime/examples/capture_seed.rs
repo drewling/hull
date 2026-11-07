@@ -223,8 +223,6 @@ async fn seed(
             | CaptureFixture::RevokedLead
     );
     let review_links_fixture = matches!(fixture, CaptureFixture::ReviewLinks);
-    let ask_user_result_fixture = matches!(fixture, CaptureFixture::AskUserResult);
-    let busy_seat_send_fixture = matches!(fixture, CaptureFixture::BusySeatSend);
     let todo_fixture = matches!(
         fixture,
         CaptureFixture::Sidebar | CaptureFixture::RootlessProject | CaptureFixture::RevokedLead
@@ -266,16 +264,7 @@ async fn seed(
     };
     if !review_links_fixture {
         let (seat, task) = transcript_seat.ok_or("no seat with a task")?;
-        seed_transcript(
-            &store,
-            &artifacts,
-            project,
-            seat,
-            task,
-            ask_user_result_fixture,
-            fixture == CaptureFixture::SavedSummary,
-            busy_seat_send_fixture,
-        )?;
+        seed_transcript(&store, &artifacts, project, seat, task, fixture)?;
     }
     let questions = if todo_fixture {
         Vec::new()
@@ -361,7 +350,8 @@ fn format_seed_summary(
             + usize::from(matches!(
                 fixture,
                 CaptureFixture::AskUserResult | CaptureFixture::SavedSummary
-            )),
+            ))
+            + usize::from(fixture == CaptureFixture::Standard),
         question_count,
         if matches!(fixture, CaptureFixture::ProjectHome) {
             ", synthetic Project Home capture data"
@@ -553,7 +543,6 @@ fn seed_failed_project_run(
 
 #[allow(
     clippy::too_many_lines,
-    clippy::too_many_arguments,
     reason = "The capture seed creates one coherent transcript fixture through the public Store API."
 )]
 fn seed_transcript(
@@ -562,9 +551,7 @@ fn seed_transcript(
     project: ProjectId,
     seat: SeatId,
     task: TaskId,
-    include_ask_user_result: bool,
-    include_saved_summary: bool,
-    include_busy_seat_send: bool,
+    fixture: CaptureFixture,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let fence = store
         .acquire_owner(
@@ -609,17 +596,18 @@ fn seed_transcript(
         Ok(())
     };
     let mut last_message = None;
-    let transcript = TRANSCRIPT
-        .iter()
-        .copied()
-        .chain(include_busy_seat_send.then_some((Role::User, BUSY_SEAT_SEND_MESSAGE)));
+    let transcript = TRANSCRIPT.iter().copied().chain(
+        matches!(fixture, CaptureFixture::BusySeatSend)
+            .then_some((Role::User, BUSY_SEAT_SEND_MESSAGE)),
+    );
     for (sequence, (role, text)) in (0_u64..).zip(transcript) {
         let id = MessageId::new();
         let message = Message::new(id, role, vec![ContentBlock::Text { text: text.into() }]);
         commit_message(sequence, message)?;
         last_message = Some(id);
     }
-    if include_saved_summary {
+    let mut next_sequence = u64::try_from(TRANSCRIPT.len())?;
+    if matches!(fixture, CaptureFixture::SavedSummary) {
         let covered = last_message.ok_or("summary requires a preceding message")?;
         let message = Message::new(
             MessageId::new(),
@@ -629,9 +617,10 @@ fn seed_transcript(
             }],
         )
         .with_covered_up_to(covered);
-        commit_message(u64::try_from(TRANSCRIPT.len())?, message)?;
+        commit_message(next_sequence, message)?;
+        next_sequence += 1;
     }
-    if include_ask_user_result {
+    if matches!(fixture, CaptureFixture::AskUserResult) {
         let response = serde_json::to_string(&serde_json::json!({
             "decision_id": DecisionId::new().as_uuid(),
             "outcome": "recorded"
@@ -647,7 +636,19 @@ fn seed_transcript(
                 },
             ))],
         );
-        commit_message(u64::try_from(TRANSCRIPT.len())?, message)?;
+        commit_message(next_sequence, message)?;
+        next_sequence += 1;
+    }
+    if matches!(fixture, CaptureFixture::Standard) {
+        let message = Message::new(
+            MessageId::new(),
+            Role::System,
+            vec![ContentBlock::Text {
+                text: "Hook diagnostic from project hooks.json: hook process output was not valid JSON"
+                    .into(),
+            }],
+        );
+        commit_message(next_sequence, message)?;
     }
     let items = capture_seed_todo_items();
     store.replace_seat_todo_plan(ReplaceSeatTodoPlanInput {

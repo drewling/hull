@@ -331,7 +331,7 @@ impl TranscriptView {
             .flex()
             .justify_center()
             .child(
-                chat_column().child(
+                chat_column().h_full().child(
                     list(self.list.clone(), move |index, window, _| {
                         let render_context = TranscriptRenderContext {
                             theme: &row_theme,
@@ -895,8 +895,20 @@ pub(super) fn transcript_display_message(message: &Message) -> Option<(&'static 
         return None;
     }
     let text = message_text(message);
-    if let Some(summary) = hook_event_summary(message.role(), &text) {
+    if message.role() == Role::System
+        && let Some(summary) = hook_diagnostic_summary(&text)
+    {
         return Some(("Hook", summary));
+    }
+    if message.role() == Role::Tool
+        && let [ContentBlock::ToolResult(result)] = message.content()
+        && let hull_core::ToolOutcome::Error { code, message } = result.outcome()
+        && let Some(summary) = pre_tool_use_error_summary(code, message)
+    {
+        return Some(("Hook", summary.to_owned()));
+    }
+    if hook_event_summary(message.role(), &text).is_some() {
+        return None;
     }
     if message.role() == Role::Tool
         && let Some(summary) = file_tool_result_summary(&text)
@@ -1187,6 +1199,11 @@ pub(super) fn next_compaction_summary_scroll_offset(
 }
 
 pub(super) fn hook_event_summary(role: Role, text: &str) -> Option<String> {
+    if role == Role::System
+        && let Some(summary) = hook_diagnostic_summary(text)
+    {
+        return Some(summary);
+    }
     if role == Role::Assistant
         && let Some(name) = text.strip_prefix("Tool call: ")
         && let Some(name) = decode_provider_tool_name(name)
@@ -1242,6 +1259,26 @@ pub(super) fn hook_event_summary(role: Role, text: &str) -> Option<String> {
 
     text.strip_prefix("hull_hook.PreCompactContext:")
         .map(|_| "Context prepared: PreCompact".to_owned())
+}
+
+pub(super) fn hook_diagnostic_summary(text: &str) -> Option<String> {
+    let detail = text
+        .strip_prefix("Hook diagnostic from ")?
+        .split_once(": ")?
+        .1;
+    (detail == "hook process output was not valid JSON"
+        || detail.ends_with("; hook process output was not valid JSON"))
+    .then(|| "Invalid JSON output".to_owned())
+}
+
+fn pre_tool_use_error_summary(code: &str, message: &str) -> Option<&'static str> {
+    if code != "hook_failed" {
+        return None;
+    }
+    let reason = message
+        .strip_prefix("PreToolUse hook failed: ")?
+        .strip_suffix("; tool was not dispatched")?;
+    (reason == "hook process output was not valid JSON").then_some("Invalid JSON output")
 }
 
 fn file_tool_result_summary(text: &str) -> Option<String> {
