@@ -267,7 +267,7 @@ impl Runtime {
                     let records = self
                         .store_call(move |store| store.transcripts_for_run(run))
                         .await?;
-                    let messages = self.load_transcript_records(records).await?;
+                    let messages = self.load_transcript_records(records);
                     let is_run_artifact = crate::transcript_artifacts::image_artifacts(&messages)
                         .iter()
                         .any(|artifact| {
