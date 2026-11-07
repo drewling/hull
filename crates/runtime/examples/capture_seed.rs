@@ -657,7 +657,7 @@ fn seed_transcript(
         seat,
         run,
         actor: Actor::Seat(seat),
-        fence,
+        owner: seat,
         expected_revision: 0,
         content: TodoPlanContent { items },
     })?;

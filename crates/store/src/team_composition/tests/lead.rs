@@ -121,7 +121,7 @@ fn revoked_lead_cannot_mutate_pod_after_effect_intent() {
 }
 
 #[test]
-fn lead_mission_creation_replays_after_store_reopen() {
+fn lead_mission_creation_persists_after_store_reopen() {
     let directory = tempfile::tempdir().unwrap();
     let store_path = directory.path().join("team-composition.sqlite3");
     let store = Store::open(&store_path).unwrap();
@@ -150,30 +150,17 @@ fn lead_mission_creation_replays_after_store_reopen() {
         goal: None,
         done_condition: None,
     };
-    let mission_receipt = store
+    store
         .create_mission_for_lead(mission_input.clone(), authority.run, lead)
         .unwrap();
     let run = authority.run;
     let seat = lead;
     drop(store);
     let store = Store::open(&store_path).unwrap();
-    assert_eq!(
-        store
-            .create_mission_for_lead(mission_input.clone(), run, seat)
-            .unwrap(),
-        mission_receipt
-    );
-    assert!(matches!(
-        store.create_mission_for_lead(
-            CreateMissionInput {
-                name: "Changed mission".to_owned(),
-                ..mission_input.clone()
-            },
-            run,
-            seat,
-        ),
-        Err(StoreError::CommandPayloadConflict)
-    ));
+    let snapshot = store.project_mission_snapshot(project).unwrap();
+    assert_eq!(snapshot.missions.len(), 1);
+    assert_eq!(snapshot.missions[0].id, mission_input.mission);
+    assert_eq!(snapshot.missions[0].name, mission_input.name);
     let event = store
         .events_after(project, hull_core::EventCursor::ZERO, 20)
         .unwrap()
@@ -212,7 +199,7 @@ fn lead_mission_creation_replays_after_store_reopen() {
 }
 
 #[test]
-fn lead_slice_creation_checks_run_owner_and_replays_with_seat_attribution() {
+fn lead_slice_creation_checks_run_owner_and_seat_attribution() {
     let directory = tempfile::tempdir().unwrap();
     let store_path = directory.path().join("team-composition.sqlite3");
     let store = Store::open(&store_path).unwrap();
@@ -239,26 +226,9 @@ fn lead_slice_creation_checks_run_owner_and_replays_with_seat_attribution() {
         StoreError::RunNotFound
     ));
     let input = lead_slice_input(project, mission, "Lead slice");
-    let receipt = store
+    store
         .create_slice_for_lead(input.clone(), authority.run, lead)
         .unwrap();
-    assert_eq!(
-        store
-            .create_slice_for_lead(input.clone(), authority.run, lead)
-            .unwrap(),
-        receipt
-    );
-    assert!(matches!(
-        store.create_slice_for_lead(
-            CreateSliceInput {
-                name: "Changed slice".to_owned(),
-                ..input.clone()
-            },
-            authority.run,
-            lead,
-        ),
-        Err(StoreError::CommandPayloadConflict)
-    ));
     assert!(matches!(
         store.create_slice_for_lead(
             lead_slice_input(other_project, other_mission, "Foreign slice"),
@@ -280,11 +250,17 @@ fn lead_slice_creation_checks_run_owner_and_replays_with_seat_attribution() {
     let seat = lead;
     drop(store);
     let store = Store::open(&store_path).unwrap();
-    assert_eq!(
-        store
-            .create_slice_for_lead(input.clone(), run, seat)
-            .unwrap(),
-        receipt
+    let snapshot = store.project_mission_snapshot(project).unwrap();
+    let mission_record = snapshot
+        .missions
+        .iter()
+        .find(|mission_record| mission_record.id == mission)
+        .expect("lead mission must remain after Store reopen");
+    assert!(
+        mission_record
+            .slices
+            .iter()
+            .any(|slice| { slice.id == input.slice && slice.name == input.name })
     );
     store
         .revoke_project_lead(CommandId::new(), project, lead)
