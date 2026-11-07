@@ -323,4 +323,36 @@ mod tests {
         assert_eq!(notice.message, "Control handed back to Builder.");
         assert!(!notice.is_error);
     }
+
+    #[test]
+    fn failed_handback_notice_keeps_ownership_feedback() {
+        let target = crate::seat_view::SeatViewTarget {
+            project: hull_core::ProjectId::new(),
+            seat: hull_core::SeatId::new(),
+            epoch: 1,
+        };
+        let mut notice =
+            SeatControlNotice::new(target, ControlAction::HandBack, "Builder".to_owned());
+
+        assert!(notice.update(
+            ControlPresentation::YouHaveControl,
+            Some(
+                "Could not hand back control. You still have control of this seat. The request failed."
+                    .to_owned(),
+            ),
+            None,
+        ));
+        assert!(
+            notice
+                .message
+                .contains("Could not hand back control of Builder")
+        );
+        assert!(
+            notice
+                .message
+                .contains("You still have control of this seat")
+        );
+        assert!(notice.message.contains("The request failed"));
+        assert!(notice.is_error);
+    }
 }
