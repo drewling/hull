@@ -6,7 +6,6 @@ use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 use crate::{
     CommitReceipt, Store, StoreError, append_event, load_run_context, next_aggregate_version,
-    payload_hash, replay_receipt, save_receipt, validate_fence, validate_run_owner_fence,
 };
 
 /// A definitive tool-call result produced before an effect intent was admitted.
@@ -25,8 +24,8 @@ impl Store {
     /// Persists a redacted pre-intent result, idempotently keyed by project/run/attempt/call.
     ///
     /// # Errors
-    /// Returns an error for a stale owner, invalid run/attempt, existing effect intent, conflicting
-    /// replay, or database failure. A cancellation result may be recorded after the run's atomic
+    /// Returns an error for an invalid run/attempt, existing effect intent, conflicting tool
+    /// activity, or database failure. A cancellation result may be recorded after the run's atomic
     /// cancellation transition when its attempt is cancelled and the call has no effect record.
     #[allow(
         clippy::too_many_lines,
@@ -36,23 +35,9 @@ impl Store {
         &self,
         input: RecordToolCallNotDispatchedInput,
     ) -> Result<CommitReceipt, StoreError> {
-        let payload = payload_hash(
-            "record_tool_call_not_dispatched",
-            &(
-                input.run,
-                input.attempt,
-                input.call,
-                input.category,
-                input.outcome,
-                input.fence,
-            ),
-        )?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let context = load_run_context(&transaction, input.run)?;
-            if let Some(receipt) = replay_receipt(&transaction, input.command_id, &payload)? {
-                return Ok(receipt);
-            }
             let run_state: String = transaction
                 .query_row(
                     "SELECT state FROM runs WHERE id=?1",
@@ -63,33 +48,21 @@ impl Store {
                 .ok_or(StoreError::RunNotFound)?;
             let cancelled_after_attempt = run_state == "cancelled"
                 && input.outcome == ToolCallNoDispatchOutcome::Cancelled;
-            let project = if cancelled_after_attempt {
-                validate_fence(&transaction, input.fence)?;
-                if context.owner != input.fence {
-                    return Err(StoreError::WrongOwner);
-                }
-                context.scope.project()
-            } else {
-                validate_run_owner_fence(&transaction, input.run, input.fence)?
-            };
-            if context.scope.project() != project {
-                return Err(StoreError::MalformedRecord);
-            }
-            let attempt_row: Option<(String, String)> = transaction
+            let project = context.scope.project();
+            let attempt_state: Option<String> = transaction
                 .query_row(
-                    "SELECT state,owner_seat FROM attempts WHERE run_id=?1 AND attempt_id=?2",
+                    "SELECT state FROM attempts WHERE run_id=?1 AND attempt_id=?2",
                     params![input.run.to_string(), input.attempt.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
+                    |row| row.get(0),
                 )
                 .optional()?;
-            let Some((attempt_state, owner_seat)) = attempt_row else {
+            let Some(attempt_state) = attempt_state else {
                 return Err(StoreError::AttemptNotFound);
             };
-            let attempt_owner_matches = owner_seat == input.fence.seat.to_string();
             let valid_attempt_state = if cancelled_after_attempt {
-                attempt_state == "cancelled" && attempt_owner_matches
+                attempt_state == "cancelled"
             } else {
-                attempt_state == "running" && attempt_owner_matches
+                attempt_state == "running"
             };
             if !valid_attempt_state {
                 return Err(StoreError::InvalidTransition);
@@ -124,7 +97,6 @@ impl Store {
                     task: Some(context.task),
                     queue_item: None,
                 };
-                save_receipt(&transaction, &payload, &receipt)?;
                 transaction.commit()?;
                 return Ok(receipt);
             }
@@ -134,7 +106,7 @@ impl Store {
                 AggregateId::Run(input.run),
                 next_aggregate_version(&transaction, "run", &input.run.to_string())?,
                 input.command_id,
-                Actor::Seat(input.fence.seat),
+                Actor::Seat(context.owner.seat),
                 DomainEvent::ToolCallNotDispatched {
                     run: input.run,
                     attempt: input.attempt,
@@ -162,7 +134,6 @@ impl Store {
                 task: Some(context.task),
                 queue_item: None,
             };
-            save_receipt(&transaction, &payload, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })

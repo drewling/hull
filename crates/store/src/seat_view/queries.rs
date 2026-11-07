@@ -35,8 +35,7 @@ impl Store {
     ///
     /// The first page freezes the run's current high-water sequence and project event cursor.
     /// Continuations preserve those values, so later commits do not shift the page boundary.
-    /// `max_bytes` bounds serialized artifact-reference metadata; artifact bytes are loaded and
-    /// verified separately by Runtime when rendering transcript content.
+    /// `max_bytes` bounds the serialized messages returned in the page.
     ///
     /// # Errors
     /// Returns an error for invalid membership/cursor, a sequence gap, an over-limit page, or
@@ -134,7 +133,7 @@ impl Store {
             };
 
             let mut statement = transaction.prepare(
-                "SELECT t.sequence,t.artifact_json,
+                "SELECT t.sequence,t.message_json,
                         (SELECT json_extract(e.payload,'$.occurred_at')
                          FROM events e
                          WHERE e.project_id=?1
@@ -170,7 +169,7 @@ impl Store {
                 .map(|sequence| sequence.checked_add(1).ok_or(StoreError::TranscriptGap))
                 .transpose()?;
             for row in rows {
-                let (sequence, artifact_json, committed_at) = row?;
+                let (sequence, message_json, committed_at) = row?;
                 if records.len() == limit {
                     has_more = true;
                     break;
@@ -185,7 +184,7 @@ impl Store {
                     None | Some(_) => {}
                 }
                 let next_size = serialized_bytes
-                    .checked_add(artifact_json.len())
+                    .checked_add(message_json.len())
                     .ok_or(StoreError::LimitExceeded)?;
                 if next_size > max_bytes {
                     if records.is_empty() {
@@ -201,7 +200,7 @@ impl Store {
                     sequence: u64::try_from(sequence).map_err(|source| {
                         StoreError::caused(StoreError::MalformedRecord, source)
                     })?,
-                    artifact: serde_json::from_str(&artifact_json)?,
+                    message: serde_json::from_str(&message_json)?,
                     committed_at: crate::transcript::parse_transcript_committed_at(committed_at)?,
                 });
             }
