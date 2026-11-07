@@ -78,7 +78,7 @@ impl DecisionsView {
             .flex_col()
             .items_center()
             .child(content)
-            .when(!self.state.can_answer(), |body| body.flex_1());
+            .when(!self.state.can_answer(), gpui::Styled::flex_1);
         let detail = div()
             .id("decision-detail")
             .flex_1()
@@ -437,10 +437,8 @@ impl DecisionsView {
         if !self.state.can_answer() || index >= answer_choices(&snapshot.request, "").len() {
             return;
         }
-        if !self.state.draft.is_empty() {
-            let editor = self.editor.clone();
-            editor.update(cx, |editor, cx| editor.set_value(String::new(), window, cx));
-            self.state.draft.clear();
+        if self.state.answer_status.as_deref() == Some(super::answer::CHOOSE_ANSWER_HINT) {
+            self.state.answer_status = None;
         }
         self.choice_selection = Some((decision, index));
         self.choice_focus = Some((decision, index));
@@ -454,12 +452,7 @@ impl DecisionsView {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        let choice_selected = self.choice_selection.is_some_and(|(decision, index)| {
-            self.state.selected().is_some_and(|snapshot| {
-                snapshot.request.id == decision
-                    && index < answer_choices(&snapshot.request, "").len()
-            })
-        });
+        let choice_selected = self.selected_answer_choice().is_some();
         let can_answer = self.state.selected().is_some_and(|snapshot| {
             super::footer_can_answer(&snapshot.request, &self.state.draft, choice_selected)
         });

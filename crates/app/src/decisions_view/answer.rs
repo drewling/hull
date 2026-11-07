@@ -7,6 +7,8 @@ use super::{
     continuation_wake, detail, requires_answer_confirmation, retry_answer_status,
 };
 
+pub(super) const CHOOSE_ANSWER_HINT: &str = "Choose an answer";
+
 impl DecisionsView {
     pub(super) fn choose(
         &mut self,
@@ -66,7 +68,7 @@ impl DecisionsView {
     }
 
     pub(super) fn answer_footer(&mut self, cx: &mut Context<Self>) {
-        if self.state.draft.trim().is_empty() {
+        if self.selected_answer_choice().is_some() {
             self.answer_selected_choice(cx);
         } else {
             self.answer_manual_draft(cx);
@@ -74,17 +76,26 @@ impl DecisionsView {
     }
 
     pub(super) fn answer_selected_choice(&mut self, cx: &mut Context<Self>) {
-        let Some(snapshot) = self.state.selected() else {
+        let Some((option, payload)) = self.selected_answer_choice() else {
+            self.state.answer_status = Some(CHOOSE_ANSWER_HINT.into());
+            cx.notify();
             return;
         };
-        let choices = detail::answer_choices(&snapshot.request, "");
-        let index = self
-            .choice_selection
-            .filter(|(id, _)| *id == snapshot.request.id)
-            .map_or(0, |(_, index)| index.min(choices.len().saturating_sub(1)));
-        if let Some((option, payload, _)) = choices.get(index) {
-            self.choose(*option, payload.clone(), false, cx);
+        self.choose(option, payload, false, cx);
+    }
+
+    pub(super) fn selected_answer_choice(
+        &self,
+    ) -> Option<(DecisionOptionId, DecisionResponsePayload)> {
+        let snapshot = self.state.selected()?;
+        let (decision, index) = self.choice_selection?;
+        if decision != snapshot.request.id {
+            return None;
         }
+        let choices = detail::answer_choices(&snapshot.request, "");
+        choices
+            .get(index)
+            .map(|(option, payload, _)| (*option, payload.clone()))
     }
 
     pub(super) fn begin_submission(&mut self, input: AnswerDecisionInput, cx: &mut Context<Self>) {
