@@ -298,7 +298,6 @@ async fn prepare_selected_first_admission_with_retry(
             .ok_or(RuntimeError::SeatModelRouteUnavailable)?;
         *routes = runtime
             .prepare_generation_routes(RoutePreparationInput {
-                run: input.run,
                 attempt: input.attempt,
                 scope: &input.scope,
                 route_id: &input.route_id,
@@ -409,7 +408,6 @@ async fn prepare_routes(
 ) -> Result<PreparedGenerationRoutes, RuntimeError> {
     match runtime
         .prepare_generation_routes(RoutePreparationInput {
-            run: input.run,
             attempt: input.attempt,
             scope: &input.scope,
             route_id: &input.route_id,

@@ -46,7 +46,6 @@ impl ProjectMutationContext {
     pub(crate) fn new(run: RunContext, tool_round: u64, _operation: ProjectId) -> Option<Self> {
         (tool_round > 0).then_some(Self { run, tool_round })
     }
-
 }
 
 impl Runtime {
