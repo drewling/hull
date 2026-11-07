@@ -4,18 +4,18 @@ fn assert_cancel_preconditions(
     store: &Store,
     run: RunId,
     attempt: hull_core::AttemptId,
-    fence: OwnerFence,
+    owner: SeatId,
 ) {
     assert!(matches!(
-        store.transition_run(CommandId::new(), run, hull_core::RunState::Cancelled, fence,),
+        store.transition_run(CommandId::new(), run, hull_core::RunState::Cancelled, owner,),
         Err(StoreError::InvalidTransition)
     ));
     assert!(matches!(
-        store.cancel_run_attempt(CommandId::new(), run, hull_core::AttemptId::new(), fence,),
+        store.cancel_run_attempt(CommandId::new(), run, hull_core::AttemptId::new(), owner,),
         Err(StoreError::AttemptNotFound)
     ));
     assert!(matches!(
-        store.cancel_run_attempt(CommandId::new(), hull_core::RunId::new(), attempt, fence,),
+        store.cancel_run_attempt(CommandId::new(), hull_core::RunId::new(), attempt, owner,),
         Err(StoreError::RunNotFound)
     ));
 }
@@ -47,11 +47,11 @@ fn cancelling_run_and_active_attempt_is_atomic() {
         )
         .unwrap();
 
-    assert_cancel_preconditions(&store, run, attempt, fence);
+    assert_cancel_preconditions(&store, run, attempt, fence.seat);
 
     let cancel_command = CommandId::new();
     store
-        .cancel_run_attempt(cancel_command, run, attempt, fence)
+        .cancel_run_attempt(cancel_command, run, attempt, fence.seat)
         .unwrap();
 
     let cancelled_events = store
@@ -79,7 +79,7 @@ fn cancelling_run_and_active_attempt_is_atomic() {
         } if event_run == run && event_attempt == attempt
     ));
     assert!(matches!(
-        store.cancel_run_attempt(CommandId::new(), run, attempt, fence),
+        store.cancel_run_attempt(CommandId::new(), run, attempt, fence.seat),
         Err(StoreError::InvalidTransition)
     ));
 }
@@ -102,7 +102,12 @@ fn cancelling_without_an_active_attempt_prevents_a_later_attempt_start() {
     store.begin_run(context).unwrap();
 
     store
-        .transition_run(CommandId::new(), run, hull_core::RunState::Cancelled, fence)
+        .transition_run(
+            CommandId::new(),
+            run,
+            hull_core::RunState::Cancelled,
+            fence.seat,
+        )
         .unwrap();
     assert!(matches!(
         store.start_attempt(run, hull_core::AttemptId::new(), route, None,),
