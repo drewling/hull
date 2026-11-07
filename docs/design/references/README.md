@@ -30,3 +30,8 @@ Code references are separate (`~/.openrig/workspace/reference`, gpui-component).
 ## Settings
 - [replit-settings-02.jpg](replit-settings-02.jpg) to [replit-settings-15.jpg](replit-settings-15.jpg): Replit. One settings sheet with grouped left navigation (Workspace, Account, User), integrations, skills, usage and empty states.
 - [gumloop-settings.jpg](gumloop-settings.jpg), [plane-settings.jpg](plane-settings.jpg): settings pages with switches and grouped rows.
+
+## Added by Tayo (2026-11-07), polish inspiration only
+- [tayo-chat-tool-calls-composer.png](tayo-chat-tool-calls-composer.png): chat with collapsed tool rows (status icon, muted label, chevron, Stop pill), nested rows under a left rule, code result with line numbers, right-aligned user bubble, one-container composer.
+- [tayo-agents-page-grid.png](tayo-agents-page-grid.png): Agents page. Sidebar with muted section labels, tab-style title row, sort and filter toolbar, three-column card grid.
+

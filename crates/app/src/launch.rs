@@ -14,8 +14,6 @@ pub struct AppLaunch {
     pub data_dir: Option<PathBuf>,
     #[cfg(any(test, feature = "offscreen-capture"))]
     pub fixture: Option<AppSnapshot>,
-    pub capture_decision: Option<hull_core::DecisionId>,
-    pub capture_answered: bool,
 }
 
 impl AppLaunch {
@@ -23,8 +21,6 @@ impl AppLaunch {
         let mut args = args.into_iter();
         #[cfg(any(test, feature = "offscreen-capture"))]
         let mut fixture = None;
-        let mut capture_decision = None;
-        let mut capture_answered = false;
         let mut data_dir = None;
 
         while let Some(argument) = args.next() {
@@ -37,13 +33,6 @@ impl AppLaunch {
                     let state = next_value(&mut args, "--capture-fixture")?;
                     fixture = Some(parse_screen(&state)?);
                 }
-                "--capture-decision" => {
-                    let value = next_value(&mut args, "--capture-decision")?;
-                    let id = uuid::Uuid::parse_str(&value)
-                        .map_err(|_| "--capture-decision must be a decision UUID".to_owned())?;
-                    capture_decision = Some(hull_core::DecisionId::from_uuid(id));
-                }
-                "--capture-answered" => capture_answered = true,
                 "--data-dir" => {
                     if data_dir.is_some() {
                         return Err("--data-dir may be specified only once".to_owned());
@@ -60,12 +49,6 @@ impl AppLaunch {
             }
         }
 
-        if capture_decision.is_some() && data_dir.is_none() {
-            return Err("--capture-decision requires --data-dir".to_owned());
-        }
-        if capture_answered && capture_decision.is_none() {
-            return Err("--capture-answered requires --capture-decision".to_owned());
-        }
         #[cfg(any(test, feature = "offscreen-capture"))]
         let fixture_mode = fixture.is_some();
         #[cfg(not(any(test, feature = "offscreen-capture")))]
@@ -82,8 +65,6 @@ impl AppLaunch {
             data_dir,
             #[cfg(any(test, feature = "offscreen-capture"))]
             fixture,
-            capture_decision,
-            capture_answered,
         })
     }
 }
@@ -171,11 +152,11 @@ fn resolve_path(path: &Path) -> Result<PathBuf, String> {
 pub fn usage() -> &'static str {
     #[cfg(any(test, feature = "offscreen-capture"))]
     {
-        "Usage: hull [--data-dir PATH] [--capture-decision UUID] [--capture-answered] [--capture-fixture populated|disconnected|no-project|no-seats|loading|error]"
+        "Usage: hull [--data-dir PATH] [--capture-fixture populated|disconnected|no-project|no-seats|loading|error]"
     }
     #[cfg(not(any(test, feature = "offscreen-capture")))]
     {
-        "Usage: hull [--data-dir PATH] [--capture-decision UUID] [--capture-answered]"
+        "Usage: hull [--data-dir PATH]"
     }
 }
 
@@ -219,26 +200,6 @@ mod tests {
             .expect("explicit Runtime data directory");
         assert!(launch.fixture.is_none());
         assert_eq!(launch.data_dir, Some(path));
-    }
-
-    #[test]
-    fn decision_capture_requires_runtime_data_and_targets_the_requested_decision() {
-        let id = Uuid::now_v7();
-        assert!(parse(&["--capture-decision", &id.to_string()]).is_err());
-        assert!(parse(&["--capture-answered"]).is_err());
-        let launch = parse(&[
-            "--capture-decision",
-            &id.to_string(),
-            "--capture-answered",
-            "--data-dir",
-            ".",
-        ])
-        .expect("capture selection with Runtime data directory");
-        assert_eq!(
-            launch.capture_decision,
-            Some(hull_core::DecisionId::from_uuid(id))
-        );
-        assert!(launch.capture_answered);
     }
 
     #[test]

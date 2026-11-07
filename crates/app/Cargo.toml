@@ -9,7 +9,7 @@ rust-version.workspace = true
 libc.workspace = true
 gpui = { package = "gpui-pre", version = "=0.3.9" }
 futures-util.workspace = true
-# Only for the offscreen-capture feature, which needs the platform's renderer readback.
+# Only for the shared offscreen UI-capture build, which needs the platform's renderer readback.
 gpui-platform = { package = "gpui-pre-platform", version = "=0.3.9", optional = true }
 gpui-component = { version = "=0.8.0", default-features = false }
 gpui-kit = { version = "=0.8.0", default-features = false, features = ["component", "assets"] }
@@ -35,8 +35,8 @@ tokio-util.workspace = true
 tracing-subscriber.workspace = true
 
 [features]
-# Plays a capture scenario in-process against a hidden window and writes PNGs read back from
-# the renderer (scripts/ui-capture/capture.sh with HULL_CAPTURE_OFFSCREEN=1). Never shipped.
+# Plays an offscreen scenario in-process against a hidden window and writes PNGs read back from
+# the renderer. Used by scripts/ui-capture/dev.sh; never shipped.
 offscreen-capture = ["gpui/test-support", "dep:gpui-platform", "gpui-platform/test-support"]
 
 [target.'cfg(target_os = "macos")'.dependencies]

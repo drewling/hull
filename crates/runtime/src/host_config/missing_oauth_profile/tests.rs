@@ -1,4 +1,5 @@
-use super::super::{host_provider_routes_path, load_host_provider_routes_with_siwc_policy};
+use super::super::host_provider_routes_path;
+use super::super::provider_routes::load_host_provider_routes_with_siwc_policy;
 use hull_providers::{Provider, ProviderError, ProviderRequest, Route};
 use serde_json::json;
 use std::fs;

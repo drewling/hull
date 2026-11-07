@@ -92,3 +92,9 @@ Sources: the left rails in [unify-agent-home](../references/unify-agent-home.jpg
 - Runtime roster data now projects pod names and seat pod IDs. Group by returned pod names only when multiple pods exist; show unassigned seats under Ungrouped and never expose raw pod IDs. With one or no pods, keep seats flat.
 - Runtime projects missions and slices. Render the returned tree and statuses only; do not infer missing ancestry or state.
 - Keep loading, error, empty and keyboard states honest. If roster membership is unresolved, do not guess a pod assignment.
+
+## Polish picks from Tayo's Agents layout reference (2026-11-07)
+
+Reference: [image](../references/tayo-agents-page-grid.png).
+
+Inspiration only. Kept: small muted section labels already used for Needs you, Missions and Seats. Not adopted: a "+" on every section label (New work is the one create action), a tab title row, sort and filter toolbar, and a card grid. A card grid with avatar, one-line description and a time, owner and tag footer is the model to try if Seats ever need a grid view, but Project home stays as decided (option B) and no grid is planned.
