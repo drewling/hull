@@ -442,7 +442,7 @@ mod tests {
                     run,
                     task,
                     Scope::new(project, None, None).unwrap(),
-                    fence,
+                    fence.seat,
                     vec![source.clone()],
                 ),
             )
