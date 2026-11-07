@@ -238,7 +238,7 @@ impl Render for DecisionsView {
                             })),
                     ),
                 )
-                .child(detail)
+                .child(detail.w_full())
         } else if narrow {
             div().flex_1().min_h_0().flex().child(list.w_full())
         } else {

@@ -1,8 +1,5 @@
-use super::{
-    CommandId, CommitReceipt, ProjectId, Store, StoreError, TaskId, Timestamp, WakeId, parse_id,
-    payload_hash, replay_receipt, save_receipt,
-};
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use super::{parse_id, ProjectId, SeatId, Store, StoreError, Timestamp, WakeId};
+use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -29,21 +26,17 @@ impl Store {
     /// [`StoreError::RevisionConflict`] for a stale retry revision, or a database error.
     #[allow(
         clippy::too_many_arguments,
-        reason = "Keep the established wake-retry inputs together with the explicit project-operation capability."
+        reason = "Keep the wake retry inputs together with the direct seat identity."
     )]
     pub fn defer_wake(
         &self,
-        command_id: CommandId,
         project: ProjectId,
         wake: WakeId,
+        seat: SeatId,
         expected_revision: u64,
         next_attempt_at: Timestamp,
         failure: WakeFailure,
-    ) -> Result<CommitReceipt, StoreError> {
-        let payload_hash = payload_hash(
-            "defer_wake",
-            &(project, wake, expected_revision, next_attempt_at, failure),
-        )?;
+    ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let wake_project: Option<String> = transaction
@@ -57,20 +50,19 @@ impl Store {
             if parse_id::<ProjectId>(&wake_project)? != project {
                 return Err(StoreError::ProjectNotFound);
             }
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
-                return Ok(receipt);
-            }
             let row: Option<(String, i64)> = transaction
                 .query_row(
-                    "SELECT task_id,revision FROM wake_intents WHERE id=?1 AND project_id=?2 AND state='pending' AND stop_reason IS NULL",
+                    "SELECT target_seat,revision FROM wake_intents WHERE id=?1 AND project_id=?2 AND state='pending' AND stop_reason IS NULL",
                     params![wake.to_string(), project.to_string()],
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()?;
-            let Some((task, stored_revision)) = row else {
+            let Some((target_seat, stored_revision)) = row else {
                 return Err(StoreError::WakeNotEligible);
             };
-            let task = parse_id::<TaskId>(&task)?;
+            if parse_id::<SeatId>(&target_seat)? != seat {
+                return Err(StoreError::WrongOwner);
+            }
             if u64::try_from(stored_revision)
                 .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
                 != expected_revision
@@ -95,16 +87,8 @@ impl Store {
             if changed != 1 {
                 return Err(StoreError::RevisionConflict);
             }
-            let receipt = CommitReceipt {
-                command_id,
-                first_cursor: None,
-                last_cursor: None,
-                task: Some(task),
-                queue_item: None,
-            };
-            save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
-            Ok(receipt)
+            Ok(())
         })
     }
 
@@ -116,17 +100,16 @@ impl Store {
     /// [`StoreError::WakeNotEligible`] for a missing or non-pending wake, or a database/record error.
     #[allow(
         clippy::too_many_arguments,
-        reason = "Keep the established wake-stop inputs together with the explicit project-operation capability."
+        reason = "Keep the wake stop inputs together with the direct seat identity."
     )]
     pub fn stop_wake(
         &self,
-        command_id: CommandId,
         project: ProjectId,
         wake: WakeId,
+        seat: SeatId,
         expected_revision: u64,
         reason: WakeStopReason,
-    ) -> Result<CommitReceipt, StoreError> {
-        let payload_hash = payload_hash("stop_wake", &(project, wake, expected_revision, reason))?;
+    ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let wake_project: Option<String> = transaction
@@ -140,19 +123,19 @@ impl Store {
             if parse_id::<ProjectId>(&wake_project)? != project {
                 return Err(StoreError::ProjectNotFound);
             }
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
-                return Ok(receipt);
-            }
             let row: Option<(String, i64, String, Option<String>)> = transaction
                 .query_row(
-                    "SELECT task_id,revision,state,stop_reason FROM wake_intents WHERE id=?1 AND project_id=?2",
+                    "SELECT target_seat,revision,state,stop_reason FROM wake_intents WHERE id=?1 AND project_id=?2",
                     params![wake.to_string(), project.to_string()],
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
                 )
                 .optional()?;
-            let Some((task, stored_revision, state, stop_reason)) = row else {
+            let Some((target_seat, stored_revision, state, stop_reason)) = row else {
                 return Err(StoreError::WakeNotEligible);
             };
+            if parse_id::<SeatId>(&target_seat)? != seat {
+                return Err(StoreError::WrongOwner);
+            }
             if u64::try_from(stored_revision)
                 .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
                 != expected_revision
@@ -179,16 +162,8 @@ impl Store {
             if changed != 1 {
                 return Err(StoreError::RevisionConflict);
             }
-            let receipt = CommitReceipt {
-                command_id,
-                first_cursor: None,
-                last_cursor: None,
-                task: Some(parse_id(&task)?),
-                queue_item: None,
-            };
-            save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
-            Ok(receipt)
+            Ok(())
         })
     }
 

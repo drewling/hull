@@ -16,9 +16,9 @@ use tokio_util::sync::CancellationToken;
 
 const MODEL_ARCHIVE_URL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2";
 const MODEL_ARCHIVE_DIRECTORY: &str = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8";
-const MODEL_ARCHIVE_BYTES: u64 = 487_170_055;
+const MODEL_ARCHIVE_BYTES: u64 = 487_211_443;
 const MODEL_ARCHIVE_SHA256: &str =
-    "5793d0fd397c5778d2cf2126994d58e9d56b1be7c04d13c7a15bb1b4eafb16bf";
+    "1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9";
 const VOICE_DIRECTORY: &str = "voice";
 const MODEL_DIRECTORY: &str = "parakeet-v3-int8";
 const MODEL_FILES: [&str; 4] = [
