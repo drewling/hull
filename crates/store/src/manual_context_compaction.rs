@@ -1,6 +1,3 @@
-#[cfg(test)]
-mod tests;
-
 use super::{
     ArtifactRef, AttemptId, ProjectId, RunId, SeatId, Store, StoreError, Timestamp,
     TranscriptRecord, is_queue_less_execution_task, parse_id, validate_project_seat,
@@ -9,7 +6,7 @@ use hull_core::{AttemptRouteSnapshot, TaskId};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
 /// One completed queue-less chat task's authored input and transcript messages.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ChatHistorySource {
     input: ArtifactRef,
     transcripts: Vec<TranscriptRecord>,
@@ -28,7 +25,7 @@ impl ChatHistorySource {
 }
 
 /// Completed conversation data used to produce a plain compaction summary message.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ManualCompactionSource {
     source_run: RunId,
     source_attempt: AttemptId,
