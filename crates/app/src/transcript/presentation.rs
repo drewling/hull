@@ -501,6 +501,39 @@ fn render_message_row(
     )
 }
 
+struct PlainMessageContent {
+    body: String,
+    copy_body: String,
+    research_result: Option<ResearchTranscript>,
+    inbox_question: Option<InboxQuestionTranscript>,
+}
+
+fn plain_message_content(message: &Message, display_text: String) -> PlainMessageContent {
+    let research_result = research_result_for_message(message);
+    let inbox_question = inbox_question_result_for_message(message);
+    let body = research_result
+        .as_ref()
+        .map(ResearchTranscript::copy_text)
+        .or_else(|| {
+            inbox_question
+                .as_ref()
+                .map(|result| result.summary.to_owned())
+        })
+        .unwrap_or(display_text);
+    let copy_body = if inbox_question.is_some() {
+        message_text(message)
+    } else {
+        body.clone()
+    };
+
+    PlainMessageContent {
+        body,
+        copy_body,
+        research_result,
+        inbox_question,
+    }
+}
+
 fn render_plain_message_row(
     message: &Message,
     key: TranscriptMessageKey,
@@ -527,22 +560,12 @@ fn render_plain_message_row(
     let Some((role, display_text)) = transcript_display_message(message) else {
         return div();
     };
-    let research_result = research_result_for_message(message);
-    let inbox_question = inbox_question_result_for_message(message);
-    let body = research_result
-        .as_ref()
-        .map(ResearchTranscript::copy_text)
-        .or_else(|| {
-            inbox_question
-                .as_ref()
-                .map(|result| result.summary.to_owned())
-        })
-        .unwrap_or(display_text);
-    let copy_body = if inbox_question.is_some() {
-        message_text(message)
-    } else {
-        body.clone()
-    };
+    let PlainMessageContent {
+        body,
+        copy_body,
+        research_result,
+        inbox_question,
+    } = plain_message_content(message, display_text);
     let is_user_message = role == "You";
     let suffix = key.suffix();
     let message_group = format!("transcript-message-row-{suffix}");

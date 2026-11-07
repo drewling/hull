@@ -452,6 +452,28 @@ fn navigation_actions(
             None,
             Availability::Available,
         ),
+    ];
+    actions.extend(contextual_navigation_actions(
+        snapshot,
+        no_project,
+        selected_seat_exists,
+        selected_seat,
+    ));
+    actions.extend(settings_palette_actions());
+    if !selected_seat_exists && !no_project {
+        actions
+            .retain(|item| item.id != PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat));
+    }
+    actions
+}
+
+fn contextual_navigation_actions(
+    snapshot: &AppSnapshot,
+    no_project: bool,
+    selected_seat_exists: bool,
+    selected_seat: Option<&AppSeat>,
+) -> [PaletteResult; 4] {
+    [
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::NextSeatNeedingYou),
             "Actions",
@@ -524,13 +546,7 @@ fn navigation_actions(
                 Availability::Unavailable("Select a seat first".to_owned())
             },
         ),
-    ];
-    actions.extend(settings_palette_actions());
-    if !selected_seat_exists && !no_project {
-        actions
-            .retain(|item| item.id != PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat));
-    }
-    actions
+    ]
 }
 
 fn settings_palette_actions() -> [PaletteResult; 2] {
