@@ -6,8 +6,8 @@ use hull_core::{
     SourceStatus, TaskId, Timestamp, UserModelId, UserModelRevisionId,
 };
 use hull_runtime::{
-    CommitReceipt, CorrectUserModelEvidenceInput, EvidencePageCursor, ModelSourcePage,
-    RemoveModelSourceInput, UserModelSnapshot,
+    CorrectUserModelEvidenceInput, EvidencePageCursor, ModelSourcePage, RemoveModelSourceInput,
+    UserModelSnapshot,
 };
 use hull_runtime::{
     EnsureNativeSeatForStart, EvidenceEpisodePage, RewriteUserModelInput, RewriteUserModelOutcome,
@@ -29,7 +29,7 @@ pub(crate) struct UserModelBundle {
 }
 
 pub(crate) struct UserModelCommandOutcome {
-    pub result: Result<CommitReceipt, RuntimeError>,
+    pub result: Result<(), RuntimeError>,
 }
 
 pub(crate) struct UserModelUpdateOutcome {
@@ -197,6 +197,7 @@ impl RuntimeProjectData {
                     runtime
                         .set_user_model_controls(command_id, model, scope, expected_state, controls)
                         .await
+                        .map(|_| ())
                 })
                 .await
                 .map_err(|_| RuntimeError::StoreWorkerFailed)
@@ -214,7 +215,7 @@ impl RuntimeProjectData {
         let result = if scope_matches(&input.scope, self.project) {
             let runtime = self.runtime.clone();
             self.executor
-                .spawn(async move { runtime.correct_user_model(input).await })
+                .spawn(async move { runtime.correct_user_model(input).await.map(|_| ()) })
                 .await
                 .map_err(|_| RuntimeError::StoreWorkerFailed)
                 .and_then(|result| result)
@@ -246,6 +247,7 @@ impl RuntimeProjectData {
                             source,
                         })
                         .await
+                        .map(|_| ())
                 })
                 .await
                 .map_err(|_| RuntimeError::StoreWorkerFailed)

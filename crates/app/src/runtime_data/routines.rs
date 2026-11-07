@@ -5,8 +5,8 @@ use super::{ProjectLoadError, ProjectSelection, ReadAdmission, RuntimeProjectDat
 use hull_core::{CommandId, RoutineDefinition, RoutineId};
 use hull_runtime::{AuthoredRoutineInput, RoutineNextRunPreview};
 use hull_runtime::{
-    CommitReceipt, CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, RoutineListItem,
-    RunRoutineNowInput, RunRoutineNowOutcome, SetRoutinePausedInput,
+    CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, RoutineListItem, RunRoutineNowInput,
+    RunRoutineNowOutcome, SetRoutinePausedInput,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -82,14 +82,14 @@ impl RuntimeProjectData {
         &self,
         selection: ProjectSelection,
         input: CreateRoutineInput,
-    ) -> RoutineCommandOutcome<CommitReceipt> {
+    ) -> RoutineCommandOutcome<()> {
         let command_id = input.command_id;
         let result = if selection.project() == self.project
             && input.definition.scope.project() == self.project
         {
             let runtime = self.runtime.clone();
             self.executor
-                .spawn(async move { runtime.create_routine(input).await })
+                .spawn(async move { runtime.create_routine(input).await.map(|_| ()) })
                 .await
                 .map_err(|_| ProjectCommandError::ExecutorStopped)
                 .and_then(|result| result.map_err(ProjectCommandError::Runtime))
@@ -111,14 +111,14 @@ impl RuntimeProjectData {
         &self,
         selection: ProjectSelection,
         input: EditRoutineInput,
-    ) -> RoutineCommandOutcome<CommitReceipt> {
+    ) -> RoutineCommandOutcome<()> {
         let command_id = input.command_id;
         let result = if selection.project() == self.project
             && input.definition.scope.project() == self.project
         {
             let runtime = self.runtime.clone();
             self.executor
-                .spawn(async move { runtime.edit_routine(input).await })
+                .spawn(async move { runtime.edit_routine(input).await.map(|_| ()) })
                 .await
                 .map_err(|_| ProjectCommandError::ExecutorStopped)
                 .and_then(|result| result.map_err(ProjectCommandError::Runtime))
@@ -141,7 +141,7 @@ impl RuntimeProjectData {
         &self,
         selection: ProjectSelection,
         input: SetRoutinePausedInput,
-    ) -> RoutineCommandOutcome<CommitReceipt> {
+    ) -> RoutineCommandOutcome<()> {
         let command_id = input.command_id;
         let result = if selection.project() == self.project {
             let runtime = self.runtime.clone();
@@ -152,6 +152,7 @@ impl RuntimeProjectData {
                     runtime
                         .set_routine_paused(input)
                         .await
+                        .map(|_| ())
                         .map_err(ProjectCommandError::Runtime)
                 })
                 .await
@@ -176,7 +177,7 @@ impl RuntimeProjectData {
         &self,
         selection: ProjectSelection,
         input: DeleteRoutineInput,
-    ) -> RoutineCommandOutcome<CommitReceipt> {
+    ) -> RoutineCommandOutcome<()> {
         let command_id = input.command_id;
         let result = if selection.project() == self.project {
             let runtime = self.runtime.clone();
@@ -187,6 +188,7 @@ impl RuntimeProjectData {
                     runtime
                         .delete_routine(input)
                         .await
+                        .map(|_| ())
                         .map_err(ProjectCommandError::Runtime)
                 })
                 .await

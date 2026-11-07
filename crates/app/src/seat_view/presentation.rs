@@ -18,7 +18,7 @@ use crate::{
     theme::{CHAT_COLUMN_MAX_WIDTH, COMPOSER_INPUT_SIZE, META_SIZE, TITLE_SIZE, spacing},
 };
 
-use super::{ControlPresentation, RuntimeSeatView, SeatView, control_send_feedback};
+use super::{RuntimeSeatView, SeatView};
 use crate::voice_capture::VoiceHost;
 
 fn header_role(role: &str) -> String {
@@ -32,17 +32,11 @@ fn header_role(role: &str) -> String {
 }
 
 fn composer_error(
-    control_error: Option<String>,
-    inline_notice: Option<String>,
     composer_error: Option<String>,
     stop_error: Option<String>,
     model_error: Option<String>,
 ) -> Option<String> {
-    control_error
-        .or(inline_notice)
-        .or(composer_error)
-        .or(stop_error)
-        .or(model_error)
+    composer_error.or(stop_error).or(model_error)
 }
 
 impl SeatView {
@@ -182,22 +176,16 @@ impl SeatView {
         .collect::<Vec<_>>()
         .join(" · ");
         let seat_status = crate::fixtures::app_seat_status_for_view(&self.seat);
-        let status = match self.control {
-            ControlPresentation::Observing | ControlPresentation::ControlReady => {
-                let chip = crate::components::status_chip(
-                    seat_status,
-                    format!("seat-view-status-{}", self.target.seat),
-                    &self.theme,
-                );
-                div().flex().justify_center().child(chip).into_any_element()
-            }
-            ControlPresentation::TakingControl => self.control_status("Taking control"),
-            ControlPresentation::YouHaveControl => self.control_status("You have control"),
-            ControlPresentation::HandingBack => self.control_status("Handing back"),
-            ControlPresentation::Blocked => self.control_status("Control protected"),
-        };
+        let status = div()
+            .flex()
+            .justify_center()
+            .child(crate::components::status_chip(
+                seat_status,
+                format!("seat-view-status-{}", self.target.seat),
+                &self.theme,
+            ))
+            .into_any_element();
         let stop_action = self.stop_action(cx);
-        let action = self.control_action(cx);
         let overflow = self.render_seat_overflow(window);
 
         div()
@@ -228,7 +216,6 @@ impl SeatView {
                     )
                     .child(status)
                     .when_some(stop_action, gpui::ParentElement::child)
-                    .when_some(action, gpui::ParentElement::child)
                     .child(overflow),
             )
             .child(
@@ -240,92 +227,6 @@ impl SeatView {
                     .text_color(self.theme.text_muted)
                     .child(metadata),
             )
-    }
-
-    fn control_action(&self, cx: &Context<Self>) -> Option<Button> {
-        match self.control {
-            ControlPresentation::YouHaveControl => Some(
-                Button::new("seat-control-action")
-                    .accessibility_id("seat-control-action")
-                    .debug_selector(|| "seat-control-action".into())
-                    .label("Hand back")
-                    .small()
-                    .primary()
-                    .on_click(cx.listener(|this, _, _, cx| this.hand_back(cx))),
-            ),
-            ControlPresentation::ControlReady => Some(
-                Button::new("seat-control-action")
-                    .accessibility_id("seat-control-action")
-                    .debug_selector(|| "seat-control-action".into())
-                    .label("Take control")
-                    .small()
-                    .primary()
-                    .on_click(cx.listener(|this, _, _, cx| this.take_control(cx))),
-            ),
-            ControlPresentation::Blocked => Some(
-                Button::new("seat-control-action")
-                    .accessibility_id("seat-control-action")
-                    .debug_selector(|| "seat-control-action".into())
-                    .label("Retry")
-                    .small()
-                    .primary()
-                    .on_click(cx.listener(|this, _, _, cx| this.take_control(cx))),
-            ),
-            ControlPresentation::HandingBack => Some(
-                Button::new("seat-control-action")
-                    .accessibility_id("seat-control-action")
-                    .debug_selector(|| "seat-control-action".into())
-                    .label("Hand back")
-                    .small()
-                    .primary()
-                    .disabled(true),
-            ),
-            ControlPresentation::Observing | ControlPresentation::TakingControl => None,
-        }
-    }
-
-    fn control_status(&self, fallback_label: &'static str) -> gpui::AnyElement {
-        let (status, label, description, accent) = match self.control {
-            ControlPresentation::TakingControl => (
-                crate::fixtures::AppSeatStatus::Unknown,
-                "Taking control",
-                "Control request is in progress.",
-                false,
-            ),
-            ControlPresentation::YouHaveControl => (
-                crate::fixtures::AppSeatStatus::Human,
-                "You have control",
-                "You have control of this seat.",
-                true,
-            ),
-            ControlPresentation::HandingBack => (
-                crate::fixtures::AppSeatStatus::Human,
-                "Handing back",
-                "Control is being handed back to the seat.",
-                false,
-            ),
-            ControlPresentation::Blocked => (
-                crate::fixtures::AppSeatStatus::Waiting,
-                "Control protected",
-                "Control could not be acquired. Protected input is unavailable.",
-                false,
-            ),
-            ControlPresentation::Observing | ControlPresentation::ControlReady => (
-                crate::fixtures::AppSeatStatus::Unknown,
-                fallback_label,
-                "Seat status is unavailable.",
-                false,
-            ),
-        };
-        crate::components::status_chip_with_label(
-            status,
-            label,
-            description,
-            format!("seat-view-status-{}", self.target.seat),
-            &self.theme,
-            accent,
-        )
-        .into_any_element()
     }
 }
 
@@ -368,7 +269,6 @@ impl SeatView {
     fn composer_send_disabled_reason(
         &self,
         model_picker: &crate::shell::runtime_data::model_picker::ModelPicker,
-        feedback: &super::ControlSendFeedback,
     ) -> Option<String> {
         if super::unknown_run_blocks_send(&self.seat.current_run) {
             return Some(super::unknown_run_send_message(&self.seat.display_name));
@@ -377,7 +277,6 @@ impl SeatView {
             .submission_blocker()
             .or_else(|| model_picker.first_load_blocker())
             .map(str::to_owned)
-            .or_else(|| feedback.disabled_reason.clone())
             .or_else(|| {
                 self.provider_recovery
                     .as_ref()
@@ -387,21 +286,8 @@ impl SeatView {
             })
     }
 
-    fn composer_control_feedback(&self) -> super::ControlSendFeedback {
-        control_send_feedback(
-            self.control,
-            matches!(
-                &self.seat.current_task,
-                ViewAvailability::Available(Some(_))
-            ),
-            super::unknown_run_blocks_send(&self.seat.current_run),
-            &self.seat.display_name,
-        )
-    }
-
     fn composer_pill(&mut self, window: &mut Window, cx: &mut Context<Self>) -> ComposerPill {
         let is_run_unknown = super::unknown_run_blocks_send(&self.seat.current_run);
-        let feedback = self.composer_control_feedback();
         let (voice_state, voice_status) = self.voice_presentation(cx);
         let voice_unavailable = self.voice_model_availability.is_missing();
         self.model_picker.update(cx, |picker, cx| {
@@ -414,7 +300,7 @@ impl SeatView {
         self.sync_recovery_focus(recovery_notice.as_ref(), window, cx);
         self.sync_send_blocked_placeholder(window, cx);
         let model_picker = self.model_picker.read(cx);
-        let send_disabled_reason = self.composer_send_disabled_reason(model_picker, &feedback);
+        let send_disabled_reason = self.composer_send_disabled_reason(model_picker);
         ComposerPill::new(ComposerPillProps {
             id_prefix: "seat-chat".to_owned(),
             title: None,
@@ -450,8 +336,6 @@ impl SeatView {
                 .or_else(|| model_picker.credential_notice.clone()),
             recovery_notice,
             error: composer_error(
-                self.control_error.clone(),
-                feedback.inline_notice,
                 self.composer_error.clone(),
                 self.active_stop_error(),
                 (!has_recovery_notice)
@@ -459,19 +343,11 @@ impl SeatView {
                     .flatten(),
             ),
             send_disabled_reason,
-            notice: self
-                .composer_notice
-                .clone()
-                .or_else(|| {
-                    (!has_recovery_notice)
-                        .then(|| model_picker.notice())
-                        .flatten()
-                })
-                .or_else(|| {
-                    (!matches!(&self.seat.current_run, ViewAvailability::Unknown))
-                        .then_some(feedback.notice)
-                        .flatten()
-                }),
+            notice: self.composer_notice.clone().or_else(|| {
+                (!has_recovery_notice)
+                    .then(|| model_picker.notice())
+                    .flatten()
+            }),
             progress: None,
             sending: self.composer_sending,
             model_picker_enabled: true,
@@ -682,19 +558,5 @@ mod tests {
         assert_eq!(header_role("designer"), "Designer");
         assert_eq!(header_role("operator"), "Project lead");
         assert_eq!(header_role("Project Lead"), "Project Lead");
-    }
-
-    #[test]
-    fn seat_control_errors_reach_composer_feedback() {
-        assert_eq!(
-            composer_error(
-                Some("Could not take control. Try again.".to_owned()),
-                Some("A lower-priority notice".to_owned()),
-                Some("A composer error".to_owned()),
-                None,
-                None,
-            ),
-            Some("Could not take control. Try again.".to_owned())
-        );
     }
 }
