@@ -202,11 +202,11 @@ fn record_activity_for_failed_run(
             run,
             attempt,
             hull_core::AttemptState::Failed,
-            fence,
+            fence.seat,
         )
         .unwrap();
     store
-        .transition_run(CommandId::new(), run, RunState::Failed, fence)
+        .transition_run(CommandId::new(), run, RunState::Failed, fence.seat)
         .unwrap();
 }
 

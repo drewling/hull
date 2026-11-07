@@ -1,8 +1,8 @@
 use super::{ensure_test_seat, test_mark_wake_delivered};
 use hull_core::{
-    AttemptId, CommandId, ContentHash, EffectId, EventCursor, Generation, HostRunContext,
-    OwnerFence, ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext,
-    RunId, Scope, SeatId, SourceRevision, TaskId, Timestamp, ToolActivityCategory, ToolCallId,
+    AttemptId, CommandId, ContentHash, EffectId, EventCursor, HostRunContext, OwnerFence,
+    ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext, RunId, Scope,
+    SeatId, SourceRevision, TaskId, Timestamp, ToolActivityCategory, ToolCallId,
     ToolCallNoDispatchOutcome,
 };
 use hull_store::{OwnerLease, RecordToolCallNotDispatchedInput, Store, StoreError};

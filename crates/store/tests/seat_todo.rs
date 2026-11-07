@@ -1,7 +1,6 @@
 use hull_core::{
-    Actor, CommandId, ContentHash, OwnerFence, ProjectId, ProjectRelativePath, RunContext, RunId,
-    Scope, SeatId, SourceRevision, TaskId, Timestamp, TodoItem, TodoItemId, TodoPlanContent,
-    TodoStatus,
+    Actor, CommandId, ContentHash, ProjectId, ProjectRelativePath, RunContext, RunId, Scope,
+    SeatId, SourceRevision, TaskId, Timestamp, TodoItem, TodoItemId, TodoPlanContent, TodoStatus,
 };
 use hull_store::{ReplaceSeatTodoPlanInput, Store, StoreError};
 use tempfile::TempDir;
@@ -13,7 +12,6 @@ struct Fixture {
     project: ProjectId,
     seat: SeatId,
     run: RunId,
-    fence: OwnerFence,
 }
 
 fn fixture() -> Fixture {
@@ -28,15 +26,14 @@ fn fixture() -> Fixture {
     store
         .create_seat(CommandId::new(), project, seat, "Builder", "builder")
         .unwrap();
-    let fence = store
+    let _lease = store
         .acquire_owner(
             project,
             seat,
             "todo-test-owner",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::hours(1)),
         )
-        .unwrap()
-        .fence;
+        .unwrap();
     let task = TaskId::new();
     store
         .create_task(
@@ -50,19 +47,16 @@ fn fixture() -> Fixture {
         .unwrap();
     let run = RunId::new();
     store
-        .begin_run(
-            CommandId::new(),
-            RunContext::new(
-                run,
-                task,
-                Scope::new(project, None, None).unwrap(),
-                fence,
-                vec![SourceRevision::new(
-                    ProjectRelativePath::new("instructions.md").unwrap(),
-                    ContentHash::sha256(b"todo fixture"),
-                )],
-            ),
-        )
+        .begin_run(RunContext::new(
+            run,
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            vec![SourceRevision::new(
+                ProjectRelativePath::new("instructions.md").unwrap(),
+                ContentHash::sha256(b"todo fixture"),
+            )],
+        ))
         .unwrap();
     Fixture {
         _directory: directory,
@@ -71,7 +65,6 @@ fn fixture() -> Fixture {
         project,
         seat,
         run,
-        fence,
     }
 }
 
@@ -98,14 +91,14 @@ fn replace(
             seat: fixture.seat,
             run: fixture.run,
             actor: Actor::Seat(fixture.seat),
-            fence: fixture.fence,
+            owner: fixture.seat,
             expected_revision,
             content,
         })
 }
 
 #[test]
-fn project_lead_plan_read_is_fenced_and_hides_foreign_target_existence() {
+fn project_lead_plan_read_requires_lead_identity_and_hides_foreign_target_existence() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path().join("lead-plan.sqlite")).unwrap();
     let project = ProjectId::new();
@@ -135,27 +128,26 @@ fn project_lead_plan_read_is_fenced_and_hides_foreign_target_existence() {
         .ensure_project_lead(CommandId::new(), project, lead)
         .unwrap();
 
-    // Keep this permit alive; dropping it requires recovery before the worker run.
-    let (lead_run, lead_fence) =
+    let (lead_run, lead_owner) =
         active_run(&store, project, lead, "lead-plan-test", "Read team plan");
 
     let plan = store
-        .get_seat_todo_plan_for_project_lead(lead_run, lead_fence, project, worker)
+        .get_seat_todo_plan_for_project_lead(lead_run, lead_owner, project, worker)
         .unwrap();
     assert_eq!(plan.project, project);
     assert_eq!(plan.seat, worker);
     assert_eq!(plan.items, Vec::new());
 
     let foreign_error = store
-        .get_seat_todo_plan_for_project_lead(lead_run, lead_fence, project, foreign_seat)
+        .get_seat_todo_plan_for_project_lead(lead_run, lead_owner, project, foreign_seat)
         .unwrap_err();
     let missing_error = store
-        .get_seat_todo_plan_for_project_lead(lead_run, lead_fence, project, SeatId::new())
+        .get_seat_todo_plan_for_project_lead(lead_run, lead_owner, project, SeatId::new())
         .unwrap_err();
     assert!(matches!(foreign_error, StoreError::SeatNotFound));
     assert!(matches!(missing_error, StoreError::SeatNotFound));
 
-    let (worker_run, worker_fence) = active_run(
+    let (worker_run, worker_owner) = active_run(
         &store,
         project,
         worker,
@@ -163,7 +155,7 @@ fn project_lead_plan_read_is_fenced_and_hides_foreign_target_existence() {
         "Attempt lead read",
     );
     assert!(matches!(
-        store.get_seat_todo_plan_for_project_lead(worker_run, worker_fence, project, worker),
+        store.get_seat_todo_plan_for_project_lead(worker_run, worker_owner, project, worker),
         Err(StoreError::TodoNotAuthorized)
     ));
 }
@@ -174,16 +166,15 @@ fn active_run(
     seat: SeatId,
     owner: &str,
     title: &str,
-) -> (RunId, OwnerFence) {
-    let fence = store
+) -> (RunId, SeatId) {
+    let _lease = store
         .acquire_owner(
             project,
             seat,
             owner,
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::hours(1)),
         )
-        .unwrap()
-        .fence;
+        .unwrap();
     let task = TaskId::new();
     store
         .create_task(
@@ -197,21 +188,18 @@ fn active_run(
         .unwrap();
     let run = RunId::new();
     store
-        .begin_run(
-            CommandId::new(),
-            RunContext::new(
-                run,
-                task,
-                Scope::new(project, None, None).unwrap(),
-                fence,
-                vec![SourceRevision::new(
-                    ProjectRelativePath::new("instructions.md").unwrap(),
-                    ContentHash::sha256(title.as_bytes()),
-                )],
-            ),
-        )
+        .begin_run(RunContext::new(
+            run,
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            vec![SourceRevision::new(
+                ProjectRelativePath::new("instructions.md").unwrap(),
+                ContentHash::sha256(title.as_bytes()),
+            )],
+        ))
         .unwrap();
-    (run, fence)
+    (run, seat)
 }
 
 #[test]

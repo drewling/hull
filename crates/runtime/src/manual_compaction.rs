@@ -69,9 +69,10 @@ impl Runtime {
                 effort: input.effort,
                 what_to_keep: input.what_to_keep,
                 cancellation: input.cancellation.clone(),
-                dispatch_context: crate::dispatch_certainty::ProviderDispatchContext::ManualCompaction {
+                dispatch_context: crate::dispatch_certainty::ProviderDispatchContext::Store {
                     project: input.project,
-                    seat: input.seat,
+                    owner: input.seat,
+                    certainty: crate::dispatch_certainty::DispatchCertainty::CompletedManualCompaction,
                 },
             })
             .await

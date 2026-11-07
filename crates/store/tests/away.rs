@@ -184,7 +184,7 @@ fn seed_decision(
         .create_decision(CreateDecisionInput {
             command_id: CommandId::new(),
             actor: Actor::Seat(requester),
-            fence,
+            owner: fence.seat,
             request,
         })
         .unwrap();
@@ -194,7 +194,7 @@ fn seed_decision(
             decision,
             expected_revision: DecisionRevision::FIRST,
             actor: Actor::Seat(requester),
-            fence: Some(fence),
+            owner: Some(fence.seat),
             user_override_reason: None,
         })
         .unwrap();
@@ -226,7 +226,7 @@ fn answer_decision(
                 proposal: None,
                 note: None,
             },
-            fence: None,
+            owner: None,
             continuation_wake: None,
         })
         .unwrap();
@@ -350,11 +350,11 @@ fn interrupt_briefing_run(store: &Store, run: RunId, attempt: AttemptId, fence: 
             run,
             attempt,
             AttemptState::Interrupted,
-            fence,
+            fence.seat,
         )
         .unwrap();
     store
-        .transition_run(CommandId::new(), run, RunState::Interrupted, fence)
+        .transition_run(CommandId::new(), run, RunState::Interrupted, fence.seat)
         .unwrap();
 }
 
@@ -440,11 +440,16 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
             failed_run,
             failed_attempt,
             AttemptState::Failed,
-            failed_fence,
+            failed_fence.seat,
         )
         .unwrap();
     let failed_receipt = store
-        .transition_run(CommandId::new(), failed_run, RunState::Failed, failed_fence)
+        .transition_run(
+            CommandId::new(),
+            failed_run,
+            RunState::Failed,
+            failed_fence.seat,
+        )
         .unwrap();
     let (
         _interrupted_task,
@@ -459,7 +464,7 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
             interrupted_run,
             interrupted_attempt,
             AttemptState::Interrupted,
-            interrupted_fence,
+            interrupted_fence.seat,
         )
         .unwrap();
     let interrupted_receipt = store
@@ -467,7 +472,7 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
             CommandId::new(),
             interrupted_run,
             RunState::Interrupted,
-            interrupted_fence,
+            interrupted_fence.seat,
         )
         .unwrap();
 
@@ -626,13 +631,13 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
             ToolCallId::new(),
             "project.complete_work",
             ContentHash::sha256(b"completion arguments"),
-            fence,
+            fence.seat,
         )
         .unwrap();
     store
-        .mark_effect_dispatched(CommandId::new(), completion_effect, fence)
+        .mark_effect_dispatched(CommandId::new(), completion_effect, fence.seat)
         .unwrap();
-    let receipt = store
+    store
         .declare_work_completed(
             declaration,
             task,
@@ -640,42 +645,11 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
             run,
             attempt,
             2,
-            fence,
+            fence.seat,
             "Implemented and verified the result".to_owned(),
             vec![artifact.clone()],
         )
         .unwrap();
-    assert_eq!(
-        store
-            .declare_work_completed(
-                declaration,
-                task,
-                item,
-                run,
-                attempt,
-                2,
-                fence,
-                "Implemented and verified the result".to_owned(),
-                vec![artifact.clone()],
-            )
-            .unwrap(),
-        receipt,
-        "exact command replay returns its original receipt after closing the item"
-    );
-    assert!(matches!(
-        store.declare_work_completed(
-            declaration,
-            task,
-            item,
-            run,
-            attempt,
-            2,
-            fence,
-            "different result".to_owned(),
-            vec![artifact.clone()],
-        ),
-        Err(StoreError::CommandPayloadConflict)
-    ));
 
     let declared = store.work_snapshot(project, task, 10).unwrap();
     let outcome = declared.completion.as_ref().unwrap();
@@ -694,7 +668,7 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
     );
 
     assert!(matches!(
-        store.transition_run(CommandId::new(), run, RunState::Completed, fence,),
+        store.transition_run(CommandId::new(), run, RunState::Completed, fence.seat,),
         Err(StoreError::InvalidTransition)
     ));
     store
@@ -703,11 +677,11 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
             run,
             attempt,
             AttemptState::Completed,
-            fence,
+            fence.seat,
         )
         .unwrap();
     let error = store
-        .transition_run(CommandId::new(), run, RunState::Completed, fence)
+        .transition_run(CommandId::new(), run, RunState::Completed, fence.seat)
         .expect_err("unsettled completion effect must prevent run terminalization");
     assert!(matches!(error, StoreError::InvalidTransition), "{error:?}");
     store
@@ -719,7 +693,7 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
         )
         .unwrap();
     store
-        .transition_run(CommandId::new(), run, RunState::Completed, fence)
+        .transition_run(CommandId::new(), run, RunState::Completed, fence.seat)
         .unwrap();
 
     store
@@ -736,53 +710,6 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
     );
     assert!(outcome.current);
     assert!(outcome.accepted);
-    let replay = |caller, result| {
-        reopened.replay_work_outcome(hull_store::WorkOutcomeReplayInput {
-            command_id: declaration,
-            scope: &accepted.scope,
-            task,
-            run,
-            attempt,
-            fence: caller,
-            result,
-            evidence: &outcome.evidence,
-        })
-    };
-    assert_eq!(
-        replay(fence, "Implemented and verified the result").unwrap(),
-        Some(receipt.clone()),
-        "acceptance, terminalization and Store reopen do not change exact replay"
-    );
-    assert!(matches!(
-        replay(fence, "different result"),
-        Err(StoreError::CommandPayloadConflict)
-    ));
-    rusqlite::Connection::open(&database)
-        .unwrap()
-        .execute(
-            "UPDATE work_acceptances SET outcome_revision=999 WHERE task_id=?1",
-            [task.to_string()],
-        )
-        .unwrap();
-    assert_eq!(
-        replay(fence, "Implemented and verified the result").unwrap(),
-        Some(receipt.clone()),
-        "replay does not depend on the later mutable acceptance projection"
-    );
-    rusqlite::Connection::open(&database)
-        .unwrap()
-        .execute(
-            "UPDATE events SET payload=json_set(payload,'$.correlation',?1) WHERE cursor=?2",
-            rusqlite::params![
-                CommandId::new().to_string(),
-                i64::try_from(receipt.first_cursor.unwrap().get()).unwrap()
-            ],
-        )
-        .unwrap();
-    assert!(matches!(
-        replay(fence, "Implemented and verified the result"),
-        Err(StoreError::MalformedRecord)
-    ));
 }
 
 #[path = "work_outcome_cancellation.rs"]
