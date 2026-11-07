@@ -2,8 +2,8 @@ use hull_core::{
     Actor, BlockedWorkContext, CommandId, DecisionAnswer, DecisionHopState, DecisionId,
     DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
     DecisionResponseKind, DecisionResponsePayload, DecisionRevision, DecisionRouteHop,
-    DecisionState, DecisionUrgency, DecisionValue, Generation, OwnerFence, ProjectId, QueueItemId,
-    ReviewLink, Scope, SeatId, TaskId, Timestamp,
+    DecisionState, DecisionUrgency, DecisionValue, ProjectId, QueueItemId, ReviewLink, Scope,
+    SeatId, TaskId, Timestamp,
 };
 use hull_runtime::{DecisionReadContext, Runtime, RuntimeCommand, RuntimeError};
 use hull_store::{
@@ -55,11 +55,7 @@ async fn create_project_and_seat_at_root(
         .unwrap();
 }
 
-fn create_work_and_fence(
-    store: &Store,
-    project: ProjectId,
-    seat: SeatId,
-) -> (TaskId, QueueItemId, OwnerFence) {
+fn create_work(store: &Store, project: ProjectId, seat: SeatId) -> (TaskId, QueueItemId, SeatId) {
     let task = TaskId::new();
     let item = QueueItemId::new();
     store
@@ -75,16 +71,7 @@ fn create_work_and_fence(
             source_revision: None,
         })
         .unwrap();
-    let fence = store
-        .acquire_owner(
-            project,
-            seat,
-            "w3b-runtime-acceptance",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )
-        .unwrap()
-        .fence;
-    (task, item, fence)
+    (task, item, seat)
 }
 
 fn decision_request(
@@ -92,7 +79,6 @@ fn decision_request(
     requester: SeatId,
     task: TaskId,
     item: QueueItemId,
-    generation: Generation,
     created_at: Timestamp,
 ) -> DecisionRequest {
     DecisionRequest {
@@ -104,7 +90,6 @@ fn decision_request(
             task: Some(task),
             obligation: Some(item),
             requester,
-            requester_generation: generation,
         },
         route: vec![
             DecisionRouteHop {
@@ -147,7 +132,7 @@ async fn create_and_route_to_user(
     project: ProjectId,
     requester: SeatId,
     created_at: Timestamp,
-) -> (DecisionRequest, OwnerFence) {
+) -> (DecisionRequest, SeatId) {
     create_and_route_to_user_with_review_links(
         runtime,
         store,
@@ -166,10 +151,9 @@ async fn create_and_route_to_user_with_review_links(
     requester: SeatId,
     created_at: Timestamp,
     review_links: Vec<ReviewLink>,
-) -> (DecisionRequest, OwnerFence) {
-    let (task, item, fence) = create_work_and_fence(store, project, requester);
-    let mut request =
-        decision_request(project, requester, task, item, fence.generation, created_at);
+) -> (DecisionRequest, SeatId) {
+    let (task, item, owner) = create_work(store, project, requester);
+    let mut request = decision_request(project, requester, task, item, created_at);
     request.evidence = review_links
         .iter()
         .filter_map(|link| match link {
@@ -182,7 +166,7 @@ async fn create_and_route_to_user_with_review_links(
         .submit(RuntimeCommand::CreateDecision(CreateDecisionInput {
             command_id: CommandId::new(),
             actor: Actor::Seat(requester),
-            fence,
+            owner,
             request: request.clone(),
         }))
         .await
@@ -194,16 +178,13 @@ async fn create_and_route_to_user_with_review_links(
                 decision: request.id,
                 expected_revision: DecisionRevision::FIRST,
                 actor: Actor::Seat(requester),
-                fence: Some(fence),
+                owner: Some(owner),
                 user_override_reason: None,
             },
         ))
         .await
         .unwrap();
-    store
-        .release_owner(project, fence, "w3b-runtime-acceptance")
-        .unwrap();
-    (request, fence)
+    (request, owner)
 }
 
 fn manual_answer(request: &DecisionRequest, command: CommandId) -> AnswerDecisionInput {
@@ -221,7 +202,7 @@ fn manual_answer(request: &DecisionRequest, command: CommandId) -> AnswerDecisio
             proposal: None,
             note: None,
         },
-        fence: None,
+        owner: None,
         continuation_wake: None,
     }
 }
