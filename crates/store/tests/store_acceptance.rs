@@ -1,5 +1,5 @@
 use hull_core::{CommandId, EventCursor, ProjectId, SeatId, Timestamp};
-use hull_store::{CommitReceipt, OwnerLease, Store, StoreError, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE};
+use hull_store::{OwnerLease, Store, StoreError, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE};
 use tempfile::TempDir;
 
 fn open_store(directory: &TempDir) -> Store {
@@ -61,8 +61,7 @@ fn test_set_seat_lifecycle(
     state: hull_core::SeatLifecycleState,
     last_activity_utc: Timestamp,
     source_revision: hull_core::SourceRevision,
-    fence: hull_core::OwnerFence,
-) -> Result<CommitReceipt, StoreError> {
+) -> Result<(), StoreError> {
     let snapshot = store.startup_snapshot(project, 500)?;
     let expected_control_revision = snapshot
         .human_control_leases
@@ -78,7 +77,6 @@ fn test_set_seat_lifecycle(
         state,
         last_activity_utc,
         source_revision,
-        fence,
         hull_store::LifecyclePreconditions {
             expected_snapshot_cursor: snapshot.cursor,
             expected_control_revision,
@@ -97,9 +95,8 @@ fn test_set_seat_lifecycle_checked(
     state: hull_core::SeatLifecycleState,
     last_activity_utc: Timestamp,
     source_revision: hull_core::SourceRevision,
-    fence: hull_core::OwnerFence,
     preconditions: hull_store::LifecyclePreconditions,
-) -> Result<CommitReceipt, StoreError> {
+) -> Result<(), StoreError> {
     store.set_seat_lifecycle_checked(
         command_id,
         project,
@@ -108,24 +105,23 @@ fn test_set_seat_lifecycle_checked(
         state,
         last_activity_utc,
         source_revision,
-        fence,
         preconditions,
     )
 }
 
 fn test_defer_wake(
     store: &Store,
-    command_id: CommandId,
     project: ProjectId,
     wake: hull_core::WakeId,
+    seat: SeatId,
     expected_revision: u64,
     next_attempt_at: Timestamp,
     failure: hull_store::WakeFailure,
-) -> Result<CommitReceipt, StoreError> {
+) -> Result<(), StoreError> {
     store.defer_wake(
-        command_id,
         project,
         wake,
+        seat,
         expected_revision,
         next_attempt_at,
         failure,
@@ -134,13 +130,13 @@ fn test_defer_wake(
 
 fn test_stop_wake(
     store: &Store,
-    command_id: CommandId,
     project: ProjectId,
     wake: hull_core::WakeId,
+    seat: SeatId,
     expected_revision: u64,
     reason: hull_store::WakeStopReason,
-) -> Result<CommitReceipt, StoreError> {
-    store.stop_wake(command_id, project, wake, expected_revision, reason)
+) -> Result<(), StoreError> {
+    store.stop_wake(project, wake, seat, expected_revision, reason)
 }
 
 fn test_mark_wake_delivered(
