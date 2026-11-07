@@ -2,11 +2,11 @@ use hull_core::{
     Actor, AggregateId, AttemptId, CommandId, DomainEvent, EventCursor, OwnerFence, RunId,
     ToolActivityCategory, ToolCallId, ToolCallNoDispatchOutcome,
 };
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{params, OptionalExtension, TransactionBehavior};
 
 use crate::{
-    CommitReceipt, Store, StoreError, append_event, load_run_context, next_aggregate_version,
-    payload_hash, replay_receipt, save_receipt, validate_fence, validate_run_owner_fence,
+    append_event, load_run_context, next_aggregate_version, payload_hash, replay_receipt,
+    save_receipt, validate_fence, validate_run_owner_fence, CommitReceipt, Store, StoreError,
 };
 
 /// A definitive tool-call result produced before an effect intent was admitted.
@@ -75,22 +75,21 @@ impl Store {
             if context.scope.project() != project {
                 return Err(StoreError::MalformedRecord);
             }
-            let attempt_row: Option<(String, String, i64)> = transaction
+            let attempt_row: Option<(String, String)> = transaction
                 .query_row(
-                    "SELECT state,owner_seat,owner_generation FROM attempts WHERE run_id=?1 AND attempt_id=?2",
+                    "SELECT state,owner_seat FROM attempts WHERE run_id=?1 AND attempt_id=?2",
                     params![input.run.to_string(), input.attempt.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()?;
-            let Some((attempt_state, owner_seat, owner_generation)) = attempt_row else {
+            let Some((attempt_state, owner_seat)) = attempt_row else {
                 return Err(StoreError::AttemptNotFound);
             };
-            let attempt_owner_matches = owner_seat == input.fence.seat.to_string()
-                && u64::try_from(owner_generation).ok() == Some(input.fence.generation.get());
+            let attempt_owner_matches = owner_seat == input.fence.seat.to_string();
             let valid_attempt_state = if cancelled_after_attempt {
                 attempt_state == "cancelled" && attempt_owner_matches
             } else {
-                attempt_state == "running"
+                attempt_state == "running" && attempt_owner_matches
             };
             if !valid_attempt_state {
                 return Err(StoreError::InvalidTransition);
