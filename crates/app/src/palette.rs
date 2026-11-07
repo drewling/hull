@@ -1,5 +1,6 @@
 mod results;
 
+pub(crate) use results::PaletteDiagnosticDetail;
 #[cfg(test)]
 use results::rank_results;
 pub use results::{
@@ -27,6 +28,8 @@ pub enum PaletteEffect {
     Close,
     Execute(PaletteResultId),
     Unavailable(String),
+    DiagnosticsToggled,
+    CollapseDiagnostics,
 }
 
 pub struct PaletteState {
@@ -37,6 +40,7 @@ pub struct PaletteState {
     selected_id: Option<PaletteResultId>,
     recent_seats: Vec<String>,
     seat_overflow: usize,
+    diagnostics_expanded: bool,
     is_open: bool,
 }
 
@@ -51,12 +55,14 @@ impl PaletteState {
             selected_id: None,
             recent_seats: Vec::new(),
             seat_overflow,
+            diagnostics_expanded: false,
             is_open: false,
         }
     }
 
     pub fn open(&mut self) {
         self.is_open = true;
+        self.diagnostics_expanded = false;
         self.select_first_available();
     }
 
@@ -64,6 +70,7 @@ impl PaletteState {
         self.is_open = false;
         self.query.clear();
         self.cursor_char = 0;
+        self.diagnostics_expanded = false;
         (self.results, self.seat_overflow) =
             cap_seat_results(visible_results(&self.items, "", &self.recent_seats));
         self.selected_id = None;
@@ -103,6 +110,14 @@ impl PaletteState {
             .and_then(|index| self.results.get(index))
     }
 
+    pub fn diagnostics_expanded(&self) -> bool {
+        self.diagnostics_expanded
+    }
+
+    pub fn collapse_diagnostics(&mut self) -> bool {
+        std::mem::replace(&mut self.diagnostics_expanded, false)
+    }
+
     pub fn result_count(&self) -> usize {
         if !self.query.trim().is_empty()
             && self.results.iter().any(|result| {
@@ -128,7 +143,7 @@ impl PaletteState {
 
     pub fn select_result(&mut self, id: &PaletteResultId) -> bool {
         if self.results.iter().any(|result| &result.id == id) {
-            self.selected_id = Some(id.clone());
+            self.set_selected_id(Some(id.clone()));
             true
         } else {
             false
@@ -215,6 +230,7 @@ impl PaletteState {
     }
 
     fn refresh_results(&mut self) {
+        self.diagnostics_expanded = false;
         (self.results, self.seat_overflow) = cap_seat_results(visible_results(
             &self.items,
             &self.query,
@@ -224,6 +240,7 @@ impl PaletteState {
     }
 
     pub fn replace_items(&mut self, items: Vec<PaletteResult>) {
+        self.diagnostics_expanded = false;
         let prior_selection = self.selected_id.clone();
         let prior_index = prior_selection
             .as_ref()
@@ -235,9 +252,11 @@ impl PaletteState {
             &self.recent_seats,
         ));
         if let Some(id) = prior_selection.filter(|id| self.results.iter().any(|r| &r.id == id)) {
-            self.selected_id = Some(id);
+            self.set_selected_id(Some(id));
         } else if let Some(index) = prior_index.filter(|_| !self.results.is_empty()) {
-            self.selected_id = Some(self.results[index.min(self.results.len() - 1)].id.clone());
+            self.set_selected_id(Some(
+                self.results[index.min(self.results.len() - 1)].id.clone(),
+            ));
         } else {
             self.select_first_available();
         }
@@ -266,6 +285,9 @@ impl PaletteState {
             }
             PaletteKey::Enter => self.activate_selected(),
             PaletteKey::Escape => {
+                if self.collapse_diagnostics() {
+                    return Some(PaletteEffect::CollapseDiagnostics);
+                }
                 self.close();
                 Some(PaletteEffect::Close)
             }
@@ -274,16 +296,26 @@ impl PaletteState {
 
     fn move_selection(&mut self, forward: bool) {
         let selected_index = self.selected_index();
-        self.selected_id =
+        self.set_selected_id(
             crate::list_nav::step_wrapping(selected_index, self.results.len(), forward)
-                .map(|index| self.results[index].id.clone());
+                .map(|index| self.results[index].id.clone()),
+        );
     }
 
     fn move_selection_by(&mut self, delta: isize) {
         // Page keys step from the first row when nothing is selected yet.
         let current = Some(self.selected_index().unwrap_or(0));
-        self.selected_id = crate::list_nav::step_clamped(current, self.results.len(), delta)
-            .map(|index| self.results[index].id.clone());
+        self.set_selected_id(
+            crate::list_nav::step_clamped(current, self.results.len(), delta)
+                .map(|index| self.results[index].id.clone()),
+        );
+    }
+
+    fn set_selected_id(&mut self, selected_id: Option<PaletteResultId>) {
+        if self.selected_id != selected_id {
+            self.diagnostics_expanded = false;
+        }
+        self.selected_id = selected_id;
     }
 
     fn selected_index(&self) -> Option<usize> {
@@ -293,7 +325,14 @@ impl PaletteState {
             .position(|result| &result.id == selected_id)
     }
 
-    fn activate_selected(&self) -> Option<PaletteEffect> {
+    fn activate_selected(&mut self) -> Option<PaletteEffect> {
+        if matches!(
+            self.selected_id.as_ref(),
+            Some(PaletteResultId::PromptCommandDiagnostics)
+        ) {
+            self.diagnostics_expanded = !self.diagnostics_expanded;
+            return Some(PaletteEffect::DiagnosticsToggled);
+        }
         let result = self.selected_result()?;
         match &result.availability {
             Availability::Available => Some(PaletteEffect::Execute(result.id.clone())),
@@ -302,16 +341,17 @@ impl PaletteState {
     }
 
     fn select_first_available(&mut self) {
-        self.selected_id = self
-            .results
-            .iter()
-            .find(|result| result.availability.is_available())
-            .or_else(|| self.results.first())
-            .map(|result| result.id.clone());
+        self.set_selected_id(
+            self.results
+                .iter()
+                .find(|result| result.availability.is_available())
+                .or_else(|| self.results.first())
+                .map(|result| result.id.clone()),
+        );
     }
 
     fn select_first_result(&mut self) {
-        self.selected_id = self.results.first().map(|result| result.id.clone());
+        self.set_selected_id(self.results.first().map(|result| result.id.clone()));
     }
 }
 
@@ -320,6 +360,7 @@ mod tests {
     use super::{
         Availability, PaletteCommandId, PaletteKey, PaletteResult, PaletteResultId, PaletteState,
         app_palette_results, append_prompt_command_retry, append_prompt_commands, rank_results,
+        visible_results,
     };
     use crate::fixtures::{AppScreen, fixture_snapshot};
     use hull_runtime::commands::{CommandEntry, CommandKind, CommandScope};
@@ -338,6 +379,109 @@ mod tests {
                 Availability::Unavailable("Unavailable in this fixture".to_owned())
             },
         )
+    }
+
+    fn diagnostic_result() -> PaletteResult {
+        PaletteResult::new(
+            PaletteResultId::PromptCommandDiagnostics,
+            "Commands and skills",
+            "2 definitions skipped".to_owned(),
+            "Check the command and skill definitions.".to_owned(),
+            &[],
+            None,
+            Availability::Unavailable("stored diagnostic details".to_owned()),
+        )
+    }
+
+    #[test]
+    fn skipped_definition_details_preserve_stored_paths_reasons_and_order() {
+        use hull_runtime::commands::{CommandDiagnostic, CommandDiagnosticKind};
+
+        let diagnostics = [
+            CommandDiagnostic {
+                source: ".agents/commands/Bad.md".into(),
+                message: "filename must be lowercase".to_owned(),
+                kind: CommandDiagnosticKind::Definition,
+            },
+            CommandDiagnostic {
+                source: ".claude/skills/duplicate/SKILL.md".into(),
+                message: "shadowed by a higher-priority definition".to_owned(),
+                kind: CommandDiagnosticKind::Definition,
+            },
+            CommandDiagnostic {
+                source: "project/.agents".into(),
+                message: "some files could not be scanned".to_owned(),
+                kind: CommandDiagnosticKind::IncompleteDiscovery,
+            },
+        ];
+        let mut results = Vec::new();
+
+        super::append_prompt_command_diagnostics(&mut results, &diagnostics);
+
+        assert_eq!(results.len(), 1);
+        assert_eq!(
+            results[0].diagnostic_details,
+            [
+                super::PaletteDiagnosticDetail {
+                    path: ".agents/commands/Bad.md".to_owned(),
+                    reason: "filename must be lowercase".to_owned(),
+                },
+                super::PaletteDiagnosticDetail {
+                    path: ".claude/skills/duplicate/SKILL.md".to_owned(),
+                    reason: "shadowed by a higher-priority definition".to_owned(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn skipped_definition_details_toggle_and_escape_collapses_before_close() {
+        let mut state = PaletteState::new(vec![diagnostic_result()]);
+        state.open();
+        assert!(state.select_result(&PaletteResultId::PromptCommandDiagnostics));
+
+        assert_eq!(
+            state.handle_key(PaletteKey::Enter),
+            Some(super::PaletteEffect::DiagnosticsToggled)
+        );
+        assert!(state.diagnostics_expanded());
+        assert_eq!(
+            state.handle_key(PaletteKey::Enter),
+            Some(super::PaletteEffect::DiagnosticsToggled)
+        );
+        assert!(!state.diagnostics_expanded());
+
+        state.handle_key(PaletteKey::Enter);
+        assert_eq!(
+            state.handle_key(PaletteKey::Escape),
+            Some(super::PaletteEffect::CollapseDiagnostics)
+        );
+        assert!(state.is_open());
+        assert!(!state.diagnostics_expanded());
+        assert_eq!(
+            state.handle_key(PaletteKey::Escape),
+            Some(super::PaletteEffect::Close)
+        );
+        assert!(!state.is_open());
+    }
+
+    #[test]
+    fn diagnostic_details_collapse_when_selection_moves() {
+        let mut state = PaletteState::new(vec![
+            result("before", "Before", "Before details", true),
+            diagnostic_result(),
+            result("after", "After", "After details", true),
+        ]);
+        state.open();
+        assert!(state.select_result(&PaletteResultId::PromptCommandDiagnostics));
+        state.handle_key(PaletteKey::Enter);
+        assert!(state.diagnostics_expanded());
+        state.handle_key(PaletteKey::Down);
+        assert!(!state.diagnostics_expanded());
+        assert_ne!(
+            state.selected_id(),
+            Some(&PaletteResultId::PromptCommandDiagnostics)
+        );
     }
 
     #[test]
@@ -468,17 +612,18 @@ mod tests {
     }
 
     #[test]
-    fn open_project_palette_action_is_executable() {
+    fn open_folder_palette_action_is_executable() {
         let snapshot = fixture_snapshot(AppScreen::Populated);
         let mut palette = PaletteState::new(app_palette_results(&snapshot, None, None));
-        palette.set_query("Open project");
+        palette.set_query("folder");
         palette.open();
 
         let open_project = palette
             .results()
             .iter()
             .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenProject))
-            .expect("Open project remains discoverable");
+            .expect("Open folder remains discoverable");
+        assert_eq!(open_project.label, "Open folder");
         assert_eq!(open_project.availability, Availability::Available);
         assert_eq!(
             palette.handle_key(PaletteKey::Enter),
@@ -486,6 +631,66 @@ mod tests {
                 PaletteCommandId::OpenProject
             )))
         );
+    }
+
+    #[test]
+    fn fresh_store_keeps_open_folder_first_and_explains_project_bound_commands() {
+        const REASON: &str = "Open a project folder first.";
+
+        let results = app_palette_results(&fixture_snapshot(AppScreen::NoProject), None, None);
+        let open_folder = results
+            .iter()
+            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenProject))
+            .expect("Open folder remains registered without a project");
+        assert_eq!(open_folder.label, "Open folder");
+        assert_eq!(open_folder.availability, Availability::Available);
+
+        for command in [
+            PaletteCommandId::NewWork,
+            PaletteCommandId::ScheduleWork,
+            PaletteCommandId::StartWork,
+            PaletteCommandId::OpenRoutines,
+            PaletteCommandId::NextSeatNeedingYou,
+            PaletteCommandId::FocusSeatList,
+            PaletteCommandId::OpenSelectedSeat,
+            PaletteCommandId::PauseDelivery,
+            PaletteCommandId::ResumeDelivery,
+            PaletteCommandId::StopWork,
+        ] {
+            let item = results
+                .iter()
+                .find(|item| item.id == PaletteResultId::Command(command))
+                .unwrap_or_else(|| panic!("{command:?} remains discoverable without a project"));
+            assert_eq!(item.detail, REASON, "{command:?} detail");
+            assert_eq!(
+                item.availability,
+                Availability::Unavailable(REASON.to_owned()),
+                "{command:?} availability"
+            );
+        }
+
+        let empty = visible_results(&results, "", &[]);
+        assert_eq!(empty.first().map(|item| &item.id), Some(&open_folder.id));
+        assert!(
+            empty
+                .first()
+                .is_some_and(|item| item.availability.is_available())
+        );
+
+        for query in ["folder", "open", "project", "new"] {
+            let visible = visible_results(&results, query, &[]);
+            let folder_index = visible
+                .iter()
+                .position(|item| item.id == open_folder.id)
+                .unwrap_or_else(|| panic!("Open folder matches {query:?}"));
+            if query == "new" {
+                let first_unavailable = visible
+                    .iter()
+                    .position(|item| !item.availability.is_available())
+                    .expect("New work stays listed as unavailable");
+                assert!(folder_index < first_unavailable);
+            }
+        }
     }
 
     #[test]

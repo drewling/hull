@@ -4,7 +4,7 @@ use crate::fixtures::{AppScreen, AppSeat, AppSeatStatus, AppSnapshot};
 use std::{cell::Cell, cell::RefCell, rc::Rc};
 
 #[cfg(feature = "offscreen-capture")]
-use gpui::{Context, Entity, Render, Window, div, prelude::*, px};
+use gpui::{Context, Entity, Focusable, Render, Window, div, prelude::*, px};
 
 #[cfg(feature = "offscreen-capture")]
 use gpui_component::input::TextareaState;
@@ -98,6 +98,7 @@ impl NewWorkRecordingFixture {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let editor = cx.new(|cx| TextareaState::new(window, cx).placeholder("Describe the work"));
         let focus = cx.focus_handle();
+        let voice_stop = cx.focus_handle();
         let focus_handles = ComposerPillFocusHandles {
             close: focus.clone(),
             project: focus.clone(),
@@ -107,12 +108,13 @@ impl NewWorkRecordingFixture {
             model_chip_state: Rc::new(Cell::new(ModelChipState::Ready)),
             voice: focus.clone(),
             voice_cancel: focus.clone(),
-            voice_stop: focus.clone(),
+            voice_stop,
             voice_discard: focus.clone(),
             send: focus.clone(),
             examples: vec![focus.clone(); 3],
             recovery_actions: Vec::new(),
         };
+        editor.read(cx).focus_handle(cx).focus(window, cx);
         Self {
             editor,
             focus_handles,
@@ -164,7 +166,10 @@ impl Render for NewWorkRecordingFixture {
             focus_handles: self.focus_handles.clone(),
             focus_mode: ComposerFocusMode::Modal,
         })
-        .handlers(ComposerPillHandlers::default())
+        .handlers(ComposerPillHandlers {
+            voice_stop: Some(Rc::new(|_, _, _| {})),
+            ..ComposerPillHandlers::default()
+        })
         .voice_controls(VoiceControlState::Recording, Some("Recording".to_owned()))
         .voice_record_enabled(false)
         .recording_cancel_visibility(RecordingCancelVisibility::Hidden);

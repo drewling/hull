@@ -32,6 +32,7 @@ impl AppShell {
         };
         match effect {
             PaletteEffect::Close => self.close_palette(window, cx),
+            PaletteEffect::DiagnosticsToggled | PaletteEffect::CollapseDiagnostics => {}
             PaletteEffect::Unavailable(reason) => {
                 self.palette_notice = Some(reason);
                 self.focus_handle.focus(window, cx);

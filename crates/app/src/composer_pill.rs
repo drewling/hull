@@ -17,8 +17,8 @@ use hull_core::SeatModelTarget;
 use crate::hull_spinner::{hull_spinner, hull_spinner_inked};
 use crate::keymap::{self, ActionId, KeymapState};
 use crate::theme::{
-    COMPOSER_ACTION_SIZE, COMPOSER_INPUT_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS,
-    HULL_SPINNER_INLINE_SIZE, ICON_SIZE_SM, META_SIZE, SURFACE_RADIUS, Theme, spacing,
+    BODY_SIZE, COMPOSER_ACTION_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, HULL_SPINNER_INLINE_SIZE,
+    ICON_SIZE_SM, META_SIZE, SURFACE_RADIUS, Theme, spacing,
 };
 use crate::voice_controls::{
     RecordingCancelVisibility, VoiceControlHandlers, VoiceControlState, render_voice_controls,
@@ -976,7 +976,7 @@ impl ComposerPill {
                 .justify_between()
                 .child(
                     div()
-                        .text_size(px(COMPOSER_INPUT_SIZE))
+                        .text_size(px(BODY_SIZE))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.text)
                         .child(title),
@@ -1001,6 +1001,7 @@ impl ComposerPill {
             .enumerate()
             .map(|(index, label)| {
                 let handler = self.handlers.examples.get(index).cloned();
+                let enabled = interactive && handler.is_some();
                 let click_handler = handler.clone();
                 let button_id = format!("{}.example-{index}", self.props.id_prefix);
                 let button = Button::new(button_id.clone())
@@ -1015,7 +1016,13 @@ impl ComposerPill {
                     .border_color(theme.border)
                     .text_color(theme.text_muted)
                     .tab_stop(false)
-                    .disabled(!interactive || handler.is_none())
+                    .disabled(!enabled)
+                    .when(!enabled, |button| {
+                        button
+                            .bg(theme.disabled_surface)
+                            .border_color(theme.disabled_border)
+                            .text_color(theme.disabled_text)
+                    })
                     .on_click(move |event, window, cx| {
                         if let Some(handler) = &click_handler {
                             handler(event, window, cx);
@@ -1104,7 +1111,17 @@ impl ComposerPill {
             .when_some(title, gpui::ParentElement::child)
             .when_some(recovery_notice, gpui::ParentElement::child)
             .child(pill)
-            .children(examples);
+            .when(!examples.is_empty(), |composer| {
+                composer.child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(spacing::XS))
+                        .children(examples),
+                )
+            });
         Self::attach_focus_handlers(
             composer,
             focus_order,

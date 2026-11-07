@@ -446,7 +446,6 @@ fn seat_state_counts(
             AppSeatStatus::Waiting
             | AppSeatStatus::Failed
             | AppSeatStatus::Stale
-            | AppSeatStatus::Human
             | AppSeatStatus::Unknown => unknown += 1,
         }
     }

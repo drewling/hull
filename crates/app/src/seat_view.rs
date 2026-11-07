@@ -39,8 +39,8 @@ fn unknown_run_send_message(seat_name: &str) -> String {
     format!("Can't tell if {seat_name} is busy right now. Sending is paused.")
 }
 
-fn unknown_run_blocks_send(seat: &RuntimeSeatView) -> bool {
-    crate::fixtures::app_seat_status_for_view(seat) == crate::fixtures::AppSeatStatus::Unknown
+fn unknown_run_blocks_send(current_run: &ViewAvailability<Option<RunId>>) -> bool {
+    matches!(current_run, ViewAvailability::Unknown)
 }
 
 pub(crate) struct SeatView {
@@ -101,9 +101,6 @@ impl SeatView {
     }
 
     fn active_run(&self) -> Option<RunId> {
-        if unknown_run_blocks_send(&self.seat) {
-            return None;
-        }
         match &self.seat.current_run {
             ViewAvailability::Available(Some(run)) => Some(*run),
             _ => None,
@@ -111,7 +108,7 @@ impl SeatView {
     }
 
     fn stop_run(&mut self, target: SeatViewTarget, run: RunId, cx: &mut Context<Self>) {
-        if self.target != target || self.active_run() != Some(run) {
+        if self.target != target {
             return;
         }
         if self.stop_requested_for == Some((target, run)) {

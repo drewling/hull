@@ -379,7 +379,11 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         control.ghost()
     };
     if new_work_stop {
-        control = control.danger().text_color(props.theme.bg);
+        control = control
+            .danger()
+            .bg(props.theme.status_error)
+            .border_color(props.theme.status_error)
+            .text_color(props.theme.bg);
     }
     if let Some(focus) = spec.focus.as_ref() {
         control = control.track_focus(focus);

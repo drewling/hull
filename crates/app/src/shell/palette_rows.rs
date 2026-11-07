@@ -91,6 +91,18 @@ pub(super) fn palette_results_rows(
             theme,
             shell,
         ));
+        if palette.diagnostics_expanded()
+            && palette.selected_id() == Some(&result.id)
+            && matches!(&result.id, PaletteResultId::PromptCommandDiagnostics)
+        {
+            for (detail_index, diagnostic) in result.diagnostic_details.iter().enumerate() {
+                rows = rows.child(palette_diagnostic_detail_row(
+                    diagnostic,
+                    detail_index,
+                    theme,
+                ));
+            }
+        }
         if palette.seat_overflow_count() > 0
             && matches!(&result.id, PaletteResultId::Seat(_))
             && palette.results()[index + 1..]
@@ -102,6 +114,36 @@ pub(super) fn palette_results_rows(
         }
     }
     rows
+}
+
+fn palette_diagnostic_detail_row(
+    diagnostic: &crate::palette::PaletteDiagnosticDetail,
+    index: usize,
+    theme: &Theme,
+) -> impl IntoElement {
+    div()
+        .id(("palette-diagnostic-detail", index))
+        .flex()
+        .flex_col()
+        .flex_shrink_0()
+        .w_full()
+        .px(px(spacing::SM))
+        .py(px(spacing::XS))
+        .gap(px(spacing::XXS))
+        .text_size(px(META_SIZE))
+        .text_color(theme.text_muted)
+        .child(
+            div()
+                .min_w_0()
+                .whitespace_normal()
+                .child(diagnostic.path.clone()),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .whitespace_normal()
+                .child(format!("· {}", diagnostic.reason)),
+        )
 }
 
 fn palette_seat_overflow_row(message: &str, theme: &Theme) -> impl IntoElement {
@@ -195,6 +237,10 @@ fn palette_result_row(
         );
     }
 
+    if let Some(icon) = palette_result_icon(result, theme) {
+        row = row.child(icon);
+    }
+
     row = row.child(
         div()
             .w(px(150.0))
@@ -237,6 +283,14 @@ fn palette_result_row(
         row = row.child(Kbd::new(stroke));
     }
     row
+}
+
+fn palette_result_icon(result: &crate::palette::PaletteResult, theme: &Theme) -> Option<Icon> {
+    (result.id == PaletteResultId::Command(PaletteCommandId::OpenProject)).then(|| {
+        Icon::new(IconName::Folder)
+            .size(px(ICON_SIZE))
+            .text_color(theme.text_muted)
+    })
 }
 
 fn palette_retry_button(shell: &gpui::WeakEntity<AppShell>) -> impl IntoElement {

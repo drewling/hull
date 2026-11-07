@@ -643,12 +643,7 @@ impl NewWorkComposer {
 
 fn model_status(picker: &model_picker::ModelPicker) -> Option<String> {
     match picker.chip_state() {
-        ModelChipState::Loading => Some(
-            picker
-                .status
-                .clone()
-                .unwrap_or_else(|| "Loading saved model selection…".to_owned()),
-        ),
+        ModelChipState::Loading => None,
         ModelChipState::Unavailable => Some("The saved model route is unavailable.".to_owned()),
         ModelChipState::Ready => picker.notice(),
     }
