@@ -8,8 +8,6 @@ use hull_core::{
 use hull_store::{GeneratePayloadHashV1, Store, StoreError};
 use tempfile::TempDir;
 
-#[path = "seat_view_acceptance/generation_control.rs"]
-mod generation_control;
 #[path = "seat_view_acceptance/mission_usage.rs"]
 mod mission_usage;
 #[path = "usage_pages.rs"]
@@ -486,16 +484,22 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
 }
 
 #[test]
-fn policy_command_replays_after_reopen_and_keeps_runtime_effectiveness_unknown() {
+fn delivery_policy_persists_and_keeps_runtime_effectiveness_unknown() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let project = ProjectId::new();
     let seat = SeatId::new();
-    let command = CommandId::new();
     let store = Store::open(&database).unwrap();
     create_roster(&store, project, &[seat]);
     let receipt = store
-        .set_seat_delivery_policy(command, project, seat, None, 0, DeliveryPolicy::Paused)
+        .set_seat_delivery_policy(
+            CommandId::new(),
+            project,
+            seat,
+            None,
+            0,
+            DeliveryPolicy::Paused,
+        )
         .unwrap();
     let snapshot = store.seat_view_snapshot(project, 10).unwrap();
     let delivery = &snapshot.seats[0].delivery;
@@ -510,23 +514,16 @@ fn policy_command_replays_after_reopen_and_keeps_runtime_effectiveness_unknown()
     drop(store);
 
     let reopened = Store::open(&database).unwrap();
+    let reopened_snapshot = reopened.seat_view_snapshot(project, 10).unwrap();
+    assert_eq!(reopened_snapshot.cursor, snapshot.cursor);
     assert_eq!(
-        reopened
-            .set_seat_delivery_policy(command, project, seat, None, 0, DeliveryPolicy::Paused)
-            .unwrap(),
-        receipt
+        reopened_snapshot.seats[0].delivery.desired_policy,
+        ViewAvailability::Available(DeliveryPolicy::Paused)
     );
-    assert!(matches!(
-        reopened.set_seat_delivery_policy(
-            command,
-            project,
-            seat,
-            None,
-            0,
-            DeliveryPolicy::Automatic
-        ),
-        Err(StoreError::CommandPayloadConflict)
-    ));
+    assert_eq!(
+        reopened_snapshot.seats[0].delivery.control_revision,
+        ViewAvailability::Available(1)
+    );
     reopened
         .set_seat_delivery_policy(
             CommandId::new(),

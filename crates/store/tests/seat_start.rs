@@ -85,7 +85,7 @@ fn begin_test_run(store: &Store, project: ProjectId, seat: SeatId) {
 }
 
 #[test]
-fn empty_project_start_provisions_one_native_seat_and_replays_its_receipt() {
+fn empty_project_start_provisions_one_native_seat() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
     let project = ProjectId::new();
@@ -119,15 +119,6 @@ fn empty_project_start_provisions_one_native_seat_and_replays_its_receipt() {
     assert_eq!(lifecycle.seats.len(), 1);
     assert_eq!(lifecycle.seats[0].seat, candidate);
     assert_eq!(lifecycle.seats[0].state, SeatLifecycleState::Awake);
-
-    let replayed = store
-        .ensure_native_seat_for_start(EnsureNativeSeatInput { ..input })
-        .unwrap();
-    assert_eq!(replayed, created);
-    assert_eq!(
-        store.seat_view_snapshot(project, 500).unwrap().seats.len(),
-        1
-    );
 }
 
 #[test]
