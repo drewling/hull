@@ -85,10 +85,12 @@ fn seat_view_snapshot_is_complete_coherent_and_read_only_across_reopen() {
     assert!(snapshot.seats.iter().any(|seat| seat.seat == first));
     assert!(snapshot.seats.iter().any(|seat| seat.seat == second));
     assert_eq!(snapshot.cursor, before.next_cursor);
-    assert!(snapshot
-        .seats
-        .iter()
-        .all(|seat| matches!(seat.last_activity, hull_core::LastActivity::At(_))));
+    assert!(
+        snapshot
+            .seats
+            .iter()
+            .all(|seat| matches!(seat.last_activity, hull_core::LastActivity::At(_)))
+    );
     for seat in &snapshot.seats {
         assert_eq!(seat.generation, ViewAvailability::Available(None));
         assert_eq!(seat.pod, ViewAvailability::Unsupported);

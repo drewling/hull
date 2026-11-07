@@ -265,14 +265,7 @@ fn insert_running_attempt(
     owner: SeatId,
     dispatch_certainty: Option<&'static str>,
 ) -> Result<(), StoreError> {
-    insert_running_attempt_for_seat(
-        transaction,
-        run,
-        attempt,
-        route,
-        owner,
-        dispatch_certainty,
-    )
+    insert_running_attempt_for_seat(transaction, run, attempt, route, owner, dispatch_certainty)
 }
 
 fn insert_running_attempt_for_seat(
