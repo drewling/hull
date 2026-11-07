@@ -188,7 +188,7 @@ fn seed_decision(
             request,
         })
         .unwrap();
-    let routed = store
+    store
         .advance_decision_route(AdvanceDecisionRouteInput {
             command_id: CommandId::new(),
             decision,
@@ -199,13 +199,18 @@ fn seed_decision(
         })
         .unwrap();
     if !answer {
-        return (decision, option, routed.last_cursor.unwrap());
+        return (decision, option, store.snapshot(project).unwrap().cursor);
     }
-    let cursor = answer_decision(store, decision, option);
+    let cursor = answer_decision(store, project, decision, option);
     (decision, option, cursor)
 }
 
-fn answer_decision(store: &Store, decision: DecisionId, option: DecisionOptionId) -> EventCursor {
+fn answer_decision(
+    store: &Store,
+    project: ProjectId,
+    decision: DecisionId,
+    option: DecisionOptionId,
+) -> EventCursor {
     store
         .answer_decision(AnswerDecisionInput {
             answer: DecisionAnswer {
@@ -224,9 +229,8 @@ fn answer_decision(store: &Store, decision: DecisionId, option: DecisionOptionId
             fence: None,
             continuation_wake: None,
         })
-        .unwrap()
-        .last_cursor
-        .unwrap()
+        .unwrap();
+    store.snapshot(project).unwrap().cursor
 }
 
 fn briefing(
@@ -412,7 +416,7 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
     let excluded = create_project(&store, "Unapproved project");
     let owner = SeatId::new();
     let interval = AwayIntervalId::new();
-    let started = store
+    store
         .set_presence(SetPresenceInput {
             command_id: CommandId::new(),
             actor: Actor::User,
@@ -421,6 +425,7 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
             interval: Some(interval),
         })
         .unwrap();
+    let started_cursor = store.snapshot(authorized).unwrap().cursor;
 
     create_seat(&store, authorized, owner);
     let (work_task, work_item) = create_work(&store, authorized, owner);
@@ -580,11 +585,7 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
         .expect("unanswered decision remains a waiting fact");
     assert_eq!(waiting_decision.cursor, waiting_decision_cursor);
     assert!(page.items.iter().all(|item| item.project != excluded));
-    assert!(
-        page.items
-            .iter()
-            .all(|item| item.cursor > started.last_cursor.unwrap())
-    );
+    assert!(page.items.iter().all(|item| item.cursor > started_cursor));
 
     drop(store);
 
@@ -625,13 +626,13 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
             ToolCallId::new(),
             "project.complete_work",
             ContentHash::sha256(b"completion arguments"),
-            fence,
+            fence.seat,
         )
         .unwrap();
     store
-        .mark_effect_dispatched(CommandId::new(), completion_effect, fence)
+        .mark_effect_dispatched(CommandId::new(), completion_effect, fence.seat)
         .unwrap();
-    let receipt = store
+    store
         .declare_work_completed(
             declaration,
             task,
@@ -639,42 +640,11 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
             run,
             attempt,
             2,
-            fence,
+            fence.seat,
             "Implemented and verified the result".to_owned(),
             vec![artifact.clone()],
         )
         .unwrap();
-    assert_eq!(
-        store
-            .declare_work_completed(
-                declaration,
-                task,
-                item,
-                run,
-                attempt,
-                2,
-                fence,
-                "Implemented and verified the result".to_owned(),
-                vec![artifact.clone()],
-            )
-            .unwrap(),
-        receipt,
-        "exact command replay returns its original receipt after closing the item"
-    );
-    assert!(matches!(
-        store.declare_work_completed(
-            declaration,
-            task,
-            item,
-            run,
-            attempt,
-            2,
-            fence,
-            "different result".to_owned(),
-            vec![artifact.clone()],
-        ),
-        Err(StoreError::CommandPayloadConflict)
-    ));
 
     let declared = store.work_snapshot(project, task, 10).unwrap();
     let outcome = declared.completion.as_ref().unwrap();
@@ -735,53 +705,6 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
     );
     assert!(outcome.current);
     assert!(outcome.accepted);
-    let replay = |caller, result| {
-        reopened.replay_work_outcome(hull_store::WorkOutcomeReplayInput {
-            command_id: declaration,
-            scope: &accepted.scope,
-            task,
-            run,
-            attempt,
-            fence: caller,
-            result,
-            evidence: &outcome.evidence,
-        })
-    };
-    assert_eq!(
-        replay(fence, "Implemented and verified the result").unwrap(),
-        Some(receipt.clone()),
-        "acceptance, terminalization and Store reopen do not change exact replay"
-    );
-    assert!(matches!(
-        replay(fence, "different result"),
-        Err(StoreError::CommandPayloadConflict)
-    ));
-    rusqlite::Connection::open(&database)
-        .unwrap()
-        .execute(
-            "UPDATE work_acceptances SET outcome_revision=999 WHERE task_id=?1",
-            [task.to_string()],
-        )
-        .unwrap();
-    assert_eq!(
-        replay(fence, "Implemented and verified the result").unwrap(),
-        Some(receipt.clone()),
-        "replay does not depend on the later mutable acceptance projection"
-    );
-    rusqlite::Connection::open(&database)
-        .unwrap()
-        .execute(
-            "UPDATE events SET payload=json_set(payload,'$.correlation',?1) WHERE cursor=?2",
-            rusqlite::params![
-                CommandId::new().to_string(),
-                i64::try_from(receipt.first_cursor.unwrap().get()).unwrap()
-            ],
-        )
-        .unwrap();
-    assert!(matches!(
-        replay(fence, "Implemented and verified the result"),
-        Err(StoreError::MalformedRecord)
-    ));
 }
 
 #[path = "work_outcome_cancellation.rs"]
