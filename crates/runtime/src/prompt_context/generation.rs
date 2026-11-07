@@ -58,15 +58,7 @@ pub(crate) async fn prepare_generation_instructions(
         );
         let sequence = activation.prior_transcript_sequence.saturating_add(1);
         runtime
-            .persist_transcript(
-                activation.scope.project(),
-                activation.run,
-                activation.attempt,
-                sequence,
-                message.clone(),
-                activation.lease.fence,
-                activation.scope.project(),
-            )
+            .persist_transcript(activation.run, activation.attempt, message.clone())
             .await?;
         activation.prior_transcript_sequence = sequence;
         activation.transcript_history.push(message);
