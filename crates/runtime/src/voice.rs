@@ -72,10 +72,6 @@ impl VoiceRuntime {
         }
     }
 
-    pub(crate) fn model_assets_present(&self) -> bool {
-        self.model_files.assets_present()
-    }
-
     pub(crate) async fn begin(
         &self,
         target: VoiceTarget,
@@ -326,7 +322,7 @@ impl super::Runtime {
         let _operation = self
             .begin_public_operation()
             .map_err(|_| VoiceOperationError::RuntimeStopping)?;
-        Ok(self.inner.voice.model_assets_present())
+        Ok(self.inner.voice.model_files.assets_present())
     }
 
     /// Starts a bounded microphone session after the app's explicit Record action.
