@@ -1,8 +1,9 @@
 use super::{
     Arc, AtomicBool, AttemptId, CancellationToken, CommandId, ContentHash, EffectBroker, EffectId,
     Future, InvocationError, McpCall, McpError, McpSession, Ordering, Pin, ProviderError,
-    RunContext, Runtime, RuntimeError, Timestamp, ToolCall, ToolCallNoDispatchOutcome, ToolOutcome,
+    RunContext, Runtime, RuntimeError, ToolCall, ToolCallNoDispatchOutcome, ToolOutcome,
 };
+use hull_core::Timestamp;
 
 impl Runtime {
     #[allow(
@@ -94,7 +95,6 @@ impl Runtime {
                 dispatch_attempted.store(true, Ordering::Release);
                 let admission = runtime
                     .store_call(move |store| {
-                        store.validate_owner(fence, Timestamp::from_utc(chrono::Utc::now()))?;
                         store.mark_effect_dispatched(CommandId::new(), effect, fence)
                     })
                     .await;

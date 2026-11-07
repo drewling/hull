@@ -35,7 +35,7 @@ const MAX_SEAT_VIEW_LIMIT: usize = 500;
 const MAX_TRANSCRIPT_PAGE_LIMIT: usize = 100;
 const MAX_TRANSCRIPT_PAGE_BYTES: usize = 1_048_576;
 
-/// Stable result of ensuring an eligible native seat for a Start request.
+/// Result of ensuring an eligible native seat for a Start request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct EnsureNativeSeatReceipt {
     pub command_id: CommandId,
@@ -43,18 +43,7 @@ pub struct EnsureNativeSeatReceipt {
     pub created: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-struct StoredNativeSeatReceipt {
-    command_id: CommandId,
-    first_cursor: Option<EventCursor>,
-    last_cursor: Option<EventCursor>,
-    task: Option<TaskId>,
-    queue_item: Option<hull_core::QueueItemId>,
-    seat: SeatId,
-    created: bool,
-}
-
-/// Input for a receipt-backed, project-scoped native seat selection or creation.
+/// Input for project-scoped native seat selection or creation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct EnsureNativeSeatInput {
     pub command_id: CommandId,
@@ -554,7 +543,7 @@ fn create_native_assistant(
     project: ProjectId,
     seat: SeatId,
     command_id: CommandId,
-) -> Result<(SeatId, bool, Option<EventCursor>), StoreError> {
+) -> Result<(SeatId, bool), StoreError> {
     let mut statement = transaction.prepare("SELECT name FROM seats WHERE project_id=?1")?;
     let existing_names = statement
         .query_map([project.to_string()], |row| row.get::<_, String>(0))?
@@ -580,7 +569,7 @@ fn create_native_assistant(
     )?;
     let scope = Scope::new(project, None, None)
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-    let cursor = append_event(
+    append_event(
         transaction,
         &scope,
         AggregateId::Seat(seat),
@@ -593,7 +582,7 @@ fn create_native_assistant(
             role: role.to_owned(),
         },
     )?;
-    Ok((seat, true, Some(cursor)))
+    Ok((seat, true))
 }
 
 fn next_native_assistant_name(existing_names: &[String]) -> String {

@@ -29,12 +29,6 @@ pub(crate) fn has_load_error(view: &TranscriptView) -> bool {
 fn transcript_block(sequence: u64, text: &str) -> TranscriptMessageBlock {
     TranscriptMessageBlock {
         sequence,
-        artifact: hull_core::ArtifactRef {
-            path: hull_core::ProjectRelativePath::new(format!("transcript/{sequence}.json"))
-                .expect("valid transcript test path"),
-            content_hash: hull_core::ContentHash::sha256(text.as_bytes()),
-            media_type: Some("application/json".to_owned()),
-        },
         message: Message::new(
             MessageId::new(),
             Role::System,

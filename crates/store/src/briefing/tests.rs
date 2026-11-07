@@ -132,13 +132,12 @@ fn start_activity_run(
         run,
         task,
         Scope::new(project, None, None).unwrap(),
-        fence,
+        fence.seat,
         vec![source_revision.clone()],
     );
-    store.begin_run(CommandId::new(), context).unwrap();
+    store.begin_run(context).unwrap();
     store
         .start_attempt(
-            CommandId::new(),
             run,
             attempt,
             hull_core::AttemptRouteSnapshot {
@@ -148,7 +147,7 @@ fn start_activity_run(
                 source_revision,
                 credential_ref: None,
             },
-            fence,
+            None,
         )
         .unwrap();
     (run, attempt)
@@ -168,7 +167,7 @@ fn record_activity_for_failed_run(
             call: hull_core::ToolCallId::new(),
             category: ToolActivityCategory::Team,
             outcome: hull_core::ToolCallNoDispatchOutcome::Denied,
-            fence,
+            owner: fence.seat,
         })
         .unwrap();
     let effect = hull_core::EffectId::new();
@@ -181,11 +180,11 @@ fn record_activity_for_failed_run(
             hull_core::ToolCallId::new(),
             "project.read_file",
             ContentHash::sha256(b"private arguments"),
-            fence,
+            fence.seat,
         )
         .unwrap();
     store
-        .mark_effect_dispatched(CommandId::new(), effect, fence)
+        .mark_effect_dispatched(CommandId::new(), effect, fence.seat)
         .unwrap();
     store
         .settle_effect(
@@ -413,7 +412,6 @@ fn decision_briefing_intersects_answer_event_pins_with_latest_metadata() {
             task: Some(task),
             obligation: Some(obligation),
             requester,
-            requester_generation: fence.generation,
         },
         route: vec![
             DecisionRouteHop {
@@ -841,7 +839,7 @@ fn briefing_includes_pre_interval_waiting_from_its_source_event() {
     assert!(first_blocked_cursor < unblocked_cursor);
     assert!(unblocked_cursor < blocked_cursor);
     let interval = AwayIntervalId::new();
-    let started = store
+    store
         .set_presence(hull_core::SetPresenceInput {
             command_id: CommandId::new(),
             actor: Actor::User,
@@ -850,7 +848,13 @@ fn briefing_includes_pre_interval_waiting_from_its_source_event() {
             interval: Some(interval),
         })
         .unwrap();
-    let start_cursor = started.last_cursor.unwrap();
+    let start_cursor = store
+        .with_connection(|connection| {
+            let transaction = connection.transaction()?;
+            let (_, interval) = load_presence(&transaction, Some(interval))?;
+            Ok(interval.unwrap().start_cursor)
+        })
+        .unwrap();
     let page = store
         .briefing_page(BriefingPageInput {
             interval,

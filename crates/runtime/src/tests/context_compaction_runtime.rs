@@ -535,17 +535,9 @@ async fn seed_interrupted_compaction_run_with_history(
         })
         .await
         .unwrap();
-    for (index, message) in history.into_iter().enumerate() {
+    for message in history {
         runtime
-            .persist_transcript(
-                project,
-                run,
-                seed_attempt,
-                u64::try_from(index + 1).unwrap(),
-                message,
-                lease.fence,
-                project,
-            )
+            .persist_transcript(run, seed_attempt, message)
             .await
             .unwrap();
     }

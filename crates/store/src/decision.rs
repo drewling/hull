@@ -1,8 +1,8 @@
 use hull_core::{
     Actor, AttemptId, DecisionAnswer, DecisionBlockerPin, DecisionId, DecisionRequest,
     DecisionRevision, DecisionSnapshot, DecisionState, DecisionUrgency, DomainEvent, EventCursor,
-    EventEnvelope, Generation, OwnerFence, ProjectId, QueueItemId, RunId, RunStopReason, SeatId,
-    TaskId, Timestamp, WakeId,
+    EventEnvelope, OwnerFence, ProjectId, QueueItemId, RunId, RunStopReason, SeatId, TaskId,
+    Timestamp, WakeId,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -265,13 +265,6 @@ fn load_blocker_pin(
         return Err(StoreError::WorkBlocked);
     }
     let owner = crate::parse_id::<SeatId>(&owner_text)?;
-    let owner_generation: Option<i64> = transaction
-        .query_row(
-            "SELECT generation FROM owner_leases WHERE seat_id=?1",
-            [owner.to_string()],
-            |row| row.get(0),
-        )
-        .optional()?;
     let control_revision: Option<i64> = transaction
         .query_row(
             "SELECT control_revision FROM human_control_state WHERE project_id=?1 AND seat_id=?2",
@@ -285,15 +278,6 @@ fn load_blocker_pin(
         queue_version: u64::try_from(version)
             .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
         owner,
-        owner_generation: owner_generation
-            .map(|generation| {
-                u64::try_from(generation)
-                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
-            })
-            .transpose()?
-            .map(Generation::new)
-            .transpose()
-            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
         control_revision: control_revision
             .map(|revision| {
                 u64::try_from(revision)
@@ -413,22 +397,6 @@ fn validate_pinned_blocker(
     {
         return Err(StoreError::DecisionBlockerChanged);
     }
-    let owner_generation: Option<i64> = transaction
-        .query_row(
-            "SELECT generation FROM owner_leases WHERE seat_id=?1",
-            [pin.owner.to_string()],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let owner_generation = owner_generation
-        .map(|value| {
-            u64::try_from(value)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
-        })
-        .transpose()?;
-    if owner_generation != pin.owner_generation.map(Generation::get) {
-        return Err(StoreError::DecisionBlockerChanged);
-    }
     let control_revision: Option<i64> = transaction
         .query_row(
             "SELECT control_revision FROM human_control_state WHERE project_id=?1 AND seat_id=?2",
@@ -471,8 +439,7 @@ fn authorize_cancel(
             if supplied.seat != seat {
                 return Err(StoreError::DecisionNotAuthorized);
             }
-            let is_requester = seat == snapshot.request.origin.requester
-                && supplied.generation == snapshot.request.origin.requester_generation;
+            let is_requester = seat == snapshot.request.origin.requester;
             let is_holder = snapshot.request.current_holder() == Some(actor);
             if !is_requester && !is_holder {
                 return Err(StoreError::DecisionNotAuthorized);

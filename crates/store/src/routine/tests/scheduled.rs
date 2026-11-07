@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn scheduled_nominal_key_creates_one_atomic_run_and_replays_after_due_advances() {
+fn scheduled_nominal_key_creates_one_atomic_run_and_returns_existing_occurrence() {
     let fixture = fixture();
     let due = fixture
         .store
@@ -48,8 +48,7 @@ fn scheduled_nominal_key_creates_one_atomic_run_and_replays_after_due_advances()
     };
 
     let committed = fixture.admit_scheduled(input.clone()).unwrap();
-    assert!(committed.newly_created);
-    assert_eq!(committed.receipt.task, input.occurrence.task);
+    assert_eq!(committed.task, input.occurrence.task);
     assert_eq!(
         fixture
             .store
@@ -62,10 +61,8 @@ fn scheduled_nominal_key_creates_one_atomic_run_and_replays_after_due_advances()
         None
     );
 
-    let exact_retry = fixture.admit_scheduled(input.clone()).unwrap();
-    assert!(!exact_retry.newly_created);
-    assert_eq!(exact_retry.occurrence, committed.occurrence);
-    assert_eq!(exact_retry.receipt, committed.receipt);
+    let same_nominal_key = fixture.admit_scheduled(input.clone()).unwrap();
+    assert_eq!(same_nominal_key, committed);
 
     let mut competing = input.clone();
     competing.command_id = CommandId::new();
@@ -73,10 +70,8 @@ fn scheduled_nominal_key_creates_one_atomic_run_and_replays_after_due_advances()
     competing.occurrence.task = Some(TaskId::new());
     competing.occurrence.obligation = Some(QueueItemId::new());
     competing.occurrence.wake = Some(WakeId::new());
-    let replay = fixture.admit_scheduled(competing).unwrap();
-    assert!(!replay.newly_created);
-    assert_eq!(replay.command_id, command_id);
-    assert_eq!(replay.occurrence, committed.occurrence);
+    let competing_admission = fixture.admit_scheduled(competing).unwrap();
+    assert_eq!(competing_admission, committed);
     assert_eq!(
         persisted_count(
             &fixture.store,
@@ -136,21 +131,20 @@ fn scheduled_overlap_is_held_without_creating_a_second_task_or_wake() {
 
     let held = fixture.admit_scheduled(input).unwrap();
     assert_eq!(
-        held.occurrence.disposition,
+        held.disposition,
         OccurrenceDisposition::Held {
             reason: hull_core::HoldReason::ActiveOccurrence,
         }
     );
-    assert!(held.occurrence.task.is_none());
-    assert!(held.occurrence.obligation.is_none());
-    assert!(held.occurrence.wake.is_none());
-    assert_eq!(held.receipt.task, None);
+    assert!(held.task.is_none());
+    assert!(held.obligation.is_none());
+    assert!(held.wake.is_none());
     assert_eq!(
         persisted_count(
             &fixture.store,
             "tasks",
             "id",
-            &active.occurrence.task.unwrap().to_string(),
+            &active.task.unwrap().to_string(),
         ),
         1
     );
@@ -175,7 +169,7 @@ fn interrupted_routine_run_survives_reopen_and_keeps_the_next_occurrence_held() 
         .unwrap()
         .unwrap()
         .1;
-    let task = run_now.receipt.task.unwrap();
+    let task = run_now.task.unwrap();
     fixture
         .store
         .transition_run(CommandId::new(), run, RunState::Interrupted, fence)
@@ -188,30 +182,27 @@ fn interrupted_routine_run_survives_reopen_and_keeps_the_next_occurrence_held() 
 
     drop(fixture.store);
     let reopened = Store::open(&fixture.database).unwrap();
-    let replay = reopened
-        .run_routine_now(fixture.input.clone(), fixture.project)
-        .unwrap();
-    assert!(!replay.newly_created);
-    assert_eq!(replay.occurrence.run, Some(run));
+    let stored_run_now = persisted_occurrence(&reopened, fixture.input.occurrence.id);
+    assert_eq!(stored_run_now.run, Some(run));
     assert_eq!(
-        replay.occurrence.disposition,
+        stored_run_now.disposition,
         OccurrenceDisposition::Interrupted
     );
-    assert!(replay.occurrence.delivered_at.is_some());
-    assert!(replay.occurrence.started_at.is_some());
-    assert!(replay.occurrence.finished_at.is_none());
+    assert!(stored_run_now.delivered_at.is_some());
+    assert!(stored_run_now.started_at.is_some());
+    assert!(stored_run_now.finished_at.is_none());
 
     let held = reopened
         .admit_scheduled_occurrence(scheduled, fixture.project)
         .unwrap();
     assert_eq!(
-        held.occurrence.disposition,
+        held.disposition,
         OccurrenceDisposition::Held {
             reason: hull_core::HoldReason::ActiveOccurrence,
         }
     );
-    assert!(held.occurrence.task.is_none());
-    assert!(held.occurrence.wake.is_none());
+    assert!(held.task.is_none());
+    assert!(held.wake.is_none());
     assert_eq!(
         persisted_count(&reopened, "tasks", "id", &task.to_string()),
         1
@@ -236,16 +227,15 @@ fn uncertain_effect_run_remains_blocking_after_its_run_state_changes() {
         .transition_run(CommandId::new(), run, RunState::Uncertain, fence)
         .unwrap();
 
-    let replay = fixture.run_now(fixture.input.clone()).unwrap();
-    assert!(!replay.newly_created);
-    assert_eq!(replay.occurrence.run, Some(run));
+    let stored_run_now = persisted_occurrence(&fixture.store, fixture.input.occurrence.id);
+    assert_eq!(stored_run_now.run, Some(run));
     assert_eq!(
-        replay.occurrence.disposition,
+        stored_run_now.disposition,
         OccurrenceDisposition::Failed {
             reason: OccurrenceFailureReason::EffectUncertain,
         }
     );
-    assert!(replay.occurrence.finished_at.is_some());
+    assert!(stored_run_now.finished_at.is_some());
     let project = fixture
         .store
         .routine_with_project(fixture.input.routine)
@@ -257,12 +247,12 @@ fn uncertain_effect_run_remains_blocking_after_its_run_state_changes() {
         Some(RoutineLastRun {
             project,
             routine: fixture.input.routine,
-            occurrence: replay.occurrence.id,
-            task: replay.occurrence.task.unwrap(),
-            obligation: replay.occurrence.obligation.unwrap(),
+            occurrence: stored_run_now.id,
+            task: stored_run_now.task.unwrap(),
+            obligation: stored_run_now.obligation.unwrap(),
             run,
             state: RoutineLastRunState::Uncertain,
-            at: replay.occurrence.finished_at.unwrap(),
+            at: stored_run_now.finished_at.unwrap(),
         })
     );
 
@@ -279,7 +269,7 @@ fn uncertain_effect_run_remains_blocking_after_its_run_state_changes() {
         .admit_scheduled(scheduled_input(&fixture, due, Timestamp::now()))
         .unwrap();
     assert_eq!(
-        held.occurrence.disposition,
+        held.disposition,
         OccurrenceDisposition::Held {
             reason: hull_core::HoldReason::ActiveOccurrence,
         }
@@ -293,7 +283,7 @@ fn uncertain_effect_run_remains_blocking_after_its_run_state_changes() {
         ),
         2
     );
-    assert_eq!(run_now.occurrence.run, None);
+    assert_eq!(run_now.run, None);
 }
 
 #[test]
@@ -314,28 +304,28 @@ fn completed_and_cancelled_runs_keep_distinct_occurrence_outcomes() {
             .store
             .transition_run(CommandId::new(), run, run_state, fence)
             .unwrap();
-        let replay = fixture.run_now(fixture.input.clone()).unwrap();
-        assert_eq!(replay.occurrence.run, Some(run));
-        assert_eq!(replay.occurrence.disposition, expected);
+        let stored_run_now = persisted_occurrence(&fixture.store, fixture.input.occurrence.id);
+        assert_eq!(stored_run_now.run, Some(run));
+        assert_eq!(stored_run_now.disposition, expected);
         let listed = fixture.store.list_routines(project, 0, 1).unwrap();
         assert_eq!(
             listed.routines[0].last_run,
             Some(RoutineLastRun {
                 project,
                 routine: fixture.input.routine,
-                occurrence: replay.occurrence.id,
-                task: replay.occurrence.task.unwrap(),
-                obligation: replay.occurrence.obligation.unwrap(),
+                occurrence: stored_run_now.id,
+                task: stored_run_now.task.unwrap(),
+                obligation: stored_run_now.obligation.unwrap(),
                 run,
                 state: if run_state == RunState::Completed {
                     RoutineLastRunState::Ok
                 } else {
                     RoutineLastRunState::Failed
                 },
-                at: replay.occurrence.finished_at.unwrap(),
+                at: stored_run_now.finished_at.unwrap(),
             })
         );
-        assert!(replay.occurrence.finished_at.is_some());
+        assert!(stored_run_now.finished_at.is_some());
     }
 }
 
@@ -408,14 +398,13 @@ fn scheduled_work_stays_linked_but_undeliverable_under_human_control() {
         .unwrap();
 
     assert_eq!(
-        admitted.occurrence.disposition,
+        admitted.disposition,
         OccurrenceDisposition::Held {
             reason: hull_core::HoldReason::HumanControl,
         }
     );
-    let task = admitted.occurrence.task.unwrap();
-    let wake = admitted.occurrence.wake.unwrap();
-    assert_eq!(admitted.receipt.task, Some(task));
+    let task = admitted.task.unwrap();
+    let wake = admitted.wake.unwrap();
     assert_eq!(
         persisted_count(&fixture.store, "tasks", "id", &task.to_string()),
         1

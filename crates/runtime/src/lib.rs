@@ -590,9 +590,7 @@ struct PreToolUseSpec<'a> {
     attempt: AttemptId,
     schema: &'a serde_json::Value,
     call: ToolCall,
-    sequence: &'a mut u64,
     cancellation: CancellationToken,
-    operation: ProjectId,
     retry_state: &'a mut hook_runtime::PreToolUseRetryState,
 }
 

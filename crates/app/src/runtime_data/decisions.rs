@@ -388,7 +388,6 @@ pub(super) mod tests {
                 task: Some(task),
                 obligation: Some(item),
                 requester: seat,
-                requester_generation: fence.generation,
             };
             snapshot.request.route = vec![
                 DecisionRouteHop {
