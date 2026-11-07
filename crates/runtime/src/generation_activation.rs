@@ -2,7 +2,7 @@ use crate::{
     ActiveRun, ActiveRunGuard, DEFAULT_SEAT_SYSTEM_PROMPT, LEGACY_SEAT_SYSTEM_PROMPT,
     ProviderRegistration, Route, RunAdmitted, RunReservation, Runtime, RuntimeError,
     ToolDispatchMode, UserModelRewriteDispatchPin,
-    generation_admission::{self, AdmissionResult, PreparedGenerationAdmission},
+    generation_admission::{self, PreparedGenerationAdmission},
     generation_payload::GenerateInnerInput,
     generation_setup::PreparedGenerationRoutes,
 };
@@ -11,13 +11,12 @@ use hull_core::{
     RunContext, RunId, Scope, SeatId, SourceRevision,
 };
 use hull_providers::ProviderEffort;
-use hull_store::{CommitReceipt, GenerateAdmission, GeneratePayloadHashV1};
+use hull_store::{CommitReceipt, GenerateAdmission};
 use std::sync::Arc;
 use tokio::sync::Mutex as AsyncMutex;
 use tokio_util::sync::CancellationToken;
 
 pub(super) enum ActivationResult {
-    Handled(CommitReceipt),
     Started(Box<GenerationActivation>),
 }
 
@@ -43,7 +42,6 @@ pub(super) struct GenerationActivation {
     pub(super) prior_transcript_sequence: u64,
     pub(super) default_system_message: Message,
     pub(super) default_system_is_persisted: bool,
-    pub(super) start_receipt: CommitReceipt,
     pub(super) cancellation: CancellationToken,
     pub(super) finalization: Arc<AsyncMutex<()>>,
     pub(super) active_run: ActiveRun,
@@ -54,10 +52,7 @@ pub(super) async fn activate(
     runtime: &Runtime,
     input: GenerateInnerInput,
 ) -> Result<ActivationResult, RuntimeError> {
-    let prepared = match generation_admission::prepare(runtime, input).await? {
-        AdmissionResult::Replayed(outcome) => return Ok(ActivationResult::Handled(outcome)),
-        AdmissionResult::Prepared(prepared) => *prepared,
-    };
+    let prepared = *generation_admission::prepare(runtime, input).await?;
     activate_prepared(runtime, prepared).await
 }
 
@@ -68,7 +63,6 @@ async fn activate_prepared(
 ) -> Result<ActivationResult, RuntimeError> {
     let PreparedGenerationAdmission {
         input,
-        payload_hash: external_payload_hash,
         routes: prepared_routes,
         admission,
         transcript_history,
@@ -76,7 +70,6 @@ async fn activate_prepared(
         prior_transcript_sequence,
     } = prepared;
     let GenerateInnerInput {
-        command_id,
         run,
         attempt,
         task,
@@ -103,11 +96,7 @@ async fn activate_prepared(
         receipt: admission_receipt,
         context,
         attempt: _,
-        newly_admitted,
     } = admission;
-    if !newly_admitted {
-        return Ok(ActivationResult::Handled(admission_receipt));
-    }
 
     let (default_system_message, default_system_is_persisted) =
         default_system_message(&transcript_history);
@@ -120,11 +109,9 @@ async fn activate_prepared(
         source_revision: route_source.clone(),
         credential_ref: None,
     };
-    let start_receipt = start_attempt(
+    start_attempt(
         runtime,
         AttemptStartInput {
-            command_id,
-            external_payload_hash,
             run,
             attempt,
             route_snapshot,
@@ -169,7 +156,6 @@ async fn activate_prepared(
         prior_transcript_sequence,
         default_system_message,
         default_system_is_persisted,
-        start_receipt,
         cancellation: active.cancellation,
         finalization: active.finalization,
         active_run: active.active_run,
@@ -237,8 +223,6 @@ fn reserve_run(runtime: &Runtime, run: RunId) -> Result<RunReservation, RuntimeE
 }
 
 struct AttemptStartInput {
-    command_id: CommandId,
-    external_payload_hash: GeneratePayloadHashV1,
     run: RunId,
     attempt: AttemptId,
     route_snapshot: AttemptRouteSnapshot,
@@ -248,13 +232,8 @@ struct AttemptStartInput {
     project: hull_core::ProjectId,
 }
 
-async fn start_attempt(
-    runtime: &Runtime,
-    input: AttemptStartInput,
-) -> Result<CommitReceipt, RuntimeError> {
+async fn start_attempt(runtime: &Runtime, input: AttemptStartInput) -> Result<(), RuntimeError> {
     let AttemptStartInput {
-        command_id,
-        external_payload_hash,
         run,
         attempt,
         route_snapshot,
@@ -265,37 +244,23 @@ async fn start_attempt(
     } = input;
     let start_attempt = runtime
         .store_call(move |store| {
-            if let Some(pin) = decision_retry.as_ref() {
-                store.admit_interrupted_generate_for_decision_with_dispatch_tracking(
-                    command_id,
-                    &external_payload_hash,
-                    pin,
-                    attempt,
-                    &route_snapshot,
-                    owner,
-                )
-            } else if retry_interrupted {
-                store.admit_interrupted_generate_with_dispatch_tracking(
-                    command_id,
-                    &external_payload_hash,
-                    run,
-                    attempt,
-                    &route_snapshot,
-                    owner,
-                )
+            if retry_interrupted {
+                store.start_attempt(run, attempt, route_snapshot, decision_retry)
             } else {
-                store.start_attempt_with_dispatch_tracking(
-                    CommandId::new(),
-                    run,
-                    attempt,
-                    route_snapshot,
-                    owner,
-                )
+                store
+                    .start_attempt_with_dispatch_tracking(
+                        CommandId::new(),
+                        run,
+                        attempt,
+                        route_snapshot,
+                        owner,
+                    )
+                    .map(|_| ())
             }
         })
         .await;
     match start_attempt {
-        Ok(receipt) => Ok(receipt),
+        Ok(()) => Ok(()),
         Err(error) => {
             let _ = runtime
                 .cleanup_failed_attempt_admission(project, run, attempt, owner)
