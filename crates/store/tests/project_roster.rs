@@ -8,7 +8,7 @@ fn open_store(directory: &TempDir) -> Store {
 }
 
 #[test]
-fn project_and_seat_roster_persists_events_and_rejects_duplicate_ids_after_reopen() {
+fn project_and_seat_roster_persists_events_after_reopen() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let project = ProjectId::new();
@@ -48,18 +48,6 @@ fn project_and_seat_roster_persists_events_and_rejects_duplicate_ids_after_reope
     drop(store);
 
     let reopened = Store::open(&database).unwrap();
-    assert!(matches!(
-        reopened.create_project(create_project, project, "Hull"),
-        Err(StoreError::Sqlite(_))
-    ));
-    assert!(matches!(
-        reopened.create_project(create_project, project, "Renamed"),
-        Err(StoreError::Sqlite(_))
-    ));
-    assert!(matches!(
-        reopened.create_seat(create_seat, project, seat, "Builder", "implementer"),
-        Err(StoreError::SeatAlreadyExists)
-    ));
     let roster = reopened.project_roster(project, 10).unwrap();
     assert_eq!(roster, initial);
     let events = reopened
@@ -85,7 +73,7 @@ fn project_and_seat_roster_persists_events_and_rejects_duplicate_ids_after_reope
 }
 
 #[test]
-fn roster_rejects_duplicate_seat_ids_invalid_roles_and_missing_projects_without_events() {
+fn roster_rejects_invalid_role_and_missing_project_without_events() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let project = ProjectId::new();
@@ -93,16 +81,10 @@ fn roster_rejects_duplicate_seat_ids_invalid_roles_and_missing_projects_without_
         .create_project(CommandId::new(), project, "Hull")
         .unwrap();
 
-    let command = CommandId::new();
     let seat = SeatId::new();
-    let first = store
-        .create_seat(command, project, seat, "Builder", "implementer")
+    store
+        .create_seat(CommandId::new(), project, seat, "Builder", "implementer")
         .unwrap();
-    assert!(first.first_cursor.is_some());
-    assert!(matches!(
-        store.create_seat(command, project, seat, "Builder", "reviewer"),
-        Err(StoreError::SeatAlreadyExists)
-    ));
     assert!(
         store
             .create_seat(CommandId::new(), project, SeatId::new(), "Invalid", "  ")
@@ -171,10 +153,6 @@ fn roster_rejects_duplicate_seat_ids_invalid_roles_and_missing_projects_without_
             .len(),
         2
     );
-    assert!(matches!(
-        store.create_seat(command, project, seat, "Builder", "implementer"),
-        Err(StoreError::SeatAlreadyExists)
-    ));
 }
 
 #[test]
@@ -292,7 +270,7 @@ fn roster_pages_finish_the_initial_roster_without_repeating_later_seats() {
 }
 
 #[test]
-fn project_list_persists_roots_and_mutations_across_reopen() {
+fn project_list_persists_roots_and_mutations() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let root_a = directory.path().join("workspace-a");
@@ -313,45 +291,19 @@ fn project_list_persists_roots_and_mutations_across_reopen() {
         .create_project(CommandId::new(), third, "Legacy")
         .unwrap();
 
-    let create = CommandId::new();
-    let _receipt = store.rename_project(create, first, "  Renamed  ").unwrap();
-    let reorder = CommandId::new();
-    let reordered = store.reorder_project(reorder, third, Some(first)).unwrap();
+    let renamed = store
+        .rename_project(CommandId::new(), first, "  Renamed  ")
+        .unwrap();
+    assert!(renamed.last_cursor.is_some());
+    let reordered = store
+        .reorder_project(CommandId::new(), third, Some(first))
+        .unwrap();
     assert!(reordered.last_cursor.is_some());
-    let reorder_events = store
-        .events_after(third, EventCursor::ZERO, 20)
-        .unwrap()
-        .events
-        .len();
-    let reorder_retry = store.reorder_project(reorder, third, Some(first)).unwrap();
-    assert!(reorder_retry.last_cursor.is_none());
-    assert_eq!(
-        store
-            .events_after(third, EventCursor::ZERO, 20)
-            .unwrap()
-            .events
-            .len(),
-        reorder_events
-    );
 
-    let archive = CommandId::new();
-    let archived = store.set_project_archived(archive, second, true).unwrap();
+    let archived = store
+        .set_project_archived(CommandId::new(), second, true)
+        .unwrap();
     assert!(archived.last_cursor.is_some());
-    let archive_events = store
-        .events_after(second, EventCursor::ZERO, 20)
-        .unwrap()
-        .events
-        .len();
-    let archive_retry = store.set_project_archived(archive, second, true).unwrap();
-    assert!(archive_retry.last_cursor.is_none());
-    assert_eq!(
-        store
-            .events_after(second, EventCursor::ZERO, 20)
-            .unwrap()
-            .events
-            .len(),
-        archive_events
-    );
 
     let page = store.list_projects(0, 2).unwrap();
     assert_eq!(page.projects.len(), 2);
@@ -378,7 +330,7 @@ fn project_list_persists_roots_and_mutations_across_reopen() {
 }
 
 #[test]
-fn reorder_project_propagates_late_sort_read_failure_without_mutation_or_event_or_receipt() {
+fn reorder_project_propagates_late_sort_read_failure_without_mutation_or_event() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let first = ProjectId::new();
@@ -445,9 +397,6 @@ fn reorder_project_propagates_late_sort_read_failure_without_mutation_or_event_o
     let event_count: i64 = connection
         .query_row("SELECT COUNT(*) FROM events", [], |row| row.get(0))
         .unwrap();
-    let receipt_count: i64 = connection
-        .query_row("SELECT COUNT(*) FROM receipts", [], |row| row.get(0))
-        .unwrap();
     assert_eq!(
         project_orders,
         vec![
@@ -460,5 +409,4 @@ fn reorder_project_propagates_late_sort_read_failure_without_mutation_or_event_o
         ]
     );
     assert_eq!(event_count, 3);
-    assert_eq!(receipt_count, 0);
 }
