@@ -1,6 +1,7 @@
 mod glob_newest;
 use glob_newest::glob_sync;
 
+use crate::tools::tool_error;
 use globset::{GlobBuilder, GlobMatcher};
 use grep_regex::RegexMatcherBuilder;
 use grep_searcher::{BinaryDetection, SearcherBuilder, sinks};
@@ -361,12 +362,5 @@ fn denied() -> ToolOutcome {
         reason: "project search is outside the authorized project".into(),
     }
 }
-fn tool_error(code: &str, message: &str) -> ToolOutcome {
-    ToolOutcome::Error {
-        code: code.into(),
-        message: message.into(),
-    }
-}
-
 #[cfg(test)]
 mod tests;

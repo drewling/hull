@@ -15,7 +15,9 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     RuntimeError,
-    tools::{RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration},
+    tools::{
+        RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration, tool_error,
+    },
 };
 
 const TOOL_NAME: &str = "project.ask_user";
@@ -461,13 +463,6 @@ fn unknown_outcome() -> ToolOutcome {
         "outcome_unknown",
         "The Inbox outcome is unknown. Check the Inbox before retrying this ask.",
     )
-}
-
-fn tool_error(code: &str, message: &str) -> ToolOutcome {
-    ToolOutcome::Error {
-        code: code.to_owned(),
-        message: message.to_owned(),
-    }
 }
 
 #[cfg(test)]

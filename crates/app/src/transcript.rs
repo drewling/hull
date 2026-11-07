@@ -10,7 +10,8 @@ mod toolbar;
 
 use gpui::{
     Context, FocusHandle, FollowMode, InteractiveElement, ListAlignment, ListState, Render,
-    ScrollHandle, StatefulInteractiveElement, Task, Window, div, list, point, prelude::*, px,
+    ScrollHandle, StatefulInteractiveElement, Task, Window, div, linear_color_stop,
+    linear_gradient, list, point, prelude::*, px,
 };
 use gpui_component::{
     Selectable, Sizable,
@@ -62,12 +63,15 @@ pub(crate) struct TranscriptView {
     history_reload_pending: bool,
     list: ListState,
     load_task: Option<Task<()>>,
+    slow_load_task: Option<Task<()>>,
+    slow_load_state: SlowLoadState,
     request_generation: u64,
     error: Option<&'static str>,
     copied_target: Option<TranscriptCopyTarget>,
     copy_generation: u64,
     copy_task: Option<Task<()>>,
     code_scroll_controls: HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>,
+    summary_scroll_controls: HashMap<TranscriptMessageKey, TranscriptSummaryScrollControl>,
     expanded_message_details: HashSet<TranscriptMessageKey>,
     expanded_tool_calls: HashSet<(TranscriptMessageKey, ToolCallId)>,
     provisional_text: String,
@@ -104,6 +108,13 @@ enum OlderRunLoadState {
     Loading(RunId),
     Pending,
     Retry,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum SlowLoadState {
+    #[default]
+    Hidden,
+    Visible,
 }
 
 #[derive(Clone)]
@@ -426,6 +437,13 @@ struct TranscriptCodeScrollControl {
     focus: FocusHandle,
 }
 
+#[derive(Clone)]
+struct TranscriptSummaryScrollControl {
+    scroll: ScrollHandle,
+    focus: FocusHandle,
+    toggle_focus: FocusHandle,
+}
+
 impl TranscriptPageLoadState {
     fn is_loading(self) -> bool {
         matches!(self, Self::LoadingFirstPage | Self::LoadingNextPage)
@@ -476,6 +494,8 @@ impl TranscriptView {
             history_reload_pending: false,
             list: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW)),
             load_task: None,
+            slow_load_task: None,
+            slow_load_state: SlowLoadState::Hidden,
             request_generation: 0,
             error: (!selection_matches)
                 .then_some("Selected seat data does not match this transcript."),
@@ -483,6 +503,7 @@ impl TranscriptView {
             copy_generation: 0,
             copy_task: None,
             code_scroll_controls: HashMap::new(),
+            summary_scroll_controls: HashMap::new(),
             expanded_message_details: HashSet::new(),
             expanded_tool_calls: HashSet::new(),
             provisional_text: String::new(),
@@ -535,10 +556,12 @@ impl TranscriptView {
 
         self.request_generation = self.request_generation.wrapping_add(1);
         self.load_task = None;
+        self.clear_slow_load();
         self.copied_target = None;
         self.copy_task = None;
         self.copy_generation = self.copy_generation.wrapping_add(1);
         self.code_scroll_controls.clear();
+        self.summary_scroll_controls.clear();
         self.expanded_message_details.clear();
         self.expanded_tool_calls.clear();
         self.data = data;
@@ -563,6 +586,7 @@ impl TranscriptView {
         self.provisional_sequence = 0;
         self.stream_task = None;
         self.code_scroll_controls.clear();
+        self.summary_scroll_controls.clear();
         self.active_run_waiting = false;
         self.tool_activity = None;
         self.tool_activity_task = None;
@@ -632,6 +656,7 @@ impl TranscriptView {
     ) {
         self.request_generation = self.request_generation.wrapping_add(1);
         self.load_task = None;
+        self.clear_slow_load();
         self.run = Some(started.run);
         self.history_lookup_allowed = true;
         self.older_run_load_state = OlderRunLoadState::Idle;

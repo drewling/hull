@@ -8,9 +8,13 @@ use super::{
     loop_stop, merge_usage, prompt_context, tool_call_activity_outcome, tool_failure_loop,
     turn_loop, usage_counts_overflow,
 };
-use std::{collections::HashSet, sync::atomic::Ordering};
+use std::sync::atomic::Ordering;
 
+mod context;
+mod model_call;
+mod response;
 mod setup;
+mod tool_turn;
 
 impl Runtime {
     #[allow(
@@ -96,32 +100,16 @@ impl Runtime {
                 lease.fence,
             )
             .await?;
-            let prior_history = context_compaction::covered_summary_projection(&prior_chat_history);
-            let prior_hook_call_ids = hook_runtime::hook_audit_call_ids(&prior_history);
-            let mut conversation = prompt_messages.clone();
-            conversation.extend(
-                prior_history
-                    .iter()
-                    .filter(|message| {
-                        !hook_runtime::is_hook_audit_message(message, &prior_hook_call_ids)
-                    })
-                    .cloned(),
+            let context::RouteContext {
+                mut conversation,
+                raw_projected_transcript,
+                projected_transcript,
+            } = context::prepare_route_context(
+                &prompt_messages,
+                &prior_chat_history,
+                &messages,
+                &transcript_history,
             );
-            conversation.extend(messages.iter().cloned());
-            let hook_call_ids = hook_runtime::hook_audit_call_ids(&transcript_history);
-            let request_message_ids = messages.iter().map(Message::id).collect::<HashSet<_>>();
-            let raw_projected_transcript = crate::transcript_artifacts::unique_messages_by_id(
-                generation_activation::transcript_without_builtin_prompt(&transcript_history)
-                    .into_iter()
-                    .filter(|message| !request_message_ids.contains(&message.id()))
-                    .collect(),
-            );
-            let projected_transcript =
-                context_compaction::covered_summary_projection(&raw_projected_transcript)
-                    .into_iter()
-                    .filter(|message| !hook_runtime::is_hook_audit_message(message, &hook_call_ids))
-                    .collect::<Vec<_>>();
-            conversation.extend(projected_transcript.iter().cloned());
             let mut transcript_sequence = prior_transcript_sequence;
             let mut compaction_hooks = hook_runtime::AutomaticCompactionHooks::default();
             let configured_limit = if pre_dispatch_error.is_some() || seat_message.is_some() {
@@ -160,36 +148,14 @@ impl Runtime {
             } else {
                 async {
                 conversation.insert(0, default_system_message.clone());
-                let mut transcript_ids = projected_transcript
-                    .iter()
-                    .map(Message::id)
-                    .collect::<Vec<_>>();
-                transcript_ids.extend(prior_chat_history.iter().map(Message::id));
-                let mut protected_context = conversation
-                    .iter()
-                    .filter(|message| !transcript_ids.contains(&message.id()))
-                    .cloned()
-                    .collect::<Vec<_>>();
-                protected_context.extend(
-                    projected_transcript
-                        .iter()
-                        .filter(|message| message.role() == Role::System)
-                        .cloned(),
-                );
-                let raw_hook_call_ids =
-                    hook_runtime::hook_audit_call_ids(&raw_projected_transcript);
-                let mut compaction_history = prior_chat_history.clone();
-                compaction_history.extend(
-                    raw_projected_transcript
-                        .iter()
-                        .filter(|message| {
-                            message.role() != Role::System
-                                || hook_runtime::is_hook_audit_message(
-                                    message,
-                                    &raw_hook_call_ids,
-                                )
-                        })
-                        .cloned(),
+                let context::CompactionContext {
+                    protected_messages: mut protected_context,
+                    history: mut compaction_history,
+                } = context::prepare_compaction_context(
+                    &conversation,
+                    &projected_transcript,
+                    &prior_chat_history,
+                    &raw_projected_transcript,
                 );
                 let mut todo_nudge = None;
                 if let Some(reason) = &prompt_veto {
@@ -458,549 +424,127 @@ impl Runtime {
                             break 'generation_turns;
                         }
                     }
-                    let dispatch_certainty = completed_landing.map_or(
-                        crate::dispatch_certainty::DispatchCertainty::Track,
-                        |(completion_command_id, outcome_revision)| {
-                            crate::dispatch_certainty::DispatchCertainty::CompletedWorkLanding {
-                                completion_command_id,
-                                outcome_revision,
-                            }
-                        },
-                    );
                     let request_tool_names = call_tools
                         .iter()
                         .map(|tool| tool.name.clone())
                         .collect::<Vec<_>>();
-                    let turn = self
-                        .run_provider(
+                    let turn = match model_call::run(
+                        self,
+                        model_call::ProviderCallInput {
                             run,
                             attempt,
-                            route.clone(),
-                            provider.adapter.clone(),
-                            conversation.clone(),
-                            call_tools.clone(),
-                            call_output_tokens,
+                            route: &route,
+                            adapter: &provider.adapter,
+                            conversation: &conversation,
+                            tools: &call_tools,
+                            max_output_tokens: call_output_tokens,
                             effort,
-                            cancellation.clone(),
-                            true,
-                            crate::dispatch_certainty::ProviderDispatchContext::Store {
-                                project,
-                                seat: owner,
-                                fence: lease.fence,
-                                certainty: dispatch_certainty,
-                            },
-                            call_kind != turn_loop::CallKind::Landing,
-                        )
-                        .await;
-                    let turn = match turn {
-                        Ok(turn) => turn,
-                        Err((error, partial)) => {
-                            let partial = *partial;
-                            let activity_started = partial.activity_started;
-                            generation_activity_started |= activity_started;
-                            generation_tool_activity_started |= partial.tool_activity_started;
-                            let retryable_context_error = matches!(
-                                &error,
-                                RuntimeError::Provider(provider_error)
-                                    if provider_error.failure_kind()
-                                        == hull_providers::FailureKind::ContextWindowExceeded
-                            );
-                            final_text = partial.text;
-                            every_provider_turn_reported_usage &= partial.tokens.is_some();
-                            usage_aggregation_overflowed |=
-                                usage_counts_overflow(tokens.as_ref(), partial.tokens.as_ref());
-                            tokens = merge_usage(tokens, partial.tokens);
-                            if retryable_context_error
-                                && completed_landing.is_none()
-                                && !context_window_retry_used
-                                && !generation_activity_started
-                            {
-                                context_window_retry_used = true;
-                                context_window_retry_pending = true;
-                                context_window_retry_original = Some(error);
-                                retry_call_kind = Some(call_kind);
-                                continue 'generation_turns;
-                            }
+                            cancellation: &cancellation,
+                            project,
+                            owner,
+                            fence: lease.fence,
+                            call_kind,
+                            completed_landing,
+                        },
+                        model_call::ProviderCallState {
+                            final_text: &mut final_text,
+                            tokens: &mut tokens,
+                            usage_aggregation_overflowed: &mut usage_aggregation_overflowed,
+                            every_provider_turn_reported_usage:
+                                &mut every_provider_turn_reported_usage,
+                            generation_activity_started: &mut generation_activity_started,
+                            generation_tool_activity_started: &mut generation_tool_activity_started,
+                            context_window_retry_used: &mut context_window_retry_used,
+                            context_window_retry_pending: &mut context_window_retry_pending,
+                            context_window_retry_original: &mut context_window_retry_original,
+                            retry_call_kind: &mut retry_call_kind,
+                        },
+                    )
+                    .await
+                    {
+                        model_call::ProviderCallOutcome::Turn(turn) => turn,
+                        model_call::ProviderCallOutcome::Retry => {
+                            continue 'generation_turns;
+                        }
+                        model_call::ProviderCallOutcome::Failed(error) => {
                             provider_error = Some(error);
                             break;
                         }
                     };
-                    generation_activity_started |= turn.activity_started;
-                    generation_tool_activity_started |= turn.tool_activity_started;
-                    every_provider_turn_reported_usage &= turn.tokens.is_some();
-                    usage_aggregation_overflowed |=
-                        usage_counts_overflow(tokens.as_ref(), turn.tokens.as_ref());
-                    tokens = merge_usage(tokens, turn.tokens);
-                    if call_kind == turn_loop::CallKind::Landing {
-                        if !turn.tool_calls.is_empty() {
-                            let notice = if completed_work_landing_turn {
-                                format!(
-                                    "Work was completed before this final landing turn. The response proposed {} tool call(s), but tools were unavailable and none were dispatched. Start a new turn if more work is needed.",
-                                    turn.tool_calls.len()
-                                )
-                            } else {
-                                format!(
-                                    "Unattended turn limit reached. The final response requested {} tool call(s), but none were dispatched. Start a new turn if more work is needed.",
-                                    turn.tool_calls.len()
-                                )
-                            };
-                            let note = Message::new(
-                                MessageId::new(),
-                                Role::System,
-                                vec![ContentBlock::Text {
-                                    text: notice,
-                                }],
-                            );
-                            transcript_sequence = transcript_sequence.saturating_add(1);
-                            self.persist_transcript(
+                    if call_kind == turn_loop::CallKind::Landing || turn.tool_calls.is_empty() {
+                        match response::run(
+                            self,
+                            response::ProviderResponseInput {
+                                turn,
+                                call_kind,
+                                completed_work_landing_turn,
+                                tool_dispatch,
                                 project,
+                                scope_project: scope.project(),
                                 run,
                                 attempt,
-                                transcript_sequence,
-                                note,
-                                lease.fence,
+                                context: &context,
+                                owner,
+                                fence: lease.fence,
                                 operation_ref,
-                            )
-                            .await?;
-                        }
-                        final_text = turn.text;
-                        if !completed_work_landing_turn {
-                            max_turns_stop_requested = true;
-                        }
-                        if !turn.tool_calls.is_empty() {
-                            provider_error = Some(if completed_work_landing_turn {
-                                RuntimeError::TextOnlyToolCall
-                            } else {
-                                RuntimeError::ToolRoundLimit
-                            });
-                        } else if !completed_work_landing_turn {
-                            provider_error = Some(RuntimeError::ToolRoundLimit);
-                        }
-                        break;
-                    }
-                    if turn.tool_calls.is_empty() {
-                        final_text = turn.text;
-                        if call_kind == turn_loop::CallKind::ToolEnabled
-                            && tool_dispatch != ToolDispatchMode::Disabled
-                            && let Some(paths) = self.hook_paths_for_project(scope.project())
-                            && let Some(reason) = self
-                                .run_stop_hooks(
-                                    &paths,
-                                    &context,
-                                    attempt,
-                                    serde_json::json!({
-                                        "last_assistant_message": &final_text,
-                                        "stop_hook_active": stop_continuation_used,
-                                    }),
-                                    &mut transcript_sequence,
-                                    cancellation.clone(),
-                                    operation_ref,
-                                )
-                                .await?
+                                cancellation: &cancellation,
+                            },
+                            response::ProviderResponseState {
+                                transcript_sequence: &mut transcript_sequence,
+                                conversation: &mut conversation,
+                                final_text: &mut final_text,
+                                max_turns_stop_requested: &mut max_turns_stop_requested,
+                                provider_error: &mut provider_error,
+                                protected_context: &mut protected_context,
+                                stop_continuation_used: &mut stop_continuation_used,
+                                stopped_for_takeover: &mut stopped_for_takeover,
+                                turn_loop: &mut turn_loop,
+                            },
+                        )
+                        .await?
                         {
-                            let control_project = project;
-                            let control_seat = owner;
-                            let generation = lease.fence.generation;
-                            let now = Timestamp::from_utc(chrono::Utc::now());
-                            let human_has_control = self
-                                .store_call(move |store| {
-                                    store
-                                        .human_control_lease(
-                                            control_project,
-                                            control_seat,
-                                            now,
-                                        )
-                                        .map(|lease| {
-                                            lease.is_some_and(|lease| {
-                                                lease.generation == generation
-                                            })
-                                        })
-                                })
-                                .await?;
-                            if human_has_control {
-                                stopped_for_takeover = true;
-                                break;
+                            response::ProviderResponseAction::Continue => {
+                                continue 'generation_turns;
                             }
-                            if !stop_continuation_used
-                                && turn_loop.can_reserve_continuation_round()
-                                && !cancellation.is_cancelled()
-                            {
-                                let continuation = Message::new(
-                                    MessageId::new(),
-                                    Role::System,
-                                    vec![ContentBlock::Text {
-                                        text: format!(
-                                            "Stop hook requested one bounded continuation. Reason: {}",
-                                            hooks::redact_sensitive_text(&reason)
-                                        ),
-                                    }],
-                                );
-                                transcript_sequence = transcript_sequence.saturating_add(1);
-                                match self.persist_transcript(
-                                    project,
-                                    run,
-                                    attempt,
-                                    transcript_sequence,
-                                    continuation.clone(),
-                                    lease.fence,
-                                    operation_ref,
-                                )
-                                .await
-                                {
-                                    Ok(_) => {}
-                                    Err(RuntimeError::Store(StoreError::HumanControlActive)) => {
-                                        stopped_for_takeover = true;
-                                        break;
-                                    }
-                                    Err(error) => return Err(error),
-                                }
-                                conversation.push(continuation.clone());
-                                protected_context.push(continuation);
-                                turn_loop.record_tool_round();
-                                stop_continuation_used = true;
-                                continue;
-                            }
-                            let mut diagnostics = Vec::new();
-                            self.persist_hook_diagnostic(
-                                &context,
-                                attempt,
-                                &mut transcript_sequence,
-                                "Stop hook",
-                                "continuation was not admitted because the remaining turn budget is exhausted",
-                                &mut diagnostics,
-                                operation_ref,
-                            )
-                            .await?;
+                            response::ProviderResponseAction::Stop => break,
                         }
-                        break;
                     }
-                    if tool_dispatch == ToolDispatchMode::Disabled {
-                        final_text = turn.text;
-                        provider_error = Some(RuntimeError::TextOnlyToolCall);
-                        break;
-                    }
-                    let mut assistant_content = Vec::with_capacity(turn.tool_calls.len() + 1);
-                    if !turn.text.is_empty() {
-                        assistant_content.push(ContentBlock::Text { text: turn.text });
-                    }
-                    assistant_content
-                        .extend(turn.tool_calls.iter().cloned().map(ContentBlock::ToolCall));
-                    let assistant_message =
-                        Message::new(MessageId::new(), Role::Assistant, assistant_content);
-                    transcript_sequence = transcript_sequence.saturating_add(1);
-                    self.persist_transcript(
-                        project,
-                        run,
-                        attempt,
-                        transcript_sequence,
-                        assistant_message.clone(),
-                        lease.fence,
-                        operation_ref,
-                    )
-                    .await?;
-                    for call in &turn.tool_calls {
-                        self.inner.tool_activity.publish_call_event(
+                    let should_stop_generation = tool_turn::run(
+                        self,
+                        tool_turn::ToolTurnInput {
+                            turn,
+                            tool_dispatch,
+                            project,
                             run,
                             attempt,
-                            call.id(),
-                            None,
-                            ToolCallActivityStage::Proposed,
-                        );
+                            context: &context,
+                            owner,
+                            fence: lease.fence,
+                            operation_ref,
+                            provider_adapter: &provider.adapter,
+                            route: &route,
+                            request_tool_names: &request_tool_names,
+                            cancellation: &cancellation,
+                        },
+                        tool_turn::ToolTurnState {
+                            transcript_sequence: &mut transcript_sequence,
+                            committed_turn: &mut committed_turn,
+                            compaction_history: &mut compaction_history,
+                            conversation: &mut conversation,
+                            completed_work_landing: &mut completed_work_landing,
+                            provider_error: &mut provider_error,
+                            tool_failure_loop: &mut tool_failure_loop,
+                            loop_stop_requested: &mut loop_stop_requested,
+                            awaiting_user_answer: &mut awaiting_user_answer,
+                            final_text: &mut final_text,
+                            protected_context: &mut protected_context,
+                            turn_loop: &mut turn_loop,
+                        },
+                    )
+                    .await?;
+                    if should_stop_generation {
+                        break 'generation_turns;
                     }
-                    committed_turn = true;
-                    compaction_history.push(assistant_message.clone());
-                    conversation.push(assistant_message);
-                    let unrequested_tool_calls = turn.unrequested_tool_calls;
-                    let tool_round = turn_loop.current_tool_round();
-                    for call in turn.tool_calls {
-                        let completion_landing_already_pending =
-                            completed_work_landing.is_some();
-                        let blocked_before_dispatch = tool_failure_loop.is_blocked(&call);
-                        let blocked_after_feedback = blocked_before_dispatch
-                            && tool_failure_loop.was_blocked_after_provider_feedback(&call);
-                        let mut dispatched = false;
-                        let (effective_call, tool_result) = if let Some((
-                            completion_command_id,
-                            outcome_revision,
-                        )) = completed_work_landing
-                        {
-                            self.record_completed_work_tool_call_not_dispatched(
-                                &context,
-                                attempt,
-                                &call,
-                                completion_command_id,
-                                outcome_revision,
-                            )
-                            .await?;
-                            (
-                                call.clone(),
-                                ToolResult::new(
-                                    call.id(),
-                                    None,
-                                    ToolOutcome::Error {
-                                        code: "run_completed".to_owned(),
-                                        message: "This tool call was not dispatched because the work was already completed in this provider turn.".to_owned(),
-                                    },
-                                ),
-                            )
-                        } else if blocked_before_dispatch {
-                            tool_failure_loop.record_blocked_feedback(&call);
-                            loop_stop_requested |= blocked_after_feedback;
-                            self.record_tool_call_not_dispatched(
-                                &context,
-                                attempt,
-                                &call,
-                                hull_core::ToolCallNoDispatchOutcome::NotDispatched,
-                            )
-                            .await?;
-                            let message = if blocked_after_feedback {
-                                "Loop protection stopped this run because the same blocked tool call was requested again after the model received the loop_detected result. No further tool calls in this provider turn were dispatched."
-                            } else {
-                                "Loop protection blocked this exact tool call after repeated attempts. Change the arguments or use another approach."
-                            };
-                            (
-                                call.clone(),
-                                ToolResult::new(
-                                    call.id(),
-                                    None,
-                                    ToolOutcome::Error {
-                                        code: "loop_detected".to_owned(),
-                                        message: message.to_owned(),
-                                    },
-                                ),
-                            )
-                        } else if loop_stop_requested || awaiting_user_answer {
-                            self.record_tool_call_not_dispatched(
-                                &context,
-                                attempt,
-                                &call,
-                                hull_core::ToolCallNoDispatchOutcome::NotDispatched,
-                            )
-                            .await?;
-                            (
-                                call.clone(),
-                                ToolResult::new(
-                                    call.id(),
-                                    None,
-                                    ToolOutcome::Error {
-                                        code: if awaiting_user_answer { "awaiting_user" } else { "run_stopped" }.to_owned(),
-                                        message: if awaiting_user_answer {
-                                            "This tool call was not dispatched because the run is waiting for the user's answer.".to_owned()
-                                        } else {
-                                            "This tool call was not dispatched because loop protection stopped the run.".to_owned()
-                                        },
-                                    },
-                                ),
-                            )
-                        } else if unrequested_tool_calls.contains(&call.id()) {
-                            self.record_tool_call_not_dispatched(
-                                &context,
-                                attempt,
-                                &call,
-                                hull_core::ToolCallNoDispatchOutcome::Error,
-                            )
-                            .await?;
-                            let message = if request_tool_names.is_empty() {
-                                "This tool name is unavailable for the current request. No tools were available."
-                                    .to_owned()
-                            } else {
-                                format!(
-                                    "This tool name is unavailable for the current request. Available tools: {}.",
-                                    request_tool_names.join(", ")
-                                )
-                            };
-                            (
-                                call.clone(),
-                                ToolResult::new(
-                                    call.id(),
-                                    None,
-                                    ToolOutcome::Error {
-                                        code: "tool_unavailable".to_owned(),
-                                        message,
-                                    },
-                                ),
-                            )
-                        } else {
-                            let native_search = if call.name() == "web_search" {
-                                NativeSearchContext::new(provider.adapter.clone(), route.clone())
-                            } else {
-                                None
-                            };
-                            match self
-                                .dispatch_tool(
-                                    &context,
-                                    attempt,
-                                    call.clone(),
-                                    tool_round,
-                                    &mut transcript_sequence,
-                                    cancellation.clone(),
-                                    operation_ref,
-                                    native_search,
-                                )
-                                .await
-                            {
-                                Ok(result) => {
-                                    dispatched = true;
-                                    result
-                                }
-                                Err(error) => {
-                                    self.inner.tool_activity.publish_reconcile_required(
-                                        run,
-                                        attempt,
-                                        call.id(),
-                                    );
-                                    provider_error = Some(error);
-                                    break;
-                                }
-                            }
-                        };
-                        let outcome = tool_result.outcome().clone();
-                        let completed_work_tool_succeeded =
-                            effective_call.name() == "project.complete_work"
-                                && matches!(&outcome, ToolOutcome::Success { .. });
-                        let uncertain = matches!(
-                            tool_result.outcome(),
-                            ToolOutcome::Unknown { .. } | ToolOutcome::Cancelled
-                        );
-                        let result_message = Message::new(
-                            MessageId::new(),
-                            Role::Tool,
-                            vec![ContentBlock::ToolResult(tool_result)],
-                        );
-                        transcript_sequence = transcript_sequence.saturating_add(1);
-                        if let Err(error) = self
-                            .persist_transcript(
-                                project,
-                                run,
-                                attempt,
-                                transcript_sequence,
-                                result_message.clone(),
-                                lease.fence,
-                                operation_ref,
-                            )
-                            .await
-                        {
-                            self.inner.tool_activity.publish_reconcile_required(
-                                run,
-                                attempt,
-                                call.id(),
-                            );
-                            return Err(error);
-                        }
-                        let result = result_message.content().iter().find_map(|block| match block {
-                            ContentBlock::ToolResult(result) => Some(result),
-                            _ => None,
-                        });
-                        if let Some(result) = result {
-                            self.inner.tool_activity.publish_call_event(
-                                run,
-                                attempt,
-                                result.call_id(),
-                                result.effect_id(),
-                                ToolCallActivityStage::Settled(tool_call_activity_outcome(
-                                    result.outcome(),
-                                )),
-                            );
-                        }
-                        committed_turn = true;
-                        compaction_history.push(result_message.clone());
-                        conversation.push(result_message);
-                        let repeated_call_blocked = dispatched
-                            && tool_failure_loop.observe_dispatched_call(&effective_call);
-                        if blocked_before_dispatch {
-                            continue;
-                        }
-                        if loop_stop_requested {
-                            continue;
-                        }
-                        if completion_landing_already_pending {
-                            continue;
-                        }
-                        if uncertain {
-                            provider_error = Some(RuntimeError::EffectOutcomeUncertain);
-                            break;
-                        }
-                        if completed_work_tool_succeeded {
-                            let task = context.task;
-                            let Some(outcome_revision) =
-                                crate::dispatch_certainty::completed_work_outcome_revision(
-                                    self, project, task, run, attempt, owner,
-                                )
-                                .await?
-                            else {
-                                provider_error = Some(RuntimeError::Store(
-                                    hull_store::StoreError::WrongOwner,
-                                ));
-                                break;
-                            };
-                            completed_work_landing = Some((
-                                CommandId::from_uuid(effective_call.id().as_uuid()),
-                                outcome_revision,
-                            ));
-                        }
-                        let feedback = self
-                            .run_post_tool_use_hooks(
-                                &context,
-                                attempt,
-                                &effective_call,
-                                &outcome,
-                                &mut transcript_sequence,
-                                cancellation.clone(),
-                                operation_ref,
-                            )
-                            .await?;
-                        protected_context.extend(feedback.iter().cloned());
-                        conversation.extend(feedback);
-                        let failure_action = tool_failure_loop.observe(&effective_call, &outcome);
-                        if repeated_call_blocked {
-                            let notice = Message::new(
-                                MessageId::new(),
-                                Role::System,
-                                vec![ContentBlock::Text {
-                                    text: "LOOP_PROTECTION_BLOCK: this exact tool name and arguments were dispatched twice consecutively and are blocked for the rest of this user request. Use different arguments or another approach.".to_owned(),
-                                }],
-                            );
-                            protected_context.push(notice.clone());
-                            conversation.push(notice);
-                        }
-                        match failure_action {
-                            tool_failure_loop::FailureAction::None => {}
-                            tool_failure_loop::FailureAction::Warn => {
-                                let warning = Message::new(
-                                    MessageId::new(),
-                                    Role::System,
-                                    vec![ContentBlock::Text {
-                                        text: "LOOP_PROTECTION_WARNING: this exact tool call has failed three times with the same error. Diagnose the cause or change the call. Do not retry it unchanged.".to_owned(),
-                                    }],
-                                );
-                                protected_context.push(warning.clone());
-                                conversation.push(warning);
-                            }
-                            tool_failure_loop::FailureAction::Block => {
-                                let notice = Message::new(
-                                    MessageId::new(),
-                                    Role::System,
-                                    vec![ContentBlock::Text {
-                                        text: "LOOP_PROTECTION_BLOCK: this exact tool name and arguments are blocked for the rest of this user request. Use different arguments or another approach.".to_owned(),
-                                    }],
-                                );
-                                protected_context.push(notice.clone());
-                                conversation.push(notice);
-                            }
-                        }
-                        if effective_call.name() == "project.ask_user"
-                            && matches!(outcome, ToolOutcome::Success { .. })
-                        {
-                            awaiting_user_answer = true;
-                            final_text.clear();
-                            final_text.push_str("Waiting for your answer before continuing this work.");
-                        }
-                    }
-                    tool_failure_loop.finish_tool_round();
-                    if provider_error.is_some() || loop_stop_requested || awaiting_user_answer {
-                        break;
-                    }
-                    turn_loop.record_tool_round();
                 }
                 Ok(())
                 }
