@@ -291,9 +291,8 @@ mod tests {
         let path = directory.path().join("hull.sqlite3");
         let first_store = Store::open(&path).unwrap();
 
-        let error = match Store::open_with_lock_wait(&path, Duration::ZERO) {
-            Ok(_) => panic!("a second Store writer must not open the same data folder"),
-            Err(error) => error,
+        let Err(error) = Store::open_with_lock_wait(&path, Duration::ZERO) else {
+            panic!("a second Store writer must not open the same data folder");
         };
         assert!(matches!(error, StoreError::CoordinatorAlreadyRunning));
 
