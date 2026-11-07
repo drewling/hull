@@ -1,7 +1,7 @@
 use super::{
-    Actor, AggregateId, AttemptId, CommandId, CommitReceipt, DomainEvent, OwnerFence, RunId, Store,
+    Actor, AggregateId, AttemptId, CommandId, CommitReceipt, DomainEvent, RunId, SeatId, Store,
     StoreError, TransactionBehavior, append_event, load_run_context, next_aggregate_version,
-    payload_hash, replay_receipt, save_receipt, validate_run_attempt_fence,
+    payload_hash, replay_receipt, save_receipt, validate_run_attempt_owner,
 };
 use rusqlite::params;
 
@@ -12,16 +12,16 @@ impl Store {
     /// a distinct invocation can only preserve or increase the certainty marker.
     ///
     /// # Errors
-    /// Returns an error if the owner fence is stale, the attempt is not running, or the transaction
+    /// Returns an error if the owner does not match the run, the attempt is not running, or the transaction
     /// cannot be committed.
     pub fn mark_provider_dispatch_possible(
         &self,
         command_id: CommandId,
         run: RunId,
         attempt: AttemptId,
-        fence: OwnerFence,
+        owner: SeatId,
     ) -> Result<CommitReceipt, StoreError> {
-        let input_hash = payload_hash("provider_dispatch_possible.v1", &(run, attempt, fence))?;
+        let input_hash = payload_hash("provider_dispatch_possible.v2", &(run, attempt, owner))?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -29,7 +29,7 @@ impl Store {
                 transaction.commit()?;
                 return Ok(receipt);
             }
-            validate_run_attempt_fence(&transaction, run, attempt, fence)?;
+            validate_run_attempt_owner(&transaction, run, attempt, owner)?;
             let context = load_run_context(&transaction, run)?;
             let updated = transaction.execute(
                 "UPDATE attempts SET provider_dispatch_certainty='may_have_dispatched'
@@ -45,7 +45,7 @@ impl Store {
                 AggregateId::Attempt(attempt),
                 next_aggregate_version(&transaction, "attempt", &attempt.to_string())?,
                 command_id,
-                Actor::Seat(fence.seat),
+                Actor::Seat(owner),
                 DomainEvent::ProviderInvocationMayHaveDispatched { run, attempt },
             )?;
             let receipt = CommitReceipt {
@@ -66,8 +66,8 @@ impl Store {
 mod tests {
     use super::{CommandId, Store};
     use hull_core::{
-        AttemptId, AttemptRouteSnapshot, ContentHash, OwnerFence, ProjectId, ProjectRelativePath,
-        QueueItemId, RunContext, RunId, Scope, SeatId, SourceRevision, TaskId, Timestamp,
+        AttemptId, AttemptRouteSnapshot, ContentHash, ProjectId, ProjectRelativePath, QueueItemId,
+        RunContext, RunId, Scope, SeatId, SourceRevision, TaskId,
     };
     use rusqlite::params;
     use tempfile::TempDir;
@@ -77,8 +77,7 @@ mod tests {
         store: Store,
         run: RunId,
         attempt: AttemptId,
-        fence: OwnerFence,
-        route: AttemptRouteSnapshot,
+        owner: SeatId,
         start_command: CommandId,
     }
 
@@ -110,15 +109,6 @@ mod tests {
                 seat,
             )
             .unwrap();
-        let fence = store
-            .acquire_owner(
-                project,
-                seat,
-                "blocked-run-safety-test",
-                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-            )
-            .unwrap()
-            .fence;
         let source_revision = SourceRevision::new(
             ProjectRelativePath::new("instructions.md").unwrap(),
             ContentHash::sha256(b"instructions"),
@@ -142,19 +132,12 @@ mod tests {
             credential_ref: None,
         };
         let command_id = CommandId::new();
+        store
+            .start_attempt(run, attempt, route.clone(), None)
+            .unwrap();
         if tracked {
             store
-                .start_attempt_with_dispatch_tracking(
-                    command_id,
-                    run,
-                    attempt,
-                    route.clone(),
-                    fence,
-                )
-                .unwrap();
-        } else {
-            store
-                .start_attempt(run, attempt, route.clone(), None)
+                .mark_provider_dispatch_possible(command_id, run, attempt, seat)
                 .unwrap();
         }
         RunningRun {
@@ -162,8 +145,7 @@ mod tests {
             store,
             run,
             attempt,
-            fence,
-            route,
+            owner: seat,
             start_command: command_id,
         }
     }
@@ -213,26 +195,16 @@ mod tests {
     }
 
     #[test]
-    fn tracked_replay_cannot_clear_dispatch_certainty() {
+    fn replayed_dispatch_receipt_preserves_certainty() {
         let running = running_run(true);
-        assert_eq!(certainty(&running).as_deref(), Some("not_dispatched"));
+        assert_eq!(certainty(&running).as_deref(), Some("may_have_dispatched"));
         running
             .store
             .mark_provider_dispatch_possible(
-                CommandId::new(),
-                running.run,
-                running.attempt,
-                running.fence,
-            )
-            .unwrap();
-        running
-            .store
-            .start_attempt_with_dispatch_tracking(
                 running.start_command,
                 running.run,
                 running.attempt,
-                running.route.clone(),
-                running.fence,
+                running.owner,
             )
             .unwrap();
         assert_eq!(certainty(&running).as_deref(), Some("may_have_dispatched"));
