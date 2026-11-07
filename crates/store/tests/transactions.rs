@@ -1,9 +1,8 @@
 use super::{ensure_test_seat, test_mark_wake_delivered};
 use hull_core::{
-    AttemptId, CommandId, ContentHash, EffectId, EventCursor, HostRunContext,
-    ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext, RunId, Scope,
-    SeatId, SourceRevision, TaskId, ToolActivityCategory, ToolCallId,
-    ToolCallNoDispatchOutcome,
+    AttemptId, CommandId, ContentHash, EffectId, EventCursor, HostRunContext, ProjectId,
+    ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext, RunId, Scope, SeatId,
+    SourceRevision, TaskId, ToolActivityCategory, ToolCallId, ToolCallNoDispatchOutcome,
 };
 use hull_store::{RecordToolCallNotDispatchedInput, Store, StoreError};
 use tempfile::TempDir;
@@ -33,11 +32,7 @@ fn create_project(store: &Store) -> ProjectId {
     project
 }
 
-fn create_run(
-    store: &Store,
-    project: ProjectId,
-    owner: SeatId,
-) -> (TaskId, SeatId, RunContext) {
+fn create_run(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, SeatId, RunContext) {
     let task = TaskId::new();
     super::ensure_test_seat(store, project, owner).unwrap();
     store
