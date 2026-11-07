@@ -875,7 +875,7 @@ impl RuntimeProjectData {
                     };
                     if result.is_ok() || has_matching_admission(&mut admitted, project, task, run, attempt, owner) {
                         let (completion_tx, completion) = oneshot::channel();
-                        let _ = completion_tx.send(result.map(|_| ()));
+                        let _ = completion_tx.send(result);
                         return Ok(WorkStartOutcome::Started(StartedRun { project, task, owner, run, attempt, tool_activity, provisional, completion }));
                     }
                     match result {
@@ -889,7 +889,7 @@ impl RuntimeProjectData {
                         Err(_) => return Err(WorkStartError::new(
                             "The work was saved, but the provider run did not start. Retry the same work.",
                         )),
-                        Ok(_) => return Err(WorkStartError::new(
+                        Ok(()) => return Err(WorkStartError::new(
                             "The run could not be confirmed for this work. Reload the seat and check its transcript.",
                         )),
                     }
