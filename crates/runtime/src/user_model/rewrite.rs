@@ -244,7 +244,6 @@ impl Runtime {
                 store.replace_user_model(ReplaceUserModelInput {
                     command_id: input.commit_command_id,
                     actor: Actor::User,
-                    fence: None,
                     revision: revision_for_store,
                 })
             })

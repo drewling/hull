@@ -155,7 +155,6 @@ impl crate::Runtime {
                     store.record_evidence(RecordEvidenceInput {
                         command_id,
                         actor: Actor::User,
-                        fence: None,
                         model,
                         scope,
                         expected_state: state,
