@@ -1,5 +1,5 @@
 use super::{
-    BTreeMap, BTreeSet, ContentBlock, ProviderError, ProviderRequest, Role, StreamExt, Value, json,
+    BTreeMap, BTreeSet, ContentBlock, ProviderError, ProviderRequest, Role, Value, json,
     tool_result_text, wire_tool_name, wire_tool_names,
 };
 
