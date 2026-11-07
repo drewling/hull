@@ -236,6 +236,8 @@ pub struct AppShell {
     focus_handle: FocusHandle,
     window_handle: gpui::AnyWindowHandle,
     main_content_focus: FocusHandle,
+    no_project_open_folder_focus: FocusHandle,
+    no_project_open_folder_focus_pending: bool,
     project_home_title_focus: FocusHandle,
     overlay_focus_handle: FocusHandle,
     palette_return_focus: Option<FocusHandle>,
@@ -357,6 +359,8 @@ impl AppShell {
         let focus_handle = cx.focus_handle();
         let window_handle = window.window_handle();
         let main_content_focus = cx.focus_handle();
+        let no_project_open_folder_focus = cx.focus_handle().tab_stop(true);
+        let no_project_open_folder_focus_pending = snapshot.screen == AppScreen::NoProject;
         let project_home_title_focus = cx.focus_handle().tab_stop(true);
         let overlay_focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
@@ -450,6 +454,8 @@ impl AppShell {
             focus_handle,
             window_handle,
             main_content_focus,
+            no_project_open_folder_focus,
+            no_project_open_folder_focus_pending,
             project_home_title_focus,
             overlay_focus_handle,
             palette_return_focus: None,
@@ -503,6 +509,7 @@ impl AppShell {
                                 project_name: None,
                                 seats: Vec::new(),
                             };
+                            shell.no_project_open_folder_focus_pending = true;
                             shell.set_destination(AppDestination::ProjectHome, cx);
                         }
                         shell.request_project_list(cx);
