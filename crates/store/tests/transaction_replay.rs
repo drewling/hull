@@ -65,7 +65,7 @@ fn create_run(
         RunId::new(),
         task,
         Scope::new(project, None, None).unwrap(),
-        fence,
+        owner,
         vec![SourceRevision::new(
             ProjectRelativePath::new("instructions.md").unwrap(),
             ContentHash::sha256(b"pinned instructions"),
@@ -91,11 +91,10 @@ fn start_attempt_with_source(
     let (task, source_item, fence, context) = create_run(store, project, owner);
     let run = context.run;
     let revision = context.sources[0].clone();
-    store.begin_run(CommandId::new(), context).unwrap();
+    store.begin_run(context).unwrap();
     let attempt = AttemptId::new();
     store
         .start_attempt(
-            CommandId::new(),
             run,
             attempt,
             AttemptRouteSnapshot {
@@ -105,7 +104,7 @@ fn start_attempt_with_source(
                 source_revision: revision,
                 credential_ref: None,
             },
-            fence,
+            None,
         )
         .unwrap();
     (fence, run, attempt, task, source_item)
@@ -114,7 +113,7 @@ fn start_attempt_with_source(
 fn run_decision_request(
     project: ProjectId,
     owner: SeatId,
-    fence: OwnerFence,
+    _fence: OwnerFence,
     task: TaskId,
     source_item: QueueItemId,
 ) -> DecisionRequest {
@@ -128,7 +127,6 @@ fn run_decision_request(
             task: Some(task),
             obligation: Some(source_item),
             requester: owner,
-            requester_generation: fence.generation,
         },
         route: vec![DecisionRouteHop {
             holder: Actor::User,
@@ -162,7 +160,7 @@ fn start_attempt_with_existing_fence(
     store: &Store,
     project: ProjectId,
     owner: SeatId,
-    fence: OwnerFence,
+    _fence: OwnerFence,
 ) -> (RunId, AttemptId, TaskId, QueueItemId) {
     let task = TaskId::new();
     let source_item = QueueItemId::new();
@@ -184,17 +182,16 @@ fn start_attempt_with_existing_fence(
         run,
         task,
         Scope::new(project, None, None).unwrap(),
-        fence,
+        owner,
         vec![SourceRevision::new(
             ProjectRelativePath::new("instructions.md").unwrap(),
             ContentHash::sha256(b"pinned instructions"),
         )],
     );
-    store.begin_run(CommandId::new(), context.clone()).unwrap();
+    store.begin_run(context.clone()).unwrap();
     let attempt = AttemptId::new();
     store
         .start_attempt(
-            CommandId::new(),
             run,
             attempt,
             AttemptRouteSnapshot {
@@ -204,7 +201,7 @@ fn start_attempt_with_existing_fence(
                 source_revision: context.sources[0].clone(),
                 credential_ref: None,
             },
-            fence,
+            None,
         )
         .unwrap();
     (run, attempt, task, source_item)
@@ -354,8 +351,7 @@ fn loop_stop_input(
                 task: None,
                 obligation: None,
                 requester: owner,
-                requester_generation: fence.generation,
-            },
+                },
             route: vec![DecisionRouteHop {
                 holder: Actor::User,
                 entered_at: now,
@@ -414,7 +410,6 @@ fn loop_stop_atomically_interrupts_run_and_replays_one_user_inbox_item() {
     assert_eq!(link.attempt, attempt);
     assert_eq!(link.reason, RunStopReason::LoopDetected);
     assert_eq!(link.command_id, command_id);
-    assert_eq!(link.decision_created_cursor, first.last_cursor.unwrap());
     assert!(
         store
             .interrupted_run_for_decision(project, DecisionId::new())
@@ -548,7 +543,6 @@ fn generate_admission_replay_is_atomic_and_does_not_advance_owner_generation() {
 
     store
         .start_attempt(
-            CommandId::new(),
             run,
             attempt,
             AttemptRouteSnapshot {
@@ -676,7 +670,7 @@ fn transcript_sequence_is_unique_and_original_run_fence_survives_release_and_han
     let owner = SeatId::new();
     let (task, _source_item, original_fence, context) = create_run(&store, project, owner);
     let run = context.run;
-    store.begin_run(CommandId::new(), context).unwrap();
+    store.begin_run(context).unwrap();
 
     let artifact = ArtifactRef {
         path: ProjectRelativePath::new("transcript.md").unwrap(),
