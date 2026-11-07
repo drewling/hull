@@ -10,6 +10,12 @@ State: in progress. The [one-switch autonomy contract](../../../../docs/architec
 - Reopen the briefing without losing project, draft or navigation state. Verify review/undo only where available and record unavailable actions honestly.
 - Complete current-running-app acceptance and UI quality review. CLI and Runtime tests do not prove the App journey.
 
+## Bounded running-app observation (7 Nov 2026)
+
+In a clean scratch project, switched Away on at 17:08 UTC and submitted a small greeting-file task while still interacting with the app. Haiku 5.5 through OpenRouter wrote and read `greeting.txt` without an approval prompt, then reported the chosen text and its rationale. The file contained `Hello, and welcome! Glad you're here.` On returning at 17:10 UTC, the native briefing showed one completed task with the submitted task as its reason. This is consistent with the completed task, but the briefing did not display the chosen greeting or its rationale in the visible row.
+
+This short, actively observed exercise is not the required real away period. It did not exercise the automatic answer to a blocked decision, shell or configured MCP work, all consequence categories, or a full journal and usage comparison. The acceptance box stays open.
+
 ## Next
 
 Complete the real-App journey against the existing journal and transcript, then review the visible tool-activity and briefing states before slice acceptance.
