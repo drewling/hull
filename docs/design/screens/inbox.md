@@ -4,7 +4,7 @@ User job: "Answer what's blocking the team, fast." Product shape is in [ia.md](.
 
 ## Layout
 
-List on the left, detail on the right at wide widths. Below the compact breakpoint the detail replaces the list with a back control. Header: "Inbox" title, unanswered count, Refresh as a ghost icon button on the right with tooltip "Refresh inbox".
+List on the left, detail on the right at wide widths. Below the compact breakpoint the detail replaces the list with a back control. Changing tab always leaves detail: below the compact breakpoint it closes the detail and shows that tab's list or its empty state, never a blank detail pane or a stale back control. Focus moves to the selected tab. At wide widths the selection clears and the detail pane shows its ready empty text. Header: "Inbox" title, unanswered count, Refresh as a ghost icon button on the right with tooltip "Refresh inbox".
 
 ## Tabs and hints
 
