@@ -64,6 +64,36 @@ fn file_tool_card_preview_omits_repeated_path_and_shows_line_count() {
 }
 
 #[test]
+fn denied_file_tool_card_names_the_blocked_action_and_shows_the_plain_reason() {
+    let call_id = ToolCallId::new();
+    let call = ToolCall::new(
+        call_id,
+        "project.write_file",
+        serde_json::json!({
+            "path": "todo.txt",
+            "content": "This write was denied.",
+            "expected_hash": null
+        }),
+    )
+    .expect("valid file tool call");
+    let result = ToolResult::new(
+        call_id,
+        None,
+        ToolOutcome::Denied {
+            reason: "A project rule stopped this.".to_owned(),
+        },
+    );
+
+    let details = tool_file_card_details(&call, Some(&result))
+        .expect("write_file is an allowlisted file tool");
+    assert_eq!(details.title, "Blocked: Write todo.txt");
+    assert_eq!(
+        details.preview.as_deref(),
+        Some("A project rule stopped this.")
+    );
+}
+
+#[test]
 fn file_tool_card_preview_counts_complete_page_text_and_hides_partial_page_count() {
     let call_id = ToolCallId::new();
     let call = ToolCall::new(

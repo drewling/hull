@@ -21,11 +21,9 @@ impl TranscriptView {
             || self.current_cursor().is_some()
             || self.current_page_state().is_loading()
             || self.error.is_some();
-        if self.run.is_none() && !has_content {
+        if !has_content {
             return div();
         }
-        // Keep the conversation at the same vertical position when work ends.
-        // The empty row contains neither a mark nor a misleading status label.
         let mut toolbar = div()
             .w_full()
             .h(px(TRANSCRIPT_STATUS_ROW_HEIGHT))
