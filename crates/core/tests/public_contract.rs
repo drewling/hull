@@ -4,7 +4,7 @@ use hull_core::{
     EventId, Generation, McpCall, Message, MessageId, ProjectId, ProjectRelativePath,
     ProviderCallId, QueueItemCloseReason, QueueItemId, Role, RunContext, RunId, Scope, SeatId,
     SliceId, SourceRevision, TaskContext, TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall,
-    ToolCallId, ToolOutcome, ToolResult, UsageRecord, UsageRoute, UsageStatus,
+    ToolCallId, ToolOutcome, ToolResult, TranscriptRecord, UsageRecord, UsageRoute, UsageStatus,
 };
 use serde_json::json;
 
@@ -18,6 +18,49 @@ fn opaque_ids_are_distinct_and_json_round_trip() {
     assert_eq!(decoded, project);
     assert_ne!(project.as_uuid(), task.as_uuid());
     assert_ne!(project.to_string(), task.to_string());
+}
+
+#[test]
+fn transcript_records_serialize_the_message_directly() {
+    let record = TranscriptRecord {
+        run: RunId::new(),
+        sequence: 3,
+        message: Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![ContentBlock::Text {
+                text: "answer".into(),
+            }],
+        ),
+        committed_at: None,
+    };
+
+    let value = serde_json::to_value(&record).unwrap();
+    assert_eq!(
+        value["message"],
+        serde_json::to_value(&record.message).unwrap()
+    );
+    assert!(value.get("artifact").is_none());
+    assert_eq!(
+        serde_json::from_value::<TranscriptRecord>(value).unwrap(),
+        record
+    );
+
+    let event = DomainEvent::TranscriptCommitted {
+        run: record.run,
+        message: record.message.clone(),
+        sequence: record.sequence,
+    };
+    let event_value = serde_json::to_value(&event).unwrap();
+    assert_eq!(
+        event_value["data"]["message"],
+        serde_json::to_value(&record.message).unwrap()
+    );
+    assert!(event_value["data"].get("artifact").is_none());
+    assert_eq!(
+        serde_json::from_value::<DomainEvent>(event_value).unwrap(),
+        event
+    );
 }
 
 #[test]
@@ -168,13 +211,15 @@ fn counters_check_overflow_and_run_context_round_trips() {
         RunId::new(),
         TaskId::new(),
         scope,
-        hull_core::OwnerFence::new(SeatId::new(), Generation::new(1).unwrap()),
+        SeatId::new(),
         vec![hull_core::SourceRevision::new(
             ProjectRelativePath::new("README.md").unwrap(),
             ContentHash::new("a".repeat(64)).unwrap(),
         )],
     );
     let encoded = serde_json::to_string(&context).unwrap();
+    let value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+    assert!(value["owner"].is_string());
     let decoded: RunContext = serde_json::from_str(&encoded).unwrap();
 
     assert_eq!(decoded, context);
@@ -345,13 +390,7 @@ fn queue_lifecycle_events_round_trip_task_owner_and_lineage() {
 #[test]
 fn mcp_call_is_serializable_request_data_with_effect_and_schema_revisions() {
     let scope = Scope::new(ProjectId::new(), None, None).unwrap();
-    let context = RunContext::new(
-        RunId::new(),
-        TaskId::new(),
-        scope,
-        hull_core::OwnerFence::new(SeatId::new(), Generation::FIRST),
-        vec![],
-    );
+    let context = RunContext::new(RunId::new(), TaskId::new(), scope, SeatId::new(), vec![]);
     let call_id = ToolCallId::new();
     let mcp_call = McpCall::new(
         context,
