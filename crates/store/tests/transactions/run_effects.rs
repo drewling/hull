@@ -6,7 +6,7 @@ fn cancelled_run_cannot_dispatch_an_admitted_effect() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (_, fence, context) = create_run(&store, project, owner);
+    let (_, seat, context) = create_run(&store, project, owner);
     let run = context.run;
     let route = hull_core::AttemptRouteSnapshot {
         provider: "test-provider".to_owned(),
@@ -28,15 +28,15 @@ fn cancelled_run_cannot_dispatch_an_admitted_effect() {
             hull_core::ToolCallId::new(),
             "send_message",
             ContentHash::sha256(b"args"),
-            fence.seat,
+            seat,
         )
         .unwrap();
     store
-        .cancel_run_attempt(CommandId::new(), run, attempt, fence.seat)
+        .cancel_run_attempt(CommandId::new(), run, attempt, seat)
         .unwrap();
 
     assert!(matches!(
-        store.mark_effect_dispatched(CommandId::new(), effect, fence.seat),
+        store.mark_effect_dispatched(CommandId::new(), effect, seat),
         Err(StoreError::InvalidTransition)
     ));
     let recovery = store.recovery_snapshot(project).unwrap();
@@ -51,7 +51,7 @@ fn no_dispatch_record_is_unique_per_tool_call_after_attempt_completion() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (_, fence, context) = create_run(&store, project, owner);
+    let (_, seat, context) = create_run(&store, project, owner);
     let run = context.run;
     store.begin_run(context).unwrap();
     let attempt = AttemptId::new();
@@ -75,7 +75,7 @@ fn no_dispatch_record_is_unique_per_tool_call_after_attempt_completion() {
         call,
         category: ToolActivityCategory::ProjectFile,
         outcome: ToolCallNoDispatchOutcome::Denied,
-        owner: fence.seat,
+        owner: seat,
     };
     let command_id = CommandId::new();
     store
@@ -101,7 +101,7 @@ fn no_dispatch_record_is_unique_per_tool_call_after_attempt_completion() {
             call,
             "project.write_file",
             ContentHash::sha256(b"arguments"),
-            fence.seat,
+            seat,
         ),
         Err(StoreError::InvalidTransition)
     ));
@@ -112,7 +112,7 @@ fn no_dispatch_record_is_unique_per_tool_call_after_attempt_completion() {
             run,
             attempt,
             hull_core::AttemptState::Failed,
-            fence.seat,
+            seat,
         )
         .unwrap();
     assert!(matches!(
@@ -143,7 +143,7 @@ fn cancelled_no_dispatch_can_be_recorded_after_run_cancellation_only_without_eff
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (_, fence, context) = create_run(&store, project, owner);
+    let (_, seat, context) = create_run(&store, project, owner);
     let run = context.run;
     store.begin_run(context).unwrap();
     let attempt = AttemptId::new();
@@ -170,11 +170,11 @@ fn cancelled_no_dispatch_can_be_recorded_after_run_cancellation_only_without_eff
             effect_call,
             "project.write_file",
             ContentHash::sha256(b"effect call"),
-            fence.seat,
+            seat,
         )
         .unwrap();
     store
-        .cancel_run_attempt(CommandId::new(), run, attempt, fence.seat)
+        .cancel_run_attempt(CommandId::new(), run, attempt, seat)
         .unwrap();
 
     let cancelled_input = |call| RecordToolCallNotDispatchedInput {
@@ -184,7 +184,7 @@ fn cancelled_no_dispatch_can_be_recorded_after_run_cancellation_only_without_eff
         call,
         category: ToolActivityCategory::ProjectFile,
         outcome: ToolCallNoDispatchOutcome::Cancelled,
-        owner: fence.seat,
+        owner: seat,
     };
     store
         .record_tool_call_not_dispatched(cancelled_input(cancelled_call))
