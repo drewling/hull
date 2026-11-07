@@ -1,0 +1,118 @@
+use super::{
+    BTreeMap, BTreeSet, ContentBlock, ProviderError, ProviderRequest, Role, Value, json,
+    tool_result_text, wire_tool_name, wire_tool_names,
+};
+
+pub(super) fn request_body(request: &ProviderRequest, siwc: bool) -> Result<Value, ProviderError> {
+    wire_tool_names(request.tools())?;
+    let input = request_input(request, siwc)?;
+    let mut body = json!({
+        "model": request.route().model,
+        "input": input,
+        "stream": true,
+    });
+    if !siwc && let Some(max_output_tokens) = request.max_output_tokens() {
+        body["max_output_tokens"] = json!(max_output_tokens);
+    }
+    if let Some(effort) = request.effort() {
+        body["reasoning"] = json!({ "effort": effort.as_str() });
+    }
+    if siwc {
+        let instructions = request
+            .messages()
+            .iter()
+            .filter(|message| message.role() == Role::System)
+            .flat_map(hull_core::Message::content)
+            .filter_map(|block| match block {
+                ContentBlock::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        body["instructions"] = json!(if instructions.is_empty() {
+            "You are a helpful assistant.".to_owned()
+        } else {
+            instructions
+        });
+    }
+    if !request.tools().is_empty() {
+        body["tools"] = Value::Array(
+            request
+                .tools()
+                .iter()
+                .map(|tool| {
+                    json!({
+                        "type": "function",
+                        "name": wire_tool_name(&tool.name),
+                        "parameters": tool.schema,
+                        "strict": false,
+                    })
+                })
+                .collect(),
+        );
+    }
+    Ok(body)
+}
+
+fn request_input(request: &ProviderRequest, siwc: bool) -> Result<Vec<Value>, ProviderError> {
+    let mut input = Vec::new();
+    let mut call_ids = BTreeMap::new();
+    let mut provider_ids = BTreeSet::new();
+    for message in request.messages() {
+        for block in message.content() {
+            match block {
+                ContentBlock::Text { text } => {
+                    if siwc && message.role() == Role::System {
+                        continue;
+                    }
+                    input.push(json!({
+                        "role": match message.role() {
+                            Role::System => "system",
+                            Role::User => "user",
+                            Role::Assistant => "assistant",
+                            Role::Tool => return Err(ProviderError::InvalidRequest),
+                        },
+                        "content": text,
+                    }));
+                }
+                ContentBlock::Image { .. } => return Err(ProviderError::UnsupportedCapability),
+                ContentBlock::ToolCall(call) => {
+                    if message.role() != Role::Assistant {
+                        return Err(ProviderError::InvalidRequest);
+                    }
+                    let call_id = call
+                        .provider_call_id()
+                        .ok_or(ProviderError::InvalidRequest)?
+                        .to_string();
+                    if !provider_ids.insert(call_id.clone())
+                        || call_ids.insert(call.id(), call_id.clone()).is_some()
+                    {
+                        return Err(ProviderError::InvalidRequest);
+                    }
+                    input.push(json!({
+                        "type": "function_call",
+                        "call_id": call_id,
+                        "name": wire_tool_name(call.name()),
+                        "arguments": call.arguments().to_string(),
+                    }));
+                }
+                ContentBlock::ToolResult(result) => {
+                    if message.role() != Role::Tool {
+                        return Err(ProviderError::InvalidRequest);
+                    }
+                    let call_id = call_ids
+                        .get(&result.call_id())
+                        .cloned()
+                        .ok_or(ProviderError::InvalidRequest)?;
+                    input.push(json!({
+                        "type": "function_call_output",
+                        "call_id": call_id,
+                        "output": tool_result_text(result.outcome()),
+                    }));
+                }
+            }
+        }
+    }
+
+    Ok(input)
+}
