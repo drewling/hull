@@ -32,7 +32,10 @@ use std::{
 };
 use tokio::sync::broadcast;
 
-use self::presentation::{hook_event_summary, message_text, transcript_truncation_notice};
+use self::presentation::{
+    hook_diagnostic_summary, hook_event_summary, message_text, transcript_display_message,
+    transcript_truncation_notice,
+};
 use crate::{
     seat_view::SeatViewTarget,
     shell::runtime_data::{ProjectLoadError, RuntimeProjectData, StartedRun},
@@ -43,7 +46,7 @@ const LIST_OVERDRAW: f32 = 180.0;
 
 /// The centred chat column every transcript renders into.
 fn chat_column() -> gpui::Div {
-    div().w(px(CHAT_COLUMN_MAX_WIDTH)).max_w_full().h_full()
+    div().w(px(CHAT_COLUMN_MAX_WIDTH)).max_w_full().min_w_0()
 }
 
 pub(crate) struct TranscriptView {
@@ -247,6 +250,14 @@ fn transcript_message_without_paired_results(
     run: RunId,
     pairs: &TranscriptToolPairs,
 ) -> Option<Message> {
+    if message.role() == Role::Tool
+        && let [ContentBlock::ToolResult(result)] = message.content()
+        && pairs.paired_results.contains(&(run, result.call_id()))
+        && transcript_display_message(message).is_some_and(|(role, _)| role == "Hook")
+    {
+        return Some(message.clone());
+    }
+
     let content = message
         .content()
         .iter()
@@ -279,14 +290,20 @@ fn transcript_message_for_display<'a>(
     if hull_runtime::is_default_seat_system_message(message) {
         return None;
     }
-    if message.role() == Role::System && is_internal_hook_system_message(message) {
+    let text = message_text(message);
+    let has_visible_hook_diagnostic = hook_diagnostic_summary(&text).is_some();
+    if message.role() == Role::System
+        && is_internal_hook_system_message(message)
+        && !has_visible_hook_diagnostic
+    {
         return None;
     }
     if message
         .content()
         .iter()
         .all(|block| matches!(block, ContentBlock::Text { .. }))
-        && hook_event_summary(message.role(), &message_text(message)).is_some()
+        && !has_visible_hook_diagnostic
+        && hook_event_summary(message.role(), &text).is_some()
     {
         return None;
     }

@@ -197,12 +197,7 @@ impl AppShell {
                     .seats
                     .iter()
                     .position(|seat| seat.id == seat_id);
-                if keyboard_navigation && let Some(index) = self.selected_index {
-                    focus_roster_seat(&mut self.ui.roster, &mut self.rail_index, index);
-                } else if let Some(index) = self.selected_index {
-                    self.rail_index = index;
-                }
-                self.close_palette(window, cx);
+                self.open_selected_seat_from_palette(keyboard_navigation, window, cx);
             }
             PaletteResultId::Command(PaletteCommandId::FocusSeatList) => {
                 self.close_palette(window, cx);
@@ -225,7 +220,7 @@ impl AppShell {
                 self.create_project_from_picker(cx);
             }
             PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat) => {
-                self.open_selected_seat_from_palette(window, cx);
+                self.open_selected_seat_from_palette(keyboard_navigation, window, cx);
             }
             PaletteResultId::Command(
                 command @ (PaletteCommandId::OpenHull
@@ -336,15 +331,32 @@ impl AppShell {
         }
     }
 
-    fn open_selected_seat_from_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_selected_seat_from_palette(
+        &mut self,
+        keyboard_navigation: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.close_palette(window, cx);
-        if self
+        let Some(index) = self
             .selected_index
-            .is_some_and(|index| index < self.snapshot.seats.len())
-        {
-            self.set_destination(AppDestination::Seats, cx);
-            cx.notify();
+            .filter(|index| *index < self.snapshot.seats.len())
+        else {
+            return;
+        };
+        self.rail_index = index;
+        self.set_destination(AppDestination::Seats, cx);
+        if keyboard_navigation {
+            focus_narrow_detail(&mut self.ui.roster);
+        } else {
+            set_keyboard_navigation_active(&mut self.ui.roster, false);
         }
+        cx.notify();
+        cx.on_next_frame(window, |shell, window, cx| {
+            if let Some(view) = shell.seat_view.as_ref() {
+                view.update(cx, |view, cx| view.focus_composer(window, cx));
+            }
+        });
     }
 }
 

@@ -93,6 +93,34 @@ fn denied_tool_call_shows_its_reason_as_a_tool_denied_line() {
 }
 
 #[test]
+fn transcript_summarizes_invalid_json_pre_tool_use_errors() {
+    let result = ToolResult::new(
+        ToolCallId::new(),
+        None,
+        ToolOutcome::Error {
+            code: "hook_failed".to_owned(),
+            message: "PreToolUse hook failed: hook process output was not valid JSON; tool was not dispatched"
+                .to_owned(),
+        },
+    );
+    let message = Message::new(
+        MessageId::new(),
+        Role::Tool,
+        vec![ContentBlock::ToolResult(result.clone())],
+    );
+
+    assert_eq!(
+        transcript_display_message(&message),
+        Some(("Hook", "Invalid JSON output".to_owned()))
+    );
+    assert_eq!(
+        tool_result_details_text(Some(&result)),
+        "Error: Invalid JSON output"
+    );
+    assert!(!tool_result_details_text(Some(&result)).contains("stdout"));
+}
+
+#[test]
 fn ordinary_tool_result_details_redact_urls_and_bound_success_output() {
     let tail = "useful output ".repeat(MAX_HOOK_TOOL_RESULT_CHARS + 10);
     let success = ToolResult::new(

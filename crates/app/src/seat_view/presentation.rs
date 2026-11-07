@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use gpui::{ClipboardItem, Context, Render, Window, div, prelude::*, px};
+use gpui::{ClipboardItem, Context, Focusable, Render, Window, div, prelude::*, px};
 use gpui_component::{
     Disableable, IconName, Sizable,
     button::{Button, ButtonVariants},
@@ -46,6 +46,10 @@ fn composer_error(
 }
 
 impl SeatView {
+    pub(crate) fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor.read(cx).focus_handle(cx).focus(window, cx);
+    }
+
     fn stop_action(&self, cx: &Context<Self>) -> Option<Button> {
         let run = self.active_run()?;
         let target = self.target;
@@ -97,6 +101,27 @@ impl SeatView {
                 cx.listener(|this, _, _, cx| this.send_message(cx)),
             )),
             ..ComposerPillHandlers::default()
+        }
+    }
+
+    fn voice_composer_handlers(cx: &mut Context<Self>) -> ComposerPillHandlers {
+        ComposerPillHandlers {
+            voice_record: Some(Rc::new(cx.listener(|this, _, _, cx| {
+                this.begin_voice_capture(cx);
+            }))),
+            voice_stop: Some(Rc::new(cx.listener(|this, _, _, cx| {
+                this.stop_voice_capture(cx);
+            }))),
+            voice_cancel: Some(Rc::new(cx.listener(|this, _, _, cx| {
+                this.cancel_voice_capture(cx);
+            }))),
+            voice_discard: Some(Rc::new(cx.listener(|this, _, window, cx| {
+                this.discard_voice_draft(window, cx);
+            }))),
+            capture_key_down: Some(Rc::new(cx.listener(|this, event, window, cx| {
+                this.handle_voice_key_down(event, window, cx);
+            }))),
+            ..Self::composer_handlers(cx)
         }
     }
 
@@ -345,6 +370,9 @@ impl SeatView {
         model_picker: &crate::shell::runtime_data::model_picker::ModelPicker,
         feedback: &super::ControlSendFeedback,
     ) -> Option<String> {
+        if super::unknown_run_blocks_send(&self.seat.current_run) {
+            return Some(super::unknown_run_send_message(&self.seat.display_name));
+        }
         model_picker
             .submission_blocker()
             .or_else(|| model_picker.first_load_blocker())
@@ -372,6 +400,7 @@ impl SeatView {
     }
 
     fn composer_pill(&mut self, window: &mut Window, cx: &mut Context<Self>) -> ComposerPill {
+        let is_run_unknown = super::unknown_run_blocks_send(&self.seat.current_run);
         let feedback = self.composer_control_feedback();
         let (voice_state, voice_status) = self.voice_presentation(cx);
         let voice_unavailable = self.voice_model_availability.is_missing();
@@ -380,6 +409,8 @@ impl SeatView {
         });
         let recovery_notice = self.recovery_notice(cx);
         let has_recovery_notice = recovery_notice.is_some();
+        let provider_recovery_primary =
+            !is_run_unknown && self.provider_recovery_blocks_send_now(cx);
         self.sync_recovery_focus(recovery_notice.as_ref(), window, cx);
         self.sync_send_blocked_placeholder(window, cx);
         let model_picker = self.model_picker.read(cx);
@@ -401,7 +432,11 @@ impl SeatView {
             seat: None,
             show_model_chip: true,
             model: model_picker.label(),
-            model_chip_state: model_picker.chip_state(),
+            model_chip_state: if provider_recovery_primary {
+                crate::composer_pill::ModelChipState::Quiet
+            } else {
+                model_picker.chip_state()
+            },
             model_status_quiet: false,
             model_status: None,
             reserve_model_status_line: false,
@@ -453,24 +488,7 @@ impl SeatView {
         .voice_record_enabled(crate::voice_controls::voice_record_enabled(
             voice_unavailable,
         ))
-        .handlers(ComposerPillHandlers {
-            voice_record: Some(Rc::new(cx.listener(|this, _, _, cx| {
-                this.begin_voice_capture(cx);
-            }))),
-            voice_stop: Some(Rc::new(cx.listener(|this, _, _, cx| {
-                this.stop_voice_capture(cx);
-            }))),
-            voice_cancel: Some(Rc::new(cx.listener(|this, _, _, cx| {
-                this.cancel_voice_capture(cx);
-            }))),
-            voice_discard: Some(Rc::new(cx.listener(|this, _, window, cx| {
-                this.discard_voice_draft(window, cx);
-            }))),
-            capture_key_down: Some(Rc::new(cx.listener(|this, event, window, cx| {
-                this.handle_voice_key_down(event, window, cx);
-            }))),
-            ..Self::composer_handlers(cx)
-        })
+        .handlers(Self::voice_composer_handlers(cx))
     }
 }
 
@@ -512,7 +530,8 @@ impl Render for SeatView {
 impl SeatView {
     /// Typing stays possible so drafts keep saving, but the placeholder says what to do first.
     fn sync_send_blocked_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let send_blocked = self.provider_recovery_blocks_send_now(cx);
+        let send_blocked = !super::unknown_run_blocks_send(&self.seat.current_run)
+            && self.provider_recovery_blocks_send_now(cx);
         if send_blocked == self.send_blocked_placeholder {
             return;
         }
@@ -532,15 +551,32 @@ impl SeatView {
             && self
                 .provider_recovery
                 .as_ref()
-                .is_some_and(|recovery| recovery.blocks_send)
+                .is_some_and(|recovery| recovery.blocks_send || self.provider_recovery_busy)
     }
 
     fn recovery_notice(&self, cx: &mut Context<Self>) -> Option<ComposerRecoveryNotice> {
-        let is_run_unknown = matches!(&self.seat.current_run, hull_core::ViewAvailability::Unknown);
+        if super::unknown_run_blocks_send(&self.seat.current_run) {
+            let refresh_action = self.refresh_project_home.as_ref().map(|listener| {
+                crate::composer_pill::ComposerRecoveryAction {
+                    label: "Refresh".to_owned(),
+                    listener: listener.clone(),
+                }
+            });
+            return Some(ComposerRecoveryNotice {
+                message: super::unknown_run_send_message(&self.seat.display_name),
+                action_label: if refresh_action.is_some() {
+                    "Refresh".to_owned()
+                } else {
+                    String::new()
+                },
+                actions: refresh_action.into_iter().collect(),
+                busy: false,
+            });
+        }
+
         // The route is unknown until the saved model selection loads, so say nothing yet.
         let model_loading = self.model_picker.read(cx).is_loading();
-        let mut notice = self
-            .provider_recovery
+        self.provider_recovery
             .as_ref()
             .filter(|_| !model_loading)
             .map(|recovery| ComposerRecoveryNotice {
@@ -582,39 +618,7 @@ impl SeatView {
                     })
                     .collect(),
                 busy: self.provider_recovery_busy,
-            });
-        if is_run_unknown {
-            let unknown_message = super::unknown_run_send_message(&self.seat.display_name);
-            let refresh_action = self.refresh_project_home.as_ref().map(|listener| {
-                crate::composer_pill::ComposerRecoveryAction {
-                    label: "Refresh".to_owned(),
-                    listener: listener.clone(),
-                }
-            });
-            if let Some(notice) = notice.as_mut() {
-                notice.message = format!("{} {unknown_message}", notice.message);
-                if let Some(action) = refresh_action {
-                    if notice.action_label.trim().is_empty() {
-                        "Refresh".clone_into(&mut notice.action_label);
-                    }
-                    notice.actions.push(action);
-                } else if notice.actions.is_empty() && !notice.busy {
-                    notice.action_label.clear();
-                }
-            } else {
-                notice = Some(ComposerRecoveryNotice {
-                    message: unknown_message,
-                    action_label: if refresh_action.is_some() {
-                        "Refresh".to_owned()
-                    } else {
-                        String::new()
-                    },
-                    actions: refresh_action.into_iter().collect(),
-                    busy: false,
-                });
-            }
-        }
-        notice
+            })
     }
 }
 
