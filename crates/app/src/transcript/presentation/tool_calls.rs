@@ -56,6 +56,9 @@ fn render_tool_call_card(
         .results
         .get(&(message_key.run(), call.id()));
     let is_hook_tool = call.name().starts_with("hull_hook.");
+    if is_hook_tool && result.is_none() {
+        return div().w_full().h(px(0.)).min_h_0();
+    }
     let (tool_name, host_name) = tool_call_card_name(call.name(), result);
     let file_details = tool_file_card_details(call, result);
     let (status, status_color) = tool_call_status(result, theme);
@@ -83,8 +86,9 @@ fn render_tool_call_card(
                 .ghost()
                 .selected(expanded)
                 .accessibility_label(format!(
-                    "{} details for {name}, status {status}",
-                    if expanded { "Hide" } else { "Show" }
+                    "{} details for {name}, status {}",
+                    if expanded { "Hide" } else { "Show" },
+                    displayed_tool_call_status(result, status)
                 ))
                 .tooltip(if expanded {
                     "Hide tool details"
@@ -113,7 +117,7 @@ fn render_tool_call_card(
                             div()
                                 .text_size(px(crate::theme::META_SIZE))
                                 .text_color(status_color)
-                                .child(status),
+                                .child(displayed_tool_call_status(result, status)),
                         ),
                 )
                 .on_click(move |_, _, cx| {
@@ -180,7 +184,7 @@ fn tool_call_status(result: Option<&ToolResult>, theme: &Theme) -> (&'static str
             ("Unavailable", theme.status_error)
         }
         Some(hull_core::ToolOutcome::Error { .. }) => ("Failed", theme.status_error),
-        Some(hull_core::ToolOutcome::Denied { .. }) => ("Denied", theme.status_waiting),
+        Some(hull_core::ToolOutcome::Denied { .. }) => ("Blocked", theme.status_waiting),
         Some(hull_core::ToolOutcome::Unknown { .. }) => ("Unavailable", theme.status_waiting),
         Some(hull_core::ToolOutcome::Cancelled) => ("Cancelled", theme.text_muted),
         None => ("Running", theme.status_waiting),
@@ -486,12 +490,23 @@ pub(in crate::transcript) fn tool_name_display(name: &str) -> (String, Option<St
     }
 }
 
+fn displayed_tool_call_status(result: Option<&ToolResult>, status: &'static str) -> &'static str {
+    if matches!(
+        result.map(ToolResult::outcome),
+        Some(hull_core::ToolOutcome::Denied { .. })
+    ) {
+        "Denied"
+    } else {
+        status
+    }
+}
+
 #[cfg(test)]
 mod denial_status_tests {
     use super::*;
 
     #[test]
-    fn denied_tool_card_uses_denied_label_and_waiting_color() {
+    fn denied_tool_card_displays_denied_label_and_waiting_color() {
         let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
         let result = ToolResult::new(
             hull_core::ToolCallId::new(),
@@ -502,7 +517,7 @@ mod denial_status_tests {
         );
 
         let (status, color) = tool_call_status(Some(&result), &theme);
-        assert_eq!(status, "Denied");
+        assert_eq!(displayed_tool_call_status(Some(&result), status), "Denied");
         assert_eq!(color, theme.status_waiting);
     }
 }
