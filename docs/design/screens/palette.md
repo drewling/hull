@@ -25,6 +25,16 @@ When command or skill definitions were skipped (malformed, duplicate or shadowed
 - **Many.** Show 5 lines and then "{k} more" as plain muted text, no action. Full lists live in the definition files.
 - **Capture.** Light and dark: the collapsed row selected with "Details", and the expanded state with a long path.
 
+## Fresh store (no project open)
+
+With no project open, the palette still has something to do.
+
+- **Open folder** is always listed, with the same label and action as the empty-state button, and runs the same folder picker. It is a normal runnable row (icon, name, shortcut chip if one exists), never muted. Enter chip: "Open".
+- **New work** stays in the list, muted, with the second text "Open a project folder first." The selected row's Enter chip reads "Unavailable", per Rows. Once a project is open it becomes runnable and the reason disappears.
+- Other project-bound commands follow the same rule: listed, muted, same reason. No new wording per command.
+- Order: Open folder before any muted row, so the first result on an empty query is something that runs. Searching "folder", "open" or "project" finds it.
+- Capture: light and dark, fresh store with the empty query, and with "new" typed (New work muted with its reason).
+
 ## No match
 
 When the query matches nothing:
