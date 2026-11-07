@@ -347,9 +347,9 @@ mod tests {
     use super::{CompletedOutcomeLandingInput, Store};
     use crate::{CreateWorkInput, RecordToolCallNotDispatchedInput};
     use hull_core::{
-        AttemptId, AttemptRouteSnapshot, CommandId, ContentHash, OwnerFence, ProjectId,
-        ProjectRelativePath, QueueItemId, RunContext, RunId, Scope, SeatId, SourceRevision, TaskId,
-        Timestamp, ToolActivityCategory, ToolCallId, ToolCallNoDispatchOutcome,
+        AttemptId, AttemptRouteSnapshot, CommandId, ContentHash, ProjectId, ProjectRelativePath,
+        QueueItemId, RunContext, RunId, Scope, SeatId, SourceRevision, TaskId,
+        ToolActivityCategory, ToolCallId, ToolCallNoDispatchOutcome,
     };
     use tempfile::TempDir;
 
@@ -360,7 +360,7 @@ mod tests {
         task: TaskId,
         run: RunId,
         attempt: AttemptId,
-        fence: OwnerFence,
+        owner: SeatId,
         outcome_revision: u64,
         completion_command_id: CommandId,
     }
@@ -396,22 +396,13 @@ mod tests {
                 source_revision: Some(source_revision.clone()),
             })
             .unwrap();
-        let fence = store
-            .acquire_owner(
-                project,
-                seat,
-                "completed-outcome-landing-test",
-                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-            )
-            .unwrap()
-            .fence;
         let run = RunId::new();
         store
             .begin_run(RunContext::new(
                 run,
                 task,
                 scope,
-                fence.seat,
+                seat,
                 vec![source_revision.clone()],
             ))
             .unwrap();
@@ -439,7 +430,7 @@ mod tests {
                 run,
                 attempt,
                 1,
-                fence.seat,
+                seat,
                 "Done".into(),
                 Vec::new(),
             )
@@ -452,7 +443,7 @@ mod tests {
             task,
             run,
             attempt,
-            fence,
+            owner: seat,
             outcome_revision: 2,
             completion_command_id,
         }
@@ -464,7 +455,7 @@ mod tests {
             completion_command_id: fixture.completion_command_id,
             run: fixture.run,
             attempt: fixture.attempt,
-            owner: fixture.fence.seat,
+            owner: fixture.owner,
             outcome_revision: fixture.outcome_revision,
         }
     }
@@ -482,7 +473,7 @@ mod tests {
             call,
             category: ToolActivityCategory::ProjectFile,
             outcome,
-            owner: fixture.fence.seat,
+            owner: fixture.owner,
         }
     }
 
@@ -677,7 +668,7 @@ mod tests {
             )
         };
 
-        let stale = record(CommandId::new(), fixture.fence.seat);
+        let stale = record(CommandId::new(), fixture.owner);
         assert!(
             fixture
                 .store
@@ -689,7 +680,7 @@ mod tests {
                 .is_err()
         );
 
-        let unrelated = record(CommandId::new(), fixture.fence.seat);
+        let unrelated = record(CommandId::new(), fixture.owner);
         assert!(
             fixture
                 .store
