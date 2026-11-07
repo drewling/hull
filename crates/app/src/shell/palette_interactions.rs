@@ -227,10 +227,6 @@ impl AppShell {
             PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat) => {
                 self.open_selected_seat_from_palette(window, cx);
             }
-            PaletteResultId::Command(PaletteCommandId::ClearSearch) => {
-                self.palette.set_query("");
-                self.palette_notice = None;
-            }
             PaletteResultId::Command(
                 command @ (PaletteCommandId::OpenHull
                 | PaletteCommandId::OpenInbox
@@ -390,7 +386,7 @@ mod tests {
         let mut results = Vec::new();
         append_prompt_commands(&mut results, std::slice::from_ref(command));
         let mut palette = PaletteState::new(results);
-        palette.set_query("/review-diff inspect src/main.rs");
+        palette.insert_text("/review-diff inspect src/main.rs");
         palette.open();
 
         assert_eq!(

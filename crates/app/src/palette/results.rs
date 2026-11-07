@@ -22,7 +22,6 @@ pub enum PaletteCommandId {
     NextSeatNeedingYou,
     OpenProjectSwitcher,
     OpenProject,
-    ClearSearch,
     OpenHull,
     OpenInbox,
     OpenSettings,
@@ -979,15 +978,7 @@ pub(super) fn visible_results(
         results.insert(first_unavailable, item);
     }
     if results.is_empty() {
-        results.push(PaletteResult::new(
-            PaletteResultId::Command(PaletteCommandId::ClearSearch),
-            "Search",
-            "Clear search".to_owned(),
-            "Show actions and recent seats".to_owned(),
-            &["clear", "reset"],
-            None,
-            Availability::Available,
-        ));
+        return results;
     }
     append_registry_status_rows(&mut results, items);
     results
