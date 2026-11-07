@@ -183,7 +183,12 @@ fn checked_dormancy_rechecks_snapshot_cursor_and_live_blockers() {
     ));
 
     store
-        .transition_run(CommandId::new(), run, hull_core::RunState::Cancelled, fence)
+        .transition_run(
+            CommandId::new(),
+            run,
+            hull_core::RunState::Cancelled,
+            fence.seat,
+        )
         .unwrap();
     store
         .close_queue_item(
