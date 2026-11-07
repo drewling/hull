@@ -156,6 +156,89 @@ fn add_project_picker_cancellation_leaves_project_state_unchanged(
 }
 
 #[gpui::test]
+fn no_project_open_folder_is_initial_keyboard_action_on_home_and_inbox(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.update(gpui_kit::init);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let shell = cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::NoProject)),
+                },
+            )
+        });
+        shell.update(cx, |shell, cx| {
+            shell.set_destination(super::AppDestination::ProjectHome, cx);
+        });
+        PaletteActivationHarness { shell }
+    });
+
+    for destination in [
+        super::AppDestination::ProjectHome,
+        super::AppDestination::Inbox,
+    ] {
+        window.update(|window, cx| {
+            let shell = harness.read(cx).shell.clone();
+            shell.update(cx, |shell, cx| shell.set_destination(destination, cx));
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        let open_folder_has_focus = window.update(|window, cx| {
+            let shell = harness.read(cx).shell.read(cx);
+            window.focused(cx) == Some(shell.no_project_open_folder_focus.clone())
+        });
+        assert!(
+            open_folder_has_focus,
+            "Open folder should receive initial focus on the no-project state"
+        );
+
+        for activation_key in ["enter", "space"] {
+            window.simulate_keystrokes(activation_key);
+            assert!(
+                window.did_prompt_for_paths(),
+                "{activation_key} should activate Open folder"
+            );
+            window.update(|_, cx| {
+                let shell = harness.read(cx).shell.read(cx);
+                assert!(shell.project_picker_task.is_some());
+            });
+            window.simulate_path_prompt_response(|options| {
+                assert!(!options.files);
+                assert!(options.directories);
+                assert!(!options.multiple);
+                None
+            });
+            window.run_until_parked();
+            window.update(|_, cx| {
+                let shell = harness.read(cx).shell.read(cx);
+                assert!(shell.project_picker_task.is_none());
+                assert_eq!(shell.snapshot.screen, AppScreen::NoProject);
+            });
+        }
+    }
+
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            shell.set_destination(super::AppDestination::ProjectHome, cx);
+        });
+        window.draw(cx).clear(cx);
+        let changed_focus = shell.read(cx).main_content_focus.clone();
+        changed_focus.focus(window, cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert_eq!(window.focused(cx).as_ref(), Some(&changed_focus));
+    });
+}
+
+#[gpui::test]
 fn add_project_picker_selection_handles_the_selected_folder_without_a_runtime(
     test_cx: &mut gpui::TestAppContext,
 ) {
