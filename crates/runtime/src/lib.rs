@@ -154,8 +154,8 @@ pub use seat_credentials::{
 pub use seat_model::{SeatModelRouteStatus, SeatModelSelectionView, SeatModelUnavailableReason};
 pub use seat_view::{
     ControlLease, DeliverSeatMessageInput, EnsureNativeSeatForStart, SeatControlAcquisition,
-    SeatMessageDelivery, SeatMessageExecution, SeatTranscriptRun, SubmitHeldDeliveryInput,
-    TranscriptContentPage, TranscriptMessageBlock,
+    SeatMessageDelivery, SeatMessageExecution, SeatTranscriptRun, TranscriptContentPage,
+    TranscriptMessageBlock,
 };
 pub use tool_activity::{
     ToolActivityPhase, ToolActivitySnapshot, ToolActivitySubscription, ToolCallActivityEvent,
@@ -184,19 +184,18 @@ pub use hull_store::{
     DecisionInboxPage, DecisionNotification, DecisionNotificationEligibility,
     DecisionNotificationKind, DecisionOutboxCursor, DecisionOutboxPage, DeleteRoutineInput,
     DueWakePage, EditRoutineInput, EnsureNativeSeatReceipt, EventPage, EvidenceEpisodePage,
-    EvidencePageCursor, HeldDeliveryCursor, HeldDeliveryInput, HeldDeliveryPage,
-    HostConversationDraft, HostConversationTurn, HostConversationTurnRecovery,
+    EvidencePageCursor, HostConversationDraft, HostConversationTurn, HostConversationTurnRecovery,
     HostConversationTurnState, MAX_DUE_WAKE_PAGE_SIZE, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE,
     ModelSourcePage, ModelSourcePageCursor, PendingWorkObligations, PodRecord,
     ProjectActiveWorkCandidate, ProjectActiveWorkPage, ProjectLeadDesignation,
     ProjectLeadProvision, ProjectLeadState, ProjectListChangePage, ProjectListItem,
     ProjectListPage, ProjectListSnapshot, ProjectMissionSnapshot, ProjectRecord, ProjectRoster,
     ProjectSeatCursor, ProjectSeatPage, QueueItemState, RemoveModelSourceInput, RenamePodInput,
-    ReplaceSeatTodoPlanInput, RetireHeldDeliveryInput, RoutineLastRun, RoutineLastRunState,
-    RoutineListItem, RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput,
-    RunRoutineNowOutcome, SeatModelSelectionReceipt, SeatRecord, SeatTurnLimit,
-    SetRoutinePausedInput, SetSeatPodInput, Store, StoreError, UserModelSnapshot, WakeFailure,
-    WakeIntent, WorkCancellationRecord, WorkSnapshot,
+    ReplaceSeatTodoPlanInput, RoutineLastRun, RoutineLastRunState, RoutineListItem,
+    RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome,
+    SeatModelSelectionReceipt, SeatRecord, SeatTurnLimit, SetRoutinePausedInput, SetSeatPodInput,
+    Store, StoreError, UserModelSnapshot, WakeFailure, WakeIntent, WorkCancellationRecord,
+    WorkSnapshot,
 };
 pub use lifecycle::{WakeBackoffPolicy, WakeRetryDecision, decide_wake_retry};
 pub use manual_compaction::CompactContextInput;
@@ -276,14 +275,6 @@ const DEFAULT_STARTUP_RECOVERY_LIMIT: usize = 10_000;
 const MAX_PROJECT_FILE_BYTES: usize = 1_048_576;
 /// Stable public receipt returned by accepted commands.
 pub type CommandReceipt = CommitReceipt;
-
-enum GenerateOutcome {
-    Submitted(CommandReceipt),
-    Held {
-        record: Box<hull_core::HeldDeliveryRecord>,
-        receipt: CommandReceipt,
-    },
-}
 
 /// Host-constructed read scope for local-user decision pages.
 ///
@@ -379,7 +370,6 @@ struct ActiveRun {
 
 struct QueuedSeatMessage {
     input: DeliverSeatMessageInput,
-    admission: hull_store::SeatMessageAdmissionInput,
     use_seat_model_selection: bool,
     started: oneshot::Sender<Result<QueuedSeatMessageStart, RuntimeError>>,
     completion: oneshot::Sender<Result<CommandReceipt, RuntimeError>>,
@@ -387,10 +377,6 @@ struct QueuedSeatMessage {
 
 pub enum QueuedSeatMessageStart {
     Started(RunAdmitted),
-    Held {
-        record: Box<hull_core::HeldDeliveryRecord>,
-        receipt: CommandReceipt,
-    },
 }
 
 struct QueuedSeatMessages {

@@ -2,7 +2,7 @@ use super::*;
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
-async fn user_seat_message_is_artifact_backed_and_held_replay_never_dispatches() {
+async fn user_seat_message_uses_generate_admission_and_replays_once() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
@@ -19,17 +19,18 @@ async fn user_seat_message_is_artifact_backed_and_held_replay_never_dispatches()
         },
     );
     let provider_calls = Arc::new(AtomicUsize::new(0));
+    let provider = ProviderRegistration {
+        id: ProviderId::from("openai"),
+        name: "OpenAI fixture".into(),
+        adapter: Arc::new(ScriptedProvider {
+            calls: Some(provider_calls.clone()),
+        }),
+    };
     let runtime = Runtime::new(
         Store::open(root.path().join("store.sqlite")).unwrap(),
         root.path().join("artifacts"),
-        vec![route],
-        vec![ProviderRegistration {
-            id: ProviderId::from("openai"),
-            name: "OpenAI fixture".into(),
-            adapter: Arc::new(ScriptedProvider {
-                calls: Some(provider_calls.clone()),
-            }),
-        }],
+        vec![route.clone()],
+        vec![provider.clone()],
     )
     .unwrap();
     runtime
@@ -69,7 +70,6 @@ async fn user_seat_message_is_artifact_backed_and_held_replay_never_dispatches()
         .await
         .unwrap();
 
-    let delivery = HeldDeliveryId::new();
     let message = Message::new(
         MessageId::new(),
         Role::User,
@@ -77,13 +77,11 @@ async fn user_seat_message_is_artifact_backed_and_held_replay_never_dispatches()
             text: "Review the latest customer feedback".into(),
         }],
     );
+    let expected_message = message.clone();
     let input = DeliverSeatMessageInput {
         command_id: CommandId::new(),
-        delivery,
         project,
         seat,
-        expected_generation: None,
-        expected_control_revision: 1,
         message,
         execution: SeatMessageExecution {
             run: RunId::new(),
@@ -98,26 +96,11 @@ async fn user_seat_message_is_artifact_backed_and_held_replay_never_dispatches()
             max_output_tokens: Some(32),
         },
     };
-    let result = runtime.deliver_seat_message(input.clone()).await.unwrap();
-    let SeatMessageDelivery::Held { record, receipt } = result else {
-        panic!("paused user message should be held");
-    };
-    assert_eq!(record.source.actor, Actor::User);
-    assert_eq!(record.source.command, input.command_id);
-    assert_eq!(record.id, delivery);
-    let artifact_path = root
-        .path()
-        .join("artifacts")
-        .join(record.payload.path.as_str());
-    let artifact_bytes = std::fs::read(artifact_path).unwrap();
-    assert_eq!(
-        ContentHash::sha256(&artifact_bytes),
-        record.payload.content_hash
-    );
-    assert_eq!(
-        serde_json::from_slice::<Message>(&artifact_bytes).unwrap(),
-        input.message
-    );
+    let paused = runtime.deliver_seat_message(input.clone()).await;
+    assert!(matches!(
+        paused,
+        Err(RuntimeError::Store(hull_store::StoreError::ControlBlocked))
+    ));
     assert_eq!(provider_calls.load(Ordering::SeqCst), 0);
 
     runtime
@@ -133,38 +116,29 @@ async fn user_seat_message_is_artifact_backed_and_held_replay_never_dispatches()
         })
         .await
         .unwrap();
-    let replay = runtime.deliver_seat_message(input.clone()).await.unwrap();
-    let SeatMessageDelivery::Held {
-        record: replay_record,
-        receipt: replay_receipt,
-    } = replay
-    else {
-        panic!("retry must return the original held disposition even after policy changes");
+    let admitted = runtime.deliver_seat_message(input.clone()).await.unwrap();
+    let SeatMessageDelivery::Submitted { run, receipt } = admitted else {
+        panic!("a seat message without an active turn should submit as Generate");
     };
-    assert_eq!(replay_record, record);
-    assert_eq!(replay_receipt, receipt);
-    assert_eq!(provider_calls.load(Ordering::SeqCst), 0);
-
-    let mut admitted_input = input;
-    admitted_input.command_id = CommandId::new();
-    admitted_input.delivery = HeldDeliveryId::new();
-    admitted_input.expected_control_revision = 2;
-    admitted_input.message = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: "Review the latest customer feedback again".into(),
-        }],
-    );
-    admitted_input.execution.run = RunId::new();
-    admitted_input.execution.attempt = AttemptId::new();
-    let admitted = runtime
-        .deliver_seat_message(admitted_input.clone())
-        .await
-        .unwrap();
+    assert_eq!(run, input.execution.run);
+    let replay = runtime.deliver_seat_message(input).await.unwrap();
     assert!(matches!(
-        admitted,
-        SeatMessageDelivery::Submitted { run, .. } if run == admitted_input.execution.run
+        replay,
+        SeatMessageDelivery::Submitted {
+            receipt: replay_receipt,
+            ..
+        } if replay_receipt == receipt
     ));
     assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
+    drop(runtime);
+
+    let reloaded_runtime = Runtime::new(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![route],
+        vec![provider],
+    )
+    .unwrap();
+    let transcript = reloaded_runtime.load_transcript_history(run).await.unwrap();
+    assert!(transcript.iter().any(|turn| turn == &expected_message));
 }

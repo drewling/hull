@@ -181,21 +181,9 @@ impl Runtime {
             fence,
             require_current_owner,
         } = request;
-        let bytes = serde_json::to_vec(&message).map_err(artifact_write_cause)?;
-        let path = ProjectRelativePath::new(format!(
-            "{project}/transcripts/{run}-{attempt}-{sequence}.json"
-        ))
-        .map_err(artifact_write_cause)?;
-        let full_path = self.inner.artifact_root.join(path.as_str());
-        let hash = ContentHash::sha256(&bytes);
-        tokio::task::spawn_blocking(move || write_artifact(&full_path, &bytes))
-            .await
-            .map_err(RuntimeError::StoreWorkerFailedCause)??;
-        let artifact = ArtifactRef {
-            path,
-            content_hash: hash,
-            media_type: Some("application/json".to_owned()),
-        };
+        let artifact = self
+            .write_transcript_artifact(project, run, attempt, sequence, &message)
+            .await?;
         self.store_call(move |store| {
             if require_current_owner {
                 store.commit_transcript_for_current_owner(
@@ -217,6 +205,31 @@ impl Runtime {
             Ok(artifact)
         })
         .await
+    }
+
+    pub(super) async fn write_transcript_artifact(
+        &self,
+        project: ProjectId,
+        run: RunId,
+        attempt: AttemptId,
+        sequence: u64,
+        message: &Message,
+    ) -> Result<ArtifactRef, RuntimeError> {
+        let bytes = serde_json::to_vec(message).map_err(artifact_write_cause)?;
+        let path = ProjectRelativePath::new(format!(
+            "{project}/transcripts/{run}-{attempt}-{sequence}.json"
+        ))
+        .map_err(artifact_write_cause)?;
+        let full_path = self.inner.artifact_root.join(path.as_str());
+        let hash = ContentHash::sha256(&bytes);
+        tokio::task::spawn_blocking(move || write_artifact(&full_path, &bytes))
+            .await
+            .map_err(RuntimeError::StoreWorkerFailedCause)??;
+        Ok(ArtifactRef {
+            path,
+            content_hash: hash,
+            media_type: Some("application/json".to_owned()),
+        })
     }
 
     #[cfg(test)]
