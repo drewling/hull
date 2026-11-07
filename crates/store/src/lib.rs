@@ -22,7 +22,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use thiserror::Error;
 
+mod attempt_start;
 mod away;
+use attempt_start::start_attempt_in_transaction;
 mod briefing;
 mod completed_outcome_landing;
 mod context_compaction;
@@ -67,7 +69,6 @@ mod usage;
 mod usage_read;
 pub use usage_read::{SeatUsageCursor, SeatUsagePage};
 mod user_model;
-mod wake_claim;
 mod wake_commands;
 mod wake_queries;
 mod work_creation;
@@ -151,9 +152,9 @@ pub use project_tree::{ProjectMission, ProjectMissionSnapshot, ProjectSlice};
 use project_work::MAX_PROJECT_ROSTER_LIMIT;
 pub use project_work::{
     CreateMissionInput, CreateSliceInput, CreateWorkInput, PodRecord, ProjectListItem,
-    ProjectListPage, ProjectListSnapshot, ProjectRecord, ProjectRoster, QueueItemState, SeatRecord,
-    WorkAcceptanceRecord, WorkCancellationRecord, WorkEvidenceRecord, WorkHandoffRecord,
-    WorkObligationRecord, WorkOutcomeRecord, WorkSnapshot,
+    ProjectListPage, ProjectListSnapshot, ProjectRecord, ProjectRoster, ProjectSeatCursor,
+    ProjectSeatPage, QueueItemState, SeatRecord, WorkAcceptanceRecord, WorkCancellationRecord,
+    WorkEvidenceRecord, WorkHandoffRecord, WorkObligationRecord, WorkOutcomeRecord, WorkSnapshot,
 };
 pub use routine::{
     AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, CreateRoutineInput,
@@ -183,10 +184,8 @@ pub use user_model::{
     RegisterModelSourceInput, RemoveModelSourceInput, ReplaceUserModelInput,
     SetLearningControlsInput, UserBehaviorCursor, UserModelSnapshot,
 };
-pub use wake_commands::{WakeClaim, WakeFailure, WakeStopReason};
-pub(crate) use wake_commands::{
-    WakeClaimCommandReceipt, parse_wake_failure, parse_wake_stop_reason,
-};
+pub use wake_commands::{WakeFailure, WakeStopReason};
+pub(crate) use wake_commands::{parse_wake_failure, parse_wake_stop_reason};
 pub use wake_queries::{DueWakePage, MAX_DUE_WAKE_PAGE_SIZE};
 pub use work_creation::CreateTaskWithInput;
 pub use work_outcome::{
@@ -206,6 +205,8 @@ type HandoffQueueRow = (String, String, String, Option<String>, Option<String>);
 
 #[derive(Debug, Error)]
 pub enum StoreError {
+    #[error("invalid project roster page limit or cursor")]
+    InvalidProjectRosterCursor,
     #[error("invalid usage page limit or cursor scope")]
     InvalidUsageCursor,
     #[error("project changed since the usage page was read; restart without --after")]
@@ -336,6 +337,8 @@ pub enum StoreError {
     WrongOwner,
     #[error("owner fence is stale or expired")]
     StaleFence,
+    #[error("seat already has an active owner")]
+    OwnerBusy,
     #[error("handoff source and successor must differ")]
     SelfHandoff,
     #[error("handoff must transfer to a different seat")]
@@ -382,8 +385,6 @@ pub enum StoreError {
     ProjectMutationFileTooLarge,
     #[error("wake intent does not exist or is not eligible")]
     WakeNotEligible,
-    #[error("wake is already claimed by another live owner")]
-    WakeAlreadyClaimed,
     #[error("stored revision does not match the caller's expected revision")]
     RevisionConflict,
     #[error("a human control lease is active")]
@@ -477,6 +478,15 @@ impl StoreError {
 #[derive(Clone)]
 pub struct Store {
     inner: Arc<StoreInner>,
+}
+
+/// Progress from one bounded pass settling abandoned effects for project startup recovery.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EffectSettlementProgress {
+    /// Number of effect rows examined in this pass.
+    pub scanned: usize,
+    /// Unsettled effects remaining for running project runs when the pass finished.
+    pub remaining: usize,
 }
 
 struct StoreInner {
@@ -682,170 +692,10 @@ pub enum WakeState {
     Stopped,
 }
 
-fn start_attempt_in_transaction(
-    transaction: &rusqlite::Transaction<'_>,
-    command_id: CommandId,
-    run: RunId,
-    attempt: AttemptId,
-    route: &AttemptRouteSnapshot,
-    admission: AttemptAdmission,
-    receipt_hash: &ContentHash,
-) -> Result<(CommitReceipt, RunContext), StoreError> {
-    let AttemptAdmission {
-        fence,
-        initial_dispatch_certainty,
-    } = admission;
-    let (project, retrying_interrupted_run) =
-        validate_run_owner_fence_for_attempt_start(transaction, run, fence)?;
-    seat_view::ensure_automatic_admission(transaction, project, fence.seat, Timestamp::now())?;
-    let context = load_run_context(transaction, run)?;
-    let task = context.task;
-    if !is_queue_less_execution_task(transaction, task)? {
-        validate_unblocked_pending_obligation(transaction, task, fence.seat)?;
-    }
-    if !context.sources.contains(&route.source_revision) {
-        return Err(StoreError::UnpinnedRouteRevision);
-    }
-    let existing: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND attempt_id=?2)",
-        params![run.to_string(), attempt.to_string()],
-        |row| row.get(0),
-    )?;
-    if existing {
-        return Err(StoreError::InvalidTransition);
-    }
-    let has_unsettled_effect: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM effects WHERE run_id=?1 AND state IN ('intent','dispatched','unknown'))",
-        [run.to_string()],
-        |row| row.get(0),
-    )?;
-    if has_unsettled_effect {
-        return Err(StoreError::InvalidTransition);
-    }
-    let has_running_attempt: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND state='running')",
-        [run.to_string()],
-        |row| row.get(0),
-    )?;
-    if has_running_attempt {
-        return Err(StoreError::InvalidTransition);
-    }
-    let mut first_cursor = None;
-    if retrying_interrupted_run {
-        first_cursor = Some(restart_interrupted_run(
-            transaction,
-            command_id,
-            run,
-            &context,
-            project,
-            fence.seat,
-        )?);
-    }
-    insert_running_attempt(
-        transaction,
-        run,
-        attempt,
-        route,
-        fence,
-        initial_dispatch_certainty,
-    )?;
-    let pinned = transaction.execute(
-        "UPDATE runs SET current_attempt_id=?2 WHERE id=?1 AND state='running'",
-        params![run.to_string(), attempt.to_string()],
-    )?;
-    if pinned != 1 {
-        return Err(StoreError::InvalidTransition);
-    }
-    let cursor = append_event(
-        transaction,
-        &context.scope,
-        AggregateId::Attempt(attempt),
-        1,
-        command_id,
-        Actor::Seat(fence.seat),
-        DomainEvent::AttemptTransitioned {
-            run,
-            attempt,
-            state: AttemptState::Running,
-            failure_detail: None,
-        },
-    )?;
-    let receipt = CommitReceipt {
-        command_id,
-        first_cursor: Some(first_cursor.unwrap_or(cursor)),
-        last_cursor: Some(cursor),
-        task: Some(context.task),
-        queue_item: None,
-    };
-    save_receipt(transaction, receipt_hash, &receipt)?;
-    Ok((receipt, context))
-}
-
 #[derive(Clone, Copy)]
 struct AttemptAdmission {
     fence: OwnerFence,
     initial_dispatch_certainty: Option<&'static str>,
-}
-
-fn restart_interrupted_run(
-    transaction: &rusqlite::Transaction<'_>,
-    command_id: CommandId,
-    run: RunId,
-    context: &RunContext,
-    project: ProjectId,
-    seat: SeatId,
-) -> Result<EventCursor, StoreError> {
-    let has_interrupted_attempt: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND state='interrupted')",
-        [run.to_string()],
-        |row| row.get(0),
-    )?;
-    if !has_interrupted_attempt {
-        return Err(StoreError::InvalidTransition);
-    }
-    let changed = transaction.execute(
-        "UPDATE runs SET state='running' WHERE id=?1 AND state='interrupted'",
-        [run.to_string()],
-    )?;
-    if changed != 1 {
-        return Err(StoreError::InvalidTransition);
-    }
-    let task = context.task;
-    routine::occurrence_started(transaction, project, task, run, Timestamp::now())?;
-    append_event(
-        transaction,
-        &context.scope,
-        AggregateId::Run(run),
-        next_aggregate_version(transaction, "run", &run.to_string())?,
-        command_id,
-        Actor::Seat(seat),
-        DomainEvent::RunTransitioned {
-            run,
-            state: RunState::Running,
-        },
-    )
-}
-
-fn insert_running_attempt(
-    transaction: &rusqlite::Transaction<'_>,
-    run: RunId,
-    attempt: AttemptId,
-    route: &AttemptRouteSnapshot,
-    fence: OwnerFence,
-    dispatch_certainty: Option<&'static str>,
-) -> Result<(), StoreError> {
-    transaction.execute(
-        "INSERT INTO attempts(run_id,attempt_id,state,route_json,owner_seat,owner_generation,provider_dispatch_certainty) VALUES(?1,?2,'running',?3,?4,?5,?6)",
-        params![
-            run.to_string(),
-            attempt.to_string(),
-            serde_json::to_string(route)?,
-            fence.seat.to_string(),
-            i64::try_from(fence.generation.get()).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-            dispatch_certainty,
-        ],
-    )?;
-    Ok(())
 }
 
 impl Store {
@@ -960,20 +810,6 @@ fn next_aggregate_version(
     .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
 }
 
-fn set_owner_lease(
-    transaction: &Transaction<'_>,
-    seat: SeatId,
-    holder: &str,
-    expires_at: Timestamp,
-    generation: i64,
-) -> Result<(), StoreError> {
-    transaction.execute(
-        "INSERT INTO owner_leases(seat_id,generation,holder,expires_at) VALUES(?1,?2,?3,?4) ON CONFLICT(seat_id) DO UPDATE SET generation=excluded.generation,holder=excluded.holder,expires_at=excluded.expires_at",
-        params![seat.to_string(), generation, holder, expires_at.as_utc().to_rfc3339()],
-    )?;
-    Ok(())
-}
-
 fn is_unexpired(expiry: &str, now: chrono::DateTime<chrono::Utc>) -> bool {
     chrono::DateTime::parse_from_rfc3339(expiry)
         .is_ok_and(|expiry| expiry.with_timezone(&chrono::Utc) > now)
@@ -1000,111 +836,6 @@ fn parse_id<T: for<'de> Deserialize<'de>>(value: &str) -> Result<T, StoreError> 
 }
 
 #[cfg(test)]
-mod journal_scope_store_tests {
-    use super::*;
-    use hull_core::{AwayIntervalId, AwayPolicyEvent, AwayPolicyRevision, JournalScope};
-
-    #[test]
-    fn owner_global_event_round_trips_in_shared_log_and_is_hidden_from_project_reads() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("journal.sqlite3");
-        let project = ProjectId::new();
-        let store = Store::open(&path).unwrap();
-        let project_receipt = store
-            .create_project(CommandId::new(), project, "Journal scope test")
-            .unwrap();
-
-        let revision = AwayPolicyRevision::new(2).unwrap();
-        let interval = AwayIntervalId::new();
-        let global_cursor = store
-            .with_connection(|connection| {
-                let transaction = connection.transaction()?;
-                let cursor = append_event_with_scope(
-                    &transaction,
-                    JournalScope::OwnerGlobal,
-                    AggregateId::AwayPolicy,
-                    revision.get(),
-                    CommandId::new(),
-                    Actor::System,
-                    DomainEvent::AwayPolicyChanged {
-                        change: AwayPolicyEvent::AwayStarted {
-                            interval,
-                            policy_revision: revision,
-                        },
-                    },
-                )?;
-                transaction.commit()?;
-                Ok(cursor)
-            })
-            .unwrap();
-        assert!(global_cursor > project_receipt.last_cursor.unwrap());
-        drop(store);
-
-        let reopened = Store::open(&path).unwrap();
-        let page = reopened
-            .events_after(project, EventCursor::ZERO, 100)
-            .unwrap();
-        assert_eq!(page.events.len(), 1);
-        assert_eq!(page.events[0].cursor, project_receipt.last_cursor.unwrap());
-        assert_eq!(page.next_cursor, project_receipt.last_cursor.unwrap());
-        assert!(matches!(&page.events[0].scope, JournalScope::Project(_)));
-
-        reopened
-            .with_connection(|connection| {
-                let (project_id, payload): (Option<String>, String) = connection.query_row(
-                    "SELECT project_id,payload FROM events WHERE cursor=?1",
-                    [i64::try_from(global_cursor.get()).unwrap()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )?;
-                assert_eq!(project_id, None);
-                let envelope: EventEnvelope = serde_json::from_str(&payload)?;
-                assert_eq!(envelope.cursor, global_cursor);
-                assert_eq!(envelope.scope, JournalScope::OwnerGlobal);
-                assert_eq!(envelope.actor, Actor::System);
-                assert_eq!(envelope.aggregate, AggregateId::AwayPolicy);
-                assert_eq!(envelope.aggregate_version, revision.get());
-                assert_eq!(
-                    envelope.event,
-                    DomainEvent::AwayPolicyChanged {
-                        change: AwayPolicyEvent::AwayStarted {
-                            interval,
-                            policy_revision: revision,
-                        },
-                    }
-                );
-                Ok(())
-            })
-            .unwrap();
-    }
-}
-
+mod journal_scope_store_tests;
 #[cfg(test)]
-mod store_error_display_tests {
-    use super::StoreError;
-    use std::error::Error as _;
-
-    #[test]
-    fn storage_errors_hide_sql_json_and_filesystem_details_but_keep_sources() {
-        let sqlite = StoreError::Sqlite(rusqlite::Error::SqliteFailure(
-            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ERROR),
-            Some("SELECT private_value FROM private_table".to_owned()),
-        ));
-        let json_input = "{\"private_value\": }";
-        let serialization = StoreError::Serialization(
-            serde_json::from_str::<serde_json::Value>(json_input)
-                .expect_err("fixture is invalid JSON"),
-        );
-        let filesystem = StoreError::Io(std::io::Error::other("/private/user/path"));
-
-        for (error, private_detail) in [
-            (&sqlite, "private_table"),
-            (&serialization, "private_value"),
-            (&filesystem, "/private/user/path"),
-        ] {
-            let message = error.to_string();
-            assert!(message.starts_with("Hull could not"), "{message}");
-            assert!(!message.contains(private_detail), "{message}");
-            assert!(error.source().is_some());
-        }
-    }
-}
+mod store_error_display_tests;

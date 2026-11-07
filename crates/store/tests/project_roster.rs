@@ -218,6 +218,85 @@ fn roster_read_is_bounded_and_has_deterministic_order() {
 }
 
 #[test]
+fn roster_pages_finish_the_initial_roster_without_repeating_later_seats() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = ProjectId::new();
+    store
+        .create_project(CommandId::new(), project, "Hull")
+        .unwrap();
+    for index in 0..501 {
+        store
+            .create_seat(
+                CommandId::new(),
+                project,
+                SeatId::new(),
+                &format!("Seat {index}"),
+                "worker",
+            )
+            .unwrap();
+    }
+
+    assert!(matches!(
+        store.project_seat_page(project, None, 0),
+        Err(StoreError::LimitExceeded)
+    ));
+    let first = store.project_seat_page(project, None, 500).unwrap();
+    assert_eq!(first.seats.len(), 500);
+    let cursor = first
+        .next_cursor
+        .clone()
+        .expect("501st seat has another page");
+    let mut future_cursor = cursor.clone();
+    future_cursor.high_water = i64::MAX;
+    assert!(matches!(
+        store.project_seat_page(project, Some(&future_cursor), 500),
+        Err(StoreError::InvalidProjectRosterCursor)
+    ));
+
+    let mission = hull_core::MissionId::new();
+    store
+        .create_mission(hull_store::CreateMissionInput {
+            command_id: CommandId::new(),
+            project,
+            mission,
+            name: "Unrelated project activity".into(),
+            goal: None,
+            done_condition: None,
+        })
+        .unwrap();
+    let later_seat = loop {
+        let candidate = SeatId::new();
+        store
+            .create_seat(CommandId::new(), project, candidate, "Later seat", "worker")
+            .unwrap();
+        if candidate.to_string() > cursor.seat.to_string() {
+            break candidate;
+        }
+    };
+    Connection::open(directory.path().join("hull.sqlite3"))
+        .unwrap()
+        .execute(
+            "UPDATE seats SET created_at=?1 WHERE id=?2",
+            rusqlite::params![cursor.created_at, later_seat.to_string()],
+        )
+        .unwrap();
+    let second = store
+        .project_seat_page(project, Some(&cursor), 500)
+        .unwrap();
+    assert_eq!(second.seats.len(), 1);
+    assert!(second.next_cursor.is_none());
+    let all_seats = first
+        .seats
+        .iter()
+        .chain(&second.seats)
+        .map(|seat| seat.id)
+        .collect::<std::collections::HashSet<_>>();
+    assert_eq!(all_seats.len(), 501);
+    assert!(!all_seats.contains(&later_seat));
+}
+
+#[test]
 fn project_list_persists_roots_mutations_and_project_setter_retries_do_not_duplicate_events() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");

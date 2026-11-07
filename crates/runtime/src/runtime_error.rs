@@ -71,6 +71,10 @@ pub enum RuntimeError {
     PreviousRunUncertain,
     #[error("project startup has unresolved durable work and requires reconciliation")]
     StartupReconciliationRequired,
+    #[error(
+        "startup recovery scanned {scanned} effects; {remaining} remain. Retry reconciliation to continue"
+    )]
+    StartupReconciliationIncomplete { scanned: usize, remaining: usize },
     #[error("tool registration is invalid or duplicated")]
     InvalidToolRegistration,
     #[error("MCP server registration or discovery failed")]

@@ -422,16 +422,6 @@ CREATE TABLE user_model_sources(
     source_json TEXT NOT NULL,
     PRIMARY KEY(model_id,source_id)
 );
-CREATE TABLE wake_claims(
-    project_id TEXT NOT NULL REFERENCES projects(id),
-    wake_id TEXT NOT NULL REFERENCES wake_intents(id),
-    command_id TEXT NOT NULL,
-    seat_id TEXT NOT NULL,
-    holder TEXT NOT NULL,
-    generation INTEGER NOT NULL CHECK(generation > 0),
-    expires_at TEXT NOT NULL,
-    PRIMARY KEY(project_id,wake_id)
-);
 CREATE TABLE wake_intents(
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id),

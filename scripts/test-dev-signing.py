@@ -171,7 +171,7 @@ class DevelopmentSigning(unittest.TestCase):
                     self.assertEqual(result.returncode, 23)
                     self.assertFalse(self.log.exists())
 
-    def test_capture_rejects_unsigned_ad_hoc_and_wrong_identifier_before_launch(self):
+    def test_offscreen_capture_validates_signature_and_rejects_window_mode(self):
         binary = self.root / "hull-app"
         binary.write_text(
             "#!/bin/sh\nprintf '%s' \"$HULL_DISABLE_OPENAI_SIWC_KEYCHAIN\" "
@@ -206,7 +206,6 @@ esac''',
                     HULL_APP_BIN=str(binary),
                     HULL_CAPTURE_OFFSCREEN="1",
                     HULL_CAPTURE_TIMEOUT="1",
-                    HULL_CAPTURE_TOOLS=str(self.root / "tools"),
                     SIGNATURE_MODE=mode,
                 )
                 output = self.root / f"capture-{mode}"
@@ -225,7 +224,6 @@ esac''',
         env.update(
             CAPTURE_MARKER=str(marker),
             HULL_APP_BIN=str(binary),
-            HULL_CAPTURE_TOOLS=str(self.root / "tools"),
             SIGNATURE_MODE="invalid",
         )
         env.pop("HULL_CAPTURE_OFFSCREEN", None)
@@ -236,8 +234,8 @@ esac''',
             text=True,
             check=False,
         )
-        self.assertEqual(result.returncode, 7, result.stderr)
-        self.assertIn("refusing to launch", result.stderr)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("window captures are unsupported", result.stderr)
         self.assertFalse(marker.exists())
 
         marker.unlink(missing_ok=True)
@@ -247,7 +245,6 @@ esac''',
             HULL_APP_BIN=str(binary),
             HULL_CAPTURE_OFFSCREEN="1",
             HULL_CAPTURE_TIMEOUT="1",
-            HULL_CAPTURE_TOOLS=str(self.root / "tools"),
             SIGNATURE_MODE="valid",
         )
         result = subprocess.run(

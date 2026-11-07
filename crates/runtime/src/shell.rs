@@ -3,10 +3,13 @@ use std::{
     collections::{HashMap, VecDeque},
     sync::{Arc, Mutex},
 };
-use tokio::{sync::Mutex as AsyncMutex, task::JoinHandle};
+use tokio::{
+    sync::{Mutex as AsyncMutex, OwnedSemaphorePermit, Semaphore},
+    task::JoinHandle,
+};
 use tokio_util::sync::CancellationToken;
 
-const MAX_ACTIVE_TASKS: usize = 128;
+pub(super) const MAX_ACTIVE_TASKS: usize = 128;
 pub(super) const MAX_READ_BYTES: usize = 64 * 1024;
 const MAX_RETAINED_OUTPUT_BYTES: usize = 64 * 1024;
 
@@ -31,6 +34,7 @@ struct ShellTaskState {
     pending_output: HashMap<String, Vec<u8>>,
     base_offset: u64,
     next_offset: u64,
+    active_permit: Option<OwnedSemaphorePermit>,
 }
 
 struct ShellTask {
@@ -42,17 +46,18 @@ struct ShellTask {
     join: AsyncMutex<Option<JoinHandle<()>>>,
 }
 
-impl ShellTask {
-    fn is_running(&self) -> bool {
-        self.state
-            .lock()
-            .map_or(true, |state| state.status == "running")
-    }
-}
-
-#[derive(Default)]
 pub(super) struct ShellTasks {
     tasks: Mutex<HashMap<String, Arc<ShellTask>>>,
+    active_slots: Arc<Semaphore>,
+}
+
+impl Default for ShellTasks {
+    fn default() -> Self {
+        Self {
+            tasks: Mutex::new(HashMap::new()),
+            active_slots: Arc::new(Semaphore::new(MAX_ACTIVE_TASKS)),
+        }
+    }
 }
 
 pub(super) struct ShellTaskHandle {
@@ -73,6 +78,22 @@ pub(super) struct ShellTaskView {
 }
 
 impl ShellTasks {
+    pub(super) async fn acquire_active_slot(
+        &self,
+        cancellation: &CancellationToken,
+    ) -> Result<OwnedSemaphorePermit, ShellTaskAdmissionError> {
+        let result = tokio::select! {
+            biased;
+            () = cancellation.cancelled() => return Err(ShellTaskAdmissionError::Cancelled),
+            result = self.active_slots.clone().acquire_owned() => result,
+        };
+        let permit = result.map_err(|_| ShellTaskAdmissionError::Unavailable)?;
+        if cancellation.is_cancelled() {
+            return Err(ShellTaskAdmissionError::Cancelled);
+        }
+        Ok(permit)
+    }
+
     pub(super) fn start(
         &self,
         project: ProjectId,
@@ -80,10 +101,6 @@ impl ShellTasks {
         run: RunId,
     ) -> Result<ShellTaskHandle, ()> {
         let mut tasks = self.tasks.lock().map_err(|_| ())?;
-        let active_tasks = tasks.values().filter(|task| task.is_running()).count();
-        if active_tasks >= MAX_ACTIVE_TASKS {
-            return Err(());
-        }
         let id = hull_core::CommandId::new().to_string();
         let task = Arc::new(ShellTask {
             project,
@@ -91,7 +108,7 @@ impl ShellTasks {
             run,
             cancellation: CancellationToken::new(),
             state: Mutex::new(ShellTaskState {
-                status: "running",
+                status: "queued",
                 exit_code: None,
                 detail: None,
                 cleanup_complete: None,
@@ -99,6 +116,7 @@ impl ShellTasks {
                 pending_output: HashMap::new(),
                 base_offset: 0,
                 next_offset: 0,
+                active_permit: None,
             }),
             join: AsyncMutex::new(None),
         });
@@ -108,6 +126,35 @@ impl ShellTasks {
             output: ShellTaskOutput { task: task.clone() },
             cancellation: task.cancellation.clone(),
         })
+    }
+
+    pub(super) fn mark_running(
+        &self,
+        id: &str,
+        active_permit: OwnedSemaphorePermit,
+    ) -> Result<(), ShellTaskAdmissionError> {
+        let tasks = self
+            .tasks
+            .lock()
+            .map_err(|_| ShellTaskAdmissionError::Unavailable)?;
+        let task = tasks.get(id).ok_or(ShellTaskAdmissionError::Unavailable)?;
+        if task.cancellation.is_cancelled() {
+            return Err(ShellTaskAdmissionError::Cancelled);
+        }
+        let mut state = task
+            .state
+            .lock()
+            .map_err(|_| ShellTaskAdmissionError::Unavailable)?;
+        if state.status != "queued" || task.cancellation.is_cancelled() {
+            return Err(if task.cancellation.is_cancelled() {
+                ShellTaskAdmissionError::Cancelled
+            } else {
+                ShellTaskAdmissionError::Unavailable
+            });
+        }
+        state.status = "running";
+        state.active_permit = Some(active_permit);
+        Ok(())
     }
 
     pub(super) async fn attach(&self, id: &str, join: JoinHandle<()>) -> Result<(), ()> {
@@ -135,6 +182,9 @@ impl ShellTasks {
             state.exit_code = completion.exit_code;
             state.detail = completion.detail;
             state.cleanup_complete = completion.cleanup_complete;
+            let active_permit = state.active_permit.take();
+            drop(state);
+            drop(active_permit);
         }
     }
 
@@ -315,6 +365,12 @@ impl ShellTaskOutput {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum ShellTaskAdmissionError {
+    Cancelled,
+    Unavailable,
+}
+
 fn complete_utf8_prefix_len(bytes: &[u8]) -> usize {
     let mut offset = 0;
     while offset < bytes.len() {
@@ -423,21 +479,52 @@ mod tests {
         OwnerFence::new(SeatId::new(), Generation::FIRST)
     }
 
-    #[test]
-    fn completed_background_tasks_do_not_consume_active_task_capacity() {
+    fn start_task(
+        tasks: &ShellTasks,
+        project: ProjectId,
+        owner: OwnerFence,
+        run: RunId,
+    ) -> ShellTaskHandle {
+        let handle = tasks
+            .start(project, owner, run)
+            .expect("register background task");
+        let permit = tasks
+            .active_slots
+            .clone()
+            .try_acquire_owned()
+            .expect("test task is within active capacity");
+        tasks
+            .mark_running(&handle.id, permit)
+            .expect("start background task");
+        handle
+    }
+
+    #[tokio::test]
+    async fn background_task_admission_waits_for_capacity_and_keeps_completed_reads() {
         let tasks = ShellTasks::default();
         let project = ProjectId::new();
         let owner = owner();
         let run = RunId::new();
         let handles = (0..MAX_ACTIVE_TASKS)
-            .map(|_| {
-                tasks
-                    .start(project, owner, run)
-                    .expect("register background task")
-            })
+            .map(|_| start_task(&tasks, project, owner, run))
             .collect::<Vec<_>>();
-
-        assert!(tasks.start(project, owner, run).is_err());
+        assert_eq!(tasks.active_slots.available_permits(), 0);
+        let queued = tasks
+            .start(project, owner, run)
+            .expect("register task beyond active capacity");
+        assert_eq!(
+            tasks
+                .read(&queued.id, project, owner, run, 0, MAX_READ_BYTES)
+                .unwrap()
+                .status,
+            "queued"
+        );
+        let cancellation = queued.cancellation.clone();
+        let mut waiting = Box::pin(tasks.acquire_active_slot(&cancellation));
+        tokio::select! {
+            result = &mut waiting => panic!("capacity was unexpectedly available: {result:?}"),
+            () = tokio::task::yield_now() => {}
+        }
         let completed = &handles[0];
         tasks.finish(
             &completed.id,
@@ -448,8 +535,20 @@ mod tests {
                 cleanup_complete: Some(true),
             },
         );
-
-        assert!(tasks.start(project, owner, run).is_ok());
+        let permit = waiting.await.expect("completion releases active capacity");
+        tasks
+            .mark_running(&queued.id, permit)
+            .expect("queued task starts after completion");
+        assert_eq!(tasks.active_slots.available_permits(), 0);
+        tasks.finish(
+            &queued.id,
+            ShellTaskCompletion {
+                status: "completed",
+                exit_code: Some(0),
+                detail: None,
+                cleanup_complete: Some(true),
+            },
+        );
         assert_eq!(
             tasks
                 .read(&completed.id, project, owner, run, 0, MAX_READ_BYTES)
@@ -459,13 +558,53 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn cancelled_queued_task_keeps_its_completion_record() {
+        let tasks = ShellTasks::default();
+        let project = ProjectId::new();
+        let owner = owner();
+        let run = RunId::new();
+        let _handles = (0..MAX_ACTIVE_TASKS)
+            .map(|_| start_task(&tasks, project, owner, run))
+            .collect::<Vec<_>>();
+        let queued = tasks
+            .start(project, owner, run)
+            .expect("register task beyond active capacity");
+        let mut waiting = Box::pin(tasks.acquire_active_slot(&queued.cancellation));
+        tokio::select! {
+            result = &mut waiting => panic!("capacity was unexpectedly available: {result:?}"),
+            () = tokio::task::yield_now() => {}
+        }
+        queued.cancellation.cancel();
+        assert!(matches!(
+            waiting.await,
+            Err(ShellTaskAdmissionError::Cancelled)
+        ));
+        tasks.finish(
+            &queued.id,
+            ShellTaskCompletion {
+                status: "cancelled",
+                exit_code: None,
+                detail: None,
+                cleanup_complete: Some(true),
+            },
+        );
+        assert_eq!(
+            tasks
+                .read(&queued.id, project, owner, run, 0, MAX_READ_BYTES)
+                .unwrap()
+                .status,
+            "cancelled"
+        );
+    }
+
     #[test]
     fn task_reads_are_bounded_and_handles_are_fenced_to_their_run() {
         let tasks = ShellTasks::default();
         let project = ProjectId::new();
         let owner = owner();
         let run = RunId::new();
-        let handle = tasks.start(project, owner, run).unwrap();
+        let handle = start_task(&tasks, project, owner, run);
         handle
             .output
             .append("stdout", &vec![b'x'; MAX_RETAINED_OUTPUT_BYTES + 100]);
@@ -497,7 +636,7 @@ mod tests {
         let project = ProjectId::new();
         let owner = owner();
         let run = RunId::new();
-        let handle = tasks.start(project, owner, run).unwrap();
+        let handle = start_task(&tasks, project, owner, run);
 
         assert!(matches!(
             tasks.read(&handle.id, ProjectId::new(), owner, run, 0, MAX_READ_BYTES),
@@ -522,7 +661,7 @@ mod tests {
         let project = ProjectId::new();
         let owner = owner();
         let run = RunId::new();
-        let handle = tasks.start(project, owner, run).unwrap();
+        let handle = start_task(&tasks, project, owner, run);
 
         handle.output.append("stdout", &[0xE2]);
         handle.output.append("stderr", b"ready");
@@ -565,7 +704,7 @@ mod tests {
         let project = ProjectId::new();
         let owner = owner();
         let run = RunId::new();
-        let handle = tasks.start(project, owner, run).unwrap();
+        let handle = start_task(&tasks, project, owner, run);
         handle.output.append("stdout", "aébc".as_bytes());
 
         let first = tasks.read(&handle.id, project, owner, run, 0, 11).unwrap();
@@ -589,7 +728,7 @@ mod tests {
         let project = ProjectId::new();
         let owner = owner();
         let run = RunId::new();
-        let handle = tasks.start(project, owner, run).unwrap();
+        let handle = start_task(&tasks, project, owner, run);
         handle.output.append("stdout", "🦀".as_bytes());
         handle
             .output
@@ -613,7 +752,7 @@ mod tests {
         let project = ProjectId::new();
         let owner = owner();
         let run = RunId::new();
-        let handle = tasks.start(project, owner, run).unwrap();
+        let handle = start_task(&tasks, project, owner, run);
 
         tasks.finish_run(run).await;
 

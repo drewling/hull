@@ -1,6 +1,6 @@
 use super::{
-    CommandId, CommitReceipt, OwnerLease, ProjectId, Store, StoreError, TaskId, Timestamp, WakeId,
-    parse_id, payload_hash, replay_receipt, save_receipt,
+    CommandId, CommitReceipt, ProjectId, Store, StoreError, TaskId, Timestamp, WakeId, parse_id,
+    payload_hash, replay_receipt, save_receipt,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -20,77 +20,7 @@ pub enum WakeStopReason {
     AttemptsExhausted,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct WakeClaim {
-    pub lease: OwnerLease,
-    pub wake: WakeId,
-    pub newly_claimed: bool,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub(crate) struct WakeClaimCommandReceipt {
-    pub(crate) command_id: CommandId,
-    pub(crate) claim: WakeClaim,
-    pub(crate) commit: CommitReceipt,
-}
-
 impl Store {
-    /// Atomically claims an eligible pending wake and acquires its target seat generation.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::WakeNotEligible`] for an unavailable wake,
-    /// [`StoreError::WakeAlreadyClaimed`] for an active claim, or a database/serialization error.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "Keep the established wake-claim inputs together with the explicit project-operation capability."
-    )]
-    pub fn claim_wake(
-        &self,
-        command_id: CommandId,
-        project: ProjectId,
-        wake: WakeId,
-        holder: &str,
-        now: Timestamp,
-        expires_at: Timestamp,
-    ) -> Result<WakeClaim, StoreError> {
-        let payload_hash = payload_hash("claim_wake", &(project, wake, holder, now, expires_at))?;
-        self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let wake_project: Option<String> = transaction
-                .query_row(
-                    "SELECT project_id FROM wake_intents WHERE id=?1",
-                    [wake.to_string()],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            let wake_project = wake_project.ok_or(StoreError::WakeNotEligible)?;
-            if parse_id::<ProjectId>(&wake_project)? != project {
-                return Err(StoreError::ProjectNotFound);
-            }
-            if let Some(receipt) =
-                replay_receipt::<WakeClaimCommandReceipt>(&transaction, command_id, &payload_hash)?
-            {
-                return Ok(receipt.claim);
-            }
-            let claim = super::wake_claim::claim_in_transaction(
-                &transaction,
-                &super::wake_claim::ClaimRequest {
-                    command_id,
-                    project,
-                    wake,
-                    holder,
-                    now,
-                    expires_at,
-                    payload_hash: &payload_hash,
-                },
-            )?;
-            transaction.commit()?;
-            Ok(claim)
-        })
-    }
-
     /// Records a failed wake delivery while keeping the wake pending for retry.
     ///
     /// # Errors

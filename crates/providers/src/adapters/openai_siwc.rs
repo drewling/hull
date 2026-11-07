@@ -1,5 +1,7 @@
-use super::oauth_file_lock::{OAuthFileLock, default_lock_root};
-use super::{Secret, oauth_callback::wait_for_callback, unix_now};
+use super::oauth_file_lock::{
+    OAuthFileLock, ProfileLock, default_lock_root, profile_lock as shared_profile_lock,
+};
+use super::{Secret, oauth_callback::wait_for_callback, shared::parse_scope_tokens, unix_now};
 use crate::CredentialRef;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header, jwk::JwkSet};
@@ -7,12 +9,7 @@ use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeSet, HashMap},
-    error::Error as StdError,
-    fmt,
-    path::PathBuf,
-    sync::{Arc, Mutex, OnceLock},
-    time::Duration,
+    collections::BTreeSet, error::Error as StdError, fmt, path::PathBuf, sync::Arc, time::Duration,
 };
 use thiserror::Error;
 use tokio::{net::TcpListener, sync::Mutex as AsyncMutex};
@@ -32,6 +29,10 @@ const IDENTITY_SCOPES: &str =
     "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
 const KEYCHAIN_SERVICE: &str = "com.hull.desktop.openai-siwc";
 const HOST_ID_ACCOUNT: &str = "ext-agent-host-id";
+
+fn siwc_keychain_disabled() -> bool {
+    std::env::var_os("HULL_DISABLE_OPENAI_SIWC_KEYCHAIN").is_some()
+}
 
 /// A redacted failure from Hull's Sign in with `ChatGPT` flow.
 #[derive(Clone, Error)]
@@ -112,7 +113,7 @@ impl KeychainOpenAiSiwcStore {
     /// Returns an error when the Keychain service cannot be opened or the target platform
     /// does not provide the macOS Keychain backend.
     pub fn new() -> Result<Self, OpenAiSiwcError> {
-        if std::env::var_os("HULL_DISABLE_OPENAI_SIWC_KEYCHAIN").is_some() {
+        if siwc_keychain_disabled() {
             return Err(OpenAiSiwcError::Other);
         }
         #[cfg(target_os = "macos")]
@@ -134,12 +135,8 @@ impl KeychainOpenAiSiwcStore {
     }
 
     fn entry(&self, account: &str) -> Result<keyring_core::Entry, OpenAiSiwcError> {
-        if account.is_empty() {
-            return Err(OpenAiSiwcError::Other);
-        }
-        self.store
-            .build(KEYCHAIN_SERVICE, account, None)
-            .map_err(OpenAiSiwcError::from_keyring_error)
+        // Recheck at the operation boundary so an existing manager cannot bypass the flag.
+        entry_with_policy(&self.store, account, !siwc_keychain_disabled())
     }
 
     fn load_host_id(&self) -> Result<Option<String>, OpenAiSiwcError> {
@@ -192,6 +189,19 @@ fn profile_account(reference: &CredentialRef) -> String {
     format!("profile:{}", reference.as_str())
 }
 
+fn entry_with_policy(
+    store: &Arc<keyring_core::api::CredentialStore>,
+    account: &str,
+    allow_keychain: bool,
+) -> Result<keyring_core::Entry, OpenAiSiwcError> {
+    if !allow_keychain || account.is_empty() {
+        return Err(OpenAiSiwcError::Other);
+    }
+    store
+        .build(KEYCHAIN_SERVICE, account, None)
+        .map_err(OpenAiSiwcError::from_keyring_error)
+}
+
 /// Provider-owned SIWC sign-in, token refresh and Keychain persistence.
 #[derive(Clone)]
 pub struct OpenAiSiwcSessionManager {
@@ -209,21 +219,8 @@ struct ManagerInner {
     test_lock_root: Option<Arc<tempfile::TempDir>>,
 }
 
-type ProfileLock = AsyncMutex<u64>;
-static PROFILE_LOCKS: OnceLock<Mutex<HashMap<String, Arc<ProfileLock>>>> = OnceLock::new();
-
 fn profile_lock(reference: &CredentialRef) -> Arc<ProfileLock> {
-    let registry = PROFILE_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut locks = registry
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let key = profile_account(reference);
-    if let Some(lock) = locks.get(&key) {
-        return Arc::clone(lock);
-    }
-    let lock = Arc::new(AsyncMutex::new(0));
-    locks.insert(key, Arc::clone(&lock));
-    lock
+    shared_profile_lock(&profile_account(reference))
 }
 
 #[derive(Clone)]
@@ -261,7 +258,7 @@ impl OpenAiSiwcSessionManager {
     /// # Errors
     /// Returns an error when the Keychain store or HTTP client cannot be initialized.
     pub fn new_with_lock_root(lock_root: impl Into<PathBuf>) -> Result<Self, OpenAiSiwcError> {
-        if std::env::var_os("HULL_DISABLE_OPENAI_SIWC_KEYCHAIN").is_some() {
+        if siwc_keychain_disabled() {
             return Err(OpenAiSiwcError::Other);
         }
         let store = KeychainOpenAiSiwcStore::new()?;
@@ -410,7 +407,7 @@ impl OpenAiSiwcSessionManager {
         if !response.token_type.eq_ignore_ascii_case("bearer") {
             return Err(OpenAiSiwcError::Other);
         }
-        let grants = parse_scopes(&response.scope);
+        let grants = parse_scope_tokens(&response.scope).into_iter().collect();
         require_plan_scopes(&grants)?;
         let identity = self
             .validate_id_token(&response.id_token, &client_id, &attempt.nonce)
@@ -531,7 +528,7 @@ impl OpenAiSiwcSessionManager {
             return Err(OpenAiSiwcError::Other);
         }
         if let Some(scopes) = response.scope.as_deref() {
-            let scopes = parse_scopes(scopes);
+            let scopes = parse_scope_tokens(scopes).into_iter().collect();
             require_plan_scopes(&scopes)?;
             profile.scopes = scopes.into_iter().collect();
         }
@@ -858,10 +855,6 @@ fn random_host_id() -> Result<String, OpenAiSiwcError> {
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     Ok(format!("urn:uuid:{}", uuid::Uuid::from_bytes(bytes)))
-}
-
-fn parse_scopes(scopes: &str) -> BTreeSet<String> {
-    scopes.split_ascii_whitespace().map(str::to_owned).collect()
 }
 
 fn require_plan_scopes(scopes: &BTreeSet<String>) -> Result<(), OpenAiSiwcError> {

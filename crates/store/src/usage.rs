@@ -3,7 +3,7 @@ use super::{
     parse_id, payload_hash, replay_receipt, save_receipt,
 };
 use hull_core::{
-    Actor, AggregateId, AttemptRouteSnapshot, CommandId, DomainEvent, OwnerFence, UsageRecord,
+    Actor, AggregateId, AttemptRouteSnapshot, CommandId, DomainEvent, SeatId, UsageRecord,
     UsageStatus,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -23,9 +23,9 @@ impl Store {
         &self,
         command_id: CommandId,
         usage: UsageRecord,
-        attempt_fence: OwnerFence,
+        attempt_owner: SeatId,
     ) -> Result<CommitReceipt, StoreError> {
-        let payload_hash = payload_hash("record_usage", &(&usage, attempt_fence))?;
+        let payload_hash = payload_hash("record_usage", &(&usage, attempt_owner))?;
         if usage.report_key.trim().is_empty()
             || (usage.status == UsageStatus::Unknown
                 && (usage.tokens.is_some() || usage.cost.is_some()))
@@ -45,12 +45,12 @@ impl Store {
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()?;
-            let Some((route_json, attempt_owner)) = attempt_row else {
+            let Some((route_json, attempt_owner_from_store)) = attempt_row else {
                 return Err(StoreError::AttemptNotFound);
             };
             let route: AttemptRouteSnapshot = serde_json::from_str(&route_json)?;
-            let attempt_owner = parse_id::<hull_core::SeatId>(&attempt_owner)?;
-            if attempt_fence.seat != attempt_owner || usage.seat != attempt_owner {
+            let attempt_owner_from_store = parse_id::<SeatId>(&attempt_owner_from_store)?;
+            if attempt_owner != attempt_owner_from_store || usage.seat != attempt_owner_from_store {
                 return Err(StoreError::WrongOwner);
             }
             if usage.route.provider != route.provider || usage.route.model != route.model {

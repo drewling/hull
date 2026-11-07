@@ -23,7 +23,6 @@ Follow [mission PROGRESS](PROGRESS.md): Slice 14 is first, then open V1 acceptan
 - Project Home #581: separate the working/idle divider from the next status dot and capture or verify the status-chip tooltip. Owner: ui-impl-2, UI.
 - Model picker unavailable saved row: consider normal text ink and shorter copy, “No host default route configured.” Owner: ui-impl-2, UI.
 - Resume model catalog integration after the quality pass: uncapped Anthropic defaults to 4096; cover unknown-model fallback/logging, OpenAI no-cap behavior and the separately authorized Haiku proof (#597). Owner: core-qa, product.
-- Remove duplicate first-load transcript messages, “Loading transcript” and “Loading transcript entries” (#599). Owner: ui-impl, UI.
 - Adopt shared list rows/stepping/age formatting in Learned (#635), replace remaining hand-rolled shell focus-cycle/seat-index clamps (#635), and restyle passive Hull/seat chips as metadata unless actionable (#650). Owners: ui-impl and ui-impl-2, UI.
 - Extend shared loading/empty/error states to project home and seat view; Inbox uses them, and #643 covers Routines only (#635/#643). Owner: ui-impl, UI.
 - Project Home #977: place startup errors as page content and keep an actionable next step when Retry fails. Owner: design-designer, UI.

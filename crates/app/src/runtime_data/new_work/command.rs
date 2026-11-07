@@ -193,6 +193,18 @@ impl NewWorkComposer {
             self.submit_routine_intent(project, draft.ask, draft.seat, cx);
             return;
         }
+        let explicit_seat_selected = draft
+            .seat
+            .is_some_and(|seat| self.status.seats.iter().any(|item| item.seat == seat));
+        if let Some(reason) = super::unavailable_model_send_blocker(
+            picker.chip_state(),
+            false,
+            explicit_seat_selected,
+        ) {
+            self.status.error = Some(reason.to_owned());
+            cx.notify();
+            return;
+        }
         if self.model_picker_seat().is_none()
             && let Some(reason) = self.data.default_route_presentation().disabled_reason
         {

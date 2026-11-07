@@ -88,6 +88,7 @@ impl DecisionsView {
                 recording_cancel_visibility:
                     crate::voice_controls::RecordingCancelVisibility::Visible,
                 status,
+                new_work_recording_presentation: false,
                 disabled_reason: (!can_record)
                     .then(|| "Voice input is unavailable for this question".to_owned()),
                 shortcut,

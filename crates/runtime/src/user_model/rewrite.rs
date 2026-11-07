@@ -476,18 +476,10 @@ fn build_revision(
     let parsed: RewriteOutput =
         serde_json::from_str(text).map_err(|_| RuntimeError::InvalidUserModelRewriteOutput)?;
     let evidence_ids: Vec<_> = episodes.iter().map(EvidenceEpisode::id).collect();
-    let evidence_set: HashSet<_> = evidence_ids.iter().copied().collect();
     let mut beliefs = Vec::with_capacity(parsed.beliefs.len());
     for belief in parsed.beliefs {
         let supporting = indices_to_ids(&belief.supporting, &evidence_ids)?;
         let counterexamples = indices_to_ids(&belief.counterexamples, &evidence_ids)?;
-        if supporting
-            .iter()
-            .chain(&counterexamples)
-            .any(|id| !evidence_set.contains(id))
-        {
-            return Err(RuntimeError::InvalidUserModelRewriteOutput);
-        }
         beliefs.push(
             ConditionalBelief::new(ConditionalBeliefInput {
                 dimension: belief.dimension,

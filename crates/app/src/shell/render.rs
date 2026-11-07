@@ -142,6 +142,10 @@ impl Render for AppShell {
         if let Some(composer) = &self.new_work {
             root = root.child(composer.clone());
         }
+        #[cfg(feature = "offscreen-capture")]
+        if let Some(composer) = &self.capture_new_work_recording {
+            root = root.child(composer.clone());
+        }
         if self.palette.is_open() {
             root = root.child(app_shell_palette_overlay(
                 &self.palette,
@@ -152,7 +156,11 @@ impl Render for AppShell {
                 &self.palette_scroll_handle,
             ));
         }
-        if let Some(notice) = &self.new_work_notice {
+        #[cfg(feature = "offscreen-capture")]
+        let show_new_work_notice = self.capture_new_work_recording.is_none();
+        #[cfg(not(feature = "offscreen-capture"))]
+        let show_new_work_notice = true;
+        if show_new_work_notice && let Some(notice) = &self.new_work_notice {
             root = root.child(new_work_started_notice(notice, &theme));
         }
         if self.rename_project.is_some() {
@@ -247,6 +255,17 @@ impl AppShell {
             .font_family(".AppleSystemUIFont");
 
         if layout.sidebar_visible {
+            let selected_project = self
+                .runtime_data
+                .as_ref()
+                .map(RuntimeProjectData::project)
+                .or_else(|| {
+                    if self.capture_mode {
+                        self.project_items.first().map(|project| project.id)
+                    } else {
+                        None
+                    }
+                });
             body = body.child(sidebar(
                 window,
                 cx,
@@ -254,7 +273,7 @@ impl AppShell {
                 layout.narrow,
                 &self.snapshot,
                 &self.project_items,
-                self.runtime_data.as_ref().map(RuntimeProjectData::project),
+                selected_project,
                 self.project_home.as_ref(),
                 self.project_list_loading,
                 self.project_list_error,
@@ -283,7 +302,7 @@ impl AppShell {
                 project_switcher_header(
                     self.snapshot.project_name.as_deref().unwrap_or("Hull"),
                     &self.project_items,
-                    self.runtime_data.as_ref().map(RuntimeProjectData::project),
+                    selected_project,
                     layout.sidebar_width,
                     self.project_command_task.is_some(),
                     self.ui.switcher_open,

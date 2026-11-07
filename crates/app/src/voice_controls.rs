@@ -16,17 +16,18 @@ use gpui_component::{
 use crate::{
     composer_pill::{ComposerPillFocusHandles, Listener},
     theme::{
-        COMPOSER_ACTION_SIZE, CONTROL_RADIUS, HULL_SPINNER_INLINE_SIZE, ICON_SIZE_SM, META_SIZE,
-        Theme, spacing,
+        COMPOSER_ACTION_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, HULL_SPINNER_INLINE_SIZE,
+        ICON_SIZE_SM, META_SIZE, Theme, spacing,
     },
 };
 
 mod fixture;
-#[cfg(debug_assertions)]
-pub(crate) use fixture::capture_fixture_busy;
 #[cfg(test)]
 pub(crate) use fixture::run_capture_fixture_child;
-pub(crate) use fixture::{capture_fixture_active, capture_fixture_state, simulated_marker};
+pub(crate) use fixture::{
+    capture_fixture_active, capture_fixture_elapsed_seconds, capture_fixture_state,
+    simulated_marker,
+};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum DictateKeyPhase {
@@ -152,6 +153,10 @@ pub(crate) fn voice_toggle_action(state: VoiceControlState) -> VoiceToggleAction
     }
 }
 
+pub(crate) fn format_recording_elapsed(elapsed: std::time::Duration) -> String {
+    format!("{}:{:02}", elapsed.as_secs() / 60, elapsed.as_secs() % 60)
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct VoiceControlHandlers {
     pub record: Option<Listener>,
@@ -169,6 +174,7 @@ pub(crate) struct VoiceControlProps<'a> {
     pub status_source: VoiceStatusSource,
     pub recording_cancel_visibility: RecordingCancelVisibility,
     pub status: Option<String>,
+    pub new_work_recording_presentation: bool,
     pub disabled_reason: Option<String>,
     pub shortcut: Option<String>,
     pub handlers: &'a VoiceControlHandlers,
@@ -267,21 +273,51 @@ fn record_tooltip(reason: &str, shortcut: Option<&str>, enabled: bool) -> String
     }
 }
 
+fn dictate_button_presentation(
+    button: Button,
+    props: &VoiceControlProps<'_>,
+    new_work_dictate: bool,
+) -> Button {
+    if !new_work_dictate {
+        return button.size(px(COMPOSER_ACTION_SIZE));
+    }
+    let button = button
+        .label("Dictate")
+        .small()
+        .h(px(CONTROL_HEIGHT_SM))
+        .px(px(spacing::SM))
+        .gap(px(spacing::XS));
+    if let Some(shortcut) = props.shortcut.clone() {
+        button.child(
+            div()
+                .text_size(px(META_SIZE))
+                .text_color(props.theme.text_muted)
+                .child(shortcut),
+        )
+    } else {
+        button
+    }
+}
+
+fn voice_button_tooltip(
+    props: &VoiceControlProps<'_>,
+    tooltip: String,
+    show_shortcut: bool,
+) -> String {
+    if show_shortcut {
+        record_tooltip(&tooltip, props.shortcut.as_deref(), props.record_enabled)
+    } else {
+        tooltip
+    }
+}
+
 fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyElement> {
     let handler = spec.handler.clone();
     if handler.is_none() && !props.preview.is_simulated() {
         return None;
     }
     let id = format!("{}.{}", props.id_prefix, spec.suffix);
-    let tooltip = if spec.show_shortcut {
-        record_tooltip(
-            &spec.tooltip,
-            props.shortcut.as_deref(),
-            props.record_enabled,
-        )
-    } else {
-        spec.tooltip
-    };
+    let tooltip = voice_button_tooltip(props, spec.tooltip, spec.show_shortcut);
     let active_handler = if props.preview.is_simulated()
         || (spec.suffix == "voice-record" && !props.record_enabled)
     {
@@ -295,23 +331,30 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         (Some(reason), "voice-record") => format!("{} unavailable: {reason}", spec.label),
         _ => spec.label.to_owned(),
     };
-    let mut control = Button::new(id.clone())
-        .debug_selector(move || selector)
-        .accessibility_id(id.clone())
-        .accessibility_label(accessibility_label)
-        .icon(spec.icon)
-        .size(px(COMPOSER_ACTION_SIZE))
-        .border_1()
-        .border_color(props.theme.border)
-        .rounded(px(CONTROL_RADIUS))
-        .tab_stop(spec.focus.is_none())
-        .when(spec.suffix == "voice-record", |button| {
-            button.disabled(!props.record_enabled)
-        })
-        .when(props.preview.is_simulated(), |button| button.disabled(true))
-        .when_some(active_handler, |button, handler| {
-            button.on_click(move |event, window, cx| handler(event, window, cx))
-        });
+    let new_work_stop = props.new_work_recording_presentation && spec.suffix == "voice-stop";
+    let new_work_dictate = props.new_work_recording_presentation && spec.suffix == "voice-record";
+    let mut control = dictate_button_presentation(
+        Button::new(id.clone())
+            .debug_selector(move || selector)
+            .accessibility_id(id.clone())
+            .accessibility_label(accessibility_label)
+            .icon(spec.icon),
+        props,
+        new_work_dictate,
+    )
+    .border_1()
+    .border_color(props.theme.border)
+    .rounded(px(CONTROL_RADIUS))
+    .tab_stop(spec.focus.is_none())
+    .when(spec.suffix == "voice-record", |button| {
+        button.disabled(!props.record_enabled)
+    })
+    .when(props.preview.is_simulated() && !new_work_stop, |button| {
+        button.disabled(true)
+    })
+    .when_some(active_handler, |button, handler| {
+        button.on_click(move |event, window, cx| handler(event, window, cx))
+    });
     if spec.suffix == "voice-record"
         && props.record_enabled
         && !props.preview.is_simulated()
@@ -335,6 +378,9 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
     } else {
         control.ghost()
     };
+    if new_work_stop {
+        control = control.danger().text_color(props.theme.bg);
+    }
     if let Some(focus) = spec.focus.as_ref() {
         control = control.track_focus(focus);
     }
@@ -342,7 +388,9 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         control = control.text_color(color);
     }
     let tooltip_id = format!("{id}.tooltip");
-    let control = if spec.suffix == "voice-record" && !props.record_enabled {
+    let control = if props.preview.is_simulated()
+        || (spec.suffix == "voice-record" && !props.record_enabled)
+    {
         div()
             .id(tooltip_id)
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
@@ -623,11 +671,16 @@ fn render_cancel_control(props: &VoiceControlProps<'_>, recording: bool) -> Opti
 }
 
 fn render_stop_control(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
+    let new_work = props.new_work_recording_presentation;
     render_button(
         props,
         ButtonSpec {
             suffix: "voice-stop",
-            label: "Stop and transcribe",
+            label: if new_work {
+                "Stop recording"
+            } else {
+                "Stop and transcribe"
+            },
             icon: IconName::Square,
             handler: props.handlers.stop.clone(),
             focus: props.stop_focus.cloned().or_else(|| {
@@ -635,8 +688,16 @@ fn render_stop_control(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
                     .focus_handles
                     .map(|handles| handles.voice_stop.clone())
             }),
-            tooltip: "Stop and transcribe".into(),
-            icon_color: Some(props.theme.accent),
+            tooltip: if new_work {
+                "Stop recording (Esc)".into()
+            } else {
+                "Stop and transcribe".into()
+            },
+            icon_color: Some(if new_work {
+                props.theme.bg
+            } else {
+                props.theme.accent
+            }),
             show_shortcut: false,
             primary: true,
             pointer_started: None,
@@ -656,10 +717,16 @@ fn render_recording_controls(
         .flex()
         .items_center()
         .justify_center()
-        .border_1()
-        .border_color(props.theme.accent)
-        .rounded(px(CONTROL_RADIUS))
-        .text_color(props.theme.accent)
+        .when(!props.new_work_recording_presentation, |indicator| {
+            indicator
+                .border_1()
+                .border_color(props.theme.accent)
+                .rounded(px(CONTROL_RADIUS))
+                .text_color(props.theme.accent)
+        })
+        .when(props.new_work_recording_presentation, |indicator| {
+            indicator.text_color(props.theme.text_muted)
+        })
         .role(gpui::Role::Status)
         .aria_label("Recording")
         .child(Icon::new(IconName::Mic).size(px(ICON_SIZE_SM)))
@@ -724,6 +791,12 @@ mod tests {
             record_tooltip("Dictate", Some("⌘⇧D"), true),
             "Dictate · ⌘⇧D"
         );
+    }
+
+    #[test]
+    fn recording_elapsed_uses_minute_and_second_digits() {
+        assert_eq!(format_recording_elapsed(Duration::from_secs(7)), "0:07");
+        assert_eq!(format_recording_elapsed(Duration::from_secs(125)), "2:05");
     }
 
     #[test]

@@ -20,7 +20,7 @@ pub(crate) fn status_chip(
         AppSeatStatus::Waiting => "Seat is waiting.",
         AppSeatStatus::Idle => "Seat is idle.",
         AppSeatStatus::Failed => "The seat's latest run failed.",
-        AppSeatStatus::Stale => "The seat's status may be out of date.",
+        AppSeatStatus::Stale => "This seat hasn't checked in recently.",
         AppSeatStatus::Unknown => "Seat status is unavailable.",
     };
     status_chip_with_label(status, status.label(), description, id, theme, false)
@@ -35,7 +35,7 @@ pub(crate) fn status_chip_with_label(
     accent: bool,
 ) -> impl IntoElement {
     let mark_color = theme.status_mark_color(status, theme.increase_contrast);
-    div()
+    let chip = div()
         .id(id)
         .h(px(CHIP_HEIGHT))
         .px(px(spacing::SM))
@@ -59,5 +59,11 @@ pub(crate) fn status_chip_with_label(
                 .bg(mark_color),
         )
         .child(label)
-        .tooltip(move |window, cx| Tooltip::new(description).build(window, cx))
+        .role(gpui::Role::Status);
+    let chip = if status == AppSeatStatus::Stale {
+        chip.aria_label(format!("{label}. {description}"))
+    } else {
+        chip.aria_label(label).aria_description(description)
+    };
+    chip.tooltip(move |window, cx| Tooltip::new(description).build(window, cx))
 }

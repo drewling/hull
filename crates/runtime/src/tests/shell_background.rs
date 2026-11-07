@@ -1,6 +1,6 @@
 use super::*;
 use futures_util::stream;
-use hull_core::ProviderCallId;
+use hull_core::{Generation, OwnerFence, ProviderCallId};
 
 #[derive(Clone)]
 enum Script {
@@ -277,7 +277,10 @@ async fn background_shell_can_be_read_and_cancelled_without_waiting_for_process_
         let observed = observed.lock().unwrap();
         assert_eq!(observed.len(), 3);
         let started = task_json(&observed[0]).unwrap();
-        assert_eq!(started["status"], "running");
+        assert!(matches!(
+            started["status"].as_str(),
+            Some("queued" | "running")
+        ));
         let read = task_json(&observed[1]).unwrap();
         assert_eq!(read["status"], "running");
         assert!(read["output"].as_str().unwrap().contains("ready"));
@@ -285,6 +288,83 @@ async fn background_shell_can_be_read_and_cancelled_without_waiting_for_process_
         assert_eq!(cancelled["status"], "cancelled");
         assert_eq!(cancelled["cleanup_complete"], true);
     }
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn background_shell_queues_beyond_active_capacity_and_cancels_by_task_id() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    let runtime = runtime_with_shell(
+        root.path(),
+        Arc::new(ShellToolProvider {
+            calls: calls.clone(),
+            script: Script::StartReadCancel,
+            observed: observed.clone(),
+            task_id: Arc::new(Mutex::new(None)),
+        }),
+    );
+    create_project_and_task(&runtime, &project_root, project, seat, task).await;
+
+    let shell_tasks = runtime.inner.shell_tasks.clone();
+    let blocker_run = RunId::new();
+    let blocker_owner = OwnerFence::new(seat, Generation::FIRST);
+    let mut blockers = Vec::new();
+    for _ in 0..shell::MAX_ACTIVE_TASKS {
+        let blocker = shell_tasks
+            .start(project, blocker_owner, blocker_run)
+            .expect("register active blocker");
+        let permit = shell_tasks
+            .acquire_active_slot(&blocker.cancellation)
+            .await
+            .expect("acquire active blocker slot");
+        shell_tasks
+            .mark_running(&blocker.id, permit)
+            .expect("start active blocker");
+        blockers.push(blocker);
+    }
+
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        runtime.submit(generate_shell_command(project, seat, task, RunId::new())),
+    )
+    .await
+    .expect("queued task remains responsive to read and cancel")
+    .unwrap();
+
+    assert_eq!(calls.load(Ordering::SeqCst), 4);
+    assert!(!project_root.join("launches.txt").exists());
+    {
+        let observed = observed.lock().unwrap();
+        assert_eq!(observed.len(), 3);
+        let started = task_json(&observed[0]).unwrap();
+        assert_eq!(started["status"], "queued");
+        let read = task_json(&observed[1]).unwrap();
+        assert_eq!(read["task_id"], started["task_id"]);
+        assert_eq!(read["status"], "queued");
+        let cancelled = task_json(&observed[2]).unwrap();
+        assert_eq!(cancelled["task_id"], started["task_id"]);
+        assert_eq!(cancelled["status"], "cancelled");
+    }
+
+    for blocker in &blockers {
+        shell_tasks.finish(
+            &blocker.id,
+            shell::ShellTaskCompletion {
+                status: "completed",
+                exit_code: None,
+                detail: None,
+                cleanup_complete: Some(true),
+            },
+        );
+    }
+    shell_tasks.finish_run(blocker_run).await;
+    drop(blockers);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

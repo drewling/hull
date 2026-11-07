@@ -1,4 +1,4 @@
-use crate::{Runtime, RuntimeError, StoreError};
+use crate::{Runtime, RuntimeError, StoreError, tools::tool_error as error};
 use hull_core::{
     AttemptId, CommandId, ContentBlock, ProjectRelativePath, RunContext, ToolCall, ToolOutcome,
 };
@@ -127,13 +127,6 @@ fn success(receipt: SeatWorkingDirectoryReceipt) -> ToolOutcome {
                 saved.revision
             ),
         }],
-    }
-}
-
-fn error(code: &str, message: &str) -> ToolOutcome {
-    ToolOutcome::Error {
-        code: code.to_owned(),
-        message: message.to_owned(),
     }
 }
 

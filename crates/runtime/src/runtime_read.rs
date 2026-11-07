@@ -4,8 +4,8 @@ use super::{
     Actor, DecisionHistoryCursor, DecisionHistoryPage, DecisionId, DecisionInboxCursor,
     DecisionInboxFilter, DecisionInboxPage, DecisionOutboxCursor, DecisionOutboxPage,
     DecisionReadContext, EventCursor, EventPage, ProjectEventSubscription, ProjectId,
-    ProjectListPage, ProjectMissionSnapshot, ProjectRoster, RunId, Runtime, RuntimeError, SeatId,
-    SnapshotWithCursor, StoreError, TaskId,
+    ProjectListPage, ProjectMissionSnapshot, ProjectRoster, ProjectSeatCursor, ProjectSeatPage,
+    RunId, Runtime, RuntimeError, SeatId, SnapshotWithCursor, StoreError, TaskId,
 };
 use hull_core::DecisionSnapshot;
 use std::path::PathBuf;
@@ -133,6 +133,22 @@ impl Runtime {
     ) -> Result<ProjectRoster, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.project_roster(project, limit))
+            .await
+    }
+
+    /// Reads one bounded page from the project's initial seat set.
+    ///
+    /// # Errors
+    /// Returns a Store error if the project, limit, or continuation cursor is invalid, and a
+    /// Runtime error if shutdown or Store worker admission prevents the read.
+    pub async fn project_seat_page(
+        &self,
+        project: ProjectId,
+        after: Option<ProjectSeatCursor>,
+        limit: usize,
+    ) -> Result<ProjectSeatPage, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_call(move |store| store.project_seat_page(project, after.as_ref(), limit))
             .await
     }
 

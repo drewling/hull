@@ -1,7 +1,7 @@
 use std::{
     collections::BTreeSet,
     fs::{self, File},
-    io::{Read, Seek, SeekFrom, Write},
+    io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
 
@@ -22,42 +22,6 @@ const ADD: &str = "*** Add File: ";
 const UPDATE: &str = "*** Update File: ";
 const DELETE: &str = "*** Delete File: ";
 const END_OF_FILE: &str = "*** End of File";
-const MAX_BEFORE_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-enum Operation {
-    Add {
-        path: ProjectRelativePath,
-        lines: Vec<String>,
-    },
-    Update {
-        path: ProjectRelativePath,
-        hunks: Vec<Hunk>,
-    },
-    Delete {
-        path: ProjectRelativePath,
-    },
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct Hunk {
-    section: Option<String>,
-    lines: Vec<HunkLine>,
-    end_of_file: bool,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-enum HunkLine {
-    Context(String),
-    Remove(String),
-    Add(String),
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct SourceLine {
-    text: String,
-    ending: String,
-}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct PlannedFileChange {
@@ -74,7 +38,6 @@ struct StreamPlannedFileChange {
 
 struct PlannedAfter<T> {
     content: T,
-    bytes: u64,
 }
 
 #[derive(Clone, Debug, Eq, Error, PartialEq)]
@@ -91,12 +54,8 @@ pub(crate) enum ApplyPatchError {
     InvalidContext,
     #[error("patch operation does not match the file state")]
     InvalidFileState,
-    #[error("an existing project file is larger than the 8 MiB undo snapshot limit")]
-    BeforeImageTooLarge,
     #[error("project files could not be staged safely")]
     FilesystemFailure,
-    #[error("patch or resulting file exceeds the 8 MiB limit")]
-    PatchTooLarge,
 }
 
 struct CapturedSnapshot {
@@ -233,6 +192,7 @@ impl Runtime {
 
         let planned_count = planned.len();
         let mut applied = Vec::with_capacity(planned_count);
+        let mut undo_unavailable = false;
         for (index, change) in planned.into_iter().enumerate() {
             if cancellation.is_cancelled() {
                 self.discard_patch_captures(project, context, &captures[index..])
@@ -290,8 +250,9 @@ impl Runtime {
             let seat = context.fence().seat;
             let tool_round = context.tool_round;
             let fence = context.fence();
-            let completion = self
-                .store_call(move |store| {
+            let capture = &captures[index].capture;
+            let completion = if capture.snapshot_available && !undo_unavailable {
+                self.store_call(move |store| {
                     store.complete_project_mutation_snapshots(
                         project,
                         run,
@@ -301,7 +262,17 @@ impl Runtime {
                         fence,
                     )
                 })
-                .await;
+                .await
+            } else if capture.undo_unavailable_on_install && !undo_unavailable {
+                self.store_call(move |store| {
+                    store.mark_project_mutation_undo_unavailable(
+                        project, run, seat, tool_round, fence,
+                    )
+                })
+                .await
+            } else {
+                Ok(())
+            };
             if completion.is_err() {
                 self.discard_patch_captures(project, context, &captures[index..])
                     .await;
@@ -315,11 +286,18 @@ impl Runtime {
                     ),
                 };
             }
+            undo_unavailable |= capture.undo_unavailable_on_install || !capture.snapshot_available;
         }
 
         ToolOutcome::Success {
             content: vec![ContentBlock::Text {
-                text: format!("Applied patch to {planned_count} project files."),
+                text: if undo_unavailable {
+                    format!(
+                        "Applied patch to {planned_count} project files. Undo is unavailable for this tool round because a complete before-image was not retained."
+                    )
+                } else {
+                    format!("Applied patch to {planned_count} project files.")
+                },
             }],
         }
     }
@@ -360,7 +338,7 @@ impl Runtime {
                         .await;
                     return Err(match error {
                         crate::RuntimeError::Store(StoreError::ProjectMutationFileTooLarge) => {
-                            "patch refused: an existing file is larger than the 8 MiB undo snapshot limit".into()
+                            "undo snapshot could not be captured for an existing file".into()
                         }
                         error => error.to_string(),
                     });
@@ -377,15 +355,6 @@ impl Runtime {
                     "{} changed while the patch was being prepared",
                     change.path
                 ));
-            }
-            if !capture.snapshot_available {
-                captures.push(CapturedSnapshot {
-                    path: change.path.clone(),
-                    capture,
-                });
-                self.discard_patch_captures(project, context, &captures)
-                    .await;
-                return Err("patch refused because undo snapshot retention is unavailable".into());
             }
             captures.push(CapturedSnapshot {
                 path: change.path.clone(),
@@ -540,9 +509,6 @@ fn plan_patch_with_after<T, U>(
         Option<PlannedAfter<T>>,
     ) -> Result<U, ApplyPatchError>,
 ) -> Result<Vec<U>, ApplyPatchError> {
-    if patch_text.len() as u64 > MAX_BEFORE_IMAGE_BYTES {
-        return Err(ApplyPatchError::PatchTooLarge);
-    }
     let operations = parse_patch(patch_text)?;
     let mut seen = BTreeSet::new();
     let mut changes = Vec::with_capacity(operations.len());
@@ -567,12 +533,6 @@ fn plan_patch_with_after<T, U>(
             _ => {}
         }
         let after = build_after(&operation, before.as_deref())?;
-        if after
-            .as_ref()
-            .is_some_and(|planned| planned.bytes > MAX_BEFORE_IMAGE_BYTES)
-        {
-            return Err(ApplyPatchError::PatchTooLarge);
-        }
         changes.push(keep_change(path, before, after)?);
     }
     Ok(changes)
@@ -586,7 +546,7 @@ fn spool_patch_after(
         return Ok(None);
     }
     let mut spool = tempfile::tempfile().map_err(|_| ApplyPatchError::FilesystemFailure)?;
-    let bytes = match operation {
+    match operation {
         Operation::Add { lines, .. } => write_added_lines(lines, &mut spool)?,
         Operation::Update { hunks, .. } => write_hunks(
             before.ok_or(ApplyPatchError::InvalidFileState)?,
@@ -594,272 +554,11 @@ fn spool_patch_after(
             &mut spool,
         )?,
         Operation::Delete { .. } => return Ok(None),
-    };
+    }
     spool
         .seek(SeekFrom::Start(0))
         .map_err(|_| ApplyPatchError::FilesystemFailure)?;
-    Ok(Some(PlannedAfter {
-        content: spool,
-        bytes,
-    }))
-}
-
-fn parse_patch(patch_text: &str) -> Result<Vec<Operation>, ApplyPatchError> {
-    let mut lines: Vec<&str> = patch_text.lines().collect();
-    if lines.first().copied() != Some(BEGIN) || lines.last().copied() != Some(END) {
-        return Err(ApplyPatchError::InvalidPatch("missing patch boundary"));
-    }
-    lines.remove(0);
-    lines.pop();
-    if lines.is_empty() {
-        return Err(ApplyPatchError::InvalidPatch("patch has no operations"));
-    }
-
-    let mut operations = Vec::new();
-    let mut index = 0;
-    while index < lines.len() {
-        let header = lines[index];
-        index += 1;
-        if let Some(path) = header.strip_prefix(ADD) {
-            let path = parse_path(path)?;
-            let mut added = Vec::new();
-            while index < lines.len() && !is_operation_header(lines[index]) {
-                let Some(line) = lines[index].strip_prefix('+') else {
-                    return Err(ApplyPatchError::InvalidPatch("add lines must begin with +"));
-                };
-                added.push(line.to_owned());
-                index += 1;
-            }
-            operations.push(Operation::Add { path, lines: added });
-        } else if let Some(path) = header.strip_prefix(UPDATE) {
-            let path = parse_path(path)?;
-            let mut hunks = Vec::new();
-            let mut current: Option<Hunk> = None;
-            while index < lines.len() && !is_operation_header(lines[index]) {
-                let line = lines[index];
-                if line == "@@" || line.starts_with("@@ ") {
-                    if let Some(hunk) = current.take() {
-                        hunks.push(hunk);
-                    }
-                    current = Some(Hunk {
-                        section: line.strip_prefix("@@ ").map(str::to_owned),
-                        lines: Vec::new(),
-                        end_of_file: false,
-                    });
-                } else if line == END_OF_FILE {
-                    let hunk = current
-                        .as_mut()
-                        .ok_or(ApplyPatchError::InvalidPatch("EOF marker outside a hunk"))?;
-                    hunk.end_of_file = true;
-                } else {
-                    let hunk = current
-                        .as_mut()
-                        .ok_or(ApplyPatchError::InvalidPatch("change line outside a hunk"))?;
-                    let (prefix, body) = line
-                        .split_at_checked(1)
-                        .ok_or(ApplyPatchError::InvalidPatch("empty change line"))?;
-                    match prefix {
-                        " " => hunk.lines.push(HunkLine::Context(body.to_owned())),
-                        "-" => hunk.lines.push(HunkLine::Remove(body.to_owned())),
-                        "+" => hunk.lines.push(HunkLine::Add(body.to_owned())),
-                        _ => return Err(ApplyPatchError::InvalidPatch("unknown hunk line prefix")),
-                    }
-                }
-                index += 1;
-            }
-            if let Some(hunk) = current {
-                hunks.push(hunk);
-            }
-            if hunks.is_empty() {
-                return Err(ApplyPatchError::InvalidPatch("update has no hunks"));
-            }
-            operations.push(Operation::Update { path, hunks });
-        } else if let Some(path) = header.strip_prefix(DELETE) {
-            let path = parse_path(path)?;
-            if index < lines.len() && !is_operation_header(lines[index]) {
-                return Err(ApplyPatchError::InvalidPatch("delete operation has a body"));
-            }
-            operations.push(Operation::Delete { path });
-        } else {
-            return Err(ApplyPatchError::InvalidPatch("unknown operation header"));
-        }
-    }
-    Ok(operations)
-}
-
-fn parse_path(raw: &str) -> Result<ProjectRelativePath, ApplyPatchError> {
-    ProjectRelativePath::new(raw.to_owned()).map_err(|_| ApplyPatchError::InvalidPath)
-}
-
-fn is_operation_header(line: &str) -> bool {
-    line.starts_with(ADD) || line.starts_with(UPDATE) || line.starts_with(DELETE)
-}
-
-fn write_hunks(
-    source: &[u8],
-    hunks: &[Hunk],
-    writer: &mut impl Write,
-) -> Result<u64, ApplyPatchError> {
-    let source = std::str::from_utf8(source).map_err(|_| ApplyPatchError::InvalidContext)?;
-    let (mut lines, newline) = split_source_lines(source);
-    let mut cursor = 0;
-
-    for hunk in hunks {
-        let old = hunk
-            .lines
-            .iter()
-            .filter_map(|line| match line {
-                HunkLine::Context(text) | HunkLine::Remove(text) => Some(text.as_str()),
-                HunkLine::Add(_) => None,
-            })
-            .collect::<Vec<_>>();
-        let section_start = if let Some(section) = &hunk.section {
-            let sections: Vec<usize> = (cursor..lines.len())
-                .filter(|index| lines[*index].text.contains(section))
-                .collect();
-            match sections.as_slice() {
-                [index] => index + 1,
-                _ => return Err(ApplyPatchError::InvalidContext),
-            }
-        } else {
-            cursor
-        };
-        let starts: Vec<usize> = if old.is_empty() {
-            vec![section_start.min(lines.len())]
-        } else if old.len() > lines.len().saturating_sub(section_start) {
-            Vec::new()
-        } else {
-            (section_start..=lines.len() - old.len())
-                .filter(|start| {
-                    lines[*start..*start + old.len()]
-                        .iter()
-                        .map(|line| line.text.as_str())
-                        .eq(old.iter().copied())
-                })
-                .collect()
-        };
-        if starts.len() != 1 {
-            return Err(ApplyPatchError::InvalidContext);
-        }
-        let start = starts[0];
-        if hunk.end_of_file && start + old.len() != lines.len() {
-            return Err(ApplyPatchError::InvalidContext);
-        }
-        let end = start + old.len();
-        let mut replacement = Vec::new();
-        let mut source_index = start;
-        let mut removed_ending: Option<String> = None;
-        for change in &hunk.lines {
-            match change {
-                HunkLine::Context(_) => {
-                    replacement.push(lines[source_index].clone());
-                    source_index += 1;
-                    removed_ending = None;
-                }
-                HunkLine::Remove(_) => {
-                    removed_ending = Some(lines[source_index].ending.clone());
-                    source_index += 1;
-                }
-                HunkLine::Add(text) => {
-                    let ending = removed_ending.clone().unwrap_or_else(|| {
-                        replacement
-                            .last()
-                            .map(|line: &SourceLine| line.ending.clone())
-                            .filter(|ending| !ending.is_empty())
-                            .or_else(|| {
-                                lines
-                                    .get(source_index)
-                                    .map(|line| line.ending.clone())
-                                    .filter(|ending| !ending.is_empty())
-                            })
-                            .unwrap_or_else(|| newline.to_owned())
-                    });
-                    replacement.push(SourceLine {
-                        text: text.clone(),
-                        ending,
-                    });
-                }
-            }
-        }
-        if old.is_empty()
-            && start == lines.len()
-            && let Some(previous) = lines.last_mut().filter(|line| line.ending.is_empty())
-        {
-            newline.clone_into(&mut previous.ending);
-        }
-        lines.splice(start..end, replacement);
-        cursor = start
-            + hunk
-                .lines
-                .iter()
-                .filter(|line| !matches!(line, HunkLine::Remove(_)))
-                .count();
-    }
-
-    let mut written = 0;
-    for line in lines {
-        write_patch_bytes(writer, line.text.as_bytes(), &mut written)?;
-        write_patch_bytes(writer, line.ending.as_bytes(), &mut written)?;
-    }
-    Ok(written)
-}
-
-fn write_added_lines(lines: &[String], writer: &mut impl Write) -> Result<u64, ApplyPatchError> {
-    let mut written = 0;
-    for (index, line) in lines.iter().enumerate() {
-        if index > 0 {
-            write_patch_bytes(writer, b"\n", &mut written)?;
-        }
-        write_patch_bytes(writer, line.as_bytes(), &mut written)?;
-    }
-    if !lines.is_empty() {
-        write_patch_bytes(writer, b"\n", &mut written)?;
-    }
-    Ok(written)
-}
-
-fn write_patch_bytes(
-    writer: &mut impl Write,
-    bytes: &[u8],
-    written: &mut u64,
-) -> Result<(), ApplyPatchError> {
-    let next = written
-        .checked_add(bytes.len() as u64)
-        .filter(|size| *size <= MAX_BEFORE_IMAGE_BYTES)
-        .ok_or(ApplyPatchError::PatchTooLarge)?;
-    writer
-        .write_all(bytes)
-        .map_err(|_| ApplyPatchError::FilesystemFailure)?;
-    *written = next;
-    Ok(())
-}
-
-fn split_source_lines(source: &str) -> (Vec<SourceLine>, &'static str) {
-    let newline = if source.contains("\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    };
-    let mut lines = Vec::new();
-    for raw in source.split_inclusive('\n') {
-        if let Some(text) = raw.strip_suffix("\r\n") {
-            lines.push(SourceLine {
-                text: text.to_owned(),
-                ending: "\r\n".to_owned(),
-            });
-        } else if let Some(text) = raw.strip_suffix('\n') {
-            lines.push(SourceLine {
-                text: text.to_owned(),
-                ending: "\n".to_owned(),
-            });
-        } else {
-            lines.push(SourceLine {
-                text: raw.to_owned(),
-                ending: String::new(),
-            });
-        }
-    }
-    (lines, newline)
+    Ok(Some(PlannedAfter { content: spool }))
 }
 
 fn read_project_file(
@@ -875,19 +574,10 @@ fn read_project_file(
     if metadata.file_type().is_symlink() || !metadata.is_file() {
         return Err(ApplyPatchError::InvalidPath);
     }
-    if metadata.len() > MAX_BEFORE_IMAGE_BYTES {
-        return Err(ApplyPatchError::BeforeImageTooLarge);
-    }
     let mut bytes = Vec::new();
     File::open(target)
-        .and_then(|file| {
-            file.take(MAX_BEFORE_IMAGE_BYTES + 1)
-                .read_to_end(&mut bytes)
-        })
+        .and_then(|mut file| file.read_to_end(&mut bytes))
         .map_err(|_| ApplyPatchError::FilesystemFailure)?;
-    if bytes.len() as u64 > MAX_BEFORE_IMAGE_BYTES {
-        return Err(ApplyPatchError::BeforeImageTooLarge);
-    }
     Ok(Some(bytes))
 }
 
@@ -976,223 +666,10 @@ fn apply_changes(
     Ok(applied)
 }
 
+mod parse;
+mod write;
+use parse::{Operation, parse_patch};
+use write::{write_added_lines, write_hunks};
+
 #[cfg(test)]
-mod tests {
-    use super::{
-        ApplyPatchError, MAX_BEFORE_IMAGE_BYTES, PlannedFileChange, read_project_file,
-        restore_project_mutation_snapshots, validate_patch,
-    };
-    use hull_core::{ContentHash, ProjectId, ProjectRelativePath, RunId, SeatId};
-    use hull_store::{ProjectMutationSnapshot, ProjectMutationSnapshotState};
-    use std::collections::BTreeMap;
-    use tempfile::TempDir;
-
-    fn path(value: &str) -> ProjectRelativePath {
-        ProjectRelativePath::new(value.to_owned()).unwrap()
-    }
-
-    #[tokio::test]
-    async fn undo_restores_clean_paths_and_reports_conflicts_per_path() {
-        let temporary = TempDir::new().unwrap();
-        let root = temporary.path().join("project");
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(root.join("clean.txt"), b"after").unwrap();
-        std::fs::write(root.join("conflict.txt"), b"later user edit").unwrap();
-        std::fs::write(root.join("created.txt"), b"created").unwrap();
-        let root_identity = std::fs::canonicalize(&root)
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        let run = RunId::new();
-        let snapshot =
-            |name: &str, before: Option<&[u8]>, after: Option<&[u8]>| ProjectMutationSnapshot {
-                project,
-                seat,
-                run,
-                tool_round: 1,
-                root_identity: root_identity.clone(),
-                path: path(name),
-                before_exists: before.is_some(),
-                before_bytes: before.map(<[u8]>::to_vec),
-                before_hash: before.map(ContentHash::sha256),
-                after_hash: after.map(ContentHash::sha256),
-                state: ProjectMutationSnapshotState::Installed,
-            };
-        let mut other_root = snapshot("other-root.txt", Some(b"before"), Some(b"after"));
-        other_root.root_identity = "another-project-folder".to_owned();
-        let snapshots = vec![
-            snapshot("clean.txt", Some(b"before"), Some(b"after")),
-            snapshot("conflict.txt", Some(b"old"), Some(b"written")),
-            snapshot("created.txt", None, Some(b"created")),
-            snapshot("deleted.txt", Some(b"deleted before"), None),
-            other_root,
-        ];
-
-        let report = restore_project_mutation_snapshots(root.clone(), snapshots)
-            .await
-            .unwrap();
-
-        assert_eq!(report.restored_paths.len(), 3);
-        assert_eq!(report.conflicts.len(), 2);
-        assert_eq!(report.conflicts[0].path, path("conflict.txt"));
-        assert_eq!(
-            report.conflicts[0].reason,
-            "file changed since this undo was saved"
-        );
-        assert_eq!(report.conflicts[1].path, path("other-root.txt"));
-        assert_eq!(
-            report.conflicts[1].reason,
-            "project folder changed since this undo was saved"
-        );
-        assert_eq!(std::fs::read(root.join("clean.txt")).unwrap(), b"before");
-        assert_eq!(
-            std::fs::read(root.join("conflict.txt")).unwrap(),
-            b"later user edit"
-        );
-        assert!(!root.join("created.txt").exists());
-        assert_eq!(
-            std::fs::read(root.join("deleted.txt")).unwrap(),
-            b"deleted before"
-        );
-    }
-
-    #[test]
-    fn validates_all_files_before_returning_any_changes() {
-        let files = BTreeMap::from([
-            ("a.txt".to_owned(), b"alpha\nbeta\n".to_vec()),
-            ("b.txt".to_owned(), b"one\ntwo\n".to_vec()),
-        ]);
-        let patch = "*** Begin Patch\n*** Update File: a.txt\n@@\n alpha\n-beta\n+BETA\n*** Update File: b.txt\n@@\n missing\n+replacement\n*** End Patch";
-
-        let result = validate_patch(patch, |file| Ok(files.get(file.as_str()).cloned()));
-
-        assert_eq!(result, Err(ApplyPatchError::InvalidContext));
-        assert_eq!(files["a.txt"], b"alpha\nbeta\n");
-    }
-
-    #[test]
-    fn applies_context_hunks_and_preserves_crlf_and_final_newline() {
-        let original = b"first\r\nsecond\r\nthird\r\n".to_vec();
-        let patch = "*** Begin Patch\n*** Update File: note.txt\n@@\n second\n-third\n+THIRD\n*** End Patch";
-
-        let changes = validate_patch(patch, |_| Ok(Some(original.clone()))).unwrap();
-
-        assert_eq!(
-            changes,
-            vec![PlannedFileChange {
-                path: path("note.txt"),
-                before: Some(original),
-                after: Some(b"first\r\nsecond\r\nTHIRD\r\n".to_vec()),
-            }]
-        );
-    }
-
-    #[test]
-    fn updating_a_hunk_preserves_each_context_lines_original_ending() {
-        let original = b"first\r\nsecond\nthird\r\n".to_vec();
-        let patch = "*** Begin Patch\n*** Update File: note.txt\n@@\n first\n-second\n+changed\n third\n*** End Patch";
-
-        let changes = validate_patch(patch, |_| Ok(Some(original.clone()))).unwrap();
-
-        assert_eq!(
-            changes[0].after.as_deref(),
-            Some(&b"first\r\nchanged\nthird\r\n"[..])
-        );
-    }
-
-    #[test]
-    fn section_context_selects_the_intended_hunk_and_keeps_mixed_endings() {
-        let original =
-            b"fn first() {\r\n  target\n}\r\nfn second() {\r\n  target\r\n}\r\n".to_vec();
-        let patch = "*** Begin Patch\n*** Update File: note.txt\n@@ fn second() {\n-  target\n+  changed\n*** End Patch";
-
-        let changes = validate_patch(patch, |_| Ok(Some(original.clone()))).unwrap();
-
-        assert_eq!(
-            changes[0].after.as_deref(),
-            Some(&b"fn first() {\r\n  target\n}\r\nfn second() {\r\n  changed\r\n}\r\n"[..])
-        );
-    }
-
-    #[test]
-    fn adds_and_deletes_files_and_rejects_duplicate_paths() {
-        let add = "*** Begin Patch\n*** Add File: new.txt\n+hello\n*** End Patch";
-        let added = validate_patch(add, |_| Ok(None)).unwrap();
-        assert_eq!(added[0].after.as_deref(), Some(&b"hello\n"[..]));
-
-        let delete = "*** Begin Patch\n*** Delete File: old.txt\n*** End Patch";
-        let deleted = validate_patch(delete, |_| Ok(Some(b"old\n".to_vec()))).unwrap();
-        assert!(deleted[0].after.is_none());
-
-        let duplicate =
-            "*** Begin Patch\n*** Delete File: old.txt\n*** Delete File: old.txt\n*** End Patch";
-        assert_eq!(
-            validate_patch(duplicate, |_| Ok(Some(b"old\n".to_vec()))),
-            Err(ApplyPatchError::DuplicatePath)
-        );
-    }
-
-    #[test]
-    fn patch_rejects_paths_outside_the_project_root() {
-        let patch = "*** Begin Patch\n*** Add File: ../outside.txt\n+blocked\n*** End Patch";
-
-        assert_eq!(
-            validate_patch(patch, |_| panic!(
-                "invalid paths must be rejected before file reads"
-            )),
-            Err(ApplyPatchError::InvalidPath)
-        );
-    }
-
-    #[test]
-    fn add_to_missing_parent_reports_the_missing_directory() {
-        let directory = tempfile::tempdir().unwrap();
-        let root = directory.path();
-        let patch = "*** Begin Patch\n*** Add File: new/nested/file.txt\n+content\n*** End Patch";
-
-        let error = validate_patch(patch, |path| read_project_file(root, path)).unwrap_err();
-
-        assert_eq!(
-            error,
-            ApplyPatchError::MissingParentDirectory,
-            "nested Add failures should explain that the parent directory is absent"
-        );
-        assert_eq!(
-            error.to_string(),
-            "patch target's parent directory does not exist"
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn project_file_reads_reject_symlink_targets() {
-        let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().join("project");
-        std::fs::create_dir(&root).unwrap();
-        let outside = directory.path().join("outside.txt");
-        std::fs::write(&outside, b"outside\n").unwrap();
-        std::os::unix::fs::symlink(&outside, root.join("linked.txt")).unwrap();
-
-        assert_eq!(
-            read_project_file(&root, &path("linked.txt")),
-            Err(ApplyPatchError::InvalidPath)
-        );
-    }
-
-    #[test]
-    fn patch_size_limit_is_checked_before_reading_any_file() {
-        let patch = "x".repeat(usize::try_from(MAX_BEFORE_IMAGE_BYTES).unwrap() + 1);
-        let mut attempted_read = false;
-
-        assert_eq!(
-            validate_patch(&patch, |_| {
-                attempted_read = true;
-                Ok(None)
-            }),
-            Err(ApplyPatchError::PatchTooLarge)
-        );
-        assert!(!attempted_read);
-    }
-}
+mod tests;

@@ -78,6 +78,18 @@ impl Theme {
             .active(move |style| style.bg(self.selected))
     }
 
+    /// Fill for loading placeholder bars. Dark mode uses a distinct neutral
+    /// shade, with the stronger border token for increased-contrast displays.
+    pub fn skeleton_fill(self) -> Rgba {
+        if !self.dark {
+            self.hover
+        } else if self.increase_contrast {
+            self.border_strong
+        } else {
+            rgb(0x004c_4c52)
+        }
+    }
+
     pub fn for_appearance(appearance: WindowAppearance, increase_contrast: bool) -> Self {
         let dark = matches!(
             appearance,
@@ -102,7 +114,7 @@ impl Theme {
                 disabled_surface: rgb(0x0023_2327),
                 disabled_border: rgb(0x003f_3f46),
                 text: rgb(0x00ec_ecef),
-                text_muted: rgb(0x00a1_a1aa),
+                text_muted: rgb(0x00b0_b0b8),
                 disabled_text: rgb(0x00a1_a1aa),
                 text_faint: rgb(0x00a1_a1aa),
                 accent: rgb(0x008a_a0ff),
@@ -248,6 +260,8 @@ impl Theme {
 pub const SIDEBAR_WIDTH: f32 = crate::sidebar::WIDTH;
 pub const SIDEBAR_RAIL_WIDTH: f32 = crate::sidebar::RAIL_WIDTH;
 pub const SEAT_ROW_HEIGHT: f32 = crate::sidebar::ROW_HEIGHT;
+pub const SIDEBAR_DETAIL_ROW_HEIGHT: f32 = 44.0;
+pub const TODO_PLAN_ITEM_ROW_HEIGHT: f32 = 28.0;
 pub const SIDEBAR_NAV_ROW_HEIGHT: f32 = 28.0;
 pub const PROJECT_LIST_ROW_HEIGHT: f32 = 28.0;
 pub const SIDEBAR_NAV_ICON_SIZE: f32 = 14.0;
@@ -460,6 +474,26 @@ mod tests {
                     ratio >= 4.5,
                     "{token_name} on {surface_name} has contrast {ratio:.2}:1"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn dark_skeleton_fill_remains_visible_on_loading_surfaces() {
+        for appearance in [WindowAppearance::Dark, WindowAppearance::VibrantDark] {
+            for increase_contrast in [false, true] {
+                let theme = Theme::for_appearance(appearance, increase_contrast);
+                let minimum = if increase_contrast { 3.0 } else { 2.0 };
+
+                for (surface_name, surface) in
+                    [("background", theme.bg), ("surface", theme.surface)]
+                {
+                    let ratio = contrast_ratio(theme.skeleton_fill(), surface);
+                    assert!(
+                        ratio >= minimum,
+                        "skeleton on {surface_name} has contrast {ratio:.2}:1 in {appearance:?}, increased={increase_contrast}"
+                    );
+                }
             }
         }
     }

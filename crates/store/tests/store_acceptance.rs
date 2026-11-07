@@ -8,6 +8,10 @@ use hull_store::{
 };
 use tempfile::TempDir;
 
+fn open_store(directory: &TempDir) -> Store {
+    Store::open(directory.path().join("hull.sqlite3")).expect("Store opens")
+}
+
 fn ensure_test_seat(store: &Store, project: ProjectId, seat: SeatId) -> Result<(), StoreError> {
     let snapshot = store.seat_view_snapshot(project, 500)?;
     if !snapshot.seats.iter().any(|view| view.seat == seat) {
@@ -25,6 +29,23 @@ fn test_acquire_owner(
 ) -> Result<OwnerLease, StoreError> {
     ensure_test_seat(store, project, seat)?;
     store.acquire_owner(project, seat, holder, expires_at)
+}
+
+fn test_owner_fence(
+    store: &Store,
+    project: ProjectId,
+    seat: SeatId,
+    holder: &str,
+) -> hull_core::OwnerFence {
+    test_acquire_owner(
+        store,
+        project,
+        seat,
+        holder,
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+    )
+    .unwrap()
+    .fence
 }
 
 fn test_release_owner(
@@ -134,18 +155,6 @@ fn test_mark_wake_delivered(
     project: ProjectId,
 ) -> Result<(), StoreError> {
     store.mark_wake_delivered(project, wake)
-}
-
-fn test_claim_wake(
-    store: &Store,
-    command_id: CommandId,
-    project: ProjectId,
-    wake: hull_core::WakeId,
-    holder: &str,
-    now: Timestamp,
-    expires_at: Timestamp,
-) -> Result<hull_store::WakeClaim, StoreError> {
-    store.claim_wake(command_id, project, wake, holder, now, expires_at)
 }
 
 fn test_set_human_control_lease(

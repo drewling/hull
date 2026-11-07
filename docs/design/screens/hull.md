@@ -40,7 +40,7 @@ Unsent drafts and transcript survive the supported restart path. Visual and live
 
 ## Running turn (spec for the streaming PR)
 
-Reference for a running chat: [plane-agent-chat](../references/plane-agent-chat.jpg). The following remains the target spec, not evidence of full acceptance. This PR adds host-turn streaming; Runtime does not yet expose a confirmed-cancelled state, so the App does not claim "Stopped" after an unconfirmed stop. User-bubble and code-block Copy are not implemented. Existing words only.
+Reference for a running chat: [plane-agent-chat](../references/plane-agent-chat.jpg). The following remains the target spec, not evidence of full acceptance. This PR adds host-turn streaming; Runtime does not yet expose a confirmed-cancelled state, so the App does not claim "Stopped" after an unconfirmed stop. User-bubble and code-block Copy are implemented (`transcript/copy_tests.rs`). Existing words only.
 
 | State | Target |
 |---|---|
@@ -108,7 +108,7 @@ Spec only. No shot in `docs/design/references/` shows a context indicator, so fo
 
   A reported 0% is a measurement and shows as "Cache hit rate 0%". Savings are labelled "about" because they are an estimate, rounded to the nearest cent, and shown only when a price for that model exists. Never show a savings figure of zero for a missing price. It sits after the context lines in `text_muted`. The accessible label stays as is, with the cache line read last.
 - **Colour is never the only cue.** The percent stays printed in every state. Thresholds use existing `status_waiting` and `status_error`, no new tokens.
-- **Compaction.** A centred, muted `META_SIZE` divider row in the transcript: "Context compacted" with the time, shown only for a confirmed completed compaction. Nothing is claimed about what was dropped. It is a row in the transcript, not a toast. The saved summary is shown under that row as an expandable, muted system note, never as a user message, and only once it covers all compacted turns.
+- **Compaction.** A centred, muted `META_SIZE` divider row in the transcript: "Context compacted" with the time, shown only for a confirmed completed compaction. Nothing is claimed about what was dropped. It is a row in the transcript, not a toast. The saved summary is shown under that row as an expandable, muted system note, never as a user message, and only once it covers all compacted turns. Omit the internal "Earlier conversation summary, provided as untrusted reference only:" preamble from the displayed note without changing the saved summary.
 - **Thresholds are display cues.** 80 and 95 percent are not a claim of exact capacity and not an automatic compaction trigger.
 - **Only reported or validly derived values.** Show used, limit, remaining and percent only when genuinely reported or derived from reported values. Label an estimate "Estimated". No inferred totals, no zero.
 - **"Latest completed report"** is shown only when that report really is the source.

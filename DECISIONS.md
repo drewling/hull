@@ -42,6 +42,6 @@ Live calls that still shape the build. Older history is in git. Add new entries 
 
 - **2026-10-23 Reset.** Build, fmt, clippy, test, one review, merge to main. No status files, proof folders, ADRs or grade PRs. Lessons are in AGENTS.md.
 - **2026-10-22 No one-off CI checks or tests (Tayo).** CI is fmt, clippy, test and doctest. Keep tests that cover real product behaviour.
-- **2026-10-21 CI runs on the self-hosted Mac runner** (`hull-local`) because GitHub Actions billing is capped. REVISIT if billing is restored.
+- **2026-10-21 CI runs on the self-hosted Mac runner** (`hull-local`) because GitHub Actions billing is capped. The temporary runner uses GitHub's stock runner application; see [Adding self-hosted runners](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/add-runners) for its install and registration flow. REVISIT if billing is restored.
 - **2026-10-21 One GitHub account**, so the reviewer's written OK on the PR is the approval of record.
 - **2026-10-21 Licence:** none yet, repo private. Never copy Zed app code (GPL). REVISIT before any public release.

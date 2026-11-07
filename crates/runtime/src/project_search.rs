@@ -1,6 +1,7 @@
 mod glob_newest;
 use glob_newest::glob_sync;
 
+use crate::tools::tool_error;
 use globset::{GlobBuilder, GlobMatcher};
 use grep_regex::RegexMatcherBuilder;
 use grep_searcher::{BinaryDetection, SearcherBuilder, sinks};
@@ -14,8 +15,7 @@ use std::{
 use tokio_util::sync::CancellationToken;
 
 const MAX_FILE_BYTES: u64 = 1_048_576;
-const MAX_VISITED_ENTRIES: usize = 20_000;
-const MAX_RESULTS: usize = 250;
+const DEFAULT_RESULTS: usize = 250;
 const MAX_LINE_CHARS: usize = 500;
 const MAX_DISCLOSED_OVERSIZED_PATHS: usize = 5;
 
@@ -62,7 +62,7 @@ pub(super) async fn grep(
         .and_then(serde_json::Value::as_str)
         .unwrap_or("files_with_matches")
         .to_owned();
-    let limit = bounded_limit(args.get("head_limit"), MAX_RESULTS);
+    let limit = bounded_limit(args.get("head_limit"), DEFAULT_RESULTS);
     let result = tokio::task::spawn_blocking(move || {
         grep_sync(
             &root,
@@ -109,7 +109,7 @@ pub(super) async fn glob(
         .get("path")
         .and_then(serde_json::Value::as_str)
         .map(str::to_owned);
-    let limit = bounded_limit(args.get("head_limit"), MAX_RESULTS);
+    let limit = bounded_limit(args.get("head_limit"), DEFAULT_RESULTS);
     match tokio::task::spawn_blocking(move || {
         glob_sync(&root, path_arg.as_deref(), &pattern, limit)
     })
@@ -144,22 +144,14 @@ fn grep_sync(
     let mut searcher = SearcherBuilder::new()
         .line_number(true)
         .binary_detection(BinaryDetection::quit(b'\0'))
-        .max_matches(Some(10_000))
         .build();
     let mut output = Vec::new();
     let mut omitted = 0usize;
-    let mut visited = 0usize;
-    let mut truncated_walk = false;
     let mut oversized_file_count = 0usize;
     let mut oversized_paths = Vec::new();
     let walker = walker(&base);
     for entry in walker.build() {
         let Ok(entry) = entry else { continue };
-        visited += 1;
-        if visited > MAX_VISITED_ENTRIES {
-            truncated_walk = true;
-            break;
-        }
         let Some(file_type) = entry.file_type() else {
             continue;
         };
@@ -190,7 +182,7 @@ fn grep_sync(
             if let Ok(line_number) = usize::try_from(line_number) {
                 line_numbers.insert(line_number);
             }
-            Ok(line_numbers.len() < 10_000)
+            Ok(true)
         });
         if searcher
             .search_path(&matcher, entry.path(), &mut sink)
@@ -239,9 +231,7 @@ fn grep_sync(
             _ => push_bounded(&mut output, shown_path, limit, &mut omitted),
         }
     }
-    if truncated_walk {
-        output.push(format!("[Search incomplete: {omitted} known results omitted; scan limit reached, additional unseen results unknown]"));
-    } else if omitted > 0 {
+    if omitted > 0 {
         output.push(format!("[{omitted} results omitted]"));
     }
     if oversized_file_count > 0 {
@@ -303,12 +293,11 @@ fn compile_relative_glob(pattern: &str) -> Result<GlobMatcher, ()> {
         .map_err(|_| ())
 }
 
-fn bounded_limit(value: Option<&serde_json::Value>, maximum: usize) -> usize {
+fn bounded_limit(value: Option<&serde_json::Value>, default: usize) -> usize {
     value
         .and_then(serde_json::Value::as_u64)
         .and_then(|number| usize::try_from(number).ok())
-        .unwrap_or(maximum)
-        .min(maximum)
+        .unwrap_or(default)
 }
 
 fn resolve_base(root: &Path, path: Option<&str>) -> Result<(PathBuf, PathBuf), ()> {
@@ -373,126 +362,5 @@ fn denied() -> ToolOutcome {
         reason: "project search is outside the authorized project".into(),
     }
 }
-fn tool_error(code: &str, message: &str) -> ToolOutcome {
-    ToolOutcome::Error {
-        code: code.into(),
-        message: message.into(),
-    }
-}
-
 #[cfg(test)]
-mod tests {
-    use super::{MAX_FILE_BYTES, compile_relative_glob, glob_sync, grep_sync};
-    use std::fs;
-
-    #[test]
-    fn grep_respects_ignore_files_binary_and_result_modes() {
-        let temp = tempfile::tempdir().unwrap();
-        fs::write(temp.path().join("visible.rs"), "first\nneedle here\nlast\n").unwrap();
-        fs::write(temp.path().join("hidden.txt"), "needle hidden\n").unwrap();
-        fs::write(temp.path().join(".agentignore"), "hidden.txt\n").unwrap();
-        fs::write(temp.path().join("binary.dat"), b"needle\0hidden").unwrap();
-        assert_eq!(
-            grep_sync(
-                temp.path(),
-                None,
-                "needle",
-                None,
-                false,
-                0,
-                "files_with_matches",
-                250
-            )
-            .unwrap(),
-            "visible.rs"
-        );
-        assert_eq!(
-            grep_sync(
-                temp.path(),
-                Some("."),
-                "needle",
-                None,
-                false,
-                0,
-                "files_with_matches",
-                250,
-            )
-            .unwrap(),
-            "visible.rs"
-        );
-        assert_eq!(
-            grep_sync(
-                temp.path(),
-                Some(""),
-                "needle",
-                None,
-                false,
-                0,
-                "files_with_matches",
-                250,
-            )
-            .unwrap(),
-            "visible.rs"
-        );
-        assert_eq!(
-            grep_sync(temp.path(), None, "needle", None, false, 1, "content", 250).unwrap(),
-            "visible.rs-1-first\nvisible.rs:2:needle here\nvisible.rs-3-last"
-        );
-        assert_eq!(
-            grep_sync(temp.path(), None, "needle", None, false, 0, "count", 250).unwrap(),
-            "visible.rs:1"
-        );
-    }
-
-    #[test]
-    fn grep_discloses_oversized_file_instead_of_reporting_no_matches() {
-        let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join("oversized.txt");
-        let mut contents =
-            vec![b'x'; usize::try_from(MAX_FILE_BYTES).expect("1 MiB fits usize") + 1];
-        contents.extend_from_slice(b"\nneedle\n");
-        fs::write(path, contents).unwrap();
-
-        let output = grep_sync(
-            temp.path(),
-            None,
-            "needle",
-            None,
-            false,
-            0,
-            "files_with_matches",
-            250,
-        )
-        .unwrap();
-
-        assert!(output.contains("oversized.txt"), "got: {output}");
-        assert!(output.contains("matches may be missing"), "got: {output}");
-        assert_ne!(output, "No matches.");
-    }
-
-    #[test]
-    fn glob_is_confined_and_orders_newest_files_first() {
-        let temp = tempfile::tempdir().unwrap();
-        fs::create_dir(temp.path().join("src")).unwrap();
-        fs::write(temp.path().join("src/a.rs"), "a").unwrap();
-        fs::write(temp.path().join("src/b.rs"), "b").unwrap();
-        let output = glob_sync(temp.path(), None, "*.rs", 250).unwrap();
-        assert_eq!(
-            glob_sync(temp.path(), Some("."), "*.rs", 250).unwrap(),
-            output
-        );
-        assert_eq!(
-            glob_sync(temp.path(), Some(""), "*.rs", 250).unwrap(),
-            output
-        );
-        assert!(output.lines().all(|line| line.starts_with("src/")));
-        assert_eq!(output.lines().count(), 2);
-    }
-
-    #[test]
-    fn relative_globs_cannot_escape_the_project_root() {
-        assert!(compile_relative_glob("../secret").is_err());
-        assert!(compile_relative_glob("src/../../secret").is_err());
-        assert!(compile_relative_glob("/etc/passwd").is_err());
-    }
-}
+mod tests;

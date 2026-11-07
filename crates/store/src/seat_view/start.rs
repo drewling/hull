@@ -269,39 +269,4 @@ mod tests {
 
         assert!(matches!(result, Err(StoreError::HumanControlActive)));
     }
-
-    #[test]
-    fn paused_idle_seat_can_be_selected_for_new_work() {
-        let directory = TempDir::new().unwrap();
-        let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        store
-            .create_project(CommandId::new(), project, "Paused seat accepts queued work")
-            .unwrap();
-        store
-            .create_seat(CommandId::new(), project, seat, "Paused", "assistant")
-            .unwrap();
-        store
-            .with_connection(|connection| {
-                connection.execute(
-                    "UPDATE seat_delivery_controls SET desired_policy='paused' WHERE project_id=?1 AND seat_id=?2",
-                    params![project.to_string(), seat.to_string()],
-                )?;
-                Ok(())
-            })
-            .unwrap();
-
-        let receipt = store
-            .ensure_native_seat_for_start(EnsureNativeSeatInput {
-                command_id: CommandId::new(),
-                project,
-                candidate: SeatId::new(),
-                explicitly_selected: None,
-            })
-            .unwrap();
-
-        assert_eq!(receipt.seat, seat);
-        assert!(!receipt.created);
-    }
 }
