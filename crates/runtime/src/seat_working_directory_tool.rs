@@ -1,8 +1,9 @@
 use crate::{Runtime, RuntimeError, StoreError, tools::tool_error as error};
 use hull_core::{
-    AttemptId, CommandId, ContentBlock, ProjectRelativePath, RunContext, ToolCall, ToolOutcome,
+    AttemptId, CommandId, ContentBlock, ProjectRelativePath, RunContext, SeatWorkingDirectory,
+    ToolCall, ToolOutcome,
 };
-use hull_store::{SeatWorkingDirectoryReceipt, SetSeatWorkingDirectoryForRunInput};
+use hull_store::SetSeatWorkingDirectoryForRunInput;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use tokio_util::sync::CancellationToken;
@@ -48,21 +49,10 @@ pub(crate) async fn set_working_directory(
         project: context.scope.project(),
         run: context.run,
         attempt,
-        fence: context.owner,
+        owner: context.owner,
         expected_revision: arguments.expected_revision,
         path,
     };
-
-    // Exact replays return their original result before consulting the mutable filesystem.
-    let replay_input = input.clone();
-    match runtime
-        .store_call(move |store| store.replay_seat_working_directory_for_run(&replay_input))
-        .await
-    {
-        Ok(Some(receipt)) => return success(receipt),
-        Ok(None) => {}
-        Err(error) => return store_error(&error),
-    }
 
     if cancellation.is_cancelled() {
         return error(
@@ -84,7 +74,7 @@ pub(crate) async fn set_working_directory(
         .store_call(move |store| store.set_seat_working_directory_for_run(input))
         .await
     {
-        Ok(receipt) => success(receipt),
+        Ok(receipt) => success(&receipt),
         Err(error) => store_error(&error),
     }
 }
@@ -114,8 +104,7 @@ async fn validate_directory(
     Ok(())
 }
 
-fn success(receipt: SeatWorkingDirectoryReceipt) -> ToolOutcome {
-    let saved = receipt.working_directory;
+fn success(saved: &SeatWorkingDirectory) -> ToolOutcome {
     let path = saved.path.as_ref().map_or_else(
         || "project root".to_owned(),
         std::string::ToString::to_string,

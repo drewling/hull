@@ -7,45 +7,6 @@ CREATE TABLE attempts(
     provider_dispatch_certainty TEXT CHECK(provider_dispatch_certainty IS NULL OR provider_dispatch_certainty IN ('not_dispatched','may_have_dispatched')),
     PRIMARY KEY(run_id,attempt_id)
 );
-CREATE TABLE context_compaction_checkpoint_invalidations(
-    project_id TEXT NOT NULL,
-    seat_id TEXT NOT NULL,
-    checkpoint_revision INTEGER NOT NULL CHECK(checkpoint_revision > 0),
-    checkpoint_hash TEXT NOT NULL,
-    root_revision INTEGER NOT NULL CHECK(root_revision > 0),
-    root_hash TEXT NOT NULL,
-    reason TEXT NOT NULL CHECK(reason IN ('artifact_missing','unsafe_artifact','content_mismatch')),
-    command_id TEXT NOT NULL REFERENCES receipts(command_id),
-    event_cursor INTEGER NOT NULL REFERENCES events(cursor),
-    PRIMARY KEY(project_id,seat_id,checkpoint_revision),
-    FOREIGN KEY(project_id,seat_id,checkpoint_revision) REFERENCES context_compaction_checkpoints(project_id,seat_id,revision)
-);
-CREATE TABLE context_compaction_checkpoints(
-    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-    seat_id TEXT NOT NULL,
-    revision INTEGER NOT NULL CHECK(revision > 0),
-    checkpoint_hash TEXT NOT NULL,
-    parent_hash TEXT,
-    authority_run TEXT,
-    authority_attempt TEXT,
-    manual_command_id TEXT UNIQUE REFERENCES receipts(command_id),
-    source_run TEXT NOT NULL,
-    source_attempt TEXT NOT NULL,
-    source_high_water INTEGER CHECK(source_high_water IS NULL OR source_high_water >= 0),
-    source_transcript_fingerprint TEXT NOT NULL,
-    covered_message_count INTEGER NOT NULL CHECK(covered_message_count >= 0),
-    covered_through TEXT,
-    source_prefix_hash TEXT NOT NULL,
-    owner_generation INTEGER NOT NULL CHECK(owner_generation > 0),
-    format_version INTEGER NOT NULL CHECK(format_version > 0),
-    summary_version INTEGER NOT NULL CHECK(summary_version > 0),
-    PRIMARY KEY(project_id,seat_id,revision),
-    UNIQUE(project_id,seat_id,checkpoint_hash),
-    CHECK((manual_command_id IS NULL AND authority_run IS NOT NULL AND authority_attempt IS NOT NULL) OR (manual_command_id IS NOT NULL AND authority_run IS NULL AND authority_attempt IS NULL)),
-    FOREIGN KEY(authority_run,authority_attempt) REFERENCES attempts(run_id,attempt_id),
-    FOREIGN KEY(source_run,source_attempt) REFERENCES attempts(run_id,attempt_id),
-    FOREIGN KEY(project_id,seat_id,parent_hash) REFERENCES context_compaction_checkpoints(project_id,seat_id,checkpoint_hash)
-);
 CREATE TABLE decision_snapshots(
     project_id TEXT NOT NULL REFERENCES projects(id),
     decision_id TEXT NOT NULL,
@@ -83,11 +44,6 @@ CREATE TABLE events(
         0
     ))
 );
-CREATE TABLE generate_admissions(
-    command_id TEXT PRIMARY KEY REFERENCES receipts(command_id),
-    run_id TEXT NOT NULL REFERENCES runs(id),
-    attempt_id TEXT NOT NULL
-);
 CREATE TABLE host_conversation_draft(
     singleton INTEGER PRIMARY KEY CHECK(singleton=1),
     revision INTEGER NOT NULL CHECK(revision>0),
@@ -95,7 +51,6 @@ CREATE TABLE host_conversation_draft(
 );
 CREATE TABLE host_conversation_turns(
     command_id TEXT PRIMARY KEY,
-    payload_hash TEXT NOT NULL,
     user_text TEXT NOT NULL,
     assistant_text TEXT,
     state TEXT NOT NULL CHECK(state IN ('pending','completed','failed','uncertain')),
@@ -220,7 +175,6 @@ CREATE TABLE runs(
     context_json TEXT NOT NULL,
     state TEXT NOT NULL CHECK(state IN ('running','interrupted','completed','failed','cancelled','uncertain')),
     owner_seat TEXT NOT NULL,
-    owner_generation INTEGER NOT NULL CHECK(owner_generation > 0),
     source_queue_item_id TEXT REFERENCES queue_items(id),
     current_attempt_id TEXT,
     human_control_revision INTEGER NOT NULL DEFAULT 0 CHECK(human_control_revision >= 0),
@@ -232,8 +186,7 @@ CREATE TABLE runs(
             AND json_type(context_json,'$.task')='null'
             AND json_type(context_json,'$.scope.kind')='text'
             AND json_extract(context_json,'$.scope.kind')='host'
-            AND json_extract(context_json,'$.owner.seat')=owner_seat
-            AND json_extract(context_json,'$.owner.generation')=owner_generation)
+            AND json_extract(context_json,'$.owner')=owner_seat)
         OR
         (project_id IS NOT NULL AND task_id IS NOT NULL
             AND owner_seat!='00000000-0000-4000-8000-000000000001'
@@ -242,8 +195,7 @@ CREATE TABLE runs(
             AND json_extract(context_json,'$.task')=task_id
             AND json_type(context_json,'$.scope.kind') IS NULL
             AND json_extract(context_json,'$.scope.project')=project_id
-            AND json_extract(context_json,'$.owner.seat')=owner_seat
-            AND json_extract(context_json,'$.owner.generation')=owner_generation)
+            AND json_extract(context_json,'$.owner')=owner_seat)
     )
 );
 CREATE TABLE seat_control_sessions(
@@ -332,7 +284,8 @@ CREATE TABLE tool_call_no_dispatch(
 CREATE TABLE transcripts(
     run_id TEXT NOT NULL REFERENCES runs(id),
     sequence INTEGER NOT NULL CHECK(sequence >= 0),
-    artifact_json TEXT NOT NULL,
+    attempt_id TEXT NOT NULL,
+    message_json TEXT NOT NULL,
     PRIMARY KEY(run_id,sequence)
 );
 CREATE TABLE usage_records(

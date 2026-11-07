@@ -26,13 +26,12 @@ async fn discard_capture_if_new(
         return;
     }
     let run = mutation.run.run;
-    let seat = mutation.run.owner.seat;
+    let seat = mutation.run.owner;
     let tool_round = mutation.tool_round;
     let path = path.clone();
-    let fence = mutation.run.owner;
     let _ = runtime
         .store_call(move |store| {
-            store.discard_project_mutation_capture(project, run, seat, tool_round, &path, fence)
+            store.discard_project_mutation_capture(project, run, seat, tool_round, &path)
         })
         .await;
 }
@@ -47,7 +46,7 @@ pub(super) async fn update(
 ) -> ToolOutcome {
     let _admission = runtime.project_write_admission_gate(project).await;
     let run = &mutation.run;
-    let seat = run.owner.seat;
+    let seat = run.owner;
     let validated =
         match validate_update(runtime, project, mutation, call, cancellation.clone()).await {
             Ok(validated) => validated,
@@ -90,7 +89,7 @@ pub(super) async fn update(
                 expected_source: validated.expected_source,
                 before_bytes: validated.before_bytes,
                 bytes: validated.instructions.into_bytes(),
-                fence: run.owner,
+                owner: run.owner,
                 tool_round: mutation.tool_round,
                 snapshot_available: capture.snapshot_available,
             };
@@ -139,7 +138,7 @@ async fn validate_update(
     cancellation: CancellationToken,
 ) -> Result<ValidatedInstructionUpdate, ToolOutcome> {
     let run = &mutation.run;
-    let seat = run.owner.seat;
+    let seat = run.owner;
     if project != run.scope.project() {
         return Err(project_edit::error(
             "project_mismatch",
@@ -248,18 +247,16 @@ async fn capture_instruction_before(
     source_path: &ProjectRelativePath,
 ) -> Result<ProjectMutationCapture, ToolOutcome> {
     let run = &mutation.run;
-    let seat = run.owner.seat;
+    let seat = run.owner;
     let capture = runtime
         .store_call({
             let root = root.to_path_buf();
             let path = source_path.clone();
             let run_id = run.run;
-            let fence = run.owner;
             let tool_round = mutation.tool_round;
             move |store| {
-                store.capture_project_mutation_before(
-                    root, project, run_id, seat, tool_round, &path, fence,
-                )
+                store
+                    .capture_project_mutation_before(root, project, run_id, seat, tool_round, &path)
             }
         })
         .await;

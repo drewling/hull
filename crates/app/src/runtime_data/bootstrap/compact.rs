@@ -1,7 +1,7 @@
 //! Explicit conversation compaction through the Runtime facade.
 
 use super::RuntimeProjectData;
-use hull_core::{CommandId, OwnerFence, SeatView as RuntimeSeatView, Timestamp, ViewAvailability};
+use hull_core::{CommandId, SeatView as RuntimeSeatView};
 use hull_runtime::{CompactContextInput, commands::CompactCommand};
 use tokio_util::sync::CancellationToken;
 
@@ -14,15 +14,6 @@ impl RuntimeProjectData {
         if seat.project != self.project {
             return Err("Select a seat in this project before compacting.".to_owned());
         }
-        let owner = match &seat.generation {
-            ViewAvailability::Available(Some(generation)) => {
-                Some(OwnerFence::new(seat.seat, *generation))
-            }
-            ViewAvailability::Available(None) => None,
-            _ => {
-                return Err("Seat generation is unavailable. Refresh and try again.".to_owned());
-            }
-        };
         let route = self.resolve_start_route()?;
         let command = CommandId::new();
         let project = self.project;
@@ -35,33 +26,10 @@ impl RuntimeProjectData {
             .executor
             .spawn(async move {
                 let _guard = guard;
-                let (owner, acquired_holder) = if let Some(owner) = owner {
-                    (owner, None)
-                } else {
-                    runtime
-                        .reconcile_startup(project, 10_000)
-                        .await
-                        .map_err(|error| {
-                            format!("The seat could not be prepared for compaction: {error}")
-                        })?;
-                    let holder = format!("app-compact-{command}");
-                    let now = Timestamp::now();
-                    let expires_at = Timestamp::from_utc(
-                        now.as_utc() + std::time::Duration::from_secs(300),
-                    );
-                    let lease = runtime
-                        .acquire_owner(project, seat_id, holder.clone(), expires_at)
-                        .await
-                        .map_err(|error| {
-                            format!("The seat could not be prepared for compaction: {error}")
-                        })?;
-                    (lease.fence, Some(holder))
-                };
                 let input = CompactContextInput {
                     command_id: command,
                     project,
                     seat: seat_id,
-                    owner,
                     route: route.route,
                     what_to_keep: compact.what_to_keep,
                     effort: route.defaults.effort,
@@ -69,11 +37,6 @@ impl RuntimeProjectData {
                     cancellation: CancellationToken::new(),
                 };
                 let result = runtime.compact_context(input).await;
-                if let Some(holder) = acquired_holder
-                    && let Err(error) = runtime.release_owner(project, owner, holder).await
-                {
-                    tracing::debug!(%error, %project, %seat_id, "could not release app compaction owner lease");
-                }
                 result.map(|_| ()).map_err(|error| {
                     format!(
                         "Compaction did not return a checkpoint receipt for {command}: {error}. The provider may have received the request; check the conversation before retrying."

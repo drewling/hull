@@ -54,11 +54,11 @@ use hull_core::{
     Actor, AttemptId, CommandId, EventCursor, Message, MessageId, ProjectId, QueueItemId, Role,
     RunId, Scope, SeatId, SeatView as RuntimeSeatView, TaskId, ViewAvailability,
 };
+use hull_runtime::{CreateWorkInput, StoreError};
 use hull_runtime::{
-    CommandReceipt, HostProviderRouteSettings, ProjectListChangePage, ProjectListEventSubscription,
+    HostProviderRouteSettings, ProjectListChangePage, ProjectListEventSubscription,
     ProvisionalOutput, Runtime, RuntimeCommand, RuntimeError, open_project_free_host_runtime,
 };
-use hull_runtime::{CreateWorkInput, StoreError};
 pub(crate) use project_contexts::{ProjectRecoveryIssue, ProjectRootRecoveryOutcome};
 use project_contexts::{ProjectRuntimeContext, ProjectRuntimeContexts};
 use read_admission::ReadAdmission;
@@ -89,7 +89,6 @@ pub(crate) struct WorkStartPlan {
     pub pin_command: CommandId,
     pub run: RunId,
     pub attempt: AttemptId,
-    pub generate_command: CommandId,
 }
 
 pub(crate) struct StartedRun {
@@ -100,7 +99,7 @@ pub(crate) struct StartedRun {
     pub attempt: AttemptId,
     pub tool_activity: Option<hull_runtime::ToolActivitySubscription>,
     pub provisional: broadcast::Receiver<ProvisionalOutput>,
-    pub completion: oneshot::Receiver<Result<CommandReceipt, RuntimeError>>,
+    pub completion: oneshot::Receiver<Result<(), RuntimeError>>,
 }
 
 pub(crate) enum WorkStartOutcome {
@@ -492,7 +491,6 @@ impl RuntimeProjectData {
                 pin_command: CommandId::new(),
                 run,
                 attempt: AttemptId::new(),
-                generate_command: CommandId::new(),
             },
             None,
         )
@@ -660,7 +658,7 @@ impl RuntimeHostData {
     pub async fn submit_project_command(
         &self,
         command: RuntimeCommand,
-    ) -> Result<CommandReceipt, ProjectCommandError> {
+    ) -> Result<(), ProjectCommandError> {
         if !matches!(
             command,
             RuntimeCommand::CreateProject { .. }
@@ -674,7 +672,7 @@ impl RuntimeHostData {
         }
         let runtime = self.runtime.clone();
         self.executor
-            .spawn(async move { runtime.submit(command).await })
+            .spawn(async move { runtime.submit(command).await.map(|_| ()) })
             .await
             .map_err(|_| ProjectCommandError::ExecutorStopped)?
             .map_err(ProjectCommandError::Runtime)
@@ -844,7 +842,6 @@ impl RuntimeProjectData {
             let _guard = guard;
             let result = runtime
                 .generate_with_seat_model_selection(
-                    plan.generate_command,
                     run,
                     attempt,
                     task,
@@ -857,7 +854,7 @@ impl RuntimeProjectData {
                 .await;
             // The run may have created due seat work. Recheck it before the polling interval ends.
             project_contexts.changed().notify_one();
-            let _ = completion_tx.send(result);
+            let _ = completion_tx.send(result.map(|_| ()));
         });
         loop {
             tokio::select! {
@@ -876,10 +873,7 @@ impl RuntimeProjectData {
                             "Hull stopped before the run could be confirmed.",
                         ));
                     };
-                    let receipt_confirms_run = result
-                        .as_ref()
-                        .is_ok_and(|receipt| receipt.task == Some(task));
-                    if receipt_confirms_run || has_matching_admission(&mut admitted, project, task, run, attempt, owner) {
+                    if result.is_ok() || has_matching_admission(&mut admitted, project, task, run, attempt, owner) {
                         let (completion_tx, completion) = oneshot::channel();
                         let _ = completion_tx.send(result);
                         return Ok(WorkStartOutcome::Started(StartedRun { project, task, owner, run, attempt, tool_activity, provisional, completion }));
@@ -895,7 +889,7 @@ impl RuntimeProjectData {
                         Err(_) => return Err(WorkStartError::new(
                             "The work was saved, but the provider run did not start. Retry the same work.",
                         )),
-                        Ok(_) => return Err(WorkStartError::new(
+                        Ok(()) => return Err(WorkStartError::new(
                             "The run could not be confirmed for this work. Reload the seat and check its transcript.",
                         )),
                     }

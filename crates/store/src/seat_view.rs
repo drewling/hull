@@ -2,8 +2,8 @@ use super::{
     Actor, AggregateId, ArtifactRef, AttemptRouteSnapshot, CommandId, CommitReceipt, ContentHash,
     ControlHolderId, Deserialize, DomainEvent, EventCursor, Generation, OptionalExtension,
     ProjectId, RunId, Scope, SeatId, Serialize, Store, StoreError, TaskId, Timestamp, Transaction,
-    TransactionBehavior, append_event, lifecycle, params, parse_id,
-    parse_seat_lifecycle_state, parse_timestamp, payload_hash, replay_receipt, save_receipt,
+    TransactionBehavior, append_event, lifecycle, params, parse_id, parse_seat_lifecycle_state,
+    parse_timestamp, payload_hash, replay_receipt, save_receipt,
 };
 use hull_core::{
     DeliveryGuardState, DeliveryPolicy, ExecutionState, LastActivity, QuiescenceState,
@@ -35,7 +35,7 @@ const MAX_SEAT_VIEW_LIMIT: usize = 500;
 const MAX_TRANSCRIPT_PAGE_LIMIT: usize = 100;
 const MAX_TRANSCRIPT_PAGE_BYTES: usize = 1_048_576;
 
-/// Stable result of ensuring an eligible native seat for a Start request.
+/// Result of ensuring an eligible native seat for a Start request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct EnsureNativeSeatReceipt {
     pub command_id: CommandId,
@@ -43,18 +43,7 @@ pub struct EnsureNativeSeatReceipt {
     pub created: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-struct StoredNativeSeatReceipt {
-    command_id: CommandId,
-    first_cursor: Option<EventCursor>,
-    last_cursor: Option<EventCursor>,
-    task: Option<TaskId>,
-    queue_item: Option<hull_core::QueueItemId>,
-    seat: SeatId,
-    created: bool,
-}
-
-/// Input for a receipt-backed, project-scoped native seat selection or creation.
+/// Input for project-scoped native seat selection or creation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct EnsureNativeSeatInput {
     pub command_id: CommandId,
@@ -67,6 +56,7 @@ pub struct EnsureNativeSeatInput {
 
 type SeatControlSessionRow = (
     String,
+    Option<i64>,
     i64,
     String,
     String,
@@ -155,6 +145,31 @@ pub(super) fn validate_project_seat(
         return Err(StoreError::SeatNotFound);
     }
     Ok(())
+}
+
+pub(super) fn current_occupant_generation(
+    transaction: &Transaction<'_>,
+    seat: SeatId,
+    _now: Timestamp,
+) -> Result<Option<Generation>, StoreError> {
+    // Temporary active-run token until the generation projection is removed in PR1b.
+    let generation: Option<i64> = transaction
+        .query_row(
+            "SELECT rowid FROM runs WHERE owner_seat=?1 AND state='running' ORDER BY rowid DESC LIMIT 1",
+            [seat.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(generation) = generation else {
+        return Ok(None);
+    };
+    Ok(Some(
+        Generation::new(
+            u64::try_from(generation)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+        )
+        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+    ))
 }
 
 pub(super) fn current_control_revision(
@@ -367,6 +382,7 @@ fn project_seat_view(
     project: ProjectId,
     seat: SeatId,
     display_name: String,
+    observed_at: Timestamp,
 ) -> Result<SeatView, StoreError> {
     let lifecycle: Option<(String, String)> = transaction
         .query_row(
@@ -395,6 +411,7 @@ fn project_seat_view(
             },
         )
     };
+    let generation = current_occupant_generation(transaction, seat, observed_at)?;
     let (attention, current_run, current_task, route_label) =
         run_projection(transaction, project, seat)?;
     let (usage, _) = aggregate_usage(transaction, project, seat, false)?;
@@ -411,7 +428,7 @@ fn project_seat_view(
         project,
         seat,
         pod: ViewAvailability::Unsupported,
-        generation: ViewAvailability::Unsupported,
+        generation: ViewAvailability::Available(generation),
         display_name,
         lifecycle,
         attention,
@@ -476,6 +493,7 @@ fn seat_view_snapshot_in_transaction(
             project,
             seat,
             name,
+            observed_at,
         )?);
     }
     Ok(SeatViewSnapshot {
@@ -510,7 +528,7 @@ fn create_native_assistant(
     project: ProjectId,
     seat: SeatId,
     command_id: CommandId,
-) -> Result<(SeatId, bool, Option<EventCursor>), StoreError> {
+) -> Result<(SeatId, bool), StoreError> {
     let mut statement = transaction.prepare("SELECT name FROM seats WHERE project_id=?1")?;
     let existing_names = statement
         .query_map([project.to_string()], |row| row.get::<_, String>(0))?
@@ -536,7 +554,7 @@ fn create_native_assistant(
     )?;
     let scope = Scope::new(project, None, None)
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-    let cursor = append_event(
+    append_event(
         transaction,
         &scope,
         AggregateId::Seat(seat),
@@ -549,7 +567,7 @@ fn create_native_assistant(
             role: role.to_owned(),
         },
     )?;
-    Ok((seat, true, Some(cursor)))
+    Ok((seat, true))
 }
 
 fn next_native_assistant_name(existing_names: &[String]) -> String {

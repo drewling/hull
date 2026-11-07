@@ -1,7 +1,7 @@
 use super::{
-    CommandId, CommitReceipt, Generation, HumanControlLease, OptionalExtension, OwnerFence,
-    ProjectId, SeatId, Store, StoreError, Timestamp, Transaction, TransactionBehavior, params,
-    parse_id, parse_timestamp, payload_hash, replay_receipt, save_receipt, validate_fence,
+    CommandId, CommitReceipt, Generation, HumanControlLease, OptionalExtension, ProjectId, SeatId,
+    Store, StoreError, Timestamp, Transaction, TransactionBehavior, params, parse_id,
+    parse_timestamp,
 };
 
 impl Store {
@@ -17,7 +17,7 @@ impl Store {
     /// Returns [`StoreError::SeatNotFound`] when the seat does not belong to the project.
     /// Revocation returns [`StoreError::WorkBlocked`] while durable project work remains.
     /// Returns [`StoreError::RevisionConflict`] for a stale control revision,
-    /// [`StoreError::StaleFence`] for an expired lease or invalid owner generation, or a project/database error.
+    /// [`StoreError::StaleFence`] for an expired lease, or a project/database error.
     #[allow(clippy::needless_pass_by_value, clippy::too_many_lines)]
     pub fn set_human_control_lease(
         &self,
@@ -27,10 +27,6 @@ impl Store {
         expected_revision: u64,
         lease: Option<HumanControlLease>,
     ) -> Result<CommitReceipt, StoreError> {
-        let payload_hash = payload_hash(
-            "set_human_control_lease",
-            &(project, seat, expected_revision, &lease),
-        )?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let exists: bool = transaction.query_row(
@@ -48,19 +44,15 @@ impl Store {
                     |row| row.get(0),
                 )
                 .optional()?;
-            if let Some(seat_project) = seat_project
-                && parse_id::<ProjectId>(&seat_project)? != project
-            {
-                return Err(StoreError::SeatNotFound);
+            match seat_project {
+                Some(seat_project) if parse_id::<ProjectId>(&seat_project)? == project => {}
+                _ => return Err(StoreError::SeatNotFound),
             }
             if lease
                 .as_ref()
                 .is_some_and(|value| value.project != project || value.seat != seat)
             {
                 return Err(StoreError::WrongOwner);
-            }
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
-                return Ok(receipt);
             }
             let stored: Option<(Option<i64>, i64, Option<String>)> = transaction
                 .query_row(
@@ -98,10 +90,6 @@ impl Store {
                 if lease.control_revision != next_revision {
                     return Err(StoreError::RevisionConflict);
                 }
-                validate_fence(
-                    &transaction,
-                    OwnerFence::new(seat, lease.generation),
-                )?;
                 transaction.execute(
                     "INSERT INTO human_control_state(project_id,seat_id,generation,control_revision,expires_at)
                      VALUES(?1,?2,?3,?4,?5)
@@ -142,7 +130,6 @@ impl Store {
                 task: None,
                 queue_item: None,
             };
-            save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })

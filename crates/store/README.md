@@ -23,7 +23,7 @@ The target send contract persists accepted seat messages without per-message art
 
 State, matching events, command receipt and required wake intent commit together. Exact receipt replay precedes current-state checks. Changed command payloads conflict. Queue handoff closes the source as handed off, creates its linked successor and wake in the same transaction. A failed transaction leaves neither half accepted. Queue closure does not accept the task, and a later notification failure does not undo a committed handoff.
 
-Recovery reads a coherent cursor with persisted runs, attempts and unsettled effects. Claiming a wake and its next eligible owner generation is atomic. An admitted effect without a result is uncertain, not evidence that nothing happened. New dispatch requires current ownership and cancellation checks. Late usage, transcript and external receipts instead validate the original persisted attempt/run/dispatch identity, without granting new execution authority.
+Recovery reads a coherent cursor with persisted runs, attempts and unsettled effects. Claiming a wake is atomic. An admitted effect without a result is uncertain, not evidence that nothing happened. New dispatch requires a cancellation check. Late usage, transcript and external receipts instead validate the original persisted attempt/run/dispatch identity, without granting new execution authority.
 
 Transcript metadata is immutable by run and sequence: identical artifacts deduplicate, different artifacts conflict. Usage reports deduplicate by run, attempt and report key, upgrade monotonically, and retain pinned prices and explicit unknown cost. Consumers replace revisions rather than adding both reports as charges.
 

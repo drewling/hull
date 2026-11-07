@@ -242,13 +242,9 @@ async fn default_user_model_identity_and_controls_survive_runtime_restart() {
 async fn owner_correction_appends_explicit_evidence_without_rewriting_the_observed_choice() {
     let directory = tempfile::tempdir().unwrap();
     let fixture = Box::pin(ingestion_fixture(&directory)).await;
-    let (registered, answer_receipt) = register_source_before_manual_answer(&fixture).await;
-    let ingested = ingest_fixture_page(
-        &fixture,
-        registered.state_revision,
-        answer_receipt.last_cursor,
-    )
-    .await;
+    let (registered, answer_cursor) = register_source_before_manual_answer(&fixture).await;
+    let ingested =
+        ingest_fixture_page(&fixture, registered.state_revision, Some(answer_cursor)).await;
     let before = fixture
         .runtime
         .user_model_evidence_page(fixture.model, fixture.scope.clone(), None, 10, 16 * 1024)
@@ -283,16 +279,9 @@ async fn owner_correction_appends_explicit_evidence_without_rewriting_the_observ
         episode: correction,
     };
 
-    let receipt = fixture
-        .runtime
-        .correct_user_model(input.clone())
-        .await
-        .unwrap();
+    let receipt = fixture.runtime.correct_user_model(input).await.unwrap();
     assert_eq!(receipt.command_id, command_id);
-    let replay = fixture.runtime.correct_user_model(input).await.unwrap();
-    assert_eq!(replay, receipt);
-
-    assert_changed_correction_payload_conflicts(
+    assert_stale_correction_revision_conflicts(
         &fixture,
         &original,
         command_id,
@@ -317,7 +306,7 @@ async fn owner_correction_appends_explicit_evidence_without_rewriting_the_observ
     assert_correction_event(&fixture, recorded_correction.id(), original.id());
 }
 
-async fn assert_changed_correction_payload_conflicts(
+async fn assert_stale_correction_revision_conflicts(
     fixture: &IngestionFixture,
     original: &EvidenceEpisode,
     command_id: CommandId,
@@ -354,7 +343,7 @@ async fn assert_changed_correction_payload_conflicts(
         .await;
     assert!(matches!(
         conflict,
-        Err(RuntimeError::Store(StoreError::CommandPayloadConflict))
+        Err(RuntimeError::Store(StoreError::RevisionConflict))
     ));
 }
 
@@ -505,13 +494,9 @@ async fn runtime_forget_source_purges_model_content_and_survives_restart() {
 }
 
 async fn prepare_rewrite(fixture: &IngestionFixture) -> (ProjectId, TaskId, ModelStateRevision) {
-    let (registered, answer_receipt) = register_source_before_manual_answer(fixture).await;
-    let ingestion = ingest_fixture_page(
-        fixture,
-        registered.state_revision,
-        answer_receipt.last_cursor,
-    )
-    .await;
+    let (registered, answer_cursor) = register_source_before_manual_answer(fixture).await;
+    let ingestion =
+        ingest_fixture_page(fixture, registered.state_revision, Some(answer_cursor)).await;
     fixture
         .runtime
         .set_user_model_controls(
@@ -590,7 +575,7 @@ struct IngestionFixture {
 
 async fn register_source_before_manual_answer(
     fixture: &IngestionFixture,
-) -> (hull_store::UserModelSnapshot, hull_runtime::CommandReceipt) {
+) -> (hull_store::UserModelSnapshot, hull_core::EventCursor) {
     let answer = answer_payload(
         &fixture.manual,
         Actor::User,
@@ -615,12 +600,16 @@ async fn register_source_before_manual_answer(
         .user_model_snapshot(fixture.model, fixture.scope.clone())
         .await
         .unwrap();
-    let receipt = fixture
+    fixture
         .runtime
         .submit(RuntimeCommand::AnswerDecision(answer))
         .await
         .unwrap();
-    (registered, receipt)
+    let cursor = fixture
+        .store
+        .project_event_head(fixture.manual.scope.project())
+        .unwrap();
+    (registered, cursor)
 }
 
 async fn ingest_fixture_page(
@@ -774,7 +763,6 @@ fn routed_decision_request(
     requester: SeatId,
     task: TaskId,
     item: QueueItemId,
-    generation: hull_core::Generation,
     now: Timestamp,
 ) -> DecisionRequest {
     DecisionRequest {
@@ -786,7 +774,6 @@ fn routed_decision_request(
             task: Some(task),
             obligation: Some(item),
             requester,
-            requester_generation: generation,
         },
         route: vec![
             DecisionRouteHop {
@@ -845,21 +832,12 @@ async fn create_routed_decision(
         })
         .unwrap();
     let now = Timestamp::from_utc(chrono::Utc::now());
-    let fence = store
-        .acquire_owner(
-            project,
-            requester,
-            "user-model-ingestion-test",
-            Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(5)),
-        )
-        .unwrap()
-        .fence;
-    let request = routed_decision_request(project, requester, task, item, fence.generation, now);
+    let request = routed_decision_request(project, requester, task, item, now);
     runtime
         .submit(RuntimeCommand::CreateDecision(CreateDecisionInput {
             command_id: CommandId::new(),
             actor: Actor::Seat(requester),
-            fence,
+            owner: requester,
             request: request.clone(),
         }))
         .await
@@ -871,14 +849,11 @@ async fn create_routed_decision(
                 decision: request.id,
                 expected_revision: DecisionRevision::FIRST,
                 actor: Actor::Seat(requester),
-                fence: Some(fence),
+                owner: Some(requester),
                 user_override_reason: None,
             },
         ))
         .await
-        .unwrap();
-    store
-        .release_owner(project, fence, "user-model-ingestion-test")
         .unwrap();
     request
 }
@@ -902,7 +877,7 @@ fn answer_payload(
             proposal: None,
             note: None,
         },
-        fence: None,
+        owner: None,
         continuation_wake: None,
     }
 }

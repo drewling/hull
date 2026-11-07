@@ -1,6 +1,5 @@
 # Slice 05 progress
 
-PR #1097 merged as `3a0c55c5`: startup preserves work with an unexpired persisted owner lease while the existing exclusive Store lock remains. This does not establish concurrent-host safety. Slice 05 acceptance remains open.
 
 Real shared-dev CLI smoke (6 Nov 2026): with a fresh scratch Store and project, the shared `hull` CLI sent `hi` through OpenRouter with Haiku 5.5 and low effort configured, and exited successfully. Reply: "Hi! I'm the project's Lead operator. I can inspect the roster and active work, staff seats, delegate tasks, and repair project issues. What would you like me to look at or do?" The OpenRouter key was passed to that process from the repository environment file. Effective effort was not independently verified. This greeting does not prove hiring, repair, an app restart or stranded-task settlement. Slice 05 acceptance remains open.
 

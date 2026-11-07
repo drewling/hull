@@ -20,7 +20,7 @@ Draft vocabulary for the architecture slice (closed). Entities listed for later 
 | Pod | ID, project ID, seat memberships and lead relation | Slice 05 owns project-local creation and seat assign/move/unassign, shared by manual composition and seat generation. A seat has at most one pod; Ungrouped is valid. Organizational grouping, not execution process or separate task database. Membership is validated for the selected project, persists across restart and does not change run ownership or wake a seat. |
 | Task | ID, project ID, intended outcome and done condition, optional mission/slice references | The work itself. Task identity survives handoff, retries, rescoping and restart. Multiple independent subtasks have distinct task IDs. |
 | QueueItem | ID, task ID, owner seat, claim generation, typed state and predecessor/successor reference | An owned obligation to advance a task. One active handoff-chain leaf per task. Routing history lives here rather than rewriting task intent. Concurrent subtasks are separate tasks, not competing owners. |
-| Run | ID, project/seat/task context, owner generation and checkpoint reference | One execution session under one current owner. Continuation preserves identity or explicitly links a successor. No process/PID-only ownership. |
+| Run | ID, project/seat/task context and checkpoint reference | One execution session. Continuation preserves identity or explicitly links a successor. No process/PID-only ownership. |
 | Attempt | ID, run ID, provider/model selection and request correlation | One external model dispatch. Persist identity before dispatch. Retry/failover is a new attempt, not a new task. |
 | Effect | ID, run/attempt/call ID, input hash and outcome | A tool/external action tracked across dispatch. Uncertain outcome is first-class, not an implied failure safe to retry. |
 | Transcript | Run ID, durable ordered chunks/tool results, bounded external blob references | Evidence/provider context, not the sole resume source. Provisional display deltas are not proof of committed work. Hidden provider reasoning is not stored as ordinary user rationale. |
@@ -49,7 +49,7 @@ Use the smallest subset needed for each phase. Routine and user-model records no
 
 Persisted transcript and work can resume after crash or reboot, but the original OS process does not.
 
-Queue states are conceptually pending, claimed, blocked and terminal. Terminal reasons distinguish completed, handed-off and canceled. Exact enum names are provisional. A claim compares the record's current version and seat owner generation. A stale occupant cannot append authoritative completion or dispatch a new effect. A handoff is not independent review acceptance.
+Queue states are conceptually pending, claimed, blocked and terminal. Terminal reasons distinguish completed, handed-off and canceled. Exact enum names are provisional. A claim compares the record's current version. A handoff is not independent review acceptance.
 
 Run lifecycle is conceptually starting, running, stopping, suspended/recoverable and terminal. Provider health and blocked work are separate dimensions, not dozens of combinations in one status enum. Idle seat shutdown ends the live occupant, not its seat, task or continuity state.
 

@@ -1,10 +1,9 @@
 use crate::{
-    CreateWorkInput, MAX_PROJECT_FILE_BYTES, OwnerFence, RunId, Runtime, RuntimeError,
-    WorkExecutionInputV1,
+    CreateWorkInput, MAX_PROJECT_FILE_BYTES, RunId, Runtime, RuntimeError, WorkExecutionInputV1,
 };
 use hull_core::{
     ArtifactRef, ContentBlock, ContentHash, Message, MessageId, ProjectRelativePath, QueueItemId,
-    Role, Scope, TaskId, WakeId,
+    Role, Scope, SeatId, TaskId, WakeId,
 };
 use hull_store::{
     CommitReceipt, CreateHostDelegatedProjectLeadWorkInput, CreateProjectLeadWorkInput,
@@ -96,16 +95,6 @@ impl Runtime {
             execution_input: artifact.clone(),
             wake,
         };
-        if let Some(receipt) = self
-            .store_call({
-                let input = input.clone();
-                move |store| store.host_project_lead_work_receipt(&input)
-            })
-            .await?
-        {
-            return Ok(receipt);
-        }
-
         let artifact_root = self.inner.artifact_root.clone();
         let artifact_path = artifact_root.join(path.as_str());
         self.blocking_call(move || super::write_artifact(&artifact_path, &bytes))
@@ -127,7 +116,7 @@ impl Runtime {
 
     /// Creates a lead-owned delegation with its authored execution input pinned before admission.
     ///
-    /// Store rechecks the active owner fence and project designation in the same transaction that
+    /// Store rechecks run ownership and project designation in the same transaction that
     /// creates the task, initial obligation, and input pin.
     ///
     /// # Errors
@@ -138,7 +127,7 @@ impl Runtime {
         work: CreateWorkInput,
         messages: Vec<Message>,
         run: RunId,
-        fence: OwnerFence,
+        owner: SeatId,
         wake: WakeId,
     ) -> Result<CommitReceipt, RuntimeError> {
         let _operation = self.begin_public_operation()?;
@@ -173,18 +162,9 @@ impl Runtime {
             work,
             execution_input: artifact.clone(),
             run,
-            fence,
+            owner,
             wake,
         };
-        if let Some(receipt) = self
-            .store_call({
-                let store_input = store_input.clone();
-                move |store| store.project_lead_work_receipt(&store_input)
-            })
-            .await?
-        {
-            return Ok(receipt);
-        }
         let artifact_root = self.inner.artifact_root.clone();
         let artifact_path = artifact_root.join(path.as_str());
         self.blocking_call(move || super::write_artifact(&artifact_path, &bytes))

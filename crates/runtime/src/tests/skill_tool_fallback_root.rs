@@ -12,10 +12,7 @@ use hull_core::{
     AttemptId, CommandId, MessageId, ProjectId, QueueItemId, RunId, Scope, SeatId, TaskId,
 };
 
-use super::{
-    SkillToolProvider, create_test_seat, generate_command, test_runtime_with_tools,
-    transcript_path_for_run,
-};
+use super::{SkillToolProvider, create_test_seat, generate_command, test_runtime_with_tools};
 
 async fn create_skill_project(
     runtime: &Runtime,
@@ -174,9 +171,8 @@ async fn runtime_exposes_skill_metadata_then_loads_the_body_on_request() {
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     assert!(saw_index.load(Ordering::SeqCst));
     assert!(saw_body.load(Ordering::SeqCst));
-    let transcript_path = transcript_path_for_run(&runtime, project, first_run, root.path()).await;
-    let transcript_before_refresh = fs::read(&transcript_path).unwrap();
-    assert!(String::from_utf8_lossy(&transcript_before_refresh).contains("PRIVATE_SKILL_BODY"));
+    let transcript_before_refresh = runtime.load_transcript_history(first_run).await.unwrap();
+    assert!(format!("{transcript_before_refresh:?}").contains("PRIVATE_SKILL_BODY"));
 
     write_skill(
         &project_root,
@@ -194,7 +190,7 @@ async fn runtime_exposes_skill_metadata_then_loads_the_body_on_request() {
     .await;
     assert_eq!(calls.load(Ordering::SeqCst), 4);
     assert_eq!(
-        fs::read(transcript_path).unwrap(),
+        runtime.load_transcript_history(first_run).await.unwrap(),
         transcript_before_refresh
     );
 

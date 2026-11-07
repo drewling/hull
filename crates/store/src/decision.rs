@@ -1,8 +1,7 @@
 use hull_core::{
     Actor, AttemptId, DecisionAnswer, DecisionBlockerPin, DecisionId, DecisionRequest,
     DecisionRevision, DecisionSnapshot, DecisionState, DecisionUrgency, DomainEvent, EventCursor,
-    EventEnvelope, Generation, OwnerFence, ProjectId, QueueItemId, RunId, RunStopReason, SeatId,
-    TaskId, Timestamp, WakeId,
+    EventEnvelope, ProjectId, QueueItemId, RunId, RunStopReason, SeatId, TaskId, Timestamp, WakeId,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -19,7 +18,7 @@ const MAX_DECISION_PAGE: usize = 100;
 pub struct CreateDecisionInput {
     pub command_id: hull_core::CommandId,
     pub actor: Actor,
-    pub fence: OwnerFence,
+    pub owner: SeatId,
     pub request: DecisionRequest,
 }
 
@@ -30,7 +29,7 @@ pub struct CreateDecisionForRunInput {
     pub run: RunId,
     pub attempt: AttemptId,
     pub actor: Actor,
-    pub fence: OwnerFence,
+    pub owner: SeatId,
     pub request: DecisionRequest,
 }
 
@@ -41,7 +40,7 @@ pub struct StopRunWithDecisionInput {
     pub run: RunId,
     pub attempt: AttemptId,
     pub reason: RunStopReason,
-    pub fence: OwnerFence,
+    pub owner: SeatId,
     pub decision: DecisionRequest,
 }
 
@@ -51,14 +50,14 @@ pub struct AdvanceDecisionRouteInput {
     pub decision: DecisionId,
     pub expected_revision: DecisionRevision,
     pub actor: Actor,
-    pub fence: Option<OwnerFence>,
+    pub owner: Option<SeatId>,
     pub user_override_reason: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AnswerDecisionInput {
     pub answer: DecisionAnswer,
-    pub fence: Option<OwnerFence>,
+    pub owner: Option<SeatId>,
     pub continuation_wake: Option<WakeId>,
 }
 
@@ -68,7 +67,7 @@ pub struct CancelDecisionInput {
     pub decision: DecisionId,
     pub expected_revision: DecisionRevision,
     pub actor: Actor,
-    pub fence: Option<OwnerFence>,
+    pub owner: Option<SeatId>,
     pub reason: String,
     #[serde(default)]
     pub continuation_wake: Option<hull_core::WakeId>,
@@ -265,13 +264,6 @@ fn load_blocker_pin(
         return Err(StoreError::WorkBlocked);
     }
     let owner = crate::parse_id::<SeatId>(&owner_text)?;
-    let owner_generation: Option<i64> = transaction
-        .query_row(
-            "SELECT generation FROM owner_leases WHERE seat_id=?1",
-            [owner.to_string()],
-            |row| row.get(0),
-        )
-        .optional()?;
     let control_revision: Option<i64> = transaction
         .query_row(
             "SELECT control_revision FROM human_control_state WHERE project_id=?1 AND seat_id=?2",
@@ -285,15 +277,6 @@ fn load_blocker_pin(
         queue_version: u64::try_from(version)
             .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
         owner,
-        owner_generation: owner_generation
-            .map(|generation| {
-                u64::try_from(generation)
-                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
-            })
-            .transpose()?
-            .map(Generation::new)
-            .transpose()
-            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
         control_revision: control_revision
             .map(|revision| {
                 u64::try_from(revision)
@@ -413,22 +396,6 @@ fn validate_pinned_blocker(
     {
         return Err(StoreError::DecisionBlockerChanged);
     }
-    let owner_generation: Option<i64> = transaction
-        .query_row(
-            "SELECT generation FROM owner_leases WHERE seat_id=?1",
-            [pin.owner.to_string()],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let owner_generation = owner_generation
-        .map(|value| {
-            u64::try_from(value)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
-        })
-        .transpose()?;
-    if owner_generation != pin.owner_generation.map(Generation::get) {
-        return Err(StoreError::DecisionBlockerChanged);
-    }
     let control_revision: Option<i64> = transaction
         .query_row(
             "SELECT control_revision FROM human_control_state WHERE project_id=?1 AND seat_id=?2",
@@ -455,11 +422,11 @@ fn authorize_cancel(
     transaction: &Transaction<'_>,
     snapshot: &DecisionSnapshot,
     actor: Actor,
-    fence: Option<OwnerFence>,
+    owner: Option<SeatId>,
 ) -> Result<(), StoreError> {
     match actor {
         Actor::User => {
-            if fence.is_none() {
+            if owner.is_none() {
                 Ok(())
             } else {
                 Err(StoreError::DecisionNotAuthorized)
@@ -467,17 +434,16 @@ fn authorize_cancel(
         }
         Actor::System => Err(StoreError::DecisionNotAuthorized),
         Actor::Seat(seat) => {
-            let supplied = fence.ok_or(StoreError::DecisionNotAuthorized)?;
-            if supplied.seat != seat {
+            let supplied = owner.ok_or(StoreError::DecisionNotAuthorized)?;
+            if supplied != seat {
                 return Err(StoreError::DecisionNotAuthorized);
             }
-            let is_requester = seat == snapshot.request.origin.requester
-                && supplied.generation == snapshot.request.origin.requester_generation;
+            let is_requester = seat == snapshot.request.origin.requester;
             let is_holder = snapshot.request.current_holder() == Some(actor);
             if !is_requester && !is_holder {
                 return Err(StoreError::DecisionNotAuthorized);
             }
-            crate::validate_fence(transaction, supplied)
+            crate::validate_seat_membership(transaction, snapshot.request.scope.project(), seat)
         }
     }
 }

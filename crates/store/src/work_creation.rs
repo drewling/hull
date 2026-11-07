@@ -1,8 +1,8 @@
 use super::{
     Actor, AggregateId, ArtifactRef, CommandId, CommitReceipt, CreateMissionInput,
-    CreateSliceInput, CreateWorkInput, DomainEvent, OwnerFence, ProjectId, QueueItemId, RunId,
-    Scope, SeatId, Store, StoreError, TaskId, append_event, parse_id, payload_hash, replay_receipt,
-    save_receipt, validate_project_exists, validate_scope_parents, validate_seat_membership,
+    CreateSliceInput, CreateWorkInput, DomainEvent, ProjectId, QueueItemId, RunId, Scope, SeatId,
+    Store, StoreError, TaskId, append_event, parse_id, validate_project_exists,
+    validate_scope_parents, validate_seat_membership,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
@@ -17,31 +17,9 @@ pub struct CreateTaskWithInput {
     pub input: ArtifactRef,
 }
 
-fn create_task_with_input_payload_hash(
-    project: ProjectId,
-    task: TaskId,
-    title: &str,
-    queue_item: Option<QueueItemId>,
-    owner: SeatId,
-    input: &ArtifactRef,
-) -> Result<hull_core::ContentHash, StoreError> {
-    if let Some(queue_item) = queue_item {
-        payload_hash(
-            "create_task_with_input_v1",
-            &(project, task, title, queue_item, owner, input),
-        )
-    } else {
-        payload_hash(
-            "create_execution_task_with_input_v1",
-            &(project, task, title, owner, input),
-        )
-    }
-}
-
 fn persist_create_work(
     transaction: &rusqlite::Transaction<'_>,
     input: &CreateWorkInput,
-    payload_hash: &hull_core::ContentHash,
 ) -> Result<CommitReceipt, StoreError> {
     validate_scope_parents(transaction, &input.scope)?;
     validate_seat_membership(transaction, input.scope.project(), input.owner)?;
@@ -120,7 +98,6 @@ fn persist_create_work(
         task: Some(input.task),
         queue_item: Some(input.first_obligation),
     };
-    save_receipt(transaction, payload_hash, &receipt)?;
     Ok(receipt)
 }
 
@@ -138,54 +115,34 @@ impl Store {
     /// Creates a mission only if the verified run owner is still the active project lead.
     ///
     /// # Errors
-    /// Returns an error if the run fence is stale, the project lead changed, or the command fails.
+    /// Returns an error if the run is not owned by the active project lead, the project lead
+    /// changed, or the command fails.
     pub fn create_mission_for_lead(
         &self,
         input: CreateMissionInput,
         run: RunId,
-        fence: OwnerFence,
+        seat: SeatId,
     ) -> Result<CommitReceipt, StoreError> {
-        self.create_mission_inner(input, Some((run, fence)))
+        self.create_mission_inner(input, Some((run, seat)))
     }
 
     fn create_mission_inner(
         &self,
         input: CreateMissionInput,
-        lead_run: Option<(RunId, OwnerFence)>,
+        lead_run: Option<(RunId, SeatId)>,
     ) -> Result<CommitReceipt, StoreError> {
-        let payload_hash = if input.goal.is_none() && input.done_condition.is_none() {
-            // Keep retries from commands created before mission metadata existed compatible.
-            payload_hash(
-                "create_mission",
-                &(input.project, input.mission, &input.name),
-            )?
-        } else {
-            payload_hash(
-                "create_mission",
-                &(
-                    input.project,
-                    input.mission,
-                    &input.name,
-                    &input.goal,
-                    &input.done_condition,
-                ),
-            )?
-        };
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, input.command_id, &payload_hash)? {
-                return Ok(receipt);
-            }
             let actor = match lead_run {
-                Some((run, fence)) => {
+                Some((run, seat)) => {
                     super::team_composition::validate_lead_mutation(
                         &transaction,
                         input.project,
-                        Actor::Seat(fence.seat),
-                        Some((run, fence)),
+                        Actor::Seat(seat),
+                        Some((run, seat)),
                     )?;
-                    Actor::Seat(fence.seat)
+                    Actor::Seat(seat)
                 }
                 None => Actor::User,
             };
@@ -223,7 +180,6 @@ impl Store {
                 task: None,
                 queue_item: None,
             };
-            save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
@@ -241,46 +197,42 @@ impl Store {
 
     /// Creates a slice for the active project lead under an existing mission.
     ///
-    /// The lead and run fence are checked in the same transaction as the slice write.
+    /// The run owner and active project lead are checked in the same transaction as the slice
+    /// write.
     ///
     /// # Errors
     ///
-    /// Returns an error if the replay payload conflicts, the lead/run fence is stale, the parent
+    /// Returns an error if the run is not owned by the active project lead, the parent
     /// mission is invalid, or persistence fails.
     pub fn create_slice_for_lead(
         &self,
         input: CreateSliceInput,
         run: RunId,
-        fence: OwnerFence,
+        seat: SeatId,
     ) -> Result<CommitReceipt, StoreError> {
-        self.create_slice_inner(input, Some((run, fence)))
+        self.create_slice_inner(input, Some((run, seat)))
     }
 
     fn create_slice_inner(
         &self,
         input: CreateSliceInput,
-        lead_run: Option<(RunId, OwnerFence)>,
+        lead_run: Option<(RunId, SeatId)>,
     ) -> Result<CommitReceipt, StoreError> {
         let actor = lead_run
             .as_ref()
-            .map_or(Actor::User, |(_, fence)| Actor::Seat(fence.seat));
-        let payload_hash =
-            payload_hash("create_slice", &(&input.parent, input.slice, &input.name))?;
+            .map_or(Actor::User, |(_, seat)| Actor::Seat(*seat));
         self.with_connection(move |connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, input.command_id, &payload_hash)? {
-                return Ok(receipt);
-            }
             if input.parent.mission().is_none() || input.parent.slice().is_some() {
                 return Err(StoreError::MissionNotFound);
             }
-            if let Some((run, fence)) = lead_run {
+            if let Some((run, seat)) = lead_run {
                 super::team_composition::validate_lead_mutation(
                     &transaction,
                     input.parent.project(),
-                    Actor::Seat(fence.seat),
-                    Some((run, fence)),
+                    Actor::Seat(seat),
+                    Some((run, seat)),
                 )?;
             }
             validate_scope_parents(&transaction, &input.parent)?;
@@ -314,7 +266,6 @@ impl Store {
                 task: None,
                 queue_item: None,
             };
-            save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
@@ -331,26 +282,10 @@ impl Store {
     }
 
     fn create_work_inner(&self, input: CreateWorkInput) -> Result<CommitReceipt, StoreError> {
-        let payload_hash = payload_hash(
-            "create_work",
-            &(
-                input.task,
-                &input.scope,
-                &input.title,
-                &input.outcome,
-                &input.done_condition,
-                input.first_obligation,
-                input.owner,
-                &input.source_revision,
-            ),
-        )?;
         self.with_connection(move |connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, input.command_id, &payload_hash)? {
-                return Ok(receipt);
-            }
-            let receipt = persist_create_work(&transaction, &input, &payload_hash)?;
+            let receipt = persist_create_work(&transaction, &input)?;
             transaction.commit()?;
             Ok(receipt)
         })
@@ -371,13 +306,9 @@ impl Store {
         queue_item: QueueItemId,
         owner: SeatId,
     ) -> Result<CommitReceipt, StoreError> {
-        let payload_hash = payload_hash("create_task", &(project, task, title, queue_item, owner))?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
-                return Ok(receipt);
-            }
             let exists: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?1)",
                 [project.to_string()],
@@ -429,7 +360,6 @@ impl Store {
                 task: Some(task),
                 queue_item: Some(queue_item),
             };
-            save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
@@ -456,14 +386,9 @@ impl Store {
             owner,
             input,
         } = input;
-        let payload_hash =
-            create_task_with_input_payload_hash(project, task, &title, queue_item, owner, &input)?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
-                return Ok(receipt);
-            }
             validate_task_input_artifact(project, &input)?;
             validate_project_exists(&transaction, project)?;
             let scope = Scope::new(project, None, None)
@@ -537,7 +462,6 @@ impl Store {
                 task: Some(task),
                 queue_item,
             };
-            save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
