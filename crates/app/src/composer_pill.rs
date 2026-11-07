@@ -1316,7 +1316,11 @@ impl ComposerPill {
                     .text_ellipsis()
                     .id(format!("{id_prefix}.recovery-status"))
                     .role(gpui::Role::Status)
-                    .text_color(theme.status_waiting)
+                    .text_color(if notice.muted_message {
+                        theme.text_muted
+                    } else {
+                        theme.status_waiting
+                    })
                     .child(notice.message),
             )
     }
@@ -1662,6 +1666,7 @@ mod tests {
     fn actionless_recovery_notice_does_not_render_a_blank_control() {
         let notice = ComposerRecoveryNotice {
             message: "The run state is unknown.".to_owned(),
+            muted_message: true,
             action_label: String::new(),
             actions: Vec::new(),
             busy: false,
