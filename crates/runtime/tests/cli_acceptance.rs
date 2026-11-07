@@ -87,6 +87,8 @@ fn new_runtime(root: &Path, calls: &Arc<AtomicUsize>) -> Runtime {
 mod auth;
 #[path = "cli_acceptance/history.rs"]
 mod history;
+#[path = "cli_acceptance/restart.rs"]
+mod restart;
 #[path = "cli_acceptance/tool_send.rs"]
 mod tool_send;
 #[path = "cli_acceptance/transcript.rs"]
