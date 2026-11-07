@@ -1,4 +1,4 @@
-use std::fmt::Write as _;
+use std::{collections::HashMap, fmt::Write as _};
 
 use super::bounded_process::{ProcessRunConfig, run_bounded_process};
 use super::{
@@ -28,6 +28,36 @@ struct PreparedHookInvocation {
     effect_id: EffectId,
     call_message: Message,
     stdin: String,
+}
+
+#[derive(Default)]
+pub(super) struct PreToolUseRetryState {
+    timed_out: HashMap<ContentHash, String>,
+}
+
+impl PreToolUseRetryState {
+    fn key(call: &ToolCall, handlers: &[hooks::HookHandler]) -> Result<ContentHash, RuntimeError> {
+        let handlers = handlers
+            .iter()
+            .map(|handler| {
+                serde_json::json!({
+                    "source": handler.source.label(),
+                    "order": handler.order,
+                    "matcher": handler.matcher,
+                    "command": handler.command,
+                    "timeout_nanos": handler.timeout.as_nanos().to_string(),
+                })
+            })
+            .collect::<Vec<_>>();
+        let identity = serde_json::json!({
+            "tool_name": call.name(),
+            "tool_input": call.arguments(),
+            "handlers": handlers,
+        });
+        let bytes =
+            serde_json::to_vec(&identity).map_err(|_| RuntimeError::CommandPayloadEncoding)?;
+        Ok(ContentHash::sha256(&bytes))
+    }
 }
 
 fn hook_failure_detail(
@@ -129,6 +159,7 @@ impl Runtime {
             sequence,
             cancellation,
             operation,
+            retry_state,
         } = spec;
         let config = self.load_hook_config(paths, cancellation.clone()).await?;
         for diagnostic in config.diagnostics {
@@ -156,7 +187,23 @@ impl Runtime {
                         .is_none_or(|matcher| matcher == call.name())
             })
             .collect::<Vec<_>>();
-        for handler in handlers {
+        let retry_key = PreToolUseRetryState::key(&call, &handlers)?;
+        if let Some(message) = retry_state.timed_out.get(&retry_key) {
+            if cancellation.is_cancelled() {
+                return Ok(Err(PreToolUseRejection {
+                    no_dispatch_outcome: hull_core::ToolCallNoDispatchOutcome::Cancelled,
+                    outcome: ToolOutcome::Cancelled,
+                }));
+            }
+            return Ok(Err(PreToolUseRejection {
+                no_dispatch_outcome: hull_core::ToolCallNoDispatchOutcome::Error,
+                outcome: ToolOutcome::Error {
+                    code: "hook_failed".into(),
+                    message: message.clone(),
+                },
+            }));
+        }
+        for handler in &handlers {
             let input = serde_json::json!({
                 "tool_name": call.name(),
                 "tool_input": call.arguments(),
@@ -165,7 +212,7 @@ impl Runtime {
                 .execute_hook_handler(
                     HookExecutionSpec {
                         paths,
-                        handler: &handler,
+                        handler,
                         context,
                         attempt,
                         event_input: input,
@@ -221,13 +268,24 @@ impl Runtime {
                         .with_provider_call_id(provider_call_id);
                 }
                 Err(reason) => {
+                    let timed_out = matches!(
+                        &outcome,
+                        ToolOutcome::Unknown { reason }
+                            if reason == "process timed out and its effect is not replayable"
+                    );
+                    let message = if timed_out {
+                        hook_failure_detail(handler, &outcome, reason)
+                    } else {
+                        format!("PreToolUse hook failed: {reason}; tool was not dispatched")
+                    };
+                    if timed_out {
+                        retry_state.timed_out.insert(retry_key, message.clone());
+                    }
                     return Ok(Err(PreToolUseRejection {
                         no_dispatch_outcome: hull_core::ToolCallNoDispatchOutcome::Error,
                         outcome: ToolOutcome::Error {
                             code: "hook_failed".into(),
-                            message: format!(
-                                "PreToolUse hook failed: {reason}; tool was not dispatched"
-                            ),
+                            message,
                         },
                     }));
                 }

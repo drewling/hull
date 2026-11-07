@@ -39,6 +39,7 @@ pub(super) struct ToolTurnState<'a> {
     pub(super) final_text: &'a mut String,
     pub(super) protected_context: &'a mut Vec<Message>,
     pub(super) turn_loop: &'a mut turn_loop::TurnLoop,
+    pub(super) pre_tool_use_retries: &'a mut super::hook_runtime::PreToolUseRetryState,
 }
 
 #[allow(
@@ -78,6 +79,7 @@ pub(super) async fn run(
         final_text,
         protected_context,
         turn_loop,
+        pre_tool_use_retries,
     } = state;
 
     if tool_dispatch == ToolDispatchMode::Disabled {
@@ -249,6 +251,7 @@ pub(super) async fn run(
                     cancellation.clone(),
                     operation_ref,
                     native_search,
+                    pre_tool_use_retries,
                 )
                 .await
             {
