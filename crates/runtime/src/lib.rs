@@ -64,7 +64,6 @@ mod runtime_command;
 mod runtime_control;
 mod runtime_error;
 mod runtime_lifecycle;
-mod terminal_state;
 use message_helpers::{
     close_mcp_sessions, has_hook_completion, hook_diagnostic_message, latest_user_prompt,
     tool_call_activity_outcome, tool_outcome_class,
@@ -222,8 +221,6 @@ use hull_providers::{
     PRICE_CATALOG_REVISION, ProviderEffort, ProviderRateLimitWindow, calculate_usage_cost,
 };
 #[cfg(test)]
-use hull_store::GeneratePayloadHashV1;
-#[cfg(test)]
 use hull_store::{HumanControlLease, SeatLifecycleState};
 use hull_store::{SnapshotWithCursor, StartupSnapshot, WakeState, WakeStopReason};
 #[cfg(test)]
@@ -330,7 +327,7 @@ pub struct ProvisionalOutput {
     pub text: String,
 }
 
-/// A Generate command whose running state and owner fence are durably admitted.
+/// A Generate command whose running state and owner seat are durably admitted.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RunAdmitted {
     pub project: ProjectId,
