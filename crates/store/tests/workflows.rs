@@ -1,7 +1,7 @@
 use hull_core::{
-    Actor, ArtifactRef, AttemptId, CommandId, ContentHash, EventCursor, MissionId, OwnerFence,
-    ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunId, Scope, SeatId,
-    SliceId, SourceRevision, TaskId, Timestamp, WorkHandoffContext,
+    Actor, ArtifactRef, AttemptId, CommandId, ContentHash, EventCursor, MissionId, ProjectId,
+    ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunId, Scope, SeatId, SliceId,
+    SourceRevision, TaskId, WorkHandoffContext,
 };
 use hull_store::{CreateMissionInput, CreateSliceInput, CreateWorkInput, Store, StoreError};
 use tempfile::TempDir;
@@ -120,18 +120,6 @@ fn create_scoped_work(
         })
         .unwrap();
     (task, item)
-}
-
-fn owner_fence(store: &Store, project: ProjectId, owner: SeatId) -> OwnerFence {
-    super::test_acquire_owner(
-        store,
-        project,
-        owner,
-        "workflow-owner",
-        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-    )
-    .unwrap()
-    .fence
 }
 
 #[test]
@@ -354,14 +342,13 @@ fn blocker_gates_run_admission_and_effect_dispatch() {
     let store = Store::open(database(&directory)).unwrap();
     let (project, owner) = create_project_and_owner(&store);
     let (task, item) = create_work(&store, project, owner);
-    let fence = owner_fence(&store, project, owner);
     store
         .set_obligation_blocked(
             CommandId::new(),
             task,
             item,
             1,
-            fence,
+            owner,
             Some("Awaiting input".to_owned()),
         )
         .unwrap();
@@ -400,7 +387,6 @@ fn blocker_gates_run_admission_and_effect_dispatch() {
             item,
             owner,
             QueueItemCloseReason::Completed,
-            fence,
         ),
         Err(StoreError::WorkBlocked)
     ));
@@ -442,7 +428,7 @@ fn blocker_gates_run_admission_and_effect_dispatch() {
     ));
 
     store
-        .set_obligation_blocked(CommandId::new(), task, item, 2, fence, None)
+        .set_obligation_blocked(CommandId::new(), task, item, 2, owner, None)
         .unwrap();
     let unblocked = store.work_snapshot(project, task, 10).unwrap();
     assert_eq!(unblocked.obligations[0].blocked_reason, None);
@@ -466,7 +452,7 @@ fn blocker_gates_run_admission_and_effect_dispatch() {
             task,
             item,
             3,
-            fence,
+            owner,
             Some("Pause before provider attempt".to_owned()),
         )
         .unwrap();
@@ -482,7 +468,7 @@ fn blocker_gates_run_admission_and_effect_dispatch() {
         Err(StoreError::WorkBlocked)
     ));
     store
-        .set_obligation_blocked(CommandId::new(), task, item, 4, fence, None)
+        .set_obligation_blocked(CommandId::new(), task, item, 4, owner, None)
         .unwrap();
     let attempt = AttemptId::new();
     store
@@ -521,7 +507,7 @@ fn blocker_gates_run_admission_and_effect_dispatch() {
             task,
             item,
             5,
-            fence,
+            owner,
             Some("Pause before effect dispatch".to_owned()),
         )
         .unwrap();

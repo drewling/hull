@@ -1,7 +1,6 @@
 use hull_core::{
     CommandId, ContentHash, DeliveryPolicy, ProjectId, ProjectRelativePath, QueueItemId,
-    RunContext, RunId, Scope, SeatId, SeatLifecycleState, SourceRevision, TaskId, Timestamp,
-    ViewAvailability,
+    RunContext, RunId, Scope, SeatId, SeatLifecycleState, SourceRevision, TaskId, ViewAvailability,
 };
 use hull_store::{CreateWorkInput, EnsureNativeSeatInput, Store};
 use rusqlite::{Connection, params};
@@ -57,14 +56,6 @@ fn begin_test_run(store: &Store, project: ProjectId, seat: SeatId) {
             owner: seat,
             source_revision: None,
         })
-        .unwrap();
-    store
-        .acquire_owner(
-            project,
-            seat,
-            "seat-start-test",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )
         .unwrap();
     let source = SourceRevision::new(
         ProjectRelativePath::new("instructions.md").unwrap(),

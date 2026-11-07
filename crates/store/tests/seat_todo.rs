@@ -1,6 +1,6 @@
 use hull_core::{
     Actor, CommandId, ContentHash, ProjectId, ProjectRelativePath, RunContext, RunId, Scope,
-    SeatId, SourceRevision, TaskId, Timestamp, TodoItem, TodoItemId, TodoPlanContent, TodoStatus,
+    SeatId, SourceRevision, TaskId, TodoItem, TodoItemId, TodoPlanContent, TodoStatus,
 };
 use hull_store::{ReplaceSeatTodoPlanInput, Store, StoreError};
 use tempfile::TempDir;
@@ -25,14 +25,6 @@ fn fixture() -> Fixture {
         .unwrap();
     store
         .create_seat(CommandId::new(), project, seat, "Builder", "builder")
-        .unwrap();
-    let _lease = store
-        .acquire_owner(
-            project,
-            seat,
-            "todo-test-owner",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::hours(1)),
-        )
         .unwrap();
     let task = TaskId::new();
     store
@@ -128,8 +120,7 @@ fn project_lead_plan_read_requires_lead_identity_and_hides_foreign_target_existe
         .ensure_project_lead(CommandId::new(), project, lead)
         .unwrap();
 
-    let (lead_run, lead_owner) =
-        active_run(&store, project, lead, "lead-plan-test", "Read team plan");
+    let (lead_run, lead_owner) = active_run(&store, project, lead, "Read team plan");
 
     let plan = store
         .get_seat_todo_plan_for_project_lead(lead_run, lead_owner, project, worker)
@@ -147,34 +138,14 @@ fn project_lead_plan_read_requires_lead_identity_and_hides_foreign_target_existe
     assert!(matches!(foreign_error, StoreError::SeatNotFound));
     assert!(matches!(missing_error, StoreError::SeatNotFound));
 
-    let (worker_run, worker_owner) = active_run(
-        &store,
-        project,
-        worker,
-        "worker-plan-test",
-        "Attempt lead read",
-    );
+    let (worker_run, worker_owner) = active_run(&store, project, worker, "Attempt lead read");
     assert!(matches!(
         store.get_seat_todo_plan_for_project_lead(worker_run, worker_owner, project, worker),
         Err(StoreError::TodoNotAuthorized)
     ));
 }
 
-fn active_run(
-    store: &Store,
-    project: ProjectId,
-    seat: SeatId,
-    owner: &str,
-    title: &str,
-) -> (RunId, SeatId) {
-    let _lease = store
-        .acquire_owner(
-            project,
-            seat,
-            owner,
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::hours(1)),
-        )
-        .unwrap();
+fn active_run(store: &Store, project: ProjectId, seat: SeatId, title: &str) -> (RunId, SeatId) {
     let task = TaskId::new();
     store
         .create_task(

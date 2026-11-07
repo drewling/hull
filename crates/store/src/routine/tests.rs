@@ -1,9 +1,9 @@
 use super::*;
 use hull_core::{
     ArtifactRef, CommandId, ContentHash, MissedRunPolicy, NextDue, NominalScheduledOccurrenceKey,
-    Occurrence, OccurrenceId, OccurrenceKey, OccurrenceTiming, OwnerFence, ProjectId,
-    ProjectRelativePath, QueueItemId, Recurrence, RoutineDefinition, RoutineRevision, Scope,
-    SeatId, SourceRevision, TaskId, WakeId,
+    Occurrence, OccurrenceId, OccurrenceKey, OccurrenceTiming, ProjectId, ProjectRelativePath,
+    QueueItemId, Recurrence, RoutineDefinition, RoutineRevision, Scope, SeatId, SourceRevision,
+    TaskId, WakeId,
 };
 use std::path::PathBuf;
 
@@ -127,7 +127,7 @@ impl Fixture {
     }
 }
 
-fn start_routine_run(fixture: &Fixture, holder: &str) -> (Occurrence, RunId, OwnerFence) {
+fn start_routine_run(fixture: &Fixture) -> (Occurrence, RunId, SeatId) {
     let outcome = fixture.run_now(fixture.input.clone()).unwrap();
     let routine = fixture
         .store
@@ -139,16 +139,7 @@ fn start_routine_run(fixture: &Fixture, holder: &str) -> (Occurrence, RunId, Own
         .store
         .mark_wake_delivered(fixture.project, outcome.wake.unwrap())
         .unwrap();
-    let expires_at = Timestamp::from_utc(Timestamp::now().as_utc() + chrono::Duration::minutes(5));
-    let owner = fixture
-        .store
-        .acquire_owner(
-            routine.definition.scope.project(),
-            routine.definition.target,
-            holder,
-            expires_at,
-        )
-        .unwrap();
+    let seat = routine.definition.target;
     let run = RunId::new();
     fixture
         .store
@@ -156,11 +147,11 @@ fn start_routine_run(fixture: &Fixture, holder: &str) -> (Occurrence, RunId, Own
             run,
             outcome.task.unwrap(),
             routine.definition.scope,
-            owner.fence.seat,
+            seat,
             Vec::new(),
         ))
         .unwrap();
-    (outcome, run, owner.fence)
+    (outcome, run, seat)
 }
 
 fn persisted_occurrence(store: &Store, id: OccurrenceId) -> Occurrence {
@@ -179,7 +170,7 @@ fn persisted_occurrence(store: &Store, id: OccurrenceId) -> Occurrence {
 #[test]
 fn seat_created_routines_require_the_run_owner_and_persist_the_definition() {
     let fixture = fixture();
-    let (_, run, fence) = start_routine_run(&fixture, "own-routine-create");
+    let (_, run, seat) = start_routine_run(&fixture);
     let (project, existing) = fixture
         .store
         .routine_with_project(fixture.input.routine)
@@ -205,7 +196,7 @@ fn seat_created_routines_require_the_run_owner_and_persist_the_definition() {
     };
     fixture
         .store
-        .create_routine_for_seat(input, run, fence.seat)
+        .create_routine_for_seat(input, run, seat)
         .unwrap();
     drop(fixture.store);
     let reopened = Store::open(&fixture.database).unwrap();
@@ -223,7 +214,7 @@ fn seat_created_routines_require_the_run_owner_and_persist_the_definition() {
             .unwrap()
             .events
             .iter()
-            .any(|event| event.actor == Actor::Seat(fence.seat)
+            .any(|event| event.actor == Actor::Seat(seat)
                 && matches!(
                     &event.event,
                     DomainEvent::RoutineCreated { definition } if definition.id == routine
@@ -252,12 +243,11 @@ fn seat_created_routines_require_the_run_owner_and_persist_the_definition() {
                 definition: foreign_definition,
             },
             run,
-            fence.seat,
+            seat,
         ),
         Err(StoreError::WrongOwner)
     ));
 
-    advance_owner_generation(&reopened, fence.seat);
     assert!(matches!(
         reopened.create_routine_for_seat(
             CreateRoutineInput {
@@ -266,25 +256,10 @@ fn seat_created_routines_require_the_run_owner_and_persist_the_definition() {
                 definition,
             },
             run,
-            fence.seat,
+            seat,
         ),
         Err(StoreError::RoutineAlreadyExists)
     ));
-}
-
-fn advance_owner_generation(store: &Store, seat: SeatId) {
-    store
-        .with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            transaction.execute(
-                "UPDATE owner_leases SET generation=generation+1 WHERE seat_id=?1",
-                [seat.to_string()],
-            )?;
-            transaction.commit()?;
-            Ok(())
-        })
-        .unwrap();
 }
 
 fn scheduled_input(
@@ -440,7 +415,7 @@ fn routine_reads_and_mutations_preserve_revision_and_pause_state_across_reopen()
 #[test]
 fn own_routine_deletion_is_seat_scoped_and_records_one_domain_event() {
     let fixture = fixture();
-    let (_, run, _) = start_routine_run(&fixture, "routine-delete-test");
+    let (_, run, _) = start_routine_run(&fixture);
     let (project, item) = fixture
         .store
         .routine_with_project(fixture.input.routine)
@@ -508,9 +483,9 @@ fn own_routine_deletion_is_seat_scoped_and_records_one_domain_event() {
 }
 
 #[test]
-fn own_routine_deletion_uses_run_owner_identity_after_owner_generation_changes() {
+fn own_routine_deletion_uses_run_owner_identity() {
     let fixture = fixture();
-    let (_, run, fence) = start_routine_run(&fixture, "routine-delete-stale-test");
+    let (_, run, _) = start_routine_run(&fixture);
     let (project, item) = fixture
         .store
         .routine_with_project(fixture.input.routine)
@@ -524,8 +499,6 @@ fn own_routine_deletion_uses_run_owner_identity_after_owner_generation_changes()
         routine: item.definition.id,
         expected_revision: item.definition.revision,
     };
-
-    advance_owner_generation(&fixture.store, fence.seat);
 
     fixture.store.delete_own_routine(input).unwrap();
     assert!(
