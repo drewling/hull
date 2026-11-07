@@ -84,7 +84,7 @@ fn complete_work(
             task,
             item,
             1,
-            fence,
+            fence.seat,
             vec![evidence.clone()],
         )
         .unwrap();
@@ -146,7 +146,6 @@ fn seed_decision(
             task: Some(task),
             obligation: Some(obligation),
             requester,
-            requester_generation: fence.generation,
         },
         route: vec![
             DecisionRouteHop {
@@ -185,28 +184,33 @@ fn seed_decision(
         .create_decision(CreateDecisionInput {
             command_id: CommandId::new(),
             actor: Actor::Seat(requester),
-            fence,
+            owner: fence.seat,
             request,
         })
         .unwrap();
-    let routed = store
+    store
         .advance_decision_route(AdvanceDecisionRouteInput {
             command_id: CommandId::new(),
             decision,
             expected_revision: DecisionRevision::FIRST,
             actor: Actor::Seat(requester),
-            fence: Some(fence),
+            owner: Some(fence.seat),
             user_override_reason: None,
         })
         .unwrap();
     if !answer {
-        return (decision, option, routed.last_cursor.unwrap());
+        return (decision, option, store.snapshot(project).unwrap().cursor);
     }
-    let cursor = answer_decision(store, decision, option);
+    let cursor = answer_decision(store, project, decision, option);
     (decision, option, cursor)
 }
 
-fn answer_decision(store: &Store, decision: DecisionId, option: DecisionOptionId) -> EventCursor {
+fn answer_decision(
+    store: &Store,
+    project: ProjectId,
+    decision: DecisionId,
+    option: DecisionOptionId,
+) -> EventCursor {
     store
         .answer_decision(AnswerDecisionInput {
             answer: DecisionAnswer {
@@ -222,12 +226,11 @@ fn answer_decision(store: &Store, decision: DecisionId, option: DecisionOptionId
                 proposal: None,
                 note: None,
             },
-            fence: None,
+            owner: None,
             continuation_wake: None,
         })
-        .unwrap()
-        .last_cursor
-        .unwrap()
+        .unwrap();
+    store.snapshot(project).unwrap().cursor
 }
 
 fn briefing(
@@ -262,13 +265,11 @@ fn public_store_presence_is_revisioned_and_durable() {
         interval: Some(interval),
     };
 
-    let started = store.set_presence(start).unwrap();
-    let start_cursor = started.first_cursor.unwrap();
-    assert_eq!(started.first_cursor, started.last_cursor);
+    store.set_presence(start).unwrap();
     assert_eq!(store.away_policy().unwrap().revision.get(), 2);
     assert_eq!(store.away_policy().unwrap().active_interval, Some(interval));
 
-    let away_noop = store
+    store
         .set_presence(SetPresenceInput {
             command_id: CommandId::new(),
             actor: Actor::User,
@@ -277,7 +278,6 @@ fn public_store_presence_is_revisioned_and_durable() {
             interval: Some(interval),
         })
         .unwrap();
-    assert_eq!(away_noop.first_cursor, None);
     assert!(matches!(
         store.set_presence(SetPresenceInput {
             command_id: CommandId::new(),
@@ -316,15 +316,14 @@ fn public_store_presence_is_revisioned_and_durable() {
         mode: PresenceMode::Present,
         interval: Some(interval),
     };
-    let returned = store.set_presence(close).unwrap();
-    let end_cursor = returned.first_cursor.unwrap();
-    assert_eq!(returned.first_cursor, returned.last_cursor);
+    store.set_presence(close).unwrap();
     assert_eq!(store.away_policy().unwrap().mode, PresenceMode::Present);
     assert_eq!(store.away_policy().unwrap().revision.get(), 3);
     let returned_interval = store.latest_returned_away_interval().unwrap().unwrap();
     assert_eq!(returned_interval.id, interval);
-    assert_eq!(returned_interval.start_cursor, start_cursor);
-    assert_eq!(returned_interval.ended.unwrap().end_cursor, end_cursor);
+    let start_cursor = returned_interval.start_cursor;
+    let end_cursor = returned_interval.ended.unwrap().end_cursor;
+    assert!(start_cursor < end_cursor);
     assert!(matches!(
         store.set_presence(SetPresenceInput {
             command_id: CommandId::new(),
@@ -351,11 +350,11 @@ fn interrupt_briefing_run(store: &Store, run: RunId, attempt: AttemptId, fence: 
             run,
             attempt,
             AttemptState::Interrupted,
-            fence,
+            fence.seat,
         )
         .unwrap();
     store
-        .transition_run(CommandId::new(), run, RunState::Interrupted, fence)
+        .transition_run(CommandId::new(), run, RunState::Interrupted, fence.seat)
         .unwrap();
 }
 
@@ -417,7 +416,7 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
     let excluded = create_project(&store, "Unapproved project");
     let owner = SeatId::new();
     let interval = AwayIntervalId::new();
-    let started = store
+    store
         .set_presence(SetPresenceInput {
             command_id: CommandId::new(),
             actor: Actor::User,
@@ -426,6 +425,7 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
             interval: Some(interval),
         })
         .unwrap();
+    let started_cursor = store.snapshot(authorized).unwrap().cursor;
 
     create_seat(&store, authorized, owner);
     let (work_task, work_item) = create_work(&store, authorized, owner);
@@ -440,11 +440,16 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
             failed_run,
             failed_attempt,
             AttemptState::Failed,
-            failed_fence,
+            failed_fence.seat,
         )
         .unwrap();
     let failed_receipt = store
-        .transition_run(CommandId::new(), failed_run, RunState::Failed, failed_fence)
+        .transition_run(
+            CommandId::new(),
+            failed_run,
+            RunState::Failed,
+            failed_fence.seat,
+        )
         .unwrap();
     let (
         _interrupted_task,
@@ -459,7 +464,7 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
             interrupted_run,
             interrupted_attempt,
             AttemptState::Interrupted,
-            interrupted_fence,
+            interrupted_fence.seat,
         )
         .unwrap();
     let interrupted_receipt = store
@@ -467,7 +472,7 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
             CommandId::new(),
             interrupted_run,
             RunState::Interrupted,
-            interrupted_fence,
+            interrupted_fence.seat,
         )
         .unwrap();
 
@@ -585,11 +590,7 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
         .expect("unanswered decision remains a waiting fact");
     assert_eq!(waiting_decision.cursor, waiting_decision_cursor);
     assert!(page.items.iter().all(|item| item.project != excluded));
-    assert!(
-        page.items
-            .iter()
-            .all(|item| item.cursor > started.last_cursor.unwrap())
-    );
+    assert!(page.items.iter().all(|item| item.cursor > started_cursor));
 
     drop(store);
 
@@ -616,7 +617,14 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
         media_type: Some("text/plain".to_owned()),
     };
     store
-        .attach_work_evidence(CommandId::new(), task, item, 1, fence, artifact.clone())
+        .attach_work_evidence(
+            CommandId::new(),
+            task,
+            item,
+            1,
+            fence.seat,
+            artifact.clone(),
+        )
         .unwrap();
 
     let declaration = CommandId::new();
@@ -630,13 +638,13 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
             ToolCallId::new(),
             "project.complete_work",
             ContentHash::sha256(b"completion arguments"),
-            fence,
+            fence.seat,
         )
         .unwrap();
     store
-        .mark_effect_dispatched(CommandId::new(), completion_effect, fence)
+        .mark_effect_dispatched(CommandId::new(), completion_effect, fence.seat)
         .unwrap();
-    let receipt = store
+    store
         .declare_work_completed(
             declaration,
             task,
@@ -644,42 +652,11 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
             run,
             attempt,
             2,
-            fence,
+            fence.seat,
             "Implemented and verified the result".to_owned(),
             vec![artifact.clone()],
         )
         .unwrap();
-    assert_eq!(
-        store
-            .declare_work_completed(
-                declaration,
-                task,
-                item,
-                run,
-                attempt,
-                2,
-                fence,
-                "Implemented and verified the result".to_owned(),
-                vec![artifact.clone()],
-            )
-            .unwrap(),
-        receipt,
-        "exact command replay returns its original receipt after closing the item"
-    );
-    assert!(matches!(
-        store.declare_work_completed(
-            declaration,
-            task,
-            item,
-            run,
-            attempt,
-            2,
-            fence,
-            "different result".to_owned(),
-            vec![artifact.clone()],
-        ),
-        Err(StoreError::CommandPayloadConflict)
-    ));
 
     let declared = store.work_snapshot(project, task, 10).unwrap();
     let outcome = declared.completion.as_ref().unwrap();
@@ -698,7 +675,7 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
     );
 
     assert!(matches!(
-        store.transition_run(CommandId::new(), run, RunState::Completed, fence,),
+        store.transition_run(CommandId::new(), run, RunState::Completed, fence.seat,),
         Err(StoreError::InvalidTransition)
     ));
     store
@@ -707,11 +684,11 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
             run,
             attempt,
             AttemptState::Completed,
-            fence,
+            fence.seat,
         )
         .unwrap();
     let error = store
-        .transition_run(CommandId::new(), run, RunState::Completed, fence)
+        .transition_run(CommandId::new(), run, RunState::Completed, fence.seat)
         .expect_err("unsettled completion effect must prevent run terminalization");
     assert!(matches!(error, StoreError::InvalidTransition), "{error:?}");
     store
@@ -723,7 +700,7 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
         )
         .unwrap();
     store
-        .transition_run(CommandId::new(), run, RunState::Completed, fence)
+        .transition_run(CommandId::new(), run, RunState::Completed, fence.seat)
         .unwrap();
 
     store
@@ -740,53 +717,6 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
     );
     assert!(outcome.current);
     assert!(outcome.accepted);
-    let replay = |caller, result| {
-        reopened.replay_work_outcome(hull_store::WorkOutcomeReplayInput {
-            command_id: declaration,
-            scope: &accepted.scope,
-            task,
-            run,
-            attempt,
-            fence: caller,
-            result,
-            evidence: &outcome.evidence,
-        })
-    };
-    assert_eq!(
-        replay(fence, "Implemented and verified the result").unwrap(),
-        Some(receipt.clone()),
-        "acceptance, terminalization and Store reopen do not change exact replay"
-    );
-    assert!(matches!(
-        replay(fence, "different result"),
-        Err(StoreError::CommandPayloadConflict)
-    ));
-    rusqlite::Connection::open(&database)
-        .unwrap()
-        .execute(
-            "UPDATE work_acceptances SET outcome_revision=999 WHERE task_id=?1",
-            [task.to_string()],
-        )
-        .unwrap();
-    assert_eq!(
-        replay(fence, "Implemented and verified the result").unwrap(),
-        Some(receipt.clone()),
-        "replay does not depend on the later mutable acceptance projection"
-    );
-    rusqlite::Connection::open(&database)
-        .unwrap()
-        .execute(
-            "UPDATE events SET payload=json_set(payload,'$.correlation',?1) WHERE cursor=?2",
-            rusqlite::params![
-                CommandId::new().to_string(),
-                i64::try_from(receipt.first_cursor.unwrap().get()).unwrap()
-            ],
-        )
-        .unwrap();
-    assert!(matches!(
-        replay(fence, "Implemented and verified the result"),
-        Err(StoreError::MalformedRecord)
-    ));
 }
 
 #[path = "work_outcome_cancellation.rs"]

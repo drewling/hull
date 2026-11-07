@@ -7,8 +7,8 @@ use crate::{
     },
 };
 use hull_core::{
-    AttemptId, CommandId, Message, OwnerFence, ProjectId, RunId, Scope, SeatId, TerminalReason,
-    TokenUsage, UsageRecord, UsageRoute, UsageStatus,
+    AttemptId, CommandId, Message, ProjectId, RunId, Scope, SeatId, TerminalReason, TokenUsage,
+    UsageRecord, UsageRoute, UsageStatus,
 };
 use hull_providers::{Capability, Provider, ProviderEffort, RouteId};
 use hull_store::ManualCompactionSource;
@@ -21,7 +21,6 @@ pub struct CompactContextInput {
     pub command_id: CommandId,
     pub project: ProjectId,
     pub seat: SeatId,
-    pub owner: OwnerFence,
     pub route: RouteId,
     pub what_to_keep: Option<String>,
     pub effort: Option<ProviderEffort>,
@@ -72,8 +71,7 @@ impl Runtime {
                 cancellation: input.cancellation.clone(),
                 dispatch_context: crate::dispatch_certainty::ProviderDispatchContext::Store {
                     project: input.project,
-                    seat: input.seat,
-                    fence: input.owner,
+                    owner: input.seat,
                     certainty:
                         crate::dispatch_certainty::DispatchCertainty::CompletedManualCompaction,
                 },
@@ -106,10 +104,8 @@ impl Runtime {
         .await?;
 
         let usage_seat = input.seat;
-        self.store_call(move |store| {
-            store.record_usage(CommandId::new(), usage, usage_seat)
-        })
-        .await?;
+        self.store_call(move |store| store.record_usage(CommandId::new(), usage, usage_seat))
+            .await?;
         Ok(covered_message_count)
     }
 
@@ -183,10 +179,8 @@ impl Runtime {
         let project = input.project;
         let seat = input.seat;
         let now = hull_core::Timestamp::from_utc(chrono::Utc::now());
-        self.store_call(move |store| {
-            store.manual_compaction_source(project, seat, now)
-        })
-        .await
+        self.store_call(move |store| store.manual_compaction_source(project, seat, now))
+            .await
     }
 
     async fn prepare_manual_compaction_usage(

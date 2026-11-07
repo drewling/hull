@@ -2,8 +2,7 @@ use hull_core::{
     Actor, ArtifactRef, BlockedWorkContext, CommandId, ContentBlock, ContentHash, DecisionHopState,
     DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind,
     DecisionRequest, DecisionResponseKind, DecisionRouteHop, DecisionState, DecisionUrgency,
-    OwnerFence, ProjectRelativePath, ReviewLink, Timestamp, ToolCall, ToolCallId, ToolOutcome,
-    ToolSchema,
+    ProjectRelativePath, ReviewLink, Timestamp, ToolCall, ToolCallId, ToolOutcome, ToolSchema,
 };
 use hull_store::{CreateDecisionForRunInput, Store, StoreError};
 use serde::Deserialize;
@@ -221,8 +220,8 @@ impl RuntimeTool for AskUserTool {
                 command_id: call_id,
                 run: context.run.run,
                 attempt: context.attempt,
-                actor: Actor::Seat(context.run.owner.seat),
-                fence: OwnerFence::new(context.run.owner.seat, context.run.owner.generation),
+                actor: Actor::Seat(context.run.owner),
+                owner: context.run.owner,
                 request,
             };
             let run = context.run.run;
@@ -235,7 +234,7 @@ impl RuntimeTool for AskUserTool {
                     store,
                     move |store: Store| {
                         let source_obligation = store
-                            .run_source_obligation(run, attempt, input.fence)
+                            .run_source_obligation(run, attempt, input.owner)
                             .map_err(RuntimeError::Store)?;
                         let mut input = input;
                         input.request.origin.obligation = source_obligation;
@@ -357,7 +356,7 @@ fn build_decision_request(
         });
     }
 
-    let seat = context.run.owner.seat;
+    let seat = context.run.owner;
     let request = DecisionRequest {
         id: decision,
         revision: hull_core::DecisionRevision::FIRST,
@@ -367,7 +366,6 @@ fn build_decision_request(
             task: Some(context.run.task),
             obligation: None,
             requester: seat,
-            requester_generation: context.run.owner.generation,
         },
         route: vec![DecisionRouteHop {
             holder: Actor::User,
@@ -397,7 +395,10 @@ async fn load_run_artifacts(
     _artifact_root: PathBuf,
     records: Vec<hull_core::TranscriptRecord>,
 ) -> Result<Vec<ArtifactRef>, ()> {
-    let messages = records.into_iter().map(|record| record.message).collect::<Vec<_>>();
+    let messages = records
+        .into_iter()
+        .map(|record| record.message)
+        .collect::<Vec<_>>();
     Ok(crate::transcript_artifacts::image_artifacts(&messages))
 }
 

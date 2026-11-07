@@ -11,8 +11,7 @@ use hull_core::{
 };
 use hull_store::{
     CancelDecisionInput, CreateDecisionForRunInput, CreateTaskWithInput, CreateWorkInput,
-    DecisionInboxFilter, GeneratePayloadHashV1, HumanControlLease, StopRunWithDecisionInput, Store,
-    StoreError,
+    DecisionInboxFilter, HumanControlLease, StopRunWithDecisionInput, Store, StoreError,
 };
 use std::sync::{Arc, Barrier};
 use tempfile::TempDir;
@@ -25,10 +24,6 @@ fn create_project(store: &Store) -> ProjectId {
         .create_project(CommandId::new(), project, "Replay project")
         .unwrap();
     project
-}
-
-fn release_owner(store: &Store, project: ProjectId, fence: OwnerFence, holder: &str) {
-    store.release_owner(project, fence, holder).unwrap();
 }
 
 fn create_run(
@@ -250,7 +245,6 @@ fn failed_task_input_creation_leaves_no_partial_task() {
 fn loop_stop_input(
     project: ProjectId,
     owner: SeatId,
-    fence: OwnerFence,
     run: RunId,
     attempt: AttemptId,
 ) -> StopRunWithDecisionInput {
@@ -260,7 +254,7 @@ fn loop_stop_input(
         run,
         attempt,
         reason: RunStopReason::LoopDetected,
-        fence,
+        owner,
         decision: DecisionRequest {
             id: DecisionId::new(),
             revision: DecisionRevision::FIRST,
@@ -306,8 +300,8 @@ fn loop_stop_atomically_interrupts_run_and_creates_one_user_inbox_item() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (fence, run, attempt) = start_attempt(&store, project, owner);
-    let input = loop_stop_input(project, owner, fence, run, attempt);
+    let (_fence, run, attempt) = start_attempt(&store, project, owner);
+    let input = loop_stop_input(project, owner, run, attempt);
     let command_id = input.command_id;
 
     let mut mismatched_scope = input.clone();
@@ -382,11 +376,7 @@ fn loop_stop_atomically_interrupts_run_and_creates_one_user_inbox_item() {
 }
 
 #[test]
-#[allow(
-    clippy::too_many_lines,
-    reason = "One transaction scenario checks concurrent replay, durable finalization, and the next owner generation."
-)]
-fn generate_admission_replay_is_atomic_and_does_not_advance_owner_generation() {
+fn generate_admission_creates_one_run_and_rejects_duplicate_run_ids() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let project = create_project(&store);
@@ -406,126 +396,41 @@ fn generate_admission_replay_is_atomic_and_does_not_advance_owner_generation() {
     let command = CommandId::new();
     let run = RunId::new();
     let attempt = AttemptId::new();
-    let payload = GeneratePayloadHashV1(ContentHash::sha256(b"canonical generate v1"));
     let scope = Scope::new(project, None, None).unwrap();
     let source = SourceRevision::new(
         ProjectRelativePath::new("route.toml").unwrap(),
         ContentHash::sha256(b"route source"),
     );
-    let expires_at = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60));
-    let barrier = Arc::new(Barrier::new(3));
-
-    let spawn_admission = |store: Store, barrier: Arc<Barrier>| {
-        let source = source.clone();
-        let payload = payload.clone();
-        std::thread::spawn(move || {
-            barrier.wait();
-            store.admit_generate(
-                command,
-                &payload,
-                run,
-                attempt,
-                task,
-                &scope,
-                vec![source],
-                owner,
-                "runtime-generate",
-                expires_at,
-            )
-        })
-    };
-    let first_worker = spawn_admission(store.clone(), barrier.clone());
-    let second_worker = spawn_admission(store.clone(), barrier.clone());
-    barrier.wait();
-    let first = first_worker.join().unwrap().unwrap();
-    let second = second_worker.join().unwrap().unwrap();
-
-    assert_ne!(first.newly_admitted, second.newly_admitted);
-    assert_eq!(first.receipt, second.receipt);
-    assert_eq!(first.context, second.context);
-    let cursor_after_admission = store.snapshot(project).unwrap().cursor;
-    let duplicate = store
+    let first = store
         .admit_generate(
             command,
-            &payload,
             run,
             attempt,
             task,
-            &Scope::new(project, None, None).unwrap(),
+            &scope,
             vec![source.clone()],
             owner,
-            "runtime-generate",
-            expires_at,
         )
         .unwrap();
-    assert!(!duplicate.newly_admitted);
-    assert_eq!(duplicate.receipt, first.receipt);
-    assert_eq!(duplicate.context.owner, first.context.owner);
-    let first_fence = store
-        .startup_snapshot(project, 100)
-        .unwrap()
-        .owners
-        .into_iter()
-        .find(|lease| lease.fence.seat == owner)
-        .unwrap()
-        .fence;
+    assert_eq!(first.context.run, run);
+    assert_eq!(first.context.owner, owner);
+    assert_eq!(first.attempt, attempt);
+    let cursor_after_admission = store.snapshot(project).unwrap().cursor;
+
+    let duplicate = store.admit_generate(
+        CommandId::new(),
+        run,
+        AttemptId::new(),
+        task,
+        &scope,
+        vec![source],
+        owner,
+    );
+    assert!(matches!(duplicate, Err(StoreError::InvalidTransition)));
     assert_eq!(
         store.snapshot(project).unwrap().cursor,
         cursor_after_admission
     );
-
-    store
-        .start_attempt(
-            run,
-            attempt,
-            AttemptRouteSnapshot {
-                provider: "fixture".into(),
-                route: "fixture-route".into(),
-                model: "fixture-model".into(),
-                source_revision: source.clone(),
-                credential_ref: None,
-            },
-            None,
-        )
-        .unwrap();
-    store
-        .transition_attempt(
-            CommandId::new(),
-            run,
-            attempt,
-            AttemptState::Failed,
-            first_fence,
-        )
-        .unwrap();
-    store
-        .transition_run(CommandId::new(), run, RunState::Failed, first_fence)
-        .unwrap();
-    release_owner(&store, project, first_fence, "runtime-generate");
-
-    let next = store
-        .admit_generate(
-            CommandId::new(),
-            &GeneratePayloadHashV1(ContentHash::sha256(b"next generate v1")),
-            RunId::new(),
-            AttemptId::new(),
-            task,
-            &Scope::new(project, None, None).unwrap(),
-            vec![source],
-            owner,
-            "runtime-next",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-        )
-        .unwrap();
-    assert!(next.newly_admitted);
-    let next_fence = store
-        .startup_snapshot(project, 100)
-        .unwrap()
-        .owners
-        .into_iter()
-        .find(|lease| lease.fence.seat == owner)
-        .unwrap()
-        .fence;
-    assert!(next_fence.generation.get() > first_fence.generation.get());
 }
 
 #[test]
@@ -565,15 +470,12 @@ fn seat_message_admission_commits_initial_transcript_with_run() {
     let admitted = store
         .admit_seat_message_generate(
             command,
-            &GeneratePayloadHashV1(ContentHash::sha256(b"seat message payload")),
             run,
             attempt,
             task,
             &scope,
             vec![source],
             owner,
-            "runtime-seat-message",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
             &initial_user_turn,
         )
         .unwrap();

@@ -141,11 +141,11 @@ impl Store {
         task: TaskId,
         item: QueueItemId,
         expected_work_revision: u64,
-        fence: OwnerFence,
+        owner: SeatId,
         artifact: &ArtifactRef,
     ) -> Result<Option<CommitReceipt>, StoreError> {
         let payload_hash =
-            attach_work_evidence_payload_hash(task, item, expected_work_revision, fence, artifact)?;
+            attach_work_evidence_payload_hash(task, item, expected_work_revision, owner, artifact)?;
         self.with_connection(|connection| {
             let connection: &Connection = connection;
             replay_receipt(connection, command_id, &payload_hash)
@@ -164,14 +164,14 @@ impl Store {
         task: TaskId,
         item: QueueItemId,
         expected_work_revision: u64,
-        fence: OwnerFence,
+        owner: SeatId,
         artifact: ArtifactRef,
     ) -> Result<CommitReceipt, StoreError> {
         let payload_hash = attach_work_evidence_payload_hash(
             task,
             item,
             expected_work_revision,
-            fence,
+            owner,
             &artifact,
         )?;
         self.with_connection(|connection| {
@@ -180,9 +180,8 @@ impl Store {
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }
-            validate_fence(&transaction, fence)?;
             validate_work_revision(&transaction, task, expected_work_revision)?;
-            validate_evidence_obligation(&transaction, task, item, fence)?;
+            validate_evidence_obligation(&transaction, task, item, owner)?;
             let scope = work_scope(&transaction, task)?;
             let cursor = insert_work_evidence(
                 &transaction,
@@ -191,7 +190,7 @@ impl Store {
                 task,
                 item,
                 &artifact,
-                Actor::Seat(fence.seat),
+                Actor::Seat(owner),
             )?;
             increment_work_revision(&transaction, task, expected_work_revision)?;
             let receipt = CommitReceipt {
@@ -222,14 +221,14 @@ impl Store {
         task: TaskId,
         item: QueueItemId,
         expected_work_revision: u64,
-        fence: OwnerFence,
+        owner: SeatId,
         evidence: &[ArtifactRef],
     ) -> Result<Option<CommitReceipt>, StoreError> {
         let payload_hash = complete_work_with_evidence_payload_hash(
             task,
             item,
             expected_work_revision,
-            fence,
+            owner,
             evidence,
         )?;
         self.with_connection(|connection| {
@@ -250,14 +249,14 @@ impl Store {
         task: TaskId,
         item: QueueItemId,
         expected_work_revision: u64,
-        fence: OwnerFence,
+        owner: SeatId,
         evidence: Vec<ArtifactRef>,
     ) -> Result<CommitReceipt, StoreError> {
         let payload_hash = complete_work_with_evidence_payload_hash(
             task,
             item,
             expected_work_revision,
-            fence,
+            owner,
             &evidence,
         )?;
         self.with_connection(|connection| {
@@ -265,13 +264,12 @@ impl Store {
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }
-            validate_fence(&transaction, fence)?;
             if evidence.is_empty() {
                 return Err(StoreError::WorkEvidenceMismatch);
             }
             validate_work_revision(&transaction, task, expected_work_revision)?;
             validate_work_not_cancelled(&transaction, task)?;
-            validate_evidence_obligation(&transaction, task, item, fence)?;
+            validate_evidence_obligation(&transaction, task, item, owner)?;
             let scope = work_scope(&transaction, task)?;
             let mut first_cursor = None;
             for artifact in &evidence {
@@ -282,14 +280,14 @@ impl Store {
                     task,
                     item,
                     artifact,
-                    Actor::Seat(fence.seat),
+                    Actor::Seat(owner),
                 )?;
                 first_cursor.get_or_insert(cursor);
             }
             increment_work_revision(&transaction, task, expected_work_revision)?;
             let changed = transaction.execute(
                 "UPDATE queue_items SET state='completed',version=version+1 WHERE id=?1 AND task_id=?2 AND owner=?3 AND state='pending' AND blocked_reason IS NULL",
-                params![item.to_string(), task.to_string(), fence.seat.to_string()],
+                params![item.to_string(), task.to_string(), owner.to_string()],
             )?;
             if changed != 1 {
                 return Err(StoreError::QueueItemNotActive);
@@ -305,7 +303,7 @@ impl Store {
                 AggregateId::QueueItem(item),
                 queue_event_version,
                 command_id,
-                Actor::Seat(fence.seat),
+                Actor::Seat(owner),
                 DomainEvent::QueueItemClosed {
                     task,
                     item,

@@ -1,7 +1,7 @@
 use crate::{
-    Actor, CommandId, CreateMissionInput, CreatePodInput, CreateSliceInput, CreateWorkInput,
-    OwnerFence, PodId, ProjectId, RenamePodInput, RunId, Runtime, RuntimeCommand, RuntimeError,
-    SeatId, SetSeatPodInput, ToolCall, ToolOutcome,
+    Actor, CommandId, CreateMissionInput, CreatePodInput, CreateSliceInput, CreateWorkInput, PodId,
+    ProjectId, RenamePodInput, RunId, Runtime, RuntimeCommand, RuntimeError, SeatId,
+    SetSeatPodInput, ToolCall, ToolOutcome,
 };
 use hull_core::{
     ContentBlock, Message, MessageId, MissionId, ProjectRelativePath, QueueItemId, Role, Scope,
@@ -43,7 +43,7 @@ pub(super) async fn create_mission(
     runtime: &Runtime,
     project: ProjectId,
     run: RunId,
-    fence: OwnerFence,
+    owner: SeatId,
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
@@ -93,7 +93,7 @@ pub(super) async fn create_mission(
         goal: arguments.goal,
         done_condition: arguments.done_condition,
     };
-    match runtime.create_mission_for_lead(input, run, fence).await {
+    match runtime.create_mission_for_lead(input, run, owner).await {
         Ok(_) => success(format!("Created mission {mission}.")),
         Err(error) => mission_command_failure(error),
     }
@@ -103,7 +103,7 @@ pub(super) async fn create_slice(
     runtime: &Runtime,
     project: ProjectId,
     run: RunId,
-    fence: OwnerFence,
+    owner: SeatId,
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
@@ -134,7 +134,7 @@ pub(super) async fn create_slice(
         slice,
         name: arguments.name,
     };
-    match runtime.create_slice_for_lead(input, run, fence).await {
+    match runtime.create_slice_for_lead(input, run, owner).await {
         Ok(_) => success(format!("Created slice {slice}.")),
         Err(error) => slice_command_failure(error),
     }
@@ -145,7 +145,7 @@ pub(super) async fn create_seat(
     project: ProjectId,
     actor: SeatId,
     run: RunId,
-    fence: OwnerFence,
+    owner: SeatId,
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
@@ -224,7 +224,7 @@ pub(super) async fn create_seat(
             actor: Actor::Seat(actor),
         };
         if runtime
-            .set_seat_pod_for_lead(assignment, run, fence)
+            .set_seat_pod_for_lead(assignment, run, owner)
             .await
             .is_err()
         {
@@ -239,7 +239,7 @@ pub(super) async fn create_seat(
         project,
         seat,
         run,
-        fence,
+        owner,
         call_uuid,
         instructions,
     )
@@ -316,7 +316,7 @@ async fn create_first_instruction_work(
     project: ProjectId,
     seat: SeatId,
     run: RunId,
-    fence: OwnerFence,
+    owner: SeatId,
     call_uuid: uuid::Uuid,
     instructions: String,
 ) -> Result<TaskId, ToolOutcome> {
@@ -353,7 +353,7 @@ async fn create_first_instruction_work(
             },
             vec![message],
             run,
-            fence,
+            owner,
             WakeId::from_uuid(uuid::Uuid::new_v5(&call_uuid, b"seat-first-message-wake")),
         )
         .await;
@@ -384,7 +384,7 @@ pub(super) async fn create_pod(
     project: ProjectId,
     actor: SeatId,
     run: RunId,
-    fence: OwnerFence,
+    owner: SeatId,
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
@@ -412,7 +412,7 @@ pub(super) async fn create_pod(
                 actor: Actor::Seat(actor),
             },
             run,
-            fence,
+            owner,
         )
         .await
     {
@@ -426,7 +426,7 @@ pub(super) async fn set_seat_pod(
     project: ProjectId,
     actor: SeatId,
     run: RunId,
-    fence: OwnerFence,
+    owner: SeatId,
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
@@ -453,7 +453,7 @@ pub(super) async fn set_seat_pod(
                 actor: Actor::Seat(actor),
             },
             run,
-            fence,
+            owner,
         )
         .await
     {
@@ -467,7 +467,7 @@ pub(super) async fn rename_pod(
     project: ProjectId,
     actor: SeatId,
     run: RunId,
-    fence: OwnerFence,
+    owner: SeatId,
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
@@ -492,7 +492,7 @@ pub(super) async fn rename_pod(
                 actor: Actor::Seat(actor),
             },
             run,
-            fence,
+            owner,
         )
         .await
     {

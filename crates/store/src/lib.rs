@@ -5,12 +5,12 @@ pub use hull_core::SeatModelTarget;
 pub use hull_core::SeatWorkingDirectory;
 pub use hull_core::TranscriptRecord;
 use hull_core::{
-    Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState,
-    CommandId, ContentHash, ControlHolderId, DomainEvent, EffectId,
-    EventCursor, EventEnvelope, Generation, Message, MissionId, OwnerFence, ProjectId, ProjectRelativePath,
-    QueueItemCloseReason, QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SeatModelRoute,
-    SeatModelSelection, SeatModelSelectionOutcome, SliceId, SourceRevision, TaskId, Timestamp,
-    ToolCallId, ToolOutcome, UsageRecord, UsageStatus, WakeId,
+    Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId,
+    ContentHash, ControlHolderId, DomainEvent, EffectId, EventCursor, EventEnvelope, Generation,
+    Message, MissionId, OwnerFence, ProjectId, ProjectRelativePath, QueueItemCloseReason,
+    QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SeatModelRoute, SeatModelSelection,
+    SeatModelSelectionOutcome, SliceId, SourceRevision, TaskId, Timestamp, ToolCallId, ToolOutcome,
+    UsageRecord, UsageStatus, WakeId,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -29,7 +29,6 @@ mod dispatch_certainty;
 mod effect_outbox;
 mod events;
 mod execution;
-mod generate_replay;
 mod generation_admission;
 mod host_conversation;
 mod human_control;
@@ -81,11 +80,9 @@ pub use decision::{
     DecisionNotificationEligibility, DecisionNotificationKind, DecisionOutboxCursor,
     DecisionOutboxPage, DecisionRecord, InterruptedRunDecisionLink, StopRunWithDecisionInput,
 };
-pub(crate) use events::{
-    append_event, append_event_with_scope, current_cursor, validate_fence, validate_fence_at,
-};
+pub(crate) use events::{append_event, append_event_with_scope, current_cursor, validate_fence};
 pub use generation_admission::{
-    GenerateAdmission, GeneratePayloadHashV1, GenerateSeatModelControl, WakeGenerateAdmission,
+    GenerateAdmission, GenerateSeatModelControl, WakeGenerateAdmission,
 };
 pub use host_conversation::{
     HostConversationDraft, HostConversationTurn, HostConversationTurnRecovery,
@@ -94,9 +91,7 @@ pub use host_conversation::{
 pub(crate) use human_control::{current_human_control_revision, ensure_no_project_human_control};
 pub use lifecycle::OwnerLease;
 pub(crate) use lifecycle::parse_seat_lifecycle_state;
-pub use manual_context_compaction::{
-    ChatHistorySource, ManualCompactionSource,
-};
+pub use manual_context_compaction::{ChatHistorySource, ManualCompactionSource};
 /// Complete project-scoped Active-work candidates and their durable read cursor.
 pub use project_active_work::{
     PendingWorkObligations, ProjectActiveWorkCandidate, ProjectActiveWorkPage,
@@ -123,9 +118,8 @@ pub(crate) use receipts::{
 pub(crate) use run_state::{
     attempt_state_text, is_queue_less_execution_task, load_run_context, load_unsettled_effects,
     parse_attempt_state, parse_effect_state, parse_run_state, run_state_text,
-    validate_completed_outcome_attempt_fence, validate_run_attempt_fence, validate_run_owner,
-    validate_run_owner_fence, validate_run_owner_fence_for_attempt_start,
-    validate_run_recovery_fence, validate_run_terminal_fence,
+    validate_completed_outcome_attempt_owner, validate_run_attempt_owner, validate_run_owner,
+    validate_run_owner_for_attempt_start, validate_run_recovery_owner, validate_run_terminal_owner,
 };
 pub(crate) use work_validation::{
     increment_work_revision, insert_work_evidence, load_work_artifacts, parse_queue_item_state,
@@ -178,7 +172,7 @@ pub use work_outcome::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 59;
+pub const CURRENT_SCHEMA_VERSION: i64 = 60;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -668,7 +662,7 @@ pub enum WakeState {
 
 #[derive(Clone, Copy)]
 struct AttemptAdmission {
-    fence: OwnerFence,
+    owner: SeatId,
     initial_dispatch_certainty: Option<&'static str>,
 }
 

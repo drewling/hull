@@ -103,23 +103,6 @@ impl Runtime {
         target: SeatModelTarget,
     ) -> Result<SeatModelSelectionReceipt, RuntimeError> {
         let _public_operation = self.begin_public_operation()?;
-        let replay = self
-            .store_call({
-                let target = target.clone();
-                move |store| {
-                    store.replay_seat_model_change(
-                        command_id,
-                        project,
-                        seat,
-                        expected_revision,
-                        &target,
-                    )
-                }
-            })
-            .await?;
-        if let Some(replay) = replay {
-            return Ok(replay);
-        }
         if matches!(target, SeatModelTarget::Explicit(_)) {
             let registry = self.route_registry_snapshot()?;
             resolve_target_route(&registry, &target)?;

@@ -600,9 +600,9 @@ impl Runtime {
         );
         let settled = outcome.clone();
         let effect_id = invocation.effect_id;
-        let fence = context.owner;
+        let owner = context.owner;
         self.store_call(move |store| {
-            store.settle_effect(CommandId::new(), effect_id, settled, fence.seat)
+            store.settle_effect(CommandId::new(), effect_id, settled, owner)
         })
         .await
         .map_err(|_| RuntimeError::EffectOutcomeUncertain)?;
@@ -701,7 +701,7 @@ impl Runtime {
                 .map_err(|_| RuntimeError::CommandPayloadEncoding)?,
         );
         let run = context.run;
-        let fence = context.owner;
+        let owner = context.owner;
         let name = call.name().to_owned();
         let effect_id = invocation.effect_id;
         let call_id = invocation.call_id;
@@ -714,12 +714,12 @@ impl Runtime {
                 call_id,
                 &name,
                 arguments_hash,
-                fence,
+                owner,
             )
         })
         .await?;
         self.store_call(move |store| {
-            store.mark_effect_dispatched(CommandId::new(), effect_id, fence)
+            store.mark_effect_dispatched(CommandId::new(), effect_id, owner)
         })
         .await?;
         Ok(())
