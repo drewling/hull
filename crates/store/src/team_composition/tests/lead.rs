@@ -33,21 +33,17 @@ fn lead_run_authority(store: &Store, project: ProjectId, lead: SeatId) -> LeadRu
     );
     let run = RunId::new();
     store
-        .begin_run(
-            CommandId::new(),
-            hull_core::RunContext::new(
-                run,
-                task,
-                Scope::new(project, None, None).unwrap(),
-                fence,
-                vec![source_revision.clone()],
-            ),
-        )
+        .begin_run(hull_core::RunContext::new(
+            run,
+            task,
+            Scope::new(project, None, None).unwrap(),
+            lead,
+            vec![source_revision.clone()],
+        ))
         .unwrap();
     let attempt = hull_core::AttemptId::new();
     store
         .start_attempt(
-            CommandId::new(),
             run,
             attempt,
             hull_core::AttemptRouteSnapshot {
@@ -57,7 +53,7 @@ fn lead_run_authority(store: &Store, project: ProjectId, lead: SeatId) -> LeadRu
                 source_revision,
                 credential_ref: None,
             },
-            fence,
+            None,
         )
         .unwrap();
     LeadRunAuthority {

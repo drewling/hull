@@ -105,16 +105,13 @@ fn start_run(
         ContentHash::sha256(b"pinned instructions"),
     );
     store
-        .begin_run(
-            CommandId::new(),
-            RunContext::new(
-                run,
-                task,
-                Scope::new(project, None, None).unwrap(),
-                fence,
-                vec![source.clone()],
-            ),
-        )
+        .begin_run(RunContext::new(
+            run,
+            task,
+            Scope::new(project, None, None).unwrap(),
+            owner,
+            vec![source.clone()],
+        ))
         .unwrap();
     let attempt = AttemptId::new();
     let route = AttemptRouteSnapshot {
@@ -124,9 +121,7 @@ fn start_run(
         source_revision: source,
         credential_ref: None,
     };
-    store
-        .start_attempt(CommandId::new(), run, attempt, route, fence)
-        .unwrap();
+    store.start_attempt(run, attempt, route, None).unwrap();
     (task, source_item, run, attempt, fence)
 }
 
