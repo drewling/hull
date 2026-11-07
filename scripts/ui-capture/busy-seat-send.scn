@@ -1,7 +1,10 @@
 # Simulated post-send transcript. The message is seeded; the composer draft is typed only for the
 # second frame. This does not claim that Hull currently renders a next-turn waiting indicator.
-click:60,312
+cmd+k
+text:Builder
+enter
+enter
+sleep:500
 shot SIMULATED-post-send-composer-cleared
-click:600,500
 text:I will add another note if it is still useful.
 shot SIMULATED-post-send-draft-visible
