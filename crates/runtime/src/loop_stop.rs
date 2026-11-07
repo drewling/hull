@@ -1,7 +1,7 @@
 use hull_core::{
     Actor, AttemptId, CommandId, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId,
     DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionRevision,
-    DecisionRouteHop, DecisionState, DecisionUrgency, OwnerFence, RunId, RunStopReason, Scope,
+    DecisionRouteHop, DecisionState, DecisionUrgency, RunId, RunStopReason, Scope,
     SeatId, Timestamp,
 };
 use hull_store::StopRunWithDecisionInput;
@@ -11,14 +11,12 @@ pub(super) fn repeated_tool_failure(
     run: RunId,
     attempt: AttemptId,
     owner: SeatId,
-    fence: OwnerFence,
 ) -> StopRunWithDecisionInput {
     stopped_run_with_decision(
         scope,
         run,
         attempt,
         owner,
-        fence,
         StopDecision {
             reason: RunStopReason::LoopDetected,
             question: "A repeated identical tool call was blocked by loop protection. The run is interrupted. Review the seat transcript to diagnose the loop. Answering this item only acknowledges the stop and does not resume the run; an explicit retry action is not available here yet.",
@@ -31,14 +29,12 @@ pub(super) fn max_turns(
     run: RunId,
     attempt: AttemptId,
     owner: SeatId,
-    fence: OwnerFence,
 ) -> StopRunWithDecisionInput {
     stopped_run_with_decision(
         scope,
         run,
         attempt,
         owner,
-        fence,
         StopDecision {
             reason: RunStopReason::MaxTurns,
             question: "The seat is stuck after reaching its unattended turn limit. The run is interrupted. Review the transcript and provide guidance in a new turn.",
@@ -57,7 +53,6 @@ fn stopped_run_with_decision(
     run: RunId,
     attempt: AttemptId,
     owner: SeatId,
-    fence: OwnerFence,
     stop: StopDecision,
 ) -> StopRunWithDecisionInput {
     let command_id = CommandId::from_uuid(attempt.as_uuid());
@@ -72,7 +67,6 @@ fn stopped_run_with_decision(
             task: None,
             obligation: None,
             requester: owner,
-            requester_generation: fence.generation,
         },
         route: vec![DecisionRouteHop {
             holder: Actor::User,
@@ -106,7 +100,7 @@ fn stopped_run_with_decision(
         run,
         attempt,
         reason: stop.reason,
-        fence,
+        owner,
         decision,
     }
 }
@@ -115,7 +109,7 @@ fn stopped_run_with_decision(
 mod tests {
     use super::{max_turns, repeated_tool_failure};
     use hull_core::{
-        AttemptId, DecisionQuestionKind, DecisionResponseKind, OwnerFence, RunId, Scope, SeatId,
+        AttemptId, DecisionQuestionKind, DecisionResponseKind, RunId, Scope, SeatId,
     };
 
     #[test]
@@ -126,7 +120,6 @@ mod tests {
             RunId::new(),
             AttemptId::new(),
             owner,
-            OwnerFence::new(owner, hull_core::Generation::new(1).unwrap()),
         );
 
         assert_eq!(input.reason, hull_core::RunStopReason::MaxTurns);
@@ -145,7 +138,6 @@ mod tests {
             RunId::new(),
             AttemptId::new(),
             owner,
-            OwnerFence::new(owner, hull_core::Generation::new(1).unwrap()),
         );
 
         assert_eq!(input.reason, hull_core::RunStopReason::LoopDetected);

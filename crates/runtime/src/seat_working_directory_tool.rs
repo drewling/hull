@@ -48,7 +48,7 @@ pub(crate) async fn set_working_directory(
         project: context.scope.project(),
         run: context.run,
         attempt,
-        fence: context.owner,
+        owner: context.owner,
         expected_revision: arguments.expected_revision,
         path,
     };
