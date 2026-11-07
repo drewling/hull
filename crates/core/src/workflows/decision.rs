@@ -24,8 +24,7 @@ pub struct DecisionRequest {
     pub response_options: Vec<DecisionOption>,
     pub evidence: Vec<ArtifactRef>,
     pub proposal: Option<PinnedProposal>,
-    /// Optional ordered links for explicit review. Empty links are omitted for legacy replay compatibility.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// Ordered links for explicit review.
     pub review_links: Vec<ReviewLink>,
 }
 
@@ -743,13 +742,17 @@ mod tests {
     }
 
     #[test]
-    fn empty_review_links_preserve_legacy_request_serialization() {
+    fn review_links_are_required_in_serialized_decision_requests() {
         let request = request(Actor::User, Vec::new());
-        let legacy_json = serde_json::to_value(&request).unwrap();
-        assert!(legacy_json.get("review_links").is_none());
+        let encoded = serde_json::to_value(&request).unwrap();
+        assert_eq!(encoded["review_links"], serde_json::json!([]));
 
-        let decoded: DecisionRequest = serde_json::from_value(legacy_json.clone()).unwrap();
-        assert_eq!(decoded.review_links, Vec::new());
-        assert_eq!(serde_json::to_value(decoded).unwrap(), legacy_json);
+        let mut without_review_links = encoded;
+        let removed = without_review_links
+            .as_object_mut()
+            .unwrap()
+            .remove("review_links");
+        assert!(removed.is_some());
+        assert!(serde_json::from_value::<DecisionRequest>(without_review_links).is_err());
     }
 }
