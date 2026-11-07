@@ -1,6 +1,7 @@
 # Progress: Slice 14 Deletion pass
 
 Status: active. Target: 50k+ Rust lines removed.
+Provider adapter tests are split into streaming and request error modules without behavior changes.
 Runtime user model facade ingestion tests are split into a module without behavior changes.
 
 Context compaction Runtime tests are split into manual, retry and generation modules; behavior is unchanged.
@@ -89,6 +90,7 @@ Buckets are non-overlapping and sum to the total. The tests bucket includes file
 ## Batch 4 (est. lines)
 
 - [x] File split, core-impl-2: `crates/app/src/runtime_data/bootstrap/tests.rs` (pure moves, 2026-11-07).
+- File split, core-impl-3: project events, project loading, provider routes, and prompt commands moved out of `crates/app/src/runtime_data/bootstrap.rs` (pure moves with module wiring only, 2026-11-07).
 
 - [x] 27. Runtime inline tests in `todo.rs`, `web_fetch.rs`, and `ask_user.rs`, core-impl (audit complete 2026-11-06). Removed the ask-user host test's source-obligation and answer/continuation assertion block because `work_routing_acceptance::ask_user_generate_replay_records_one_decision_and_dispatches_one_continuation` proves source binding and blocking, replay idempotency, answering, and continuation dispatch; `automatic_answer_continuation` verifies the question and selected answer in provider context. Kept direct host-tool replay, canonical artifact authorization, invalid-attempt, and tamper checks. No safe duplicate was found in `todo.rs` or `web_fetch.rs`; durable todo, worker cancellation, SSRF, DNS pinning, redirect, output-bound, and fetch cancellation coverage remains. Workspace formatting, strict Runtime Clippy, all Runtime targets, and focused host-replay and public acceptance tests passed.
 
@@ -143,10 +145,11 @@ Advisory only. This audit changes no code or authority document and is not autho
 
 ### Recovery and consistency boundaries
 
+- Store routine read methods moved into a separate module without behavior changes.
 - Project Home active-work seat snapshot handling is split into its own module without behavior changes.
 - Away briefing rendering is split into its own module without behavior changes.
 - Project Home tests are moved into a separate module without behavior changes.
-- Scheduled routine tests are moved into a separate module without behavior changes.
+- Provider route tests are moved into a separate module without behavior changes.
 - Work routing ask-user acceptance tests are moved into a separate module without behavior changes.
 
 - **Owner generations and leases: approved cut (2026-11-06).** Remove execution-owner generations, leases, and transactional fences. Keep Store's OS coordinator file lock and Runtime's CancellationToken plus attempt-ID guard so cancelled work cannot land late. The earlier preservation boundary for takeover and held delivery was superseded by Tayo's 2026-11-06 send-path decision in the slice SPEC. Keep restart/lost-result and completed-outcome no-double-completion proofs; simplify completed-outcome and startup paths only after this cut and the receipt cuts. Sources: `crates/store/src/lifecycle.rs`, `run_state.rs`, `crates/runtime/src/runtime_control.rs`, and `startup_reconciliation.rs`.
