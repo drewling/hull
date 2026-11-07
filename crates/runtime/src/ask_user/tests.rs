@@ -244,7 +244,6 @@ fn ask_user_tool_schema_accepts_only_supported_reference_shapes() {
     let registration = tool_registration(
         Arc::new(Mutex::new(None)),
         Arc::new(crate::store_workers::StoreWorkerPool::new(1)),
-        PathBuf::new(),
     )
     .unwrap();
     let crate::tools::ToolBackend::Host(tool) = registration.backend else {
