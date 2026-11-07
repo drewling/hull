@@ -219,30 +219,6 @@ pub(crate) struct PrivateArtifactIdentity {
 }
 
 #[cfg(test)]
-pub(crate) enum CheckpointArtifactReadError {
-    Unsafe,
-    Unavailable(RuntimeError),
-}
-
-#[cfg(test)]
-pub(crate) fn read_checkpoint_artifact_beneath(
-    artifact_root: &Path,
-    relative_path: &hull_core::ProjectRelativePath,
-) -> Result<Option<Vec<u8>>, CheckpointArtifactReadError> {
-    #[cfg(unix)]
-    {
-        checkpoint_artifact::read_beneath_classified(artifact_root, relative_path)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (artifact_root, relative_path);
-        Err(CheckpointArtifactReadError::Unavailable(
-            RuntimeError::ContextCheckpointUnavailable,
-        ))
-    }
-}
-
-#[cfg(test)]
 fn read_private_artifact_beneath_with(
     artifact_root: &Path,
     relative_path: &hull_core::ProjectRelativePath,
