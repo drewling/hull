@@ -1,7 +1,5 @@
-use super::{OWNER_LEASE_SECONDS, Runtime, RuntimeError, StartupSnapshot};
-use hull_core::{
-    AttemptId, AttemptState, CommandId, OwnerFence, ProjectId, RunId, RunState, Timestamp,
-};
+use super::{Runtime, RuntimeError, StartupSnapshot};
+use hull_core::{AttemptId, AttemptState, CommandId, ProjectId, RunId, RunState, SeatId};
 use hull_store::StoreError;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -67,7 +65,7 @@ impl Runtime {
 
     #[allow(
         clippy::too_many_lines,
-        reason = "Startup recovery keeps snapshot and owner-fenced replay ordering explicit."
+        reason = "Startup recovery keeps the bounded snapshot and recovery gate ordering explicit."
     )]
     pub(super) async fn reconcile_project_startup(
         &self,
@@ -91,15 +89,14 @@ impl Runtime {
             active
                 .iter()
                 .filter(|(_, active)| active.project == project)
-                .map(|(run, active)| (*run, (active.fence, active.attempt)))
+                .map(|(run, active)| (*run, (active.owner, active.attempt)))
                 .collect::<HashMap<_, _>>()
         };
 
         let snapshot = self
             .store_call(move |store| store.startup_recovery_snapshot(project))
             .await?;
-        let locally_active_runs =
-            locally_active_running_runs(&snapshot, &active_runs, chrono::Utc::now());
+        let locally_active_runs = locally_active_running_runs(&snapshot, &active_runs);
         if !active_runs.is_empty() {
             if locally_active_runs.len() != active_runs.len() {
                 return Err(RuntimeError::StartupReconciliationRequired);
@@ -112,16 +109,12 @@ impl Runtime {
             return Ok(());
         }
 
-        let now = chrono::Utc::now();
-        ensure_no_live_owner_for_running_runs(&snapshot, now)?;
         let snapshot = self
             .store_call(move |store| store.startup_recovery_snapshot(project))
             .await?;
-        let now = chrono::Utc::now();
         if snapshot.pending_project_mutation_snapshots {
             return Err(RuntimeError::StartupReconciliationRequired);
         }
-        ensure_no_live_owner_for_running_runs(&snapshot, now)?;
 
         let effect_settlement = self
             .store_call(move |store| {
@@ -148,7 +141,6 @@ impl Runtime {
         if snapshot.pending_project_mutation_snapshots {
             return Err(RuntimeError::StartupReconciliationRequired);
         }
-        ensure_no_live_owner_for_running_runs(&snapshot, chrono::Utc::now())?;
         let interrupted_runs = snapshot
             .runs
             .iter()
@@ -164,57 +156,7 @@ impl Runtime {
                 continue;
             }
 
-            let owner_seat = run.context.owner.seat;
-            let observed_owner = snapshot
-                .owners
-                .iter()
-                .find(|owner| owner.fence.seat == owner_seat && owner.expires_at.as_utc() > now);
-            if observed_owner.is_some_and(|owner| owner_holder_process_is_alive(&owner.holder)) {
-                return Err(RuntimeError::StartupReconciliationRequired);
-            }
-
-            let (fence, holder) = if let Some(owner) = observed_owner {
-                let holder = format!(
-                    "hull-runtime:pid:{}:interrupted-recovery:{run_id}",
-                    std::process::id()
-                );
-                let expected = hull_store::OwnerLease {
-                    fence: owner.fence,
-                    expires_at: owner.expires_at,
-                };
-                let lease = self
-                    .store_call({
-                        let previous_holder = owner.holder.clone();
-                        let holder = holder.clone();
-                        move |store| {
-                            store.replace_owner_during_recovery(
-                                project,
-                                &expected,
-                                &previous_holder,
-                                &holder,
-                                Timestamp::from_utc(
-                                    now + chrono::Duration::seconds(OWNER_LEASE_SECONDS),
-                                ),
-                            )
-                        }
-                    })
-                    .await?;
-                (lease.fence, holder)
-            } else {
-                let expires_at =
-                    Timestamp::from_utc(now + chrono::Duration::seconds(OWNER_LEASE_SECONDS));
-                let holder = format!(
-                    "hull-runtime:pid:{}:interrupted-recovery:{run_id}",
-                    std::process::id()
-                );
-                let lease = self
-                    .store_call({
-                        let holder = holder.clone();
-                        move |store| store.acquire_owner(project, owner_seat, &holder, expires_at)
-                    })
-                    .await?;
-                (lease.fence, holder)
-            };
+            let owner = run.context.owner;
 
             for attempt in snapshot
                 .attempts
@@ -229,7 +171,7 @@ impl Runtime {
                         run_id,
                         attempt_id,
                         AttemptState::Interrupted,
-                        fence,
+                        owner,
                     )
                 })
                 .await?;
@@ -240,9 +182,8 @@ impl Runtime {
                     project,
                     run_id,
                     RunState::Interrupted,
-                    fence,
-                )?;
-                store.release_owner(project, fence, &holder)
+                    owner,
+                )
             })
             .await?;
         }
@@ -270,36 +211,13 @@ impl Runtime {
     }
 }
 
-fn ensure_no_live_owner_for_running_runs(
-    snapshot: &hull_store::StartupRecoverySnapshot,
-    now: chrono::DateTime<chrono::Utc>,
-) -> Result<(), RuntimeError> {
-    let has_live_owner = snapshot
-        .runs
-        .iter()
-        .filter(|run| matches!(run.state, RunState::Running | RunState::Uncertain))
-        .any(|run| {
-            snapshot.owners.iter().any(|owner| {
-                owner.fence.seat == run.context.owner.seat
-                    && owner.expires_at.as_utc() > now
-                    && owner_holder_process_is_alive(&owner.holder)
-            })
-        });
-    if has_live_owner {
-        Err(RuntimeError::StartupReconciliationRequired)
-    } else {
-        Ok(())
-    }
-}
-
 fn locally_active_running_runs(
     snapshot: &hull_store::StartupRecoverySnapshot,
-    active_runs: &HashMap<RunId, (OwnerFence, Option<AttemptId>)>,
-    now: chrono::DateTime<chrono::Utc>,
+    active_runs: &HashMap<RunId, (SeatId, Option<AttemptId>)>,
 ) -> HashSet<RunId> {
     active_runs
         .iter()
-        .filter_map(|(run_id, (fence, attempt_id))| {
+        .filter_map(|(run_id, (owner, attempt_id))| {
             let attempt_id = (*attempt_id)?;
             let run = snapshot
                 .runs
@@ -310,47 +228,12 @@ fn locally_active_running_runs(
                     && attempt.attempt == attempt_id
                     && attempt.state == AttemptState::Running
             });
-            let has_matching_live_owner = snapshot.owners.iter().any(|owner| {
-                owner.fence == *fence
-                    && owner.expires_at.as_utc() > now
-                    && owner_holder_process_is_alive(&owner.holder)
-            });
             (run.state == RunState::Running
-                && run.context.owner == *fence
-                && has_matching_running_attempt
-                && has_matching_live_owner)
+                && run.context.owner == *owner
+                && has_matching_running_attempt)
                 .then_some(*run_id)
         })
         .collect()
-}
-
-fn owner_holder_process_is_alive(holder: &str) -> bool {
-    let Some(pid_text) = holder
-        .strip_prefix("hull-runtime:pid:")
-        .and_then(|identity| identity.split_once(':').map(|(pid, _)| pid))
-    else {
-        return true;
-    };
-    let Ok(pid) = pid_text.parse::<libc::pid_t>() else {
-        return true;
-    };
-    if pid <= 0 {
-        return true;
-    }
-
-    #[cfg(unix)]
-    {
-        // SAFETY: Signal 0 checks process existence and does not deliver a signal.
-        if unsafe { libc::kill(pid, 0) } == 0 {
-            true
-        } else {
-            std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        true
-    }
 }
 
 fn has_recovery_blockers_outside_local_runs(

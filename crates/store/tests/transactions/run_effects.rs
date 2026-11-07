@@ -15,11 +15,9 @@ fn cancelled_run_cannot_dispatch_an_admitted_effect() {
         source_revision: context.sources[0].clone(),
         credential_ref: None,
     };
-    store.begin_run(CommandId::new(), context).unwrap();
+    store.begin_run(context).unwrap();
     let attempt = hull_core::AttemptId::new();
-    store
-        .start_attempt(CommandId::new(), run, attempt, route, fence)
-        .unwrap();
+    store.start_attempt(run, attempt, route, None).unwrap();
     let effect = hull_core::EffectId::new();
     store
         .record_effect_intent(
@@ -30,15 +28,15 @@ fn cancelled_run_cannot_dispatch_an_admitted_effect() {
             hull_core::ToolCallId::new(),
             "send_message",
             ContentHash::sha256(b"args"),
-            fence,
+            fence.seat,
         )
         .unwrap();
     store
-        .cancel_run_attempt(CommandId::new(), run, attempt, fence)
+        .cancel_run_attempt(CommandId::new(), run, attempt, fence.seat)
         .unwrap();
 
     assert!(matches!(
-        store.mark_effect_dispatched(CommandId::new(), effect, fence),
+        store.mark_effect_dispatched(CommandId::new(), effect, fence.seat),
         Err(StoreError::InvalidTransition)
     ));
     let recovery = store.recovery_snapshot(project).unwrap();
@@ -48,14 +46,14 @@ fn cancelled_run_cannot_dispatch_an_admitted_effect() {
 }
 
 #[test]
-fn no_dispatch_command_receipt_replay_is_removed_after_attempt_completion() {
+fn no_dispatch_record_is_unique_per_tool_call_after_attempt_completion() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
     let (_, fence, context) = create_run(&store, project, owner);
     let run = context.run;
-    store.begin_run(CommandId::new(), context).unwrap();
+    store.begin_run(context).unwrap();
     let attempt = AttemptId::new();
     let route = hull_core::AttemptRouteSnapshot {
         provider: "test-provider".to_owned(),
@@ -67,9 +65,7 @@ fn no_dispatch_command_receipt_replay_is_removed_after_attempt_completion() {
         ),
         credential_ref: None,
     };
-    store
-        .start_attempt(CommandId::new(), run, attempt, route, fence)
-        .unwrap();
+    store.start_attempt(run, attempt, route, None).unwrap();
 
     let call = ToolCallId::new();
     let input = |command_id| RecordToolCallNotDispatchedInput {
@@ -79,17 +75,15 @@ fn no_dispatch_command_receipt_replay_is_removed_after_attempt_completion() {
         call,
         category: ToolActivityCategory::ProjectFile,
         outcome: ToolCallNoDispatchOutcome::Denied,
-        fence,
+        owner: fence.seat,
     };
     let command_id = CommandId::new();
-    let first = store
+    store
         .record_tool_call_not_dispatched(input(command_id))
         .unwrap();
-    let replay = store
+    store
         .record_tool_call_not_dispatched(input(CommandId::new()))
         .unwrap();
-    assert_eq!(first.first_cursor, replay.first_cursor);
-    assert_eq!(first.last_cursor, replay.last_cursor);
     assert!(matches!(
         store.record_tool_call_not_dispatched(RecordToolCallNotDispatchedInput {
             outcome: ToolCallNoDispatchOutcome::Error,
@@ -107,7 +101,7 @@ fn no_dispatch_command_receipt_replay_is_removed_after_attempt_completion() {
             call,
             "project.write_file",
             ContentHash::sha256(b"arguments"),
-            fence,
+            fence.seat,
         ),
         Err(StoreError::InvalidTransition)
     ));
@@ -118,7 +112,7 @@ fn no_dispatch_command_receipt_replay_is_removed_after_attempt_completion() {
             run,
             attempt,
             hull_core::AttemptState::Failed,
-            fence,
+            fence.seat,
         )
         .unwrap();
     assert!(matches!(
@@ -151,7 +145,7 @@ fn cancelled_no_dispatch_can_be_recorded_after_run_cancellation_only_without_eff
     let owner = SeatId::new();
     let (_, fence, context) = create_run(&store, project, owner);
     let run = context.run;
-    store.begin_run(CommandId::new(), context).unwrap();
+    store.begin_run(context).unwrap();
     let attempt = AttemptId::new();
     let route = hull_core::AttemptRouteSnapshot {
         provider: "test-provider".to_owned(),
@@ -163,9 +157,7 @@ fn cancelled_no_dispatch_can_be_recorded_after_run_cancellation_only_without_eff
         ),
         credential_ref: None,
     };
-    store
-        .start_attempt(CommandId::new(), run, attempt, route, fence)
-        .unwrap();
+    store.start_attempt(run, attempt, route, None).unwrap();
 
     let cancelled_call = ToolCallId::new();
     let effect_call = ToolCallId::new();
@@ -178,11 +170,11 @@ fn cancelled_no_dispatch_can_be_recorded_after_run_cancellation_only_without_eff
             effect_call,
             "project.write_file",
             ContentHash::sha256(b"effect call"),
-            fence,
+            fence.seat,
         )
         .unwrap();
     store
-        .cancel_run_attempt(CommandId::new(), run, attempt, fence)
+        .cancel_run_attempt(CommandId::new(), run, attempt, fence.seat)
         .unwrap();
 
     let cancelled_input = |call| RecordToolCallNotDispatchedInput {
@@ -192,7 +184,7 @@ fn cancelled_no_dispatch_can_be_recorded_after_run_cancellation_only_without_eff
         call,
         category: ToolActivityCategory::ProjectFile,
         outcome: ToolCallNoDispatchOutcome::Cancelled,
-        fence,
+        owner: fence.seat,
     };
     store
         .record_tool_call_not_dispatched(cancelled_input(cancelled_call))

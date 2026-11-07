@@ -1,12 +1,12 @@
 use super::{
     ActiveRun, AttemptRouteSnapshot, AttemptState, CommandId, CommandReceipt, ContentBlock,
     Message, MessageId, NativeSearchContext, PRICE_CATALOG_REVISION, ProviderError, Role, RunState,
-    Runtime, RuntimeError, SeatTurnLimit, StoreError, TerminalReason, Timestamp,
-    ToolCallActivityStage, ToolDispatchMode, ToolOutcome, ToolResult, UsageRecord, UsageRoute,
-    UsageStatus, calculate_usage_cost, context_compaction, generation_activation,
-    generation_finalization, generation_payload, hook_runtime, hooks, is_route_fallback_error,
-    loop_stop, merge_usage, prompt_context, tool_call_activity_outcome, tool_failure_loop,
-    turn_loop, usage_counts_overflow,
+    Runtime, RuntimeError, SeatTurnLimit, StoreError, TerminalReason, ToolCallActivityStage,
+    ToolDispatchMode, ToolOutcome, ToolResult, UsageRecord, UsageRoute, UsageStatus,
+    calculate_usage_cost, context_compaction, generation_activation, generation_finalization,
+    generation_payload, hook_runtime, hooks, is_route_fallback_error, loop_stop, merge_usage,
+    prompt_context, tool_call_activity_outcome, tool_failure_loop, turn_loop,
+    usage_counts_overflow,
 };
 use std::sync::atomic::Ordering;
 
@@ -61,19 +61,16 @@ impl Runtime {
             candidate_routes,
             admission_receipt,
             context,
-            lease,
             transcript_history,
             prior_chat_history,
             prior_transcript_sequence,
             default_system_message,
             default_system_is_persisted,
-            holder_for_lease,
             start_receipt,
             cancellation,
             finalization,
             active_run,
             _active_guard,
-            heartbeat,
         } = activation;
         let operation_ref = scope.project();
 
@@ -95,9 +92,10 @@ impl Runtime {
             let tool_schemas = setup::prepare_tool_schemas(
                 self,
                 project,
+                run,
                 has_tools,
                 pre_dispatch_error.is_none(),
-                lease.fence,
+                owner,
             )
             .await?;
             let context::RouteContext {
@@ -297,10 +295,9 @@ impl Runtime {
                             }
                             let mut summary_source = source_prefix.clone();
                             context_compaction::prune_old_tool_outputs(&mut summary_source);
-                            let what_to_keep = compaction_hooks.prepare(
-                                self, &context, attempt, &source_prefix,
-                                &mut transcript_sequence, cancellation.clone(), operation_ref,
-                            ).await?;
+                            let what_to_keep = compaction_hooks
+                                .prepare(self, &context, attempt, &source_prefix, cancellation.clone())
+                                .await?;
                             let summary_result = self
                                 .summarize_history_prefix(context_compaction::SummaryRequest {
                                     run,
@@ -314,8 +311,7 @@ impl Runtime {
                                     cancellation: cancellation.clone(),
                                     dispatch_context: crate::dispatch_certainty::ProviderDispatchContext::Store {
                                         project,
-                                        seat: owner,
-                                        fence: lease.fence,
+                                        owner,
                                         certainty: crate::dispatch_certainty::DispatchCertainty::Track,
                                     },
                                 })
@@ -385,13 +381,10 @@ impl Runtime {
                                 provider_error = Some(RuntimeError::ContextWindowExceeded);
                                 break 'generation_turns;
                             }
-                            let persist_result = self.persist_compaction_summary(
-                                project,
+                            let persist_result = self.persist_manual_compaction_summary(
                                 run,
                                 attempt,
-                                transcript_sequence.saturating_add(1),
                                 summary_message.clone(),
-                                lease.fence,
                             )
                             .await;
                             if let Err(error) = persist_result {
@@ -442,7 +435,6 @@ impl Runtime {
                             cancellation: &cancellation,
                             project,
                             owner,
-                            fence: lease.fence,
                             call_kind,
                             completed_landing,
                         },
@@ -485,8 +477,6 @@ impl Runtime {
                                 attempt,
                                 context: &context,
                                 owner,
-                                fence: lease.fence,
-                                operation_ref,
                                 cancellation: &cancellation,
                             },
                             response::ProviderResponseState {
@@ -519,7 +509,6 @@ impl Runtime {
                             attempt,
                             context: &context,
                             owner,
-                            fence: lease.fence,
                             operation_ref,
                             provider_adapter: &provider.adapter,
                             route: &route,
@@ -620,9 +609,7 @@ impl Runtime {
                     terminal_reason: TerminalReason::Failed,
                 };
                 if let Err(error) = self
-                    .store_call(move |store| {
-                        store.record_usage(CommandId::new(), usage, lease.fence.seat)
-                    })
+                    .store_call(move |store| store.record_usage(CommandId::new(), usage, owner))
                     .await
                 {
                     finalization_error.get_or_insert(error);
@@ -639,7 +626,7 @@ impl Runtime {
                                     run,
                                     failed_attempt,
                                     detail,
-                                    lease.fence,
+                                    owner,
                                 )
                             } else {
                                 store.transition_attempt(
@@ -647,7 +634,7 @@ impl Runtime {
                                     run,
                                     failed_attempt,
                                     AttemptState::Failed,
-                                    lease.fence,
+                                    owner,
                                 )
                             }
                         })
@@ -671,16 +658,12 @@ impl Runtime {
                     let next_attempt_id = *next_attempt;
                     match self
                         .store_call(move |store| {
-                            store.validate_owner(
-                                lease.fence,
-                                Timestamp::from_utc(chrono::Utc::now()),
-                            )?;
                             store.start_attempt_with_dispatch_tracking(
                                 CommandId::new(),
                                 run,
                                 next_attempt_id,
                                 next_snapshot,
-                                lease.fence,
+                                owner,
                             )
                         })
                         .await
@@ -689,7 +672,7 @@ impl Runtime {
                             self.inner.tool_activity.set_attempt(run, next_attempt_id);
                             let next_active = ActiveRun {
                                 cancellation: cancellation.clone(),
-                                fence: lease.fence,
+                                owner,
                                 project: active_run.project,
                                 attempt: Some(next_attempt_id),
                                 cancellation_committed: active_run.cancellation_committed.clone(),
@@ -728,18 +711,16 @@ impl Runtime {
                     }],
                 );
                 match self
-                    .persist_transcript(
-                        project,
-                        run,
-                        attempt,
-                        transcript_sequence,
-                        message,
-                        lease.fence,
-                        operation_ref,
-                    )
+                    .write_message_artifact(project, run, transcript_sequence, &message)
                     .await
                 {
-                    Ok(artifact) => final_assistant_artifact = Some(artifact),
+                    Ok(artifact) => match self.persist_transcript(run, attempt, message).await {
+                        Ok(()) => final_assistant_artifact = Some(artifact),
+                        Err(error) => {
+                            completed = false;
+                            finalization_error = Some(error);
+                        }
+                    },
                     Err(error) => {
                         completed = false;
                         finalization_error = Some(error);
@@ -751,15 +732,7 @@ impl Runtime {
                 && finalization_error.is_none()
                 && !default_system_is_persisted
                 && let Err(error) = self
-                    .persist_transcript(
-                        project,
-                        run,
-                        attempt,
-                        0,
-                        default_system_message.clone(),
-                        lease.fence,
-                        operation_ref,
-                    )
+                    .persist_transcript(run, attempt, default_system_message.clone())
                     .await
             {
                 completed = false;
@@ -804,9 +777,7 @@ impl Runtime {
                     terminal_reason,
                 };
                 if let Err(error) = self
-                    .store_call(move |store| {
-                        store.record_usage(CommandId::new(), usage, lease.fence.seat)
-                    })
+                    .store_call(move |store| store.record_usage(CommandId::new(), usage, owner))
                     .await
                 {
                     completed = false;
@@ -833,7 +804,7 @@ impl Runtime {
                     context.task,
                     run,
                     attempt,
-                    lease.fence,
+                    owner,
                 )
                 .await
                 {
@@ -851,8 +822,7 @@ impl Runtime {
                 && !cancellation_committed
                 && !effect_uncertain
             {
-                let stop =
-                    loop_stop::repeated_tool_failure(scope, run, attempt, owner, lease.fence);
+                let stop = loop_stop::repeated_tool_failure(scope, run, attempt, owner);
                 match self
                     .store_call(move |store| store.stop_run_with_decision(stop))
                     .await
@@ -868,7 +838,7 @@ impl Runtime {
                 && !cancellation_committed
                 && !effect_uncertain
             {
-                let stop = loop_stop::max_turns(scope, run, attempt, owner, lease.fence);
+                let stop = loop_stop::max_turns(scope, run, attempt, owner);
                 match self
                     .store_call(move |store| store.stop_run_with_decision(stop))
                     .await
@@ -883,7 +853,7 @@ impl Runtime {
                 generation_finalization::TerminalStateInput {
                     run,
                     attempt,
-                    fence: lease.fence,
+                    owner,
                     transition: if cancellation_committed {
                         generation_finalization::TerminalTransition::CancellationAlreadyCommitted
                     } else if attempt_settled_for_fallback {
@@ -953,25 +923,13 @@ impl Runtime {
                     project,
                     context.task,
                     item,
-                    lease.fence,
+                    owner,
                     evidence,
                 )
                 .await
             {
                 finalization_error.get_or_insert(error);
             }
-            heartbeat.stop().await;
-            let release_holder = holder_for_lease;
-            let release_project = project;
-            if let Err(error) = self
-                .store_call(move |store| {
-                    store.release_owner(release_project, lease.fence, &release_holder)
-                })
-                .await
-            {
-                finalization_error.get_or_insert(error);
-            }
-
             if was_cancelled && !takeover_finished {
                 return Err(RuntimeError::Provider(ProviderError::Cancelled));
             }

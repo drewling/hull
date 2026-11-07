@@ -106,7 +106,7 @@ impl Runtime {
             attempt: request.attempt,
             task: context.task,
             scope: context.scope,
-            owner: context.owner.seat,
+            owner: context.owner,
             route_id: RouteId::from(prior.route.route.as_str()),
             route_source: prior.route.source_revision,
             messages: request.messages,

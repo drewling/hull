@@ -21,7 +21,7 @@ fn route_identifier_rejects_empty_control_and_unbounded_values() {
 }
 
 #[test]
-fn idle_selection_persists_and_command_replay_returns_original_result_after_reopen() {
+fn idle_selection_persists_after_reopen() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let project = ProjectId::new();
@@ -66,26 +66,6 @@ fn idle_selection_persists_and_command_replay_returns_original_result_after_reop
         reopened.seat_model_selection(project, seat).unwrap(),
         first.selection
     );
-    let replay = reopened
-        .request_seat_model_change(
-            command,
-            project,
-            seat,
-            initial.revision,
-            SeatModelTarget::Explicit(target),
-        )
-        .unwrap();
-    assert_eq!(replay, first);
-    assert!(matches!(
-        reopened.request_seat_model_change(
-            command,
-            project,
-            seat,
-            initial.revision,
-            SeatModelTarget::Explicit(route("slow")),
-        ),
-        Err(StoreError::CommandPayloadConflict)
-    ));
 }
 
 #[test]
@@ -184,15 +164,13 @@ fn create_running_test_run(
     store
         .with_connection(|connection| {
             connection.execute(
-                "INSERT INTO runs(id,project_id,task_id,context_json,state,owner_seat,owner_generation,source_queue_item_id,human_control_revision)
-                 VALUES(?1,?2,?3,'{}','running',?4,?5,?6,0)",
+                "INSERT INTO runs(id,project_id,task_id,context_json,state,owner_seat,source_queue_item_id,human_control_revision)
+                 VALUES(?1,?2,?3,'{}','running',?4,?5,0)",
                 params![
                     run.to_string(),
                     project.to_string(),
                     task.to_string(),
                     seat.to_string(),
-                    i64::try_from(owner.fence.generation.get())
-                        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                     queue_item.to_string(),
                 ],
             )?;
@@ -312,7 +290,7 @@ fn fail_pending(
 }
 
 #[test]
-fn unavailable_pending_route_persists_and_replays_failed_outcome() {
+fn unavailable_pending_route_persists_failed_outcome() {
     let directory = TempDir::new().unwrap();
     let (store, project, seat, current_target, pending_target) =
         pending_failure_fixture(&directory);
@@ -339,9 +317,9 @@ fn unavailable_pending_route_persists_and_replays_failed_outcome() {
             seat,
             4,
             &pending_target,
-            failure_command
+            CommandId::new()
         ),
-        Some(failed)
+        None
     );
 }
 

@@ -74,11 +74,11 @@ fn interrupted_run_persists_and_only_explicit_new_attempt_restarts_it() {
             run,
             first,
             AttemptState::Interrupted,
-            fence,
+            fence.seat,
         )
         .unwrap();
     store
-        .transition_run(CommandId::new(), run, RunState::Interrupted, fence)
+        .transition_run(CommandId::new(), run, RunState::Interrupted, fence.seat)
         .unwrap();
     drop(store);
     let store = Store::open(&database).unwrap();
@@ -104,7 +104,7 @@ fn interrupted_run_persists_and_only_explicit_new_attempt_restarts_it() {
             .any(|r| r.context.run == run && r.state == RunState::Interrupted)
     );
     assert!(matches!(
-        store.transition_run(CommandId::new(), run, RunState::Running, fence),
+        store.transition_run(CommandId::new(), run, RunState::Running, fence.seat),
         Err(StoreError::InvalidTransition)
     ));
     let retry = AttemptId::new();
@@ -138,10 +138,16 @@ fn interrupted_run_persists_and_only_explicit_new_attempt_restarts_it() {
             .any(|a| { a.run == run && a.attempt == retry && a.state == AttemptState::Running })
     );
     store
-        .transition_attempt(CommandId::new(), run, retry, AttemptState::Completed, fence)
+        .transition_attempt(
+            CommandId::new(),
+            run,
+            retry,
+            AttemptState::Completed,
+            fence.seat,
+        )
         .unwrap();
     store
-        .transition_run(CommandId::new(), run, RunState::Completed, fence)
+        .transition_run(CommandId::new(), run, RunState::Completed, fence.seat)
         .unwrap();
     drop(store);
     let reopened = Store::open(&database).unwrap();
@@ -169,7 +175,7 @@ fn interrupted_attempt_with_running_run_remains_recoverable_after_reopen() {
             run,
             attempt,
             AttemptState::Interrupted,
-            fence,
+            fence.seat,
         )
         .unwrap();
     drop(store);
@@ -195,7 +201,7 @@ fn interrupted_run_cannot_start_without_an_interrupted_attempt() {
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
     let (_, run, fence, route) = setup(&store);
     store
-        .transition_run(CommandId::new(), run, RunState::Interrupted, fence)
+        .transition_run(CommandId::new(), run, RunState::Interrupted, fence.seat)
         .unwrap();
     assert!(matches!(
         store.start_attempt(run, AttemptId::new(), route, None),
@@ -223,7 +229,7 @@ fn unsettled_effect_keeps_interrupted_run_recovery_required_and_blocks_retry() {
             hull_core::ToolCallId::new(),
             "fixture_tool",
             ContentHash::sha256(b"arguments"),
-            fence,
+            fence.seat,
         )
         .unwrap();
     store
@@ -232,11 +238,11 @@ fn unsettled_effect_keeps_interrupted_run_recovery_required_and_blocks_retry() {
             run,
             attempt,
             AttemptState::Interrupted,
-            fence,
+            fence.seat,
         )
         .unwrap();
     assert!(matches!(
-        store.transition_run(CommandId::new(), run, RunState::Interrupted, fence),
+        store.transition_run(CommandId::new(), run, RunState::Interrupted, fence.seat),
         Err(StoreError::InvalidTransition)
     ));
     assert!(matches!(

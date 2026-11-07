@@ -1,7 +1,5 @@
 use super::{ProjectLoadError, ReadAdmission, RuntimeHostData};
-use hull_core::{
-    AwayInterval, AwayPolicy, BriefingPage, EventCursor, PresenceMode, ProjectId, SetPresenceInput,
-};
+use hull_core::{AwayInterval, AwayPolicy, BriefingPage, ProjectId, SetPresenceInput};
 use hull_runtime::DecisionReadContext;
 use std::{fmt, sync::Arc};
 
@@ -68,14 +66,7 @@ impl RuntimeHostData {
             .map_err(|error| AwayDataError::ProjectData(ProjectLoadError::from(error)))
     }
 
-    /// Returns the event cursor needed to confirm the exact interval closed by a return to Present.
-    pub async fn set_away_presence(
-        &self,
-        input: SetPresenceInput,
-    ) -> Result<Option<EventCursor>, AwayDataError> {
-        let return_interval = (input.mode == PresenceMode::Present)
-            .then_some(input.interval)
-            .flatten();
+    pub async fn set_away_presence(&self, input: SetPresenceInput) -> Result<(), AwayDataError> {
         let guard = match self.tracker.begin() {
             ReadAdmission::Acquired(guard) => guard,
             ReadAdmission::Busy => return Err(ProjectLoadError::Busy.into()),
@@ -92,11 +83,6 @@ impl RuntimeHostData {
                 AwayDataError::ProjectData(ProjectLoadError::TaskFailed(Arc::new(error)))
             })?
             .map_err(|error| AwayDataError::ProjectData(ProjectLoadError::from(error)))
-            .map(|receipt| {
-                return_interval
-                    .zip(receipt.last_cursor)
-                    .map(|(_, cursor)| cursor)
-            })
     }
 
     pub async fn load_latest_returned_away_interval(

@@ -167,7 +167,7 @@ fn record_activity_for_failed_run(
             call: hull_core::ToolCallId::new(),
             category: ToolActivityCategory::Team,
             outcome: hull_core::ToolCallNoDispatchOutcome::Denied,
-            fence,
+            owner: fence.seat,
         })
         .unwrap();
     let effect = hull_core::EffectId::new();
@@ -180,11 +180,11 @@ fn record_activity_for_failed_run(
             hull_core::ToolCallId::new(),
             "project.read_file",
             ContentHash::sha256(b"private arguments"),
-            fence,
+            fence.seat,
         )
         .unwrap();
     store
-        .mark_effect_dispatched(CommandId::new(), effect, fence)
+        .mark_effect_dispatched(CommandId::new(), effect, fence.seat)
         .unwrap();
     store
         .settle_effect(
@@ -202,11 +202,11 @@ fn record_activity_for_failed_run(
             run,
             attempt,
             hull_core::AttemptState::Failed,
-            fence,
+            fence.seat,
         )
         .unwrap();
     store
-        .transition_run(CommandId::new(), run, RunState::Failed, fence)
+        .transition_run(CommandId::new(), run, RunState::Failed, fence.seat)
         .unwrap();
 }
 
@@ -378,7 +378,6 @@ fn decision_briefing_intersects_answer_event_pins_with_latest_metadata() {
             source_revision: None,
         })
         .unwrap();
-    let fence = acquire_test_owner(&store, project, requester, "decision-briefing-test");
     let interval = AwayIntervalId::new();
     store
         .set_presence(hull_core::SetPresenceInput {
@@ -450,7 +449,7 @@ fn decision_briefing_intersects_answer_event_pins_with_latest_metadata() {
         .create_decision(crate::CreateDecisionInput {
             command_id: CommandId::new(),
             actor: Actor::Seat(requester),
-            fence,
+            owner: requester,
             request,
         })
         .unwrap();
@@ -460,7 +459,7 @@ fn decision_briefing_intersects_answer_event_pins_with_latest_metadata() {
             decision,
             expected_revision: DecisionRevision::FIRST,
             actor: Actor::Seat(requester),
-            fence: Some(fence),
+            owner: Some(requester),
             user_override_reason: None,
         })
         .unwrap();
@@ -480,7 +479,7 @@ fn decision_briefing_intersects_answer_event_pins_with_latest_metadata() {
     store
         .answer_decision(crate::AnswerDecisionInput {
             answer,
-            fence: None,
+            owner: None,
             continuation_wake: None,
         })
         .unwrap();
@@ -620,7 +619,7 @@ fn briefing_includes_pre_away_evidence_linked_to_the_completed_obligation() {
         media_type: Some("text/plain".to_owned()),
     };
     store
-        .attach_work_evidence(CommandId::new(), task, item, 1, fence, evidence.clone())
+        .attach_work_evidence(CommandId::new(), task, item, 1, owner, evidence.clone())
         .unwrap();
 
     let interval = AwayIntervalId::new();
@@ -951,7 +950,7 @@ fn evidence_briefing_fixture(
                 task,
                 item,
                 u64::try_from(revision).unwrap(),
-                fence,
+                owner,
                 reference.clone(),
             )
             .unwrap();

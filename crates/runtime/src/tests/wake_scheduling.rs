@@ -535,15 +535,8 @@ async fn public_wake_backoff_is_durable_and_delivery_clears_pending_wake() {
         max_delay: chrono::Duration::minutes(10),
         max_attempts: 3,
     };
-    let retry_command = CommandId::new();
     let retry_at = match runtime
-        .defer_wake_failure(
-            retry_command,
-            wake.clone(),
-            WakeFailure::Transient,
-            now,
-            backoff,
-        )
+        .defer_wake_failure(wake.clone(), WakeFailure::Transient, now, backoff)
         .await
         .unwrap()
     {
@@ -618,11 +611,9 @@ async fn public_wake_backoff_is_durable_and_delivery_clears_pending_wake() {
 async fn exhausted_wake_stop_survives_runtime_reopen_and_is_excluded_from_due_work() {
     let root = tempfile::tempdir().unwrap();
     let fixture = make_wake_idle_fixture(root.path()).await;
-    let stop_command = CommandId::new();
     let decision = fixture
         .runtime
         .defer_wake_failure(
-            stop_command,
             fixture.wake.clone(),
             WakeFailure::Transient,
             fixture.now,
@@ -816,7 +807,6 @@ async fn due_wake_blocks_idle_but_future_backoff_does_not() {
     let retry_at = match fixture
         .runtime
         .defer_wake_failure(
-            CommandId::new(),
             fixture.wake,
             WakeFailure::Transient,
             fixture.idle_evaluation_time,

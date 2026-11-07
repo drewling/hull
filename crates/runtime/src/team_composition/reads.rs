@@ -123,7 +123,6 @@ pub(crate) async fn read_project_seat_plan(
     project: ProjectId,
     actor: SeatId,
     run: RunId,
-    generation: hull_core::Generation,
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
@@ -139,12 +138,7 @@ pub(crate) async fn read_project_seat_plan(
     };
     let target = arguments.seat_id;
     let plan = runtime
-        .seat_todo_plan_for_project_lead(
-            run,
-            crate::OwnerFence::new(actor, generation),
-            project,
-            target,
-        )
+        .seat_todo_plan_for_project_lead(run, actor, project, target)
         .await;
     if cancellation.is_cancelled() {
         return ToolOutcome::Cancelled;

@@ -44,11 +44,6 @@ CREATE TABLE events(
         0
     ))
 );
-CREATE TABLE generate_admissions(
-    command_id TEXT PRIMARY KEY REFERENCES receipts(command_id),
-    run_id TEXT NOT NULL REFERENCES runs(id),
-    attempt_id TEXT NOT NULL
-);
 CREATE TABLE host_conversation_draft(
     singleton INTEGER PRIMARY KEY CHECK(singleton=1),
     revision INTEGER NOT NULL CHECK(revision>0),
@@ -187,7 +182,6 @@ CREATE TABLE runs(
     context_json TEXT NOT NULL,
     state TEXT NOT NULL CHECK(state IN ('running','interrupted','completed','failed','cancelled','uncertain')),
     owner_seat TEXT NOT NULL,
-    owner_generation INTEGER NOT NULL CHECK(owner_generation > 0),
     source_queue_item_id TEXT REFERENCES queue_items(id),
     current_attempt_id TEXT,
     human_control_revision INTEGER NOT NULL DEFAULT 0 CHECK(human_control_revision >= 0),
@@ -199,8 +193,7 @@ CREATE TABLE runs(
             AND json_type(context_json,'$.task')='null'
             AND json_type(context_json,'$.scope.kind')='text'
             AND json_extract(context_json,'$.scope.kind')='host'
-            AND json_extract(context_json,'$.owner.seat')=owner_seat
-            AND json_extract(context_json,'$.owner.generation')=owner_generation)
+            AND json_extract(context_json,'$.owner')=owner_seat)
         OR
         (project_id IS NOT NULL AND task_id IS NOT NULL
             AND owner_seat!='00000000-0000-4000-8000-000000000001'
@@ -209,8 +202,7 @@ CREATE TABLE runs(
             AND json_extract(context_json,'$.task')=task_id
             AND json_type(context_json,'$.scope.kind') IS NULL
             AND json_extract(context_json,'$.scope.project')=project_id
-            AND json_extract(context_json,'$.owner.seat')=owner_seat
-            AND json_extract(context_json,'$.owner.generation')=owner_generation)
+            AND json_extract(context_json,'$.owner')=owner_seat)
     )
 );
 CREATE TABLE seat_control_sessions(
@@ -301,8 +293,7 @@ CREATE TABLE transcripts(
     sequence INTEGER NOT NULL CHECK(sequence >= 0),
     attempt_id TEXT NOT NULL,
     message_json TEXT NOT NULL,
-    PRIMARY KEY(run_id,sequence),
-    FOREIGN KEY(run_id,attempt_id) REFERENCES attempts(run_id,attempt_id)
+    PRIMARY KEY(run_id,sequence)
 );
 CREATE TABLE usage_records(
     run_id TEXT NOT NULL,

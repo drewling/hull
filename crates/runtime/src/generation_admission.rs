@@ -4,10 +4,10 @@ use crate::{
     generation_setup::{PreparedGenerationRoutes, RoutePreparationInput},
 };
 use hull_core::{
-    AttemptId, AttemptRouteSnapshot, AttemptState, ContentBlock, ContentHash,
-    EventCursor, Message, MessageId, Role, RunContext, RunState, SourceRevision,
+    AttemptId, AttemptRouteSnapshot, AttemptState, ContentBlock, ContentHash, EventCursor, Message,
+    MessageId, Role, RunContext, RunState, SourceRevision,
 };
-use hull_store::{CommitReceipt, GeneratePayloadHashV1, OwnerLease, ProjectLeadState};
+use hull_store::{CommitReceipt, GeneratePayloadHashV1, ProjectLeadState};
 
 const OPERATOR_INSTRUCTIONS: &str = "You are Hull's project operator and staffing agent, represented by the project's designated Lead seat. Inspect the project's roster and active work before deciding whether another seat is useful. When useful, create and instruct a seat with a clear role and bounded outcome, delegate real work through the existing team tools, and verify and report the observed result. Repair actionable project problems with the existing tools, stay within the current project's boundaries, and report evidence honestly. Do not claim or attempt second-process Store access or app-restart support; those capabilities are not available in this single-host setup.";
 
@@ -37,7 +37,6 @@ pub(super) struct PreparedGenerationAdmission {
     pub(super) payload_hash: GeneratePayloadHashV1,
     pub(super) routes: PreparedGenerationRoutes,
     pub(super) admission: hull_store::GenerateAdmission,
-    pub(super) lease: OwnerLease,
     pub(super) transcript_history: Vec<hull_core::Message>,
     pub(super) prior_chat_history: Vec<hull_core::Message>,
     pub(super) prior_transcript_sequence: u64,
@@ -69,7 +68,6 @@ async fn add_operator_instructions(
 
 struct AdmissionState {
     admission: hull_store::GenerateAdmission,
-    lease: OwnerLease,
     transcript_history: Vec<hull_core::Message>,
     prior_transcript_sequence: u64,
 }
@@ -84,8 +82,6 @@ struct FirstAdmissionInput {
     route_source: crate::SourceRevision,
     portable_instruction_source: Option<SourceRevision>,
     owner: hull_core::SeatId,
-    holder: String,
-    expiry: hull_core::Timestamp,
     wake_admission: Option<hull_store::WakeGenerateAdmission>,
     seat_model_admission: Option<hull_store::SeatModelAdmission>,
     initial_user_turn: Option<Message>,
@@ -234,15 +230,7 @@ pub(super) async fn prepare(
             Err(error) => Err(error),
         }
     } else {
-        match prepare_first_admission(
-            runtime,
-            &input,
-            &routes,
-            payload_hash.clone(),
-            wake_admission,
-        )
-        .await
-        {
+        match prepare_first_admission(runtime, &input, payload_hash.clone(), wake_admission).await {
             Ok(FirstAdmission(state)) => Ok(*state),
             Err(error) => Err(error),
         }
@@ -268,7 +256,6 @@ pub(super) async fn prepare(
             payload_hash,
             routes,
             admission: state.admission,
-            lease: state.lease,
             transcript_history: state.transcript_history,
             prior_chat_history,
             prior_transcript_sequence: state.prior_transcript_sequence,
@@ -288,14 +275,9 @@ async fn prepare_selected_first_admission_with_retry(
     authored_max_output_tokens: Option<u32>,
 ) -> Result<FirstAdmission, RuntimeError> {
     for retry in 0..=MAX_STALE_SELECTION_RETRIES {
-        let result = prepare_first_admission(
-            runtime,
-            input,
-            routes,
-            payload_hash.clone(),
-            wake_admission.clone(),
-        )
-        .await;
+        let result =
+            prepare_first_admission(runtime, input, payload_hash.clone(), wake_admission.clone())
+                .await;
         let Err(RuntimeError::Store(hull_store::StoreError::RevisionConflict)) = &result else {
             return result;
         };
@@ -316,7 +298,6 @@ async fn prepare_selected_first_admission_with_retry(
             .ok_or(RuntimeError::SeatModelRouteUnavailable)?;
         *routes = runtime
             .prepare_generation_routes(RoutePreparationInput {
-                run: input.run,
                 attempt: input.attempt,
                 scope: &input.scope,
                 route_id: &input.route_id,
@@ -427,7 +408,6 @@ async fn prepare_routes(
 ) -> Result<PreparedGenerationRoutes, RuntimeError> {
     match runtime
         .prepare_generation_routes(RoutePreparationInput {
-            run: input.run,
             attempt: input.attempt,
             scope: &input.scope,
             route_id: &input.route_id,
@@ -550,7 +530,7 @@ async fn prepare_retry_admission(
     if run_record.state != RunState::Interrupted
         || run_record.context.task != input.task
         || run_record.context.scope != input.scope
-        || run_record.context.owner.seat != input.owner
+        || run_record.context.owner != input.owner
     {
         return Err(RuntimeError::StartupReconciliationRequired);
     }
@@ -579,13 +559,6 @@ async fn prepare_retry_admission(
         .load_transcript_history_with_snapshot(input.run)
         .await?;
     let prior_transcript_sequence = transcript_snapshot;
-    let holder = routes.admission_holder.clone();
-    let expiry = routes.expiry;
-    let owner = input.owner;
-    let project = input.scope.project();
-    let lease = runtime
-        .store_call(move |store| store.acquire_owner(project, owner, &holder, expiry))
-        .await?;
     let admission = hull_store::GenerateAdmission {
         receipt: CommitReceipt {
             command_id: input.command_id,
@@ -601,7 +574,6 @@ async fn prepare_retry_admission(
 
     Ok(AdmissionState {
         admission,
-        lease,
         transcript_history,
         prior_transcript_sequence,
     })
@@ -610,7 +582,6 @@ async fn prepare_retry_admission(
 async fn prepare_first_admission(
     runtime: &Runtime,
     input: &GenerateInnerInput,
-    routes: &PreparedGenerationRoutes,
     payload_hash: GeneratePayloadHashV1,
     wake_admission: Option<hull_store::WakeGenerateAdmission>,
 ) -> Result<FirstAdmission, RuntimeError> {
@@ -635,8 +606,6 @@ async fn prepare_first_admission(
         route_source: input.route_source.clone(),
         portable_instruction_source: input.portable_instruction_source.clone(),
         owner: input.owner,
-        holder: routes.admission_holder.clone(),
-        expiry: routes.expiry,
         wake_admission,
         seat_model_admission: input.seat_model_admission.clone(),
         initial_user_turn,
@@ -645,13 +614,8 @@ async fn prepare_first_admission(
         .store_call(move |store| admit_first_generate(&store, admission_input))
         .await?;
 
-    let lease = OwnerLease {
-        fence: decision.context.owner,
-        expires_at: routes.expiry,
-    };
     Ok(FirstAdmission(Box::new(AdmissionState {
         admission: decision,
-        lease,
         transcript_history: initial_user_turn_message.into_iter().collect(),
         prior_transcript_sequence,
     })))
@@ -672,8 +636,6 @@ fn admit_first_generate(
         route_source,
         portable_instruction_source,
         owner,
-        holder,
-        expiry,
         wake_admission,
         seat_model_admission,
         initial_user_turn,
@@ -698,8 +660,6 @@ fn admit_first_generate(
             &scope,
             sources,
             owner,
-            &holder,
-            expiry,
             hull_store::GenerateSeatModelControl {
                 selection: &selection,
                 wake: wake_admission.as_ref(),
@@ -722,8 +682,6 @@ fn admit_first_generate(
             &scope,
             sources,
             owner,
-            &holder,
-            expiry,
             &wake,
         )
     } else if let Some(message) = initial_user_turn {
@@ -736,8 +694,6 @@ fn admit_first_generate(
             &scope,
             sources,
             owner,
-            &holder,
-            expiry,
             &message,
         )
     } else {
@@ -750,8 +706,6 @@ fn admit_first_generate(
             &scope,
             sources,
             owner,
-            &holder,
-            expiry,
         )
     }
 }
@@ -760,8 +714,8 @@ fn admit_first_generate(
 mod portable_instruction_pin_tests {
     use super::portable_instruction_source_is_pinned;
     use hull_core::{
-        ContentHash, Generation, OwnerFence, ProjectId, ProjectRelativePath, RunContext, RunId,
-        Scope, SeatId, SourceRevision, TaskId,
+        ContentHash, ProjectId, ProjectRelativePath, RunContext, RunId, Scope, SeatId,
+        SourceRevision, TaskId,
     };
 
     #[test]
@@ -775,7 +729,7 @@ mod portable_instruction_pin_tests {
                 RunId::new(),
                 TaskId::new(),
                 Scope::new(ProjectId::new(), None, None).unwrap(),
-                OwnerFence::new(SeatId::new(), Generation::new(1).unwrap()),
+                SeatId::new(),
                 sources,
             )
         };

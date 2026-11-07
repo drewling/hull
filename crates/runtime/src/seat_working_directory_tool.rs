@@ -48,21 +48,10 @@ pub(crate) async fn set_working_directory(
         project: context.scope.project(),
         run: context.run,
         attempt,
-        fence: context.owner,
+        owner: context.owner,
         expected_revision: arguments.expected_revision,
         path,
     };
-
-    // Exact replays return their original result before consulting the mutable filesystem.
-    let replay_input = input.clone();
-    match runtime
-        .store_call(move |store| store.replay_seat_working_directory_for_run(&replay_input))
-        .await
-    {
-        Ok(Some(receipt)) => return success(receipt),
-        Ok(None) => {}
-        Err(error) => return store_error(&error),
-    }
 
     if cancellation.is_cancelled() {
         return error(

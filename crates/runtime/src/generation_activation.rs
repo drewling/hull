@@ -1,17 +1,17 @@
 use crate::{
     ActiveRun, ActiveRunGuard, DEFAULT_SEAT_SYSTEM_PROMPT, LEGACY_SEAT_SYSTEM_PROMPT,
-    LeaseHeartbeat, ProviderRegistration, Route, RunAdmitted, RunReservation, Runtime,
-    RuntimeError, ToolDispatchMode, UserModelRewriteDispatchPin,
+    ProviderRegistration, Route, RunAdmitted, RunReservation, Runtime, RuntimeError,
+    ToolDispatchMode, UserModelRewriteDispatchPin,
     generation_admission::{self, AdmissionResult, PreparedGenerationAdmission},
     generation_payload::GenerateInnerInput,
     generation_setup::PreparedGenerationRoutes,
 };
 use hull_core::{
-    AttemptId, AttemptRouteSnapshot, CommandId, ContentBlock, Message, MessageId, OwnerFence,
-    ProjectId, Role, RunContext, RunId, Scope, SeatId, SourceRevision, Timestamp,
+    AttemptId, AttemptRouteSnapshot, CommandId, ContentBlock, Message, MessageId, ProjectId, Role,
+    RunContext, RunId, Scope, SeatId, SourceRevision,
 };
 use hull_providers::ProviderEffort;
-use hull_store::{CommitReceipt, GenerateAdmission, GeneratePayloadHashV1, OwnerLease};
+use hull_store::{CommitReceipt, GenerateAdmission, GeneratePayloadHashV1};
 use std::sync::Arc;
 use tokio::sync::Mutex as AsyncMutex;
 use tokio_util::sync::CancellationToken;
@@ -38,19 +38,16 @@ pub(super) struct GenerationActivation {
     pub(super) candidate_routes: Vec<(AttemptId, Route, ProviderRegistration)>,
     pub(super) admission_receipt: CommitReceipt,
     pub(super) context: RunContext,
-    pub(super) lease: OwnerLease,
     pub(super) transcript_history: Vec<Message>,
     pub(super) prior_chat_history: Vec<Message>,
     pub(super) prior_transcript_sequence: u64,
     pub(super) default_system_message: Message,
     pub(super) default_system_is_persisted: bool,
-    pub(super) holder_for_lease: String,
     pub(super) start_receipt: CommitReceipt,
     pub(super) cancellation: CancellationToken,
     pub(super) finalization: Arc<AsyncMutex<()>>,
     pub(super) active_run: ActiveRun,
     pub(super) _active_guard: ActiveRunGuard,
-    pub(super) heartbeat: LeaseHeartbeat,
 }
 
 pub(super) async fn activate(
@@ -74,7 +71,6 @@ async fn activate_prepared(
         payload_hash: external_payload_hash,
         routes: prepared_routes,
         admission,
-        lease,
         transcript_history,
         prior_chat_history,
         prior_transcript_sequence,
@@ -101,12 +97,11 @@ async fn activate_prepared(
         provider,
         has_tools,
         candidate_routes,
-        admission_holder,
         ..
     } = prepared_routes;
     let GenerateAdmission {
         receipt: admission_receipt,
-        mut context,
+        context,
         attempt: _,
         newly_admitted,
     } = admission;
@@ -114,14 +109,9 @@ async fn activate_prepared(
         return Ok(ActivationResult::Handled(admission_receipt));
     }
 
-    // An interrupted retry may acquire a newer owner generation than the one persisted in the
-    // original RunContext. Use the admitted lease fence for all live effect and transcript writes.
-    context.owner = lease.fence;
-
     let (default_system_message, default_system_is_persisted) =
         default_system_message(&transcript_history);
     let reservation = reserve_run(runtime, run)?;
-    let holder_for_lease = admission_holder;
     let provider_name = provider.name.clone();
     let route_snapshot = AttemptRouteSnapshot {
         provider: provider_name,
@@ -140,9 +130,8 @@ async fn activate_prepared(
             route_snapshot,
             retry_interrupted,
             decision_retry,
-            fence: lease.fence,
+            owner,
             project: scope.project(),
-            holder_for_lease: holder_for_lease.clone(),
         },
     )
     .await?;
@@ -156,15 +145,7 @@ async fn activate_prepared(
         owner,
     });
 
-    let active = register_active_run(
-        runtime,
-        run,
-        attempt,
-        &lease,
-        &holder_for_lease,
-        reservation,
-        scope.project(),
-    )?;
+    let active = register_active_run(runtime, run, attempt, owner, reservation, scope.project())?;
 
     Ok(ActivationResult::Started(Box::new(GenerationActivation {
         _tool_activity: tool_activity,
@@ -183,19 +164,16 @@ async fn activate_prepared(
         candidate_routes,
         admission_receipt,
         context,
-        lease,
         transcript_history,
         prior_chat_history,
         prior_transcript_sequence,
         default_system_message,
         default_system_is_persisted,
-        holder_for_lease,
         start_receipt,
         cancellation: active.cancellation,
         finalization: active.finalization,
         active_run: active.active_run,
         _active_guard: active.active_guard,
-        heartbeat: active.heartbeat,
     })))
 }
 
@@ -266,9 +244,8 @@ struct AttemptStartInput {
     route_snapshot: AttemptRouteSnapshot,
     retry_interrupted: bool,
     decision_retry: Option<hull_store::InterruptedRunDecisionLink>,
-    fence: OwnerFence,
+    owner: SeatId,
     project: hull_core::ProjectId,
-    holder_for_lease: String,
 }
 
 async fn start_attempt(
@@ -283,13 +260,11 @@ async fn start_attempt(
         route_snapshot,
         retry_interrupted,
         decision_retry,
-        fence,
+        owner,
         project,
-        holder_for_lease,
     } = input;
     let start_attempt = runtime
         .store_call(move |store| {
-            store.validate_owner(fence, Timestamp::from_utc(chrono::Utc::now()))?;
             if let Some(pin) = decision_retry.as_ref() {
                 store.admit_interrupted_generate_for_decision_with_dispatch_tracking(
                     command_id,
@@ -297,7 +272,7 @@ async fn start_attempt(
                     pin,
                     attempt,
                     &route_snapshot,
-                    fence,
+                    owner,
                 )
             } else if retry_interrupted {
                 store.admit_interrupted_generate_with_dispatch_tracking(
@@ -306,7 +281,7 @@ async fn start_attempt(
                     run,
                     attempt,
                     &route_snapshot,
-                    fence,
+                    owner,
                 )
             } else {
                 store.start_attempt_with_dispatch_tracking(
@@ -314,7 +289,7 @@ async fn start_attempt(
                     run,
                     attempt,
                     route_snapshot,
-                    fence,
+                    owner,
                 )
             }
         })
@@ -323,7 +298,7 @@ async fn start_attempt(
         Ok(receipt) => Ok(receipt),
         Err(error) => {
             let _ = runtime
-                .cleanup_failed_attempt_admission(project, run, attempt, fence, holder_for_lease)
+                .cleanup_failed_attempt_admission(project, run, attempt, owner)
                 .await;
             Err(error)
         }
@@ -335,15 +310,13 @@ struct ActiveRunRegistration {
     finalization: Arc<AsyncMutex<()>>,
     active_run: ActiveRun,
     active_guard: ActiveRunGuard,
-    heartbeat: LeaseHeartbeat,
 }
 
 fn register_active_run(
     runtime: &Runtime,
     run: RunId,
     attempt: AttemptId,
-    lease: &OwnerLease,
-    holder_for_lease: &str,
+    owner: SeatId,
     reservation: RunReservation,
     project: ProjectId,
 ) -> Result<ActiveRunRegistration, RuntimeError> {
@@ -354,7 +327,7 @@ fn register_active_run(
     let generation_finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let active_run = ActiveRun {
         cancellation: cancellation.clone(),
-        fence: lease.fence,
+        owner,
         project,
         attempt: Some(attempt),
         cancellation_committed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -387,18 +360,11 @@ fn register_active_run(
         cancel_waiters: active_run.cancel_waiters.clone(),
         finalization: finalization.clone(),
     };
-    let heartbeat = runtime.start_lease_heartbeat(
-        project,
-        lease.fence,
-        holder_for_lease.to_owned(),
-        cancellation.clone(),
-    );
     Ok(ActiveRunRegistration {
         cancellation,
         finalization,
         active_run,
         active_guard,
-        heartbeat,
     })
 }
 

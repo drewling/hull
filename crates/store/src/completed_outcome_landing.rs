@@ -1,7 +1,7 @@
 use super::{
     Actor, AggregateId, AttemptId, CommandId, CommitReceipt, ContentHash, DomainEvent, EventCursor,
-    EventEnvelope, OwnerFence, ProjectId, QueueItemId, RunId, SeatId, Store, StoreError, TaskId,
-    append_event, next_aggregate_version, parse_id, payload_hash, replay_receipt, save_receipt,
+    EventEnvelope, ProjectId, QueueItemId, RunId, SeatId, Store, StoreError, TaskId, append_event,
+    next_aggregate_version, parse_id, payload_hash, replay_receipt, save_receipt,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -15,7 +15,7 @@ pub struct CompletedOutcomeLandingInput {
     pub completion_command_id: CommandId,
     pub run: RunId,
     pub attempt: AttemptId,
-    pub fence: OwnerFence,
+    pub owner: SeatId,
     pub outcome_revision: u64,
 }
 
@@ -31,7 +31,7 @@ struct LandingReceipt {
     command_id: CommandId,
     run: RunId,
     attempt: AttemptId,
-    fence: OwnerFence,
+    owner: SeatId,
     completion_command_id: CommandId,
     outcome_revision: u64,
     receipt: CommitReceipt,
@@ -59,7 +59,7 @@ impl Store {
             &(
                 input.run,
                 input.attempt,
-                input.fence,
+                input.owner,
                 input.completion_command_id,
                 input.outcome_revision,
             ),
@@ -86,7 +86,7 @@ fn admit_landing_in_transaction(
     {
         if stored.run != input.run
             || stored.attempt != input.attempt
-            || stored.fence != input.fence
+            || stored.owner != input.owner
             || stored.completion_command_id != input.completion_command_id
             || stored.outcome_revision != input.outcome_revision
         {
@@ -115,7 +115,7 @@ fn admit_landing_in_transaction(
         AggregateId::Attempt(input.attempt),
         version,
         input.command_id,
-        Actor::Seat(input.fence.seat),
+        Actor::Seat(input.owner),
         DomainEvent::ProviderInvocationMayHaveDispatched {
             run: input.run,
             attempt: input.attempt,
@@ -126,7 +126,7 @@ fn admit_landing_in_transaction(
         params![
             input.run.to_string(),
             input.attempt.to_string(),
-            input.fence.seat.to_string(),
+            input.owner.to_string(),
         ],
     )?;
     if changed != 1 {
@@ -146,7 +146,7 @@ fn admit_landing_in_transaction(
             command_id: input.command_id,
             run: input.run,
             attempt: input.attempt,
-            fence: input.fence,
+            owner: input.owner,
             completion_command_id: input.completion_command_id,
             outcome_revision: input.outcome_revision,
             receipt: receipt.clone(),
@@ -192,13 +192,13 @@ fn validate_landing_binding(
     let Some((attempt_state, owner_text)) = attempt_row else {
         return Err(StoreError::AttemptNotFound);
     };
-    if attempt_state != "running" || parse_id::<SeatId>(&owner_text)? != input.fence.seat {
+    if attempt_state != "running" || parse_id::<SeatId>(&owner_text)? != input.owner {
         return Err(StoreError::WrongOwner);
     }
 
     let source_valid: bool = transaction.query_row(
         "SELECT EXISTS(SELECT 1 FROM queue_items WHERE id=?1 AND task_id=?2 AND owner=?3 AND state='completed' AND successor IS NULL)",
-        params![item.to_string(), task.to_string(), input.fence.seat.to_string()],
+        params![item.to_string(), task.to_string(), input.owner.to_string()],
         |row| row.get(0),
     )?;
     if !source_valid {
@@ -222,7 +222,7 @@ fn validate_landing_binding(
         || outcome_item != item.to_string()
         || outcome_run != input.run.to_string()
         || outcome_attempt != input.attempt.to_string()
-        || serde_json::from_str::<Actor>(&actor_json)? != Actor::Seat(input.fence.seat)
+        || serde_json::from_str::<Actor>(&actor_json)? != Actor::Seat(input.owner)
     {
         return Err(StoreError::WrongOwner);
     }
@@ -289,7 +289,7 @@ pub(super) fn validate_completion_receipt(
     if first_event.correlation != input.completion_command_id
         || first_event.scope.project() != Some(project)
         || first_event.aggregate != AggregateId::Task(task)
-        || first_event.actor != Actor::Seat(input.fence.seat)
+        || first_event.actor != Actor::Seat(input.owner)
         || event_task != task
         || event_item != item
         || run != input.run
@@ -310,7 +310,7 @@ pub(super) fn validate_completion_receipt(
     if last_event.correlation != input.completion_command_id
         || last_event.scope.project() != Some(project)
         || last_event.aggregate != AggregateId::QueueItem(item)
-        || last_event.actor != Actor::Seat(input.fence.seat)
+        || last_event.actor != Actor::Seat(input.owner)
         || closed_task != task
         || closed_item != item
     {
@@ -439,7 +439,7 @@ mod tests {
                 run,
                 attempt,
                 1,
-                fence,
+                fence.seat,
                 "Done".into(),
                 Vec::new(),
             )
@@ -464,7 +464,7 @@ mod tests {
             completion_command_id: fixture.completion_command_id,
             run: fixture.run,
             attempt: fixture.attempt,
-            fence: fixture.fence,
+            owner: fixture.fence.seat,
             outcome_revision: fixture.outcome_revision,
         }
     }
@@ -482,7 +482,7 @@ mod tests {
             call,
             category: ToolActivityCategory::ProjectFile,
             outcome,
-            fence: fixture.fence,
+            owner: fixture.fence.seat,
         }
     }
 
@@ -554,9 +554,9 @@ mod tests {
         stale.outcome_revision -= 1;
         assert!(rejects(&stale));
 
-        let mut wrong_fence = input(&fixture, CommandId::new());
-        wrong_fence.fence = OwnerFence::new(SeatId::new(), fixture.fence.generation);
-        assert!(rejects(&wrong_fence));
+        let mut wrong_owner = input(&fixture, CommandId::new());
+        wrong_owner.owner = SeatId::new();
+        assert!(rejects(&wrong_owner));
 
         fixture
             .store
@@ -667,8 +667,8 @@ mod tests {
     fn completed_work_no_dispatch_rejects_stale_or_unrelated_completion_evidence() {
         let fixture = completed_fixture();
         let call = ToolCallId::new();
-        let record = |command_id, fence| RecordToolCallNotDispatchedInput {
-            fence,
+        let record = |command_id, owner| RecordToolCallNotDispatchedInput {
+            owner,
             ..no_dispatch_input(
                 &fixture,
                 command_id,
@@ -677,7 +677,7 @@ mod tests {
             )
         };
 
-        let stale = record(CommandId::new(), fixture.fence);
+        let stale = record(CommandId::new(), fixture.fence.seat);
         assert!(
             fixture
                 .store
@@ -689,7 +689,7 @@ mod tests {
                 .is_err()
         );
 
-        let unrelated = record(CommandId::new(), fixture.fence);
+        let unrelated = record(CommandId::new(), fixture.fence.seat);
         assert!(
             fixture
                 .store
@@ -701,8 +701,7 @@ mod tests {
                 .is_err()
         );
 
-        let wrong_fence = OwnerFence::new(SeatId::new(), fixture.fence.generation);
-        let wrong_owner = record(CommandId::new(), wrong_fence);
+        let wrong_owner = record(CommandId::new(), SeatId::new());
         assert!(
             fixture
                 .store
