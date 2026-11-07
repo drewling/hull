@@ -329,7 +329,7 @@ async fn host_consumer_pages_and_executes_lead_delegations() {
     .await
     .unwrap();
     assert_eq!(stopped, ScanOutcome::Stopping);
-    assert_eq!(stopped_report.receipts, Vec::<CommitReceipt>::new());
+    assert_eq!(stopped_report.dispatched, 0);
     assert!(instruction_rx.try_recv().is_err());
     let (stop_tx, mut stop_rx) = oneshot::channel();
     let scan_now = runtime.scheduler_now().unwrap();
@@ -345,11 +345,7 @@ async fn host_consumer_pages_and_executes_lead_delegations() {
     .await
     .unwrap();
     assert_eq!(outcome, ScanOutcome::Complete);
-    assert_eq!(
-        report.receipts.len(),
-        2,
-        "both one-item pages were dispatched"
-    );
+    assert_eq!(report.dispatched, 2, "both one-item pages were dispatched");
     drop(stop_tx);
 
     let received = [
@@ -383,19 +379,6 @@ async fn host_consumer_pages_and_executes_lead_delegations() {
         2,
         "lead creates two worker assignments"
     );
-    let receipt_tasks = report
-        .receipts
-        .iter()
-        .filter_map(|receipt| receipt.task)
-        .collect::<Vec<_>>();
-    for task in &delegated_tasks {
-        assert!(
-            receipt_tasks.contains(task),
-            "missing receiver receipt for {task}; delegated tasks: {delegated_tasks:?}; receipts: {:#?}",
-            report.receipts
-        );
-    }
-
     let history = runtime.wake_history(project, 16).await.unwrap();
     for task in &delegated_tasks {
         assert!(
