@@ -13,6 +13,8 @@
   <img src="assets/readme/hero.webp" width="100%" alt="The Hull project home in light mode, with eleven questions waiting in the inbox and four seats in the sidebar.">
 </p>
 
+<p align="center"><sub>Screenshots show demo UI states. Some use seeded data; none show live model output.</sub></p>
+
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
   <a href="#where-it-is-today">Status</a> ·
@@ -21,7 +23,7 @@
   <a href="#contributing">Contributing</a>
 </p>
 
-Hull is for people who already hand real work to AI agents and want to run several of them as a team instead of juggling terminals. It is written fully in Rust with [GPUI](https://www.gpui.rs), the framework behind Zed, so it starts fast and stays light with many agents running.
+Hull is for people who already hand real work to AI agents and want to run several of them as a team instead of juggling terminals. It is written in Rust with [GPUI](https://www.gpui.rs), the framework behind Zed, for a fast native Mac app.
 
 > [!NOTE]
 > Hull is pre-alpha and macOS only. It builds and runs, but it is not ready for daily use yet. See [Where it is today](#where-it-is-today).
@@ -30,33 +32,33 @@ Hull is for people who already hand real work to AI agents and want to run sever
 
 ### Seats you can watch
 
-Every agent in a project is a seat. Open one chat to follow its conversation and status as it works. Type in the composer to request control, then send messages in the same view.
+Every agent in a project is a seat. Open its chat to follow the conversation and status. After connecting a provider, use the composer to request control and send messages.
 
-<img src="assets/readme/seat.webp" width="100%" alt="Hull's dark-mode seat chat with status, work plan, empty conversation and a pinned message composer">
+<img src="assets/readme/seat.webp" width="100%" alt="The dark-mode Designer seat at rest, with no current task and provider sign-in needed to start work">
 
 ### One inbox for every question
 
 When a seat needs you, the question lands in one inbox with who is asking and whether it blocks other work. Move with J and K and answer from the keyboard.
 
-<img src="assets/readme/inbox.webp" width="100%" alt="The light-mode Inbox with eleven pending questions, the selected question and asker, an answer field and two answer choices">
+<img src="assets/readme/inbox.webp" width="100%" alt="The light-mode Inbox with seeded example questions, asker details, an answer field and two answer choices">
 
 ### Start work in a sentence
 
-Press ⌘N, say what you want, and choose the project and seat, or leave the seat on Auto. No mission or setup needed for small jobs.
+After signing in, press ⌘N, describe the task, and choose a project and seat or leave the seat on Auto. Small jobs need no mission.
 
-<img src="assets/readme/composer.webp" width="100%" alt="The New work composer open over the project home with a typed request and the gpt-6-luna model selected">
+<img src="assets/readme/composer.webp" width="100%" alt="The New Work composer with a typed request and a provider/model selected">
 
 ### A model of how you decide
 
 Hull learns from the choices you make and the times you correct it, and keeps a short picture of your preferences instead of a growing pile of rules. You can read it, correct any line, or make it forget where a belief came from.
 
-<img src="assets/readme/learned.webp" width="100%" alt="The What Hull has learned page in light mode, showing learning controls, priorities and trade-offs">
+<img src="assets/readme/learned.webp" width="100%" alt="The What Hull has learned page in light mode, with learning controls and no saved beliefs yet">
 
 ### Keyboard first
 
-Press ⌘K to search seats, app actions, project commands and skills. Choose an action to run it, or select a prompt command or skill to start work. App actions show their shortcuts. See [Using Hull](docs/usage.md) for command and skill locations, saved work plans, background shell behavior and current Away-mode limits.
+Press ⌘K to find seats and app actions. In a project, it also finds prompt commands and skills. Choose an action to run it, or choose a command or skill to start work. See [Using Hull](docs/usage.md) for command and skill locations, saved work plans, shell behavior and Away-mode limits.
 
-<img src="assets/readme/palette.webp" width="100%" alt="The command palette open over the project home with a search for builder and the Builder seat result">
+<img src="assets/readme/palette.webp" width="100%" alt="The command palette searching Settings, with actions to open settings or shortcuts">
 
 There is also a `hull` command line that shares the app's data, so you can check status or run a one-off task from scripts.
 
@@ -66,19 +68,19 @@ Hull is built in slices under [V1](missions/hull-v1/NOTES.md) and [V2](missions/
 
 **Working now**
 
-- Runtime, storage that survives quitting and crashes, OpenAI and Anthropic providers with fallback, and MCP tools.
+- Runtime, durable storage, OpenAI and Anthropic provider adapters, and MCP tools.
 - The app in light and dark: sidebar, project home, one chat view for seat activity, and the command palette.
 - New work from the composer, the decision inbox, routines (with next-run preview, pause, Run now and delete), and the "What Hull has learned" page.
 - Saved seat work plans in the seat view and project home, plus project-scoped foreground and background shell tools in Runtime.
 - The `hull` command line, including `hull -p` pipe mode.
 
-**Not there yet**
+**Still in progress**
 
-- Taking control of a seat and handing it back still needs its final check in the release app.
-- Suggested answers in the inbox, the complete Away switch and return briefing, and end-to-end proof of autonomy guardrails. Unattended work has no turn cap by default. A saved per-seat Runtime limit is opt-in; when set, the seat gets one tools-off landing call after its configured number of tool rounds.
-- Catching up on routine runs missed while the Mac was asleep.
-- Voice input. The plumbing exists, real speech recognition does not.
-- Seat tools for editing, search, loop protection, context compaction and prompt caching.
+- V1 app acceptance remains open for provider sign-in and fallback, routines (including missed-run recovery), Away return briefings, and live voice dictation. Seat takeover and hand-back are scheduled for removal; current controls remain until that change ships. Suggested Inbox answers and the full autonomy guardrail journey are not accepted yet.
+- V2 has implementation increments, but no V2 slice has passed acceptance.
+  - A provider/model change can be queued during a turn for the next turn. Restart, unavailable-route and race paths still need acceptance.
+  - Agent-managed teams have early Runtime increments. End-to-end delegation, live sidebar and briefing updates, and workspace/restart proof remain open.
+  - The planned single operator in the app Runtime, using the same Store, is not complete. App restart and next-start settlement remain unproven.
 
 ## Quick start
 
@@ -121,7 +123,7 @@ On first launch Hull opens an empty project. Press ⌘N, type a first job and se
 
 ## How it works
 
-You talk to a lead about an idea. When it is worth doing, the lead hands it to the seats on that project's team. Seats work on their own, and anything that needs a person comes back to your inbox. Every answer you give also teaches the user model, which Hull will use to suggest answers (not built yet). Saved work plans keep a seat's steps visible across the seat view and project home. The Runtime also includes a project-scoped shell tool for foreground and background seat work.
+You talk to a project lead about an idea. Start a small task directly, or plan larger work as missions and slices. Seats work on assigned tasks, and anything that needs you comes back to the inbox. Your answers inform Hull's user model; suggested answers are not complete. Saved work plans keep a seat's steps visible in the seat view and project home. Runtime also includes a project-scoped shell tool for foreground and background work.
 
 ```mermaid
 flowchart LR
@@ -132,7 +134,7 @@ flowchart LR
     S1 & S2 & S3 -->|questions| Inbox
     Inbox -->|you decide| You
     Inbox -->|your choices| Model[User model]
-    Model -->|suggested answers| Inbox
+    Model -->|future suggestions| Inbox
 ```
 
 Bigger work is planned as a mission split into slices, each with a written spec of what done means. The autonomy design, still being built, lets seats read, edit and run commands inside their project without asking. There is no ask-first list or per-action approval hold. Root checks, human takeover, cancellation and replay protection preserve the user's work.
