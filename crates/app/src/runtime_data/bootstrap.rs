@@ -18,6 +18,8 @@ mod project_contexts;
 mod project_home;
 #[path = "bootstrap/provider_connection.rs"]
 mod provider_connection;
+#[path = "bootstrap/read_admission.rs"]
+mod read_admission;
 #[path = "routines.rs"]
 pub(crate) mod routines;
 mod runtime_host;
@@ -58,6 +60,8 @@ use hull_runtime::{
 use hull_runtime::{CreateWorkInput, StoreError};
 pub(crate) use project_contexts::{ProjectRecoveryIssue, ProjectRootRecoveryOutcome};
 use project_contexts::{ProjectRuntimeContext, ProjectRuntimeContexts};
+use read_admission::ReadAdmission;
+pub(super) use read_admission::{ReadGuard, ReadTracker};
 use std::{
     collections::HashMap,
     future::Future,
@@ -291,215 +295,6 @@ impl std::error::Error for ProjectCommandError {
             Self::Runtime(error) => Some(error),
             Self::ExecutorStopped => None,
         }
-    }
-}
-
-struct Reads {
-    accepting: bool,
-    active: usize,
-    foreground: usize,
-    cancellable: HashMap<u64, CancellationToken>,
-    next_cancellable_id: u64,
-}
-
-enum ReadAdmission {
-    Acquired(ReadGuard),
-    Busy,
-    Closed,
-}
-
-pub(super) struct ReadTracker {
-    reads: Mutex<Reads>,
-    changed: Notify,
-}
-
-impl ReadTracker {
-    fn new() -> Self {
-        Self {
-            reads: Mutex::new(Reads {
-                accepting: true,
-                active: 0,
-                foreground: 0,
-                cancellable: HashMap::new(),
-                next_cancellable_id: 0,
-            }),
-            changed: Notify::new(),
-        }
-    }
-
-    fn begin(self: &Arc<Self>) -> ReadAdmission {
-        let mut reads = self
-            .reads
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !reads.accepting {
-            return ReadAdmission::Closed;
-        }
-        if reads.foreground >= MAX_ACTIVE_READS {
-            return ReadAdmission::Busy;
-        }
-        reads.active += 1;
-        reads.foreground += 1;
-        ReadAdmission::Acquired(ReadGuard {
-            tracker: self.clone(),
-            foreground: true,
-            cancellable_id: None,
-        })
-    }
-
-    async fn begin_when_available(self: &Arc<Self>) -> Option<ReadGuard> {
-        loop {
-            let changed = self.changed.notified();
-            tokio::pin!(changed);
-            changed.as_mut().enable();
-
-            let acquired = {
-                let mut reads = self
-                    .reads
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if !reads.accepting {
-                    return None;
-                }
-                if reads.foreground < MAX_ACTIVE_READS {
-                    reads.active += 1;
-                    reads.foreground += 1;
-                    true
-                } else {
-                    false
-                }
-            };
-            if acquired {
-                return Some(ReadGuard {
-                    tracker: self.clone(),
-                    foreground: true,
-                    cancellable_id: None,
-                });
-            }
-            changed.await;
-        }
-    }
-
-    fn is_accepting(&self) -> bool {
-        self.reads
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .accepting
-    }
-
-    pub(super) fn begin_operation(self: &Arc<Self>) -> Option<ReadGuard> {
-        let mut reads = self
-            .reads
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !reads.accepting {
-            return None;
-        }
-        reads.active += 1;
-        Some(ReadGuard {
-            tracker: self.clone(),
-            foreground: false,
-            cancellable_id: None,
-        })
-    }
-
-    pub(super) fn begin_cancellable_operation(
-        self: &Arc<Self>,
-        cancellation: CancellationToken,
-    ) -> Option<ReadGuard> {
-        let mut reads = self
-            .reads
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !reads.accepting {
-            return None;
-        }
-        let id = reads.next_cancellable_id;
-        reads.next_cancellable_id = reads.next_cancellable_id.wrapping_add(1);
-        reads.active += 1;
-        reads.cancellable.insert(id, cancellation);
-        Some(ReadGuard {
-            tracker: self.clone(),
-            foreground: false,
-            cancellable_id: Some(id),
-        })
-    }
-
-    async fn wait_for_capacity(&self) -> bool {
-        loop {
-            let changed = self.changed.notified();
-            tokio::pin!(changed);
-            changed.as_mut().enable();
-            let (accepting, has_capacity) = {
-                let reads = self
-                    .reads
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                (reads.accepting, reads.foreground < MAX_ACTIVE_READS)
-            };
-            if !accepting {
-                return false;
-            }
-            if has_capacity {
-                return true;
-            }
-            changed.await;
-        }
-    }
-
-    async fn close_and_drain(&self) {
-        let cancellations = {
-            let mut reads = self
-                .reads
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            reads.accepting = false;
-            reads.cancellable.values().cloned().collect::<Vec<_>>()
-        };
-        for cancellation in cancellations {
-            cancellation.cancel();
-        }
-        self.changed.notify_waiters();
-        loop {
-            let changed = self.changed.notified();
-            tokio::pin!(changed);
-            changed.as_mut().enable();
-            let drained = {
-                let reads = self
-                    .reads
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                reads.active == 0
-            };
-            if drained {
-                return;
-            }
-            changed.await;
-        }
-    }
-}
-
-pub(super) struct ReadGuard {
-    tracker: Arc<ReadTracker>,
-    foreground: bool,
-    cancellable_id: Option<u64>,
-}
-
-impl Drop for ReadGuard {
-    fn drop(&mut self) {
-        let mut reads = self
-            .tracker
-            .reads
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(id) = self.cancellable_id {
-            reads.cancellable.remove(&id);
-        }
-        reads.active -= 1;
-        if self.foreground {
-            reads.foreground -= 1;
-        }
-        self.tracker.changed.notify_one();
     }
 }
 

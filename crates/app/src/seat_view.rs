@@ -2,6 +2,7 @@
 
 mod presentation;
 mod provider_recovery;
+mod send;
 mod voice;
 
 use std::path::PathBuf;
@@ -10,10 +11,7 @@ use crate::voice_capture::VoiceHost;
 
 use gpui::{Context, Entity, FocusHandle, Focusable, Subscription, Task, Window, prelude::*};
 use gpui_component::input::{InputEvent, TextareaState};
-use hull_core::{
-    CommandId, RunId, RunState, SeatUsage, SeatView as RuntimeSeatView, UsageCoverage,
-    ViewAvailability,
-};
+use hull_core::{CommandId, RunId, RunState, SeatView as RuntimeSeatView, ViewAvailability};
 
 use crate::{
     composer_pill::{ComposerPillFocusHandles, Listener},
@@ -565,205 +563,6 @@ impl SeatView {
         }));
         cx.notify();
     }
-
-    fn task_title(&self) -> &str {
-        match &self.seat.current_task {
-            ViewAvailability::Available(Some(task)) => &task.title,
-            _ => &self.seat.display_name,
-        }
-    }
-
-    fn model_label(&self) -> Option<&str> {
-        model_label(&self.seat)
-    }
-
-    fn cost_label(&self) -> Option<String> {
-        cost_label(&self.seat.usage)
-    }
-
-    fn send_message(&mut self, cx: &mut Context<Self>) {
-        let submitted_draft = self.editor.read(cx).value().to_string();
-        let message = submitted_draft.trim().to_owned();
-        if message.is_empty() || self.composer_sending || self.voice.state.is_active() {
-            return;
-        }
-        if unknown_run_blocks_send(&self.seat.current_run) {
-            cx.notify();
-            return;
-        }
-        let model_picker = self.model_picker.read(cx);
-        let model_blocker = model_picker
-            .submission_blocker()
-            .or_else(|| model_picker.first_load_blocker());
-        if let Some(reason) = model_blocker {
-            self.composer_error = Some(reason.to_owned());
-            cx.notify();
-            return;
-        }
-        let run = RunId::new();
-        self.record_pending_sent_draft(self.target, run, submitted_draft);
-        self.composer_sending = true;
-        self.composer_error = None;
-        self.composer_notice = None;
-        let data = self.data.clone();
-        let seat = self.seat.clone();
-        let target = self.target;
-        let submitted_run = run;
-        let window_handle = self.window_handle;
-        self.message_task = Some(cx.spawn(async move |this, cx| {
-            let result = data.send_seat_message(seat, message, submitted_run).await;
-            let _ = window_handle.update(cx, |_, _, cx| {
-                let _ = this.update(cx, |this, cx| {
-                    if this.target != target {
-                        return;
-                    }
-                    this.apply_send_result(result, submitted_run, cx);
-                });
-            });
-        }));
-        cx.notify();
-    }
-
-    fn record_pending_sent_draft(&mut self, target: SeatViewTarget, run: RunId, text: String) {
-        self.composer_send_generation = self.composer_send_generation.wrapping_add(1);
-        self.pending_sent_draft = Some(PendingSentDraft {
-            target,
-            run,
-            text,
-            voice_revision: self.voice_revision,
-            send_generation: self.composer_send_generation,
-        });
-    }
-
-    fn apply_send_result(
-        &mut self,
-        result: Result<crate::shell::runtime_data::SeatMessageResult, String>,
-        run: RunId,
-        cx: &mut Context<Self>,
-    ) {
-        self.composer_sending = false;
-        match result {
-            Ok(crate::shell::runtime_data::SeatMessageResult::Started(started)) => {
-                if let Some(pending) = self
-                    .pending_sent_draft
-                    .as_mut()
-                    .filter(|pending| pending.run == run)
-                {
-                    pending.run = started.run;
-                }
-                self.attach_started_run(started, None, cx);
-            }
-            Ok(crate::shell::runtime_data::SeatMessageResult::Compacted) => {
-                self.discard_pending_sent_draft(run);
-                self.composer_notice = Some(
-                    "Context compacted. Future responses will use the saved summary.".to_owned(),
-                );
-            }
-            Ok(crate::shell::runtime_data::SeatMessageResult::Held) => {
-                self.discard_pending_sent_draft(run);
-                self.composer_error =
-                    Some("Message saved and waiting for delivery to resume.".to_owned());
-            }
-            Err(error) => {
-                self.discard_pending_sent_draft(run);
-                self.composer_error = Some(error);
-            }
-        }
-        cx.notify();
-    }
-
-    fn discard_pending_sent_draft(&mut self, run: RunId) {
-        if self
-            .pending_sent_draft
-            .as_ref()
-            .is_some_and(|pending| pending.run == run)
-        {
-            self.pending_sent_draft = None;
-        }
-    }
-
-    fn clear_submitted_draft(&self, pending: &PendingSentDraft, cx: &mut Context<Self>) {
-        if self.target != pending.target
-            || self.composer_send_generation != pending.send_generation
-            || self.voice_revision != pending.voice_revision
-            || self.voice.state.is_active()
-            || self.editor.read(cx).value().as_str() != pending.text
-        {
-            return;
-        }
-
-        let entity = cx.entity();
-        let editor = self.editor.clone();
-        let window_handle = self.window_handle;
-        let pending = pending.clone();
-        cx.defer(move |cx| {
-            let result = window_handle.update(cx, |_, window, cx| {
-                let text_matches = editor.update(cx, |editor, editor_cx| {
-                    gpui::EntityInputHandler::marked_text_range(editor, window, editor_cx).is_none()
-                        && editor.value().as_str() == pending.text
-                });
-                if !text_matches {
-                    return;
-                }
-
-                let can_clear = entity.update(cx, |view, _| {
-                    view.target == pending.target
-                        && view.composer_send_generation == pending.send_generation
-                        && view.voice_revision == pending.voice_revision
-                        && !view.voice.state.is_active()
-                });
-                if can_clear {
-                    entity.update(cx, |view, _| view.clear_voice_draft_after_completion());
-                    editor.update(cx, |editor, editor_cx| {
-                        editor.set_value(String::new(), window, editor_cx);
-                    });
-                }
-            });
-            if let Err(error) = result {
-                tracing::warn!(%error, "Seat composer window was unavailable after run completion");
-            }
-        });
-    }
-
-    fn clear_voice_draft_after_completion(&mut self) {
-        self.voice.state = crate::voice_capture::VoiceState::Idle;
-        self.voice.context = None;
-        self.voice.reset_draft();
-    }
-}
-
-fn model_label(seat: &RuntimeSeatView) -> Option<&str> {
-    match &seat.route_label {
-        ViewAvailability::Available(Some(label)) if !label.trim().is_empty() => Some(label),
-        _ => None,
-    }
-}
-
-fn cost_label(availability: &ViewAvailability<SeatUsage>) -> Option<String> {
-    let ViewAvailability::Available(usage) = availability else {
-        return None;
-    };
-    if usage.costs.is_empty() || usage.cost_coverage == UsageCoverage::Unknown {
-        return None;
-    }
-    let amounts = usage
-        .costs
-        .iter()
-        .map(|amount| {
-            format!(
-                "{} {}.{:06}",
-                amount.currency.as_str(),
-                amount.micros / 1_000_000,
-                amount.micros % 1_000_000
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(" · ");
-    Some(match usage.cost_coverage {
-        UsageCoverage::Complete => format!("Cost {amounts}"),
-        UsageCoverage::Partial => format!("At least {amounts}"),
-        UsageCoverage::Unknown => return None,
-    })
 }
 
 #[cfg(test)]
@@ -772,8 +571,10 @@ mod tests {
     use futures_util::{StreamExt, stream};
     use gpui::{Modifiers, Render, div};
     use hull_core::{
-        AttemptId, ContentHash, ProjectRelativePath, QueueItemId, RunId, RunState, Scope,
-        SourceRevision, ViewAvailability,
+        Actor, AttemptId, ContentBlock, ContentHash, DeliveryGuardState, DeliveryPolicy,
+        HeldDeliveryDisposition, HeldDeliveryId, HeldDeliveryReason, Message, MessageId,
+        ProjectRelativePath, QueueItemId, Role, RunId, RunState, Scope, SourceRevision,
+        ViewAvailability,
     };
     use hull_runtime::Store;
     use hull_runtime::{
@@ -781,12 +582,15 @@ mod tests {
         ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route,
         RouteCapabilities, RouteId,
     };
-    use hull_runtime::{ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode};
+    use hull_runtime::{
+        DeliverSeatMessageInput, ProviderRegistration, Runtime, RuntimeCommand,
+        SeatMessageDelivery, SeatMessageExecution, ShutdownMode, SubmitHeldDeliveryInput,
+    };
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     };
-    use std::{cell::RefCell, rc::Rc, time::Duration};
+    use std::{cell::RefCell, rc::Rc};
     use tempfile::TempDir;
     use tokio::sync::Notify;
     use tokio_util::sync::CancellationToken;
@@ -1054,77 +858,6 @@ mod tests {
     }
 
     #[gpui::test]
-    fn switching_seats_detaches_pending_send_and_resets_composer(
-        test_cx: &mut gpui::TestAppContext,
-    ) {
-        test_cx.executor().allow_parking();
-        test_cx.update(gpui_kit::init);
-        let root = tempfile::tempdir().unwrap();
-        let executor = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .unwrap();
-        let (runtime, data, target, seat) = send_test_fixture(root.path(), &executor);
-        let next_seat_id = hull_core::SeatId::new();
-        executor
-            .block_on(runtime.submit(RuntimeCommand::CreateSeat {
-                command_id: CommandId::new(),
-                project: target.project,
-                seat: next_seat_id,
-                name: "Reviewer".into(),
-                role: "reviewer".into(),
-            }))
-            .unwrap();
-        let next_seat = executor
-            .block_on(runtime.seat_view_snapshot(target.project, 10))
-            .unwrap()
-            .seats
-            .into_iter()
-            .find(|seat| seat.seat == next_seat_id)
-            .unwrap();
-        let next_target = SeatViewTarget {
-            project: target.project,
-            seat: next_seat_id,
-            epoch: target.epoch + 1,
-        };
-        let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
-        let (harness, window) = test_cx.add_window_view(|window, cx| {
-            let view = cx.new(|cx| {
-                SeatView::new(data.clone(), None, target, seat.clone(), &theme, window, cx)
-            });
-            SeatViewFocusHarness { view }
-        });
-        let view = window.update(|_, cx| harness.read(cx).view.clone());
-        let completed = Arc::new(AtomicUsize::new(0));
-        let completed_task = completed.clone();
-        let (release, wait) = tokio::sync::oneshot::channel();
-
-        window.update(|window, cx| {
-            view.update(cx, |view, cx| {
-                view.composer_sending = true;
-                view.message_task = Some(cx.spawn(async move |_, _| {
-                    let _ = wait.await;
-                    completed_task.fetch_add(1, Ordering::SeqCst);
-                }));
-                view.set_target(data.clone(), next_target, next_seat, window, cx);
-
-                assert!(!view.composer_sending);
-                assert!(view.message_task.is_none());
-                assert!(!release.is_closed());
-            });
-        });
-
-        release.send(()).unwrap();
-        window.run_until_parked();
-        assert_eq!(completed.load(Ordering::SeqCst), 1);
-
-        executor
-            .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
-            .unwrap();
-    }
-
-    #[gpui::test]
     fn seat_send_waits_for_initial_model_selection(test_cx: &mut gpui::TestAppContext) {
         test_cx.executor().allow_parking();
         test_cx.update(gpui_kit::init);
@@ -1243,10 +976,10 @@ mod tests {
         }
     }
 
-    fn active_run_test_route() -> Route {
+    fn takeover_test_route() -> Route {
         Route::new(
-            RouteId::from("seat-active-run-test-route"),
-            ProviderId::from("seat-active-run-test-provider"),
+            RouteId::from("seat-takeover-test-route"),
+            ProviderId::from("seat-takeover-test-provider"),
             "https://example.invalid",
             "fixture-model",
             None,
@@ -1260,9 +993,9 @@ mod tests {
     #[gpui::test]
     #[allow(
         clippy::too_many_lines,
-        reason = "This verifies active-run rendering, keyboard behavior, and Stop cancellation."
+        reason = "This verifies rendered seat actions against durable Runtime control and delivery behavior."
     )]
-    async fn active_seat_run_preserves_composer_and_can_be_stopped(
+    async fn taking_control_protects_held_delivery_until_handback_and_replays_once(
         test_cx: &mut gpui::TestAppContext,
     ) {
         test_cx.executor().allow_parking();
@@ -1278,6 +1011,7 @@ mod tests {
         let project = hull_core::ProjectId::new();
         let seat_id = hull_core::SeatId::new();
         let task = hull_core::TaskId::new();
+        let delivery = HeldDeliveryId::new();
         let provider_calls = Arc::new(AtomicUsize::new(0));
         let provider_started = Arc::new(Notify::new());
         let provider_release = Arc::new(Notify::new());
@@ -1286,10 +1020,10 @@ mod tests {
         let runtime = Runtime::new(
             store.clone(),
             &artifact_root,
-            vec![active_run_test_route()],
+            vec![takeover_test_route()],
             vec![ProviderRegistration {
-                id: ProviderId::from("seat-active-run-test-provider"),
-                name: "seat-active-run-fixture".into(),
+                id: ProviderId::from("seat-takeover-test-provider"),
+                name: "seat-takeover-fixture".into(),
                 adapter: Arc::new(GatedSeatProvider {
                     started: provider_started.clone(),
                     release: provider_release.clone(),
@@ -1303,7 +1037,7 @@ mod tests {
             .block_on(runtime.submit(RuntimeCommand::CreateProject {
                 command_id: CommandId::new(),
                 project,
-                name: "Seat chat".into(),
+                name: "Control proof".into(),
                 root: Some(directory.path().to_owned()),
             }))
             .unwrap();
@@ -1326,6 +1060,27 @@ mod tests {
                 owner: seat_id,
             }))
             .unwrap();
+        tokio_runtime
+            .block_on(runtime.set_seat_delivery_policy(
+                CommandId::new(),
+                project,
+                seat_id,
+                None,
+                0,
+                DeliveryPolicy::Paused,
+            ))
+            .unwrap();
+        tokio_runtime
+            .block_on(runtime.set_seat_delivery_policy(
+                CommandId::new(),
+                project,
+                seat_id,
+                None,
+                1,
+                DeliveryPolicy::Automatic,
+            ))
+            .unwrap();
+
         let run = hull_core::RunId::new();
         let initial_generate = {
             let runtime = runtime.clone();
@@ -1338,10 +1093,10 @@ mod tests {
                         task,
                         scope: Scope::new(project, None, None).unwrap(),
                         owner: seat_id,
-                        route: RouteId::from("seat-active-run-test-route"),
+                        route: RouteId::from("seat-takeover-test-route"),
                         route_source: SourceRevision::new(
-                            ProjectRelativePath::new("routes/active-run.toml").unwrap(),
-                            ContentHash::sha256(b"seat active-run fixture route"),
+                            ProjectRelativePath::new("routes/takeover.toml").unwrap(),
+                            ContentHash::sha256(b"seat takeover fixture route"),
                         ),
                         messages: Vec::new(),
                         effort: None,
@@ -1377,7 +1132,7 @@ mod tests {
             runtime.clone(),
             tokio_runtime.handle().clone(),
             project,
-            "Active seat run",
+            "Control proof",
         );
         let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
         let seat_view_slot = Rc::new(RefCell::new(None));
@@ -1402,7 +1157,7 @@ mod tests {
                     revision: 1,
                     items: vec![hull_core::TodoItem {
                         id: hull_core::TodoItemId::new(),
-                        title: "Review current task".into(),
+                        title: "Verify handback".into(),
                         status: hull_core::TodoStatus::Pending,
                         blocked_reason: None,
                     }],
@@ -1416,7 +1171,14 @@ mod tests {
             "an active seat run exposes its Stop control"
         );
         assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
+        // Ordinary message typing still requests control.
         test_cx.simulate_input("hello");
+        test_cx
+            .condition(&view, |view, _| {
+                view.control_request
+                    .is_some_and(|request| request.request_id.is_some())
+            })
+            .await;
         view.update_in(test_cx, |view, window, cx| {
             view.editor.update(cx, |editor, cx| {
                 editor.set_value("hello", window, cx);
@@ -1426,10 +1188,27 @@ mod tests {
             assert_eq!(
                 view.read(cx).editor.read(cx).value(),
                 "hello",
-                "typing a draft into the seat composer preserves it"
+                "typing into the focused composer preserves the unsent draft"
             );
         });
 
+        view.update_in(test_cx, |view, window, cx| {
+            view.editor.read(cx).focus_handle(cx).focus(window, cx);
+        });
+        test_cx.simulate_keystrokes("enter");
+        test_cx.update(|_, cx| {
+            let draft = view.read(cx).editor.read(cx).value();
+            assert_eq!(
+                draft.trim(),
+                "hello",
+                "pending-control Enter keeps the typed draft and newline semantics"
+            );
+            assert_eq!(
+                provider_calls.load(Ordering::SeqCst),
+                1,
+                "pending-control Enter does not submit another message"
+            );
+        });
         let editor_focus = test_cx.update(|_, cx| view.read(cx).editor.read(cx).focus_handle(cx));
         test_cx.update(|window, _| {
             assert!(
@@ -1437,27 +1216,28 @@ mod tests {
                 "SeatView chat editor starts focused"
             );
         });
-        let mut work_plan_focused = false;
+        let mut refresh_focused = false;
         for _ in 0..24 {
-            let is_work_plan_focused = test_cx.update(|window, _| {
+            let is_refresh_focused = test_cx.update(|window, _| {
                 gpui_kit::base::test_support::snapshots(window)
                     .into_iter()
                     .any(|snapshot| {
-                        snapshot.label() == Some("Expand work plan")
+                        snapshot.label() == Some("Refresh")
                             && snapshot.role() == Some(gpui::Role::Button)
                             && snapshot.focused() == Some(true)
                     })
             });
-            if is_work_plan_focused {
-                work_plan_focused = true;
+            if is_refresh_focused {
+                refresh_focused = true;
                 break;
             }
             test_cx.update(gpui::Window::focus_prev);
         }
         assert!(
-            work_plan_focused,
-            "Reverse tab order reaches the semantic Work plan button"
+            refresh_focused,
+            "Tab order reaches the semantic Refresh button"
         );
+        test_cx.update(gpui::Window::focus_prev);
         let work_plan_focused = test_cx.update(|window, _| {
             gpui_kit::base::test_support::snapshots(window)
                 .into_iter()
@@ -1470,7 +1250,7 @@ mod tests {
                 Some("Expand work plan".to_owned()),
                 Some(gpui::Role::Button)
             )),
-            "the Work plan control remains a semantic button"
+            "reverse traversal from Refresh reaches the semantic Work plan button"
         );
         let space = gpui::Keystroke::parse("space").expect("valid Space key");
         test_cx.simulate_event(gpui::KeyDownEvent {
@@ -1512,6 +1292,20 @@ mod tests {
             work_plan_collapsed,
             "Space collapses Work plan without losing focus"
         );
+        test_cx.update(gpui::Window::focus_next);
+        let refresh_again = test_cx.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .any(|snapshot| {
+                    snapshot.label() == Some("Refresh")
+                        && snapshot.role() == Some(gpui::Role::Button)
+                        && snapshot.focused() == Some(true)
+                })
+        });
+        assert!(
+            refresh_again,
+            "forward traversal returns from Work plan to Refresh"
+        );
         let mut composer_reached = false;
         for _ in 0..24 {
             test_cx.update(gpui::Window::focus_next);
@@ -1522,7 +1316,7 @@ mod tests {
         }
         assert!(
             composer_reached,
-            "Tab traversal from Work plan continues into the seat composer"
+            "Tab traversal from Refresh continues into the seat composer"
         );
         test_cx.simulate_keystrokes("shift-tab");
         let recovery_action_focus = test_cx.update(|window, cx| {
@@ -1559,6 +1353,14 @@ mod tests {
             );
         });
 
+        let protected = tokio_runtime
+            .block_on(runtime.seat_view_snapshot(project, 10))
+            .unwrap();
+        assert_eq!(
+            protected.seats[0].delivery.effective_guard,
+            DeliveryGuardState::Protected,
+            "the rendered takeover request immediately protects delivery"
+        );
         let stop_bounds = test_cx
             .debug_bounds("seat-view-stop-run")
             .expect("an active seat run exposes its Stop control");
@@ -1588,6 +1390,165 @@ mod tests {
             None,
             "the durable task still exists and this fixture has no pinned input artifact"
         );
+        test_cx
+            .condition(&view, |view, _| {
+                view.control == ControlPresentation::ControlReady
+            })
+            .await;
+        assert!(test_cx.update(|_, cx| view.read(cx).control_action_state().can_take_control));
+        view.update_in(test_cx, |view, window, cx| {
+            view.set_target(data.clone(), target, stopped.seats[0].clone(), window, cx);
+        });
+        test_cx.update(|window, cx| window.draw(cx).clear(cx));
+        let bounds = test_cx
+            .debug_bounds("seat-control-action")
+            .expect("a fresh takeover request is available after the run drains");
+        test_cx.simulate_click(bounds.center(), Modifiers::default());
+        test_cx
+            .condition(&view, |view, _| {
+                view.control == ControlPresentation::ControlReady
+            })
+            .await;
+        test_cx.update(|window, cx| window.draw(cx).clear(cx));
+        let bounds = test_cx
+            .debug_bounds("seat-control-action")
+            .expect("the drained seat requests explicit takeover confirmation");
+        test_cx.simulate_click(bounds.center(), Modifiers::default());
+        test_cx
+            .condition(&view, |view, _| {
+                view.control == ControlPresentation::YouHaveControl
+            })
+            .await;
+
+        let controlled = tokio_runtime
+            .block_on(runtime.seat_view_snapshot(project, 10))
+            .unwrap();
+        assert_eq!(
+            controlled.seats[0].delivery.effective_guard,
+            DeliveryGuardState::Protected
+        );
+        let ViewAvailability::Available(control_revision) =
+            controlled.seats[0].delivery.control_revision
+        else {
+            panic!("control lease persists a control revision");
+        };
+        let held_record = match tokio_runtime
+            .block_on(runtime.deliver_seat_message(DeliverSeatMessageInput {
+                command_id: CommandId::new(),
+                delivery,
+                project,
+                seat: seat_id,
+                expected_generation: None,
+                expected_control_revision: control_revision,
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "send after handback".into(),
+                    }],
+                ),
+                execution: SeatMessageExecution {
+                    run: hull_core::RunId::new(),
+                    attempt: AttemptId::new(),
+                    task,
+                    scope: Scope::new(project, None, None).unwrap(),
+                    route: RouteId::from("seat-takeover-test-route"),
+                    route_source: SourceRevision::new(
+                        ProjectRelativePath::new("routes/takeover.toml").unwrap(),
+                        ContentHash::sha256(b"seat takeover fixture route"),
+                    ),
+                    max_output_tokens: Some(32),
+                },
+            }))
+            .unwrap()
+        {
+            SeatMessageDelivery::Held { record, .. } => record,
+            SeatMessageDelivery::Submitted { .. } => {
+                panic!("message sent while the user controls the seat must be held")
+            }
+            SeatMessageDelivery::Queued { .. } => {
+                panic!("message sent while the user controls the seat must not be queued")
+            }
+        };
+        assert_eq!(held_record.id, delivery);
+        assert_eq!(held_record.reason, HeldDeliveryReason::DeliveryPaused);
+        assert_eq!(held_record.disposition, HeldDeliveryDisposition::Held);
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
+        let submit_command = CommandId::new();
+        let submit = SubmitHeldDeliveryInput {
+            command_id: submit_command,
+            delivery: held_record.id,
+            seat: seat_id,
+            expected_delivery_revision: held_record.revision,
+            expected_generation: None,
+            expected_control_revision: control_revision,
+            actor: Actor::User,
+            run: hull_core::RunId::new(),
+            attempt: AttemptId::new(),
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            route: RouteId::from("seat-takeover-test-route"),
+            route_source: SourceRevision::new(
+                ProjectRelativePath::new("routes/takeover.toml").unwrap(),
+                ContentHash::sha256(b"seat takeover fixture route"),
+            ),
+            max_output_tokens: Some(32),
+        };
+        assert!(matches!(
+            tokio_runtime.block_on(runtime.submit_held_delivery(submit.clone())),
+            Err(hull_runtime::RuntimeError::Store(
+                hull_runtime::StoreError::ControlBlocked
+            ))
+        ));
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
+        assert!(matches!(
+            store
+                .held_delivery(project, seat_id, delivery)
+                .unwrap()
+                .disposition,
+            HeldDeliveryDisposition::Held
+        ));
+
+        test_cx.update(|window, cx| window.draw(cx).clear(cx));
+        let bounds = test_cx
+            .debug_bounds("seat-control-action")
+            .expect("Hand back action is rendered");
+        test_cx.simulate_click(bounds.center(), Modifiers::default());
+        test_cx
+            .condition(&view, |view, _| {
+                view.control == ControlPresentation::Observing
+            })
+            .await;
+        let after_handback = tokio_runtime
+            .block_on(runtime.seat_view_snapshot(project, 10))
+            .unwrap();
+        let ViewAvailability::Available(released_control_revision) =
+            after_handback.seats[0].delivery.control_revision
+        else {
+            panic!("handback persists a control revision");
+        };
+        let released_submit = SubmitHeldDeliveryInput {
+            expected_control_revision: released_control_revision,
+            ..submit.clone()
+        };
+        let receipt = tokio_runtime
+            .block_on(runtime.submit_held_delivery(released_submit.clone()))
+            .unwrap();
+        assert_eq!(receipt.command_id, submit_command);
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            tokio_runtime
+                .block_on(runtime.submit_held_delivery(released_submit.clone()))
+                .unwrap(),
+            receipt,
+            "replaying the same held message returns its original receipt"
+        );
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
+        assert!(matches!(
+            store.held_delivery(project, seat_id, delivery).unwrap().disposition,
+            HeldDeliveryDisposition::Submitted { new_command, .. } if new_command == submit_command
+        ));
+
         tokio_runtime
             .block_on(runtime.shutdown(ShutdownMode::Drain))
             .unwrap();
@@ -1727,6 +1688,7 @@ mod tests {
         reopened_window.update(|_, cx| {
             let view = reopened_view.read(cx);
             assert_eq!(view.editor.read(cx).value(), draft_text);
+            assert_eq!(view.control, ControlPresentation::Observing);
         });
     }
 

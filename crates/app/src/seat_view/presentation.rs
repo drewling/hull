@@ -81,8 +81,7 @@ impl SeatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let count =
-            usize::from(notice.is_some_and(|notice| !notice.busy && !notice.actions.is_empty()));
+        let count = notice.map_or(0, |notice| notice.actions.len());
         self.composer_focus_handles.recovery_actions = (0..count)
             .map(|index| {
                 window
@@ -183,6 +182,7 @@ impl SeatView {
                     .child(metadata),
             )
     }
+
 }
 
 impl SeatView {
@@ -271,9 +271,7 @@ impl SeatView {
                 .or_else(|| model_picker.status.clone())
                 .or_else(|| model_picker.credential_notice.clone()),
             recovery_notice,
-            error: self
-                .composer_error
-                .clone()
+            error: self.composer_error.clone()
                 .or_else(|| self.active_stop_error())
                 .or_else(|| {
                     (!has_recovery_notice)
@@ -400,7 +398,6 @@ impl SeatView {
             editor.set_placeholder(placeholder, window, editor_cx);
         });
     }
-
     fn provider_recovery_blocks_send_now(&self, cx: &Context<Self>) -> bool {
         !super::unknown_run_blocks_send(&self.seat.current_run)
             && !self.model_picker.read(cx).is_loading()
@@ -477,5 +474,4 @@ impl SeatView {
                     .collect(),
                 busy: self.provider_recovery_busy,
             })
-    }
 }
