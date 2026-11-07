@@ -65,6 +65,13 @@ pub struct PaletteResult {
     pub keywords: Vec<String>,
     pub shortcut: Option<String>,
     pub availability: Availability,
+    pub(crate) diagnostic_details: Vec<PaletteDiagnosticDetail>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct PaletteDiagnosticDetail {
+    pub path: String,
+    pub reason: String,
 }
 
 pub(crate) fn apply_keymap_shortcuts(results: &mut [PaletteResult], keymap: &KeymapState) {
@@ -114,6 +121,7 @@ impl PaletteResult {
                 .collect(),
             shortcut,
             availability,
+            diagnostic_details: Vec::new(),
         }
     }
 }
@@ -260,15 +268,16 @@ pub(crate) fn append_prompt_command_diagnostics(
     }
 
     let count = definition_diagnostics.len();
-    let details = definition_diagnostics
+    let diagnostic_details = definition_diagnostics
         .iter()
-        .map(|diagnostic| {
-            format!(
-                "{}: {}",
-                home_relative(&diagnostic.source),
-                diagnostic.message
-            )
+        .map(|diagnostic| PaletteDiagnosticDetail {
+            path: home_relative(&diagnostic.source),
+            reason: diagnostic.message.clone(),
         })
+        .collect::<Vec<_>>();
+    let details = diagnostic_details
+        .iter()
+        .map(|detail| format!("{}: {}", detail.path, detail.reason))
         .collect::<Vec<_>>()
         .join("\n");
     let label = if count == 1 {
@@ -276,7 +285,7 @@ pub(crate) fn append_prompt_command_diagnostics(
     } else {
         format!("{count} definitions skipped")
     };
-    results.push(PaletteResult::new(
+    let mut result = PaletteResult::new(
         PaletteResultId::PromptCommandDiagnostics,
         "Commands and skills",
         label,
@@ -284,7 +293,9 @@ pub(crate) fn append_prompt_command_diagnostics(
         &["malformed", "invalid", "duplicate", "shadowed"],
         None,
         Availability::Unavailable(details),
-    ));
+    );
+    result.diagnostic_details = diagnostic_details;
+    results.push(result);
 }
 
 fn work_actions(start_work_reason: Option<&str>) -> Vec<PaletteResult> {

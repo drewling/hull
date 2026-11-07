@@ -136,6 +136,13 @@ pub(super) fn fixture_appearance(system_appearance: WindowAppearance) -> WindowA
 
 pub(super) fn palette_footer(palette: &PaletteState, theme: &Theme) -> impl IntoElement {
     let footer_status = match palette.selected_result() {
+        Some(result) if matches!(&result.id, PaletteResultId::PromptCommandDiagnostics) => {
+            if palette.diagnostics_expanded() {
+                "Hide".to_owned()
+            } else {
+                "Details".to_owned()
+            }
+        }
         Some(result) => match &result.availability {
             Availability::Unavailable(_) => "Unavailable".to_owned(),
             Availability::Available => match &result.id {
