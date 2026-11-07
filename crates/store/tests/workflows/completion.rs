@@ -231,7 +231,7 @@ fn handoff_rejects_foreign_seat_without_mutation_and_preserves_scope_versions() 
     let before_snapshot = store.work_snapshot(project, task, 10).unwrap();
     let before_events = store.events_after(project, EventCursor::ZERO, 100).unwrap();
     let foreign_handoff =
-        store.handoff(command, task, item, successor, owner, foreign_owner, fence);
+        store.handoff(command, task, item, successor, owner, foreign_owner, owner);
     assert!(matches!(foreign_handoff, Err(StoreError::SeatNotFound)));
     assert_eq!(
         store.work_snapshot(project, task, 10).unwrap(),
@@ -257,7 +257,7 @@ fn handoff_rejects_foreign_seat_without_mutation_and_preserves_scope_versions() 
         .set_obligation_blocked(CommandId::new(), task, item, 2, fence, None)
         .unwrap();
     store
-        .handoff(command, task, item, successor, owner, next_owner, fence)
+        .handoff(command, task, item, successor, owner, next_owner, owner)
         .unwrap();
 
     let events = store

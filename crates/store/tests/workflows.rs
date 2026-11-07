@@ -433,8 +433,6 @@ fn blocker_gates_run_admission_and_effect_dispatch() {
             ContentHash::sha256(b"source"),
         )],
         owner,
-        "blocked-admission-workflow",
-        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
     );
     assert!(matches!(generated, Err(StoreError::WorkBlocked)));
     assert_eq!(
