@@ -1,6 +1,6 @@
 use super::{
-    Actor, AggregateId, AttemptId, CommandId, CommitReceipt, DomainEvent, ProjectId, QueueItemId,
-    RunId, SeatId, Store, StoreError, TaskId, append_event, next_aggregate_version, parse_id,
+    Actor, AggregateId, AttemptId, CommandId, DomainEvent, ProjectId, QueueItemId, RunId, SeatId,
+    Store, StoreError, TaskId, append_event, next_aggregate_version, parse_id,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -31,13 +31,13 @@ impl Store {
     pub fn admit_completed_outcome_landing(
         &self,
         input: &CompletedOutcomeLandingInput,
-    ) -> Result<CommitReceipt, StoreError> {
+    ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let admission = admit_landing_in_transaction(&transaction, input)?;
+            admit_landing_in_transaction(&transaction, input)?;
             transaction.commit()?;
-            Ok(admission)
+            Ok(())
         })
     }
 }
@@ -45,12 +45,12 @@ impl Store {
 fn admit_landing_in_transaction(
     transaction: &Transaction<'_>,
     input: &CompletedOutcomeLandingInput,
-) -> Result<CommitReceipt, StoreError> {
+) -> Result<(), StoreError> {
     let context = super::load_run_context(transaction, input.run)?;
     let project = context.scope.project();
     validate_landing_binding(transaction, input, project)?;
     let version = next_aggregate_version(transaction, "attempt", &input.attempt.to_string())?;
-    let cursor = append_event(
+    append_event(
         transaction,
         &context.scope,
         AggregateId::Attempt(input.attempt),
@@ -73,14 +73,7 @@ fn admit_landing_in_transaction(
     if changed != 1 {
         return Err(StoreError::WrongOwner);
     }
-    let receipt = CommitReceipt {
-        command_id: input.command_id,
-        first_cursor: Some(cursor),
-        last_cursor: Some(cursor),
-        task: Some(context.task),
-        queue_item: None,
-    };
-    Ok(receipt)
+    Ok(())
 }
 
 fn validate_landing_binding(
@@ -308,11 +301,19 @@ mod tests {
     fn landing_admission_records_dispatch() {
         let fixture = completed_fixture();
         let command_id = CommandId::new();
-        let first = fixture
+        fixture
             .store
             .admit_completed_outcome_landing(&input(&fixture, command_id))
             .unwrap();
-        assert!(first.last_cursor.is_some());
+        fixture.store.with_connection(|connection| {
+            let certainty: String = connection.query_row(
+                "SELECT provider_dispatch_certainty FROM attempts WHERE run_id=?1 AND attempt_id=?2",
+                rusqlite::params![fixture.run.to_string(), fixture.attempt.to_string()],
+                |row| row.get(0),
+            )?;
+            assert_eq!(certainty, "may_have_dispatched");
+            Ok(())
+        }).unwrap();
     }
 
     #[test]
