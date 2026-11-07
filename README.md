@@ -119,7 +119,7 @@ hull seats
 hull -p "hi"       # one task, printed to stdout
 ```
 
-On first launch Hull opens an empty project. Press ⌘N, type a first job and send it. Hull creates a seat for it.
+On first launch, Hull has no project open. Choose a project folder, then press ⌘N, describe a first job, and send it. Hull creates a seat for that task.
 
 ## How it works
 
