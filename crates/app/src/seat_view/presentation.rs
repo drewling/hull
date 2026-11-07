@@ -635,25 +635,6 @@ impl SeatView {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::composer_error;
-
-    #[test]
-    fn seat_control_errors_reach_composer_feedback() {
-        assert_eq!(
-            composer_error(
-                Some("Could not take control. Try again.".to_owned()),
-                Some("A lower-priority notice".to_owned()),
-                Some("A composer error".to_owned()),
-                None,
-                None,
-            ),
-            Some("Could not take control. Try again.".to_owned())
-        );
-    }
-}
-
 impl SeatView {
     fn task_title(&self) -> &str {
         match &self.seat.current_task {
@@ -707,12 +688,26 @@ fn cost_label(availability: &ViewAvailability<SeatUsage>) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::header_role;
+    use super::{composer_error, header_role};
 
     #[test]
     fn seat_header_capitalizes_roles_and_keeps_the_project_lead_name() {
         assert_eq!(header_role("designer"), "Designer");
         assert_eq!(header_role("operator"), "Project lead");
         assert_eq!(header_role("Project Lead"), "Project Lead");
+    }
+
+    #[test]
+    fn seat_control_errors_reach_composer_feedback() {
+        assert_eq!(
+            composer_error(
+                Some("Could not take control. Try again.".to_owned()),
+                Some("A lower-priority notice".to_owned()),
+                Some("A composer error".to_owned()),
+                None,
+                None,
+            ),
+            Some("Could not take control. Try again.".to_owned())
+        );
     }
 }
