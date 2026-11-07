@@ -64,23 +64,7 @@ The `hull` CLI shares the app's data. `hull -p` runs one prompt through a CLI se
 
 ## Where it is today
 
-Hull is built in slices under [V1](missions/hull-v1/NOTES.md) and [V2](missions/hull-v2/NOTES.md). Each slice's `PROGRESS.md` is the honest record of what works.
-
-**Working now**
-
-- Runtime, durable storage, OpenAI and Anthropic provider adapters, and MCP tools.
-- The app in light and dark: sidebar, project home, one chat view for seat activity, and the command palette.
-- New work from the composer, the decision inbox, routines (with next-run preview, pause, Run now and delete), and the "What Hull has learned" page.
-- Saved seat work plans in the seat view and project home, plus project-scoped foreground and background shell tools in Runtime.
-- The `hull` command line, including `hull -p` pipe mode.
-
-**Still in progress**
-
-- V1 app acceptance remains open for provider sign-in and fallback, routines (including missed-run recovery), Away return briefings, and live voice dictation. Seat takeover and hand-back are scheduled for removal; current controls remain until that change ships. Suggested Inbox answers and the full autonomy guardrail journey are not accepted yet.
-- V2 has implementation increments, but no V2 slice has passed acceptance.
-  - A provider/model change can be queued during a turn for the next turn. Restart, unavailable-route and race paths still need acceptance.
-  - Agent-managed teams have early Runtime increments. End-to-end delegation, live sidebar and briefing updates, and workspace/restart proof remain open.
-  - The planned single operator in the app Runtime, using the same Store, is not complete. App restart and next-start settlement remain unproven.
+Hull is an alpha macOS app. Mission specs and current acceptance progress live in [missions/](missions/).
 
 ## Quick start
 
@@ -133,8 +117,6 @@ flowchart LR
     Model -->|future suggestions| Inbox
 ```
 
-Bigger work is planned as a mission split into slices, each with a written spec of what done means. The autonomy design, still being built, lets seats read, edit and run commands inside their project without asking. There is no ask-first list or per-action approval hold. Root checks, human takeover, cancellation and replay protection preserve the user's work.
-
 ## Why Hull
 
 Agent teams work best with a clear structure: missions and slices, a lead you can think out loud with before anything reaches the team, and a team picked for each project. Good orchestration matters more than a heavy harness, so Hull puts that structure in one small Rust app instead of another TypeScript and Node stack.
@@ -155,7 +137,7 @@ Read [AGENTS.md](AGENTS.md) first. It covers how work flows, building, tests and
 | [`crates/mcp`](crates/mcp) | MCP client sessions, scoped to a project |
 | [`crates/voice`](crates/voice) | Local voice transcription adapter |
 
-Other folders: [`missions/hull-v1`](missions/hull-v1/NOTES.md) and [`missions/hull-v2`](missions/hull-v2/NOTES.md) hold the slices (each has a `SPEC.md` and a `PROGRESS.md`), [`docs/architecture`](docs/architecture) the runtime contracts, [`DECISIONS.md`](DECISIONS.md) the calls already made, and [`scripts`](scripts) the build gate, signing and UI capture tools.
+Other folders include [`missions`](missions/), with mission and slice specs and progress; [`docs/architecture`](docs/architecture), with runtime contracts; [`DECISIONS.md`](DECISIONS.md), with calls already made; and [`scripts`](scripts), with the build gate, signing and UI capture tools.
 
 ### Workflow
 
