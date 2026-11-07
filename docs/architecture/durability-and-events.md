@@ -11,7 +11,7 @@ One authority per kind of data, and the contracts the code must keep.
 ## Sources of truth
 
 - **Authored files:** project intent, specs, role/continuity documents and compact resume checkpoints. Capture the selected source revisions/hashes in the run record. User-authored changes are not overwritten by a stale cached projection. Files provide explicit intent and hand-back context rather than forcing the next occupant to infer obligations from a conversation.
-- **One local SQLite database:** canonical operational records, owner generations, accepted command IDs, attempts/effects, significant transitions and durable event cursor. Operational truth is not reconstructed by parsing PROGRESS.md or replaying terminal text.
+- **One local SQLite database:** canonical operational records, accepted command IDs, attempts/effects, significant transitions and durable event cursor. Operational truth is not reconstructed by parsing PROGRESS.md or replaying terminal text.
 - **Referenced artifacts:** transcript/tool-output chunks and larger attachments may be separate bounded files. A committed record points to a durable revision/hash. A missing/corrupt blob is surfaced as degraded evidence, never interpreted as a successful effect.
 - **Credential vault:** provider/MCP secrets stay outside project documents and event payloads. Records store opaque credential references. Credential rotation invalidates the relevant connection identity without exposing secret values.
 
@@ -45,11 +45,11 @@ External tool effects follow the separate intent/result/unknown contract below r
 
 ## Runtime and effect lifecycle
 
-A seat run starts by loading current authored project/role/continuity files, its durable task/obligation state and the last valid checkpoint. Acquire a new owner generation before dispatch. Old generations cannot commit new authoritative transitions. Persist each provider attempt ID and route before issuing the request.
+A seat run starts by loading current authored project/role/continuity files, its durable task/obligation state and the last valid checkpoint. Persist each provider attempt ID and route before issuing the request.
 
-Before a tool/external effect, validate complete input and current authority, persist effect identity plus payload hash and authorization revision, then dispatch. Record the correlated result. If the process stops after dispatch but before result commit, recovery marks the effect **unknown** and reconciles using an external receipt/idempotency key or a tool-specific read-back. A new model generation must not silently repeat it. Transactional internal commands can deduplicate by command ID. External exactly-once execution is not promised.
+Before a tool/external effect, validate complete input and current authority, persist effect identity, then dispatch. Record the correlated result. If the process stops after dispatch but before result commit, recovery marks the effect **unknown** and reconciles using an external receipt/idempotency key or a tool-specific read-back. A new model generation must not silently repeat it. Transactional internal commands can deduplicate by command ID. External exactly-once execution is not promised.
 
-Cancellation stops new provider/tool dispatch, propagates to active operations, and settles each into completed, safely canceled or unknown. Late terminal receipts for previously admitted effects are accepted idempotently against their recorded dispatch identity without allowing an old owner to advance a run or dispatch again. A transport cancellation acknowledgement is not proof the remote action was rolled back. Restart reconciles outstanding effects first.
+Cancellation stops new provider/tool dispatch, propagates to active operations, and settles each into completed, safely canceled or unknown. Late terminal receipts for previously admitted effects are accepted idempotently against their recorded dispatch identity. A transport cancellation acknowledgement is not proof the remote action was rolled back. Restart reconciles outstanding effects first.
 
 Usage belongs to the attempt and is aggregated by seat/project/optional mission from unique records. Persist reported versus estimated usage, price-catalog revision and unknown cost explicitly. Replaying an event does not add the cost a second time. Fallback changes the attempt, not the task or effect history.
 
