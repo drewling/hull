@@ -134,7 +134,12 @@ mod tests {
             .execute(
                 "INSERT INTO runs(id,project_id,task_id,context_json,state,owner_seat)
                  VALUES(?1,?2,?3,'{}','running',?4)",
-                params![run.to_string(), project.to_string(), task.to_string(), seat.to_string()],
+                params![
+                    run.to_string(),
+                    project.to_string(),
+                    task.to_string(),
+                    seat.to_string()
+                ],
             )
             .unwrap();
 
