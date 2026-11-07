@@ -65,7 +65,7 @@ impl Store {
                 && input.outcome == ToolCallNoDispatchOutcome::Cancelled;
             let project = if cancelled_after_attempt {
                 validate_fence(&transaction, input.fence)?;
-                if context.owner != input.fence {
+                if context.owner != input.fence.seat {
                     return Err(StoreError::WrongOwner);
                 }
                 context.scope.project()
