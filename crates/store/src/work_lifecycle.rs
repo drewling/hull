@@ -1,12 +1,12 @@
 use super::{
     Actor, AggregateId, ArtifactRef, CommandId, CommitReceipt, DomainEvent, HandoffQueueRow,
-    MAX_PROJECT_ROSTER_LIMIT, OwnerFence, ProjectId, QueueItemCloseReason, QueueItemId, Scope,
-    SeatId, Store, StoreError, TaskId, Timestamp, WakeId, WorkSnapshot, append_event,
+    MAX_PROJECT_ROSTER_LIMIT, ProjectId, QueueItemCloseReason, QueueItemId, Scope, SeatId, Store,
+    StoreError, TaskId, Timestamp, WakeId, WorkSnapshot, append_event,
     attach_work_evidence_payload_hash, complete_work_with_evidence_payload_hash,
     increment_work_revision, insert_work_evidence, load_work_artifacts, next_aggregate_version,
     parse_id, payload_hash, replay_receipt, save_receipt, task_event_scope, timestamp_text,
-    validate_evidence_obligation, validate_fence, validate_handoff_target_membership,
-    validate_work_not_cancelled, validate_work_revision, work_scope, work_snapshot,
+    validate_evidence_obligation, validate_handoff_target_membership, validate_work_not_cancelled,
+    validate_work_revision, work_scope, work_snapshot,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
@@ -40,7 +40,7 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns an error for an invalid fence, owner, obligation, or queue version.
+    /// Returns an error for an invalid owner, obligation, or queue version.
     #[allow(clippy::needless_pass_by_value)]
     pub fn set_obligation_blocked(
         &self,
@@ -48,12 +48,11 @@ impl Store {
         task: TaskId,
         item: QueueItemId,
         expected_queue_version: u64,
-        fence: OwnerFence,
+        owner: SeatId,
         reason: Option<String>,
     ) -> Result<CommitReceipt, StoreError> {
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            validate_fence(&transaction, fence)?;
             let row: Option<(String, String, String, String, i64, Option<String>)> = transaction
                 .query_row(
                     "SELECT t.project_id,q.task_id,q.owner,q.state,q.version,q.blocked_reason FROM queue_items q JOIN tasks t ON t.id=q.task_id WHERE q.id=?1",
@@ -67,7 +66,7 @@ impl Store {
             if parse_id::<TaskId>(&task_text)? != task {
                 return Err(StoreError::WorkObligationNotFound);
             }
-            if parse_id::<SeatId>(&owner_text)? != fence.seat {
+            if parse_id::<SeatId>(&owner_text)? != owner {
                 return Err(StoreError::WrongOwner);
             }
             if state != "pending" {
@@ -108,7 +107,7 @@ impl Store {
                     AggregateId::QueueItem(item),
                     aggregate_version,
                     command_id,
-                    Actor::Seat(fence.seat),
+                    Actor::Seat(owner),
                     event,
                 )?;
                 first_cursor = Some(cursor);
@@ -241,7 +240,7 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns an error if the work revision, owner fence, obligation, or evidence is invalid.
+    /// Returns an error if the work revision, owner, obligation, or evidence is invalid.
     #[allow(clippy::needless_pass_by_value)]
     pub fn complete_work_with_evidence(
         &self,
@@ -549,8 +548,8 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns an error if the reason is `HandedOff`, the owner fence is invalid, the queue item
-    /// is not active, or persistence fails.
+    /// Returns an error if the reason is `HandedOff`, the owner is invalid, the queue item is not
+    /// active, or persistence fails.
     pub fn close_queue_item(
         &self,
         command_id: CommandId,
@@ -558,20 +557,15 @@ impl Store {
         item: QueueItemId,
         owner: SeatId,
         reason: QueueItemCloseReason,
-        fence: OwnerFence,
     ) -> Result<CommitReceipt, StoreError> {
         let state = match reason {
             QueueItemCloseReason::Completed => "completed",
             QueueItemCloseReason::Cancelled => "cancelled",
             QueueItemCloseReason::HandedOff => return Err(StoreError::InvalidCloseSuccessor),
         };
-        if fence.seat != owner {
-            return Err(StoreError::WrongOwner);
-        }
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            validate_fence(&transaction, fence)?;
             let row: Option<(String, String, String, Option<String>)> = transaction
                 .query_row(
                     "SELECT t.project_id,q.task_id,q.owner,q.blocked_reason FROM queue_items q JOIN tasks t ON t.id=q.task_id WHERE q.id=?1 AND q.state='pending' AND q.successor IS NULL",

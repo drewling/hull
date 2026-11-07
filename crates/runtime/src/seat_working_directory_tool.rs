@@ -1,8 +1,9 @@
 use crate::{Runtime, RuntimeError, StoreError, tools::tool_error as error};
 use hull_core::{
-    AttemptId, CommandId, ContentBlock, ProjectRelativePath, RunContext, ToolCall, ToolOutcome,
+    AttemptId, CommandId, ContentBlock, ProjectRelativePath, RunContext, SeatWorkingDirectory,
+    ToolCall, ToolOutcome,
 };
-use hull_store::{SeatWorkingDirectoryReceipt, SetSeatWorkingDirectoryForRunInput};
+use hull_store::SetSeatWorkingDirectoryForRunInput;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use tokio_util::sync::CancellationToken;
@@ -103,8 +104,7 @@ async fn validate_directory(
     Ok(())
 }
 
-fn success(receipt: SeatWorkingDirectoryReceipt) -> ToolOutcome {
-    let saved = receipt.working_directory;
+fn success(saved: SeatWorkingDirectory) -> ToolOutcome {
     let path = saved.path.as_ref().map_or_else(
         || "project root".to_owned(),
         std::string::ToString::to_string,
