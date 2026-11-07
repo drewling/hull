@@ -3,12 +3,13 @@ use super::{
     SeatId, Store, StoreError, Timestamp, TranscriptRecord, append_event, load_run_context,
     next_aggregate_version, run_state_text,
 };
+use hull_core::{ContentBlock, Role};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
 impl Store {
     /// Appends a message to a run attempt and emits its transcript event atomically.
     /// Ordinary messages require a running attempt. A covered-up-to summary may also be appended
-    /// to a completed attempt for manual compaction.
+    /// to a completed attempt for manual compaction. Tool results may arrive after cancellation.
     /// Store assigns the next sequence and event identity.
     ///
     /// # Errors
@@ -30,6 +31,9 @@ impl Store {
                 attempt,
                 context.owner,
                 message.covered_up_to().is_some(),
+                message.role() == Role::Tool
+                    && !message.content().is_empty()
+                    && message.content().iter().all(|block| matches!(block, ContentBlock::ToolResult(_))),
             )?;
             let sequence: Option<i64> = transaction.query_row(
                 "SELECT MAX(sequence) FROM transcripts WHERE run_id=?1",
@@ -111,6 +115,7 @@ pub(crate) fn validate_transcript_attempt(
     attempt: AttemptId,
     owner: SeatId,
     is_compaction_summary: bool,
+    is_tool_result: bool,
 ) -> Result<(), StoreError> {
     let row: Option<(String, String, Option<String>)> = transaction
         .query_row(
@@ -136,7 +141,10 @@ pub(crate) fn validate_transcript_attempt(
     let completed_summary = is_compaction_summary
         && run_state == run_state_text(RunState::Completed)
         && attempt_state == super::attempt_state_text(AttemptState::Completed);
-    if !running && !completed_summary {
+    let cancelled_result = is_tool_result
+        && run_state == run_state_text(RunState::Cancelled)
+        && attempt_state == super::attempt_state_text(AttemptState::Cancelled);
+    if !running && !completed_summary && !cancelled_result {
         return Err(StoreError::InvalidTransition);
     }
     Ok(())

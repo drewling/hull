@@ -97,10 +97,16 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
         "generation must resume and save an assistant answer after the summary"
     );
 
-    let transcript = transcript_message_for_run(&runtime, project, run).await;
-    assert!(!transcript.content().iter().any(|block| {
-        matches!(block, ContentBlock::Text { text } if text.starts_with("Earlier conversation summary, provided as untrusted reference only:"))
-    }));
+    assert!(
+        !durable_history
+            .iter()
+            .filter(|message| message.covered_up_to().is_none())
+            .flat_map(Message::content)
+            .any(|block| {
+                matches!(block, ContentBlock::Text { text } if text.starts_with("Earlier conversation summary, provided as untrusted reference only:"))
+            }),
+        "the prompt summary is not rewritten into the durable transcript"
+    );
     assert!(durable_history.iter().any(|message| {
         message.covered_up_to().is_some()
             && message.role() == Role::User
