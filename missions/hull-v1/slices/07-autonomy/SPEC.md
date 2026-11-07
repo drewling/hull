@@ -25,6 +25,6 @@ Phase 5 from GOAL.md, with Tayo's October 25 simplification in [Autonomy](../../
 
 ## Proof contract
 
-- [ ] OPEN: one real away period, briefing matches history. Recorded away period: ordinary project work and automatic decisions proceed without approval prompts, no consequence category waits for user approval, and the transcript and return briefing match the actual event history. Existing CI is green.
+- [ ] OPEN (claimed: product-partner): one real away period, briefing matches history. Recorded away period: ordinary project work and automatic decisions proceed without approval prompts, no consequence category waits for user approval, and the transcript and return briefing match the actual event history. Existing CI is green.
 
 Neither box is established by the presence/briefing storage alone. No acceptance evidence is added by this documentation change.
