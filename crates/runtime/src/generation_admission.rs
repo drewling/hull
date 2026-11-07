@@ -4,10 +4,10 @@ use crate::{
     generation_setup::{PreparedGenerationRoutes, RoutePreparationInput},
 };
 use hull_core::{
-    AttemptId, AttemptRouteSnapshot, AttemptState, ContentBlock, ContentHash, EventCursor, Message,
-    MessageId, Role, RunContext, RunState, SourceRevision,
+    AttemptId, AttemptRouteSnapshot, ContentBlock, Message, MessageId, Role, RunContext, RunState,
+    SourceRevision,
 };
-use hull_store::{CommitReceipt, GeneratePayloadHashV1, ProjectLeadState};
+use hull_store::{CommitReceipt, ProjectLeadState};
 
 const OPERATOR_INSTRUCTIONS: &str = "You are Hull's project operator and staffing agent, represented by the project's designated Lead seat. Inspect the project's roster and active work before deciding whether another seat is useful. When useful, create and instruct a seat with a clear role and bounded outcome, delegate real work through the existing team tools, and verify and report the observed result. Repair actionable project problems with the existing tools, stay within the current project's boundaries, and report evidence honestly. Do not claim or attempt second-process Store access or app-restart support; those capabilities are not available in this single-host setup.";
 
@@ -27,14 +27,8 @@ fn portable_instruction_source_is_pinned(source: &SourceRevision, context: &RunC
     matches!((same_path.next(), same_path.next()), (Some(pinned), None) if pinned == source)
 }
 
-pub(super) enum AdmissionResult {
-    Replayed(CommitReceipt),
-    Prepared(Box<PreparedGenerationAdmission>),
-}
-
 pub(super) struct PreparedGenerationAdmission {
     pub(super) input: GenerateInnerInput,
-    pub(super) payload_hash: GeneratePayloadHashV1,
     pub(super) routes: PreparedGenerationRoutes,
     pub(super) admission: hull_store::GenerateAdmission,
     pub(super) transcript_history: Vec<hull_core::Message>,
@@ -73,7 +67,6 @@ struct AdmissionState {
 }
 
 struct FirstAdmissionInput {
-    payload_hash: GeneratePayloadHashV1,
     command_id: hull_core::CommandId,
     run: hull_core::RunId,
     attempt: AttemptId,
@@ -124,46 +117,20 @@ async fn add_portable_instructions(
     }
 }
 
-fn encode_generation_payload(input: &GenerateInnerInput) -> Result<Vec<u8>, RuntimeError> {
-    let bytes = generation_payload::encode(input)?;
-    match input.portable_instruction_source.as_ref() {
-        Some(source) => serde_json::to_vec(&("portable_seat_instruction_v1", bytes, source))
-            .map_err(RuntimeError::CommandPayloadEncodingCause),
-        None => Ok(bytes),
-    }
-}
-
 pub(super) const MAX_STALE_SELECTION_RETRIES: usize = 2;
 
 #[allow(clippy::too_many_lines)]
 pub(super) async fn prepare(
     runtime: &Runtime,
     mut input: GenerateInnerInput,
-) -> Result<AdmissionResult, RuntimeError> {
+) -> Result<Box<PreparedGenerationAdmission>, RuntimeError> {
+    generation_payload::validate(&input)?;
     let authored_effort = input.effort;
     let authored_max_output_tokens = input.max_output_tokens;
     add_operator_instructions(runtime, &mut input).await?;
-    let payload_bytes = match encode_generation_payload(&input) {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            return Err(error);
-        }
-    };
-    let payload_hash = GeneratePayloadHashV1(ContentHash::sha256(&payload_bytes));
     let route_plan = input.route_plan.take();
     let wake_admission = input.wake_admission.take();
     let mut route_registry = input.route_registry.take();
-
-    let replay = replay_existing(runtime, &input, route_plan.is_none(), payload_hash.clone()).await;
-    let replay = match replay {
-        Ok(replay) => replay,
-        Err(error) => {
-            return Err(error);
-        }
-    };
-    if let Some(receipt) = replay {
-        return Ok(AdmissionResult::Replayed(receipt));
-    }
 
     add_portable_instructions(runtime, &mut input).await?;
 
@@ -218,7 +185,6 @@ pub(super) async fn prepare(
             runtime,
             &mut input,
             &mut routes,
-            payload_hash.clone(),
             wake_admission,
             route_plan.as_deref(),
             authored_effort,
@@ -230,7 +196,7 @@ pub(super) async fn prepare(
             Err(error) => Err(error),
         }
     } else {
-        match prepare_first_admission(runtime, &input, payload_hash.clone(), wake_admission).await {
+        match prepare_first_admission(runtime, &input, wake_admission).await {
             Ok(FirstAdmission(state)) => Ok(*state),
             Err(error) => Err(error),
         }
@@ -250,17 +216,14 @@ pub(super) async fn prepare(
         }
     };
 
-    Ok(AdmissionResult::Prepared(Box::new(
-        PreparedGenerationAdmission {
-            input,
-            payload_hash,
-            routes,
-            admission: state.admission,
-            transcript_history: state.transcript_history,
-            prior_chat_history,
-            prior_transcript_sequence: state.prior_transcript_sequence,
-        },
-    )))
+    Ok(Box::new(PreparedGenerationAdmission {
+        input,
+        routes,
+        admission: state.admission,
+        transcript_history: state.transcript_history,
+        prior_chat_history,
+        prior_transcript_sequence: state.prior_transcript_sequence,
+    }))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -268,16 +231,13 @@ async fn prepare_selected_first_admission_with_retry(
     runtime: &Runtime,
     input: &mut GenerateInnerInput,
     routes: &mut PreparedGenerationRoutes,
-    payload_hash: GeneratePayloadHashV1,
     wake_admission: Option<hull_store::WakeGenerateAdmission>,
     route_plan: Option<&[(AttemptId, hull_providers::RouteId)]>,
     authored_effort: Option<hull_providers::ProviderEffort>,
     authored_max_output_tokens: Option<u32>,
 ) -> Result<FirstAdmission, RuntimeError> {
     for retry in 0..=MAX_STALE_SELECTION_RETRIES {
-        let result =
-            prepare_first_admission(runtime, input, payload_hash.clone(), wake_admission.clone())
-                .await;
+        let result = prepare_first_admission(runtime, input, wake_admission.clone()).await;
         let Err(RuntimeError::Store(hull_store::StoreError::RevisionConflict)) = &result else {
             return result;
         };
@@ -423,95 +383,6 @@ async fn prepare_routes(
     }
 }
 
-async fn replay_existing(
-    runtime: &Runtime,
-    input: &GenerateInnerInput,
-    check_attempt_terminal_state: bool,
-    payload_hash: GeneratePayloadHashV1,
-) -> Result<Option<CommitReceipt>, RuntimeError> {
-    let command_id = input.command_id;
-    let decision_retry = input.decision_retry.clone();
-    let retry_interrupted = input.retry_interrupted;
-    let admission = runtime
-        .store_call(move |store| match decision_retry.as_ref() {
-            Some(pin) => store.replay_generate_for_decision_with_dispatch_tracking(
-                command_id,
-                &payload_hash,
-                pin,
-            ),
-            None if retry_interrupted => {
-                store.replay_generate_with_dispatch_tracking(command_id, &payload_hash)
-            }
-            None => store.replay_generate(command_id, &payload_hash),
-        })
-        .await?;
-    let Some(admission) = admission else {
-        return Ok(None);
-    };
-
-    if input.decision_retry.is_some() {
-        if admission.context.run != input.run
-            || admission.attempt != input.attempt
-            || admission.context.scope.project() != input.scope.project()
-        {
-            return Err(hull_store::StoreError::CommandPayloadConflict.into());
-        }
-        return Ok(Some(admission.receipt));
-    }
-    if let Some(cursor) = admission.receipt.last_cursor {
-        let attempt_state = runtime
-            .attempt_terminal_state(input.scope.project(), admission.attempt, cursor)
-            .await?;
-        validate_replayed_terminal_state(
-            runtime,
-            input,
-            cursor,
-            attempt_state,
-            check_attempt_terminal_state,
-        )
-        .await?;
-    }
-
-    Ok(Some(admission.receipt))
-}
-
-async fn validate_replayed_terminal_state(
-    runtime: &Runtime,
-    input: &GenerateInnerInput,
-    cursor: EventCursor,
-    attempt_state: Option<AttemptState>,
-    check_attempt_terminal_state: bool,
-) -> Result<(), RuntimeError> {
-    let run_state = runtime
-        .run_terminal_state(input.scope.project(), input.run, cursor)
-        .await?;
-    if check_attempt_terminal_state {
-        match attempt_state {
-            Some(AttemptState::Failed) => return Err(RuntimeError::PreviousRunFailed),
-            Some(AttemptState::Cancelled) => {
-                return Err(RuntimeError::Provider(
-                    hull_providers::ProviderError::Cancelled,
-                ));
-            }
-            Some(AttemptState::Interrupted) => {
-                return Err(RuntimeError::PreviousRunUncertain);
-            }
-            Some(AttemptState::Running | AttemptState::Completed) | None => {}
-        }
-    }
-
-    match run_state {
-        Some(RunState::Failed) => Err(RuntimeError::PreviousRunFailed),
-        Some(RunState::Cancelled) => Err(RuntimeError::Provider(
-            hull_providers::ProviderError::Cancelled,
-        )),
-        Some(RunState::Interrupted | RunState::Uncertain) => {
-            Err(RuntimeError::PreviousRunUncertain)
-        }
-        Some(RunState::Running | RunState::Completed) | None => Ok(()),
-    }
-}
-
 async fn prepare_retry_admission(
     runtime: &Runtime,
     input: &GenerateInnerInput,
@@ -569,7 +440,6 @@ async fn prepare_retry_admission(
         },
         context: run_record.context.clone(),
         attempt: input.attempt,
-        newly_admitted: true,
     };
 
     Ok(AdmissionState {
@@ -582,7 +452,6 @@ async fn prepare_retry_admission(
 async fn prepare_first_admission(
     runtime: &Runtime,
     input: &GenerateInnerInput,
-    payload_hash: GeneratePayloadHashV1,
     wake_admission: Option<hull_store::WakeGenerateAdmission>,
 ) -> Result<FirstAdmission, RuntimeError> {
     let initial_user_turn_message = if input.persist_user_turn {
@@ -597,7 +466,6 @@ async fn prepare_first_admission(
     let initial_user_turn = initial_user_turn_message.clone();
     let prior_transcript_sequence = u64::from(initial_user_turn.is_some());
     let admission_input = FirstAdmissionInput {
-        payload_hash,
         command_id: input.command_id,
         run: input.run,
         attempt: input.attempt,
@@ -627,7 +495,6 @@ fn admit_first_generate(
     input: FirstAdmissionInput,
 ) -> Result<hull_store::GenerateAdmission, hull_store::StoreError> {
     let FirstAdmissionInput {
-        payload_hash,
         command_id,
         run,
         attempt,
@@ -653,7 +520,6 @@ fn admit_first_generate(
     if let Some(selection) = seat_model_admission {
         return store.admit_generate_with_seat_model(
             command_id,
-            &payload_hash,
             run,
             attempt,
             task,
@@ -674,39 +540,14 @@ fn admit_first_generate(
 
     if let Some(wake) = wake_admission {
         store.admit_wake_generate(
-            command_id,
-            &payload_hash,
-            run,
-            attempt,
-            task,
-            &scope,
-            sources,
-            owner,
-            &wake,
+            command_id, run, attempt, task, &scope, sources, owner, &wake,
         )
     } else if let Some(message) = initial_user_turn {
         store.admit_seat_message_generate(
-            command_id,
-            &payload_hash,
-            run,
-            attempt,
-            task,
-            &scope,
-            sources,
-            owner,
-            &message,
+            command_id, run, attempt, task, &scope, sources, owner, &message,
         )
     } else {
-        store.admit_generate(
-            command_id,
-            &payload_hash,
-            run,
-            attempt,
-            task,
-            &scope,
-            sources,
-            owner,
-        )
+        store.admit_generate(command_id, run, attempt, task, &scope, sources, owner)
     }
 }
 
