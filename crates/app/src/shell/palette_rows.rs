@@ -91,6 +91,33 @@ pub(super) fn palette_results_rows(
             theme,
             shell,
         ));
+        if palette.diagnostics_expanded()
+            && palette.selected_id() == Some(&result.id)
+            && matches!(&result.id, PaletteResultId::PromptCommandDiagnostics)
+        {
+            for (detail_index, diagnostic) in result.diagnostic_details.iter().take(5).enumerate() {
+                rows = rows.child(palette_diagnostic_detail_row(
+                    diagnostic,
+                    detail_index,
+                    theme,
+                ));
+            }
+            let remaining = result.diagnostic_details.len().saturating_sub(5);
+            if remaining > 0 {
+                rows = rows.child(
+                    div()
+                        .h(px(CONTROL_HEIGHT_SM))
+                        .flex_shrink_0()
+                        .w_full()
+                        .px(px(spacing::SM))
+                        .flex()
+                        .items_center()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(format!("{remaining} more")),
+                );
+            }
+        }
         if palette.seat_overflow_count() > 0
             && matches!(&result.id, PaletteResultId::Seat(_))
             && palette.results()[index + 1..]
@@ -102,6 +129,60 @@ pub(super) fn palette_results_rows(
         }
     }
     rows
+}
+
+fn palette_diagnostic_detail_row(
+    diagnostic: &crate::palette::PaletteDiagnosticDetail,
+    index: usize,
+    theme: &Theme,
+) -> impl IntoElement {
+    let path = diagnostic.path.clone();
+    let tooltip = path.clone();
+    let visible_path = middle_truncate(&path, 52);
+    div()
+        .h(px(CONTROL_HEIGHT_SM))
+        .flex_shrink_0()
+        .w_full()
+        .px(px(spacing::SM))
+        .flex()
+        .items_center()
+        .gap(px(spacing::XS))
+        .text_size(px(META_SIZE))
+        .text_color(theme.text_muted)
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .id(("palette-diagnostic-path", index))
+                .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+                .child(visible_path),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(format!("· {}", diagnostic.reason)),
+        )
+}
+
+fn middle_truncate(text: &str, max_chars: usize) -> String {
+    let characters = text.chars().collect::<Vec<_>>();
+    if characters.len() <= max_chars {
+        return text.to_owned();
+    }
+    let visible_chars = max_chars.saturating_sub(1);
+    let prefix_len = visible_chars.div_ceil(2);
+    let suffix_len = visible_chars - prefix_len;
+    let prefix = characters[..prefix_len].iter().collect::<String>();
+    let suffix = characters[characters.len() - suffix_len..]
+        .iter()
+        .collect::<String>();
+    format!("{prefix}…{suffix}")
 }
 
 fn palette_seat_overflow_row(message: &str, theme: &Theme) -> impl IntoElement {
@@ -327,4 +408,20 @@ pub(super) fn palette_row_child_index(
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::middle_truncate;
+
+    #[test]
+    fn diagnostic_path_truncation_keeps_the_filename_visible() {
+        let path = "~/a/very/long/nested/path/to/definition.md";
+        let truncated = middle_truncate(path, 32);
+
+        assert_eq!(truncated.chars().count(), 32);
+        assert!(truncated.starts_with("~/a/very/long/"));
+        assert!(truncated.ends_with("definition.md"));
+        assert_eq!(middle_truncate("short.md", 24), "short.md");
+    }
 }
