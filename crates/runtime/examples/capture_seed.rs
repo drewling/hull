@@ -244,14 +244,7 @@ async fn seed(
     }
     if !review_links_fixture {
         let (seat, task) = transcript_seat.ok_or("no seat with a task")?;
-        seed_transcript(
-            &store,
-            &artifacts,
-            project,
-            seat,
-            task,
-            fixture,
-        )?;
+        seed_transcript(&store, &artifacts, project, seat, task, fixture)?;
     }
     let questions = if todo_fixture {
         Vec::new()
@@ -527,13 +520,10 @@ fn seed_transcript(
         Ok(())
     };
     let mut last_message = None;
-    let transcript = TRANSCRIPT
-        .iter()
-        .copied()
-        .chain(
-            matches!(fixture, CaptureFixture::BusySeatSend)
-                .then_some((Role::User, BUSY_SEAT_SEND_MESSAGE)),
-        );
+    let transcript = TRANSCRIPT.iter().copied().chain(
+        matches!(fixture, CaptureFixture::BusySeatSend)
+            .then_some((Role::User, BUSY_SEAT_SEND_MESSAGE)),
+    );
     for (sequence, (role, text)) in (0_u64..).zip(transcript) {
         let id = MessageId::new();
         let message = Message::new(id, role, vec![ContentBlock::Text { text: text.into() }]);
