@@ -201,8 +201,11 @@ fn model_chip_transition_keeps_layout_stable_and_sign_in_keyboard_accessible(
     assert_eq!(loading_row.size.height, unavailable_row.size.height);
     window.simulate_click(unavailable_chip.center(), gpui::Modifiers::default());
     window.run_until_parked();
+    window.update(|_, cx| assert!(view.read(cx).props.model_menu_open));
+    let _ = window
+        .debug_bounds("model-sign-in-button")
+        .expect("explicit unavailable route keeps its sign-in recovery action");
     window.update(|window, cx| {
-        assert!(!view.read(cx).props.model_menu_open);
         let focus = view.read(cx).props.focus_handles.provider_settings.clone();
         focus.focus(window, cx);
     });

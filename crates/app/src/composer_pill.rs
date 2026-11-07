@@ -138,7 +138,11 @@ fn model_focus_target(
     has_provider_settings_handler: bool,
 ) -> Option<ModelFocusTarget> {
     if state == ModelChipState::Unavailable {
-        has_provider_settings_handler.then_some(ModelFocusTarget::ProviderSettings)
+        if model_picker_enabled && has_model_menu_handler {
+            Some(ModelFocusTarget::Picker)
+        } else {
+            has_provider_settings_handler.then_some(ModelFocusTarget::ProviderSettings)
+        }
     } else if state == ModelChipState::Ready && model_picker_enabled && has_model_menu_handler {
         Some(ModelFocusTarget::Picker)
     } else {
@@ -330,9 +334,7 @@ impl ComposerPill {
     }
 
     fn model_menu_actionable(&self) -> bool {
-        self.props.model_chip_state == ModelChipState::Ready
-            && self.props.model_picker_enabled
-            && self.handlers.model_menu_open.is_some()
+        self.model_focus_target() == Some(ModelFocusTarget::Picker)
     }
 
     fn model_focus_target(&self) -> Option<ModelFocusTarget> {
@@ -888,7 +890,7 @@ impl ComposerPill {
             && self.props.model_chip_state == ModelChipState::Unavailable
         {
             order.push(self.props.focus_handles.model.clone());
-            if self.handlers.open_provider_settings.is_some() {
+            if !self.props.model_status_quiet && self.handlers.open_provider_settings.is_some() {
                 order.push(self.props.focus_handles.provider_settings.clone());
             }
         } else {
@@ -1317,6 +1319,11 @@ impl ComposerPill {
             .small()
             .ghost()
             .tooltip("Close (Esc)")
+            .text_color(if theme.dark {
+                theme.text
+            } else {
+                theme.surface
+            })
             .tab_stop(false)
             .on_click(move |event, window, cx| {
                 if let Some(handler) = &close_click_handler {
@@ -1334,6 +1341,11 @@ impl ComposerPill {
         } else {
             close.into_any_element()
         };
+        let title_color = if theme.dark {
+            theme.text
+        } else {
+            theme.surface
+        };
         Some(
             div()
                 .w_full()
@@ -1344,7 +1356,7 @@ impl ComposerPill {
                     div()
                         .text_size(px(BODY_SIZE))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(theme.text)
+                        .text_color(title_color)
                         .child(title),
                 )
                 .child(close)
@@ -1474,7 +1486,17 @@ impl ComposerPill {
             .when_some(title, gpui::ParentElement::child)
             .when_some(recovery_notice, gpui::ParentElement::child)
             .child(pill)
-            .children(examples);
+            .when(!examples.is_empty(), |this| {
+                this.child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(spacing::XS))
+                        .children(examples),
+                )
+            });
         Self::attach_focus_handlers(
             composer,
             focus_order,
@@ -1639,12 +1661,22 @@ mod tests {
         );
         assert_eq!(
             model_focus_target(ModelChipState::Unavailable, true, true, true),
-            Some(ModelFocusTarget::ProviderSettings)
+            Some(ModelFocusTarget::Picker)
+        );
+        assert_eq!(
+            model_focus_target(ModelChipState::Unavailable, true, false, true),
+            Some(ModelFocusTarget::ProviderSettings),
+            "provider settings remain available when the model menu cannot open"
+        );
+        assert_eq!(
+            model_focus_target(ModelChipState::Unavailable, false, true, true),
+            Some(ModelFocusTarget::ProviderSettings),
+            "a disabled picker must not replace the provider-settings action"
         );
         assert_eq!(
             model_focus_target(ModelChipState::Unavailable, true, true, false),
-            None,
-            "an unavailable Seat chip must not add a provider-settings stop"
+            Some(ModelFocusTarget::Picker),
+            "the unavailable model remains keyboard-accessible without a sign-in action"
         );
     }
 
