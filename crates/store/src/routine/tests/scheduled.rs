@@ -172,7 +172,7 @@ fn interrupted_routine_run_survives_reopen_and_keeps_the_next_occurrence_held() 
     let task = run_now.task.unwrap();
     fixture
         .store
-        .transition_run(CommandId::new(), run, RunState::Interrupted, fence)
+        .transition_run(CommandId::new(), run, RunState::Interrupted, fence.seat)
         .unwrap();
     let scheduled = scheduled_input(
         &fixture,
@@ -224,7 +224,7 @@ fn uncertain_effect_run_remains_blocking_after_its_run_state_changes() {
     let (run_now, run, fence) = start_routine_run(&fixture, "uncertain-routine-test");
     fixture
         .store
-        .transition_run(CommandId::new(), run, RunState::Uncertain, fence)
+        .transition_run(CommandId::new(), run, RunState::Uncertain, fence.seat)
         .unwrap();
 
     let stored_run_now = persisted_occurrence(&fixture.store, fixture.input.occurrence.id);
@@ -302,7 +302,7 @@ fn completed_and_cancelled_runs_keep_distinct_occurrence_outcomes() {
         let (_, run, fence) = start_routine_run(&fixture, "terminal-routine-test");
         fixture
             .store
-            .transition_run(CommandId::new(), run, run_state, fence)
+            .transition_run(CommandId::new(), run, run_state, fence.seat)
             .unwrap();
         let stored_run_now = persisted_occurrence(&fixture.store, fixture.input.occurrence.id);
         assert_eq!(stored_run_now.run, Some(run));
