@@ -884,10 +884,6 @@ impl Runtime {
 }
 
 pub(crate) use transcript_artifacts::write_artifact;
-#[cfg(test)]
-pub(crate) use transcript_artifacts::{
-    CheckpointArtifactReadError, read_checkpoint_artifact_beneath, write_private_artifact_beneath,
-};
 
 #[cfg(test)]
 mod tests;

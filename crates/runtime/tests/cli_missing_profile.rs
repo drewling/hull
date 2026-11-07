@@ -143,19 +143,15 @@ fn assert_send_remains_saved(fixture: &MissingProfileFixture) {
         "the request must remain saved exactly once"
     );
     for entry in &events.events {
-        assert_only_hook_audit(&fixture.data, &entry.event);
+        assert_only_hook_audit(&entry.event);
     }
     drop(store);
     assert!(!fixture.data.join("provider-auth.json").exists());
     assert!(!fixture.data.join("oauth-refresh-locks").exists());
 }
 
-fn assert_only_hook_audit(data: &Path, event: &DomainEvent) {
-    if let DomainEvent::TranscriptCommitted { artifact, .. } = event {
-        let message: Message = serde_json::from_slice(
-            &fs::read(data.join("artifacts").join(artifact.path.as_str())).unwrap(),
-        )
-        .unwrap();
+fn assert_only_hook_audit(event: &DomainEvent) {
+    if let DomainEvent::TranscriptCommitted { message, .. } = event {
         // Real CLI startup registers hooks. Their durable completion audit is not a model reply.
         assert_eq!(
             message.role(),
