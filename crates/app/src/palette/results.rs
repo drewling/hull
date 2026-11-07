@@ -7,6 +7,7 @@ use crate::keymap::{self, ActionId, KeymapState};
 
 const MAX_VISIBLE_SEATS: usize = 50;
 const MIN_PROMPT_COMMAND_MATCH_SCORE: i32 = 200;
+const NO_PROJECT_REASON: &str = "Open a project folder first.";
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum PaletteCommandId {
@@ -64,6 +65,13 @@ pub struct PaletteResult {
     pub keywords: Vec<String>,
     pub shortcut: Option<String>,
     pub availability: Availability,
+    pub(crate) diagnostic_details: Vec<PaletteDiagnosticDetail>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct PaletteDiagnosticDetail {
+    pub path: String,
+    pub reason: String,
 }
 
 pub(crate) fn apply_keymap_shortcuts(results: &mut [PaletteResult], keymap: &KeymapState) {
@@ -113,6 +121,7 @@ impl PaletteResult {
                 .collect(),
             shortcut,
             availability,
+            diagnostic_details: Vec::new(),
         }
     }
 }
@@ -135,19 +144,26 @@ pub(crate) fn app_palette_results_with_control(
         selected_seat_id.is_some_and(|id| snapshot.seats.iter().any(|seat| seat.id == id));
     let selected_seat =
         selected_seat_id.and_then(|id| snapshot.seats.iter().find(|seat| seat.id == id));
-    let no_seat =
-        Availability::Unavailable(if snapshot.screen == crate::fixtures::AppScreen::NoSeats {
-            "No seats in this project".to_owned()
-        } else {
-            "Select a seat first".to_owned()
-        });
-    let runtime_unavailable = Availability::Unavailable("Connect Hull to use actions".to_owned());
+    let no_project = snapshot.screen == crate::fixtures::AppScreen::NoProject;
+    let no_seat = Availability::Unavailable(if no_project {
+        NO_PROJECT_REASON.to_owned()
+    } else if snapshot.screen == crate::fixtures::AppScreen::NoSeats {
+        "No seats in this project".to_owned()
+    } else {
+        "Select a seat first".to_owned()
+    });
+    let runtime_unavailable = Availability::Unavailable(if no_project {
+        NO_PROJECT_REASON.to_owned()
+    } else {
+        "Connect Hull to use actions".to_owned()
+    });
     let disconnected = snapshot.screen == crate::fixtures::AppScreen::Disconnected;
     let mut results = control_actions(
         selected_seat,
         &no_seat,
         &runtime_unavailable,
         disconnected,
+        no_project,
         control_state,
     );
     results.extend(project_actions());
@@ -156,7 +172,7 @@ pub(crate) fn app_palette_results_with_control(
         selected_seat_exists,
         selected_seat,
     ));
-    results.extend(work_actions(start_work_reason));
+    results.extend(work_actions(start_work_reason, no_project));
     results.extend(snapshot.seats.iter().map(palette_seat_result));
     results
 }
@@ -259,15 +275,16 @@ pub(crate) fn append_prompt_command_diagnostics(
     }
 
     let count = definition_diagnostics.len();
-    let details = definition_diagnostics
+    let diagnostic_details = definition_diagnostics
         .iter()
-        .map(|diagnostic| {
-            format!(
-                "{}: {}",
-                home_relative(&diagnostic.source),
-                diagnostic.message
-            )
+        .map(|diagnostic| PaletteDiagnosticDetail {
+            path: home_relative(&diagnostic.source),
+            reason: diagnostic.message.clone(),
         })
+        .collect::<Vec<_>>();
+    let details = diagnostic_details
+        .iter()
+        .map(|detail| format!("{}: {}", detail.path, detail.reason))
         .collect::<Vec<_>>()
         .join("\n");
     let label = if count == 1 {
@@ -275,7 +292,7 @@ pub(crate) fn append_prompt_command_diagnostics(
     } else {
         format!("{count} definitions skipped")
     };
-    results.push(PaletteResult::new(
+    let mut result = PaletteResult::new(
         PaletteResultId::PromptCommandDiagnostics,
         "Commands and skills",
         label,
@@ -283,46 +300,70 @@ pub(crate) fn append_prompt_command_diagnostics(
         &["malformed", "invalid", "duplicate", "shadowed"],
         None,
         Availability::Unavailable(details),
-    ));
+    );
+    result.diagnostic_details = diagnostic_details;
+    results.push(result);
 }
 
-fn work_actions(start_work_reason: Option<&str>) -> Vec<PaletteResult> {
+fn work_actions(start_work_reason: Option<&str>, no_project: bool) -> Vec<PaletteResult> {
+    let project_unavailable = || Availability::Unavailable(NO_PROJECT_REASON.to_owned());
+    let gated_availability = || {
+        if no_project {
+            project_unavailable()
+        } else {
+            start_work_reason.map_or(Availability::Available, |reason| {
+                Availability::Unavailable(reason.to_owned())
+            })
+        }
+    };
     vec![
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::NewWork),
             "Actions",
             "New work".to_owned(),
-            "Open the composer for this project".to_owned(),
+            if no_project {
+                NO_PROJECT_REASON.to_owned()
+            } else {
+                "Open the composer for this project".to_owned()
+            },
             &["new", "work", "task", "composer"],
             keymap::chord(ActionId::NewWork).map(str::to_owned),
-            Availability::Available,
+            if no_project {
+                project_unavailable()
+            } else {
+                Availability::Available
+            },
         ),
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::ScheduleWork),
             "Actions",
             "Schedule work as a routine".to_owned(),
-            start_work_reason.map_or_else(
-                || "Create a routine from this ask".to_owned(),
-                str::to_owned,
-            ),
+            if no_project {
+                NO_PROJECT_REASON.to_owned()
+            } else {
+                start_work_reason.map_or_else(
+                    || "Create a routine from this ask".to_owned(),
+                    str::to_owned,
+                )
+            },
             &["schedule", "routine", "automation", "recurring"],
             keymap::chord(ActionId::ScheduleWork).map(str::to_owned),
-            start_work_reason.map_or(Availability::Available, |reason| {
-                Availability::Unavailable(reason.to_owned())
-            }),
+            gated_availability(),
         ),
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::StartWork),
             "Actions",
             "Start".to_owned(),
-            start_work_reason
-                .unwrap_or("Start the current ask")
-                .to_owned(),
+            if no_project {
+                NO_PROJECT_REASON.to_owned()
+            } else {
+                start_work_reason
+                    .unwrap_or("Start the current ask")
+                    .to_owned()
+            },
             &["start", "run", "submit", "send"],
             keymap::chord(ActionId::StartWork).map(str::to_owned),
-            start_work_reason.map_or(Availability::Available, |reason| {
-                Availability::Unavailable(reason.to_owned())
-            }),
+            gated_availability(),
         ),
     ]
 }
@@ -332,8 +373,10 @@ fn control_actions(
     no_seat: &Availability,
     runtime_unavailable: &Availability,
     disconnected: bool,
+    no_project: bool,
     control_state: Option<ControlActionState>,
 ) -> Vec<PaletteResult> {
+    let project_unavailable = || Availability::Unavailable(NO_PROJECT_REASON.to_owned());
     vec![
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::OpenProjectSwitcher),
@@ -348,49 +391,89 @@ fn control_actions(
             PaletteResultId::Command(PaletteCommandId::TakeControl),
             "Actions",
             "Take control".to_owned(),
-            selected_seat.map_or_else(
-                || "Select a seat first".to_owned(),
-                |seat| seat.name.clone(),
-            ),
+            if no_project {
+                NO_PROJECT_REASON.to_owned()
+            } else {
+                selected_seat.map_or_else(
+                    || "Select a seat first".to_owned(),
+                    |seat| seat.name.clone(),
+                )
+            },
             &["control", "take over"],
             keymap::chord(ActionId::SeatControl).map(str::to_owned),
-            take_control_availability(selected_seat, no_seat, disconnected, control_state),
+            if no_project {
+                project_unavailable()
+            } else {
+                take_control_availability(selected_seat, no_seat, disconnected, control_state)
+            },
         ),
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::HandBackControl),
             "Actions",
             "Hand back control".to_owned(),
-            "Return control to the agent".to_owned(),
+            if no_project {
+                NO_PROJECT_REASON.to_owned()
+            } else {
+                "Return control to the agent".to_owned()
+            },
             &["release", "control"],
             keymap::chord(ActionId::SeatControl).map(str::to_owned),
-            hand_back_control_availability(selected_seat, no_seat, control_state),
+            if no_project {
+                project_unavailable()
+            } else {
+                hand_back_control_availability(selected_seat, no_seat, control_state)
+            },
         ),
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::PauseDelivery),
             "Actions",
             "Pause automatic delivery".to_owned(),
-            "Pause new work for this project".to_owned(),
+            if no_project {
+                NO_PROJECT_REASON.to_owned()
+            } else {
+                "Pause new work for this project".to_owned()
+            },
             &["hold", "stop sending"],
             None,
-            runtime_unavailable.to_owned(),
+            if no_project {
+                project_unavailable()
+            } else {
+                runtime_unavailable.to_owned()
+            },
         ),
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::ResumeDelivery),
             "Actions",
             "Resume automatic delivery".to_owned(),
-            "Resume queued work for this project".to_owned(),
+            if no_project {
+                NO_PROJECT_REASON.to_owned()
+            } else {
+                "Resume queued work for this project".to_owned()
+            },
             &["continue", "unpause"],
             None,
-            runtime_unavailable.to_owned(),
+            if no_project {
+                project_unavailable()
+            } else {
+                runtime_unavailable.to_owned()
+            },
         ),
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::StopWork),
             "Actions",
             "Stop work…".to_owned(),
-            "Stop project work after confirmation".to_owned(),
+            if no_project {
+                NO_PROJECT_REASON.to_owned()
+            } else {
+                "Stop project work after confirmation".to_owned()
+            },
             &["cancel", "terminate"],
             None,
-            runtime_unavailable.clone(),
+            if no_project {
+                project_unavailable()
+            } else {
+                runtime_unavailable.clone()
+            },
         ),
     ]
 }
@@ -456,9 +539,9 @@ fn project_actions() -> Vec<PaletteResult> {
     vec![PaletteResult::new(
         PaletteResultId::Command(PaletteCommandId::OpenProject),
         "Projects",
-        "Open project…".to_owned(),
+        "Open folder".to_owned(),
         "Choose a project folder".to_owned(),
-        &["browse", "folder"],
+        &["browse", "folder", "open", "new", "project"],
         None,
         Availability::Available,
     )]
@@ -469,7 +552,24 @@ fn navigation_actions(
     selected_seat_exists: bool,
     selected_seat: Option<&AppSeat>,
 ) -> Vec<PaletteResult> {
-    let mut actions = vec![
+    let no_project = snapshot.screen == crate::fixtures::AppScreen::NoProject;
+    let mut actions = palette_navigation_actions(no_project);
+    actions.extend(palette_project_actions(
+        snapshot,
+        selected_seat_exists,
+        selected_seat,
+        no_project,
+    ));
+    actions.extend(settings_palette_actions());
+    if !selected_seat_exists && !no_project {
+        actions
+            .retain(|item| item.id != PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat));
+    }
+    actions
+}
+
+fn palette_navigation_actions(no_project: bool) -> Vec<PaletteResult> {
+    vec![
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::OpenHull),
             "Navigation",
@@ -492,10 +592,18 @@ fn navigation_actions(
             PaletteResultId::Command(PaletteCommandId::OpenRoutines),
             "Navigation",
             "Go to Routines".to_owned(),
-            "Open this project's routines".to_owned(),
+            if no_project {
+                NO_PROJECT_REASON.to_owned()
+            } else {
+                "Open this project's routines".to_owned()
+            },
             &["routines", "automations", "schedule"],
             None,
-            Availability::Available,
+            if no_project {
+                Availability::Unavailable(NO_PROJECT_REASON.to_owned())
+            } else {
+                Availability::Available
+            },
         ),
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::OpenUserModel),
@@ -506,14 +614,30 @@ fn navigation_actions(
             None,
             Availability::Available,
         ),
+    ]
+}
+
+fn palette_project_actions(
+    snapshot: &AppSnapshot,
+    selected_seat_exists: bool,
+    selected_seat: Option<&AppSeat>,
+    no_project: bool,
+) -> Vec<PaletteResult> {
+    vec![
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::NextSeatNeedingYou),
             "Actions",
             "Go to next seat that needs you".to_owned(),
-            "Move to the next waiting or failed seat".to_owned(),
+            if no_project {
+                NO_PROJECT_REASON.to_owned()
+            } else {
+                "Move to the next waiting or failed seat".to_owned()
+            },
             &["waiting", "failed", "attention"],
             None,
-            if snapshot.seats.iter().any(|seat| {
+            if no_project {
+                Availability::Unavailable(NO_PROJECT_REASON.to_owned())
+            } else if snapshot.seats.iter().any(|seat| {
                 matches!(
                     seat.status,
                     crate::fixtures::AppSeatStatus::Waiting
@@ -529,10 +653,18 @@ fn navigation_actions(
             PaletteResultId::Command(PaletteCommandId::FocusSeatList),
             "Actions",
             "Focus seat list".to_owned(),
-            "Return to the project seat roster".to_owned(),
+            if no_project {
+                NO_PROJECT_REASON.to_owned()
+            } else {
+                "Return to the project seat roster".to_owned()
+            },
             &["seats", "roster"],
             None,
-            Availability::Available,
+            if no_project {
+                Availability::Unavailable(NO_PROJECT_REASON.to_owned())
+            } else {
+                Availability::Available
+            },
         ),
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::ToggleSidebar),
@@ -547,10 +679,16 @@ fn navigation_actions(
             PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat),
             "Actions",
             "Open seat".to_owned(),
-            selected_seat.map_or_else(|| "Selected seat".to_owned(), |seat| seat.name.clone()),
+            if no_project {
+                NO_PROJECT_REASON.to_owned()
+            } else {
+                selected_seat.map_or_else(|| "Selected seat".to_owned(), |seat| seat.name.clone())
+            },
             &["selected", "detail"],
             None,
-            if selected_seat_exists {
+            if no_project {
+                Availability::Unavailable(NO_PROJECT_REASON.to_owned())
+            } else if selected_seat_exists {
                 Availability::Available
             } else if snapshot.screen == crate::fixtures::AppScreen::NoSeats {
                 Availability::Unavailable("No seats in this project".to_owned())
@@ -558,13 +696,7 @@ fn navigation_actions(
                 Availability::Unavailable("Select a seat first".to_owned())
             },
         ),
-    ];
-    actions.extend(settings_palette_actions());
-    if !selected_seat_exists {
-        actions
-            .retain(|item| item.id != PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat));
-    }
-    actions
+    ]
 }
 
 fn settings_palette_actions() -> [PaletteResult; 2] {
@@ -774,14 +906,18 @@ pub(super) fn visible_results(
     recent_seats: &[String],
 ) -> Vec<PaletteResult> {
     if query.trim().is_empty() {
-        let priority = [
+        let mut priority = Vec::with_capacity(7);
+        if is_no_project(items) {
+            priority.push(PaletteCommandId::OpenProject);
+        }
+        priority.extend([
             PaletteCommandId::HandBackControl,
             PaletteCommandId::TakeControl,
             PaletteCommandId::OpenSelectedSeat,
             PaletteCommandId::NextSeatNeedingYou,
             PaletteCommandId::ToggleSidebar,
             PaletteCommandId::OpenProjectSwitcher,
-        ];
+        ]);
         let defaults = priority
             .iter()
             .filter_map(|id| {
@@ -830,6 +966,18 @@ pub(super) fn visible_results(
     }
 
     let mut results = rank_results(items, query);
+    if is_no_project(items)
+        && let Some(open_folder) = results
+            .iter()
+            .position(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenProject))
+        && let Some(first_unavailable) = results
+            .iter()
+            .position(|item| !item.availability.is_available())
+        && open_folder > first_unavailable
+    {
+        let item = results.remove(open_folder);
+        results.insert(first_unavailable, item);
+    }
     if results.is_empty() {
         results.push(PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::ClearSearch),
@@ -843,6 +991,16 @@ pub(super) fn visible_results(
     }
     append_registry_status_rows(&mut results, items);
     results
+}
+
+fn is_no_project(items: &[PaletteResult]) -> bool {
+    items.iter().any(|item| {
+        item.id == PaletteResultId::Command(PaletteCommandId::NewWork)
+            && matches!(
+                &item.availability,
+                Availability::Unavailable(reason) if reason == NO_PROJECT_REASON
+            )
+    })
 }
 
 fn append_registry_status_rows(results: &mut Vec<PaletteResult>, items: &[PaletteResult]) {
