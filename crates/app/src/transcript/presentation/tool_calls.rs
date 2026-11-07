@@ -242,7 +242,11 @@ pub(in crate::transcript) fn tool_result_details_text(result: Option<&ToolResult
             }
         }
         hull_core::ToolOutcome::Error { code, message } => {
-            format!("Error: {}", visible_tool_error(code, message))
+            if let Some(summary) = super::pre_tool_use_error_summary(code, message) {
+                format!("Error: {summary}")
+            } else {
+                format!("Error: {}", visible_tool_error(code, message))
+            }
         }
         hull_core::ToolOutcome::Denied { .. } => {
             tool_denial_message(result).unwrap_or_else(|| "Tool denied".to_owned())

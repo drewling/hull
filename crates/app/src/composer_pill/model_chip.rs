@@ -47,6 +47,7 @@ fn model_trigger(
         } else {
             theme.border
         })
+        .focus_visible(|style| style.border_color(theme.focus))
         .dropdown_caret(true)
         .tab_stop(false)
 }
