@@ -3,7 +3,7 @@ use super::{
     ProjectRelativePath, Scope, SeatId, SeatLifecycleState, SourceRevision, Store, StoreError,
     Timestamp, append_event, current_cursor, next_aggregate_version, timestamp_text,
 };
-use rusqlite::{Transaction, TransactionBehavior, params};
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
 pub(super) fn initialize_seat_lifecycle(
@@ -49,6 +49,20 @@ pub(super) fn seat_lifecycle_state_text(state: SeatLifecycleState) -> &'static s
         SeatLifecycleState::Awake => "awake",
         SeatLifecycleState::IdlePending => "idle_pending",
         SeatLifecycleState::Dormant => "dormant",
+    }
+}
+
+pub(super) fn validate_hull_lead_seat(transaction: &Transaction<'_>) -> Result<(), StoreError> {
+    let seat: Option<(Option<String>, String)> = transaction
+        .query_row(
+            "SELECT project_id,role FROM seats WHERE id=?1",
+            [SeatId::HULL_LEAD.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    match seat {
+        Some((None, role)) if role == "lead" => Ok(()),
+        _ => Err(StoreError::WrongOwner),
     }
 }
 
