@@ -39,7 +39,6 @@ fn close_queue_item_commits_terminal_reason_without_successor_or_wake() {
             item,
             owner,
             QueueItemCloseReason::Completed,
-            owner,
         )
         .unwrap();
     assert_eq!(receipt.first_cursor, receipt.last_cursor);
@@ -84,7 +83,6 @@ fn close_queue_item_commits_terminal_reason_without_successor_or_wake() {
             other_item,
             owner,
             QueueItemCloseReason::HandedOff,
-            owner,
         ),
         Err(StoreError::InvalidCloseSuccessor)
     ));
@@ -107,7 +105,6 @@ fn close_queue_item_commits_terminal_reason_without_successor_or_wake() {
             other_item,
             owner,
             QueueItemCloseReason::Cancelled,
-            owner,
         )
         .unwrap();
     let cancellation_event = store.events_after(project, before_other, 10).unwrap();
