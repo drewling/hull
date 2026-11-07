@@ -2,9 +2,9 @@ use super::{
     CreateDecisionForRunInput, CreateDecisionInput, load_blocker_pin, save_snapshot,
     validate_linked_work,
 };
-use crate::{CommitReceipt, Store, StoreError};
+use crate::{Store, StoreError};
 use hull_core::{
-    Actor, AggregateId, AttemptId, CommandId, ContentHash, DecisionBlockerPin, DecisionHopState,
+    Actor, AggregateId, AttemptId, CommandId, DecisionBlockerPin, DecisionHopState,
     DecisionQuestionKind, DecisionRevision, DecisionSnapshot, DecisionState, DomainEvent,
     ProjectId, QueueItemId, RunId, TaskId,
 };
@@ -13,14 +13,14 @@ use rusqlite::{OptionalExtension, Transaction, TransactionBehavior};
 pub(super) fn create_decision(
     store: &Store,
     input: &CreateDecisionInput,
-) -> Result<CommitReceipt, StoreError> {
+) -> Result<(), StoreError> {
     create_decision_inner(store, input, None)
 }
 
 pub(super) fn create_decision_for_run(
     store: &Store,
     input: CreateDecisionForRunInput,
-) -> Result<CommitReceipt, StoreError> {
+) -> Result<(), StoreError> {
     let project = store.with_connection(|connection| {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
         let project =
@@ -42,31 +42,13 @@ fn create_decision_inner(
     store: &Store,
     input: &CreateDecisionInput,
     run_binding: Option<(RunId, AttemptId, ProjectId)>,
-) -> Result<CommitReceipt, StoreError> {
-    let hash = match run_binding {
-        Some((run, attempt, _)) => crate::payload_hash(
-            "create_decision_for_run",
-            &(run, attempt, input.actor, input.fence, &input.request),
-        )?,
-        None => crate::payload_hash(
-            "create_decision",
-            &(input.actor, input.fence, &input.request),
-        )?,
-    };
+) -> Result<(), StoreError> {
     store.with_connection(|connection| {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if let Some(binding) = run_binding {
             validate_run_decision_authority(&transaction, binding, input)?;
         }
-        if let Some(receipt) = crate::replay_receipt(&transaction, input.command_id, &hash)? {
-            return Ok(receipt);
-        }
-        persist_decision_create(
-            transaction,
-            input,
-            &hash,
-            run_binding.map(|(run, _, _)| run),
-        )
+        persist_decision_create(transaction, input, run_binding.map(|(run, _, _)| run))
     })
 }
 
@@ -122,9 +104,8 @@ fn validate_run_decision_authority(
 fn persist_decision_create(
     transaction: Transaction<'_>,
     input: &CreateDecisionInput,
-    hash: &ContentHash,
     source_run: Option<RunId>,
-) -> Result<CommitReceipt, StoreError> {
+) -> Result<(), StoreError> {
     let request = &input.request;
     let decision_exists: bool = transaction.query_row(
         "SELECT EXISTS(SELECT 1 FROM decision_snapshots WHERE decision_id=?1)",
@@ -210,16 +191,8 @@ fn persist_decision_create(
         },
     )?;
     save_snapshot(&transaction, &snapshot, cursor)?;
-    let receipt = CommitReceipt {
-        command_id: input.command_id,
-        first_cursor: Some(cursor),
-        last_cursor: Some(cursor),
-        task: request.origin.task,
-        queue_item: request.origin.obligation,
-    };
-    crate::save_receipt(&transaction, hash, &receipt)?;
     transaction.commit()?;
-    Ok(receipt)
+    Ok(())
 }
 
 fn block_source_obligation(
