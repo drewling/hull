@@ -1,0 +1,340 @@
+use super::{
+    Role, Theme, ToolCallId, TranscriptCodeScrollControl, TranscriptCopyTarget,
+    TranscriptMessageKey, TranscriptToolPairs, TranscriptView, Window, div, point, px,
+};
+use gpui::ScrollHandle;
+use gpui::prelude::*;
+use std::collections::{HashMap, HashSet};
+
+#[derive(Debug, Eq, PartialEq)]
+pub(in crate::transcript) enum TranscriptSegment {
+    Text(String),
+    Code(String),
+}
+
+pub(in crate::transcript) fn transcript_segments(text: &str) -> Vec<TranscriptSegment> {
+    let lines: Vec<_> = text.split_inclusive('\n').collect();
+    let mut segments = Vec::new();
+    let mut plain_text = String::new();
+    let mut index = 0;
+
+    while index < lines.len() {
+        let Some((marker, fence_length)) = opening_fence(lines[index]) else {
+            plain_text.push_str(lines[index]);
+            index += 1;
+            continue;
+        };
+
+        let mut code = String::new();
+        let mut closing = index + 1;
+        while closing < lines.len() && !closing_fence(lines[closing], marker, fence_length) {
+            code.push_str(lines[closing]);
+            closing += 1;
+        }
+        if closing == lines.len() {
+            plain_text.push_str(&lines[index..].concat());
+            break;
+        }
+
+        if !plain_text.is_empty() {
+            segments.push(TranscriptSegment::Text(std::mem::take(&mut plain_text)));
+        }
+        if code.ends_with("\r\n") {
+            code.truncate(code.len() - 2);
+        } else if code.ends_with('\n') {
+            code.truncate(code.len() - 1);
+        }
+        segments.push(TranscriptSegment::Code(code));
+        index = closing + 1;
+    }
+
+    if !plain_text.is_empty() {
+        segments.push(TranscriptSegment::Text(plain_text));
+    }
+    if segments.is_empty() {
+        segments.push(TranscriptSegment::Text(text.to_owned()));
+    }
+    segments
+}
+
+fn opening_fence(line: &str) -> Option<(u8, usize)> {
+    let line = line.trim_end_matches('\n').trim_end_matches('\r');
+    let indentation = line.bytes().take_while(|byte| *byte == b' ').count();
+    if indentation > 3 {
+        return None;
+    }
+    let remainder = &line[indentation..];
+    let marker = *remainder.as_bytes().first()?;
+    if marker != b'`' && marker != b'~' {
+        return None;
+    }
+    let fence_length = remainder.bytes().take_while(|byte| *byte == marker).count();
+    if fence_length < 3 || (marker == b'`' && remainder[fence_length..].contains('`')) {
+        return None;
+    }
+    Some((marker, fence_length))
+}
+
+fn closing_fence(line: &str, marker: u8, opening_length: usize) -> bool {
+    let line = line.trim_end_matches('\n').trim_end_matches('\r');
+    let indentation = line.bytes().take_while(|byte| *byte == b' ').count();
+    if indentation > 3 {
+        return false;
+    }
+    let remainder = &line[indentation..];
+    let closing_length = remainder.bytes().take_while(|byte| *byte == marker).count();
+    closing_length >= opening_length && remainder[closing_length..].trim().is_empty()
+}
+
+pub(super) struct TranscriptRenderContext<'a> {
+    pub(super) theme: &'a Theme,
+    pub(super) weak: &'a gpui::WeakEntity<TranscriptView>,
+    pub(super) copied_target: Option<TranscriptCopyTarget>,
+    pub(super) code_scroll_controls: &'a HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>,
+    pub(super) expanded_message_details: &'a HashSet<TranscriptMessageKey>,
+    pub(super) expanded_tool_calls: &'a HashSet<(TranscriptMessageKey, ToolCallId)>,
+    pub(super) tool_pairs: &'a TranscriptToolPairs,
+    pub(super) window: &'a Window,
+}
+
+pub(super) fn render_message_content(
+    key: TranscriptMessageKey,
+    body: &str,
+    role: &str,
+    context: &TranscriptRenderContext<'_>,
+) -> gpui::Div {
+    let mut message_content = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(crate::theme::spacing::SM));
+    let mut code_index = 0;
+    let mut text_index = 0;
+    let key_suffix = key.suffix();
+    for segment in transcript_segments(body) {
+        match segment {
+            TranscriptSegment::Text(text) if !text.is_empty() && role == "Assistant" => {
+                message_content =
+                    message_content.child(div().w_full().child(crate::components::markdown_text(
+                        format!("transcript-markdown-{key_suffix}-{text_index}"),
+                        text,
+                        context.theme,
+                        false,
+                    )));
+                text_index += 1;
+            }
+            TranscriptSegment::Text(text) if !text.is_empty() => {
+                message_content = message_content.child(
+                    div()
+                        .w_full()
+                        .text_size(px(crate::theme::BODY_SIZE))
+                        .text_color(context.theme.text)
+                        .child(text),
+                );
+            }
+            TranscriptSegment::Text(_) => {}
+            TranscriptSegment::Code(code) => {
+                message_content =
+                    message_content.child(render_code_block(key, code_index, code, role, context));
+                code_index += 1;
+            }
+        }
+    }
+    message_content
+}
+
+fn render_code_block(
+    key: TranscriptMessageKey,
+    code_index: usize,
+    code: String,
+    role: &str,
+    context: &TranscriptRenderContext<'_>,
+) -> gpui::Div {
+    let suffix = key.suffix();
+    let target = TranscriptCopyTarget::Code {
+        message: key,
+        index: code_index,
+    };
+    let copied = context.copied_target == Some(target);
+    let id = format!("transcript-code-copy-{suffix}-{code_index}");
+    let copy_action = crate::components::copy_button(
+        id,
+        code_copy_accessibility_label(role, code_index),
+        code.clone(),
+        copied,
+        context.theme,
+        {
+            let weak = context.weak.clone();
+            move |_, cx| {
+                let _ = weak.update(cx, |this, cx| this.show_copied(target, cx));
+            }
+        },
+    );
+    let scroll = context.code_scroll_controls.get(&target);
+    let code_view = render_code_viewport(key, code_index, role, code, scroll, context);
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(crate::theme::spacing::XS))
+        .rounded(px(crate::theme::CONTROL_RADIUS))
+        .bg(context.theme.raised)
+        .px(px(crate::theme::spacing::MD))
+        .py(px(crate::theme::spacing::SM))
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_size(px(crate::theme::META_SIZE))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(context.theme.text_muted)
+                        .child("Code"),
+                )
+                .child(copy_action),
+        )
+        .child(code_view)
+}
+
+fn code_region_accessibility_label(role: &str, code_index: usize) -> String {
+    format!("Code block {} from {role}", code_index + 1)
+}
+
+fn render_code_viewport(
+    key: TranscriptMessageKey,
+    code_index: usize,
+    role: &str,
+    code: String,
+    control: Option<&TranscriptCodeScrollControl>,
+    context: &TranscriptRenderContext<'_>,
+) -> gpui::Div {
+    let suffix = key.suffix();
+    let viewport = div()
+        .id(format!("transcript-code-scroll-{suffix}-{code_index}"))
+        .w_full()
+        .overflow_x_scroll()
+        .restrict_scroll_to_axis()
+        .whitespace_nowrap()
+        .text_size(px(crate::theme::BODY_SIZE))
+        .font_family("monospace")
+        .text_color(context.theme.text);
+    let viewport = if let Some(control) = control {
+        let focus = &control.focus;
+        let border_color = if focus.is_focused(context.window) {
+            context.theme.focus
+        } else {
+            context.theme.border
+        };
+        let scroll_handle = control.scroll.clone();
+        viewport
+            .track_scroll(&control.scroll)
+            .track_focus(focus)
+            .tab_stop(true)
+            .role(gpui::Role::Group)
+            .aria_label(code_region_accessibility_label(role, code_index))
+            .aria_description("Use Left and Right Arrow keys to scroll this code block.")
+            .border_1()
+            .border_color(border_color)
+            .on_key_down(move |event, window, cx| {
+                scroll_code_viewport(event, &scroll_handle, window, cx);
+            })
+            .child(code)
+            .into_any_element()
+    } else {
+        viewport.child(code).into_any_element()
+    };
+    div().w_full().child(viewport)
+}
+
+fn scroll_code_viewport(
+    event: &gpui::KeyDownEvent,
+    scroll: &ScrollHandle,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    let max_offset = scroll.max_offset().x;
+    if max_offset <= px(0.) {
+        return;
+    }
+    let current = scroll.offset();
+    let Some(next_x) = next_code_scroll_offset(
+        event.keystroke.key.as_str(),
+        current.x,
+        max_offset,
+        px(crate::theme::BODY_SIZE * 4.),
+    ) else {
+        return;
+    };
+    scroll.set_offset(point(next_x, current.y));
+    window.prevent_default();
+    cx.stop_propagation();
+}
+
+fn next_code_scroll_offset(
+    key: &str,
+    current: gpui::Pixels,
+    max_offset: gpui::Pixels,
+    step: gpui::Pixels,
+) -> Option<gpui::Pixels> {
+    let leftmost = -max_offset;
+    match key {
+        "left" => {
+            let next = current + step;
+            Some(if next > px(0.) { px(0.) } else { next })
+        }
+        "right" => {
+            let next = current - step;
+            Some(if next < leftmost { leftmost } else { next })
+        }
+        "home" => Some(px(0.)),
+        "end" => Some(leftmost),
+        _ => None,
+    }
+}
+
+pub(super) fn message_copy_accessibility_label(role: &str, sequence: u64) -> String {
+    format!("Copy message {sequence} from {role}")
+}
+
+fn code_copy_accessibility_label(role: &str, code_index: usize) -> String {
+    format!("Copy code block {} from {role}", code_index + 1)
+}
+
+pub(super) fn render_provisional(text: &str, theme: &Theme) -> gpui::Div {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .px_4()
+        .py_3()
+        .border_b_1()
+        .border_color(theme.border)
+        .child(
+            div()
+                .text_size(px(12.))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(theme.text_muted)
+                .child("Assistant · responding"),
+        )
+        .child(
+            div()
+                .w_full()
+                .text_size(px(13.))
+                .text_color(theme.text)
+                .child(text.to_owned()),
+        )
+}
+
+pub(super) fn role_label(role: Role) -> &'static str {
+    match role {
+        Role::System => "System",
+        Role::User => "You",
+        Role::Assistant => "Assistant",
+        Role::Tool => "Tool",
+    }
+}
