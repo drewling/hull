@@ -134,7 +134,7 @@ impl Store {
             };
 
             let mut statement = transaction.prepare(
-            "SELECT t.sequence,t.message_json,
+                "SELECT t.sequence,t.message_json,
                         (SELECT json_extract(e.payload,'$.occurred_at')
                          FROM events e
                          WHERE e.project_id=?1
