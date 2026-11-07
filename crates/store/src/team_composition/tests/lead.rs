@@ -3,7 +3,6 @@ use super::*;
 struct LeadRunAuthority {
     run: RunId,
     attempt: hull_core::AttemptId,
-    fence: OwnerFence,
 }
 
 fn lead_run_authority(store: &Store, project: ProjectId, lead: SeatId) -> LeadRunAuthority {
@@ -18,15 +17,14 @@ fn lead_run_authority(store: &Store, project: ProjectId, lead: SeatId) -> LeadRu
             lead,
         )
         .unwrap();
-    let fence = store
+    let _owner = store
         .acquire_owner(
             project,
             lead,
             "lead-authority-test",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
         )
-        .unwrap()
-        .fence;
+        .unwrap();
     let source_revision = hull_core::SourceRevision::new(
         hull_core::ProjectRelativePath::new("instructions.md").unwrap(),
         hull_core::ContentHash::sha256(b"instructions"),
@@ -56,11 +54,7 @@ fn lead_run_authority(store: &Store, project: ProjectId, lead: SeatId) -> LeadRu
             None,
         )
         .unwrap();
-    LeadRunAuthority {
-        run,
-        attempt,
-        fence,
-    }
+    LeadRunAuthority { run, attempt }
 }
 
 fn create_lead_project(store: &Store, project: ProjectId, lead: SeatId) {
@@ -102,7 +96,7 @@ fn revoked_lead_cannot_mutate_pod_after_effect_intent() {
             hull_core::ToolCallId::new(),
             "project.create_pod",
             hull_core::ContentHash::sha256(br#"{"name":"Late pod"}"#),
-            authority.fence,
+            lead,
             project,
         )
         .unwrap();
@@ -119,7 +113,7 @@ fn revoked_lead_cannot_mutate_pod_after_effect_intent() {
                 actor: Actor::Seat(lead),
             },
             authority.run,
-            authority.fence,
+            lead,
         ),
         Err(StoreError::ProjectLeadUnavailable)
     ));
@@ -144,7 +138,7 @@ fn lead_mission_creation_replays_after_store_reopen() {
             hull_core::ToolCallId::new(),
             "project.create_mission",
             hull_core::ContentHash::sha256(br#"{"name":"Lead mission"}"#),
-            authority.fence,
+            lead,
             project,
         )
         .unwrap();
@@ -157,15 +151,15 @@ fn lead_mission_creation_replays_after_store_reopen() {
         done_condition: None,
     };
     let mission_receipt = store
-        .create_mission_for_lead(mission_input.clone(), authority.run, authority.fence)
+        .create_mission_for_lead(mission_input.clone(), authority.run, lead)
         .unwrap();
     let run = authority.run;
-    let fence = authority.fence;
+    let seat = lead;
     drop(store);
     let store = Store::open(&store_path).unwrap();
     assert_eq!(
         store
-            .create_mission_for_lead(mission_input.clone(), run, fence)
+            .create_mission_for_lead(mission_input.clone(), run, seat)
             .unwrap(),
         mission_receipt
     );
@@ -176,7 +170,7 @@ fn lead_mission_creation_replays_after_store_reopen() {
                 ..mission_input.clone()
             },
             run,
-            fence,
+            seat,
         ),
         Err(StoreError::CommandPayloadConflict)
     ));
@@ -203,7 +197,7 @@ fn lead_mission_creation_replays_after_store_reopen() {
                 done_condition: None,
             },
             run,
-            fence,
+            seat,
         ),
         Err(StoreError::ProjectLeadUnavailable)
     ));
@@ -218,7 +212,7 @@ fn lead_mission_creation_replays_after_store_reopen() {
 }
 
 #[test]
-fn lead_slice_creation_checks_parent_fence_and_replays_with_seat_attribution() {
+fn lead_slice_creation_checks_run_owner_and_replays_with_seat_attribution() {
     let directory = tempfile::tempdir().unwrap();
     let store_path = directory.path().join("team-composition.sqlite3");
     let store = Store::open(&store_path).unwrap();
@@ -234,22 +228,23 @@ fn lead_slice_creation_checks_parent_fence_and_replays_with_seat_attribution() {
     create_test_mission(&store, project, mission, "Lead mission");
     create_test_mission(&store, other_project, other_mission, "Other mission");
     let authority = lead_run_authority(&store, project, lead);
-    assert!(
+    assert!(matches!(
         store
             .create_slice_for_lead(
                 lead_slice_input(project, mission, "Stale run slice"),
                 RunId::new(),
-                authority.fence,
+                lead,
             )
-            .is_err()
-    );
+            .unwrap_err(),
+        StoreError::RunNotFound
+    ));
     let input = lead_slice_input(project, mission, "Lead slice");
     let receipt = store
-        .create_slice_for_lead(input.clone(), authority.run, authority.fence)
+        .create_slice_for_lead(input.clone(), authority.run, lead)
         .unwrap();
     assert_eq!(
         store
-            .create_slice_for_lead(input.clone(), authority.run, authority.fence)
+            .create_slice_for_lead(input.clone(), authority.run, lead)
             .unwrap(),
         receipt
     );
@@ -260,7 +255,7 @@ fn lead_slice_creation_checks_parent_fence_and_replays_with_seat_attribution() {
                 ..input.clone()
             },
             authority.run,
-            authority.fence,
+            lead,
         ),
         Err(StoreError::CommandPayloadConflict)
     ));
@@ -268,7 +263,7 @@ fn lead_slice_creation_checks_parent_fence_and_replays_with_seat_attribution() {
         store.create_slice_for_lead(
             lead_slice_input(other_project, other_mission, "Foreign slice"),
             authority.run,
-            authority.fence,
+            lead,
         ),
         Err(StoreError::ProjectLeadUnavailable)
     ));
@@ -282,12 +277,12 @@ fn lead_slice_creation_checks_parent_fence_and_replays_with_seat_attribution() {
     assert_eq!(event.actor, Actor::Seat(lead));
 
     let run = authority.run;
-    let fence = authority.fence;
+    let seat = lead;
     drop(store);
     let store = Store::open(&store_path).unwrap();
     assert_eq!(
         store
-            .create_slice_for_lead(input.clone(), run, fence)
+            .create_slice_for_lead(input.clone(), run, seat)
             .unwrap(),
         receipt
     );
@@ -295,7 +290,7 @@ fn lead_slice_creation_checks_parent_fence_and_replays_with_seat_attribution() {
         .revoke_project_lead(CommandId::new(), project, lead)
         .unwrap();
     assert!(matches!(
-        store.create_slice_for_lead(lead_slice_input(project, mission, "Late slice"), run, fence),
+        store.create_slice_for_lead(lead_slice_input(project, mission, "Late slice"), run, seat),
         Err(StoreError::ProjectLeadUnavailable)
     ));
 }
@@ -336,7 +331,7 @@ fn lead_slice_creation_rejects_mission_from_another_project() {
                 name: "Foreign mission slice".to_owned(),
             },
             authority.run,
-            authority.fence,
+            lead,
         ),
         Err(StoreError::MissionNotFound)
     ));
