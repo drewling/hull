@@ -2,7 +2,7 @@ use futures_util::stream;
 use hull_core::{
     Actor, ArtifactRef, AttemptId, CommandId, ContentBlock, ContentHash, Message, MessageId,
     MissionId, ProjectId, ProjectRelativePath, ProviderCallId, QueueItemId, Role, RunId, Scope,
-    SeatId, SliceId, SourceRevision, TaskId, Timestamp, TokenUsage,
+    SeatId, SliceId, SourceRevision, TaskId, TokenUsage,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderError,

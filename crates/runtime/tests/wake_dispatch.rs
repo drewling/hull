@@ -353,7 +353,7 @@ async fn wake_dispatch_uses_authored_input_and_admits_generation() {
     let startup = h.runtime.startup_snapshot(h.project, 100).await.unwrap();
     assert_eq!(startup.runs.len(), 1);
     assert_eq!(startup.runs[0].context.task, h.task);
-    assert_eq!(startup.runs[0].context.owner.seat, h.target);
+    assert_eq!(startup.runs[0].context.owner, h.target);
     let transcript = h
         .runtime
         .transcript_content_page(h.project, startup.runs[0].context.run, None, 8, 4096)
