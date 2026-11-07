@@ -33,7 +33,7 @@ Running App first-use evidence (5 Nov 2026): `hull-app` was built from `core.imp
 ## Open gaps
 
 
-- Prove CLI-authored input is visible in the durable transcript page and verify the matching App path. The current Runtime check proves the task-input artifact and follow-up request only; it does not prove transcript-page visibility or App behavior.
+- Prove CLI-authored input is visible in the durable transcript page and verify the matching App path. The Runtime seat-message regression now proves the committed user message is readable from `transcript_content_page` after reopening Runtime; CLI command wiring and the matching running-App path remain unproven.
 - Prove skill and command behavior through the running App with the same fixture used by CLI, including failed skill-load recovery and App expansion of arguments/file context. The 5 Nov run shows the simple skill and command paths, one malformed-definition diagnostic, and command recovery only; it does not establish CLI parity or the remaining contract.
 - Complete remaining built-in operation dispatch and cross-surface parsing/argument proof. `/undo` now dispatches to the existing CLI seat operation; `/clear` and `/model` remain unavailable here, `/init` is preview-only, and this increment does not prove app dispatch or full operation support.
 
@@ -47,4 +47,4 @@ CLI real-model run (4 Nov 2026, `hull` built 19:26 CST from staging `3ede33c98`,
 
 Precedence run (4 Nov 2026, same `hull` 19:26 CST, scratch store `smk67`): the same skill name `alpha` in project `.agents/skills` and `.claude/skills` loaded the `.agents` copy. Two project skills both named `gamma` (`.claude/skills/gamma`, `.agents/skills/gamma2`) loaded the `.agents` one and the skill index listed one `gamma` entry. No duplicate-definition diagnostic with path and reason reached the model or the transcript, which GOAL-V2 asks for. Project-over-user precedence was not run. No SPEC box ticked: the box also needs the App path, restart discovery, the built-ins, and the diagnostics.
 
-Runtime follow-up (5 Nov 2026): the bounded model-facing skill index now lists definition diagnostic source paths and reasons for malformed and shadowed duplicates. Runtime tests cover both diagnostic cases and verify skill bodies are not exposed. This improves model visibility only; Slice 01 acceptance and the open app/CLI proof gaps above remain unresolved. No SPEC box ticked.
+Runtime follow-up (7 Nov 2026): `user_seat_message_uses_generate_admission_and_replays_once` now checks that the exact admitted user message appears in `transcript_content_page` after Runtime is reopened. `cargo fmt --check` and `cargo test -p hull-runtime --lib user_seat_message_uses_generate_admission_and_replays_once` passed. This uses a fixture provider and direct Runtime delivery call; it does not prove CLI command wiring, the running App path, command expansion, real-model behavior, or Slice 01 acceptance. No SPEC box ticked.

@@ -141,4 +141,15 @@ async fn user_seat_message_uses_generate_admission_and_replays_once() {
     .unwrap();
     let transcript = reloaded_runtime.load_transcript_history(run).await.unwrap();
     assert!(transcript.iter().any(|turn| turn == &expected_message));
+    let transcript_page = reloaded_runtime
+        .transcript_content_page(project, run, None, 50, 64 * 1024)
+        .await
+        .unwrap();
+    assert!(
+        transcript_page
+            .blocks
+            .iter()
+            .any(|block| &block.message == &expected_message),
+        "the admitted user message must appear in the durable transcript page after Runtime reopens"
+    );
 }
