@@ -29,13 +29,6 @@ fn close_queue_item_commits_terminal_reason_without_successor_or_wake() {
     let created = store
         .create_task(CommandId::new(), project, task, "Finish task", item, owner)
         .unwrap();
-    let lease = acquire_owner(
-        &store,
-        project,
-        owner,
-        "holder",
-        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-    );
     let before_close = created.last_cursor.unwrap();
     let command_id = CommandId::new();
 
@@ -46,7 +39,7 @@ fn close_queue_item_commits_terminal_reason_without_successor_or_wake() {
             item,
             owner,
             QueueItemCloseReason::Completed,
-            lease.fence,
+            owner,
         )
         .unwrap();
     assert_eq!(receipt.first_cursor, receipt.last_cursor);
@@ -91,7 +84,7 @@ fn close_queue_item_commits_terminal_reason_without_successor_or_wake() {
             other_item,
             owner,
             QueueItemCloseReason::HandedOff,
-            lease.fence,
+            owner,
         ),
         Err(StoreError::InvalidCloseSuccessor)
     ));
@@ -114,7 +107,7 @@ fn close_queue_item_commits_terminal_reason_without_successor_or_wake() {
             other_item,
             owner,
             QueueItemCloseReason::Cancelled,
-            lease.fence,
+            owner,
         )
         .unwrap();
     let cancellation_event = store.events_after(project, before_other, 10).unwrap();

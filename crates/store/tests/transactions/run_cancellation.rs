@@ -26,7 +26,7 @@ fn cancelling_run_and_active_attempt_is_atomic() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (_, fence, context) = create_run(&store, project, owner);
+    let (_, seat, context) = create_run(&store, project, owner);
     let run = context.run;
     let source_revision = context.sources[0].clone();
     store.begin_run(context).unwrap();
@@ -47,11 +47,11 @@ fn cancelling_run_and_active_attempt_is_atomic() {
         )
         .unwrap();
 
-    assert_cancel_preconditions(&store, run, attempt, fence.seat);
+    assert_cancel_preconditions(&store, run, attempt, seat);
 
     let cancel_command = CommandId::new();
     store
-        .cancel_run_attempt(cancel_command, run, attempt, fence.seat)
+        .cancel_run_attempt(cancel_command, run, attempt, seat)
         .unwrap();
 
     let cancelled_events = store
@@ -79,7 +79,7 @@ fn cancelling_run_and_active_attempt_is_atomic() {
         } if event_run == run && event_attempt == attempt
     ));
     assert!(matches!(
-        store.cancel_run_attempt(CommandId::new(), run, attempt, fence.seat),
+        store.cancel_run_attempt(CommandId::new(), run, attempt, seat),
         Err(StoreError::InvalidTransition)
     ));
 }
@@ -90,7 +90,7 @@ fn cancelling_without_an_active_attempt_prevents_a_later_attempt_start() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (_, fence, context) = create_run(&store, project, owner);
+    let (_, seat, context) = create_run(&store, project, owner);
     let run = context.run;
     let route = hull_core::AttemptRouteSnapshot {
         provider: "test-provider".to_owned(),
@@ -102,12 +102,7 @@ fn cancelling_without_an_active_attempt_prevents_a_later_attempt_start() {
     store.begin_run(context).unwrap();
 
     store
-        .transition_run(
-            CommandId::new(),
-            run,
-            hull_core::RunState::Cancelled,
-            fence.seat,
-        )
+        .transition_run(CommandId::new(), run, hull_core::RunState::Cancelled, seat)
         .unwrap();
     assert!(matches!(
         store.start_attempt(run, hull_core::AttemptId::new(), route, None,),
