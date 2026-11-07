@@ -1,7 +1,8 @@
 use std::{sync::Arc, time::Duration};
 
 use gpui::{
-    Animation, AnimationExt as _, ClickEvent, FocusHandle, FontFeatures, Window, div, prelude::*, px,
+    Animation, AnimationExt as _, ClickEvent, FocusHandle, FontFeatures, Window, div, prelude::*,
+    px,
 };
 use gpui_component::{
     Sizable,
@@ -143,11 +144,7 @@ impl ComposerPill {
         }
     }
 
-    fn voice_status_messages(
-        &self,
-        theme: &Theme,
-        reduce_motion: bool,
-    ) -> Vec<gpui::AnyElement> {
+    fn voice_status_messages(&self, theme: &Theme, reduce_motion: bool) -> Vec<gpui::AnyElement> {
         let mut messages = Vec::new();
         if let Some(state) = crate::voice_controls::capture_fixture_state() {
             let mut row = div()

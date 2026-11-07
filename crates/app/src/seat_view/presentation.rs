@@ -335,7 +335,20 @@ impl SeatView {
             .map(str::to_owned)
     }
 
+    fn composer_control_feedback(&self) -> super::ControlSendFeedback {
+        control_send_feedback(
+            self.control,
+            matches!(
+                &self.seat.current_task,
+                ViewAvailability::Available(Some(_))
+            ),
+            super::unknown_run_blocks_send(&self.seat.current_run),
+            &self.seat.display_name,
+        )
+    }
+
     fn composer_pill(&mut self, window: &mut Window, cx: &mut Context<Self>) -> ComposerPill {
+        let feedback = self.composer_control_feedback();
         let (voice_state, voice_status) = self.voice_presentation(cx);
         let voice_unavailable = self.voice_model_availability.is_missing();
         self.model_picker.update(cx, |picker, cx| {
@@ -377,6 +390,7 @@ impl SeatView {
             error: self
                 .composer_error
                 .clone()
+                .or(feedback.inline_notice)
                 .or_else(|| self.active_stop_error())
                 .or_else(|| {
                     (!has_recovery_notice)
@@ -384,10 +398,7 @@ impl SeatView {
                         .flatten()
                 }),
             send_disabled_reason: Self::model_load_disabled_reason(model_picker)
-                .or_else(|| {
-                    super::unknown_run_blocks_send(&self.seat.current_run)
-                        .then(|| super::unknown_run_send_message(&self.seat.display_name))
-                })
+                .or(feedback.disabled_reason)
                 .or_else(|| {
                     self.provider_recovery
                         .as_ref()
@@ -395,11 +406,19 @@ impl SeatView {
                         .filter(|recovery| recovery.blocks_send || self.provider_recovery_busy)
                         .map(|recovery| recovery.message.clone())
                 }),
-            notice: self.composer_notice.clone().or_else(|| {
-                (!has_recovery_notice)
-                    .then(|| model_picker.notice())
-                    .flatten()
-            }),
+            notice: self
+                .composer_notice
+                .clone()
+                .or_else(|| {
+                    (!has_recovery_notice)
+                        .then(|| model_picker.notice())
+                        .flatten()
+                })
+                .or_else(|| {
+                    (!matches!(&self.seat.current_run, ViewAvailability::Unknown))
+                        .then_some(feedback.notice)
+                        .flatten()
+                }),
             progress: None,
             sending: self.composer_sending,
             model_picker_enabled: true,
