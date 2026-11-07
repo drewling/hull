@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    ContentHash, Path, ProjectRelativePath, RunContext, RuntimeError, ToolBackend, ToolCall,
+    validate_project_shell_arguments,
+};
 
 #[allow(
     clippy::too_many_lines,
@@ -202,8 +205,9 @@ pub(super) fn validate_tool_backend(
 #[cfg(test)]
 mod validation_tests {
     use super::*;
-    use hull_core::{Generation, OwnerFence, RunId, Scope, SeatId, TaskId, ToolCallId};
+    use hull_core::{Generation, OwnerFence, ProjectId, RunId, Scope, SeatId, TaskId, ToolCallId};
     use serde_json::json;
+    use std::path::PathBuf;
 
     #[test]
     fn project_edit_accepts_old_and_new_strings_above_one_mebibyte() {
