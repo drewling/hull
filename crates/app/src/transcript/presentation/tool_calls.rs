@@ -56,9 +56,6 @@ fn render_tool_call_card(
         .results
         .get(&(message_key.run(), call.id()));
     let is_hook_tool = call.name().starts_with("hull_hook.");
-    if is_hook_tool && result.is_none() {
-        return div().w_full().h(px(0.)).min_h_0();
-    }
     let (tool_name, host_name) = tool_call_card_name(call.name(), result);
     let file_details = tool_file_card_details(call, result);
     let (status, status_color) = tool_call_status(result, theme);
@@ -183,7 +180,7 @@ fn tool_call_status(result: Option<&ToolResult>, theme: &Theme) -> (&'static str
             ("Unavailable", theme.status_error)
         }
         Some(hull_core::ToolOutcome::Error { .. }) => ("Failed", theme.status_error),
-        Some(hull_core::ToolOutcome::Denied { .. }) => ("Blocked", theme.status_human),
+        Some(hull_core::ToolOutcome::Denied { .. }) => ("Denied", theme.status_waiting),
         Some(hull_core::ToolOutcome::Unknown { .. }) => ("Unavailable", theme.status_waiting),
         Some(hull_core::ToolOutcome::Cancelled) => ("Cancelled", theme.text_muted),
         None => ("Running", theme.status_waiting),
@@ -372,12 +369,27 @@ pub(in crate::transcript) fn tool_file_card_details(
         return None;
     }
 
+    let is_denied = result
+        .is_some_and(|result| matches!(result.outcome(), hull_core::ToolOutcome::Denied { .. }));
     let is_success = result
         .is_some_and(|result| matches!(result.outcome(), hull_core::ToolOutcome::Success { .. }));
-    let title = if is_write && is_success {
+    let title = if is_denied {
+        format!("Blocked: {action} {path}")
+    } else if is_write && is_success {
         format!("Wrote {path}")
     } else {
         format!("{action} {path}")
+    };
+    let preview = if is_denied {
+        result.and_then(|result| match result.outcome() {
+            hull_core::ToolOutcome::Denied { reason } if !reason.trim().is_empty() => {
+                let redacted = redact_embedded_urls(reason);
+                Some(bounded_text(&redacted, MAX_TOOL_CARD_PREVIEW_CHARS))
+            }
+            _ => None,
+        })
+    } else {
+        None
     };
     let content = if !is_success {
         None
@@ -397,20 +409,22 @@ pub(in crate::transcript) fn tool_file_card_details(
             _ => None,
         })
     };
-    let preview = content
-        .filter(|text| !text.trim().is_empty())
-        .and_then(|text| {
-            let lines = if is_write {
-                Some(text.lines().count())
-            } else {
-                read_file_preview_line_count(text)
-            }?;
-            let line_label = if lines == 1 { "line" } else { "lines" };
-            Some(bounded_text(
-                &format!("{lines} {line_label}"),
-                MAX_TOOL_CARD_PREVIEW_CHARS,
-            ))
-        });
+    let preview = preview.or_else(|| {
+        content
+            .filter(|text| !text.trim().is_empty())
+            .and_then(|text| {
+                let lines = if is_write {
+                    Some(text.lines().count())
+                } else {
+                    read_file_preview_line_count(text)
+                }?;
+                let line_label = if lines == 1 { "line" } else { "lines" };
+                Some(bounded_text(
+                    &format!("{lines} {line_label}"),
+                    MAX_TOOL_CARD_PREVIEW_CHARS,
+                ))
+            })
+    });
 
     Some(ToolFileCardDetails { title, preview })
 }
@@ -469,5 +483,26 @@ pub(in crate::transcript) fn tool_name_display(name: &str) -> (String, Option<St
         ("Unknown tool".to_owned(), None)
     } else {
         (display, host)
+    }
+}
+
+#[cfg(test)]
+mod denial_status_tests {
+    use super::*;
+
+    #[test]
+    fn denied_tool_card_uses_denied_label_and_waiting_color() {
+        let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
+        let result = ToolResult::new(
+            hull_core::ToolCallId::new(),
+            None,
+            hull_core::ToolOutcome::Denied {
+                reason: "A project rule stopped this.".to_owned(),
+            },
+        );
+
+        let (status, color) = tool_call_status(Some(&result), &theme);
+        assert_eq!(status, "Denied");
+        assert_eq!(color, theme.status_waiting);
     }
 }
