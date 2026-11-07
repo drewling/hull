@@ -239,6 +239,42 @@ fn no_project_open_folder_is_initial_keyboard_action_on_home_and_inbox(
 }
 
 #[gpui::test]
+fn routines_navigation_keeps_shared_no_project_state_without_notice(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.update(gpui_kit::init);
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let shell = cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::NoProject)),
+                },
+            )
+        });
+        shell.update(cx, |shell, cx| {
+            shell.set_destination(super::AppDestination::ProjectHome, cx);
+        });
+        PaletteActivationHarness { shell }
+    });
+
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| shell.open_routines(window, cx));
+    });
+
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert_eq!(shell.snapshot.screen, AppScreen::NoProject);
+        assert!(shell.destination == super::AppDestination::ProjectHome);
+        assert!(shell.new_work_notice.is_none());
+        assert!(shell.routines_view.is_none());
+    });
+}
+
+#[gpui::test]
 fn add_project_picker_selection_handles_the_selected_folder_without_a_runtime(
     test_cx: &mut gpui::TestAppContext,
 ) {
