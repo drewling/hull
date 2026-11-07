@@ -323,8 +323,11 @@ async fn direct_decisions_answer_only_while_waiting_and_refresh_after_answer(
         assert!(view.state.next.is_none());
     });
 
-    window.update(|_, cx| {
-        view.update(cx, super::DecisionsView::answer_selected_choice);
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.select_answer_choice(waiting_id, 0, window, cx);
+            view.answer_selected_choice(cx);
+        });
     });
     wait_until!(
         "the answer and direct-detail refresh did not settle",

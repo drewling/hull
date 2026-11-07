@@ -76,6 +76,16 @@ impl ModelPicker {
         cx: &mut Context<Self>,
     ) {
         if self.data.project() == data.project() && self.seat == seat {
+            if !self.loading
+                && !self.saving
+                && self.settings.as_ref().is_some_and(|settings| {
+                    data.model_route_settings()
+                        .is_ok_and(|current| &current != settings)
+                })
+            {
+                self.data = data;
+                self.reload(cx);
+            }
             return;
         }
         self.generation = self.generation.wrapping_add(1);
