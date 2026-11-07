@@ -1,8 +1,9 @@
 use super::{
     Arc, AtomicBool, AttemptId, CancellationToken, CommandId, ContentHash, EffectBroker, EffectId,
     Future, InvocationError, McpCall, McpError, McpSession, Ordering, Pin, ProviderError,
-    RunContext, Runtime, RuntimeError, Timestamp, ToolCall, ToolCallNoDispatchOutcome, ToolOutcome,
+    RunContext, Runtime, RuntimeError, ToolCall, ToolCallNoDispatchOutcome, ToolOutcome,
 };
+use hull_core::Timestamp;
 
 impl Runtime {
     #[allow(
