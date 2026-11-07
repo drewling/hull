@@ -105,16 +105,13 @@ fn start_run(
         ContentHash::sha256(b"pinned instructions"),
     );
     store
-        .begin_run(
-            CommandId::new(),
-            RunContext::new(
-                run,
-                task,
-                Scope::new(project, None, None).unwrap(),
-                fence,
-                vec![source.clone()],
-            ),
-        )
+        .begin_run(RunContext::new(
+            run,
+            task,
+            Scope::new(project, None, None).unwrap(),
+            owner,
+            vec![source.clone()],
+        ))
         .unwrap();
     let attempt = AttemptId::new();
     let route = AttemptRouteSnapshot {
@@ -124,9 +121,7 @@ fn start_run(
         source_revision: source,
         credential_ref: None,
     };
-    store
-        .start_attempt(CommandId::new(), run, attempt, route, fence)
-        .unwrap();
+    store.start_attempt(run, attempt, route, None).unwrap();
     (task, source_item, run, attempt, fence)
 }
 
@@ -151,7 +146,6 @@ fn seed_decision(
             task: Some(task),
             obligation: Some(obligation),
             requester,
-            requester_generation: fence.generation,
         },
         route: vec![
             DecisionRouteHop {
@@ -194,7 +188,7 @@ fn seed_decision(
             request,
         })
         .unwrap();
-    let routed = store
+    store
         .advance_decision_route(AdvanceDecisionRouteInput {
             command_id: CommandId::new(),
             decision,
@@ -205,13 +199,18 @@ fn seed_decision(
         })
         .unwrap();
     if !answer {
-        return (decision, option, routed.last_cursor.unwrap());
+        return (decision, option, store.snapshot(project).unwrap().cursor);
     }
-    let cursor = answer_decision(store, decision, option);
+    let cursor = answer_decision(store, project, decision, option);
     (decision, option, cursor)
 }
 
-fn answer_decision(store: &Store, decision: DecisionId, option: DecisionOptionId) -> EventCursor {
+fn answer_decision(
+    store: &Store,
+    project: ProjectId,
+    decision: DecisionId,
+    option: DecisionOptionId,
+) -> EventCursor {
     store
         .answer_decision(AnswerDecisionInput {
             answer: DecisionAnswer {
@@ -230,9 +229,8 @@ fn answer_decision(store: &Store, decision: DecisionId, option: DecisionOptionId
             fence: None,
             continuation_wake: None,
         })
-        .unwrap()
-        .last_cursor
-        .unwrap()
+        .unwrap();
+    store.snapshot(project).unwrap().cursor
 }
 
 fn briefing(
@@ -267,13 +265,11 @@ fn public_store_presence_is_revisioned_and_durable() {
         interval: Some(interval),
     };
 
-    let started = store.set_presence(start).unwrap();
-    let start_cursor = started.first_cursor.unwrap();
-    assert_eq!(started.first_cursor, started.last_cursor);
+    store.set_presence(start).unwrap();
     assert_eq!(store.away_policy().unwrap().revision.get(), 2);
     assert_eq!(store.away_policy().unwrap().active_interval, Some(interval));
 
-    let away_noop = store
+    store
         .set_presence(SetPresenceInput {
             command_id: CommandId::new(),
             actor: Actor::User,
@@ -282,7 +278,6 @@ fn public_store_presence_is_revisioned_and_durable() {
             interval: Some(interval),
         })
         .unwrap();
-    assert_eq!(away_noop.first_cursor, None);
     assert!(matches!(
         store.set_presence(SetPresenceInput {
             command_id: CommandId::new(),
@@ -321,15 +316,14 @@ fn public_store_presence_is_revisioned_and_durable() {
         mode: PresenceMode::Present,
         interval: Some(interval),
     };
-    let returned = store.set_presence(close).unwrap();
-    let end_cursor = returned.first_cursor.unwrap();
-    assert_eq!(returned.first_cursor, returned.last_cursor);
+    store.set_presence(close).unwrap();
     assert_eq!(store.away_policy().unwrap().mode, PresenceMode::Present);
     assert_eq!(store.away_policy().unwrap().revision.get(), 3);
     let returned_interval = store.latest_returned_away_interval().unwrap().unwrap();
     assert_eq!(returned_interval.id, interval);
-    assert_eq!(returned_interval.start_cursor, start_cursor);
-    assert_eq!(returned_interval.ended.unwrap().end_cursor, end_cursor);
+    let start_cursor = returned_interval.start_cursor;
+    let end_cursor = returned_interval.ended.unwrap().end_cursor;
+    assert!(start_cursor < end_cursor);
     assert!(matches!(
         store.set_presence(SetPresenceInput {
             command_id: CommandId::new(),
@@ -422,7 +416,7 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
     let excluded = create_project(&store, "Unapproved project");
     let owner = SeatId::new();
     let interval = AwayIntervalId::new();
-    let started = store
+    store
         .set_presence(SetPresenceInput {
             command_id: CommandId::new(),
             actor: Actor::User,
@@ -431,6 +425,7 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
             interval: Some(interval),
         })
         .unwrap();
+    let started_cursor = store.snapshot(authorized).unwrap().cursor;
 
     create_seat(&store, authorized, owner);
     let (work_task, work_item) = create_work(&store, authorized, owner);
@@ -590,11 +585,7 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
         .expect("unanswered decision remains a waiting fact");
     assert_eq!(waiting_decision.cursor, waiting_decision_cursor);
     assert!(page.items.iter().all(|item| item.project != excluded));
-    assert!(
-        page.items
-            .iter()
-            .all(|item| item.cursor > started.last_cursor.unwrap())
-    );
+    assert!(page.items.iter().all(|item| item.cursor > started_cursor));
 
     drop(store);
 

@@ -5,14 +5,14 @@ pub use hull_core::SeatModelTarget;
 pub use hull_core::SeatWorkingDirectory;
 pub use hull_core::TranscriptRecord;
 use hull_core::{
-    Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState,
-    CommandId, ContentHash, ControlHolderId, DomainEvent, EffectId,
-    EventCursor, EventEnvelope, Generation, Message, MissionId, OwnerFence, ProjectId, ProjectRelativePath,
-    QueueItemCloseReason, QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SeatModelRoute,
-    SeatModelSelection, SeatModelSelectionOutcome, SliceId, SourceRevision, TaskId, Timestamp,
-    ToolCallId, ToolOutcome, UsageRecord, UsageStatus, WakeId,
+    Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId,
+    ContentHash, ControlHolderId, DomainEvent, EffectId, EventCursor, EventEnvelope, Generation,
+    Message, MissionId, OwnerFence, ProjectId, ProjectRelativePath, QueueItemCloseReason,
+    QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SeatModelRoute, SeatModelSelection,
+    SeatModelSelectionOutcome, SliceId, SourceRevision, TaskId, Timestamp, ToolCallId, ToolOutcome,
+    UsageRecord, UsageStatus, WakeId,
 };
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -81,9 +81,7 @@ pub use decision::{
     DecisionNotificationEligibility, DecisionNotificationKind, DecisionOutboxCursor,
     DecisionOutboxPage, DecisionRecord, InterruptedRunDecisionLink, StopRunWithDecisionInput,
 };
-pub(crate) use events::{
-    append_event, append_event_with_scope, current_cursor, validate_fence, validate_fence_at,
-};
+pub(crate) use events::{append_event, append_event_with_scope, current_cursor, validate_fence};
 pub use generation_admission::{
     GenerateAdmission, GeneratePayloadHashV1, GenerateSeatModelControl, WakeGenerateAdmission,
 };
@@ -92,11 +90,9 @@ pub use host_conversation::{
     HostConversationTurnState, MAX_HOST_CONVERSATION_TEXT_BYTES,
 };
 pub(crate) use human_control::{current_human_control_revision, ensure_no_project_human_control};
-pub use lifecycle::OwnerLease;
 pub(crate) use lifecycle::parse_seat_lifecycle_state;
-pub use manual_context_compaction::{
-    ChatHistorySource, ManualCompactionSource,
-};
+pub use lifecycle::OwnerLease;
+pub use manual_context_compaction::{ChatHistorySource, ManualCompactionSource};
 /// Complete project-scoped Active-work candidates and their durable read cursor.
 pub use project_active_work::{
     PendingWorkObligations, ProjectActiveWorkCandidate, ProjectActiveWorkPage,
@@ -108,13 +104,13 @@ pub use project_definition::{
 };
 pub use project_lead::{ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState};
 pub use project_lead_work::{
-    CreateHostDelegatedProjectLeadWorkInput, CreateProjectLeadWorkInput, literal_project_name_match,
+    literal_project_name_match, CreateHostDelegatedProjectLeadWorkInput, CreateProjectLeadWorkInput,
 };
-pub use project_list_events::{MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, ProjectListChangePage};
+pub use project_list_events::{ProjectListChangePage, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE};
 pub use project_mutation::{
-    ProjectFileWriteError, ProjectMutationAfterImage, ProjectMutationCapture, ProjectMutationRound,
-    ProjectMutationSnapshot, ProjectMutationSnapshotState, ReplaceLeadSeatInstruction,
-    atomic_replace_project_file,
+    atomic_replace_project_file, ProjectFileWriteError, ProjectMutationAfterImage,
+    ProjectMutationCapture, ProjectMutationRound, ProjectMutationSnapshot,
+    ProjectMutationSnapshotState, ReplaceLeadSeatInstruction,
 };
 pub(crate) use receipts::{
     attach_work_evidence_payload_hash, complete_work_with_evidence_payload_hash, payload_hash,
@@ -123,9 +119,10 @@ pub(crate) use receipts::{
 pub(crate) use run_state::{
     attempt_state_text, is_queue_less_execution_task, load_run_context, load_unsettled_effects,
     parse_attempt_state, parse_effect_state, parse_run_state, run_state_text,
-    validate_completed_outcome_attempt_fence, validate_run_attempt_fence, validate_run_owner,
-    validate_run_owner_fence, validate_run_owner_fence_for_attempt_start,
-    validate_run_recovery_fence, validate_run_terminal_fence,
+    validate_completed_outcome_attempt_fence, validate_run_attempt_fence,
+    validate_run_attempt_owner, validate_run_owner, validate_run_owner_fence,
+    validate_run_owner_fence_for_attempt_start, validate_run_recovery_fence,
+    validate_run_terminal_fence,
 };
 pub(crate) use work_validation::{
     increment_work_revision, insert_work_evidence, load_work_artifacts, parse_queue_item_state,
@@ -150,12 +147,12 @@ pub use routine::{
 };
 pub use seat_model::{SeatModelAdmission, SeatModelSelectionReceipt};
 pub use seat_turn::SeatTurnLimit;
+use seat_view::{timestamp_text, validate_project_seat};
 pub use seat_view::{
     AcquireSeatControlInput, AcquireSeatControlResult, EnsureNativeSeatInput,
     EnsureNativeSeatReceipt, ReleaseSeatControlInput, RequestSeatControlInput, SeatControlStatus,
     SeatTranscriptRunSource,
 };
-use seat_view::{timestamp_text, validate_project_seat};
 pub use seat_working_directory::{SeatWorkingDirectoryReceipt, SetSeatWorkingDirectoryForRunInput};
 pub use team_composition::{CreatePodInput, RenamePodInput, SetSeatPodInput};
 pub use todo::{ReplaceSeatTodoPlanInput, SeatTodoPlanCommit};
@@ -166,13 +163,13 @@ pub use user_model::{
     RegisterModelSourceInput, RemoveModelSourceInput, ReplaceUserModelInput,
     SetLearningControlsInput, UserBehaviorCursor, UserModelSnapshot,
 };
-pub use wake_commands::{WakeFailure, WakeStopReason};
 pub(crate) use wake_commands::{parse_wake_failure, parse_wake_stop_reason};
+pub use wake_commands::{WakeFailure, WakeStopReason};
 pub use wake_queries::{DueWakePage, MAX_DUE_WAKE_PAGE_SIZE};
 pub use work_creation::CreateTaskWithInput;
 pub use work_outcome::{
-    MAX_WORK_OUTCOME_BYTES, MAX_WORK_OUTCOME_EVIDENCE_REFS, WorkCancellationReplayInput,
-    WorkOutcomeReplayInput,
+    WorkCancellationReplayInput, WorkOutcomeReplayInput, MAX_WORK_OUTCOME_BYTES,
+    MAX_WORK_OUTCOME_EVIDENCE_REFS,
 };
 
 const SQLITE_MIN_VERSION: i32 = 3_051_003;

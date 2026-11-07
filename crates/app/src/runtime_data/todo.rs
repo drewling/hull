@@ -100,7 +100,7 @@ mod tests {
                     run,
                     task,
                     Scope::new(project, None, None).unwrap(),
-                    fence,
+                    seat,
                     vec![source_revision.clone()],
                 ),
             )

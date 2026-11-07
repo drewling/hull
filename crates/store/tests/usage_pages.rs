@@ -2,8 +2,8 @@
 
 use super::{create_roster, start_usage_attempt};
 use hull_core::{
-    CommandId, ProjectId, Scope, SeatId, TerminalReason, Timestamp, TokenUsage, UsageRecord,
-    UsageRoute, UsageStatus,
+    CommandId, ProjectId, Scope, SeatId, TerminalReason, TokenUsage, UsageRecord, UsageRoute,
+    UsageStatus,
 };
 use hull_store::{Store, StoreError};
 use tempfile::TempDir;
@@ -40,16 +40,7 @@ fn recorded_usage_pages_preserve_unknowns_and_reject_changed_or_foreign_snapshot
     let foreign = SeatId::new();
     create_roster(&store, foreign_project, &[foreign]);
     assert_initial_page_boundaries(&store, project, seat, empty, foreign);
-    let fence = store
-        .acquire_owner(
-            project,
-            seat,
-            "usage-reader",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
-        )
-        .unwrap()
-        .fence;
-    let (run, attempt) = start_usage_attempt(&store, project, seat, fence);
+    let (run, attempt) = start_usage_attempt(&store, project, seat);
     let mut report = UsageRecord {
         report_key: "a".into(),
         run,
@@ -72,7 +63,7 @@ fn recorded_usage_pages_preserve_unknowns_and_reject_changed_or_foreign_snapshot
             report.terminal_reason = TerminalReason::Failed;
         }
         store
-            .record_usage(CommandId::new(), report.clone(), fence.seat)
+            .record_usage(CommandId::new(), report.clone(), seat)
             .unwrap();
     }
     let first = store.seat_usage_page(project, seat, None, 1).unwrap();
@@ -108,9 +99,7 @@ fn recorded_usage_pages_preserve_unknowns_and_reject_changed_or_foreign_snapshot
         cache_write: Some(0),
         cache_write_details: None,
     });
-    store
-        .record_usage(CommandId::new(), report, fence.seat)
-        .unwrap();
+    store.record_usage(CommandId::new(), report, seat).unwrap();
     assert!(matches!(
         store.seat_usage_page(project, seat, Some(&cursor), 1),
         Err(StoreError::StaleUsageCursor)

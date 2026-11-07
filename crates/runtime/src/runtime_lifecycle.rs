@@ -40,7 +40,7 @@ impl Drop for CancelWaiterGuard {
         let removed_key = same_run
             .then(|| active_runs.remove(&self.run))
             .flatten()
-            .map(|active| (active.project, active.fence.seat));
+            .map(|active| (active.project, active.owner));
         drop(active_runs);
         if let Some(key) = removed_key {
             self.inner.notify_queued_seat_messages(key);
@@ -298,14 +298,14 @@ impl Runtime {
         run: RunId,
         active: &ActiveRun,
     ) -> Result<CommandReceipt, RuntimeError> {
-        let fence = active.fence;
+        let owner = active.owner;
         let attempt = active.attempt;
         let receipt = self
             .store_call(move |store| {
                 if let Some(attempt) = attempt {
-                    store.cancel_run_attempt(command_id, run, attempt, fence)
+                    store.cancel_run_attempt(command_id, run, attempt, owner)
                 } else {
-                    store.transition_run(command_id, run, RunState::Cancelled, fence)
+                    store.transition_run(command_id, run, RunState::Cancelled, owner)
                 }
             })
             .await?;

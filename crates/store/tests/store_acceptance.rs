@@ -1,10 +1,7 @@
-use hull_core::{
-    Actor, CommandId, ContentHash, ControlHolderId, EventCursor, ProjectId, SeatControlOutcome,
-    SeatControlReason, SeatId, Timestamp,
-};
+use hull_core::{CommandId, EventCursor, ProjectId, SeatId, Timestamp};
 use hull_store::{
-    AcquireSeatControlInput, CommitReceipt, HumanControlLease, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE,
-    OwnerLease, ReleaseSeatControlInput, RequestSeatControlInput, Store, StoreError,
+    CommitReceipt, HumanControlLease, OwnerLease, Store, StoreError,
+    MAX_PROJECT_LIST_CHANGE_PAGE_SIZE,
 };
 use tempfile::TempDir;
 
@@ -67,8 +64,7 @@ fn test_set_seat_lifecycle(
     state: hull_core::SeatLifecycleState,
     last_activity_utc: Timestamp,
     source_revision: hull_core::SourceRevision,
-    fence: hull_core::OwnerFence,
-) -> Result<CommitReceipt, StoreError> {
+) -> Result<(), StoreError> {
     let snapshot = store.startup_snapshot(project, 500)?;
     let expected_control_revision = snapshot
         .human_control_leases
@@ -84,7 +80,6 @@ fn test_set_seat_lifecycle(
         state,
         last_activity_utc,
         source_revision,
-        fence,
         hull_store::LifecyclePreconditions {
             expected_snapshot_cursor: snapshot.cursor,
             expected_control_revision,
@@ -103,9 +98,8 @@ fn test_set_seat_lifecycle_checked(
     state: hull_core::SeatLifecycleState,
     last_activity_utc: Timestamp,
     source_revision: hull_core::SourceRevision,
-    fence: hull_core::OwnerFence,
     preconditions: hull_store::LifecyclePreconditions,
-) -> Result<CommitReceipt, StoreError> {
+) -> Result<(), StoreError> {
     store.set_seat_lifecycle_checked(
         command_id,
         project,
@@ -114,24 +108,23 @@ fn test_set_seat_lifecycle_checked(
         state,
         last_activity_utc,
         source_revision,
-        fence,
         preconditions,
     )
 }
 
 fn test_defer_wake(
     store: &Store,
-    command_id: CommandId,
     project: ProjectId,
     wake: hull_core::WakeId,
+    seat: SeatId,
     expected_revision: u64,
     next_attempt_at: Timestamp,
     failure: hull_store::WakeFailure,
-) -> Result<CommitReceipt, StoreError> {
+) -> Result<(), StoreError> {
     store.defer_wake(
-        command_id,
         project,
         wake,
+        seat,
         expected_revision,
         next_attempt_at,
         failure,
@@ -140,13 +133,13 @@ fn test_defer_wake(
 
 fn test_stop_wake(
     store: &Store,
-    command_id: CommandId,
     project: ProjectId,
     wake: hull_core::WakeId,
+    seat: SeatId,
     expected_revision: u64,
     reason: hull_store::WakeStopReason,
-) -> Result<CommitReceipt, StoreError> {
-    store.stop_wake(command_id, project, wake, expected_revision, reason)
+) -> Result<(), StoreError> {
+    store.stop_wake(project, wake, seat, expected_revision, reason)
 }
 
 fn test_mark_wake_delivered(
@@ -166,173 +159,6 @@ fn test_set_human_control_lease(
     lease: Option<HumanControlLease>,
 ) -> Result<CommitReceipt, StoreError> {
     store.set_human_control_lease(command_id, project, seat, expected_revision, lease)
-}
-
-fn create_control_seat(store: &Store) -> (ProjectId, SeatId) {
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    store
-        .create_project(CommandId::new(), project, "Control gate test")
-        .unwrap();
-    store
-        .create_seat(CommandId::new(), project, seat, "Control seat", "agent")
-        .unwrap();
-    (project, seat)
-}
-
-fn acquire_control(
-    store: &Store,
-    project: ProjectId,
-    seat: SeatId,
-) -> (
-    CommandId,
-    CommandId,
-    ControlHolderId,
-    CommandId,
-    ContentHash,
-) {
-    let holder = ControlHolderId::new();
-    let runtime_epoch = CommandId::new();
-    let request = CommandId::new();
-    store
-        .request_seat_control(
-            request,
-            RequestSeatControlInput {
-                project,
-                seat,
-                expected_generation: None,
-                expected_control_revision: 0,
-                actor: Actor::User,
-                holder,
-                runtime_epoch,
-            },
-        )
-        .unwrap();
-    let lease_hash = ContentHash::sha256(b"control-gate-test-lease");
-    let acquire_command = CommandId::new();
-    store
-        .acquire_seat_control(
-            acquire_command,
-            AcquireSeatControlInput {
-                project,
-                seat,
-                request,
-                expected_generation: None,
-                expected_control_revision: 1,
-                actor: Actor::User,
-                holder,
-                runtime_epoch,
-                lease_hash: lease_hash.clone(),
-                runtime_quiescent: true,
-            },
-        )
-        .unwrap();
-    (request, acquire_command, holder, runtime_epoch, lease_hash)
-}
-
-#[test]
-fn nonquiescent_control_request_is_replayed_without_granting_custody() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("control-live-block.sqlite3")).unwrap();
-    let (project, seat) = create_control_seat(&store);
-    let holder = ControlHolderId::new();
-    let runtime_epoch = CommandId::new();
-    let request = CommandId::new();
-    store
-        .request_seat_control(
-            request,
-            RequestSeatControlInput {
-                project,
-                seat,
-                expected_generation: None,
-                expected_control_revision: 0,
-                actor: Actor::User,
-                holder,
-                runtime_epoch,
-            },
-        )
-        .unwrap();
-
-    let command = CommandId::new();
-    let input = AcquireSeatControlInput {
-        project,
-        seat,
-        request,
-        expected_generation: None,
-        expected_control_revision: 1,
-        actor: Actor::User,
-        holder,
-        runtime_epoch,
-        lease_hash: ContentHash::sha256(b"must-not-become-a-control-lease"),
-        runtime_quiescent: false,
-    };
-    let blocked = store
-        .acquire_seat_control(command, input.clone())
-        .expect("live execution can durably report a blocked takeover");
-    assert_eq!(blocked.status.outcome, SeatControlOutcome::Blocked);
-    assert_eq!(
-        blocked.status.reason,
-        Some(SeatControlReason::ExecutionInFlight)
-    );
-    assert!(
-        !blocked.lease_valid,
-        "a blocked result must not grant custody"
-    );
-
-    let events = store.events_after(project, EventCursor::ZERO, 100).unwrap();
-    let replay = store.acquire_seat_control(command, input.clone()).unwrap();
-    assert_eq!(replay.status.receipt, blocked.status.receipt);
-    assert!(!replay.lease_valid);
-    assert_eq!(
-        store.events_after(project, EventCursor::ZERO, 100).unwrap(),
-        events
-    );
-}
-
-#[test]
-fn seat_control_handback_releases_durable_control_state() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("control-release.sqlite3")).unwrap();
-    let (project, seat) = create_control_seat(&store);
-    let (request, acquire_command, holder, runtime_epoch, lease_hash) =
-        acquire_control(&store, project, seat);
-    let release_command = CommandId::new();
-    let input = ReleaseSeatControlInput {
-        project,
-        seat,
-        request,
-        expected_generation: None,
-        expected_control_revision: 2,
-        actor: Actor::User,
-        holder,
-        runtime_epoch,
-        lease_hash: lease_hash.clone(),
-    };
-
-    let replayed_acquire = store
-        .acquire_seat_control(
-            acquire_command,
-            AcquireSeatControlInput {
-                project,
-                seat,
-                request,
-                expected_generation: None,
-                expected_control_revision: 1,
-                actor: Actor::User,
-                holder,
-                runtime_epoch,
-                lease_hash,
-                runtime_quiescent: true,
-            },
-        )
-        .unwrap();
-    assert!(
-        replayed_acquire.lease_valid,
-        "replayed acquisition did not retain a valid lease"
-    );
-
-    let released = store.release_seat_control(release_command, input).unwrap();
-    assert_eq!(released.outcome, SeatControlOutcome::Released);
 }
 
 #[test]
@@ -426,21 +252,15 @@ fn project_list_snapshot_and_change_pages_cover_cross_project_updates() {
 fn project_list_change_pages_reject_invalid_bounds_and_cursors() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
-    assert!(
-        store
-            .project_list_changes_after(EventCursor::ZERO, 0)
-            .is_err()
-    );
-    assert!(
-        store
-            .project_list_changes_after(EventCursor::ZERO, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE + 1)
-            .is_err()
-    );
-    assert!(
-        store
-            .project_list_changes_after(EventCursor::new(i64::MAX as u64 + 1), 1)
-            .is_err()
-    );
+    assert!(store
+        .project_list_changes_after(EventCursor::ZERO, 0)
+        .is_err());
+    assert!(store
+        .project_list_changes_after(EventCursor::ZERO, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE + 1)
+        .is_err());
+    assert!(store
+        .project_list_changes_after(EventCursor::new(i64::MAX as u64 + 1), 1)
+        .is_err());
     assert!(matches!(
         store.project_list_changes_after(EventCursor::new(1), 1),
         Err(StoreError::InvalidProjectListCursor)

@@ -5,14 +5,13 @@ use crate::{
     context_compaction::{
         CompactionLimits, CountRequest, SplitRequest, SummaryRequest, split_for_compaction,
     },
-    transcript_artifacts::ManualCompactionSummaryWriteRequest,
 };
 use hull_core::{
     AttemptId, CommandId, Message, OwnerFence, ProjectId, RunId, Scope, SeatId, TerminalReason,
     TokenUsage, UsageRecord, UsageRoute, UsageStatus,
 };
 use hull_providers::{Capability, Provider, ProviderEffort, RouteId};
-use hull_store::ManualContextCheckpointSourceSnapshot;
+use hull_store::ManualCompactionSource;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -33,7 +32,7 @@ pub struct CompactContextInput {
 struct PreparedManualCompaction {
     route: crate::Route,
     adapter: Arc<dyn Provider>,
-    source: ManualContextCheckpointSourceSnapshot,
+    source: ManualCompactionSource,
     older: Vec<Message>,
     limits: CompactionLimits,
 }
@@ -99,29 +98,16 @@ impl Runtime {
             .map(Message::id)
             .ok_or(RuntimeError::ContextCompactionUnavailable)?;
         let summary = summary.with_covered_up_to(covered_through);
-        let sequence = prepared
-            .source
-            .transcript_snapshot()
-            .high_water
-            .map_or(Some(0), |high_water| high_water.checked_add(1))
-            .ok_or(RuntimeError::ContextCompactionUnavailable)?;
-        self.persist_manual_compaction_summary(ManualCompactionSummaryWriteRequest {
-            project: input.project,
-            run: prepared.source.source_run(),
-            attempt: prepared.source.source_attempt(),
-            sequence,
-            message: summary,
-            current_owner: input.owner,
-            source_owner: prepared.source.source_attempt_owner(),
-            expected_source: prepared.source.transcript_snapshot().clone(),
-        })
+        self.persist_manual_compaction_summary(
+            prepared.source.source_run(),
+            prepared.source.source_attempt(),
+            summary,
+        )
         .await?;
 
-        let source_attempt_owner = prepared.source.source_attempt_owner();
-        self.store_call(move |store| {
-            store.record_usage(CommandId::new(), usage, source_attempt_owner.seat)
-        })
-        .await?;
+        let usage_seat = input.seat;
+        self.store_call(move |store| store.record_usage(CommandId::new(), usage, usage_seat))
+            .await?;
         Ok(covered_message_count)
     }
 
@@ -142,14 +128,19 @@ impl Runtime {
                 .await?;
             history.extend(task_input.messages);
             history.extend(
-                self.load_transcript_records(chat_source.transcripts().to_vec())
-                    .await?,
+                chat_source
+                    .transcripts()
+                    .iter()
+                    .map(|record| record.message.clone()),
             );
         }
         if history.is_empty() {
-            history = self
-                .load_transcript_records(source.transcript_records().to_vec())
-                .await?;
+            history.extend(
+                source
+                    .transcript_records()
+                    .iter()
+                    .map(|record| record.message.clone()),
+            );
         }
         let hook_calls = crate::hook_runtime::hook_audit_call_ids(&history);
         let history = history
@@ -186,22 +177,19 @@ impl Runtime {
     async fn capture_compaction_source(
         &self,
         input: &CompactContextInput,
-    ) -> Result<ManualContextCheckpointSourceSnapshot, RuntimeError> {
+    ) -> Result<ManualCompactionSource, RuntimeError> {
         let project = input.project;
         let seat = input.seat;
-        let owner = input.owner;
         let now = hull_core::Timestamp::from_utc(chrono::Utc::now());
-        self.store_call(move |store| {
-            store.manual_context_checkpoint_source(project, seat, owner, now)
-        })
-        .await
+        self.store_call(move |store| store.manual_compaction_source(project, seat, now))
+            .await
     }
 
     async fn prepare_manual_compaction_usage(
         &self,
         project: ProjectId,
         seat: SeatId,
-        source: &ManualContextCheckpointSourceSnapshot,
+        source: &ManualCompactionSource,
         route: &crate::Route,
         tokens: Option<TokenUsage>,
     ) -> Result<UsageRecord, RuntimeError> {

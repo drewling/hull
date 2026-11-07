@@ -152,16 +152,13 @@ fn start_routine_run(fixture: &Fixture, holder: &str) -> (Occurrence, RunId, Own
     let run = RunId::new();
     fixture
         .store
-        .begin_run(
-            CommandId::new(),
-            hull_core::RunContext::new(
-                run,
-                outcome.task.unwrap(),
-                routine.definition.scope,
-                owner.fence,
-                Vec::new(),
-            ),
-        )
+        .begin_run(hull_core::RunContext::new(
+            run,
+            outcome.task.unwrap(),
+            routine.definition.scope,
+            owner.fence.seat,
+            Vec::new(),
+        ))
         .unwrap();
     (outcome, run, owner.fence)
 }
@@ -180,7 +177,7 @@ fn persisted_occurrence(store: &Store, id: OccurrenceId) -> Occurrence {
 }
 
 #[test]
-fn seat_created_routines_require_the_current_owner_and_persist_the_definition() {
+fn seat_created_routines_require_the_run_owner_and_persist_the_definition() {
     let fixture = fixture();
     let (_, run, fence) = start_routine_run(&fixture, "own-routine-create");
     let (project, existing) = fixture
@@ -208,7 +205,7 @@ fn seat_created_routines_require_the_current_owner_and_persist_the_definition() 
     };
     fixture
         .store
-        .create_routine_for_seat(input, run, fence)
+        .create_routine_for_seat(input, run, fence.seat)
         .unwrap();
     drop(fixture.store);
     let reopened = Store::open(&fixture.database).unwrap();
@@ -255,7 +252,7 @@ fn seat_created_routines_require_the_current_owner_and_persist_the_definition() 
                 definition: foreign_definition,
             },
             run,
-            fence,
+            fence.seat,
         ),
         Err(StoreError::WrongOwner)
     ));
@@ -269,9 +266,9 @@ fn seat_created_routines_require_the_current_owner_and_persist_the_definition() 
                 definition,
             },
             run,
-            fence,
+            fence.seat,
         ),
-        Err(StoreError::StaleFence)
+        Err(StoreError::RoutineAlreadyExists)
     ));
 }
 
@@ -443,7 +440,7 @@ fn routine_reads_and_mutations_preserve_revision_and_pause_state_across_reopen()
 #[test]
 fn own_routine_deletion_is_seat_scoped_and_records_one_domain_event() {
     let fixture = fixture();
-    let (_, run, fence) = start_routine_run(&fixture, "routine-delete-test");
+    let (_, run, _) = start_routine_run(&fixture, "routine-delete-test");
     let (project, item) = fixture
         .store
         .routine_with_project(fixture.input.routine)
@@ -460,7 +457,6 @@ fn own_routine_deletion_is_seat_scoped_and_records_one_domain_event() {
             project,
             seat: SeatId::new(),
             run,
-            fence,
             routine,
             expected_revision,
         }),
@@ -481,7 +477,6 @@ fn own_routine_deletion_is_seat_scoped_and_records_one_domain_event() {
         project,
         seat,
         run,
-        fence,
         routine,
         expected_revision,
     };
@@ -513,7 +508,7 @@ fn own_routine_deletion_is_seat_scoped_and_records_one_domain_event() {
 }
 
 #[test]
-fn own_routine_deletion_rejects_a_stale_run_owner_fence() {
+fn own_routine_deletion_uses_run_owner_identity_after_owner_generation_changes() {
     let fixture = fixture();
     let (_, run, fence) = start_routine_run(&fixture, "routine-delete-stale-test");
     let (project, item) = fixture
@@ -526,17 +521,13 @@ fn own_routine_deletion_rejects_a_stale_run_owner_fence() {
         project,
         seat: item.definition.target,
         run,
-        fence,
         routine: item.definition.id,
         expected_revision: item.definition.revision,
     };
 
     advance_owner_generation(&fixture.store, fence.seat);
 
-    assert!(matches!(
-        fixture.store.delete_own_routine(input),
-        Err(StoreError::StaleFence)
-    ));
+    fixture.store.delete_own_routine(input).unwrap();
     assert!(
         fixture
             .store
@@ -544,7 +535,7 @@ fn own_routine_deletion_rejects_a_stale_run_owner_fence() {
             .unwrap()
             .unwrap()
             .deleted_at
-            .is_none()
+            .is_some()
     );
 }
 
