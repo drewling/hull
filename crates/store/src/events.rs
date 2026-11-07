@@ -3,7 +3,7 @@ use hull_core::{
     Actor, AggregateId, CommandId, DomainEvent, EventCursor, EventEnvelope, EventId, JournalScope,
     ProjectId, Scope, SeatId, Timestamp,
 };
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Transaction, params};
 
 pub(super) fn append_event(
     transaction: &Transaction<'_>,

@@ -64,7 +64,7 @@ impl super::super::Store {
             {
                 return Err(super::StoreError::UserModelNotAuthorized);
             }
-            authorize_actor(&transaction, Actor::User, None, &input.scope)?;
+            authorize_actor(&transaction, Actor::User, &input.scope)?;
             require_model(&transaction, input.model, &input.scope)?;
             let (state, evidence_cursor, source_set, controls, _) =
                 read_state_controls(&transaction, input.model)?;
@@ -202,7 +202,7 @@ impl super::super::Store {
             {
                 return Err(super::StoreError::UserModelNotAuthorized);
             }
-            authorize_actor(&transaction, input.actor, input.fence, &input.scope)?;
+            authorize_actor(&transaction, input.actor, &input.scope)?;
             require_model(&transaction, input.model, &input.scope)?;
             let (state, evidence, source_set, controls, _) =
                 read_state_controls(&transaction, input.model)?;
@@ -405,7 +405,7 @@ impl super::super::Store {
             let revision = &input.revision;
             let model = revision.model();
             let scope = revision.scope();
-            authorize_actor(&transaction, input.actor, input.fence, scope)?;
+            authorize_actor(&transaction, input.actor, scope)?;
             require_model(&transaction, model, scope)?;
             let (state, evidence_cursor, _, controls, _) =
                 read_state_controls(&transaction, model)?;

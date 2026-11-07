@@ -257,7 +257,7 @@ fn recovery_snapshot_retains_attempt_history_and_unsettled_effects_after_termina
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (_, fence, context) = create_run(&store, project, owner);
+    let (_, seat, context) = create_run(&store, project, owner);
     let run = context.run;
     let source_revision = context.sources[0].clone();
     store.begin_run(context).unwrap();
@@ -309,7 +309,7 @@ fn recovery_snapshot_retains_attempt_history_and_unsettled_effects_after_termina
     assert_eq!(active.attempts.len(), 2);
     assert_eq!(active.effects.len(), 1);
     assert_eq!(active.effects[0].state, hull_store::EffectState::Unknown);
-    assert_eq!(active.effects[0].dispatch_seat, Some(fence.seat));
+    assert_eq!(active.effects[0].dispatch_seat, Some(seat));
 
     store
         .cancel_run_attempt(CommandId::new(), run, second_attempt, owner)
@@ -324,7 +324,7 @@ fn recovery_snapshot_retains_attempt_history_and_unsettled_effects_after_termina
     };
     let settlement_command = CommandId::new();
     store
-        .settle_effect(settlement_command, effect, outcome, fence.seat)
+        .settle_effect(settlement_command, effect, outcome, seat)
         .unwrap();
     assert_eq!(store.recovery_snapshot(project).unwrap().effects.len(), 0);
 }
