@@ -15,7 +15,7 @@ impl super::super::Store {
     /// Gets or creates the empty aggregate for a caller-resolved, stable model identity.
     ///
     /// This is an idempotent bootstrap operation, not a user choice, so it does not create a
-    /// journal event or receipt. Model mutations remain separately authorized and receipted.
+    /// journal event. Model mutations remain separately authorized.
     ///
     /// # Errors
     /// Returns an error when the model ID is already bound to another scope, the project is

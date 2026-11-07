@@ -200,7 +200,7 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns an error if the replay payload conflicts, the lead/run fence is stale, the parent
+    /// Returns an error if the lead/run fence is stale, the parent
     /// mission is invalid, or persistence fails.
     pub fn create_slice_for_lead(
         &self,

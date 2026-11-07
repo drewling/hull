@@ -40,7 +40,7 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns an error for a stale receipt payload, fence, owner, obligation, or queue version.
+    /// Returns an error for an invalid fence, owner, obligation, or queue version.
     #[allow(clippy::needless_pass_by_value)]
     pub fn set_obligation_blocked(
         &self,
@@ -51,15 +51,8 @@ impl Store {
         fence: OwnerFence,
         reason: Option<String>,
     ) -> Result<CommitReceipt, StoreError> {
-        let payload_hash = payload_hash(
-            "set_obligation_blocked",
-            &(task, item, expected_queue_version, fence, &reason),
-        )?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
-                return Ok(receipt);
-            }
             validate_fence(&transaction, fence)?;
             let row: Option<(String, String, String, String, i64, Option<String>)> = transaction
                 .query_row(
@@ -128,7 +121,6 @@ impl Store {
                 task: Some(task),
                 queue_item: Some(item),
             };
-            save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
@@ -349,15 +341,8 @@ impl Store {
         expected_work_revision: u64,
         evidence: Vec<ArtifactRef>,
     ) -> Result<CommitReceipt, StoreError> {
-        let payload_hash = payload_hash(
-            "accept_work",
-            &(task, actor, expected_work_revision, &evidence),
-        )?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
-                return Ok(receipt);
-            }
             if actor != Actor::User {
                 return Err(StoreError::WrongOwner);
             }
@@ -440,7 +425,6 @@ impl Store {
                 task: Some(task),
                 queue_item: None,
             };
-            save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
@@ -476,7 +460,7 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if the actor is not the user, the task/project or work intent is missing,
-    /// the expected revision is stale, the command ID conflicts, or persistence fails.
+    /// the expected revision is stale, or persistence fails.
     pub fn set_work_execution_input(
         &self,
         command_id: CommandId,
@@ -489,19 +473,8 @@ impl Store {
         if actor != Actor::User {
             return Err(StoreError::WorkExecutionInputNotAuthorized);
         }
-        let payload_hash = payload_hash(
-            "set_work_execution_input_v1",
-            &(project, task, actor, expected_revision, &artifact),
-        )?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt::<CommitReceipt>(
-                &transaction,
-                command_id,
-                &payload_hash,
-            )? {
-                return Ok(receipt);
-            }
             let task_project: Option<(String, bool)> = transaction
                 .query_row(
                     "SELECT t.project_id,EXISTS(SELECT 1 FROM work_intents w WHERE w.task_id=t.id) FROM tasks t WHERE t.id=?1",
@@ -567,7 +540,6 @@ impl Store {
                 task: Some(task),
                 queue_item: None,
             };
-            save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
@@ -579,8 +551,8 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns an error if the reason is `HandedOff`, the command conflicts with an earlier
-    /// receipt, the owner fence is invalid, the queue item is not active, or persistence fails.
+    /// Returns an error if the reason is `HandedOff`, the owner fence is invalid, the queue item
+    /// is not active, or persistence fails.
     pub fn close_queue_item(
         &self,
         command_id: CommandId,
@@ -598,13 +570,9 @@ impl Store {
         if fence.seat != owner {
             return Err(StoreError::WrongOwner);
         }
-        let payload_hash = payload_hash("close_queue_item", &(task, item, owner, reason, fence))?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
-                return Ok(receipt);
-            }
             validate_fence(&transaction, fence)?;
             let row: Option<(String, String, String, Option<String>)> = transaction
                 .query_row(
@@ -666,7 +634,6 @@ impl Store {
                 task: Some(task),
                 queue_item: Some(item),
             };
-            save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
