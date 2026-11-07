@@ -45,7 +45,7 @@ impl Runtime {
             crate::project_edit::invalidate_read(
                 self,
                 project,
-                context.owner.seat,
+                context.owner,
                 context.run,
                 relative.as_str(),
             );
@@ -74,7 +74,7 @@ impl Runtime {
                 crate::project_edit::invalidate_read(
                     self,
                     project,
-                    context.owner.seat,
+                    context.owner,
                     context.run,
                     relative.as_str(),
                 );
@@ -84,7 +84,7 @@ impl Runtime {
         crate::project_edit::record_read(
             self,
             project,
-            context.owner.seat,
+            context.owner,
             context.run,
             tool_round,
             &relative,

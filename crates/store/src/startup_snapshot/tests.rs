@@ -271,7 +271,7 @@ fn seed_recovery_history(
                 run,
                 task,
                 Scope::new(project, None, None).unwrap(),
-                owner,
+                owner.seat,
                 Vec::new(),
             );
             let state = if index == 10_000 {
@@ -350,14 +350,14 @@ fn assert_clone_write_waits_for_snapshot(
                 run,
                 fixture.task,
                 Scope::new(project, None, None).unwrap(),
-                fixture.owner,
+                fixture.owner.seat,
                 Vec::new(),
             );
             let writer_started = writer_started.clone();
             let writer_finished = writer_finished.clone();
             writer = Some(thread::spawn(move || {
                 writer_started.send(()).unwrap();
-                let result = writer_store.begin_run(CommandId::new(), context);
+                let result = writer_store.begin_run(context);
                 writer_finished.send((run, result.is_ok())).unwrap();
             }));
             started_rx.recv_timeout(Duration::from_secs(2)).unwrap();

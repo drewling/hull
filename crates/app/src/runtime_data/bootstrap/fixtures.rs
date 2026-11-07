@@ -230,7 +230,6 @@ impl ComposerStartFixture {
             pin_command: CommandId::new(),
             run: RunId::new(),
             attempt: AttemptId::new(),
-            generate_command: CommandId::new(),
         }
     }
 }

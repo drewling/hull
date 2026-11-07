@@ -1,8 +1,8 @@
 use super::{
-    Actor, AggregateId, CommandId, CommitReceipt, DomainEvent, OwnerFence, ProjectId, RunId, Scope,
-    SeatId, Store, StoreError, Timestamp, append_event, load_run_context, next_aggregate_version,
-    payload_hash, project_lead, project_receipt, replay_receipt, save_receipt, timestamp_text,
-    validate_run_owner_fence, validate_seat_membership,
+    Actor, AggregateId, CommandId, CommitReceipt, DomainEvent, ProjectId, RunId, Scope, SeatId,
+    Store, StoreError, Timestamp, append_event, next_aggregate_version, payload_hash, project_lead,
+    project_receipt, replay_receipt, save_receipt, timestamp_text, validate_run_owner,
+    validate_seat_membership,
 };
 use hull_core::PodId;
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -49,20 +49,21 @@ impl Store {
     /// Creates a pod only if the verified run owner is still the active project lead.
     ///
     /// # Errors
-    /// Returns an error if the run fence is stale, the project lead changed, or the command fails.
+    /// Returns an error if the run is not owned by the active project lead, the project lead
+    /// changed, or the command fails.
     pub fn create_pod_for_lead(
         &self,
         input: CreatePodInput,
         run: RunId,
-        fence: OwnerFence,
+        seat: SeatId,
     ) -> Result<CommitReceipt, StoreError> {
-        self.create_pod_inner(input, Some((run, fence)))
+        self.create_pod_inner(input, Some((run, seat)))
     }
 
     fn create_pod_inner(
         &self,
         input: CreatePodInput,
-        lead_run: Option<(RunId, OwnerFence)>,
+        lead_run: Option<(RunId, SeatId)>,
     ) -> Result<CommitReceipt, StoreError> {
         let hash = payload_hash(
             "create_pod.v1",
@@ -149,20 +150,21 @@ impl Store {
     /// Renames a pod only if the verified run owner is still the active project lead.
     ///
     /// # Errors
-    /// Returns an error if the run fence is stale, the project lead changed, or the command fails.
+    /// Returns an error if the run is not owned by the active project lead, the project lead
+    /// changed, or the command fails.
     pub fn rename_pod_for_lead(
         &self,
         input: RenamePodInput,
         run: RunId,
-        fence: OwnerFence,
+        seat: SeatId,
     ) -> Result<CommitReceipt, StoreError> {
-        self.rename_pod_inner(input, Some((run, fence)))
+        self.rename_pod_inner(input, Some((run, seat)))
     }
 
     fn rename_pod_inner(
         &self,
         input: RenamePodInput,
-        lead_run: Option<(RunId, OwnerFence)>,
+        lead_run: Option<(RunId, SeatId)>,
     ) -> Result<CommitReceipt, StoreError> {
         let hash = payload_hash(
             "rename_pod.v1",
@@ -245,20 +247,21 @@ impl Store {
     /// Assigns a seat only if the verified run owner is still the active project lead.
     ///
     /// # Errors
-    /// Returns an error if the run fence is stale, the project lead changed, or the command fails.
+    /// Returns an error if the run is not owned by the active project lead, the project lead
+    /// changed, or the command fails.
     pub fn set_seat_pod_for_lead(
         &self,
         input: SetSeatPodInput,
         run: RunId,
-        fence: OwnerFence,
+        seat: SeatId,
     ) -> Result<CommitReceipt, StoreError> {
-        self.set_seat_pod_inner(input, Some((run, fence)))
+        self.set_seat_pod_inner(input, Some((run, seat)))
     }
 
     fn set_seat_pod_inner(
         &self,
         input: SetSeatPodInput,
-        lead_run: Option<(RunId, OwnerFence)>,
+        lead_run: Option<(RunId, SeatId)>,
     ) -> Result<CommitReceipt, StoreError> {
         let hash = payload_hash(
             "set_seat_pod.v1",
@@ -339,19 +342,19 @@ pub(super) fn validate_lead_mutation(
     transaction: &rusqlite::Transaction<'_>,
     project: ProjectId,
     actor: Actor,
-    lead_run: Option<(RunId, OwnerFence)>,
+    lead_run: Option<(RunId, SeatId)>,
 ) -> Result<(), StoreError> {
-    let Some((run, fence)) = lead_run else {
+    let Some((run, seat)) = lead_run else {
         return Ok(());
     };
-    if actor != Actor::Seat(fence.seat) {
+    if actor != Actor::Seat(seat) {
         return Err(StoreError::ProjectLeadUnavailable);
     }
-    validate_run_owner_fence(transaction, run, fence)?;
-    let context = load_run_context(transaction, run)?;
-    if context.scope.project() != project
-        || !project_lead::lead_matches(transaction, project, fence.seat)?
-    {
+    validate_run_owner(transaction, run, project, seat).map_err(|error| match error {
+        StoreError::ProjectNotFound => StoreError::ProjectLeadUnavailable,
+        error => error,
+    })?;
+    if !project_lead::lead_matches(transaction, project, seat)? {
         return Err(StoreError::ProjectLeadUnavailable);
     }
     Ok(())

@@ -3,8 +3,8 @@ use hull_core::{
     DecisionAnswer, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
     DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionResponsePayload,
     DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue, EventCursor,
-    Generation, OwnerFence, ProjectId, ProjectRelativePath, QueueItemId, ReviewLink, Scope, SeatId,
-    TaskId, Timestamp, WakeId,
+    OwnerFence, ProjectId, ProjectRelativePath, QueueItemId, ReviewLink, Scope, SeatId, TaskId,
+    Timestamp, WakeId,
 };
 use hull_store::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionInput,
@@ -92,7 +92,6 @@ fn request(
     requester: SeatId,
     task: TaskId,
     item: QueueItemId,
-    generation: Generation,
 ) -> DecisionRequest {
     let now = Timestamp::from_utc(chrono::Utc::now());
     DecisionRequest {
@@ -104,7 +103,6 @@ fn request(
             task: Some(task),
             obligation: Some(item),
             requester,
-            requester_generation: generation,
         },
         route: vec![
             DecisionRouteHop {
@@ -155,7 +153,7 @@ fn shared_project_feed_invalidates_decisions_and_seat_name_resolution() {
             "worker",
         )
         .unwrap();
-    let request = request(project, requester, task, item, fence.generation);
+    let request = request(project, requester, task, item);
     store
         .create_decision(CreateDecisionInput {
             command_id: CommandId::new(),
@@ -203,7 +201,7 @@ fn review_link_fixture() -> (ArtifactRef, Vec<ReviewLink>) {
 fn decision_create_route_answer_and_history_survive_reopen() {
     let (directory, store, project, requester, task, item, fence) = setup();
     let path = directory.path().join("decision.sqlite3");
-    let mut request = request(project, requester, task, item, fence.generation);
+    let mut request = request(project, requester, task, item);
     let (artifact, review_links) = review_link_fixture();
     request.evidence.push(artifact);
     request.review_links.clone_from(&review_links);
@@ -306,7 +304,7 @@ fn decision_create_route_answer_and_history_survive_reopen() {
 #[test]
 fn route_advance_rejects_persisted_current_hop_outside_route() {
     let (directory, store, project, requester, task, item, fence) = setup();
-    let decision_request = request(project, requester, task, item, fence.generation);
+    let decision_request = request(project, requester, task, item);
     let decision = decision_request.id;
     store
         .create_decision(CreateDecisionInput {
@@ -348,7 +346,7 @@ fn route_advance_rejects_persisted_current_hop_outside_route() {
 #[test]
 fn decision_creation_rejects_injected_terminal_state_without_writing() {
     let (_directory, store, project, requester, task, item, fence) = setup();
-    let mut request = request(project, requester, task, item, fence.generation);
+    let mut request = request(project, requester, task, item);
     request.state = DecisionState::Answered;
     request.current_hop = None;
     request.route[0].state = DecisionHopState::Answered;
@@ -372,7 +370,7 @@ fn decision_creation_rejects_injected_terminal_state_without_writing() {
 #[test]
 fn decision_creation_rejects_unmatched_artifact_review_link_without_writing() {
     let (_directory, store, project, requester, task, item, fence) = setup();
-    let mut request = request(project, requester, task, item, fence.generation);
+    let mut request = request(project, requester, task, item);
     let evidence = ArtifactRef {
         path: ProjectRelativePath::new("build/report.txt").unwrap(),
         content_hash: ContentHash::sha256(b"verified report"),
@@ -401,7 +399,7 @@ fn decision_creation_rejects_unmatched_artifact_review_link_without_writing() {
 #[test]
 fn decision_creation_can_start_with_a_lead_as_current_holder() {
     let (_directory, store, project, requester, task, item, fence) = setup();
-    let mut request = request(project, requester, task, item, fence.generation);
+    let mut request = request(project, requester, task, item);
     request.route[0].holder = Actor::User;
     request.route[1].holder = Actor::Seat(requester);
 
@@ -434,7 +432,7 @@ fn decision_creation_can_start_with_a_lead_as_current_holder() {
 #[test]
 fn duplicate_decision_id_cannot_reset_an_answered_decision() {
     let (_directory, store, project, requester, task, item, fence) = setup();
-    let request = request(project, requester, task, item, fence.generation);
+    let request = request(project, requester, task, item);
     let decision = request.id;
     let option = request.response_options[0].id;
     store
@@ -518,7 +516,7 @@ fn decision_creation_rejects_foreign_project_route_holder_without_writing() {
             "worker",
         )
         .unwrap();
-    let mut request = request(project, requester, task, item, fence.generation);
+    let mut request = request(project, requester, task, item);
     request.route[1].holder = Actor::Seat(foreign_seat);
     let before = store
         .events_after(project, hull_core::EventCursor::ZERO, 100)
@@ -546,7 +544,7 @@ mod resolve_block;
 #[test]
 fn route_override_and_cancel_reasons_are_preserved_in_event_history() {
     let (_directory, store, project, requester, task, item, fence) = setup();
-    let request = request(project, requester, task, item, fence.generation);
+    let request = request(project, requester, task, item);
     let decision = request.id;
     store
         .create_decision(CreateDecisionInput {
@@ -612,7 +610,7 @@ fn route_override_and_cancel_reasons_are_preserved_in_event_history() {
 fn inbox_cursor_is_bound_to_actor_projects_and_filter_and_freezes_high_water() {
     let (_directory, store, project, requester, task, item, fence) = setup();
     for _ in 0..2 {
-        let request = request(project, requester, task, item, fence.generation);
+        let request = request(project, requester, task, item);
         store
             .create_decision(CreateDecisionInput {
                 command_id: CommandId::new(),
@@ -633,7 +631,7 @@ fn inbox_cursor_is_bound_to_actor_projects_and_filter_and_freezes_high_water() {
         .unwrap();
     assert_eq!(first.decisions.len(), 1);
     let cursor = first.next.unwrap();
-    let after_page = request(project, requester, task, item, fence.generation);
+    let after_page = request(project, requester, task, item);
     let after_page_key = DecisionInboxAfter {
         urgency: after_page.urgency,
         created_at: after_page.created_at,
@@ -722,7 +720,7 @@ fn inbox_pages_globally_order_more_than_five_hundred_authorized_projects() {
     for index in 0..105 {
         let (project, requester, task, item, fence) =
             decision_scopes[index % decision_scopes.len()];
-        let mut decision = request(project, requester, task, item, fence.generation);
+        let mut decision = request(project, requester, task, item);
         decision.urgency = if index % 2 == 0 {
             DecisionUrgency::Urgent
         } else {

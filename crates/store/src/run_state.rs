@@ -19,7 +19,14 @@ type RunTerminalRow = (
     Option<String>,
 );
 type RunRecoveryRow = (String, String, String, i64, String, Option<String>);
-type RunAttemptRow = (String, String, String, Option<String>, Option<String>);
+type RunAttemptRow = (
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    String,
+);
 
 pub(super) fn load_unsettled_effects(
     transaction: &Transaction<'_>,
@@ -78,16 +85,24 @@ pub(super) fn validate_run_owner(
     transaction: &Transaction<'_>,
     run: RunId,
     project: ProjectId,
-    fence: OwnerFence,
+    owner: SeatId,
 ) -> Result<(), StoreError> {
-    let row: Option<(String, String, String, Option<String>)> = transaction
+    let row: Option<(String, String, String, Option<String>, String)> = transaction
         .query_row(
-            "SELECT project_id,state,task_id,source_queue_item_id FROM runs WHERE id=?1",
+            "SELECT project_id,state,task_id,source_queue_item_id,owner_seat FROM runs WHERE id=?1",
             [run.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
         )
         .optional()?;
-    let Some((project_text, state, task_text, source_item)) = row else {
+    let Some((project_text, state, task_text, source_item, run_owner)) = row else {
         return Err(StoreError::RunNotFound);
     };
     if parse_id::<ProjectId>(&project_text)? != project {
@@ -95,6 +110,9 @@ pub(super) fn validate_run_owner(
     }
     if state != "running" {
         return Err(StoreError::InvalidTransition);
+    }
+    if parse_id::<SeatId>(&run_owner)? != owner {
+        return Err(StoreError::WrongOwner);
     }
     let task_id = parse_id(&task_text)?;
     let current_owner: Option<String> = transaction
@@ -104,7 +122,7 @@ pub(super) fn validate_run_owner(
             |row| row.get(0),
         )
         .optional()?;
-    if current_owner.as_deref() != Some(&fence.seat.to_string())
+    if current_owner.as_deref() != Some(&owner.to_string())
         && !(source_item.is_none()
             && current_owner.is_none()
             && is_queue_less_execution_task(transaction, task_id)?)
@@ -406,9 +424,18 @@ pub(super) fn validate_run_attempt_fence(
     fence: OwnerFence,
 ) -> Result<(ProjectId, bool), StoreError> {
     validate_fence(transaction, fence)?;
+    validate_run_attempt_owner(transaction, run, attempt, fence.seat)
+}
+
+pub(super) fn validate_run_attempt_owner(
+    transaction: &Transaction<'_>,
+    run: RunId,
+    attempt: hull_core::AttemptId,
+    owner: SeatId,
+) -> Result<(ProjectId, bool), StoreError> {
     let row: Option<RunAttemptRow> = transaction
             .query_row(
-                "SELECT project_id,state,task_id,source_queue_item_id,current_attempt_id FROM runs WHERE id=?1",
+                "SELECT project_id,state,task_id,source_queue_item_id,current_attempt_id,owner_seat FROM runs WHERE id=?1",
                 [run.to_string()],
                 |row| {
                     Ok((
@@ -417,19 +444,23 @@ pub(super) fn validate_run_attempt_fence(
                         row.get(2)?,
                         row.get(3)?,
                         row.get(4)?,
+                        row.get(5)?,
                     ))
                 },
             )
             .optional()?;
-    let Some((project, state, task, source_item, current_attempt)) = row else {
+    let Some((project, state, task, source_item, current_attempt, run_owner)) = row else {
         return Err(StoreError::RunNotFound);
     };
     if state != "running" {
         return Err(StoreError::InvalidTransition);
     }
+    if parse_id::<SeatId>(&run_owner)? != owner {
+        return Err(StoreError::WrongOwner);
+    }
     let (attempt_state, attempt_owner) =
         load_attempt_owner(transaction, run, &attempt.to_string())?;
-    if attempt_state != "running" || attempt_owner != fence.seat {
+    if attempt_state != "running" || attempt_owner != owner {
         return Err(StoreError::WrongOwner);
     }
     if let Some(current_attempt) = current_attempt {
@@ -439,12 +470,8 @@ pub(super) fn validate_run_attempt_fence(
     } else {
         return Err(StoreError::WrongOwner);
     }
-    let handed_off = validate_source_lineage(
-        transaction,
-        parse_id(&task)?,
-        source_item.as_deref(),
-        fence.seat,
-    )?;
+    let handed_off =
+        validate_source_lineage(transaction, parse_id(&task)?, source_item.as_deref(), owner)?;
     Ok((parse_id(&project)?, handed_off))
 }
 

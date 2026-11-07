@@ -1,7 +1,7 @@
 use hull_core::{
-    Actor, CommandId, ContentHash, ControlHolderId, DeliveryGuardState,
-    DeliveryPolicy, EventCursor, ExecutionState, Generation, Message, ProjectId, QuiescenceState,
-    Role, RunId, SeatControlOutcome, SeatId, SeatViewSnapshot, TaskId, Timestamp, TranscriptCursor,
+    Actor, CommandId, ContentHash, ControlHolderId, DeliveryGuardState, DeliveryPolicy,
+    EventCursor, ExecutionState, Generation, Message, ProjectId, QuiescenceState, Role, RunId,
+    SeatControlOutcome, SeatId, SeatViewSnapshot, TaskId, Timestamp, TranscriptCursor,
     TranscriptPage, ViewAvailability,
 };
 use hull_store::{
@@ -478,7 +478,7 @@ impl Runtime {
                 observed.map_or(DeliveryGuardState::Unknown, |value| value.1);
             let locally_active = active
                 .values()
-                .any(|run| run.project == project && run.fence.seat == seat.seat);
+                .any(|run| run.project == project && run.owner == seat.seat);
             if locally_active {
                 seat.delivery.execution = ExecutionState::Active;
                 seat.delivery.quiescence = QuiescenceState::Pending;
