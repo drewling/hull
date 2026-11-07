@@ -462,10 +462,6 @@ fn selected_plan_step(plan: &TodoPlan) -> Option<&TodoItem> {
         })
 }
 
-fn plan_waits_for_restart(plan: &TodoPlan, needs_restart: bool) -> bool {
-    selected_plan_step(plan).is_some_and(|item| restart_block_is_selected(item, needs_restart))
-}
-
 fn restart_block_is_selected(item: &TodoItem, needs_restart: bool) -> bool {
     let Some(reason) = item.blocked_reason.as_deref() else {
         return false;
@@ -1032,7 +1028,6 @@ mod tests {
             plan_item_copy(&plan.items[0], true),
             (SEAT_RECOVERY_SUMMARY, None)
         );
-        assert!(plan_waits_for_restart(&plan, true));
         plan.items[0].blocked_reason = Some("The seat has not checked in".into());
         assert_eq!(
             plan_summary(&plan, true),
@@ -1045,7 +1040,6 @@ mod tests {
             plan_item_copy(&plan.items[0], true),
             (SEAT_RECOVERY_SUMMARY, None)
         );
-        assert!(plan_waits_for_restart(&plan, true));
         assert_eq!(
             plan_summary(
                 &plan,
@@ -1070,7 +1064,6 @@ mod tests {
             ),
             ("0 of 1 done · Wait for approval".to_owned(), false)
         );
-        assert!(!plan_waits_for_restart(&plan, true));
 
         plan.items.push(TodoItem {
             id: hull_core::TodoItemId::new(),
@@ -1089,7 +1082,6 @@ mod tests {
             ),
             ("0 of 2 done · Review approval outcome".to_owned(), false)
         );
-        assert!(!plan_waits_for_restart(&plan, true));
     }
 
     #[test]
