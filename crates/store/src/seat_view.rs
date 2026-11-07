@@ -147,19 +147,6 @@ pub(super) fn validate_project_seat(
     Ok(())
 }
 
-pub(super) fn validate_expected_generation(
-    transaction: &Transaction<'_>,
-    seat: SeatId,
-    expected: Option<Generation>,
-    now: Timestamp,
-) -> Result<(), StoreError> {
-    if current_occupant_generation(transaction, seat, now)? == expected {
-        Ok(())
-    } else {
-        Err(StoreError::StaleFence)
-    }
-}
-
 pub(super) fn current_occupant_generation(
     transaction: &Transaction<'_>,
     seat: SeatId,

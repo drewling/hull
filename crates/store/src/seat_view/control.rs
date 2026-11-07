@@ -1,11 +1,11 @@
 use super::{
-    AcquireSeatControlInput, AcquireSeatControlResult, CommandId, Generation, OptionalExtension,
+    AcquireSeatControlInput, AcquireSeatControlResult, CommandId, OptionalExtension,
     ReleaseSeatControlInput, RequestSeatControlInput, SeatControlOutcome, SeatControlReason,
     SeatControlSessionRow, SeatControlStatus, Store, StoreError, Timestamp, Transaction,
     TransactionBehavior, append_control_event, control_outcome_text, control_reason_text,
-    current_control_revision, current_occupant_generation, ensure_delivery_paused, parse_id,
+    current_control_revision, ensure_delivery_paused, parse_id,
     payload_hash, replay_receipt, save_receipt, store_quiescence_blocker, timestamp_text,
-    validate_expected_generation, validate_project_seat,
+    validate_project_seat,
 };
 use rusqlite::params;
 
@@ -43,39 +43,19 @@ impl Store {
                 return Ok(receipt);
             }
             validate_project_seat(&transaction, input.project, input.seat)?;
-            validate_expected_generation(
-                &transaction,
-                input.seat,
-                input.expected_generation,
-                Timestamp::now(),
-            )?;
             let revision = current_control_revision(&transaction, input.project, input.seat)?;
             if revision != input.expected_control_revision {
                 return Err(StoreError::RevisionConflict);
             }
-            let existing: Option<(String, String, Option<i64>)> = transaction
+            let existing: Option<(String, String)> = transaction
                 .query_row(
-                    "SELECT runtime_epoch,outcome,expected_generation FROM seat_control_sessions WHERE project_id=?1 AND seat_id=?2",
+                    "SELECT runtime_epoch,outcome FROM seat_control_sessions WHERE project_id=?1 AND seat_id=?2",
                     params![input.project.to_string(), input.seat.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()?;
-            let current_generation = current_occupant_generation(
-                &transaction,
-                input.seat,
-                Timestamp::now(),
-            )?;
-            if let Some((epoch, outcome, stored_generation)) = existing {
-                let stored_generation = stored_generation
-                    .map(|value| {
-                        Generation::new(u64::try_from(value).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?)
-                            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
-                    })
-                    .transpose()?;
-                if epoch == input.runtime_epoch.to_string()
-                    && outcome == "acquired"
-                    && stored_generation == current_generation
-                {
+            if let Some((epoch, outcome)) = existing {
+                if epoch == input.runtime_epoch.to_string() && outcome == "acquired" {
                     return Err(StoreError::ControlBlocked);
                 }
             }
@@ -186,12 +166,6 @@ impl Store {
                 transaction.commit()?;
                 return Ok(replay);
             }
-            validate_expected_generation(
-                &transaction,
-                input.seat,
-                input.expected_generation,
-                Timestamp::now(),
-            )?;
             let row: Option<(String, i64, String, String, String)> = transaction
                 .query_row(
                     "SELECT request_id,control_revision,holder,runtime_epoch,outcome FROM seat_control_sessions WHERE project_id=?1 AND seat_id=?2",
@@ -323,12 +297,6 @@ impl Store {
             )? {
                 return Err(StoreError::WorkBlocked);
             }
-            validate_expected_generation(
-                &transaction,
-                input.seat,
-                input.expected_generation,
-                Timestamp::now(),
-            )?;
             let row: Option<SeatControlSessionRow> = transaction
                 .query_row(
                     "SELECT request_id,expected_generation,control_revision,holder,runtime_epoch,outcome,lease_hash FROM seat_control_sessions WHERE project_id=?1 AND seat_id=?2",
@@ -336,17 +304,10 @@ impl Store {
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?)),
                 )
                 .optional()?;
-            let Some((request, expected_generation, revision, holder, epoch, outcome, lease_hash)) = row else {
+            let Some((request, _expected_generation, revision, holder, epoch, outcome, lease_hash)) = row else {
                 return Err(StoreError::StaleFence);
             };
-            let stored_generation = expected_generation
-                .map(|generation| {
-                    Generation::new(u64::try_from(generation).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?)
-                        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
-                })
-                .transpose()?;
             if parse_id::<CommandId>(&request)? != input.request
-                || stored_generation != input.expected_generation
                 || u64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))? != input.expected_control_revision
                 || holder != input.holder.to_string()
                 || epoch != input.runtime_epoch.to_string()
@@ -382,7 +343,7 @@ impl Store {
                 return Err(StoreError::RevisionConflict);
             }
             if let Some(generation) = input.expected_generation {
-                let expired = transaction.execute(
+                transaction.execute(
                     "UPDATE owner_leases SET expires_at=?3 WHERE seat_id=?1 AND generation=?2",
                     params![
                         input.seat.to_string(),
@@ -390,9 +351,6 @@ impl Store {
                         timestamp_text(Timestamp::now()),
                     ],
                 )?;
-                if expired != 1 {
-                    return Err(StoreError::StaleFence);
-                }
             }
             let receipt = append_control_event(
                 &transaction,
