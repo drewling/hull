@@ -149,7 +149,7 @@ fn evidence_actor_fences_are_required_for_seats_and_forbidden_for_users() {
         .store
         .create_seat(CommandId::new(), project, seat, "M1 seat", "worker")
         .unwrap();
-    let fence = super::test_acquire_owner(
+    let fence = super::super::test_acquire_owner(
         &fixture.store,
         project,
         seat,
