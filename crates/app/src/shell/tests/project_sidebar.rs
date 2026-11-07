@@ -105,7 +105,7 @@ fn right_clicking_a_project_sidebar_row_opens_its_action_menu(test_cx: &mut gpui
 }
 
 #[test]
-fn uncertain_project_sidebar_does_not_present_recorded_seat_activity_as_live() {
+fn uncertain_project_sidebar_keeps_task_title_without_live_status_claim() {
     let seat = AppSeat {
         id: "builder".to_owned(),
         name: "Builder".to_owned(),
@@ -121,7 +121,7 @@ fn uncertain_project_sidebar_does_not_present_recorded_seat_activity_as_live() {
     assert_eq!(unconfirmed[0].age, "");
     assert_eq!(
         unconfirmed[0].current_task.as_deref(),
-        Some("Recorded task: Resume the interrupted project task")
+        Some("Resume the interrupted project task")
     );
     assert_eq!(unconfirmed[0].activity_detail, "Live status unconfirmed");
 
