@@ -1,6 +1,6 @@
 use super::{ProjectLoadError, ReadAdmission, RuntimeHostData};
 use hull_core::{AwayInterval, AwayPolicy, BriefingPage, ProjectId, SetPresenceInput};
-use hull_runtime::{CommitReceipt, DecisionReadContext};
+use hull_runtime::DecisionReadContext;
 use std::{fmt, sync::Arc};
 
 const PROJECT_SCOPE_PAGE_SIZE: usize = 500;
@@ -66,10 +66,7 @@ impl RuntimeHostData {
             .map_err(|error| AwayDataError::ProjectData(ProjectLoadError::from(error)))
     }
 
-    pub async fn set_away_presence(
-        &self,
-        input: SetPresenceInput,
-    ) -> Result<CommitReceipt, AwayDataError> {
+    pub async fn set_away_presence(&self, input: SetPresenceInput) -> Result<(), AwayDataError> {
         let guard = match self.tracker.begin() {
             ReadAdmission::Acquired(guard) => guard,
             ReadAdmission::Busy => return Err(ProjectLoadError::Busy.into()),
