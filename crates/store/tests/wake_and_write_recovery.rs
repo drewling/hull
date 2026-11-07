@@ -197,7 +197,6 @@ fn checked_dormancy_rechecks_snapshot_cursor_and_live_blockers() {
             store.snapshot(project).unwrap().tasks[0].queue_items[0].id,
             seat,
             hull_core::QueueItemCloseReason::Cancelled,
-            fence,
         )
         .unwrap();
     assert!(matches!(
@@ -345,7 +344,6 @@ fn only_due_retry_wakes_block_dormancy() {
             target_item,
             target_seat,
             hull_core::QueueItemCloseReason::Cancelled,
-            target_fence,
         )
         .unwrap();
     let snapshot = store.startup_snapshot(project, 100).unwrap();
