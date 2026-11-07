@@ -634,7 +634,7 @@ fn render_tool_call_card(
     if is_hook_tool && result.is_none() {
         return div().w_full().h(px(0.)).min_h_0();
     }
-    let (tool_name, host_name) = tool_call_card_name(call.name());
+    let (tool_name, host_name) = tool_call_card_name(call.name(), result);
     let file_details = tool_file_card_details(call, result);
     let (status, status_color) = tool_call_status(result, theme);
     let id = format!(
@@ -906,11 +906,19 @@ pub(super) fn decode_provider_tool_name(name: &str) -> Option<String> {
         .filter(|decoded| !decoded.is_empty() && !decoded.chars().any(char::is_control))
 }
 
-pub(super) fn tool_call_card_name(name: &str) -> (String, Option<String>) {
-    if name == "hull_hook.PreToolUse" {
-        ("PreToolUse".to_owned(), None)
-    } else if name.starts_with("hull_hook.") {
-        ("Result".to_owned(), None)
+pub(super) fn tool_call_card_name(
+    name: &str,
+    result: Option<&ToolResult>,
+) -> (String, Option<String>) {
+    if name.starts_with("hull_hook.") {
+        if matches!(
+            result.map(ToolResult::outcome),
+            Some(hull_core::ToolOutcome::Denied { .. })
+        ) {
+            ("Tool denied".to_owned(), None)
+        } else {
+            ("Result".to_owned(), None)
+        }
     } else {
         tool_name_display(name)
     }
