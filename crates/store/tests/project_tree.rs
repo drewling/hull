@@ -141,7 +141,7 @@ fn create_slice_decisions(
         .create_decision(CreateDecisionInput {
             command_id: CommandId::new(),
             actor: Actor::Seat(seat),
-            fence,
+            owner: fence.seat,
             request,
         })
         .unwrap();
@@ -151,7 +151,7 @@ fn create_slice_decisions(
             decision,
             expected_revision: DecisionRevision::FIRST,
             actor: Actor::Seat(seat),
-            fence: Some(fence),
+            owner: Some(fence.seat),
             user_override_reason: None,
         })
         .unwrap();
@@ -159,7 +159,7 @@ fn create_slice_decisions(
         .create_decision(CreateDecisionInput {
             command_id: CommandId::new(),
             actor: Actor::Seat(seat),
-            fence,
+            owner: fence.seat,
             request: decision_request(scope, seat, task, item),
         })
         .unwrap();
@@ -182,7 +182,7 @@ fn answer_decision(store: &Store, decision: DecisionId, option: DecisionOptionId
                 proposal: None,
                 note: None,
             },
-            fence: None,
+            owner: None,
             continuation_wake: None,
         })
         .unwrap();
