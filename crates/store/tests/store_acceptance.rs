@@ -1,7 +1,6 @@
 use hull_core::{CommandId, EventCursor, ProjectId, SeatId, Timestamp};
 use hull_store::{
-    CommitReceipt, HumanControlLease, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, OwnerLease, Store,
-    StoreError,
+    CommitReceipt, HumanControlLease, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, Store, StoreError,
 };
 use tempfile::TempDir;
 
@@ -17,32 +16,9 @@ fn ensure_test_seat(store: &Store, project: ProjectId, seat: SeatId) -> Result<(
     Ok(())
 }
 
-fn test_acquire_owner(
-    store: &Store,
-    project: ProjectId,
-    seat: SeatId,
-    holder: &str,
-    expires_at: Timestamp,
-) -> Result<OwnerLease, StoreError> {
+fn test_owner_id(store: &Store, project: ProjectId, seat: SeatId) -> Result<SeatId, StoreError> {
     ensure_test_seat(store, project, seat)?;
-    store.acquire_owner(project, seat, holder, expires_at)
-}
-
-fn test_owner_fence(
-    store: &Store,
-    project: ProjectId,
-    seat: SeatId,
-    holder: &str,
-) -> hull_core::OwnerFence {
-    test_acquire_owner(
-        store,
-        project,
-        seat,
-        holder,
-        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-    )
-    .unwrap()
-    .fence
+    Ok(seat)
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -323,7 +323,7 @@ async fn runtime_control_lease_replays_and_is_invalidated_by_restart() {
 }
 
 #[tokio::test]
-async fn expired_occupant_lease_can_be_revoked_and_control_reacquired_without_restart() {
+async fn expired_seat_control_lease_can_be_reacquired_without_restart() {
     let directory = TempDir::new().unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
@@ -337,15 +337,6 @@ async fn expired_occupant_lease_can_be_revoked_and_control_reacquired_without_re
     )
     .unwrap();
     create_project_and_seat(&runtime, project, seat).await;
-    store
-        .acquire_owner(
-            project,
-            seat,
-            "short-lived-owner",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(1)),
-        )
-        .unwrap();
-
     let request = CommandId::new();
     runtime
         .request_seat_control(

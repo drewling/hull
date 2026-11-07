@@ -125,15 +125,6 @@ fn create_slice_decisions(
             source_revision: None,
         })
         .unwrap();
-    let fence = super::test_acquire_owner(
-        store,
-        project,
-        seat,
-        "project-tree-test",
-        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-    )
-    .unwrap()
-    .fence;
     let request = decision_request(scope, seat, task, item);
     let decision = request.id;
     let option = request.response_options[0].id;
@@ -141,7 +132,7 @@ fn create_slice_decisions(
         .create_decision(CreateDecisionInput {
             command_id: CommandId::new(),
             actor: Actor::Seat(seat),
-            owner: fence.seat,
+            owner: seat,
             request,
         })
         .unwrap();
@@ -151,7 +142,7 @@ fn create_slice_decisions(
             decision,
             expected_revision: DecisionRevision::FIRST,
             actor: Actor::Seat(seat),
-            owner: Some(fence.seat),
+            owner: Some(seat),
             user_override_reason: None,
         })
         .unwrap();
@@ -159,7 +150,7 @@ fn create_slice_decisions(
         .create_decision(CreateDecisionInput {
             command_id: CommandId::new(),
             actor: Actor::Seat(seat),
-            owner: fence.seat,
+            owner: seat,
             request: decision_request(scope, seat, task, item),
         })
         .unwrap();

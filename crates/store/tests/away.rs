@@ -4,7 +4,7 @@ use hull_core::{
     BriefingPageInput, CommandId, ContentHash, DecisionAnswer, DecisionHopState, DecisionId,
     DecisionOption, DecisionOptionId, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
     DecisionResponsePayload, DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency,
-    DecisionValue, EffectId, EventCursor, OwnerFence, PresenceMode, ProjectId, ProjectRelativePath,
+    DecisionValue, EffectId, EventCursor, PresenceMode, ProjectId, ProjectRelativePath,
     QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SetPresenceInput, SourceRevision,
     TaskId, Timestamp, ToolCallId,
 };
@@ -53,23 +53,11 @@ fn create_seat(store: &Store, project: ProjectId, seat: SeatId) {
         .expect("public Store seat creation succeeds");
 }
 
-fn acquire_fence(store: &Store, project: ProjectId, owner: SeatId) -> OwnerFence {
-    super::test_acquire_owner(
-        store,
-        project,
-        owner,
-        "away-period-owner",
-        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-    )
-    .unwrap()
-    .fence
-}
-
 fn complete_work(
     store: &Store,
     task: TaskId,
     item: QueueItemId,
-    fence: OwnerFence,
+    owner: SeatId,
     label: &str,
 ) -> (hull_store::CommitReceipt, ArtifactRef) {
     let bytes = format!("verified evidence: {label}");
@@ -84,7 +72,7 @@ fn complete_work(
             task,
             item,
             1,
-            fence.seat,
+            owner,
             vec![evidence.clone()],
         )
         .unwrap();
@@ -95,10 +83,9 @@ fn start_run(
     store: &Store,
     project: ProjectId,
     owner: SeatId,
-) -> (TaskId, QueueItemId, RunId, AttemptId, OwnerFence) {
+) -> (TaskId, QueueItemId, RunId, AttemptId, SeatId) {
     create_seat(store, project, owner);
     let (task, source_item) = create_work(store, project, owner);
-    let fence = acquire_fence(store, project, owner);
     let run = RunId::new();
     let source = SourceRevision::new(
         ProjectRelativePath::new("instructions.md").unwrap(),
@@ -122,7 +109,7 @@ fn start_run(
         credential_ref: None,
     };
     store.start_attempt(run, attempt, route, None).unwrap();
-    (task, source_item, run, attempt, fence)
+    (task, source_item, run, attempt, owner)
 }
 
 fn seed_decision(
@@ -131,7 +118,7 @@ fn seed_decision(
     task: TaskId,
     obligation: QueueItemId,
     requester: SeatId,
-    fence: OwnerFence,
+    owner: SeatId,
     answer: bool,
 ) -> (DecisionId, DecisionOptionId, EventCursor) {
     let decision = DecisionId::new();
@@ -184,7 +171,7 @@ fn seed_decision(
         .create_decision(CreateDecisionInput {
             command_id: CommandId::new(),
             actor: Actor::Seat(requester),
-            owner: fence.seat,
+            owner: owner,
             request,
         })
         .unwrap();
@@ -194,7 +181,7 @@ fn seed_decision(
             decision,
             expected_revision: DecisionRevision::FIRST,
             actor: Actor::Seat(requester),
-            owner: Some(fence.seat),
+            owner: Some(owner),
             user_override_reason: None,
         })
         .unwrap();
@@ -343,18 +330,18 @@ fn public_store_presence_is_revisioned_and_durable() {
     assert_eq!(saved.ended.unwrap().end_cursor, end_cursor);
 }
 
-fn interrupt_briefing_run(store: &Store, run: RunId, attempt: AttemptId, fence: OwnerFence) {
+fn interrupt_briefing_run(store: &Store, run: RunId, attempt: AttemptId, owner: SeatId) {
     store
         .transition_attempt(
             CommandId::new(),
             run,
             attempt,
             AttemptState::Interrupted,
-            fence.seat,
+            owner,
         )
         .unwrap();
     store
-        .transition_run(CommandId::new(), run, RunState::Interrupted, fence.seat)
+        .transition_run(CommandId::new(), run, RunState::Interrupted, owner)
         .unwrap();
 }
 
@@ -384,7 +371,7 @@ fn public_store_briefing_lists_an_interrupted_run_as_uncertain() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("interrupted-briefing.sqlite3")).unwrap();
     let project = create_project(&store, "Interrupted briefing history");
-    let (_, _, run, attempt, fence) = start_run(&store, project, SeatId::new());
+    let (_, _, run, attempt, owner) = start_run(&store, project, SeatId::new());
 
     let interval = AwayIntervalId::new();
     store
@@ -397,7 +384,7 @@ fn public_store_briefing_lists_an_interrupted_run_as_uncertain() {
         })
         .unwrap();
 
-    interrupt_briefing_run(&store, run, attempt, fence);
+    interrupt_briefing_run(&store, run, attempt, owner);
 
     assert_briefing_history_pages(&store, project, interval, &[(BriefingKind::Uncertain, run)]);
 }
@@ -429,10 +416,9 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
 
     create_seat(&store, authorized, owner);
     let (work_task, work_item) = create_work(&store, authorized, owner);
-    let work_fence = acquire_fence(&store, authorized, owner);
-    let (work_receipt, evidence) = complete_work(&store, work_task, work_item, work_fence, "done");
+    let (work_receipt, evidence) = complete_work(&store, work_task, work_item, owner, "done");
 
-    let (failed_task, _failed_source, failed_run, failed_attempt, failed_fence) =
+    let (failed_task, _failed_source, failed_run, failed_attempt, failed_owner) =
         start_run(&store, authorized, SeatId::new());
     store
         .transition_attempt(
@@ -440,23 +426,18 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
             failed_run,
             failed_attempt,
             AttemptState::Failed,
-            failed_fence.seat,
+            failed_owner,
         )
         .unwrap();
     let failed_receipt = store
-        .transition_run(
-            CommandId::new(),
-            failed_run,
-            RunState::Failed,
-            failed_fence.seat,
-        )
+        .transition_run(CommandId::new(), failed_run, RunState::Failed, failed_owner)
         .unwrap();
     let (
         _interrupted_task,
         _interrupted_source,
         interrupted_run,
         interrupted_attempt,
-        interrupted_fence,
+        interrupted_owner,
     ) = start_run(&store, authorized, SeatId::new());
     store
         .transition_attempt(
@@ -464,7 +445,7 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
             interrupted_run,
             interrupted_attempt,
             AttemptState::Interrupted,
-            interrupted_fence.seat,
+            interrupted_owner,
         )
         .unwrap();
     let interrupted_receipt = store
@@ -472,21 +453,20 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
             CommandId::new(),
             interrupted_run,
             RunState::Interrupted,
-            interrupted_fence.seat,
+            interrupted_owner,
         )
         .unwrap();
 
     let waiting_owner = SeatId::new();
     create_seat(&store, authorized, waiting_owner);
     let (waiting_task, waiting_item) = create_work(&store, authorized, waiting_owner);
-    let waiting_fence = acquire_fence(&store, authorized, waiting_owner);
     let blocked = store
         .set_obligation_blocked(
             CommandId::new(),
             waiting_task,
             waiting_item,
             1,
-            waiting_fence,
+            waiting_owner,
             Some("Awaiting human confirmation".to_owned()),
         )
         .unwrap();
@@ -494,14 +474,13 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
     let answered_owner = SeatId::new();
     create_seat(&store, authorized, answered_owner);
     let (answered_task, answered_item) = create_work(&store, authorized, answered_owner);
-    let answered_fence = acquire_fence(&store, authorized, answered_owner);
     let (answered_decision, _answered_option, answered_cursor) = seed_decision(
         &store,
         authorized,
         answered_task,
         answered_item,
         answered_owner,
-        answered_fence,
+        answered_owner,
         true,
     );
     let answered_event = store
@@ -521,32 +500,29 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
     let open_owner = SeatId::new();
     create_seat(&store, authorized, open_owner);
     let (open_task, open_item) = create_work(&store, authorized, open_owner);
-    let open_fence = acquire_fence(&store, authorized, open_owner);
     let (open_decision, _open_option, waiting_decision_cursor) = seed_decision(
-        &store, authorized, open_task, open_item, open_owner, open_fence, false,
+        &store, authorized, open_task, open_item, open_owner, open_owner, false,
     );
 
     let second_owner = SeatId::new();
     create_seat(&store, authorized_second, second_owner);
     let (second_task, second_item) = create_work(&store, authorized_second, second_owner);
-    let second_fence = acquire_fence(&store, authorized_second, second_owner);
     complete_work(
         &store,
         second_task,
         second_item,
-        second_fence,
+        second_owner,
         "second-authorized",
     );
 
     let excluded_owner = SeatId::new();
     create_seat(&store, excluded, excluded_owner);
     let (excluded_task, excluded_item) = create_work(&store, excluded, excluded_owner);
-    let excluded_fence = acquire_fence(&store, excluded, excluded_owner);
     let (excluded_receipt, _) = complete_work(
         &store,
         excluded_task,
         excluded_item,
-        excluded_fence,
+        excluded_owner,
         "excluded",
     );
 
@@ -610,21 +586,14 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
     let store = Store::open(&database).unwrap();
     let project = create_project(&store, "Outcome project");
     let owner = SeatId::new();
-    let (task, item, run, attempt, fence) = start_run(&store, project, owner);
+    let (task, item, run, attempt, owner) = start_run(&store, project, owner);
     let artifact = ArtifactRef {
         path: ProjectRelativePath::new("evidence/result.txt").unwrap(),
         content_hash: ContentHash::sha256(b"recorded result"),
         media_type: Some("text/plain".to_owned()),
     };
     store
-        .attach_work_evidence(
-            CommandId::new(),
-            task,
-            item,
-            1,
-            fence.seat,
-            artifact.clone(),
-        )
+        .attach_work_evidence(CommandId::new(), task, item, 1, owner, artifact.clone())
         .unwrap();
 
     let declaration = CommandId::new();
@@ -638,11 +607,11 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
             ToolCallId::new(),
             "project.complete_work",
             ContentHash::sha256(b"completion arguments"),
-            fence.seat,
+            owner,
         )
         .unwrap();
     store
-        .mark_effect_dispatched(CommandId::new(), completion_effect, fence.seat)
+        .mark_effect_dispatched(CommandId::new(), completion_effect, owner)
         .unwrap();
     store
         .declare_work_completed(
@@ -652,7 +621,7 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
             run,
             attempt,
             2,
-            fence.seat,
+            owner,
             "Implemented and verified the result".to_owned(),
             vec![artifact.clone()],
         )
@@ -675,7 +644,7 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
     );
 
     assert!(matches!(
-        store.transition_run(CommandId::new(), run, RunState::Completed, fence.seat,),
+        store.transition_run(CommandId::new(), run, RunState::Completed, owner,),
         Err(StoreError::InvalidTransition)
     ));
     store
@@ -684,11 +653,11 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
             run,
             attempt,
             AttemptState::Completed,
-            fence.seat,
+            owner,
         )
         .unwrap();
     let error = store
-        .transition_run(CommandId::new(), run, RunState::Completed, fence.seat)
+        .transition_run(CommandId::new(), run, RunState::Completed, owner)
         .expect_err("unsettled completion effect must prevent run terminalization");
     assert!(matches!(error, StoreError::InvalidTransition), "{error:?}");
     store
@@ -696,11 +665,11 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
             CommandId::new(),
             completion_effect,
             hull_core::ToolOutcome::Success { content: vec![] },
-            fence.seat,
+            owner,
         )
         .unwrap();
     store
-        .transition_run(CommandId::new(), run, RunState::Completed, fence.seat)
+        .transition_run(CommandId::new(), run, RunState::Completed, owner)
         .unwrap();
 
     store

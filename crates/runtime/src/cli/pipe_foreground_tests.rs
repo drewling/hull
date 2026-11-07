@@ -197,7 +197,7 @@ async fn seed_lifecycle(
     idle_after: chrono::Duration,
 ) -> crate::lifecycle::IdleDecision {
     let now = fixture.runtime.scheduler_now().expect("read Runtime time");
-    let decision = fixture
+    fixture
         .runtime
         .reconcile_seat_idle(
             CommandId::new(),
@@ -213,8 +213,7 @@ async fn seed_lifecycle(
             16,
         )
         .await
-        .expect("seed lifecycle state");
-    decision
+        .expect("seed lifecycle state")
 }
 
 #[tokio::test]
