@@ -332,7 +332,7 @@ async fn cli_slash_send_uses_runtime_discovery_and_keeps_the_original_message() 
     fs::create_dir_all(workspace.path().join(".agents/commands")).unwrap();
     fs::write(
         workspace.path().join(".agents/commands/review.md"),
-        "Review the project request: $ARGUMENTS",
+        "Review the project request: $ARGUMENTS\n---\nThen summarize the findings.",
     )
     .unwrap();
     let (runtime, _) = open_runtime(data_dir.path()).await.unwrap();
@@ -354,6 +354,7 @@ async fn cli_slash_send_uses_runtime_discovery_and_keeps_the_original_message() 
     assert!(matches!(
         &message.content()[0],
         ContentBlock::Text { text } if text.contains("Review the project request: inspect logging")
+            && text.contains("Then summarize the findings.")
     ));
     assert!(matches!(
         &message.content()[1],
@@ -370,7 +371,7 @@ async fn cli_seat_send_reports_malformed_command_definition_before_creating_task
     fs::create_dir_all(command_path.parent().unwrap()).unwrap();
     fs::write(
         &command_path,
-        "Run this command.\n---\ndescription: missing opening delimiter\n",
+        "---\ndescription: missing closing delimiter\n",
     )
     .unwrap();
     let invalid_name_path = workspace.path().join(".agents/commands/Bad.md");
@@ -410,7 +411,7 @@ async fn cli_seat_send_reports_malformed_command_definition_before_creating_task
     assert!(error.contains("/broken"));
     assert!(error.contains(&command_path.display().to_string()));
     assert!(
-        error.contains("command frontmatter has a closing delimiter without an opening delimiter")
+        error.contains("command frontmatter has an opening delimiter without a closing delimiter")
     );
     let invalid_name_error = seat_send_error(
         &runtime,
