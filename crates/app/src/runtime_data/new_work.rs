@@ -41,18 +41,29 @@ use hull_runtime::ProjectListItem;
 use crate::{
     composer_pill::{
         ComposerFocusMode, ComposerPill, ComposerPillFocusHandles, ComposerPillHandlers,
-        ComposerPillProps, ModelChipState,
+        ComposerPillProps, ModelChipState, NEW_WORK_EXAMPLES,
     },
     keymap::KeymapState,
     shell::{
         AppShell,
         runtime_data::{RuntimeProjectData, StartedRun, WorkStartOutcome, WorkStartPlan},
     },
-    theme::{COMPOSER_MAX_WIDTH, Theme},
+    theme::{COMPOSER_MAX_WIDTH, TITLE_SIZE, Theme},
 };
 
 const PROJECT_PAGE_SIZE: usize = 500;
 const MAX_TITLE_CHARS: usize = 96;
+const MODEL_ROUTE_UNAVAILABLE_MESSAGE: &str =
+    "This model route is unavailable. Sign in or choose another model.";
+
+fn unavailable_model_send_blocker(
+    chip_state: ModelChipState,
+    routine_selected: bool,
+    explicit_seat_selected: bool,
+) -> Option<&'static str> {
+    (!routine_selected && explicit_seat_selected && chip_state == ModelChipState::Unavailable)
+        .then_some(MODEL_ROUTE_UNAVAILABLE_MESSAGE)
+}
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct WorkDraft {
@@ -184,6 +195,35 @@ impl NewWorkComposer {
 
     pub(crate) fn focus_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editor.read(cx).focus_handle(cx).focus(window, cx);
+    }
+
+    fn fill_example(&mut self, ask: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.status.submitting {
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        if self.voice.state.is_active() {
+            return;
+        }
+        if let Some(project) = self.status.selected_project {
+            let draft = self.drafts.entry(project).or_insert_with(|| WorkDraft {
+                project: Some(project),
+                ..WorkDraft::default()
+            });
+            ask.clone_into(&mut draft.ask);
+            draft.command_instruction = None;
+        }
+        self.status.pending = None;
+        self.status.error = None;
+        self.status.seat_ready_for_pending = false;
+        self.status.progress = None;
+        self.submit_attempted = false;
+        self.editor.update(cx, |editor, cx| {
+            editor.set_value(ask.to_owned(), window, cx);
+            editor.set_selected_range(ask.len()..ask.len(), cx);
+        });
+        self.focus_editor(window, cx);
+        cx.notify();
     }
 
     pub(crate) fn toggle_routine(&mut self, cx: &mut Context<Self>) {
@@ -371,6 +411,7 @@ impl NewWorkComposer {
             window_handle: window.window_handle(),
             routine_focus: cx.focus_handle(),
             focus_handles: ComposerPillFocusHandles {
+                close: cx.focus_handle(),
                 project: cx.focus_handle(),
                 seat: cx.focus_handle(),
                 model: model_focus.clone(),
@@ -381,6 +422,9 @@ impl NewWorkComposer {
                 voice_stop: cx.focus_handle(),
                 voice_discard: cx.focus_handle(),
                 send: cx.focus_handle(),
+                examples: (0..NEW_WORK_EXAMPLES.len())
+                    .map(|_| cx.focus_handle())
+                    .collect(),
                 recovery_actions: Vec::new(),
             },
             _editor_subscription: subscription,
@@ -508,6 +552,18 @@ impl NewWorkComposer {
             .try_global::<crate::voice_preferences::VoicePreferences>()
             .is_none_or(|preferences| preferences.hold_to_talk);
         ComposerPillHandlers {
+            close: Some(Rc::new(cx.listener(|this, _, window, cx| {
+                this.close(window, cx);
+            }))),
+            examples: NEW_WORK_EXAMPLES
+                .iter()
+                .map(|example| {
+                    let ask = (*example).to_owned();
+                    Rc::new(cx.listener(move |this, _, window, cx| {
+                        this.fill_example(&ask, window, cx);
+                    })) as crate::composer_pill::Listener
+                })
+                .collect(),
             project: Some(Rc::new(
                 cx.listener(|this, _, window, cx| this.next_project(window, cx)),
             )),
@@ -587,12 +643,7 @@ impl NewWorkComposer {
 
 fn model_status(picker: &model_picker::ModelPicker) -> Option<String> {
     match picker.chip_state() {
-        ModelChipState::Loading => Some(
-            picker
-                .status
-                .clone()
-                .unwrap_or_else(|| "Loading saved model selection…".to_owned()),
-        ),
+        ModelChipState::Loading => None,
         ModelChipState::Unavailable => Some("The saved model route is unavailable.".to_owned()),
         ModelChipState::Ready => picker.notice(),
     }
@@ -629,8 +680,11 @@ impl Render for NewWorkComposer {
         let model_status = model_status(model_picker);
         let pill = ComposerPill::new(ComposerPillProps {
             id_prefix: "new-work".to_owned(),
+            title: Some("New work".to_owned()),
+            show_examples: true,
             editor: self.editor.clone(),
             input_label: "Describe the work".to_owned(),
+            input_size: TITLE_SIZE,
             send_label: "Send work".to_owned(),
             empty_send_label: "Send work unavailable: Write a task to start".to_owned(),
             project: Some(presentation.project_name),
