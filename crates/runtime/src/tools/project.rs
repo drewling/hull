@@ -1,4 +1,4 @@
-use super::*;
+use super::{PathBuf, ProjectId, ToolBackend, ToolRegistration, schema};
 
 impl ToolRegistration {
     /// Registers a read-only file tool bound to one project root.
