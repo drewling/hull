@@ -1,6 +1,14 @@
 //! Keyboard focus and belief-list navigation for the user-model view.
 
-use super::*;
+use super::UserModelView;
+use super::beliefs;
+use super::interaction::{
+    BeliefEscapeTarget, BeliefRowId, ForgetConfirmationKeyAction, UserModelTabStop,
+    belief_escape_target, forget_confirmation_key_action, move_belief_selection,
+    next_user_model_tab_stop, selected_belief_action, selected_belief_source,
+    toggle_selected_belief_expansion,
+};
+use gpui::{Context, Focusable, Window};
 
 impl UserModelView {
     pub(super) fn shows_belief_list(&self) -> bool {

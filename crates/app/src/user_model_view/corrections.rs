@@ -1,6 +1,14 @@
 //! Correction editing, saving, and forgetting actions for the user-model view.
 
-use super::*;
+use super::UserModelView;
+use super::interaction::{
+    BeliefRowId, CorrectionKeyAction, CorrectionTarget, UserModelActivity, correction_key_action,
+    correction_key_chord, schedule_list_focus_restore,
+};
+use gpui::{Context, Focusable, Window};
+use hull_core::{Actor, CommandId, EvidenceEpisode, EvidenceEpisodeInput, EvidenceTrust};
+use hull_runtime::CorrectUserModelEvidenceInput;
+use std::time::Duration;
 
 impl UserModelView {
     pub(super) fn save_correction(

@@ -1,6 +1,13 @@
 //! Scope, learning controls, and model update actions for the user-model view.
 
-use super::*;
+use super::interaction::{
+    UpdateKeyAction, UpdateReadiness, UserModelActivity, correction_key_chord,
+    model_controls_enabled, model_update_state_reason, update_disabled_reason, update_key_action,
+};
+use super::{UserModelView, user_model_update_error_capture_fixture};
+use crate::shell::runtime_data::ProjectSelection;
+use gpui::{Context, Window};
+use hull_core::{CommandId, LearningControls, ModelScope};
 
 impl UserModelView {
     pub(super) fn toggle_scope(&mut self, cx: &mut Context<Self>) {
