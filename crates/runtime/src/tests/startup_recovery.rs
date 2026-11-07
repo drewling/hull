@@ -5,7 +5,6 @@ fn seed_completed_recovery_history(
     project: ProjectId,
     seat: SeatId,
     task: TaskId,
-    owner: OwnerFence,
     count: usize,
 ) {
     let scope = Scope::new(project, None, None).unwrap();
@@ -27,8 +26,8 @@ fn seed_completed_recovery_history(
     {
         let mut runs = transaction
             .prepare(
-                "INSERT INTO runs(id,project_id,task_id,context_json,state,owner_seat,owner_generation)
-                 VALUES(?1,?2,?3,?4,'completed',?5,?6)",
+                "INSERT INTO runs(id,project_id,task_id,context_json,state,owner_seat)
+                 VALUES(?1,?2,?3,?4,'completed',?5)",
             )
             .unwrap();
         let mut attempts = transaction
@@ -40,14 +39,13 @@ fn seed_completed_recovery_history(
         for _ in 0..count {
             let run = RunId::new();
             let attempt = AttemptId::new();
-            let context = RunContext::new(run, task, scope, owner, vec![source_revision.clone()]);
+            let context = RunContext::new(run, task, scope, seat, vec![source_revision.clone()]);
             runs.execute(params![
                 run.to_string(),
                 project.to_string(),
                 task.to_string(),
                 serde_json::to_string(&context).unwrap(),
                 seat.to_string(),
-                i64::try_from(owner.generation.get()).unwrap(),
             ])
             .unwrap();
             attempts
@@ -96,17 +94,6 @@ async fn startup_recovery_scans_large_history_and_interrupts_stale_attempt() {
         .await
         .unwrap();
 
-    let now = Timestamp::from_utc(chrono::Utc::now());
-    let holder = format!("hull-runtime:{run}");
-    let lease = runtime
-        .acquire_owner(
-            project,
-            seat,
-            holder,
-            Timestamp::from_utc(now.as_utc() + chrono::Duration::days(1)),
-        )
-        .await
-        .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
     seed_completed_recovery_history(
@@ -114,7 +101,6 @@ async fn startup_recovery_scans_large_history_and_interrupts_stale_attempt() {
         project,
         seat,
         task,
-        lease.fence,
         10_001,
     );
     let runtime = test_runtime(root.path());
@@ -128,7 +114,7 @@ async fn startup_recovery_scans_large_history_and_interrupts_stale_attempt() {
         run,
         task,
         Scope::new(project, None, None).unwrap(),
-        lease.fence,
+        seat,
         vec![route_source.clone()],
     );
     let route_snapshot = AttemptRouteSnapshot {
@@ -140,16 +126,14 @@ async fn startup_recovery_scans_large_history_and_interrupts_stale_attempt() {
     };
     runtime
         .store_call(move |store| {
-            store.begin_run(CommandId::new(), context)?;
-            store.start_attempt(CommandId::new(), run, attempt, route_snapshot, lease.fence)?;
+            store.begin_run(context)?;
+            store.start_attempt(run, attempt, route_snapshot, None)?;
             Ok(())
         })
         .await
         .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
-    // The test seeds a stale attempt, so expire its fixture owner before restart recovery.
-    expire_owner_lease_for_test(&root.path().join("store.sqlite"), &seat);
     let runtime = test_runtime(root.path());
     runtime.reconcile_startup(project, 100).await.unwrap();
     let snapshot = runtime
@@ -168,16 +152,5 @@ async fn startup_recovery_scans_large_history_and_interrupts_stale_attempt() {
         .find(|record| record.run == run && record.attempt == attempt)
         .unwrap();
     assert_eq!(recovered_attempt.state, AttemptState::Interrupted);
-    runtime
-        .acquire_owner(
-            project,
-            seat,
-            "after-large-history-recovery".into(),
-            Timestamp::from_utc(
-                chrono::Utc::now() + chrono::Duration::seconds(OWNER_LEASE_SECONDS),
-            ),
-        )
-        .await
-        .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

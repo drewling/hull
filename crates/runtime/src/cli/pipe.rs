@@ -295,7 +295,6 @@ pub(super) async fn process_foreground_tick(
     runtime: &Runtime,
     project: ProjectId,
     host_routes: &crate::HostProviderRoutes,
-    holder: &str,
     source_revision: &SourceRevision,
     idle_policy: crate::lifecycle::IdlePolicy,
     wake_retry_after: &mut HashMap<crate::WakeId, tokio::time::Instant>,
@@ -319,16 +318,8 @@ pub(super) async fn process_foreground_tick(
         let seats = runtime
             .seat_lifecycle_records(project, STARTUP_LIMIT)
             .await?;
-        reconcile_foreground_idle_seats(
-            runtime,
-            project,
-            holder,
-            source_revision,
-            now,
-            idle_policy,
-            seats,
-        )
-        .await;
+        reconcile_foreground_idle_seats(runtime, project, source_revision, now, idle_policy, seats)
+            .await;
     }
     Ok(had_foreground_activity)
 }
@@ -384,37 +375,23 @@ async fn dispatch_due_foreground_wakes(
 async fn reconcile_foreground_idle_seats(
     runtime: &Runtime,
     project: ProjectId,
-    holder: &str,
     source_revision: &SourceRevision,
     now: Timestamp,
     idle_policy: crate::lifecycle::IdlePolicy,
     seats: Vec<hull_store::SeatLifecycleRecord>,
 ) {
     for seat in seats {
-        let expires = Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(30));
-        let Ok(lease) = runtime
-            .acquire_owner(project, seat.seat, holder.to_owned(), expires)
-            .await
-        else {
-            continue;
-        };
         let _decision = runtime
             .reconcile_seat_idle(
                 CommandId::new(),
                 project,
                 seat.seat,
-                lease.fence,
                 source_revision.clone(),
                 now,
                 Some(seat.last_activity_utc),
                 idle_policy,
                 STARTUP_LIMIT,
             )
-            .await;
-        // This lease only fences the idle-state check. Retaining it while the seat stays awake
-        // blocks a scheduled wake from acquiring ownership on a later foreground tick.
-        let _ = runtime
-            .release_owner(project, lease.fence, holder.to_owned())
             .await;
     }
 }
@@ -433,7 +410,6 @@ pub async fn run_foreground(
     let host_routes = load_foreground_host_routes(runtime, data_dir).await?;
     runtime.reconcile_startup(project, STARTUP_LIMIT).await?;
     runtime.start_routine_scheduler()?;
-    let holder = format!("hull-cli-{}", std::process::id());
     let source_revision = SourceRevision::new(
         ProjectRelativePath::new("hull-cli/lifecycle")
             .map_err(|error| CliError(error.to_string()))?,
@@ -469,7 +445,6 @@ pub async fn run_foreground(
             runtime,
             project,
             &host_routes,
-            &holder,
             &source_revision,
             idle_policy,
             &mut wake_retry_after,

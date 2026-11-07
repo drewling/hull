@@ -1,12 +1,12 @@
 use super::{
     Actor, AggregateId, ArtifactRef, CommandId, CommitReceipt, DomainEvent, HandoffQueueRow,
-    MAX_PROJECT_ROSTER_LIMIT, OwnerFence, ProjectId, QueueItemCloseReason, QueueItemId, Scope,
-    SeatId, Store, StoreError, TaskId, Timestamp, WakeId, WorkSnapshot, append_event,
+    MAX_PROJECT_ROSTER_LIMIT, ProjectId, QueueItemCloseReason, QueueItemId, Scope, SeatId, Store,
+    StoreError, TaskId, Timestamp, WakeId, WorkSnapshot, append_event,
     attach_work_evidence_payload_hash, complete_work_with_evidence_payload_hash,
     increment_work_revision, insert_work_evidence, load_work_artifacts, next_aggregate_version,
     parse_id, payload_hash, replay_receipt, save_receipt, task_event_scope, timestamp_text,
-    validate_evidence_obligation, validate_fence, validate_handoff_target_membership,
-    validate_work_not_cancelled, validate_work_revision, work_scope, work_snapshot,
+    validate_evidence_obligation, validate_handoff_target_membership, validate_work_not_cancelled,
+    validate_work_revision, work_scope, work_snapshot,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
@@ -40,7 +40,7 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns an error for a stale receipt payload, fence, owner, obligation, or queue version.
+    /// Returns an error for an invalid owner, obligation, or queue version.
     #[allow(clippy::needless_pass_by_value)]
     pub fn set_obligation_blocked(
         &self,
@@ -48,19 +48,11 @@ impl Store {
         task: TaskId,
         item: QueueItemId,
         expected_queue_version: u64,
-        fence: OwnerFence,
+        owner: SeatId,
         reason: Option<String>,
     ) -> Result<CommitReceipt, StoreError> {
-        let payload_hash = payload_hash(
-            "set_obligation_blocked",
-            &(task, item, expected_queue_version, fence, &reason),
-        )?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
-                return Ok(receipt);
-            }
-            validate_fence(&transaction, fence)?;
             let row: Option<(String, String, String, String, i64, Option<String>)> = transaction
                 .query_row(
                     "SELECT t.project_id,q.task_id,q.owner,q.state,q.version,q.blocked_reason FROM queue_items q JOIN tasks t ON t.id=q.task_id WHERE q.id=?1",
@@ -74,7 +66,7 @@ impl Store {
             if parse_id::<TaskId>(&task_text)? != task {
                 return Err(StoreError::WorkObligationNotFound);
             }
-            if parse_id::<SeatId>(&owner_text)? != fence.seat {
+            if parse_id::<SeatId>(&owner_text)? != owner {
                 return Err(StoreError::WrongOwner);
             }
             if state != "pending" {
@@ -115,7 +107,7 @@ impl Store {
                     AggregateId::QueueItem(item),
                     aggregate_version,
                     command_id,
-                    Actor::Seat(fence.seat),
+                    Actor::Seat(owner),
                     event,
                 )?;
                 first_cursor = Some(cursor);
@@ -128,7 +120,6 @@ impl Store {
                 task: Some(task),
                 queue_item: Some(item),
             };
-            save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
@@ -149,11 +140,11 @@ impl Store {
         task: TaskId,
         item: QueueItemId,
         expected_work_revision: u64,
-        fence: OwnerFence,
+        owner: SeatId,
         artifact: &ArtifactRef,
     ) -> Result<Option<CommitReceipt>, StoreError> {
         let payload_hash =
-            attach_work_evidence_payload_hash(task, item, expected_work_revision, fence, artifact)?;
+            attach_work_evidence_payload_hash(task, item, expected_work_revision, owner, artifact)?;
         self.with_connection(|connection| {
             let connection: &Connection = connection;
             replay_receipt(connection, command_id, &payload_hash)
@@ -172,14 +163,14 @@ impl Store {
         task: TaskId,
         item: QueueItemId,
         expected_work_revision: u64,
-        fence: OwnerFence,
+        owner: SeatId,
         artifact: ArtifactRef,
     ) -> Result<CommitReceipt, StoreError> {
         let payload_hash = attach_work_evidence_payload_hash(
             task,
             item,
             expected_work_revision,
-            fence,
+            owner,
             &artifact,
         )?;
         self.with_connection(|connection| {
@@ -188,9 +179,8 @@ impl Store {
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }
-            validate_fence(&transaction, fence)?;
             validate_work_revision(&transaction, task, expected_work_revision)?;
-            validate_evidence_obligation(&transaction, task, item, fence)?;
+            validate_evidence_obligation(&transaction, task, item, owner)?;
             let scope = work_scope(&transaction, task)?;
             let cursor = insert_work_evidence(
                 &transaction,
@@ -199,7 +189,7 @@ impl Store {
                 task,
                 item,
                 &artifact,
-                Actor::Seat(fence.seat),
+                Actor::Seat(owner),
             )?;
             increment_work_revision(&transaction, task, expected_work_revision)?;
             let receipt = CommitReceipt {
@@ -230,14 +220,14 @@ impl Store {
         task: TaskId,
         item: QueueItemId,
         expected_work_revision: u64,
-        fence: OwnerFence,
+        owner: SeatId,
         evidence: &[ArtifactRef],
     ) -> Result<Option<CommitReceipt>, StoreError> {
         let payload_hash = complete_work_with_evidence_payload_hash(
             task,
             item,
             expected_work_revision,
-            fence,
+            owner,
             evidence,
         )?;
         self.with_connection(|connection| {
@@ -250,7 +240,7 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns an error if the work revision, owner fence, obligation, or evidence is invalid.
+    /// Returns an error if the work revision, owner, obligation, or evidence is invalid.
     #[allow(clippy::needless_pass_by_value)]
     pub fn complete_work_with_evidence(
         &self,
@@ -258,14 +248,14 @@ impl Store {
         task: TaskId,
         item: QueueItemId,
         expected_work_revision: u64,
-        fence: OwnerFence,
+        owner: SeatId,
         evidence: Vec<ArtifactRef>,
     ) -> Result<CommitReceipt, StoreError> {
         let payload_hash = complete_work_with_evidence_payload_hash(
             task,
             item,
             expected_work_revision,
-            fence,
+            owner,
             &evidence,
         )?;
         self.with_connection(|connection| {
@@ -273,13 +263,12 @@ impl Store {
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }
-            validate_fence(&transaction, fence)?;
             if evidence.is_empty() {
                 return Err(StoreError::WorkEvidenceMismatch);
             }
             validate_work_revision(&transaction, task, expected_work_revision)?;
             validate_work_not_cancelled(&transaction, task)?;
-            validate_evidence_obligation(&transaction, task, item, fence)?;
+            validate_evidence_obligation(&transaction, task, item, owner)?;
             let scope = work_scope(&transaction, task)?;
             let mut first_cursor = None;
             for artifact in &evidence {
@@ -290,14 +279,14 @@ impl Store {
                     task,
                     item,
                     artifact,
-                    Actor::Seat(fence.seat),
+                    Actor::Seat(owner),
                 )?;
                 first_cursor.get_or_insert(cursor);
             }
             increment_work_revision(&transaction, task, expected_work_revision)?;
             let changed = transaction.execute(
                 "UPDATE queue_items SET state='completed',version=version+1 WHERE id=?1 AND task_id=?2 AND owner=?3 AND state='pending' AND blocked_reason IS NULL",
-                params![item.to_string(), task.to_string(), fence.seat.to_string()],
+                params![item.to_string(), task.to_string(), owner.to_string()],
             )?;
             if changed != 1 {
                 return Err(StoreError::QueueItemNotActive);
@@ -313,7 +302,7 @@ impl Store {
                 AggregateId::QueueItem(item),
                 queue_event_version,
                 command_id,
-                Actor::Seat(fence.seat),
+                Actor::Seat(owner),
                 DomainEvent::QueueItemClosed {
                     task,
                     item,
@@ -349,15 +338,8 @@ impl Store {
         expected_work_revision: u64,
         evidence: Vec<ArtifactRef>,
     ) -> Result<CommitReceipt, StoreError> {
-        let payload_hash = payload_hash(
-            "accept_work",
-            &(task, actor, expected_work_revision, &evidence),
-        )?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
-                return Ok(receipt);
-            }
             if actor != Actor::User {
                 return Err(StoreError::WrongOwner);
             }
@@ -440,7 +422,6 @@ impl Store {
                 task: Some(task),
                 queue_item: None,
             };
-            save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
@@ -476,7 +457,7 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if the actor is not the user, the task/project or work intent is missing,
-    /// the expected revision is stale, the command ID conflicts, or persistence fails.
+    /// the expected revision is stale, or persistence fails.
     pub fn set_work_execution_input(
         &self,
         command_id: CommandId,
@@ -489,19 +470,8 @@ impl Store {
         if actor != Actor::User {
             return Err(StoreError::WorkExecutionInputNotAuthorized);
         }
-        let payload_hash = payload_hash(
-            "set_work_execution_input_v1",
-            &(project, task, actor, expected_revision, &artifact),
-        )?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt::<CommitReceipt>(
-                &transaction,
-                command_id,
-                &payload_hash,
-            )? {
-                return Ok(receipt);
-            }
             let task_project: Option<(String, bool)> = transaction
                 .query_row(
                     "SELECT t.project_id,EXISTS(SELECT 1 FROM work_intents w WHERE w.task_id=t.id) FROM tasks t WHERE t.id=?1",
@@ -567,7 +537,6 @@ impl Store {
                 task: Some(task),
                 queue_item: None,
             };
-            save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
@@ -579,8 +548,8 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns an error if the reason is `HandedOff`, the command conflicts with an earlier
-    /// receipt, the owner fence is invalid, the queue item is not active, or persistence fails.
+    /// Returns an error if the reason is `HandedOff`, the owner is invalid, the queue item is not
+    /// active, or persistence fails.
     pub fn close_queue_item(
         &self,
         command_id: CommandId,
@@ -588,24 +557,15 @@ impl Store {
         item: QueueItemId,
         owner: SeatId,
         reason: QueueItemCloseReason,
-        fence: OwnerFence,
     ) -> Result<CommitReceipt, StoreError> {
         let state = match reason {
             QueueItemCloseReason::Completed => "completed",
             QueueItemCloseReason::Cancelled => "cancelled",
             QueueItemCloseReason::HandedOff => return Err(StoreError::InvalidCloseSuccessor),
         };
-        if fence.seat != owner {
-            return Err(StoreError::WrongOwner);
-        }
-        let payload_hash = payload_hash("close_queue_item", &(task, item, owner, reason, fence))?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
-                return Ok(receipt);
-            }
-            validate_fence(&transaction, fence)?;
             let row: Option<(String, String, String, Option<String>)> = transaction
                 .query_row(
                     "SELECT t.project_id,q.task_id,q.owner,q.blocked_reason FROM queue_items q JOIN tasks t ON t.id=q.task_id WHERE q.id=?1 AND q.state='pending' AND q.successor IS NULL",
@@ -666,7 +626,6 @@ impl Store {
                 task: Some(task),
                 queue_item: Some(item),
             };
-            save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })

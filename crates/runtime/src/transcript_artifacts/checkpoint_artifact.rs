@@ -1,6 +1,4 @@
-use super::{
-    CheckpointArtifactReadError, PrivateArtifactIdentity, RuntimeError, artifact_write_cause,
-};
+use super::{PrivateArtifactIdentity, RuntimeError, artifact_write_cause};
 use std::{
     ffi::{CString, OsStr},
     fs::{self, File},
@@ -381,32 +379,6 @@ fn verify_directory_reachable(
         return Err(RuntimeError::ArtifactWrite);
     }
     Ok(())
-}
-
-mod read;
-
-pub(super) fn read_beneath_classified(
-    artifact_root: &Path,
-    relative_path: &hull_core::ProjectRelativePath,
-) -> Result<Option<Vec<u8>>, CheckpointArtifactReadError> {
-    read::read_beneath_classified(artifact_root, relative_path)
-}
-
-fn is_not_found(error: &RuntimeError) -> bool {
-    matches!(error, RuntimeError::ArtifactWriteCause(source)
-        if source.downcast_ref::<std::io::Error>()
-            .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound))
-}
-
-fn is_definitively_unsafe(error: &RuntimeError) -> bool {
-    match error {
-        RuntimeError::ArtifactWrite => true,
-        RuntimeError::ArtifactWriteCause(source) => source
-            .downcast_ref::<std::io::Error>()
-            .and_then(std::io::Error::raw_os_error)
-            .is_some_and(|code| code == libc::ELOOP || code == libc::ENOTDIR),
-        _ => false,
-    }
 }
 
 #[cfg(test)]

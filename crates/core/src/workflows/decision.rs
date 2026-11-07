@@ -1,7 +1,6 @@
 use super::{DecisionId, DecisionOptionId, DecisionRevision};
 use crate::{
-    Actor, ArtifactRef, CommandId, Generation, QueueItemId, Scope, SeatId, SourceRevision, TaskId,
-    Timestamp,
+    Actor, ArtifactRef, CommandId, QueueItemId, Scope, SeatId, SourceRevision, TaskId, Timestamp,
 };
 use serde::{Deserialize, Serialize};
 
@@ -35,7 +34,6 @@ pub struct DecisionOrigin {
     pub task: Option<TaskId>,
     pub obligation: Option<QueueItemId>,
     pub requester: SeatId,
-    pub requester_generation: Generation,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -118,7 +116,6 @@ pub enum DecisionConstraint {
     NonEmptyText,
     MaximumTextBytes(u32),
     MustPreserveScope(Scope),
-    RequiresGeneration(Generation),
     RequiresExplicitConfirmation,
 }
 
@@ -323,7 +320,6 @@ impl DecisionAnswer {
         &self,
         request: &DecisionRequest,
         current_holder: Actor,
-        current_generation: Option<Generation>,
     ) -> Result<(), DecisionError> {
         request.validate()?;
         if request.state != DecisionState::Open {
@@ -365,7 +361,7 @@ impl DecisionAnswer {
             return Err(DecisionError::ResponseKindMismatch);
         }
         for constraint in &option.constraints {
-            if !constraint_matches(constraint, &self.payload, current_generation, self.actor) {
+            if !constraint_matches(constraint, &self.payload, self.actor) {
                 return Err(DecisionError::ResponseConstraintViolation);
             }
         }
@@ -398,7 +394,6 @@ fn payload_matches(kind: DecisionResponseKind, payload: &DecisionResponsePayload
 fn constraint_matches(
     constraint: &DecisionConstraint,
     payload: &DecisionResponsePayload,
-    current_generation: Option<Generation>,
     actor: Actor,
 ) -> bool {
     match constraint {
@@ -415,9 +410,6 @@ fn constraint_matches(
         }
         DecisionConstraint::MustPreserveScope(scope) => {
             matches!(payload, DecisionResponsePayload::Choose { value: DecisionValue::Scope(value) } if value == scope)
-        }
-        DecisionConstraint::RequiresGeneration(generation) => {
-            current_generation == Some(*generation)
         }
         DecisionConstraint::RequiresExplicitConfirmation => actor != Actor::System,
     }
@@ -460,7 +452,6 @@ mod tests {
                 task: None,
                 obligation: None,
                 requester: crate::SeatId::new(),
-                requester_generation: Generation::FIRST,
             },
             route: vec![DecisionRouteHop {
                 holder,
@@ -514,7 +505,7 @@ mod tests {
         answer.payload = DecisionResponsePayload::Approve;
 
         assert_eq!(
-            answer.validate_for(&request, holder, None),
+            answer.validate_for(&request, holder),
             Err(DecisionError::ResponseKindMismatch)
         );
     }
@@ -530,13 +521,13 @@ mod tests {
         );
         let answer = answer(&request, holder, AnswerOrigin::Manual);
         assert_eq!(
-            answer.validate_for(&request, holder, None),
+            answer.validate_for(&request, holder),
             Err(DecisionError::ResponseConstraintViolation)
         );
 
         let other = Actor::Seat(crate::SeatId::new());
         assert_eq!(
-            answer.validate_for(&request, other, None),
+            answer.validate_for(&request, other),
             Err(DecisionError::NotCurrentHolder)
         );
     }
@@ -559,7 +550,7 @@ mod tests {
         });
 
         let mut answer = answer(&request, holder, AnswerOrigin::Manual);
-        assert!(answer.validate_for(&request, holder, None).is_ok());
+        assert!(answer.validate_for(&request, holder).is_ok());
 
         answer.proposal = Some(PinnedProposal {
             artifact: ArtifactRef {
@@ -573,7 +564,7 @@ mod tests {
             ),
         });
         assert_eq!(
-            answer.validate_for(&request, holder, None),
+            answer.validate_for(&request, holder),
             Err(DecisionError::ProposalRevisionMismatch)
         );
     }
@@ -618,12 +609,12 @@ mod tests {
                 delegating_authority: holder,
             },
         );
-        assert!(answer.validate_for(&request, holder, None).is_ok());
+        assert!(answer.validate_for(&request, holder).is_ok());
         answer.origin = AnswerOrigin::Automatic {
             delegating_authority: Actor::User,
         };
         assert_eq!(
-            answer.validate_for(&request, holder, None),
+            answer.validate_for(&request, holder),
             Err(DecisionError::ActorNotAuthorized)
         );
     }

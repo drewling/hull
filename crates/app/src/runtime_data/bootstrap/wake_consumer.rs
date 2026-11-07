@@ -185,7 +185,6 @@ async fn handle_dispatch_error(
     let failed_at = runtime.scheduler_now().unwrap_or_else(|_| Timestamp::now());
     match runtime
         .defer_wake_failure(
-            CommandId::new(),
             wake.clone(),
             WakeFailure::Transient,
             failed_at,

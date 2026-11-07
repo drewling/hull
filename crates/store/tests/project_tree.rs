@@ -1,8 +1,8 @@
 use hull_core::{
     Actor, BlockedWorkContext, CommandId, DecisionHopState, DecisionId, DecisionOption,
     DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
-    DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue, Generation,
-    ProjectId, QueueItemId, Scope, SeatId, SliceId, TaskId, Timestamp,
+    DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue, ProjectId,
+    QueueItemId, Scope, SeatId, SliceId, TaskId, Timestamp,
 };
 use hull_store::{
     AdvanceDecisionRouteInput, CreateDecisionInput, CreateMissionInput, CreateSliceInput,
@@ -125,23 +125,14 @@ fn create_slice_decisions(
             source_revision: None,
         })
         .unwrap();
-    let fence = super::test_acquire_owner(
-        store,
-        project,
-        seat,
-        "project-tree-test",
-        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-    )
-    .unwrap()
-    .fence;
-    let request = decision_request(scope, seat, task, item, fence.generation);
+    let request = decision_request(scope, seat, task, item);
     let decision = request.id;
     let option = request.response_options[0].id;
     store
         .create_decision(CreateDecisionInput {
             command_id: CommandId::new(),
             actor: Actor::Seat(seat),
-            fence,
+            owner: seat,
             request,
         })
         .unwrap();
@@ -151,7 +142,7 @@ fn create_slice_decisions(
             decision,
             expected_revision: DecisionRevision::FIRST,
             actor: Actor::Seat(seat),
-            fence: Some(fence),
+            owner: Some(seat),
             user_override_reason: None,
         })
         .unwrap();
@@ -159,8 +150,8 @@ fn create_slice_decisions(
         .create_decision(CreateDecisionInput {
             command_id: CommandId::new(),
             actor: Actor::Seat(seat),
-            fence,
-            request: decision_request(scope, seat, task, item, fence.generation),
+            owner: seat,
+            request: decision_request(scope, seat, task, item),
         })
         .unwrap();
     (decision, option)
@@ -182,7 +173,7 @@ fn answer_decision(store: &Store, decision: DecisionId, option: DecisionOptionId
                 proposal: None,
                 note: None,
             },
-            fence: None,
+            owner: None,
             continuation_wake: None,
         })
         .unwrap();
@@ -193,7 +184,6 @@ fn decision_request(
     requester: SeatId,
     task: TaskId,
     item: QueueItemId,
-    generation: Generation,
 ) -> DecisionRequest {
     let now = Timestamp::from_utc(chrono::Utc::now());
     DecisionRequest {
@@ -205,7 +195,6 @@ fn decision_request(
             task: Some(task),
             obligation: Some(item),
             requester,
-            requester_generation: generation,
         },
         route: vec![
             DecisionRouteHop {

@@ -1,10 +1,10 @@
 use rusqlite::OptionalExtension;
 
 use super::{
-    Actor, AggregateId, CommandId, CommitReceipt, DomainEvent, HandoffQueueRow, OwnerFence,
-    ProjectId, QueueItemCloseReason, QueueItemId, SeatId, Store, StoreError, TaskId, Transaction,
+    Actor, AggregateId, CommandId, CommitReceipt, DomainEvent, HandoffQueueRow, ProjectId,
+    QueueItemCloseReason, QueueItemId, SeatId, Store, StoreError, TaskId, Transaction,
     TransactionBehavior, WakeId, append_event, next_aggregate_version, params, parse_id,
-    payload_hash, replay_receipt, save_receipt, task_event_scope, validate_fence,
+    payload_hash, replay_receipt, save_receipt, task_event_scope,
     validate_handoff_target_membership,
 };
 
@@ -33,7 +33,7 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns an error if the command conflicts with an earlier receipt, the fence or owner is
+    /// Returns an error if the command conflicts with an earlier receipt, the owner is
     /// invalid, the source is not active, recovery has closed admission, or persistence fails.
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub fn handoff(
@@ -44,7 +44,7 @@ impl Store {
         successor: QueueItemId,
         from_owner: SeatId,
         to_owner: SeatId,
-        fence: OwnerFence,
+        owner: SeatId,
     ) -> Result<CommitReceipt, StoreError> {
         if source == successor {
             return Err(StoreError::SelfHandoff);
@@ -52,12 +52,12 @@ impl Store {
         if from_owner == to_owner {
             return Err(StoreError::SameOwnerHandoff);
         }
-        if fence.seat != from_owner {
+        if owner != from_owner {
             return Err(StoreError::WrongOwner);
         }
         let payload_hash = payload_hash(
             "handoff",
-            &(task, source, successor, from_owner, to_owner, fence),
+            &(task, source, successor, from_owner, to_owner, owner),
         )?;
         let (_, replay) = self.with_connection(|connection| {
             let transaction =
@@ -84,7 +84,7 @@ impl Store {
             return Ok(receipt);
         }
         self.handoff_inner(
-            command_id, task, source, successor, from_owner, to_owner, fence, None,
+            command_id, task, source, successor, from_owner, to_owner, owner, None,
         )
     }
 
@@ -96,7 +96,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error if context or selected evidence is invalid, the source is not active, the
-    /// owner fence is invalid, or persistence fails.
+    /// owner is invalid, or persistence fails.
     #[allow(clippy::too_many_arguments)]
     pub fn handoff_with_context(
         &self,
@@ -106,7 +106,7 @@ impl Store {
         successor: QueueItemId,
         from_owner: SeatId,
         to_owner: SeatId,
-        fence: OwnerFence,
+        owner: SeatId,
         context: &hull_core::WorkHandoffContext,
     ) -> Result<CommitReceipt, StoreError> {
         context
@@ -120,7 +120,7 @@ impl Store {
                 successor,
                 from_owner,
                 to_owner,
-                fence,
+                owner,
                 Some(context),
             ),
         )?;
@@ -155,7 +155,7 @@ impl Store {
             successor,
             from_owner,
             to_owner,
-            fence,
+            owner,
             Some(context),
         )
     }
@@ -169,7 +169,7 @@ impl Store {
         successor: QueueItemId,
         from_owner: SeatId,
         to_owner: SeatId,
-        fence: OwnerFence,
+        owner: SeatId,
         context: Option<&hull_core::WorkHandoffContext>,
     ) -> Result<CommitReceipt, StoreError> {
         if source == successor {
@@ -178,7 +178,7 @@ impl Store {
         if from_owner == to_owner {
             return Err(StoreError::SameOwnerHandoff);
         }
-        if fence.seat != from_owner {
+        if owner != from_owner {
             return Err(StoreError::WrongOwner);
         }
         let wake = WakeId::new();
@@ -191,13 +191,13 @@ impl Store {
                     successor,
                     from_owner,
                     to_owner,
-                    fence,
+                    owner,
                     Some(context),
                 ),
             )?,
             None => payload_hash(
                 "handoff",
-                &(task, source, successor, from_owner, to_owner, fence),
+                &(task, source, successor, from_owner, to_owner, owner),
             )?,
         };
         self.with_connection(|connection| {
@@ -220,7 +220,6 @@ impl Store {
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }
-            validate_fence(&transaction, fence)?;
             let row: Option<HandoffQueueRow> = transaction
                 .query_row(
                     "SELECT t.project_id, q.task_id, q.owner, q.successor, q.blocked_reason FROM queue_items q JOIN tasks t ON t.id = q.task_id WHERE q.id = ?1 AND q.state = 'pending'",

@@ -293,7 +293,6 @@ async fn host_consumer_pages_and_executes_lead_delegations() {
             pin_command: CommandId::new(),
             run: RunId::new(),
             attempt: AttemptId::new(),
-            generate_command: CommandId::new(),
         })
         .await
         .unwrap();
@@ -587,7 +586,6 @@ async fn restarted_host_discovers_and_delivers_secondary_project_wakes() {
             pin_command: CommandId::new(),
             run: RunId::new(),
             attempt: AttemptId::new(),
-            generate_command: CommandId::new(),
         })
         .await
         .unwrap();

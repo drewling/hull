@@ -62,7 +62,6 @@ async fn finishing_active_generation_keeps_pending_route_observation_current() {
     let generation = tokio::spawn(async move {
         runner
             .generate_with_seat_model_selection(
-                CommandId::new(),
                 RunId::new(),
                 AttemptId::new(),
                 task,
@@ -85,7 +84,7 @@ async fn finishing_active_generation_keeps_pending_route_observation_current() {
         .request_seat_model_change(CommandId::new(), project, seat, 0, target.clone())
         .await
         .unwrap();
-    assert_eq!(selected.selection.pending, Some(target.clone()));
+    assert_eq!(selected.pending, Some(target.clone()));
 
     let observation = runtime
         .observe_seat_credentials_with(project, seat, |provider, route_id| async move {

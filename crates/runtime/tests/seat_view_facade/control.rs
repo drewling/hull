@@ -3,9 +3,9 @@ use super::*;
 #[tokio::test]
 #[allow(
     clippy::too_many_lines,
-    reason = "This exercises public Runtime control replay and reopen against SQLite end to end."
+    reason = "This exercises public Runtime control and reopen against SQLite end to end."
 )]
-async fn runtime_seat_view_and_control_facade_reopen_and_replay_without_waking() {
+async fn runtime_seat_view_and_control_facade_reopen_without_waking() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let project = ProjectId::new();
@@ -45,7 +45,7 @@ async fn runtime_seat_view_and_control_facade_reopen_and_replay_without_waking()
         ))
     ));
 
-    let policy_receipt = runtime
+    runtime
         .set_seat_delivery_policy(
             policy_command,
             project,
@@ -119,35 +119,6 @@ async fn runtime_seat_view_and_control_facade_reopen_and_replay_without_waking()
         reopened_view.seats[0].delivery.effective_guard,
         DeliveryGuardState::Unknown
     );
-    assert_eq!(
-        reopened
-            .set_seat_delivery_policy(
-                policy_command,
-                project,
-                seat,
-                None,
-                0,
-                DeliveryPolicy::Paused,
-            )
-            .await
-            .unwrap(),
-        policy_receipt
-    );
-    assert!(matches!(
-        reopened
-            .set_seat_delivery_policy(
-                policy_command,
-                project,
-                seat,
-                None,
-                0,
-                DeliveryPolicy::Automatic,
-            )
-            .await,
-        Err(hull_runtime::RuntimeError::Store(
-            hull_store::StoreError::CommandPayloadConflict
-        ))
-    ));
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -320,105 +291,4 @@ async fn runtime_control_lease_replays_and_is_invalidated_by_restart() {
         ))
     ));
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn expired_occupant_lease_can_be_revoked_and_control_reacquired_without_restart() {
-    let directory = TempDir::new().unwrap();
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let holder = ControlHolderId::new();
-    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
-    let runtime = Runtime::new(
-        store.clone(),
-        directory.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
-    create_project_and_seat(&runtime, project, seat).await;
-    store
-        .acquire_owner(
-            project,
-            seat,
-            "short-lived-owner",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(1)),
-        )
-        .unwrap();
-
-    let request = CommandId::new();
-    runtime
-        .request_seat_control(
-            request,
-            project,
-            seat,
-            Some(Generation::new(1).unwrap()),
-            0,
-            Actor::User,
-            holder,
-        )
-        .await
-        .unwrap();
-    let acquired = runtime
-        .acquire_seat_control(
-            CommandId::new(),
-            request,
-            project,
-            seat,
-            Some(Generation::new(1).unwrap()),
-            1,
-            Actor::User,
-            holder,
-        )
-        .await
-        .unwrap();
-    assert_eq!(acquired.status.outcome, SeatControlOutcome::Acquired);
-    let stale_lease = acquired.lease.unwrap();
-    tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
-
-    assert!(matches!(
-        runtime
-            .handback_seat_control(CommandId::new(), &stale_lease, Actor::User)
-            .await,
-        Err(hull_runtime::RuntimeError::Store(
-            hull_store::StoreError::StaleFence
-        ))
-    ));
-    let renewed_request = CommandId::new();
-    runtime
-        .request_seat_control(
-            renewed_request,
-            project,
-            seat,
-            None,
-            acquired.status.control_revision,
-            Actor::User,
-            holder,
-        )
-        .await
-        .unwrap();
-    let renewed = runtime
-        .acquire_seat_control(
-            CommandId::new(),
-            renewed_request,
-            project,
-            seat,
-            None,
-            acquired.status.control_revision + 1,
-            Actor::User,
-            holder,
-        )
-        .await
-        .unwrap();
-    assert_eq!(renewed.status.outcome, SeatControlOutcome::Acquired);
-    assert!(renewed.lease.is_some());
-    assert!(matches!(
-        runtime
-            .handback_seat_control(CommandId::new(), &stale_lease, Actor::User)
-            .await,
-        Err(hull_runtime::RuntimeError::Store(
-            hull_store::StoreError::StaleFence
-        ))
-    ));
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
