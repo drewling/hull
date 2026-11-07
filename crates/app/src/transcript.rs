@@ -8,7 +8,8 @@ mod toolbar;
 
 use gpui::{
     Context, FocusHandle, FollowMode, InteractiveElement, ListAlignment, ListState, Render,
-    ScrollHandle, StatefulInteractiveElement, Task, Window, div, list, point, prelude::*, px,
+    ScrollHandle, StatefulInteractiveElement, Task, Window, div, linear_color_stop,
+    linear_gradient, list, point, prelude::*, px,
 };
 use gpui_component::{
     Selectable, Sizable,
@@ -2246,16 +2247,13 @@ fn render_compaction_summary_note(
                 summary,
                 render_context,
             ));
+        let viewport = div().relative().w_full().child(viewport);
+        let viewport = if has_more {
+            viewport.child(render_compaction_summary_fade(theme))
+        } else {
+            viewport
+        };
         note = note.child(viewport);
-        if has_more {
-            note = note.child(
-                div()
-                    .pt(px(crate::theme::spacing::XXS))
-                    .text_size(px(crate::theme::META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child("More of this summary below"),
-            );
-        }
     } else {
         note = note.child(render_compaction_summary_content(
             key,
@@ -2264,6 +2262,20 @@ fn render_compaction_summary_note(
         ));
     }
     note
+}
+
+fn render_compaction_summary_fade(theme: &Theme) -> gpui::Div {
+    div()
+        .absolute()
+        .bottom_0()
+        .left_0()
+        .right_0()
+        .h(px(crate::theme::spacing::LG))
+        .bg(linear_gradient(
+            180.,
+            linear_color_stop(theme.surface.opacity(0.), 0.),
+            linear_color_stop(theme.surface, 1.),
+        ))
 }
 
 fn render_message_row_labels(
