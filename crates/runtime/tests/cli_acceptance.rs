@@ -55,6 +55,77 @@ fn auth_status_fails_instead_of_reporting_signed_out_when_credential_metadata_is
     assert!(!stderr.contains("signed_in"));
 }
 
+#[test]
+fn passive_cli_commands_do_not_read_openai_siwc_keychain() {
+    let scratch = TempDir::new().unwrap();
+    let data_dir = scratch.path().join("hull-data");
+    hull_runtime::initialize_host_provider_routes(&data_dir).unwrap();
+    fs::write(
+        data_dir.join("provider-auth.json"),
+        r#"{"version":1,"revision":0,"profiles":{"openai_siwc":{"provider":"openai","credential_ref":"opaque-test-reference"}}}"#,
+    )
+    .unwrap();
+
+    for args in [
+        &["status"][..],
+        &["seats"][..],
+        &["projects"][..],
+        &["--help"][..],
+        &["--version"][..],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_hull"))
+            .args(args)
+            .env("HULL_DATA_DIR", &data_dir)
+            .env("HULL_DISABLE_OPENAI_SIWC_KEYCHAIN", "1")
+            .env("HOME", scratch.path().join("home"))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "hull {args:?} unexpectedly required OpenAI SIWC Keychain access: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let status = Command::new(env!("CARGO_BIN_EXE_hull"))
+        .args(["auth", "status", "--json"])
+        .env("HULL_DATA_DIR", &data_dir)
+        .env("HULL_DISABLE_OPENAI_SIWC_KEYCHAIN", "1")
+        .env("HOME", scratch.path().join("home"))
+        .output()
+        .unwrap();
+    assert!(
+        status.status.success(),
+        "auth status should be metadata-only by default: {}",
+        String::from_utf8_lossy(&status.stderr)
+    );
+    let status: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
+    assert_eq!(status["providers"][0]["provider"], "openai");
+    assert!(
+        status["providers"][0]["credential_reference_configured"]
+            .as_bool()
+            .unwrap_or(false)
+    );
+    assert_eq!(
+        status["providers"][0]["status_checked"].as_bool(),
+        Some(false)
+    );
+    assert!(status["providers"][0]["signed_in"].is_null());
+
+    let checked = Command::new(env!("CARGO_BIN_EXE_hull"))
+        .args(["auth", "status", "--check", "--json"])
+        .env("HULL_DATA_DIR", &data_dir)
+        .env("HULL_DISABLE_OPENAI_SIWC_KEYCHAIN", "1")
+        .env("HOME", scratch.path().join("home"))
+        .output()
+        .unwrap();
+    assert!(!checked.status.success());
+    assert!(
+        String::from_utf8_lossy(&checked.stderr)
+            .contains("could not inspect OAuth credential status")
+    );
+}
+
 struct ReplyProvider(Arc<AtomicUsize>);
 
 impl Provider for ReplyProvider {
@@ -478,13 +549,13 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
         "--json".into(),
     ])
     .unwrap();
-    let held_option_cases = [
+    let blocked_option_cases = [
         vec!["--route", "cli-test-route"],
         vec!["--source", "Cargo.toml"],
         vec!["--effort", "low"],
         vec!["--max-output-tokens", "64"],
     ];
-    for options in held_option_cases {
+    for options in blocked_option_cases {
         let mut arguments = vec!["seat".into(), seat_argument.clone(), "send".into()];
         arguments.extend(options.into_iter().map(str::to_owned));
         arguments.extend(["Say hello".into(), "--json".into()]);
@@ -498,7 +569,8 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
         .await
         .unwrap_err()
         .to_string();
-        assert!(error.contains("cannot hold a seat send with"));
+        assert!(error.contains("delivery is paused"));
+        assert!(error.contains("no task was created"));
         assert_eq!(calls.load(Ordering::SeqCst), 0);
         assert!(
             runtime
@@ -507,11 +579,11 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
                 .unwrap()
                 .records
                 .is_empty(),
-            "a command-scoped override rejected before recording must not create a held delivery"
+            "a blocked CLI send must not create a held delivery"
         );
     }
 
-    let held_request = parse_args(&[
+    let blocked_request = parse_args(&[
         "seat".into(),
         seat_argument.clone(),
         "send".into(),
@@ -520,15 +592,17 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
     ])
     .unwrap();
 
-    let send_result = cli::execute(
+    let blocked_error = cli::execute(
         &runtime,
         project,
         &directory.path().join("artifacts"),
-        &held_request.command,
+        &blocked_request.command,
     )
     .await
-    .unwrap();
-    assert_eq!(send_result["held"], true);
+    .unwrap_err()
+    .to_string();
+    assert!(blocked_error.contains("delivery is paused"));
+    assert!(blocked_error.contains("no task was created"));
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     let held_count_before_control_race = runtime
         .held_delivery_page(project, seat, None, 10)
@@ -536,6 +610,7 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
         .unwrap()
         .records
         .len();
+    assert_eq!(held_count_before_control_race, 0);
 
     let projection = runtime.seat_view_snapshot(project, 500).await.unwrap();
     let seat_view = projection

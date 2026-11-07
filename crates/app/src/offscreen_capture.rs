@@ -31,7 +31,6 @@ pub struct OffscreenCapture {
     steps: Vec<Step>,
     out: PathBuf,
     pub size: Size<Pixels>,
-    loader: Option<crate::transcript::capture::LoaderCapture>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -74,19 +73,7 @@ impl OffscreenCapture {
         let steps = parse_scenario(&text)?;
         std::fs::create_dir_all(&out)
             .map_err(|error| format!("cannot create {}: {error}", out.display()))?;
-        let loader = crate::transcript::capture::LoaderCapture::from_env()?;
-        Ok(Some(Self {
-            steps,
-            out,
-            size,
-            loader,
-        }))
-    }
-
-    pub fn configure(&self, cx: &mut App) {
-        if let Some(loader) = self.loader {
-            cx.set_global(loader);
-        }
+        Ok(Some(Self { steps, out, size }))
     }
 
     /// Plays the scenario on `window`, then quits. Exits 1 on the first failed step.

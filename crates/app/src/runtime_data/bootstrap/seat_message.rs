@@ -103,11 +103,30 @@ impl RuntimeProjectData {
             .await
             .map_err(|_| "Hull stopped before the message was submitted.".to_owned())?
             .map_err(|error| format!("The message could not be sent: {error}"))?;
-        let SeatMessageDelivery::Submitted { run, receipt, .. } = delivery else {
-            return Ok(SeatMessageResult::Held);
+        let (run, attempt, completion) = match delivery {
+            SeatMessageDelivery::Submitted { run, receipt, .. } => {
+                let (completion_tx, completion) = oneshot::channel();
+                let _ = completion_tx.send(Ok(receipt));
+                (run, attempt, completion)
+            }
+            SeatMessageDelivery::Queued {
+                started,
+                completion,
+                ..
+            } => match started
+                .await
+                .map_err(|_| "The queued message stopped before it could start.".to_owned())?
+                .map_err(|error| format!("The queued message could not start: {error}"))?
+            {
+                hull_runtime::QueuedSeatMessageStart::Started(admitted) => {
+                    (admitted.run, admitted.attempt, completion)
+                }
+                hull_runtime::QueuedSeatMessageStart::Held { .. } => {
+                    return Ok(SeatMessageResult::Held);
+                }
+            },
+            SeatMessageDelivery::Held { .. } => return Ok(SeatMessageResult::Held),
         };
-        let (completion_tx, completion) = oneshot::channel();
-        let _ = completion_tx.send(Ok(receipt));
         Ok(SeatMessageResult::Started(StartedRun {
             project,
             task: task_id,
