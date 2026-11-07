@@ -6,9 +6,8 @@ fn cancelling_run_bound_decision_unblocks_work_with_explicit_outcome() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (fence, run, attempt, task, source_item) =
-        start_attempt_with_source(&store, project, owner);
-    let request = run_decision_request(project, owner, fence, task, source_item);
+    let (run, attempt, task, source_item) = start_attempt_with_source(&store, project, owner);
+    let request = run_decision_request(project, owner, task, source_item);
     let decision = request.id;
     store
         .create_decision_for_run(CreateDecisionForRunInput {
@@ -87,57 +86,12 @@ fn cancelling_run_bound_decision_unblocks_work_with_explicit_outcome() {
 }
 
 #[test]
-fn run_bound_decision_creation_serializes_with_owner_takeover() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let project = create_project(&store);
-    let owner = SeatId::new();
-    let (fence, run, attempt, task, source_item) =
-        start_attempt_with_source(&store, project, owner);
-    let input = CreateDecisionForRunInput {
-        command_id: CommandId::new(),
-        run,
-        attempt,
-        actor: Actor::Seat(owner),
-        owner: fence.seat,
-        request: run_decision_request(project, owner, fence, task, source_item),
-    };
-    let barrier = Arc::new(Barrier::new(3));
-
-    let create_store = store.clone();
-    let create_barrier = Arc::clone(&barrier);
-    let create = std::thread::spawn(move || {
-        create_barrier.wait();
-        create_store.create_decision_for_run(input)
-    });
-
-    let takeover_store = store.clone();
-    let takeover_barrier = Arc::clone(&barrier);
-    let takeover = std::thread::spawn(move || {
-        takeover_barrier.wait();
-        takeover_store.release_owner(project, fence, "replay-test-owner")?;
-        takeover_store.acquire_owner(
-            project,
-            owner,
-            "racing-replacement-owner",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-        )
-    });
-
-    barrier.wait();
-    let create_result = create.join().unwrap();
-    let takeover_fence = takeover.join().unwrap().unwrap().fence;
-    assert!(takeover_fence.generation.get() > fence.generation.get());
-    assert!(matches!(create_result, Ok(_) | Err(StoreError::StaleFence)));
-}
-
-#[test]
 fn run_bound_decision_rejects_an_unrelated_same_scope_work_origin() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (fence, run, attempt, _, _) = start_attempt_with_source(&store, project, owner);
+    let (run, attempt, _, _) = start_attempt_with_source(&store, project, owner);
     let foreign_task = TaskId::new();
     let foreign_source = QueueItemId::new();
     store
@@ -158,8 +112,8 @@ fn run_bound_decision_rejects_an_unrelated_same_scope_work_origin() {
         run,
         attempt,
         actor: Actor::Seat(owner),
-        owner: fence.seat,
-        request: run_decision_request(project, owner, fence, foreign_task, foreign_source),
+        owner,
+        request: run_decision_request(project, owner, foreign_task, foreign_source),
     };
 
     assert!(matches!(
@@ -174,15 +128,14 @@ fn run_bound_decision_rejects_stale_control_after_takeover_and_handback() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (fence, run, attempt, task, source_item) =
-        start_attempt_with_source(&store, project, owner);
+    let (run, attempt, task, source_item) = start_attempt_with_source(&store, project, owner);
     let input = CreateDecisionForRunInput {
         command_id: CommandId::new(),
         run,
         attempt,
         actor: Actor::Seat(owner),
-        owner: fence.seat,
-        request: run_decision_request(project, owner, fence, task, source_item),
+        owner,
+        request: run_decision_request(project, owner, task, source_item),
     };
 
     store
@@ -194,7 +147,7 @@ fn run_bound_decision_rejects_stale_control_after_takeover_and_handback() {
             Some(HumanControlLease {
                 project,
                 seat: owner,
-                generation: fence.generation,
+                generation: hull_core::Generation::FIRST,
                 control_revision: 1,
                 expires_at: Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
             }),
@@ -217,15 +170,14 @@ fn run_bound_decision_creation_serializes_with_human_control_takeover() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (fence, run, attempt, task, source_item) =
-        start_attempt_with_source(&store, project, owner);
+    let (run, attempt, task, source_item) = start_attempt_with_source(&store, project, owner);
     let input = CreateDecisionForRunInput {
         command_id: CommandId::new(),
         run,
         attempt,
         actor: Actor::Seat(owner),
-        owner: fence.seat,
-        request: run_decision_request(project, owner, fence, task, source_item),
+        owner,
+        request: run_decision_request(project, owner, task, source_item),
     };
     let barrier = Arc::new(Barrier::new(3));
 
@@ -248,7 +200,7 @@ fn run_bound_decision_creation_serializes_with_human_control_takeover() {
             Some(HumanControlLease {
                 project,
                 seat: owner,
-                generation: fence.generation,
+                generation: hull_core::Generation::FIRST,
                 control_revision: 1,
                 expires_at: Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
             }),

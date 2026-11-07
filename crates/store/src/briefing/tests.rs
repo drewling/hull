@@ -4,9 +4,9 @@ use hull_core::{
     ContentHash, DecisionAnswer, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId,
     DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
     DecisionResponsePayload, DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency,
-    DecisionValue, PresenceMode, ProjectId, ProjectRelativePath, QueueItemCloseReason,
-    QueueItemId, RunId, RunState, Scope, SeatId, TaskId, Timestamp, ToolActivityCategory,
-    ToolActivityOutcome, ToolActivitySummary, ToolCallId, ToolCallNoDispatchOutcome,
+    DecisionValue, PresenceMode, ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId,
+    RunId, RunState, Scope, SeatId, TaskId, Timestamp, ToolActivityCategory, ToolActivityOutcome,
+    ToolActivitySummary, ToolCallId, ToolCallNoDispatchOutcome,
 };
 
 fn ensure_test_seat(store: &Store, project: ProjectId, seat: SeatId) {
@@ -594,7 +594,6 @@ fn briefing_includes_pre_away_evidence_linked_to_the_completed_obligation() {
     store
         .create_seat(CommandId::new(), project, owner, "owner", "worker")
         .unwrap();
-    ensure_test_seat(&store, project, owner);
     let task = TaskId::new();
     let item = QueueItemId::new();
     store
@@ -789,7 +788,6 @@ fn briefing_includes_pre_interval_waiting_from_its_source_event() {
     store
         .create_seat(CommandId::new(), project, owner, "owner", "worker")
         .unwrap();
-    ensure_test_seat(&store, project, owner);
     let task = TaskId::new();
     let item = QueueItemId::new();
     store
@@ -916,7 +914,6 @@ fn evidence_briefing_fixture(
     store
         .create_seat(CommandId::new(), project, owner, "owner", "worker")
         .unwrap();
-    ensure_test_seat(&store, project, owner);
     let task = TaskId::new();
     let item = QueueItemId::new();
     store

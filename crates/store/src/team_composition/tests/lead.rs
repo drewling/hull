@@ -17,14 +17,6 @@ fn lead_run_authority(store: &Store, project: ProjectId, lead: SeatId) -> LeadRu
             lead,
         )
         .unwrap();
-    let _owner = store
-        .acquire_owner(
-            project,
-            lead,
-            "lead-authority-test",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )
-        .unwrap();
     let source_revision = hull_core::SourceRevision::new(
         hull_core::ProjectRelativePath::new("instructions.md").unwrap(),
         hull_core::ContentHash::sha256(b"instructions"),

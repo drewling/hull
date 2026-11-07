@@ -3,9 +3,8 @@ use super::{
     ReleaseSeatControlInput, RequestSeatControlInput, SeatControlOutcome, SeatControlReason,
     SeatControlSessionRow, SeatControlStatus, Store, StoreError, Timestamp, Transaction,
     TransactionBehavior, append_control_event, control_outcome_text, control_reason_text,
-    current_control_revision, ensure_delivery_paused, parse_id,
-    payload_hash, replay_receipt, save_receipt, store_quiescence_blocker, timestamp_text,
-    validate_project_seat,
+    current_control_revision, ensure_delivery_paused, parse_id, payload_hash, replay_receipt,
+    save_receipt, store_quiescence_blocker, timestamp_text, validate_project_seat,
 };
 use rusqlite::params;
 

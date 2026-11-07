@@ -125,11 +125,7 @@ fn pending_reset_to_host_default_is_applied_by_fresh_admission() {
     assert_eq!(applied.outcome, Some(SeatModelSelectionOutcome::Applied));
 }
 
-fn create_running_test_run(
-    store: &Store,
-    project: ProjectId,
-    seat: SeatId,
-) -> (hull_core::RunId, crate::OwnerLease, &'static str) {
+fn create_running_test_run(store: &Store, project: ProjectId, seat: SeatId) -> hull_core::RunId {
     let task = hull_core::TaskId::new();
     let queue_item = hull_core::QueueItemId::new();
     let run = hull_core::RunId::new();
@@ -141,15 +137,6 @@ fn create_running_test_run(
             "Boundary route fixture",
             queue_item,
             seat,
-        )
-        .unwrap();
-    let holder = "pending-route-boundary-test";
-    let owner = store
-        .acquire_owner(
-            project,
-            seat,
-            holder,
-            hull_core::Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
         )
         .unwrap();
     store
@@ -168,11 +155,11 @@ fn create_running_test_run(
             Ok(())
         })
         .unwrap();
-    (run, owner, holder)
+    run
 }
 
 #[test]
-fn terminal_owner_release_keeps_pending_route_for_validated_admission() {
+fn terminal_run_keeps_pending_route_for_validated_admission() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("release-pending.sqlite3")).unwrap();
     let project = ProjectId::new();
@@ -188,7 +175,7 @@ fn terminal_owner_release_keeps_pending_route_for_validated_admission() {
     store
         .request_seat_model_change(CommandId::new(), project, seat, 0, current_target.clone())
         .unwrap();
-    let (run, owner, holder) = create_running_test_run(&store, project, seat);
+    let run = create_running_test_run(&store, project, seat);
 
     let pending = store
         .request_seat_model_change(CommandId::new(), project, seat, 1, pending_target.clone())
@@ -202,8 +189,6 @@ fn terminal_owner_release_keeps_pending_route_for_validated_admission() {
             Ok(())
         })
         .unwrap();
-    store.release_owner(project, owner.fence, holder).unwrap();
-
     assert_eq!(store.seat_model_selection(project, seat).unwrap(), pending);
     let failed = store
         .fail_pending_seat_model_change(
