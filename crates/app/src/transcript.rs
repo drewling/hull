@@ -3738,7 +3738,9 @@ fn hook_diagnostic_summary(text: &str) -> Option<String> {
         .strip_prefix("Hook diagnostic from ")?
         .split_once(": ")?
         .1;
-    (detail == "hook process output was not valid JSON").then(|| "Invalid JSON output".to_owned())
+    (detail == "hook process output was not valid JSON"
+        || detail.ends_with("; hook process output was not valid JSON"))
+    .then(|| "Invalid JSON output".to_owned())
 }
 
 fn pre_tool_use_error_summary(code: &str, message: &str) -> Option<&'static str> {
@@ -4079,6 +4081,26 @@ pub(crate) mod tests {
             }],
         );
 
+        assert_eq!(
+            transcript_display_message(&message),
+            Some(("Hook", "Invalid JSON output".to_owned()))
+        );
+    }
+
+    #[test]
+    fn transcript_shows_persisted_contextual_invalid_json_hook_diagnostic() {
+        let message = Message::new(
+            MessageId::new(),
+            Role::System,
+            vec![ContentBlock::Text {
+                text: "Hook diagnostic from project hooks.json: UserPromptSubmit hook 'policy prompt' failed (exit 1); hook process output was not valid JSON".to_owned(),
+            }],
+        );
+
+        assert!(transcript_message_for_display(
+            &message,
+            &std::collections::HashSet::new()
+        ).is_some());
         assert_eq!(
             transcript_display_message(&message),
             Some(("Hook", "Invalid JSON output".to_owned()))
