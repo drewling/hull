@@ -1,7 +1,7 @@
 use super::{
     Actor, AggregateId, CommandId, CommitReceipt, DomainEvent, OwnerFence, ProjectId, RunId, Scope,
     SeatId, Store, StoreError, Timestamp, append_event, load_run_context, next_aggregate_version,
-    payload_hash, project_lead, project_receipt, replay_receipt, save_receipt,
+    payload_hash, project_lead, project_receipt, replay_receipt, save_receipt, timestamp_text,
     validate_run_owner_fence, validate_seat_membership,
 };
 use hull_core::PodId;
@@ -359,12 +359,6 @@ pub(super) fn validate_lead_mutation(
 
 fn valid_pod_name(name: &str) -> bool {
     !name.trim().is_empty() && name.chars().count() <= 128 && !name.chars().any(char::is_control)
-}
-
-fn timestamp_text(timestamp: Timestamp) -> String {
-    timestamp
-        .as_utc()
-        .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)
 }
 
 #[cfg(test)]
