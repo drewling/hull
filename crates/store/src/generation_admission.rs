@@ -1,6 +1,7 @@
 use super::{
     Actor, AggregateId, ArtifactRef, AttemptId, CommandId, CommitReceipt, ContentHash, DomainEvent,
-    Generation, OwnerFence, ProjectId, RunContext, RunId, RunState, Scope, SeatId, SourceRevision,
+    Generation, Message, OwnerFence, ProjectId, RunContext, RunId, RunState, Scope, SeatId,
+    SourceRevision,
     Store, StoreError, TaskId, Timestamp, TransactionBehavior, WakeId, append_event,
     current_human_control_revision, execution, is_unexpired, load_run_context, params, parse_id,
     payload_hash, replay_receipt, routine, save_receipt, seat_view,
@@ -109,7 +110,7 @@ pub struct WakeGenerateAdmission {
 pub struct GenerateSeatModelControl<'a> {
     pub selection: &'a super::SeatModelAdmission,
     pub wake: Option<&'a WakeGenerateAdmission>,
-    pub initial_user_turn: Option<&'a ArtifactRef>,
+    pub initial_user_turn: Option<&'a Message>,
 }
 
 impl Store {
@@ -170,7 +171,7 @@ impl Store {
         owner: SeatId,
         holder: &str,
         expires_at: Timestamp,
-        initial_user_turn: &ArtifactRef,
+        initial_user_turn: &Message,
     ) -> Result<GenerateAdmission, StoreError> {
         self.admit_generate_inner(
             command_id,
@@ -285,7 +286,7 @@ impl Store {
         expires_at: Timestamp,
         wake: Option<&WakeGenerateAdmission>,
         seat_model_admission: Option<&super::SeatModelAdmission>,
-        initial_user_turn: Option<&ArtifactRef>,
+        initial_user_turn: Option<&Message>,
     ) -> Result<GenerateAdmission, StoreError> {
         let receipt_hash = payload_hash("runtime.generate.v1", &external_payload_hash)?;
         self.with_connection(|connection| {
@@ -460,7 +461,7 @@ impl Store {
             fence
         };
 
-        let context = RunContext::new(run, task, *scope, fence, sources);
+        let context = RunContext::new(run, task, *scope, owner, sources);
         transaction.execute(
             "INSERT INTO runs(id,project_id,task_id,context_json,state,owner_seat,owner_generation,source_queue_item_id,human_control_revision) VALUES(?1,?2,?3,?4,'running',?5,?6,?7,?8)",
             params![
@@ -502,13 +503,13 @@ impl Store {
             },
         )?;
         let mut last_cursor = cursor;
-        if let Some(artifact) = initial_user_turn {
+        if let Some(message) = initial_user_turn {
             let sequence = 1_u64;
             let sequence_sql = i64::try_from(sequence)
                 .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
             transaction.execute(
-                "INSERT INTO transcripts (run_id, sequence, artifact_json) VALUES (?1, ?2, ?3)",
-                params![run.to_string(), sequence_sql, serde_json::to_string(artifact)?],
+                "INSERT INTO transcripts (run_id, sequence, message_json) VALUES (?1, ?2, ?3)",
+                params![run.to_string(), sequence_sql, serde_json::to_string(message)?],
             )?;
             last_cursor = append_event(
                 &transaction,
@@ -519,7 +520,7 @@ impl Store {
                 Actor::Seat(owner),
                 DomainEvent::TranscriptCommitted {
                     run,
-                    artifact: artifact.clone(),
+                    message: message.clone(),
                     sequence,
                 },
             )?;
