@@ -536,25 +536,6 @@ fn invalid_seat_arguments() -> ToolOutcome {
     }
 }
 
-#[cfg(test)]
-mod create_seat_argument_error_tests {
-    use super::{ToolOutcome, parse_create_seat_arguments};
-
-    #[test]
-    fn missing_seat_name_error_identifies_only_the_absent_name_field() {
-        let missing_name = serde_json::json!({"instructions": "Start work"});
-        let Err(ToolOutcome::Error { code, message }) = parse_create_seat_arguments(&missing_name)
-        else {
-            panic!("expected missing-name error");
-        };
-        assert_eq!(code, "invalid_seat_command");
-        assert_eq!(
-            message,
-            "seat creation is missing the required `name` field"
-        );
-    }
-}
-
 fn project_roster_unavailable() -> ToolOutcome {
     ToolOutcome::Error {
         code: "project_roster_unavailable".into(),
@@ -663,5 +644,24 @@ fn slice_command_failure(error: RuntimeError) -> ToolOutcome {
         _ => ToolOutcome::Unknown {
             reason: "slice creation outcome is uncertain; read the current project's mission list before retrying".into(),
         },
+    }
+}
+
+#[cfg(test)]
+mod create_seat_argument_error_tests {
+    use super::{ToolOutcome, parse_create_seat_arguments};
+
+    #[test]
+    fn missing_seat_name_error_identifies_only_the_absent_name_field() {
+        let missing_name = serde_json::json!({"instructions": "Start work"});
+        let Err(ToolOutcome::Error { code, message }) = parse_create_seat_arguments(&missing_name)
+        else {
+            panic!("expected missing-name error");
+        };
+        assert_eq!(code, "invalid_seat_command");
+        assert_eq!(
+            message,
+            "seat creation is missing the required `name` field"
+        );
     }
 }
