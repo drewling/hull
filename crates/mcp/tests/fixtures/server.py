@@ -1,9 +1,13 @@
+#!/usr/bin/env python3
+"""Minimal real MCP JSON-RPC peer used by the crate's transport tests."""
 import argparse
 import json
 import os
 import sys
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+LIFECYCLE = os.environ.get("MCP_LIFECYCLE", "modern")
 REQUEST_PAUSE_ENTERED = False
 
 
@@ -22,50 +26,62 @@ def dispatch(message):
     method = message.get("method", "")
     request_id = message.get("id")
     params = message.get("params") or {}
-
     if method == "server/discover":
-        result = {
+        if LIFECYCLE == "legacy":
+            return {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32601, "message": "legacy server"}}
+        return {"jsonrpc": "2.0", "id": request_id, "result": {
             "resultType": "complete",
             "supportedVersions": ["2026-07-28", "2025-11-25"],
             "capabilities": {"tools": {"listChanged": True}},
             "ttlMs": 0,
             "cacheScope": "private",
-        }
-    elif method == "initialize":
-        result = {
+        }}
+    if method == "initialize":
+        return {"jsonrpc": "2.0", "id": request_id, "result": {
             "protocolVersion": params.get("protocolVersion", "2025-11-25"),
             "capabilities": {"tools": {"listChanged": True}},
             "serverInfo": {"name": "hull-mcp-fixture", "version": "0.1.0"},
-        }
-    elif method == "tools/list":
-        result = {
-            "tools": [
-                {
-                    "name": "echo",
-                    "description": "echo text",
-                    "inputSchema": {
-                        "type": "object",
-                        "properties": {"text": {"type": "string"}},
-                        "required": ["text"],
-                    },
-                }
-            ]
-        }
-    elif method == "tools/call":
+        }}
+    if method == "tools/list":
+        cursor = params.get("cursor")
+        if cursor == "page-2":
+            tools = [{"name": "second", "description": "second page", "inputSchema": {"type": "object", "properties": {}}}]
+            return {"jsonrpc": "2.0", "id": request_id, "result": {"tools": tools}}
+        properties = {"text": {"type": "string", "pattern": "^fixture.*$"}}
+        if os.path.exists(os.environ.get("MCP_SCHEMA_CHANGE", "")):
+            properties["changed"] = {"type": "boolean"}
+        tool_name = os.environ.get("MCP_TOOL_NAME", "echo")
+        tools = [{"name": tool_name, "description": "echo text", "inputSchema": {
+            "type": "object", "properties": properties, "required": ["text"]
+        }}]
+        return {"jsonrpc": "2.0", "id": request_id, "result": {"tools": tools, "nextCursor": "page-2"}}
+    if method == "tools/call":
         with open(os.environ["MCP_CALL_LOG"], "a", encoding="utf-8") as log:
             log.write(json.dumps(params) + "\n")
         text = (params.get("arguments") or {}).get("text", "ok")
-        result = {"content": [{"type": "text", "text": text}], "isError": False}
-    elif request_id is None:
+        if text == "stall":
+            time.sleep(0.5)
+        return {"jsonrpc": "2.0", "id": request_id, "result": {
+            "content": [{"type": "text", "text": text}], "isError": False
+        }}
+    if request_id is None:
         return None
-    else:
-        return {
-            "jsonrpc": "2.0",
-            "id": request_id,
-            "error": {"code": -32601, "message": "method not found"},
-        }
+    return {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32601, "message": "method not found"}}
 
-    return {"jsonrpc": "2.0", "id": request_id, "result": result}
+
+def is_stalled_call(message):
+    params = message.get("params") or {}
+    text = (params.get("arguments") or {}).get("text")
+    return message.get("method") == "tools/call" and text == "stall"
+
+
+def mark_stalled_response_attempt_finished(message, outcome):
+    marker = os.environ.get("MCP_STALL_RESPONSE_ATTEMPT")
+    if marker and is_stalled_call(message):
+        temporary_marker = f"{marker}.tmp"
+        with open(temporary_marker, "w", encoding="utf-8") as handle:
+            handle.write(outcome)
+        os.replace(temporary_marker, marker)
 
 
 def mark_started():
@@ -80,19 +96,73 @@ def run_stdio():
     try:
         for line in sys.stdin:
             try:
-                response = dispatch(json.loads(line))
-            except Exception as error:
+                message = json.loads(line)
+                response = dispatch(message)
+            except Exception as error:  # fixture failures must not corrupt the protocol stream
                 print(str(error), file=sys.stderr, flush=True)
                 continue
             if response is not None:
                 print(json.dumps(response, separators=(",", ":")), flush=True)
+                mark_stalled_response_attempt_finished(message, "write_returned")
     finally:
         with open(os.environ["MCP_EXIT_MARKER"], "w", encoding="utf-8"):
             pass
 
 
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def do_POST(self):
+        expected_bearer = os.environ.get("MCP_EXPECT_BEARER")
+        if expected_bearer is not None:
+            authorized = self.headers.get("Authorization") == f"Bearer {expected_bearer}"
+            with open(os.environ["MCP_AUTH_LOG"], "a", encoding="utf-8") as log:
+                log.write(("authorized" if authorized else "denied") + "\n")
+            if not authorized:
+                self.send_response(401)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+        length = int(self.headers.get("Content-Length", "0"))
+        message = json.loads(self.rfile.read(length))
+        response = dispatch(message)
+        body = b"" if response is None else json.dumps(response, separators=(",", ":")).encode()
+        write_outcome = "send_attempted"
+        try:
+            self.send_response(202 if response is None else 200)
+            self.send_header("Mcp-Session-Id", "hull-mcp-fixture-session")
+            if body:
+                self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if body:
+                write_outcome = "write_attempted"
+                self.wfile.write(body)
+                write_outcome = "write_returned"
+        except OSError:
+            write_outcome = (
+                "write_raised" if write_outcome == "write_attempted" else "send_raised"
+            )
+            raise
+        finally:
+            mark_stalled_response_attempt_finished(message, write_outcome)
+
+    def log_message(self, _format, *_args):
+        pass
+
+
+def run_http():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    print(f"READY {server.server_port}", flush=True)
+    server.serve_forever()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("transport", choices=("stdio",))
-    parser.parse_args()
-    run_stdio()
+    parser.add_argument("transport", choices=("stdio", "http"))
+    parser.add_argument("--legacy", action="store_true")
+    args = parser.parse_args()
+    mode = args.transport
+    if args.legacy:
+        LIFECYCLE = "legacy"
+    run_stdio() if mode == "stdio" else run_http()
