@@ -74,7 +74,7 @@ pub(crate) async fn set_working_directory(
         .store_call(move |store| store.set_seat_working_directory_for_run(input))
         .await
     {
-        Ok(receipt) => success(receipt),
+        Ok(receipt) => success(&receipt),
         Err(error) => store_error(&error),
     }
 }
@@ -104,7 +104,7 @@ async fn validate_directory(
     Ok(())
 }
 
-fn success(saved: SeatWorkingDirectory) -> ToolOutcome {
+fn success(saved: &SeatWorkingDirectory) -> ToolOutcome {
     let path = saved.path.as_ref().map_or_else(
         || "project root".to_owned(),
         std::string::ToString::to_string,
