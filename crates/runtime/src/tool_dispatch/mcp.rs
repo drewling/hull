@@ -94,7 +94,6 @@ impl Runtime {
                 dispatch_attempted.store(true, Ordering::Release);
                 let admission = runtime
                     .store_call(move |store| {
-                        store.validate_owner(fence, Timestamp::from_utc(chrono::Utc::now()))?;
                         store.mark_effect_dispatched(CommandId::new(), effect, fence)
                     })
                     .await;
