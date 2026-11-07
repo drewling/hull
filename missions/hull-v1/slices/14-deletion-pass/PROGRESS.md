@@ -1,7 +1,7 @@
 # Progress: Slice 14 Deletion pass
 
 Status: active. Target: 50k+ Rust lines removed.
-OpenAI sign-in session lifecycle tests are split into a module without behavior changes.
+Provider adapter tests are split into streaming and request error modules without behavior changes.
 Runtime user model facade ingestion tests are split into a module without behavior changes.
 
 Context compaction Runtime tests are split into manual, retry and generation modules; behavior is unchanged.
@@ -90,6 +90,7 @@ Buckets are non-overlapping and sum to the total. The tests bucket includes file
 ## Batch 4 (est. lines)
 
 - [x] File split, core-impl-2: `crates/app/src/runtime_data/bootstrap/tests.rs` (pure moves, 2026-11-07).
+- File split, core-impl-3: project events, project loading, provider routes, and prompt commands moved out of `crates/app/src/runtime_data/bootstrap.rs` (pure moves with module wiring only, 2026-11-07).
 
 - [x] 27. Runtime inline tests in `todo.rs`, `web_fetch.rs`, and `ask_user.rs`, core-impl (audit complete 2026-11-06). Removed the ask-user host test's source-obligation and answer/continuation assertion block because `work_routing_acceptance::ask_user_generate_replay_records_one_decision_and_dispatches_one_continuation` proves source binding and blocking, replay idempotency, answering, and continuation dispatch; `automatic_answer_continuation` verifies the question and selected answer in provider context. Kept direct host-tool replay, canonical artifact authorization, invalid-attempt, and tamper checks. No safe duplicate was found in `todo.rs` or `web_fetch.rs`; durable todo, worker cancellation, SSRF, DNS pinning, redirect, output-bound, and fetch cancellation coverage remains. Workspace formatting, strict Runtime Clippy, all Runtime targets, and focused host-replay and public acceptance tests passed.
 
@@ -144,7 +145,9 @@ Advisory only. This audit changes no code or authority document and is not autho
 
 ### Recovery and consistency boundaries
 
+- Store routine read methods moved into a separate module without behavior changes.
 - Project Home active-work seat snapshot handling is split into its own module without behavior changes.
+- Shell sidebar widgets are split into their own module without behavior changes.
 - Away briefing rendering is split into its own module without behavior changes.
 - Project Home tests are moved into a separate module without behavior changes.
 - Provider route tests are moved into a separate module without behavior changes.
