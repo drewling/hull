@@ -1,7 +1,7 @@
 use crate::{Runtime, RuntimeCommand, RuntimeError, WorkExecutionInputV1};
 use hull_core::{
-    ArtifactRef, CommandId, ContentHash, Message, OwnerFence, ProjectId, ProjectRelativePath,
-    QueueItemId, TaskId,
+    ArtifactRef, CommandId, ContentHash, Message, ProjectId, ProjectRelativePath, QueueItemId,
+    SeatId, TaskId,
 };
 use hull_store::{CommitReceipt, WorkSnapshot};
 use std::{
@@ -112,7 +112,7 @@ impl Runtime {
                     task,
                     item,
                     expected_work_revision,
-                    fence,
+                    fence.seat,
                     artifact,
                 )
                 .await
@@ -132,7 +132,7 @@ impl Runtime {
                     task,
                     item,
                     expected_work_revision,
-                    fence,
+                    fence.seat,
                     evidence,
                 )
                 .await
@@ -259,7 +259,7 @@ impl Runtime {
         task: TaskId,
         item: QueueItemId,
         expected_work_revision: u64,
-        fence: OwnerFence,
+        owner: SeatId,
         artifact: ArtifactRef,
     ) -> Result<CommitReceipt, RuntimeError> {
         let replay_artifact = artifact.clone();
@@ -270,7 +270,7 @@ impl Runtime {
                     task,
                     item,
                     expected_work_revision,
-                    fence,
+                    owner,
                     &replay_artifact,
                 )
             })
@@ -287,7 +287,7 @@ impl Runtime {
                 task,
                 item,
                 expected_work_revision,
-                fence,
+                owner,
                 artifact,
             )
         })
@@ -305,7 +305,7 @@ impl Runtime {
         task: TaskId,
         item: QueueItemId,
         expected_work_revision: u64,
-        fence: OwnerFence,
+        owner: SeatId,
         evidence: Vec<ArtifactRef>,
     ) -> Result<CommitReceipt, RuntimeError> {
         let replay_evidence = evidence.clone();
@@ -316,7 +316,7 @@ impl Runtime {
                     task,
                     item,
                     expected_work_revision,
-                    fence,
+                    owner,
                     &replay_evidence,
                 )
             })
@@ -333,7 +333,7 @@ impl Runtime {
                 task,
                 item,
                 expected_work_revision,
-                fence,
+                owner,
                 evidence,
             )
         })
