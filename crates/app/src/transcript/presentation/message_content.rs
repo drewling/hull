@@ -1,6 +1,7 @@
 use super::{
-    Role, Theme, ToolCallId, TranscriptCodeScrollControl, TranscriptCopyTarget,
-    TranscriptMessageKey, TranscriptToolPairs, TranscriptView, Window, div, point, px,
+    ListState, Role, Theme, ToolCallId, TranscriptCodeScrollControl, TranscriptCopyTarget,
+    TranscriptMessageKey, TranscriptSummaryScrollControl, TranscriptToolPairs, TranscriptView,
+    Window, div, point, px,
 };
 use gpui::ScrollHandle;
 use gpui::prelude::*;
@@ -91,6 +92,9 @@ pub(super) struct TranscriptRenderContext<'a> {
     pub(super) weak: &'a gpui::WeakEntity<TranscriptView>,
     pub(super) copied_target: Option<TranscriptCopyTarget>,
     pub(super) code_scroll_controls: &'a HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>,
+    pub(super) summary_scroll_controls:
+        &'a HashMap<TranscriptMessageKey, TranscriptSummaryScrollControl>,
+    pub(super) transcript_list: &'a ListState,
     pub(super) expanded_message_details: &'a HashSet<TranscriptMessageKey>,
     pub(super) expanded_tool_calls: &'a HashSet<(TranscriptMessageKey, ToolCallId)>,
     pub(super) tool_pairs: &'a TranscriptToolPairs,
@@ -128,7 +132,11 @@ pub(super) fn render_message_content(
                     div()
                         .w_full()
                         .text_size(px(crate::theme::BODY_SIZE))
-                        .text_color(context.theme.text)
+                        .text_color(if role == "Summary" {
+                            context.theme.text_muted
+                        } else {
+                            context.theme.text
+                        })
                         .child(text),
                 );
             }
