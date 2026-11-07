@@ -1988,10 +1988,10 @@ pub(crate) mod tests {
         assert_eq!(rows[0].message(), &hook_call);
         assert!(message_text(&system_prompt).starts_with("Avoid irreversible harm"));
         assert_eq!(
-            tool_call_card_name("hull_hook.PreToolUse"),
-            ("PreToolUse".to_owned(), None)
+            tool_call_card_name("hull_hook.PreToolUse", None),
+            ("Result".to_owned(), None)
         );
-        assert_eq!(tool_call_card_name("Read"), ("Read".to_owned(), None));
+        assert_eq!(tool_call_card_name("Read", None), ("Read".to_owned(), None));
 
         let run = rows[0].run;
         let mut result_block = transcript_block(2, "");
@@ -2015,6 +2015,10 @@ pub(crate) mod tests {
         let [ContentBlock::ToolResult(denial_data)] = hook_denial.content() else {
             panic!("hook denial fixture contains one tool result");
         };
+        assert_eq!(
+            tool_call_card_name("hull_hook.PreToolUse", Some(denial_data)),
+            ("Tool denied".to_owned(), None)
+        );
         let denial_details = hook_tool_result_details_text(Some(denial_data));
         assert!(denial_details.contains("Policy gate blocked this write"));
         assert!(denial_details.contains("[URL redacted]"));
