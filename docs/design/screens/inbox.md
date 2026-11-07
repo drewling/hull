@@ -19,6 +19,8 @@ List on the left, detail on the right at wide widths. Below the compact breakpoi
 
 Question, context and source, then the answer choice rows ("Choose an answer"), then the "Or answer yourself" editor (see I4) with the primary action at the right, Snooze H beside it. One primary button only. Draft and status stay on switching questions.
 
+**Compact detail width.** When the detail replaces the list, its pane fills the full width and its content column is `CHAT_COLUMN_MAX_WIDTH` (720 px) at most, centred in the pane with `spacing::LG` side padding, as in the [Gumloop ask-input reference](../references/gumloop-agent-asks-input.jpg). The question, choices, editor and footer share that one column, so none of them hug the left edge of a wide pane. At wide widths the detail pane keeps the same rule inside its own pane.
+
 ## Review links
 
 Shipped: an Inbox question may include an optional list of review links after its context and before the answer choices. Each clickable, keyboard-accessible row shows the asker's label and the destination for an HTTP(S) URL, project-root file or Hull-managed artifact. Hide the section when there are no links. Do not fetch, preview or open anything on render.
