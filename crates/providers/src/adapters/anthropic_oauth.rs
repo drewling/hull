@@ -1,7 +1,7 @@
 use super::oauth_file_lock::{
     OAuthFileLock, ProfileLock, default_lock_root, profile_lock as shared_profile_lock,
 };
-use super::{Secret, oauth_callback::wait_for_callback, unix_now};
+use super::{Secret, oauth_callback::wait_for_callback, shared::parse_scope_tokens, unix_now};
 use crate::CredentialRef;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use keyring_core::{Entry, api::CredentialStore};
@@ -354,7 +354,7 @@ impl AnthropicOAuthSessionManager {
                 &attempt.state,
             )
             .await?;
-        let scopes = parse_scopes(&response.scope);
+        let scopes = parse_scope_tokens(&response.scope);
         if !response.token_type.eq_ignore_ascii_case("bearer")
             || !scopes.iter().any(|scope| scope == "user:inference")
         {
@@ -450,7 +450,7 @@ impl AnthropicOAuthSessionManager {
         }
         let scopes = rotated
             .scope
-            .map_or(tokens.scopes.clone(), |scope| parse_scopes(&scope));
+            .map_or(tokens.scopes.clone(), |scope| parse_scope_tokens(&scope));
         let refreshed = StoredTokens {
             access_token: rotated.access_token,
             refresh_token: rotated.refresh_token.unwrap_or(tokens.refresh_token),
@@ -639,10 +639,6 @@ fn random_value(bytes: usize) -> Result<String, AnthropicOAuthError> {
     let mut value = vec![0_u8; bytes];
     getrandom::fill(&mut value).map_err(AnthropicOAuthError::with_source)?;
     Ok(URL_SAFE_NO_PAD.encode(value))
-}
-
-fn parse_scopes(scopes: &str) -> Vec<String> {
-    scopes.split_ascii_whitespace().map(str::to_owned).collect()
 }
 
 fn validate_tokens(tokens: &StoredTokens) -> Result<(), AnthropicOAuthError> {

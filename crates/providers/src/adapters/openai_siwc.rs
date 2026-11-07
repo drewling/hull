@@ -1,7 +1,7 @@
 use super::oauth_file_lock::{
     OAuthFileLock, ProfileLock, default_lock_root, profile_lock as shared_profile_lock,
 };
-use super::{Secret, oauth_callback::wait_for_callback, unix_now};
+use super::{Secret, oauth_callback::wait_for_callback, shared::parse_scope_tokens, unix_now};
 use crate::CredentialRef;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header, jwk::JwkSet};
@@ -407,7 +407,7 @@ impl OpenAiSiwcSessionManager {
         if !response.token_type.eq_ignore_ascii_case("bearer") {
             return Err(OpenAiSiwcError::Other);
         }
-        let grants = parse_scopes(&response.scope);
+        let grants = parse_scope_tokens(&response.scope).into_iter().collect();
         require_plan_scopes(&grants)?;
         let identity = self
             .validate_id_token(&response.id_token, &client_id, &attempt.nonce)
@@ -528,7 +528,7 @@ impl OpenAiSiwcSessionManager {
             return Err(OpenAiSiwcError::Other);
         }
         if let Some(scopes) = response.scope.as_deref() {
-            let scopes = parse_scopes(scopes);
+            let scopes = parse_scope_tokens(scopes).into_iter().collect();
             require_plan_scopes(&scopes)?;
             profile.scopes = scopes.into_iter().collect();
         }
@@ -855,10 +855,6 @@ fn random_host_id() -> Result<String, OpenAiSiwcError> {
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     Ok(format!("urn:uuid:{}", uuid::Uuid::from_bytes(bytes)))
-}
-
-fn parse_scopes(scopes: &str) -> BTreeSet<String> {
-    scopes.split_ascii_whitespace().map(str::to_owned).collect()
 }
 
 fn require_plan_scopes(scopes: &BTreeSet<String>) -> Result<(), OpenAiSiwcError> {
