@@ -1,10 +1,9 @@
 //! Startup snapshot row loaders: the SQL reads behind each snapshot section.
 use super::super::{
-    AttemptRecord, ContentHash, EffectRecord, EffectState, Generation, HumanControlLeaseRecord,
-    OwnerFence, OwnerLease, ProjectId, QueueItemSnapshot, RunContext, RunId, RunRecord,
-    SeatLifecycleRecord, StartupRecoveryOwner, StoreError, load_unsettled_effects,
-    parse_attempt_state, parse_effect_state, parse_id, parse_run_state, parse_seat_lifecycle_state,
-    parse_timestamp,
+    AttemptRecord, ContentHash, EffectRecord, EffectState, HumanControlLeaseRecord, OwnerFence,
+    OwnerLease, ProjectId, QueueItemSnapshot, RunContext, RunId, RunRecord, SeatLifecycleRecord,
+    StartupRecoveryOwner, StoreError, load_unsettled_effects, parse_attempt_state,
+    parse_effect_state, parse_id, parse_run_state, parse_seat_lifecycle_state, parse_timestamp,
 };
 use super::{check_projection_limit, parse_generation, parse_unsigned};
 use rusqlite::{Transaction, params};
@@ -44,7 +43,7 @@ pub(super) fn load_recovery_attempts(
 ) -> Result<Vec<AttemptRecord>, StoreError> {
     let mut running = Vec::new();
     let mut statement = transaction.prepare(
-        "SELECT a.run_id,a.attempt_id,a.state,a.route_json,a.owner_seat,a.owner_generation
+        "SELECT a.run_id,a.attempt_id,a.state,a.route_json,a.owner_seat
          FROM attempts a JOIN runs r ON r.id=a.run_id
          WHERE r.project_id=?1 AND a.state='running' ORDER BY a.rowid",
     )?;
@@ -55,17 +54,16 @@ pub(super) fn load_recovery_attempts(
             row.get::<_, String>(2)?,
             row.get::<_, String>(3)?,
             row.get::<_, String>(4)?,
-            row.get::<_, i64>(5)?,
         ))
     })?;
     for row in rows {
-        let (run, attempt, state_text, route, seat, generation) = row?;
+        let (run, attempt, state_text, route, seat) = row?;
         running.push(AttemptRecord {
             run: parse_id(&run)?,
             attempt: parse_id(&attempt)?,
             state: parse_attempt_state(&state_text)?,
             route: serde_json::from_str(&route)?,
-            owner: OwnerFence::new(parse_id(&seat)?, parse_generation(generation)?),
+            owner: parse_id(&seat)?,
         });
     }
     Ok(running)
@@ -78,7 +76,7 @@ pub(super) fn load_unsettled_effect_runs(
     let mut run_ids = HashSet::new();
     let mut statement = transaction.prepare(
         "SELECT e.run_id,e.attempt_id,e.effect_id,e.call_id,e.tool_name,
-                e.arguments_hash,e.state,e.outcome_json,e.dispatch_seat,e.dispatch_generation
+                e.arguments_hash,e.state,e.outcome_json,e.dispatch_seat
          FROM effects e JOIN runs r ON r.id=e.run_id
          WHERE r.project_id=?1 AND e.state IN ('intent','dispatched','unknown')
          ORDER BY e.rowid",
@@ -94,7 +92,6 @@ pub(super) fn load_unsettled_effect_runs(
             row.get::<_, String>(6)?,
             row.get::<_, Option<String>>(7)?,
             row.get::<_, Option<String>>(8)?,
-            row.get::<_, Option<i64>>(9)?,
         ))
     })?;
     for row in rows {
@@ -108,22 +105,10 @@ pub(super) fn load_unsettled_effect_runs(
             state_text,
             outcome,
             dispatch_seat,
-            dispatch_generation,
         ) = row?;
         let run_id = parse_id::<RunId>(&run)?;
         let state = parse_effect_state(&state_text)?;
-        let dispatch_fence = dispatch_seat
-            .zip(dispatch_generation)
-            .map(|(seat, generation)| -> Result<OwnerFence, StoreError> {
-                Ok(OwnerFence::new(
-                    parse_id(&seat)?,
-                    Generation::new(u64::try_from(generation).map_err(|source| {
-                        StoreError::caused(StoreError::MalformedRecord, source)
-                    })?)
-                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-                ))
-            })
-            .transpose()?;
+        let dispatch_seat = dispatch_seat.map(|seat| parse_id(&seat)).transpose()?;
         let _validated = EffectRecord {
             run: run_id,
             attempt: parse_id(&attempt)?,
@@ -140,7 +125,7 @@ pub(super) fn load_unsettled_effect_runs(
             outcome: outcome
                 .map(|json| serde_json::from_str(&json))
                 .transpose()?,
-            dispatch_fence,
+            dispatch_seat,
         };
         run_ids.insert(run_id);
     }
@@ -207,7 +192,7 @@ pub(super) fn load_attempts(
     max_records: usize,
 ) -> Result<Vec<AttemptRecord>, StoreError> {
     let mut statement = transaction.prepare(
-        "SELECT a.run_id,a.attempt_id,a.state,a.route_json,a.owner_seat,a.owner_generation
+        "SELECT a.run_id,a.attempt_id,a.state,a.route_json,a.owner_seat
          FROM attempts a JOIN runs r ON r.id=a.run_id
          WHERE r.project_id=?1 ORDER BY r.rowid,a.rowid LIMIT ?2",
     )?;
@@ -218,18 +203,17 @@ pub(super) fn load_attempts(
             row.get::<_, String>(2)?,
             row.get::<_, String>(3)?,
             row.get::<_, String>(4)?,
-            row.get::<_, i64>(5)?,
         ))
     })?;
     let mut records = Vec::new();
     for row in rows {
-        let (run, attempt, state, route, seat, generation) = row?;
+        let (run, attempt, state, route, seat) = row?;
         records.push(AttemptRecord {
             run: parse_id(&run)?,
             attempt: parse_id(&attempt)?,
             state: parse_attempt_state(&state)?,
             route: serde_json::from_str(&route)?,
-            owner: OwnerFence::new(parse_id(&seat)?, parse_generation(generation)?),
+            owner: parse_id(&seat)?,
         });
         check_projection_limit(records.len(), max_records)?;
     }

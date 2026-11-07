@@ -6,6 +6,10 @@ User job: "Run this every morning, or once on Friday." A list per project of rec
 
 "Routines" title, project name muted, New routine as the one primary button on the right (disabled with a visible reason when the project has no seat: "Add a seat to this project before creating a routine."). A more menu (Ellipsis) in a row has a tooltip and Run now, Pause or Resume, Edit, then a divider and Delete in `status_error`.
 
+## No project open
+
+With `AppScreen::NoProject`, Routines shows the shared [No project state](no-project.md): same copy, Open folder, picker feedback and sign-in link. It shows no Routines title row, no New routine button and no routine-specific empty or error text. Once a project is open the normal list returns.
+
 ## Row
 
 Square full-width list rows from `Theme::list_row`, 1 px `border` between, no inner card. Line 1: name (`BODY_SIZE`, truncating) and a status word at right (Active, Paused, Failed, in a fixed-width column so edges line up). Line 2 at `META_SIZE` `text_muted`: schedule in words ("Daily 9:00"), seat name ("Seat removed" when gone), last run, next run ("Next run pending" while loading). Compact width stacks line 2 into two short lines, never clips.

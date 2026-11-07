@@ -115,7 +115,7 @@ impl Theme {
                 disabled_surface: rgb(0x0023_2327),
                 disabled_border: rgb(0x003f_3f46),
                 text: rgb(0x00ec_ecef),
-                text_muted: rgb(0x00a1_a1aa),
+                text_muted: rgb(0x00b0_b0b8),
                 disabled_text: rgb(0x00a1_a1aa),
                 text_faint: rgb(0x00a1_a1aa),
                 accent: rgb(0x008a_a0ff),
@@ -125,7 +125,7 @@ impl Theme {
                 status_waiting: rgb(0x00fb_bf24),
                 status_error: rgb(0x00f8_7171),
                 status_human: rgb(0x00c4_a5ff),
-                overlay_scrim: rgba(0x0000_0066),
+                overlay_scrim: rgba(0x0000_00a6),
             }
         } else {
             Self {
@@ -159,7 +159,7 @@ impl Theme {
                 status_waiting: rgb(0x008a_4d00),
                 status_error: rgb(0x00b4_2318),
                 status_human: rgb(0x007a_3fd1),
-                overlay_scrim: rgba(0x0000_0033),
+                overlay_scrim: rgba(0x0000_008c),
             }
         }
     }

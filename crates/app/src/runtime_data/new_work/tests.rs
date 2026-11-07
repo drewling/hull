@@ -1,5 +1,50 @@
 use super::*;
 
+#[test]
+fn unavailable_model_route_blocks_explicit_run_now_but_not_auto_or_routines() {
+    assert_eq!(
+        unavailable_model_send_blocker(ModelChipState::Unavailable, false, true),
+        Some(MODEL_ROUTE_UNAVAILABLE_MESSAGE)
+    );
+    assert_eq!(
+        unavailable_model_send_blocker(ModelChipState::Unavailable, false, false),
+        None
+    );
+    assert_eq!(
+        unavailable_model_send_blocker(ModelChipState::Unavailable, true, true),
+        None
+    );
+    assert_eq!(
+        unavailable_model_send_blocker(ModelChipState::Ready, false, true),
+        None
+    );
+    assert_eq!(
+        unavailable_model_send_blocker(ModelChipState::Loading, false, true),
+        None
+    );
+}
+
+#[gpui::test]
+fn example_fills_the_selected_project_draft(test_cx: &mut gpui::TestAppContext) {
+    test_cx.update(gpui_kit::init);
+    let (_root, _executor, data) = close_test_data();
+    let project = data.project();
+    let (harness, window) = close_test_harness(test_cx, &data);
+    let composer = window.update(|_, cx| harness.read(cx).composer.clone());
+
+    window.update(|window, cx| {
+        composer.update(cx, |composer, cx| {
+            composer.status.selected_project = Some(project);
+            composer.fill_example("Fix a bug", window, cx);
+            assert_eq!(composer.editor.read(cx).value(), "Fix a bug");
+            let draft = composer.drafts.get(&project).expect("selected draft");
+            assert_eq!(draft.ask, "Fix a bug");
+            assert!(draft.command_instruction.is_none());
+            assert!(!composer.status.submitting);
+        });
+    });
+}
+
 pub(super) struct ComposerCloseHarness {
     shell: Entity<AppShell>,
     pub(super) composer: Entity<NewWorkComposer>,
@@ -205,21 +250,28 @@ fn tab_traverses_composer_controls_and_escape_restores_shell_focus(
     let (_root, _executor, data) = close_test_data();
     let (harness, window) = close_test_harness(test_cx, &data);
     window.update(|window, cx| window.draw(cx).clear(cx));
-    let (editor_focus, routine_focus, project_focus, seat_focus, model_focus, voice_focus) = window
+    let (routine_focus, project_focus, seat_focus, model_focus, voice_focus, close_focus) = window
         .update(|_, cx| {
             let composer = harness.read(cx).composer.clone();
             let composer = composer.read(cx);
             (
-                composer.editor.read(cx).focus_handle(cx),
                 composer.routine_focus.clone(),
                 composer.focus_handles.project.clone(),
                 composer.focus_handles.seat.clone(),
                 composer.focus_handles.model.clone(),
                 composer.focus_handles.voice.clone(),
+                composer.focus_handles.close.clone(),
             )
         });
 
     window.simulate_input("hi");
+    window.update(|_, cx| {
+        let composer = harness.read(cx).composer.read(cx);
+        assert!(
+            composer.presentation().send_disabled_reason.is_some(),
+            "the test fixture has no default route, so Send should be disabled"
+        );
+    });
     window.simulate_keystrokes("tab");
     window.update(|window, cx| {
         assert_eq!(window.focused(cx).as_ref(), Some(&routine_focus));
@@ -247,7 +299,11 @@ fn tab_traverses_composer_controls_and_escape_restores_shell_focus(
 
     window.simulate_keystrokes("tab");
     window.update(|window, cx| {
-        assert_eq!(window.focused(cx).as_ref(), Some(&editor_focus));
+        assert_eq!(
+            window.focused(cx).as_ref(),
+            Some(&close_focus),
+            "Tab skips disabled Send and wraps from Voice to Close"
+        );
     });
 
     window.simulate_keystrokes("shift-tab");
@@ -255,7 +311,7 @@ fn tab_traverses_composer_controls_and_escape_restores_shell_focus(
         assert_eq!(
             window.focused(cx).as_ref(),
             Some(&voice_focus),
-            "Shift+Tab from the textarea wraps to the last enabled control"
+            "Shift+Tab from Close returns focus to Voice"
         );
     });
 
@@ -342,7 +398,7 @@ fn routine_toggle_space_preserves_the_prompt_and_toggles_mode(test_cx: &mut gpui
 }
 
 #[gpui::test]
-fn shift_tab_from_the_textarea_wraps_to_the_last_enabled_control(
+fn shift_tab_from_the_textarea_moves_to_close_when_send_is_disabled(
     test_cx: &mut gpui::TestAppContext,
 ) {
     test_cx.update(gpui_kit::init);
@@ -350,18 +406,25 @@ fn shift_tab_from_the_textarea_wraps_to_the_last_enabled_control(
     let (_root, _executor, data) = close_test_data();
     let (harness, window) = close_test_harness(test_cx, &data);
     window.update(|window, cx| window.draw(cx).clear(cx));
-    let (editor_focus, voice_focus) = window.update(|_, cx| {
+    let (editor_focus, close_focus) = window.update(|_, cx| {
         let composer = harness.read(cx).composer.clone();
         let composer = composer.read(cx);
         (
             composer.editor.read(cx).focus_handle(cx),
-            composer.focus_handles.voice.clone(),
+            composer.focus_handles.close.clone(),
         )
     });
     window.simulate_input("hi");
+    window.update(|_, cx| {
+        let composer = harness.read(cx).composer.read(cx);
+        assert!(
+            composer.presentation().send_disabled_reason.is_some(),
+            "the test fixture has no default route, so Send should be disabled"
+        );
+    });
     window.simulate_keystrokes("shift-tab");
     window.update(|window, cx| {
-        assert_eq!(window.focused(cx).as_ref(), Some(&voice_focus));
+        assert_eq!(window.focused(cx).as_ref(), Some(&close_focus));
         assert!(!editor_focus.contains_focused(window, cx));
     });
 }

@@ -83,22 +83,26 @@ pub(super) async fn dispatch(
     Ok(project_help(&registry, project, seat))
 }
 
-fn availability(kind: CommandKind, name: &str) -> (&'static str, &'static str) {
-    match (kind, name) {
-        (CommandKind::BuiltIn, "help") => ("local", "Lists commands locally without a model"),
-        (CommandKind::BuiltIn, "init") => (
+fn availability(kind: CommandKind, name: &str, has_seat: bool) -> (&'static str, &'static str) {
+    match (kind, name, has_seat) {
+        (CommandKind::BuiltIn, "help", _) => ("local", "Lists commands locally without a model"),
+        (CommandKind::BuiltIn, "init", _) => (
             "preview",
             "Previews project AGENTS.md locally without writing files; apply is not implemented",
         ),
-        (CommandKind::BuiltIn, "compact") => (
+        (CommandKind::BuiltIn, "compact", _) => (
             "operation",
             "Requires an existing conversation and configured model; delivery controls apply",
         ),
-        (CommandKind::BuiltIn, "undo") => (
+        (CommandKind::BuiltIn, "undo", _) => (
             "operation",
             "Restores the latest retained project-file changes for the selected seat; conflicts are left untouched and shell effects are not undoable",
         ),
-        (CommandKind::BuiltIn, _) => (
+        (CommandKind::BuiltIn, "model", true) => (
+            "operation",
+            "Changes this seat's model using one configured route ID",
+        ),
+        (CommandKind::BuiltIn, _, _) => (
             "unavailable",
             "Not implemented on this CLI slash-command surface",
         ),
@@ -111,7 +115,7 @@ fn availability(kind: CommandKind, name: &str) -> (&'static str, &'static str) {
 
 fn project_help(registry: &CommandRegistry, project: ProjectId, seat: Option<SeatId>) -> Value {
     let commands = registry.entries().iter().map(|entry| {
-        let (availability, note) = availability(entry.kind, &entry.name);
+        let (availability, note) = availability(entry.kind, &entry.name, seat.is_some());
         json!({
             "name": entry.name,
             "description": entry.description,
@@ -136,7 +140,7 @@ fn project_help(registry: &CommandRegistry, project: ProjectId, seat: Option<Sea
     );
     for entry in registry.entries() {
         use std::fmt::Write as _;
-        let (availability, note) = availability(entry.kind, &entry.name);
+        let (availability, note) = availability(entry.kind, &entry.name, seat.is_some());
         let _ = writeln!(
             answer,
             "/{} [{availability}]: {}. {note}",
@@ -165,4 +169,26 @@ fn project_help(registry: &CommandRegistry, project: ProjectId, seat: Option<Sea
     });
     value["events"] = json!([{"type": "command.help", "project": project, "seat": seat, "answer": answer, "commands": value["commands"], "diagnostics": value["diagnostics"]}]);
     value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::availability;
+    use crate::commands::CommandKind;
+
+    #[test]
+    fn model_help_is_seat_only_and_clear_remains_unavailable() {
+        assert_eq!(
+            availability(CommandKind::BuiltIn, "model", true).0,
+            "operation"
+        );
+        assert_eq!(
+            availability(CommandKind::BuiltIn, "model", false).0,
+            "unavailable"
+        );
+        assert_eq!(
+            availability(CommandKind::BuiltIn, "clear", true).0,
+            "unavailable"
+        );
+    }
 }

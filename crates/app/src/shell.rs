@@ -171,6 +171,9 @@ pub struct AppShell {
     user_model_view: Option<gpui::Entity<UserModelView>>,
     shortcuts_view: Option<gpui::Entity<crate::shortcuts_view::ShortcutsView>>,
     new_work: Option<gpui::Entity<NewWorkComposer>>,
+    #[cfg(feature = "offscreen-capture")]
+    capture_new_work_recording:
+        Option<gpui::Entity<crate::capture_fixtures::NewWorkRecordingFixture>>,
     new_work_subscription: Option<Subscription>,
     new_work_notice: Option<String>,
     destination: AppDestination,
@@ -236,6 +239,8 @@ pub struct AppShell {
     focus_handle: FocusHandle,
     window_handle: gpui::AnyWindowHandle,
     main_content_focus: FocusHandle,
+    no_project_open_folder_focus: FocusHandle,
+    no_project_open_folder_focus_pending: bool,
     project_home_title_focus: FocusHandle,
     overlay_focus_handle: FocusHandle,
     palette_return_focus: Option<FocusHandle>,
@@ -310,6 +315,40 @@ impl AppShell {
         let capture_mode = launch.fixture.is_some();
         #[cfg(not(any(test, feature = "offscreen-capture")))]
         let capture_mode = false;
+        #[cfg(feature = "offscreen-capture")]
+        let capture_new_work_recording = if launch
+            .fixture
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.screen == AppScreen::Populated)
+            && crate::voice_controls::capture_fixture_state()
+                == Some(crate::voice_controls::VoiceControlState::Recording)
+        {
+            Some(cx.new(|cx| crate::capture_fixtures::NewWorkRecordingFixture::new(window, cx)))
+        } else {
+            None
+        };
+        #[cfg(feature = "offscreen-capture")]
+        let project_items = if capture_new_work_recording.is_some() {
+            snapshot
+                .project_name
+                .as_ref()
+                .map(|name| {
+                    vec![hull_runtime::ProjectListItem {
+                        id: ProjectId::new(),
+                        name: name.clone(),
+                        root: None,
+                        created_at: None,
+                        order: 0,
+                        archived_at: None,
+                    }]
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        #[cfg(not(feature = "offscreen-capture"))]
+        let project_items = Vec::new();
+        let destination = initial_destination(&launch);
         let appearance_subscription =
             cx.observe_window_appearance(window, |_this, _window, cx| cx.notify());
         let activation_subscription = cx.observe_window_activation(window, |shell, window, cx| {
@@ -357,6 +396,8 @@ impl AppShell {
         let focus_handle = cx.focus_handle();
         let window_handle = window.window_handle();
         let main_content_focus = cx.focus_handle();
+        let no_project_open_folder_focus = cx.focus_handle().tab_stop(true);
+        let no_project_open_folder_focus_pending = snapshot.screen == AppScreen::NoProject;
         let project_home_title_focus = cx.focus_handle().tab_stop(true);
         let overlay_focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
@@ -382,9 +423,11 @@ impl AppShell {
             user_model_view: None,
             shortcuts_view: None,
             new_work: None,
+            #[cfg(feature = "offscreen-capture")]
+            capture_new_work_recording,
             new_work_subscription: None,
             new_work_notice: None,
-            destination: initial_destination(&launch),
+            destination,
             destination_generation: 0,
             window_title_is_settings: false,
             snapshot,
@@ -394,7 +437,7 @@ impl AppShell {
             runtime_host: None,
             runtime_startup_error: None,
             runtime_data: None,
-            project_items: Vec::new(),
+            project_items,
             project_list_next_offset: None,
             project_list_loading: false,
             project_list_refreshing: false,
@@ -450,6 +493,8 @@ impl AppShell {
             focus_handle,
             window_handle,
             main_content_focus,
+            no_project_open_folder_focus,
+            no_project_open_folder_focus_pending,
             project_home_title_focus,
             overlay_focus_handle,
             palette_return_focus: None,
@@ -503,6 +548,7 @@ impl AppShell {
                                 project_name: None,
                                 seats: Vec::new(),
                             };
+                            shell.no_project_open_folder_focus_pending = true;
                             shell.set_destination(AppDestination::ProjectHome, cx);
                         }
                         shell.request_project_list(cx);

@@ -144,6 +144,60 @@ fn no_dispatch_exact_retry_after_attempt_completion_returns_original_receipt() {
 }
 
 #[test]
+fn no_dispatch_requires_the_attempt_owner_seat() {
+    let directory = TempDir::new().unwrap();
+    let database_path = directory.path().join("hull.sqlite3");
+    let store = Store::open(&database_path).unwrap();
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (_, fence, context) = create_run(&store, project, owner);
+    let run = context.run;
+    store.begin_run(CommandId::new(), context).unwrap();
+    let attempt = AttemptId::new();
+    let route = hull_core::AttemptRouteSnapshot {
+        provider: "test-provider".to_owned(),
+        route: "test-route".to_owned(),
+        model: "test-model".to_owned(),
+        source_revision: hull_core::SourceRevision::new(
+            ProjectRelativePath::new("instructions.md").unwrap(),
+            ContentHash::sha256(b"pinned instructions"),
+        ),
+        credential_ref: None,
+    };
+    store
+        .start_attempt(CommandId::new(), run, attempt, route, fence)
+        .unwrap();
+
+    let record = |call| RecordToolCallNotDispatchedInput {
+        command_id: CommandId::new(),
+        run,
+        attempt,
+        call,
+        category: ToolActivityCategory::ProjectFile,
+        outcome: ToolCallNoDispatchOutcome::Denied,
+        fence,
+    };
+    store
+        .record_tool_call_not_dispatched(record(ToolCallId::new()))
+        .expect("the current attempt owner should be accepted");
+
+    let other_seat = SeatId::new();
+    let connection = rusqlite::Connection::open(&database_path).unwrap();
+    connection
+        .execute(
+            "UPDATE attempts SET owner_seat=?1 WHERE run_id=?2 AND attempt_id=?3",
+            rusqlite::params![other_seat.to_string(), run.to_string(), attempt.to_string()],
+        )
+        .unwrap();
+    drop(connection);
+
+    assert!(matches!(
+        store.record_tool_call_not_dispatched(record(ToolCallId::new())),
+        Err(StoreError::InvalidTransition)
+    ));
+}
+
+#[test]
 fn cancelled_no_dispatch_can_be_recorded_after_run_cancellation_only_without_effect() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);

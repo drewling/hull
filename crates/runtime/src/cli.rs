@@ -3,8 +3,8 @@
 use crate::{ProviderRequestDefaults, SeatTurnLimit};
 use hull_core::{
     AttemptId, CommandId, ContentBlock, ContentHash, DeliveryPolicy, Message, MessageId, ProjectId,
-    ProjectRelativePath, Role, RunId, Scope, SeatId, SourceRevision, TaskId, Timestamp,
-    ViewAvailability,
+    ProjectRelativePath, Role, RunId, Scope, SeatId, SeatModelRoute, SeatModelTarget,
+    SourceRevision, TaskId, Timestamp, ViewAvailability,
 };
 use hull_providers::ProviderEffort;
 use serde::Deserialize;
@@ -125,6 +125,15 @@ pub fn is_undo_request(text: &str) -> bool {
         .strip_prefix("/undo")
         .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
 }
+
+/// Recognizes the reserved seat-scoped `/model` operation, including malformed argument forms.
+#[must_use]
+fn is_model_request(text: &str) -> bool {
+    text.trim_start()
+        .strip_prefix("/model")
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+}
+
 mod headless_keychain;
 mod pipe;
 #[cfg(test)]
