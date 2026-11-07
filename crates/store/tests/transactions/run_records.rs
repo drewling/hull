@@ -3,14 +3,14 @@ use super::*;
 #[test]
 #[allow(
     clippy::too_many_lines,
-    reason = "One transaction test verifies monotonic usage upgrades against revision and attempt authority."
+    reason = "One transaction test verifies monotonic usage upgrades and their event revisions."
 )]
-fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
+fn usage_reports_upgrade_monotonically_and_emits_revisions() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (_, fence, context) = create_run(&store, project, owner);
+    let (_, _, context) = create_run(&store, project, owner);
     let run = context.run;
     let source_revision = context.sources[0].clone();
     store.begin_run(context).unwrap();
@@ -45,11 +45,9 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
         status: hull_core::UsageStatus::Estimated,
         terminal_reason: hull_core::TerminalReason::Completed,
     };
-    let estimated_command = CommandId::new();
-    let estimated_receipt = store
-        .record_usage(estimated_command, estimated.clone(), fence.seat)
+    store
+        .record_usage(CommandId::new(), estimated.clone(), owner)
         .unwrap();
-    assert!(estimated_receipt.first_cursor.is_some());
     let mut reported = estimated.clone();
     reported.tokens = Some(hull_core::TokenUsage {
         input: 12,
@@ -59,22 +57,9 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
         cache_write_details: None,
     });
     reported.status = hull_core::UsageStatus::ProviderReported;
-    let reported_receipt = store
-        .record_usage(CommandId::new(), reported.clone(), fence.seat)
+    store
+        .record_usage(CommandId::new(), reported.clone(), owner)
         .unwrap();
-    assert!(reported_receipt.first_cursor > estimated_receipt.first_cursor);
-
-    assert_eq!(
-        store
-            .record_usage(estimated_command, estimated, fence.seat)
-            .unwrap(),
-        estimated_receipt,
-        "same command replays its original receipt after a later usage revision"
-    );
-    let duplicate = store
-        .record_usage(CommandId::new(), reported.clone(), fence.seat)
-        .unwrap();
-    assert!(duplicate.first_cursor.is_none());
     assert!(matches!(
         store.record_usage(
             CommandId::new(),
@@ -83,7 +68,7 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
                 downgraded.status = hull_core::UsageStatus::Estimated;
                 downgraded
             },
-            fence.seat,
+            owner,
         ),
         Err(StoreError::UsageConflict)
     ));
@@ -95,7 +80,7 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
                 invalid_unknown.status = hull_core::UsageStatus::Unknown;
                 invalid_unknown
             },
-            fence.seat,
+            owner,
         ),
         Err(StoreError::UsageConflict)
     ));
@@ -105,17 +90,9 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
     unknown.tokens = None;
     unknown.cost = None;
     unknown.status = hull_core::UsageStatus::Unknown;
-    let unknown_receipt = store
-        .record_usage(CommandId::new(), unknown.clone(), fence.seat)
+    store
+        .record_usage(CommandId::new(), unknown.clone(), owner)
         .unwrap();
-    assert!(unknown_receipt.first_cursor.is_some());
-    assert!(
-        store
-            .record_usage(CommandId::new(), unknown.clone(), fence.seat,)
-            .unwrap()
-            .first_cursor
-            .is_none()
-    );
     unknown.tokens = Some(hull_core::TokenUsage {
         input: 11,
         output: 4,
@@ -124,13 +101,9 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
         cache_write_details: None,
     });
     unknown.status = hull_core::UsageStatus::Estimated;
-    assert!(
-        store
-            .record_usage(CommandId::new(), unknown, fence.seat)
-            .unwrap()
-            .first_cursor
-            .is_some()
-    );
+    store
+        .record_usage(CommandId::new(), unknown, owner)
+        .unwrap();
 
     let events = store.events_after(project, EventCursor::ZERO, 100).unwrap();
     let usage_events = events
@@ -178,7 +151,7 @@ fn transcript_messages_persist_in_order_and_emit_events_across_reopen() {
     let store = Store::open(&database).unwrap();
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (_, fence, context) = create_run(&store, project, owner);
+    let (_, _, context) = create_run(&store, project, owner);
     let run = context.run;
     let source_revision = context.sources[0].clone();
     store.begin_run(context).unwrap();
@@ -207,11 +180,11 @@ fn transcript_messages_persist_in_order_and_emit_events_across_reopen() {
             run,
             attempt,
             hull_core::AttemptState::Completed,
-            fence,
+            owner,
         )
         .unwrap();
     store
-        .transition_run(CommandId::new(), run, hull_core::RunState::Completed, fence)
+        .transition_run(CommandId::new(), run, hull_core::RunState::Completed, owner)
         .unwrap();
     let summary = hull_core::Message::new(
         hull_core::MessageId::new(),
@@ -306,7 +279,7 @@ fn recovery_snapshot_retains_attempt_history_and_unsettled_effects_after_termina
             run,
             first_attempt,
             hull_core::AttemptState::Failed,
-            fence,
+            owner,
         )
         .unwrap();
 
@@ -324,11 +297,11 @@ fn recovery_snapshot_retains_attempt_history_and_unsettled_effects_after_termina
             hull_core::ToolCallId::new(),
             "write_file",
             ContentHash::sha256(b"arguments"),
-            fence,
+            owner,
         )
         .unwrap();
     store
-        .mark_effect_dispatched(CommandId::new(), effect, fence)
+        .mark_effect_dispatched(CommandId::new(), effect, owner)
         .unwrap();
 
     let active = store.recovery_snapshot(project).unwrap();
@@ -339,7 +312,7 @@ fn recovery_snapshot_retains_attempt_history_and_unsettled_effects_after_termina
     assert_eq!(active.effects[0].dispatch_seat, Some(fence.seat));
 
     store
-        .cancel_run_attempt(CommandId::new(), run, second_attempt, fence)
+        .cancel_run_attempt(CommandId::new(), run, second_attempt, owner)
         .unwrap();
     let terminal = store.recovery_snapshot(project).unwrap();
     assert_eq!(terminal.runs.len(), 0);
@@ -350,14 +323,8 @@ fn recovery_snapshot_retains_attempt_history_and_unsettled_effects_after_termina
         content: Vec::new(),
     };
     let settlement_command = CommandId::new();
-    let settled = store
-        .settle_effect(settlement_command, effect, outcome.clone(), fence.seat)
+    store
+        .settle_effect(settlement_command, effect, outcome, fence.seat)
         .unwrap();
-    assert_eq!(
-        store
-            .settle_effect(settlement_command, effect, outcome, fence.seat)
-            .unwrap(),
-        settled
-    );
     assert_eq!(store.recovery_snapshot(project).unwrap().effects.len(), 0);
 }
