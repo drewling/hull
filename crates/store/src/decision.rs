@@ -41,7 +41,7 @@ pub struct StopRunWithDecisionInput {
     pub run: RunId,
     pub attempt: AttemptId,
     pub reason: RunStopReason,
-    pub fence: OwnerFence,
+    pub owner: SeatId,
     pub decision: DecisionRequest,
 }
 
