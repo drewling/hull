@@ -1,10 +1,9 @@
 use super::{
     ContentHash, MAX_BEFORE_IMAGE_BYTES_PER_FILE, MAX_ROUNDS_PER_SEAT, OptionalExtension,
-    OwnerFence, ProjectId, ProjectMutationAfterImage, ProjectMutationCapture, ProjectMutationRound,
+    ProjectId, ProjectMutationAfterImage, ProjectMutationCapture, ProjectMutationRound,
     ProjectMutationSnapshot, ProjectRelativePath, RunId, SeatId, Store, StoreError,
     TransactionBehavior, checked_round, fs, hash_file, params, project_paths,
     prune_old_mutation_snapshots, read_before_image, read_project_mutation_snapshots,
-    validate_seat,
 };
 
 impl Store {
@@ -175,9 +174,7 @@ impl Store {
         seat: SeatId,
         tool_round: u64,
         path: &ProjectRelativePath,
-        fence: OwnerFence,
     ) -> Result<ProjectMutationCapture, StoreError> {
-        validate_seat(seat, fence)?;
         let root = project_paths::canonical_project_root(project_root.as_ref())?;
         let root_identity = root.to_string_lossy().into_owned();
         let target = project_paths::checked_target_path(&root, path, false)?;
@@ -209,8 +206,7 @@ impl Store {
             .with_connection(|connection| {
                 let transaction =
                     connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-                crate::validate_fence(&transaction, fence)?;
-                crate::validate_run_owner(&transaction, run, project, fence)?;
+                crate::validate_run_owner(&transaction, run, project, seat)?;
 
                 let existing_round: Option<(i64, String, String)> = transaction
                     .query_row(
@@ -329,7 +325,6 @@ impl Store {
         tool_round: u64,
         path: &ProjectRelativePath,
         after_hash: &ContentHash,
-        fence: OwnerFence,
     ) -> Result<(), StoreError> {
         self.complete_project_mutation_snapshots(
             project,
@@ -340,7 +335,6 @@ impl Store {
                 path: path.clone(),
                 after_hash: Some(after_hash.clone()),
             }],
-            fence,
         )
     }
 
@@ -361,15 +355,12 @@ impl Store {
         seat: SeatId,
         tool_round: u64,
         after_images: &[ProjectMutationAfterImage],
-        fence: OwnerFence,
     ) -> Result<(), StoreError> {
         let round = checked_round(tool_round)?;
-        validate_seat(seat, fence)?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            crate::validate_fence(&transaction, fence)?;
-            crate::validate_run_owner(&transaction, run, project, fence)?;
+            crate::validate_run_owner(&transaction, run, project, seat)?;
             if after_images.is_empty() {
                 return Err(StoreError::InvalidProjectMutation);
             }
@@ -408,15 +399,12 @@ impl Store {
         run: RunId,
         seat: SeatId,
         tool_round: u64,
-        fence: OwnerFence,
     ) -> Result<(), StoreError> {
         let round = checked_round(tool_round)?;
-        validate_seat(seat, fence)?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            crate::validate_fence(&transaction, fence)?;
-            crate::validate_run_owner(&transaction, run, project, fence)?;
+            crate::validate_run_owner(&transaction, run, project, seat)?;
             let changed = transaction.execute(
                 "UPDATE project_mutation_rounds SET state='unavailable'
                   WHERE project_id=?1 AND seat_id=?2 AND run_id=?3 AND tool_round=?4
@@ -452,15 +440,12 @@ impl Store {
         seat: SeatId,
         tool_round: u64,
         path: &ProjectRelativePath,
-        fence: OwnerFence,
     ) -> Result<(), StoreError> {
         let round = checked_round(tool_round)?;
-        validate_seat(seat, fence)?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            crate::validate_fence(&transaction, fence)?;
-            crate::validate_run_owner(&transaction, run, project, fence)?;
+            crate::validate_run_owner(&transaction, run, project, seat)?;
             let round_id: Option<i64> = transaction
                 .query_row(
                     "SELECT id FROM project_mutation_rounds
