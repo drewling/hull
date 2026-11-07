@@ -1,7 +1,7 @@
 use hull_core::{
     Actor, BlockedWorkContext, CommandId, DecisionHopState, DecisionId, DecisionOption,
     DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
-    DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue, Generation,
+    DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue,
     ProjectId, QueueItemId, Scope, SeatId, SliceId, TaskId, Timestamp,
 };
 use hull_store::{
@@ -134,7 +134,7 @@ fn create_slice_decisions(
     )
     .unwrap()
     .fence;
-    let request = decision_request(scope, seat, task, item, fence.generation);
+    let request = decision_request(scope, seat, task, item);
     let decision = request.id;
     let option = request.response_options[0].id;
     store
@@ -160,7 +160,7 @@ fn create_slice_decisions(
             command_id: CommandId::new(),
             actor: Actor::Seat(seat),
             fence,
-            request: decision_request(scope, seat, task, item, fence.generation),
+            request: decision_request(scope, seat, task, item),
         })
         .unwrap();
     (decision, option)
@@ -193,7 +193,6 @@ fn decision_request(
     requester: SeatId,
     task: TaskId,
     item: QueueItemId,
-    generation: Generation,
 ) -> DecisionRequest {
     let now = Timestamp::from_utc(chrono::Utc::now());
     DecisionRequest {
@@ -205,7 +204,6 @@ fn decision_request(
             task: Some(task),
             obligation: Some(item),
             requester,
-            requester_generation: generation,
         },
         route: vec![
             DecisionRouteHop {
