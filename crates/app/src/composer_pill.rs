@@ -1402,6 +1402,11 @@ impl ComposerPill {
                 let handler = self.handlers.examples.get(index).cloned();
                 let click_handler = handler.clone();
                 let button_id = format!("{}.example-{index}", self.props.id_prefix);
+                let text_color = if theme.dark {
+                    theme.text_muted
+                } else {
+                    theme.on_accent
+                };
                 let button = Button::new(button_id.clone())
                     .accessibility_id(button_id)
                     .label(*label)
@@ -1412,7 +1417,7 @@ impl ComposerPill {
                     .px(px(spacing::SM))
                     .border_1()
                     .border_color(theme.border)
-                    .text_color(theme.text_muted)
+                    .text_color(text_color)
                     .tab_stop(false)
                     .disabled(!interactive || handler.is_none())
                     .on_click(move |event, window, cx| {
