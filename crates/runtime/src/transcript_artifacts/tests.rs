@@ -240,16 +240,16 @@ fn checkpoint_read_rejects_path_swapped_after_open() {
 
     let artifact_root = tempfile::tempdir().expect("artifact root");
     let outside = tempfile::tempdir().expect("outside directory");
-    let relative = ProjectRelativePath::new("context-compaction/project/seat/checkpoint.json")
-        .expect("legacy checkpoint path");
+    let relative = ProjectRelativePath::new("seats/project/seat/continuity/checkpoint.json")
+        .expect("current checkpoint path");
     super::write_private_artifact_beneath(artifact_root.path(), &relative, b"checkpoint")
         .expect("write private checkpoint");
-    let continuity = artifact_root.path().join("context-compaction/project/seat");
-    let moved = continuity.with_file_name("seat-opened");
+    let continuity = artifact_root.path().join("seats/project/seat/continuity");
+    let moved = continuity.with_file_name("continuity-opened");
 
     let result = read_private_artifact_beneath_with(artifact_root.path(), &relative, || {
-        fs::rename(&continuity, &moved).expect("move opened legacy directory");
-        symlink(outside.path(), &continuity).expect("replace legacy path with symlink");
+        fs::rename(&continuity, &moved).expect("move opened checkpoint directory");
+        symlink(outside.path(), &continuity).expect("replace checkpoint path with symlink");
     });
 
     assert!(result.is_err());

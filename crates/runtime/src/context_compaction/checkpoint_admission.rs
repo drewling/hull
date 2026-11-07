@@ -139,34 +139,16 @@ fn read_admitted_checkpoint_files_recoverable(
 > {
     let mut candidates = Vec::new();
     for admission in admissions {
-        let current = checkpoint_relative_path_for_admission(admission)
+        let relative = checkpoint_relative_path_for_admission(admission)
             .map_err(AdmittedCheckpointReadFailure::Unavailable)?;
-        let legacy = ProjectRelativePath::new(format!(
-            "context-compaction/{}/{}/{}.json",
-            admission.project, admission.seat, admission.checkpoint_hash
-        ))
-        .map_err(|_| {
-            AdmittedCheckpointReadFailure::Unavailable(RuntimeError::ContextCheckpointUnavailable)
-        })?;
-        let mut selected = None;
-        let mut unavailable = None;
-        for relative in [&current, &legacy] {
-            match read_checkpoint_candidate(artifact_root, relative, admission) {
-                Ok(Some(candidate)) => {
-                    selected = Some((relative.clone(), candidate));
-                    break;
-                }
-                Ok(None) | Err(AdmittedCheckpointReadFailure::Invalid) => {}
-                Err(AdmittedCheckpointReadFailure::Unavailable(error)) => {
-                    unavailable.get_or_insert(error);
-                }
+        let candidate = match read_checkpoint_candidate(artifact_root, &relative, admission) {
+            Ok(Some(candidate)) => candidate,
+            Ok(None) | Err(AdmittedCheckpointReadFailure::Invalid) => {
+                return Err(AdmittedCheckpointReadFailure::Invalid);
             }
-        }
-        let Some((relative, candidate)) = selected else {
-            if let Some(error) = unavailable {
+            Err(AdmittedCheckpointReadFailure::Unavailable(error)) => {
                 return Err(AdmittedCheckpointReadFailure::Unavailable(error));
             }
-            return Err(AdmittedCheckpointReadFailure::Invalid);
         };
         candidates.push((
             admission.clone(),
