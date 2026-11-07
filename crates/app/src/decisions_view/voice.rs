@@ -180,7 +180,6 @@ impl VoiceHost for DecisionsView {
         Some(VoiceTarget::decision_answer(
             snapshot.request.scope.project(),
             None,
-            None,
             self.inbox_voice.target_id,
             self.inbox_voice.revision,
             snapshot.request.id,
@@ -243,7 +242,6 @@ mod tests {
                 attempt: 1_000,
                 target: hull_core::VoiceTarget::decision_answer(
                     project,
-                    None,
                     None,
                     self.inbox_voice.target_id,
                     self.inbox_voice.revision,
@@ -491,7 +489,6 @@ mod tests {
                 let revision = view.inbox_voice.revision;
                 let target = VoiceTarget::decision_answer(
                     project,
-                    None,
                     None,
                     target_id,
                     revision,

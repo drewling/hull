@@ -365,44 +365,6 @@ async fn provider_failure_is_persisted_without_a_transcript() {
 }
 
 #[tokio::test]
-async fn replay_of_failed_generate_surfaces_the_persisted_failure() {
-    let root = tempfile::tempdir().unwrap();
-    let runtime = test_runtime_with(root.path(), Arc::new(FailingProvider));
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let task = TaskId::new();
-    let run = RunId::new();
-    let attempt = AttemptId::new();
-    let command_id = CommandId::new();
-    let message_id = MessageId::new();
-    let scope = Scope::new(project, None, None).unwrap();
-    create_project_and_task(&runtime, project, seat, task).await;
-
-    let command = || {
-        generate_command(
-            command_id,
-            run,
-            attempt,
-            task,
-            scope,
-            seat,
-            message_id,
-            "retry must not hide failure",
-            Some(16),
-        )
-    };
-
-    assert!(matches!(
-        runtime.submit(command()).await,
-        Err(RuntimeError::Provider(ProviderError::Transient))
-    ));
-    assert!(matches!(
-        runtime.submit(command()).await,
-        Err(RuntimeError::PreviousRunFailed)
-    ));
-}
-
-#[tokio::test]
 async fn incomplete_provider_event_preserves_reported_usage_without_transcript() {
     let root = tempfile::tempdir().unwrap();
     let runtime = test_runtime_with(root.path(), Arc::new(IncompleteProvider));

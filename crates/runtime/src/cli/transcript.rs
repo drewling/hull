@@ -285,7 +285,11 @@ pub(super) async fn pipe_assistant_transcript(
         }
         if !message_text.is_empty() {
             assistant_messages.push(json!({"type": "message", "text": message_text}));
-            answer_artifact = Some(block.artifact);
+            answer_artifact = Some(
+                runtime
+                    .write_message_artifact(project, run, block.sequence, &block.message)
+                    .await?,
+            );
         }
     }
     let answer = assistant_messages
@@ -303,20 +307,11 @@ pub(super) async fn pipe_assistant_transcript(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_core::{
-        ArtifactRef, ContentBlock, ContentHash, Message, MessageId, ProjectRelativePath, Role,
-    };
+    use hull_core::{ContentBlock, Message, MessageId, Role};
 
     fn transcript_block(sequence: u64) -> crate::TranscriptMessageBlock {
-        let bytes = sequence.to_string();
-        let path = ProjectRelativePath::new(format!("transcript/{sequence}.json")).unwrap();
         crate::TranscriptMessageBlock {
             sequence,
-            artifact: ArtifactRef {
-                path,
-                content_hash: ContentHash::sha256(bytes.as_bytes()),
-                media_type: Some("application/json".into()),
-            },
             message: Message::new(
                 MessageId::new(),
                 Role::Assistant,

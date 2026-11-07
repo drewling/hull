@@ -188,7 +188,6 @@ async fn create_due_routine(
         .admit_scheduled_occurrence(project, occurrence)
         .await
         .expect("admit routine occurrence")
-        .occurrence
         .wake
         .expect("routine occurrence creates a wake")
 }
@@ -198,24 +197,12 @@ async fn seed_lifecycle(
     idle_after: chrono::Duration,
 ) -> crate::lifecycle::IdleDecision {
     let now = fixture.runtime.scheduler_now().expect("read Runtime time");
-    let holder = "foreground-idle-test-seed";
-    let lease = fixture
-        .runtime
-        .acquire_owner(
-            fixture.project,
-            fixture.seat,
-            holder.into(),
-            Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(1)),
-        )
-        .await
-        .expect("acquire lifecycle seed lease");
-    let decision = fixture
+    fixture
         .runtime
         .reconcile_seat_idle(
             CommandId::new(),
             fixture.project,
             fixture.seat,
-            lease.fence,
             fixture.source_revision.clone(),
             now,
             Some(now),
@@ -226,13 +213,7 @@ async fn seed_lifecycle(
             16,
         )
         .await
-        .expect("seed lifecycle state");
-    fixture
-        .runtime
-        .release_owner(fixture.project, lease.fence, holder.into())
-        .await
-        .expect("release lifecycle seed lease");
-    decision
+        .expect("seed lifecycle state")
 }
 
 #[tokio::test]
@@ -275,7 +256,6 @@ async fn routine_wakes_dormant_seat() {
         &fixture.runtime,
         fixture.project,
         &fixture.host_routes,
-        "foreground-dormant-routine-test",
         &fixture.source_revision,
         crate::lifecycle::IdlePolicy {
             enabled: true,
@@ -339,7 +319,6 @@ async fn foreground_tick_dispatches_routine_that_becomes_due_after_idle_check() 
             &fixture.runtime,
             fixture.project,
             &fixture.host_routes,
-            "foreground-due-test",
             &fixture.source_revision,
             idle_policy,
             &mut retry_after,
@@ -370,7 +349,6 @@ async fn foreground_tick_dispatches_routine_that_becomes_due_after_idle_check() 
             &fixture.runtime,
             fixture.project,
             &fixture.host_routes,
-            "foreground-due-test",
             &fixture.source_revision,
             idle_policy,
             &mut retry_after,
@@ -452,7 +430,6 @@ async fn create_abandoned_foreground(directory: &Path) -> AbandonedForeground {
         .expect("create task");
 
     seed_running_attempt(&runtime, project, seat, task, run, attempt).await;
-    expire_owner_lease(directory, seat);
 
     AbandonedForeground {
         runtime,
@@ -470,17 +447,6 @@ async fn seed_running_attempt(
     run: RunId,
     attempt: AttemptId,
 ) {
-    let now = Timestamp::now();
-    let holder = format!("foreground-recovery-{run}");
-    let lease = runtime
-        .acquire_owner(
-            project,
-            seat,
-            holder,
-            Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(1)),
-        )
-        .await
-        .expect("acquire initial run owner");
     let source_revision = SourceRevision::new(
         ProjectRelativePath::new("route.toml").expect("valid route path"),
         ContentHash::sha256(b"synthetic route"),
@@ -489,7 +455,7 @@ async fn seed_running_attempt(
         run,
         task,
         Scope::new(project, None, None).expect("valid project scope"),
-        lease.fence,
+        seat,
         vec![source_revision.clone()],
     );
     let route = AttemptRouteSnapshot {
@@ -501,31 +467,12 @@ async fn seed_running_attempt(
     };
     runtime
         .store_call(move |store| {
-            store.begin_run(CommandId::new(), context)?;
-            store.start_attempt(CommandId::new(), run, attempt, route, lease.fence)?;
+            store.begin_run(context)?;
+            store.start_attempt(run, attempt, route, None)?;
             Ok(())
         })
         .await
         .expect("seed persisted running state without submitting Generate");
-}
-
-fn expire_owner_lease(directory: &Path, seat: SeatId) {
-    // A killed foreground process leaves its owner row behind until the lease expires.
-    let database = rusqlite::Connection::open(directory.join("hull.sqlite"))
-        .expect("open the isolated test Store database");
-    let expired_at = Timestamp::from_utc(chrono::Utc::now() - chrono::Duration::seconds(1))
-        .as_utc()
-        .to_rfc3339();
-    let updated = database
-        .execute(
-            "UPDATE owner_leases SET expires_at=?1 WHERE seat_id=?2",
-            rusqlite::params![expired_at, seat.to_string()],
-        )
-        .expect("expire the simulated crashed owner's lease");
-    assert_eq!(
-        updated, 1,
-        "the running attempt must retain its owner lease"
-    );
 }
 
 #[tokio::test]
@@ -582,7 +529,7 @@ async fn foreground_route_load_failure_is_reported_before_startup_reconciliation
 }
 
 #[tokio::test]
-async fn foreground_startup_interrupts_an_expired_owner_attempt_without_provider_dispatch() {
+async fn foreground_startup_interrupts_an_abandoned_attempt_without_provider_dispatch() {
     let directory = tempfile::tempdir().expect("temporary CLI data directory");
     let fixture = create_abandoned_foreground(directory.path()).await;
     let project = fixture.project;

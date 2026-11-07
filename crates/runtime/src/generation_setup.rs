@@ -1,14 +1,13 @@
 use crate::{
-    Capability, DEFAULT_STARTUP_RECOVERY_LIMIT, OWNER_LEASE_SECONDS, ProviderRegistration, Route,
-    RouteId, RouteRegistry, Runtime, RuntimeError, ToolDispatchMode,
+    Capability, DEFAULT_STARTUP_RECOVERY_LIMIT, ProviderRegistration, Route, RouteId,
+    RouteRegistry, Runtime, RuntimeError, ToolDispatchMode,
 };
-use hull_core::{AttemptId, RunId, Scope, Timestamp};
+use hull_core::{AttemptId, Scope};
 use std::collections::HashSet;
 
 type CandidateRoute = (AttemptId, Route, ProviderRegistration);
 
 pub(super) struct RoutePreparationInput<'a> {
-    pub(super) run: RunId,
     pub(super) attempt: AttemptId,
     pub(super) scope: &'a Scope,
     pub(super) route_id: &'a RouteId,
@@ -23,8 +22,6 @@ pub(super) struct PreparedGenerationRoutes {
     pub(super) provider: ProviderRegistration,
     pub(super) has_tools: bool,
     pub(super) candidate_routes: Vec<CandidateRoute>,
-    pub(super) expiry: Timestamp,
-    pub(super) admission_holder: String,
 }
 
 struct PrimaryRoute {
@@ -60,18 +57,11 @@ impl Runtime {
             .preflight_route(&primary.route)
             .map_err(RuntimeError::ProviderRoutePreflight)?;
         let candidate_routes = resolve_candidate_routes(&registry, &input, &primary)?;
-        let expiry = Timestamp::from_utc(
-            chrono::Utc::now() + chrono::Duration::seconds(OWNER_LEASE_SECONDS),
-        );
-        let admission_holder = format!("hull-runtime:pid:{}:{}", std::process::id(), input.run);
-
         Ok(PreparedGenerationRoutes {
             route: primary.route,
             provider: primary.provider,
             has_tools: primary.has_tools,
             candidate_routes,
-            expiry,
-            admission_holder,
         })
     }
 }

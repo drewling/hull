@@ -43,30 +43,17 @@ async fn startup_interrupts_a_turn_with_a_leftover_parallel_tool_effect() {
         ProjectRelativePath::new("instructions.md").unwrap(),
         ContentHash::sha256(b"recovery fixture"),
     );
-    let fence = store
-        .acquire_owner(
-            project,
-            seat,
-            "hull-runtime:interrupted-effect-test",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )
-        .unwrap()
-        .fence;
     store
-        .begin_run(
-            CommandId::new(),
-            RunContext::new(
-                run,
-                task,
-                Scope::new(project, None, None).unwrap(),
-                fence,
-                vec![source_revision.clone()],
-            ),
-        )
+        .begin_run(RunContext::new(
+            run,
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            vec![source_revision.clone()],
+        ))
         .unwrap();
     store
         .start_attempt(
-            CommandId::new(),
             run,
             attempt,
             AttemptRouteSnapshot {
@@ -76,11 +63,11 @@ async fn startup_interrupts_a_turn_with_a_leftover_parallel_tool_effect() {
                 source_revision,
                 credential_ref: None,
             },
-            fence,
+            None,
         )
         .unwrap();
     store
-        .mark_provider_dispatch_possible(CommandId::new(), run, attempt, fence)
+        .mark_provider_dispatch_possible(CommandId::new(), run, attempt, seat)
         .unwrap();
 
     let mut effects = Vec::new();
@@ -101,11 +88,11 @@ async fn startup_interrupts_a_turn_with_a_leftover_parallel_tool_effect() {
                 call,
                 name,
                 ContentHash::sha256(index.to_string().as_bytes()),
-                fence,
+                seat,
             )
             .unwrap();
         store
-            .mark_effect_dispatched(CommandId::new(), effect, fence)
+            .mark_effect_dispatched(CommandId::new(), effect, seat)
             .unwrap();
         if index < 2 {
             store
@@ -117,7 +104,7 @@ async fn startup_interrupts_a_turn_with_a_leftover_parallel_tool_effect() {
                             text: format!("tool {index} completed"),
                         }],
                     },
-                    fence.seat,
+                    seat,
                 )
                 .unwrap();
         }
@@ -193,7 +180,7 @@ async fn startup_interrupts_a_turn_with_a_leftover_parallel_tool_effect() {
                     text: "late result".to_owned(),
                 }],
             },
-            fence.seat,
+            seat,
         )
         .unwrap();
     let events_after_late_receipt = runtime

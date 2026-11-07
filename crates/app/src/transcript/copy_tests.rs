@@ -3,10 +3,7 @@ use super::{
     TranscriptRowKind, TranscriptView,
 };
 use crate::{seat_view::SeatViewTarget, shell::runtime_data::RuntimeProjectData};
-use hull_core::{
-    ArtifactRef, CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId,
-    ProjectRelativePath, Role, RunId, SeatId,
-};
+use hull_core::{CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, SeatId};
 use hull_runtime::{Runtime, RuntimeCommand, Store};
 use std::time::Duration;
 
@@ -70,11 +67,6 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
             run,
             kind: TranscriptRowKind::Block(TranscriptMessageBlock {
                 sequence: 1,
-                artifact: ArtifactRef {
-                    path: ProjectRelativePath::new("test/message.json").unwrap(),
-                    content_hash: ContentHash::sha256(body.as_bytes()),
-                    media_type: None,
-                },
                 message: Message::new(
                     MessageId::new(),
                     Role::Assistant,

@@ -1,10 +1,10 @@
 use super::replay::{declaration_event, declaration_receipt};
 use super::{
-    Actor, AggregateId, ArtifactRef, AttemptId, CommandId, CommitReceipt, DomainEvent, OwnerFence,
-    ProjectId, QueueItemId, RunId, Store, StoreError, TaskId, Timestamp, append_event,
+    Actor, AggregateId, ArtifactRef, AttemptId, CommandId, CommitReceipt, DomainEvent, ProjectId,
+    QueueItemId, RunId, SeatId, Store, StoreError, TaskId, Timestamp, append_event,
     increment_work_revision, next_aggregate_version, parse_id, payload_hash, replay_receipt,
-    save_receipt, timestamp_text, validate_evidence_obligation, validate_fence,
-    validate_run_attempt_fence, validate_work_revision, work_scope,
+    save_receipt, timestamp_text, validate_evidence_obligation, validate_run_attempt_owner,
+    validate_work_revision, work_scope,
 };
 use hull_core::{EventEnvelope, Scope};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
@@ -17,7 +17,7 @@ struct WorkCancellationPayload<'a> {
     run: RunId,
     attempt: AttemptId,
     expected_work_revision: u64,
-    fence: OwnerFence,
+    owner: SeatId,
     reason: &'a str,
     evidence: &'a [ArtifactRef],
 }
@@ -29,7 +29,7 @@ struct WorkCancellationDeclaration {
     run: RunId,
     attempt: AttemptId,
     expected_work_revision: u64,
-    fence: OwnerFence,
+    owner: SeatId,
     reason: String,
     evidence: Vec<ArtifactRef>,
 }
@@ -42,13 +42,13 @@ pub struct WorkCancellationReplayInput<'a> {
     pub task: TaskId,
     pub run: RunId,
     pub attempt: AttemptId,
-    pub fence: OwnerFence,
+    pub owner: SeatId,
     pub reason: &'a str,
     pub evidence: &'a [ArtifactRef],
 }
 
 impl Store {
-    /// Records an owner-fenced cancellation declaration for active work.
+    /// Records an owner-attributed cancellation declaration for active work.
     ///
     /// The declaration is an attributed work outcome only. It leaves queue obligations and effect
     /// records unchanged and does not stop generation, kill a provider, roll back work, or settle
@@ -58,7 +58,7 @@ impl Store {
     /// responsible for verifying referenced bytes and hashes before calling this Store boundary.
     ///
     /// # Errors
-    /// Returns an error when the run, attempt, owner fence, revision, obligation, evidence, or
+    /// Returns an error when the run, attempt, owner, revision, obligation, evidence, or
     /// reason is invalid, or when persistence fails.
     #[allow(clippy::too_many_arguments)]
     pub fn declare_work_cancelled(
@@ -69,7 +69,7 @@ impl Store {
         run: RunId,
         attempt: AttemptId,
         expected_work_revision: u64,
-        fence: OwnerFence,
+        owner: SeatId,
         reason: String,
         evidence: Vec<ArtifactRef>,
     ) -> Result<CommitReceipt, StoreError> {
@@ -81,7 +81,7 @@ impl Store {
             run,
             attempt,
             expected_work_revision,
-            fence,
+            owner,
             reason,
             evidence,
         };
@@ -93,7 +93,7 @@ impl Store {
                 run: declaration.run,
                 attempt: declaration.attempt,
                 expected_work_revision: declaration.expected_work_revision,
-                fence: declaration.fence,
+                owner: declaration.owner,
                 reason: &declaration.reason,
                 evidence: &declaration.evidence,
             },
@@ -148,17 +148,16 @@ fn validate_declaration(
     declaration: &WorkCancellationDeclaration,
     project: ProjectId,
 ) -> Result<(), StoreError> {
-    validate_fence(transaction, declaration.fence)?;
     validate_work_revision(
         transaction,
         declaration.task,
         declaration.expected_work_revision,
     )?;
-    let (run_project, handed_off) = validate_run_attempt_fence(
+    let (run_project, handed_off) = validate_run_attempt_owner(
         transaction,
         declaration.run,
         declaration.attempt,
-        declaration.fence,
+        declaration.owner,
     )?;
     if handed_off {
         return Err(StoreError::WrongOwner);
@@ -170,7 +169,7 @@ fn validate_declaration(
         transaction,
         declaration.task,
         declaration.item,
-        declaration.fence,
+        declaration.owner,
     )?;
     let source: Option<(String, String, String, String)> = transaction
         .query_row(
@@ -241,7 +240,7 @@ fn persist_declaration(
             declaration.attempt.to_string(),
             i64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
             declaration.reason,
-            serde_json::to_string(&Actor::Seat(declaration.fence.seat))?,
+            serde_json::to_string(&Actor::Seat(declaration.owner))?,
             timestamp_text(declared_at),
             serde_json::to_string(&declaration.evidence)?,
         ],
@@ -252,7 +251,7 @@ fn persist_declaration(
         AggregateId::Task(declaration.task),
         next_aggregate_version(transaction, "task", &declaration.task.to_string())?,
         declaration.command_id,
-        Actor::Seat(declaration.fence.seat),
+        Actor::Seat(declaration.owner),
         DomainEvent::WorkCancellationDeclared {
             task: declaration.task,
             item: declaration.item,
@@ -293,7 +292,7 @@ fn matched_payload<'a>(
     };
     if event.scope.project_scope() != Some(input.scope)
         || event.aggregate != AggregateId::Task(input.task)
-        || event.actor != Actor::Seat(input.fence.seat)
+        || event.actor != Actor::Seat(input.owner)
         || *task != input.task
         || *run != input.run
         || *attempt != input.attempt
@@ -311,7 +310,7 @@ fn matched_payload<'a>(
         run: *run,
         attempt: *attempt,
         expected_work_revision,
-        fence: input.fence,
+        owner: input.owner,
         reason: input.reason,
         evidence: input.evidence,
     })

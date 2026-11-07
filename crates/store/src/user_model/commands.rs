@@ -1,9 +1,8 @@
 use super::{
     CorrectUserModelEvidenceInput, RecordEvidenceInput, RemoveModelSourceInput,
     ReplaceUserModelInput, SetLearningControlsInput, UserModelSnapshot, advance, authorize_actor,
-    changed_receipt, controls_hash, correct_evidence_hash, empty_receipt, ensure_model,
-    load_snapshot, project_id, purge_source_content, read_state_controls, record_evidence_hash,
-    removal_hash, replacement_hash, require_model, to_i64, validate_evidence_provenance,
+    changed_receipt, empty_receipt, ensure_model, load_snapshot, project_id, purge_source_content,
+    read_state_controls, require_model, to_i64, validate_evidence_provenance,
     validate_revision_evidence,
 };
 use hull_core::{
@@ -16,7 +15,7 @@ impl super::super::Store {
     /// Gets or creates the empty aggregate for a caller-resolved, stable model identity.
     ///
     /// This is an idempotent bootstrap operation, not a user choice, so it does not create a
-    /// journal event or receipt. Model mutations remain separately authorized and receipted.
+    /// journal event. Model mutations remain separately authorized.
     ///
     /// # Errors
     /// Returns an error when the model ID is already bound to another scope, the project is
@@ -47,18 +46,9 @@ impl super::super::Store {
         &self,
         input: CorrectUserModelEvidenceInput,
     ) -> Result<super::CommitReceipt, super::StoreError> {
-        let payload = correct_evidence_hash(&input)?;
         self.with_connection(|connection| {
             let transaction = connection
                 .transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = super::replay_receipt(
-                &transaction,
-                input.command_id,
-                &payload,
-            )? {
-                transaction.commit()?;
-                return Ok(receipt);
-            }
             let Some(superseded_id) = input.episode.supersedes() else {
                 return Err(super::StoreError::UserModelNotAuthorized);
             };
@@ -74,7 +64,7 @@ impl super::super::Store {
             {
                 return Err(super::StoreError::UserModelNotAuthorized);
             }
-            authorize_actor(&transaction, Actor::User, None, &input.scope)?;
+            authorize_actor(&transaction, Actor::User, &input.scope)?;
             require_model(&transaction, input.model, &input.scope)?;
             let (state, evidence_cursor, source_set, controls, _) =
                 read_state_controls(&transaction, input.model)?;
@@ -137,7 +127,6 @@ impl super::super::Store {
                     return Err(super::StoreError::CommandPayloadConflict);
                 }
                 let receipt = empty_receipt(input.command_id);
-                super::save_receipt(&transaction, &payload, &receipt)?;
                 transaction.commit()?;
                 return Ok(receipt);
             }
@@ -186,7 +175,6 @@ impl super::super::Store {
                     cursor: EvidenceCursor::new(next_evidence),
                 },
             )?;
-            super::save_receipt(&transaction, &payload, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
@@ -202,18 +190,9 @@ impl super::super::Store {
         &self,
         input: RecordEvidenceInput,
     ) -> Result<super::CommitReceipt, super::StoreError> {
-        let payload = record_evidence_hash(&input)?;
         self.with_connection(|connection| {
             let transaction = connection
                 .transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = super::replay_receipt(
-                &transaction,
-                input.command_id,
-                &payload,
-            )? {
-                transaction.commit()?;
-                return Ok(receipt);
-            }
             if input.source.scope() != &input.scope
                 || input.episode.scope() != &input.scope
                 || input.source.id() != input.episode.source()
@@ -223,7 +202,7 @@ impl super::super::Store {
             {
                 return Err(super::StoreError::UserModelNotAuthorized);
             }
-            authorize_actor(&transaction, input.actor, input.fence, &input.scope)?;
+            authorize_actor(&transaction, input.actor, &input.scope)?;
             require_model(&transaction, input.model, &input.scope)?;
             let (state, evidence, source_set, controls, _) =
                 read_state_controls(&transaction, input.model)?;
@@ -271,7 +250,6 @@ impl super::super::Store {
                     return Err(super::StoreError::CommandPayloadConflict);
                 }
                 let receipt = empty_receipt(input.command_id);
-                super::save_receipt(&transaction, &payload, &receipt)?;
                 transaction.commit()?;
                 return Ok(receipt);
             }
@@ -340,7 +318,6 @@ impl super::super::Store {
                     cursor: EvidenceCursor::new(next_evidence),
                 },
             )?;
-            super::save_receipt(&transaction, &payload, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
@@ -355,18 +332,9 @@ impl super::super::Store {
         &self,
         input: SetLearningControlsInput,
     ) -> Result<super::CommitReceipt, super::StoreError> {
-        let payload = controls_hash(&input)?;
         self.with_connection(|connection| {
             let transaction = connection
                 .transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = super::replay_receipt(
-                &transaction,
-                input.command_id,
-                &payload,
-            )? {
-                transaction.commit()?;
-                return Ok(receipt);
-            }
             if input.actor != Actor::User {
                 return Err(super::StoreError::UserModelNotAuthorized);
             }
@@ -381,7 +349,6 @@ impl super::super::Store {
             }
             if controls == input.controls {
                 let receipt = empty_receipt(input.command_id);
-                super::save_receipt(&transaction, &payload, &receipt)?;
                 transaction.commit()?;
                 return Ok(receipt);
             }
@@ -417,7 +384,6 @@ impl super::super::Store {
                     controls: input.controls,
                 },
             )?;
-            super::save_receipt(&transaction, &payload, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
@@ -433,22 +399,13 @@ impl super::super::Store {
         &self,
         input: ReplaceUserModelInput,
     ) -> Result<super::CommitReceipt, super::StoreError> {
-        let payload = replacement_hash(&input)?;
         self.with_connection(|connection| {
             let transaction = connection
                 .transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = super::replay_receipt(
-                &transaction,
-                input.command_id,
-                &payload,
-            )? {
-                transaction.commit()?;
-                return Ok(receipt);
-            }
             let revision = &input.revision;
             let model = revision.model();
             let scope = revision.scope();
-            authorize_actor(&transaction, input.actor, input.fence, scope)?;
+            authorize_actor(&transaction, input.actor, scope)?;
             require_model(&transaction, model, scope)?;
             let (state, evidence_cursor, _, controls, _) =
                 read_state_controls(&transaction, model)?;
@@ -536,7 +493,6 @@ impl super::super::Store {
                     evidence_cursor,
                 },
             )?;
-            super::save_receipt(&transaction, &payload, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
@@ -551,18 +507,9 @@ impl super::super::Store {
         &self,
         input: RemoveModelSourceInput,
     ) -> Result<super::CommitReceipt, super::StoreError> {
-        let payload = removal_hash(&input)?;
         self.with_connection(|connection| {
             let transaction = connection
                 .transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = super::replay_receipt(
-                &transaction,
-                input.command_id,
-                &payload,
-            )? {
-                transaction.commit()?;
-                return Ok(receipt);
-            }
             if input.actor != Actor::User {
                 return Err(super::StoreError::UserModelNotAuthorized);
             }
@@ -581,14 +528,12 @@ impl super::super::Store {
                 .optional()?;
             let Some(stored_source) = stored_source else {
                 let receipt = empty_receipt(input.command_id);
-                super::save_receipt(&transaction, &payload, &receipt)?;
                 transaction.commit()?;
                 return Ok(receipt);
             };
             let source: ModelSource = serde_json::from_str(&stored_source)?;
             if source.status() == SourceStatus::Removed {
                 let receipt = empty_receipt(input.command_id);
-                super::save_receipt(&transaction, &payload, &receipt)?;
                 transaction.commit()?;
                 return Ok(receipt);
             }
@@ -637,7 +582,6 @@ impl super::super::Store {
                 ModelStateRevision::new(next_state),
                 UserModelEvent::ModelSourceRemoved { source: input.source },
             )?;
-            super::save_receipt(&transaction, &payload, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })

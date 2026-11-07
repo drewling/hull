@@ -55,8 +55,7 @@ mod tests {
     };
     use super::*;
     use hull_core::{
-        AttemptId, EffectId, Generation, OwnerFence, ProjectId, RunContext, RunId, Scope, SeatId,
-        TaskId, ToolCallId,
+        AttemptId, EffectId, ProjectId, RunContext, RunId, Scope, SeatId, TaskId, ToolCallId,
     };
 
     #[tokio::test]
@@ -71,7 +70,7 @@ mod tests {
                 RunId::new(),
                 TaskId::new(),
                 Scope::new(ProjectId::new(), None, None).unwrap(),
-                OwnerFence::new(SeatId::new(), Generation::FIRST),
+                SeatId::new(),
                 Vec::new(),
             ),
             attempt: AttemptId::new(),
