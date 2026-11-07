@@ -6,6 +6,7 @@ pub(super) fn needs_you_sidebar_section(
     home: &crate::project_home::ProjectHomeModel,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
+    collapse_for_project_home: bool,
 ) -> impl IntoElement {
     use crate::project_home::ProjectHomeSection;
 
@@ -23,13 +24,68 @@ pub(super) fn needs_you_sidebar_section(
             if visible_rows.is_empty() && needs_you.next.is_none() {
                 return section;
             }
-            section = section.child(sidebar_tree_group_heading("Needs you", theme));
-            for (index, row) in visible_rows.iter().take(SIDEBAR_NEEDS_YOU_ROWS).enumerate() {
-                section = section.child(needs_you_question_row(index, row, theme, shell));
-            }
-            if let Some(label) = needs_you_more_label(visible_rows.len(), needs_you.next.is_some())
-            {
-                section = section.child(needs_you_more_row(label, home.project, theme, shell));
+            if collapse_for_project_home {
+                let expanded = home.sidebar_needs_you_expanded;
+                let weak = shell.clone();
+                section = section.child(
+                    Button::new("sidebar-needs-you-toggle")
+                        .ghost()
+                        .rounded_none()
+                        .w_full()
+                        .h(px(crate::theme::SIDEBAR_GROUP_HEADING_HEIGHT))
+                        .mt(px(crate::theme::SIDEBAR_GROUP_HEADING_MARGIN_TOP))
+                        .pl(px(crate::theme::SIDEBAR_TREE_INDENT))
+                        .pr(px(crate::theme::SIDEBAR_TREE_RIGHT_INSET))
+                        .justify_between()
+                        .text_size(px(LABEL_SIZE))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.text_faint)
+                        .accessibility_label(if expanded {
+                            "Collapse Needs you questions"
+                        } else {
+                            "Expand Needs you questions"
+                        })
+                        .child("Needs you")
+                        .child(
+                            Icon::new(if expanded {
+                                IconName::ChevronDown
+                            } else {
+                                IconName::ChevronRight
+                            })
+                            .size(px(crate::theme::SIDEBAR_DISCLOSURE_ICON_SIZE)),
+                        )
+                        .on_click(move |_, _, cx| {
+                            let _ = weak.update(cx, |shell, cx| {
+                                if let Some(home) = shell.project_home.as_mut() {
+                                    home.sidebar_needs_you_expanded =
+                                        !home.sidebar_needs_you_expanded;
+                                }
+                                cx.notify();
+                            });
+                        }),
+                );
+                if expanded {
+                    for (index, row) in visible_rows.iter().take(SIDEBAR_NEEDS_YOU_ROWS).enumerate()
+                    {
+                        section = section.child(needs_you_question_row(index, row, theme, shell));
+                    }
+                    if let Some(label) =
+                        needs_you_more_label(visible_rows.len(), needs_you.next.is_some())
+                    {
+                        section =
+                            section.child(needs_you_more_row(label, home.project, theme, shell));
+                    }
+                }
+            } else {
+                section = section.child(sidebar_tree_group_heading("Needs you", theme));
+                for (index, row) in visible_rows.iter().take(SIDEBAR_NEEDS_YOU_ROWS).enumerate() {
+                    section = section.child(needs_you_question_row(index, row, theme, shell));
+                }
+                if let Some(label) =
+                    needs_you_more_label(visible_rows.len(), needs_you.next.is_some())
+                {
+                    section = section.child(needs_you_more_row(label, home.project, theme, shell));
+                }
             }
         }
     }
