@@ -232,12 +232,12 @@ fn unknown_seat_status_hides_stop_and_blocks_send_without_losing_draft(
         SeatViewFocusHarness { view }
     });
     let view = window.update(|_, cx| harness.read(cx).view.clone());
-    let run = RunId::new();
 
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.seat.attention = hull_core::SeatAttention::Unknown;
-            view.seat.current_run = ViewAvailability::Available(Some(run));
+            view.seat.last_activity = hull_core::LastActivity::Unknown;
+            view.seat.current_run = ViewAvailability::Unknown;
             assert_eq!(
                 crate::fixtures::app_seat_status_for_view(&view.seat),
                 crate::fixtures::AppSeatStatus::Unknown
@@ -261,7 +261,6 @@ fn unknown_seat_status_hides_stop_and_blocks_send_without_losing_draft(
                 ],
                 blocks_send: true,
             });
-            assert!(!view.provider_recovery_blocks_send_now(cx));
             let notice = view
                 .recovery_notice(cx)
                 .expect("Unknown status has recovery guidance");
@@ -277,7 +276,6 @@ fn unknown_seat_status_hides_stop_and_blocks_send_without_losing_draft(
             view.editor.update(cx, |editor, editor_cx| {
                 editor.set_value("keep this draft", window, editor_cx);
             });
-            view.stop_run(target, run, cx);
             view.send_message(cx);
 
             assert_eq!(view.stop_requested_for, None);

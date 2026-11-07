@@ -56,7 +56,6 @@ pub(crate) struct SeatView {
     editor: Entity<TextareaState>,
     draft_preferences_path: PathBuf,
     restoring_draft: Option<String>,
-    send_blocked_placeholder: bool,
     _editor_subscription: Subscription,
     schedule_focus: FocusHandle,
     composer_focus_handles: ComposerPillFocusHandles,
@@ -198,7 +197,7 @@ impl SeatView {
             cx.new(|cx| crate::seat_todo_view::SeatTodoView::new(data.clone(), target, theme, cx));
         let editor = cx.new(|cx| {
             let mut editor = TextareaState::new(window, cx)
-                .placeholder(format!("Message {}…", seat.display_name));
+                .placeholder(format!("Message {}", seat.display_name));
             if !initial_draft.is_empty() {
                 editor.set_value(initial_draft, window, cx);
             }
@@ -259,7 +258,6 @@ impl SeatView {
             editor,
             draft_preferences_path,
             restoring_draft: None,
-            send_blocked_placeholder: false,
             _editor_subscription: editor_subscription,
             schedule_focus: composer_focus.clone(),
             composer_focus_handles: ComposerPillFocusHandles {
@@ -350,8 +348,7 @@ impl SeatView {
             })
             .unwrap_or_default();
             self.restoring_draft = Some(draft.clone());
-            self.send_blocked_placeholder = false;
-            let placeholder = format!("Message {}…", seat.display_name);
+            let placeholder = format!("Message {}", seat.display_name);
             self.editor.update(cx, |editor, editor_cx| {
                 editor.set_placeholder(placeholder, window, editor_cx);
                 editor.set_value(draft, window, editor_cx);
