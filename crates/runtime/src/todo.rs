@@ -1,6 +1,6 @@
 use hull_core::{
-    Actor, CommandId, ContentBlock, ContentHash, MAX_TODO_PLAN_SERIALIZED_BYTES, Message,
-    OwnerFence, TodoItem, TodoPlan, TodoPlanContent, ToolCall, ToolOutcome, ToolSchema,
+    Actor, CommandId, ContentBlock, ContentHash, MAX_TODO_PLAN_SERIALIZED_BYTES, Message, TodoItem,
+    TodoPlan, TodoPlanContent, ToolCall, ToolOutcome, ToolSchema,
 };
 use hull_store::{ReplaceSeatTodoPlanInput, Store, StoreError};
 use serde::{Deserialize, Serialize};
@@ -58,13 +58,13 @@ impl Runtime {
     pub(super) async fn seat_todo_plan_for_project_lead(
         &self,
         run: hull_core::RunId,
-        fence: OwnerFence,
+        owner: hull_core::SeatId,
         project: hull_core::ProjectId,
         target_seat: hull_core::SeatId,
     ) -> Result<hull_core::TodoPlan, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         self.store_call(move |store| {
-            store.get_seat_todo_plan_for_project_lead(run, fence, project, target_seat)
+            store.get_seat_todo_plan_for_project_lead(run, owner, project, target_seat)
         })
         .await
     }
@@ -223,7 +223,7 @@ async fn execute_todo_action(
 ) -> Result<ToolOutcome, ToolFailure> {
     let project = context.run.scope.project();
     let run = context.run.run;
-    let seat = context.run.owner.seat;
+    let seat = context.run.owner;
     let actor = Actor::Seat(seat);
     let is_replace = arguments.action == "replace";
     let result = match arguments.action.as_str() {
@@ -256,7 +256,7 @@ async fn execute_todo_action(
                 seat,
                 run,
                 actor,
-                fence: OwnerFence::new(seat, context.run.owner.generation),
+                owner: seat,
                 expected_revision,
                 content: TodoPlanContent { items },
             };
