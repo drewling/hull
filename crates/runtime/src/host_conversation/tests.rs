@@ -1,0 +1,877 @@
+use super::*;
+use crate::{
+    Capability, HostProviderRouteSettings, Provider, ProviderError, ProviderFuture,
+    ProviderRegistration, ProviderStream, Route, RouteCapabilities,
+};
+use futures_util::{StreamExt, stream};
+use hull_providers::{CapabilityAvailability, ProviderId, RouteId};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicUsize, Ordering},
+    mpsc,
+};
+use tokio::sync::broadcast;
+
+struct FailingProvider(Arc<AtomicUsize>);
+
+struct StreamingProvider {
+    calls: Arc<AtomicUsize>,
+    wait_after_delta: bool,
+    fail_after_delta: bool,
+}
+
+struct ScriptedToolProvider {
+    calls: Arc<AtomicUsize>,
+    tools: Arc<Mutex<Vec<ToolSchema>>>,
+    events: Vec<ProviderEvent>,
+}
+
+fn configured_runtime(directory: &tempfile::TempDir, provider: Arc<dyn Provider>) -> Runtime {
+    let route_id = RouteId::from("host-stream-test");
+    let runtime = Runtime::new(
+        hull_store::Store::open(directory.path().join("store.sqlite")).unwrap(),
+        directory.path().join("artifacts"),
+        vec![Route::new(
+            route_id.clone(),
+            ProviderId::from("host-stream-provider"),
+            "https://provider.invalid",
+            "fixture-model",
+            None,
+            RouteCapabilities {
+                required: [Capability::Streaming].into_iter().collect(),
+                available: [Capability::Streaming].into_iter().collect(),
+            },
+        )],
+        vec![ProviderRegistration {
+            id: ProviderId::from("host-stream-provider"),
+            name: "Host stream fixture".into(),
+            adapter: provider,
+        }],
+    )
+    .unwrap();
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(route_id),
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    runtime
+}
+
+fn tool_capable_runtime(directory: &tempfile::TempDir, provider: Arc<dyn Provider>) -> Runtime {
+    let route_id = RouteId::from("host-delegation-test");
+    let runtime = Runtime::new(
+        hull_store::Store::open(directory.path().join("store.sqlite")).unwrap(),
+        directory.path().join("artifacts"),
+        vec![Route::new(
+            route_id.clone(),
+            ProviderId::from("host-delegation-provider"),
+            "https://provider.invalid",
+            "fixture-model",
+            None,
+            RouteCapabilities {
+                required: [Capability::Streaming].into_iter().collect(),
+                available: [Capability::Streaming, Capability::ToolCalls]
+                    .into_iter()
+                    .collect(),
+            },
+        )],
+        vec![ProviderRegistration {
+            id: ProviderId::from("host-delegation-provider"),
+            name: "Host delegation fixture".into(),
+            adapter: provider,
+        }],
+    )
+    .unwrap();
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(route_id),
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    runtime
+}
+
+#[tokio::test]
+async fn host_turn_read_waits_for_previously_tracked_store_workers() {
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = Runtime::new(
+        hull_store::Store::open(directory.path().join("store.sqlite")).unwrap(),
+        directory.path().join("artifacts"),
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let workers = runtime.inner.store_workers.clone();
+    let worker = tokio::spawn(async move {
+        workers
+            .track(move || {
+                started_tx.send(()).unwrap();
+                release_rx.recv().unwrap();
+                Ok::<(), RuntimeError>(())
+            })
+            .await
+    });
+    started_rx.await.unwrap();
+
+    let command_id = CommandId::new();
+    let read = runtime.host_conversation_turn_after_store_idle(command_id);
+    tokio::pin!(read);
+    let early_read = tokio::select! {
+        result = &mut read => Some(result),
+        () = tokio::time::sleep(std::time::Duration::from_millis(20)) => None,
+    };
+    release_tx.send(()).unwrap();
+    worker.await.unwrap().unwrap();
+    assert!(
+        early_read.is_none(),
+        "read returned before Store worker drained"
+    );
+    assert!(read.await.unwrap().is_none());
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
+
+impl Provider for StreamingProvider {
+    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+        [Capability::Streaming].into_iter().collect()
+    }
+
+    fn stream(
+        &self,
+        _request: ProviderRequest,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let events = if self.fail_after_delta {
+            vec![
+                Ok(ProviderEvent::TextDelta("partial".into())),
+                Err(ProviderError::Cancelled),
+            ]
+        } else if self.wait_after_delta {
+            vec![Ok(ProviderEvent::TextDelta("partial".into()))]
+        } else {
+            vec![
+                Ok(ProviderEvent::TextDelta("Hello".into())),
+                Ok(ProviderEvent::TextDelta(" world".into())),
+                Ok(ProviderEvent::Completed),
+            ]
+        };
+        let wait_after_delta = self.wait_after_delta;
+        Box::pin(async move {
+            let stream: ProviderStream = if wait_after_delta {
+                Box::pin(
+                    stream::iter(events)
+                        .chain(stream::pending::<Result<ProviderEvent, ProviderError>>()),
+                )
+            } else {
+                Box::pin(stream::iter(events))
+            };
+            Ok(stream)
+        })
+    }
+}
+
+impl Provider for ScriptedToolProvider {
+    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+        [Capability::Streaming, Capability::ToolCalls]
+            .into_iter()
+            .collect()
+    }
+
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        *self.tools.lock().unwrap() = request.tools().to_vec();
+        let events = self.events.clone().into_iter().map(Ok).collect::<Vec<_>>();
+        Box::pin(async move { Ok(Box::pin(stream::iter(events)) as ProviderStream) })
+    }
+}
+
+fn delegate_tool_events(include_clarification: bool) -> Vec<ProviderEvent> {
+    let arguments = serde_json::json!({ "title": "Review release readiness" });
+    let mut events = Vec::new();
+    if include_clarification {
+        events.push(ProviderEvent::TextDelta(
+            "Which project do you mean?".into(),
+        ));
+    }
+    events.extend([
+        ProviderEvent::ToolCallStarted {
+            index: 0,
+            provider_call_id: ProviderCallId::new("host-delegation-call").unwrap(),
+            name: HOST_DELEGATION_TOOL_NAME.into(),
+        },
+        ProviderEvent::ToolCallArgumentsDelta {
+            index: 0,
+            fragment: arguments.to_string(),
+        },
+        ProviderEvent::ToolCallComplete {
+            index: 0,
+            provider_call_id: ProviderCallId::new("host-delegation-call").unwrap(),
+            name: HOST_DELEGATION_TOOL_NAME.into(),
+            arguments,
+        },
+        ProviderEvent::Completed,
+    ]);
+    events
+}
+
+fn host_delegation_fixture(
+    directory: &tempfile::TempDir,
+    events: Vec<ProviderEvent>,
+) -> (Runtime, Arc<AtomicUsize>, Arc<Mutex<Vec<ToolSchema>>>) {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let tools = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(ScriptedToolProvider {
+        calls: calls.clone(),
+        tools: tools.clone(),
+        events,
+    });
+    (tool_capable_runtime(directory, provider), calls, tools)
+}
+
+#[test]
+fn host_delegate_tool_schema_is_supported_and_rejects_extra_fields() {
+    let schema = host_delegation_tool_schema();
+    assert!(crate::tool_schema::supported_host_tool_schema(
+        &schema.schema
+    ));
+    assert!(crate::tool_schema::tool_arguments_match(
+        &schema.schema,
+        &serde_json::json!({ "title": "Review release readiness" })
+    ));
+    assert!(!crate::tool_schema::tool_arguments_match(
+        &schema.schema,
+        &serde_json::json!({
+            "title": "Review release readiness",
+            "project": "Atlas Project"
+        })
+    ));
+    assert!(!crate::tool_schema::tool_arguments_match(
+        &schema.schema,
+        &serde_json::json!({ "title": "" })
+    ));
+}
+
+#[tokio::test]
+async fn host_delegation_registers_one_tool_and_records_user_attributed_work() {
+    let directory = tempfile::tempdir().unwrap();
+    let project = hull_core::ProjectId::new();
+    let lead = hull_core::SeatId::new();
+    let store = hull_store::Store::open(directory.path().join("store.sqlite")).unwrap();
+    store
+        .create_project(CommandId::new(), project, "Atlas Project")
+        .unwrap();
+    store
+        .ensure_project_lead(CommandId::new(), project, lead)
+        .unwrap();
+    drop(store);
+
+    let (runtime, calls, registered_tools) =
+        host_delegation_fixture(&directory, delegate_tool_events(false));
+    let command_id = CommandId::new();
+    let submission = runtime
+        .send_host_conversation_message(
+            command_id,
+            "Could you ask the lead of Atlas Project to review release readiness?".into(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(submission.turn.state, HostConversationTurnState::Completed);
+    assert!(
+        submission
+            .turn
+            .assistant_text
+            .as_deref()
+            .unwrap()
+            .contains("Recorded task \"Review release readiness\" for the lead of Atlas Project")
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    {
+        let tools = registered_tools.lock().unwrap();
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0].name, HOST_DELEGATION_TOOL_NAME);
+        assert_eq!(tools[0].schema["properties"].as_object().unwrap().len(), 1);
+    }
+
+    let (snapshot, wakes) = runtime
+        .store_call(move |store| {
+            Ok((
+                store.work_snapshot(
+                    project,
+                    hull_core::TaskId::from_uuid(uuid::Uuid::new_v5(
+                        &command_id.as_uuid(),
+                        b"host-delegated-project-work",
+                    )),
+                    8,
+                )?,
+                store.pending_wakes(project)?,
+            ))
+        })
+        .await
+        .unwrap();
+    assert_eq!(snapshot.title, "Review release readiness");
+    assert_eq!(snapshot.obligations[0].owner, lead);
+    assert_eq!(wakes.len(), 1);
+    assert_eq!(wakes[0].target, lead);
+
+    let artifact = snapshot.execution_input.unwrap().artifact;
+    let bytes = std::fs::read(
+        directory
+            .path()
+            .join("artifacts")
+            .join(artifact.path.as_str()),
+    )
+    .unwrap();
+    assert_eq!(
+        hull_core::ContentHash::sha256(&bytes),
+        artifact.content_hash
+    );
+    let input: crate::WorkExecutionInputV1 = serde_json::from_slice(&bytes).unwrap();
+    let ContentBlock::Text { text } = &input.messages[0].content()[0] else {
+        panic!("host-delegated execution input should preserve the user's request");
+    };
+    assert!(text.starts_with("Asked by Hull for Tayo:\n"));
+    assert!(text.contains("Could you ask the lead of Atlas Project to review release readiness?"));
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn host_clarification_settles_turn_and_suppresses_later_tool_output() {
+    let directory = tempfile::tempdir().unwrap();
+    let project = hull_core::ProjectId::new();
+    let lead = hull_core::SeatId::new();
+    let store = hull_store::Store::open(directory.path().join("store.sqlite")).unwrap();
+    store
+        .create_project(CommandId::new(), project, "Atlas Project")
+        .unwrap();
+    store
+        .ensure_project_lead(CommandId::new(), project, lead)
+        .unwrap();
+    drop(store);
+
+    let (runtime, calls, _) = host_delegation_fixture(&directory, delegate_tool_events(true));
+    let command_id = CommandId::new();
+    let text = "Please delegate a release review to Atlas Project.";
+    let submission = runtime
+        .send_host_conversation_message(command_id, text.into(), CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(submission.turn.state, HostConversationTurnState::Completed);
+    assert_eq!(
+        submission.turn.assistant_text.as_deref(),
+        Some("Which project do you mean?")
+    );
+
+    let replay = runtime
+        .send_host_conversation_message(command_id, text.into(), CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(replay.turn, submission.turn);
+    assert!(!replay.admitted_new);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(
+        runtime
+            .store_call(move |store| { Ok(store.pending_wakes(project)?.is_empty()) })
+            .await
+            .unwrap()
+    );
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn host_tool_call_without_source_bound_project_asks_and_creates_no_work() {
+    let directory = tempfile::tempdir().unwrap();
+    let project = hull_core::ProjectId::new();
+    let lead = hull_core::SeatId::new();
+    let store = hull_store::Store::open(directory.path().join("store.sqlite")).unwrap();
+    store
+        .create_project(CommandId::new(), project, "Atlas Project")
+        .unwrap();
+    store
+        .ensure_project_lead(CommandId::new(), project, lead)
+        .unwrap();
+    drop(store);
+
+    let (runtime, _, _) = host_delegation_fixture(&directory, delegate_tool_events(false));
+    let submission = runtime
+        .send_host_conversation_message(
+            CommandId::new(),
+            "Could you ask the project lead to review release readiness?".into(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(submission.turn.state, HostConversationTurnState::Completed);
+    assert_eq!(
+        submission.turn.assistant_text.as_deref(),
+        Some(HOST_DELEGATION_TARGET_FAILURE)
+    );
+    assert!(
+        runtime
+            .store_call(move |store| { Ok(store.pending_wakes(project)?.is_empty()) })
+            .await
+            .unwrap()
+    );
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn host_does_not_claim_delegation_when_provider_returns_text_only() {
+    let directory = tempfile::tempdir().unwrap();
+    let project = hull_core::ProjectId::new();
+    let lead = hull_core::SeatId::new();
+    let store = hull_store::Store::open(directory.path().join("store.sqlite")).unwrap();
+    store
+        .create_project(CommandId::new(), project, "Atlas Project")
+        .unwrap();
+    store
+        .ensure_project_lead(CommandId::new(), project, lead)
+        .unwrap();
+    drop(store);
+
+    let events = vec![
+        ProviderEvent::TextDelta("Done, I delegated the review.".into()),
+        ProviderEvent::Completed,
+    ];
+    let (runtime, _, _) = host_delegation_fixture(&directory, events);
+    let mut stream_events = runtime.subscribe_host_conversation();
+    let submission = runtime
+        .send_host_conversation_message(
+            CommandId::new(),
+            "Please delegate a release review to Atlas Project.".into(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(submission.turn.state, HostConversationTurnState::Completed);
+    assert_eq!(
+        submission.turn.assistant_text.as_deref(),
+        Some(HOST_DELEGATION_UNVERIFIED_TEXT_FAILURE)
+    );
+    assert_eq!(
+        stream_events.recv().await.unwrap().update,
+        HostConversationStreamUpdate::TurnSettled(submission.turn.clone())
+    );
+    assert!(matches!(
+        stream_events.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
+    assert!(
+        runtime
+            .store_call(move |store| { Ok(store.pending_wakes(project)?.is_empty()) })
+            .await
+            .unwrap()
+    );
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn no_tool_route_sanitizes_false_delegation_claim_before_streaming() {
+    let directory = tempfile::tempdir().unwrap();
+    let project = hull_core::ProjectId::new();
+    let lead = hull_core::SeatId::new();
+    let store = hull_store::Store::open(directory.path().join("store.sqlite")).unwrap();
+    store
+        .create_project(CommandId::new(), project, "Atlas Project")
+        .unwrap();
+    store
+        .ensure_project_lead(CommandId::new(), project, lead)
+        .unwrap();
+    drop(store);
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let tools = Arc::new(Mutex::new(Vec::new()));
+    let runtime = configured_runtime(
+        &directory,
+        Arc::new(ScriptedToolProvider {
+            calls,
+            tools: tools.clone(),
+            events: vec![
+                ProviderEvent::TextDelta("Done, I dele".into()),
+                ProviderEvent::TextDelta("gated the review.".into()),
+                ProviderEvent::Completed,
+            ],
+        }),
+    );
+    let mut stream_events = runtime.subscribe_host_conversation();
+    let submission = runtime
+        .send_host_conversation_message(
+            CommandId::new(),
+            "Please delegate a release review to Atlas Project.".into(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(submission.turn.state, HostConversationTurnState::Completed);
+    assert_eq!(
+        submission.turn.assistant_text.as_deref(),
+        Some(HOST_DELEGATION_UNVERIFIED_TEXT_FAILURE)
+    );
+    assert!(tools.lock().unwrap().is_empty());
+    assert_eq!(
+        stream_events.recv().await.unwrap().update,
+        HostConversationStreamUpdate::TextDelta(HOST_DELEGATION_UNVERIFIED_TEXT_FAILURE.into())
+    );
+    assert_eq!(
+        stream_events.recv().await.unwrap().update,
+        HostConversationStreamUpdate::TurnSettled(submission.turn.clone())
+    );
+    assert!(matches!(
+        stream_events.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
+    assert!(
+        runtime
+            .store_call(move |store| { Ok(store.pending_wakes(project)?.is_empty()) })
+            .await
+            .unwrap()
+    );
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn unconfigured_host_chat_retains_input_without_requiring_a_project() {
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = Runtime::new(
+        hull_store::Store::open(directory.path().join("store.sqlite")).unwrap(),
+        directory.path().join("artifacts"),
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    runtime
+        .save_host_conversation_draft(1, "Keep my draft".into())
+        .await
+        .unwrap();
+    let command = CommandId::new();
+    let submission = runtime
+        .send_host_conversation_message(command, "Keep my draft".into(), CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(submission.turn.state, HostConversationTurnState::Failed);
+    assert_eq!(
+        submission.turn.failure.as_deref(),
+        Some(NO_PROVIDER_FAILURE)
+    );
+    assert_eq!(
+        runtime.host_conversation_history().await.unwrap(),
+        vec![submission.turn]
+    );
+    assert_eq!(
+        runtime.host_conversation_draft().await.unwrap().text,
+        "Keep my draft"
+    );
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
+
+impl Provider for FailingProvider {
+    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+        [Capability::Streaming].into_iter().collect()
+    }
+
+    fn stream(
+        &self,
+        _request: ProviderRequest,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async { Err(ProviderError::Transient) })
+    }
+}
+
+#[tokio::test]
+async fn ambiguous_host_provider_failure_is_uncertain_and_not_replayed() {
+    let directory = tempfile::tempdir().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let route_id = RouteId::from("host-failure-test");
+    let route = Route::new(
+        route_id.clone(),
+        ProviderId::from("fixture"),
+        "https://provider.invalid",
+        "fixture-model",
+        None,
+        RouteCapabilities {
+            required: [Capability::Streaming].into_iter().collect(),
+            available: [Capability::Streaming].into_iter().collect(),
+        },
+    );
+    let runtime = Runtime::new(
+        hull_store::Store::open(directory.path().join("store.sqlite")).unwrap(),
+        directory.path().join("artifacts"),
+        vec![route],
+        vec![ProviderRegistration {
+            id: ProviderId::from("fixture"),
+            name: "Fixture provider".into(),
+            adapter: Arc::new(FailingProvider(calls.clone())),
+        }],
+    )
+    .unwrap();
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(route_id),
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+
+    let command_id = CommandId::new();
+    let first = runtime
+        .send_host_conversation_message(
+            command_id,
+            "Keep this message".into(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(first.turn.state, HostConversationTurnState::Uncertain);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    let replay = runtime
+        .send_host_conversation_message(
+            command_id,
+            "Keep this message".into(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert!(!replay.admitted_new);
+    assert_eq!(replay.turn.state, HostConversationTurnState::Uncertain);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn host_conversation_stream_orders_deltas_and_replay_emits_nothing() {
+    let directory = tempfile::tempdir().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let runtime = configured_runtime(
+        &directory,
+        Arc::new(StreamingProvider {
+            calls: calls.clone(),
+            wait_after_delta: false,
+            fail_after_delta: false,
+        }),
+    );
+    let command_id = CommandId::new();
+    let mut events = runtime.subscribe_host_conversation();
+
+    let submitted = runtime
+        .send_host_conversation_message(command_id, "hello".into(), CancellationToken::new())
+        .await
+        .unwrap();
+    assert!(submitted.admitted_new);
+    assert_eq!(
+        submitted.turn.assistant_text.as_deref(),
+        Some("Hello world")
+    );
+
+    let text = events.recv().await.unwrap();
+    let terminal = events.recv().await.unwrap();
+    assert_eq!([text.sequence, terminal.sequence], [1, 2]);
+    assert_eq!([text.command_id, terminal.command_id], [command_id; 2]);
+    assert_eq!(
+        text.update,
+        HostConversationStreamUpdate::TextDelta("Hello world".into())
+    );
+    assert_eq!(
+        terminal.update,
+        HostConversationStreamUpdate::TurnSettled(submitted.turn.clone())
+    );
+    assert_eq!(
+        runtime.host_conversation_history().await.unwrap(),
+        vec![submitted.turn.clone()],
+        "the durable turn is authoritative"
+    );
+
+    let replay = runtime
+        .send_host_conversation_message(command_id, "hello".into(), CancellationToken::new())
+        .await
+        .unwrap();
+    assert!(!replay.admitted_new);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(matches!(
+        events.try_recv(),
+        Err(broadcast::error::TryRecvError::Empty)
+    ));
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn cancelling_host_stream_settles_with_durable_uncertainty() {
+    let directory = tempfile::tempdir().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let runtime = configured_runtime(
+        &directory,
+        Arc::new(StreamingProvider {
+            calls: calls.clone(),
+            wait_after_delta: true,
+            fail_after_delta: false,
+        }),
+    );
+    let command_id = CommandId::new();
+    let mut events = runtime.subscribe_host_conversation();
+    let cancellation = CancellationToken::new();
+    let send = {
+        let runtime = runtime.clone();
+        let cancellation = cancellation.clone();
+        tokio::spawn(async move {
+            runtime
+                .send_host_conversation_message(command_id, "hello".into(), cancellation)
+                .await
+        })
+    };
+
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while calls.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    cancellation.cancel();
+
+    let submitted = send.await.unwrap().unwrap();
+    assert_eq!(submitted.turn.state, HostConversationTurnState::Uncertain);
+    let terminal = tokio::time::timeout(std::time::Duration::from_secs(2), events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(terminal.command_id, command_id);
+    assert_eq!(terminal.sequence, 1);
+    assert_eq!(
+        terminal.update,
+        HostConversationStreamUpdate::TurnSettled(submitted.turn.clone())
+    );
+    assert_eq!(
+        runtime.host_conversation_history().await.unwrap(),
+        vec![submitted.turn]
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn pre_dispatch_cancellation_is_uncertain_without_claiming_provider_receipt() {
+    let directory = tempfile::tempdir().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let runtime = configured_runtime(
+        &directory,
+        Arc::new(StreamingProvider {
+            calls: calls.clone(),
+            wait_after_delta: false,
+            fail_after_delta: false,
+        }),
+    );
+    let command_id = CommandId::new();
+    let mut events = runtime.subscribe_host_conversation();
+    let cancellation = CancellationToken::new();
+    cancellation.cancel();
+
+    let submitted = runtime
+        .send_host_conversation_message(command_id, "hello".into(), cancellation)
+        .await
+        .unwrap();
+
+    assert_eq!(submitted.turn.state, HostConversationTurnState::Uncertain);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert!(matches!(
+        events.recv().await.unwrap().update,
+        HostConversationStreamUpdate::TurnSettled(HostConversationTurn {
+            state: HostConversationTurnState::Uncertain,
+            ..
+        })
+    ));
+    assert!(matches!(
+        events.try_recv(),
+        Err(broadcast::error::TryRecvError::Empty)
+    ));
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn failed_host_stream_does_not_publish_unfinished_text() {
+    let directory = tempfile::tempdir().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let runtime = configured_runtime(
+        &directory,
+        Arc::new(StreamingProvider {
+            calls: calls.clone(),
+            wait_after_delta: false,
+            fail_after_delta: true,
+        }),
+    );
+    let command_id = CommandId::new();
+    let mut events = runtime.subscribe_host_conversation();
+
+    let submitted = runtime
+        .send_host_conversation_message(command_id, "hello".into(), CancellationToken::new())
+        .await
+        .unwrap();
+
+    let terminal = events.recv().await.unwrap();
+    assert_eq!(terminal.command_id, command_id);
+    assert_eq!(terminal.sequence, 1);
+    assert_eq!(submitted.turn.state, HostConversationTurnState::Uncertain);
+    assert_eq!(
+        terminal.update,
+        HostConversationStreamUpdate::TurnSettled(submitted.turn)
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn lagged_host_stream_reconciles_the_lost_terminal_from_history() {
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = configured_runtime(
+        &directory,
+        Arc::new(StreamingProvider {
+            calls: Arc::new(AtomicUsize::new(0)),
+            wait_after_delta: false,
+            fail_after_delta: false,
+        }),
+    );
+    let command_id = CommandId::new();
+    let mut events = runtime.subscribe_host_conversation();
+    let submitted = runtime
+        .send_host_conversation_message(command_id, "hello".into(), CancellationToken::new())
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        events.recv().await.unwrap();
+    }
+
+    let mut sequence = 0;
+    runtime.publish_host_conversation_update(
+        command_id,
+        &mut sequence,
+        HostConversationStreamUpdate::TurnSettled(submitted.turn.clone()),
+    );
+    for _ in 0..crate::PROVISIONAL_CAPACITY {
+        runtime.publish_host_conversation_update(
+            CommandId::new(),
+            &mut sequence,
+            HostConversationStreamUpdate::TextDelta("later update".into()),
+        );
+    }
+
+    assert!(matches!(
+        events.recv().await,
+        Err(broadcast::error::RecvError::Lagged(missed)) if missed > 0
+    ));
+    assert_eq!(
+        runtime.host_conversation_history().await.unwrap(),
+        vec![submitted.turn],
+        "a lagged stream recovers from durable history, even when its terminal was overwritten"
+    );
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}

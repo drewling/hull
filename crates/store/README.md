@@ -19,7 +19,7 @@ Synchronous SQLite authority for operational state. Start at [src/lib.rs](src/li
 
 ## Mutation and recovery
 
-The target send contract persists accepted seat messages without per-message artifact files and serves user and agent sends through one Runtime path. A busy seat receives its message on the next turn. Existing held-delivery and control machinery is pending removal; see [seat view integration](../../docs/architecture/seat-view-ui.md).
+The target send contract persists accepted seat messages without per-message artifact files and serves user and agent sends through one Runtime path. A busy seat receives its message on the next turn. New held-delivery persistence and admission have been removed; Core retains hidden raw decoders for historical v58 journal rows. Store human-control and seat-control machinery remains pending a separate cut. See [seat view integration](../../docs/architecture/seat-view-ui.md).
 
 State, matching events, command receipt and required wake intent commit together. Exact receipt replay precedes current-state checks. Changed command payloads conflict. Queue handoff closes the source as handed off, creates its linked successor and wake in the same transaction. A failed transaction leaves neither half accepted. Queue closure does not accept the task, and a later notification failure does not undo a committed handoff.
 

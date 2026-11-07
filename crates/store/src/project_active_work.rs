@@ -8,7 +8,6 @@ use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
 /// Maximum number of Active-work candidates returned for Project Home.
-pub const MAX_PROJECT_ACTIVE_WORK_ITEMS: usize = 8;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct PendingWorkObligations {
@@ -29,7 +28,7 @@ pub struct ProjectActiveWorkCandidate {
     pub pending_obligations: ViewAvailability<PendingWorkObligations>,
 }
 
-/// Bounded candidate set and durable work cursor from the same SQLite read transaction.
+/// Complete candidate set and durable work cursor from the same SQLite read transaction.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectActiveWorkPage {
     pub project: ProjectId,
@@ -39,11 +38,11 @@ pub struct ProjectActiveWorkPage {
 }
 
 impl Store {
-    /// Reads project tasks with a pending obligation or a persisted running run, bounded to eight.
+    /// Reads all project tasks with a pending obligation or a persisted running run.
     ///
-    /// Scope, cancellation, and pending-obligation facts, the candidate page, and `work_cursor` are
+    /// Scope, cancellation, and pending-obligation facts and `work_cursor` are
     /// read in one SQLite transaction. A task without a persisted `WorkSnapshot` has unavailable
-    /// scope rather than an inferred project-only scope. `has_more` indicates another candidate.
+    /// scope rather than an inferred project-only scope. Complete reads set `has_more` to false.
     ///
     /// # Errors
     /// Returns an error if the project is missing, the database cannot be read, or persisted
@@ -57,8 +56,6 @@ impl Store {
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             validate_project_exists(&transaction, project)?;
             let work_cursor = current_cursor(&transaction)?;
-            let query_limit = i64::try_from(MAX_PROJECT_ACTIVE_WORK_ITEMS + 1)
-                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
             let task_rows = {
                 let mut statement = transaction.prepare(
                     "SELECT t.id,t.title
@@ -70,18 +67,16 @@ impl Store {
                        )
                      ORDER BY
                        EXISTS(SELECT 1 FROM runs r WHERE r.project_id=t.project_id AND r.task_id=t.id AND r.state='running') DESC,
-                       t.id ASC
-                     LIMIT ?2",
+                       t.id ASC",
                 )?;
                 statement
-                    .query_map(params![project.to_string(), query_limit], |row| {
+                    .query_map([project.to_string()], |row| {
                         Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
                     })?
                     .collect::<Result<Vec<_>, _>>()?
             };
-            let has_more = task_rows.len() > MAX_PROJECT_ACTIVE_WORK_ITEMS;
-            let mut items = Vec::with_capacity(task_rows.len().min(MAX_PROJECT_ACTIVE_WORK_ITEMS));
-            for (task_text, title) in task_rows.into_iter().take(MAX_PROJECT_ACTIVE_WORK_ITEMS) {
+            let mut items = Vec::with_capacity(task_rows.len());
+            for (task_text, title) in task_rows {
                 let task = parse_id::<TaskId>(&task_text)?;
                 let scope = load_scope(&transaction, project, task)?;
                 let cancellation = load_cancellation(&transaction, task)?;
@@ -98,7 +93,7 @@ impl Store {
             Ok(ProjectActiveWorkPage {
                 project,
                 items,
-                has_more,
+                has_more: false,
                 work_cursor,
             })
         })

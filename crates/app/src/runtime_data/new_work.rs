@@ -284,7 +284,7 @@ impl NewWorkComposer {
         if let Some(reason) = draft.validation_reason(self.status.projects_loaded, true) {
             return Some(reason);
         }
-        (!draft.routine_intent && self.model_picker_seat().is_none())
+        (!draft.routine_intent && self.has_authoritatively_empty_roster())
             .then(|| self.data.default_route_presentation().disabled_reason)
             .flatten()
             .map(|_| "Check provider sign-in and route settings")
@@ -327,13 +327,12 @@ impl NewWorkComposer {
             self.submit_attempted,
         );
         let default_route = self.data.default_route_presentation();
-        let seat_label = draft
+        let seat_name = draft
             .seat
             .and_then(|seat| self.status.seats.iter().find(|item| item.seat == seat))
             .map_or_else(|| "Auto".to_owned(), |seat| seat.display_name.clone());
-        let has_authoritatively_empty_roster = self.status.roster_authority
-            == RosterAuthority::Authoritative
-            && self.status.seats.is_empty();
+        let seat_label = format!("Seat · {seat_name}");
+        let has_authoritatively_empty_roster = self.has_authoritatively_empty_roster();
         let send_disabled_reason = if !draft.routine_intent && has_authoritatively_empty_roster {
             // No existing seat can supply its saved route, so a new seat needs the host default.
             default_route.disabled_reason.clone()
@@ -547,6 +546,11 @@ impl NewWorkComposer {
 
     pub(crate) fn take_routine_notice(&mut self) -> Option<String> {
         self.status.routine_notice.take()
+    }
+
+    fn has_authoritatively_empty_roster(&self) -> bool {
+        self.status.roster_authority == RosterAuthority::Authoritative
+            && self.status.seats.is_empty()
     }
 
     fn model_picker_seat(&self) -> Option<SeatId> {
@@ -924,6 +928,15 @@ mod tests {
         window.update(|window, cx| {
             composer.update(cx, |composer, cx| {
                 composer.status.selected_project = Some(project);
+                composer.status.projects = vec![ProjectListItem {
+                    id: project,
+                    name: data.project_name().to_owned(),
+                    root: None,
+                    created_at: None,
+                    order: 0,
+                    archived_at: None,
+                }];
+                composer.status.projects_loaded = true;
                 composer.status.roster_authority = RosterAuthority::Loading;
                 composer.status.seats.clear();
                 let draft = composer.drafts.entry(project).or_insert_with(|| WorkDraft {
@@ -940,6 +953,24 @@ mod tests {
         let loading_reason =
             window.update(|_, cx| composer.read(cx).presentation().send_disabled_reason);
         assert_eq!(loading_reason, None);
+        assert_eq!(
+            window.update(|_, cx| composer.read(cx).palette_start_reason()),
+            None
+        );
+
+        window.update(|_, cx| {
+            composer.update(cx, |composer, _| {
+                composer.status.roster_authority = RosterAuthority::Unknown;
+            });
+        });
+        assert_eq!(
+            window.update(|_, cx| composer.read(cx).presentation().send_disabled_reason),
+            None
+        );
+        assert_eq!(
+            window.update(|_, cx| composer.read(cx).palette_start_reason()),
+            None
+        );
 
         window.update(|_, cx| {
             composer.update(cx, |composer, _| {
@@ -953,6 +984,20 @@ mod tests {
             empty_roster_reason.as_deref(),
             Some("No default provider route is configured.")
         );
+        assert_eq!(
+            window.update(|_, cx| composer.read(cx).palette_start_reason()),
+            Some("Check provider sign-in and route settings")
+        );
+
+        window.update(|_window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.status.roster_authority = RosterAuthority::Loading;
+                composer.begin_submit(cx);
+                assert!(composer.status.pending.is_some());
+                assert!(composer.status.submitting);
+                assert_eq!(composer.status.error, None);
+            });
+        });
     }
 
     #[gpui::test]

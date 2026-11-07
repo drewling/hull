@@ -14,6 +14,27 @@ A centred panel over a scrim, `surface` fill, 1 px `border`, `SURFACE_RADIUS`.
 
 Seats, commands and prompt commands share one row: icon, name, then the key chip right aligned when the command has a shortcut. A command that cannot run now stays in the list, muted, and its reason shows as the row's second text, never hidden. The selected row's Enter label reads "Unavailable" for these.
 
+## Skipped definitions row
+
+When command or skill definitions were skipped (malformed, duplicate or shadowed), the palette shows one aggregate row, "{n} definition(s) skipped", in the muted unavailable style with the second text "Check the command and skill definitions." Ordinary unavailable commands do not change: Enter stays "Unavailable" and does nothing.
+
+- **Footer.** When this row is selected the Enter chip reads "Details".
+- **Enter** expands the details inline under the row, inside the results list. It does not close the palette, open a dialog or leave the palette. Enter again, or Left, collapses them. Esc collapses first when open, and closes the palette only when already collapsed. The chip then reads "Hide".
+- **Detail lines.** One per skipped definition, in stored order, `META_SIZE`, `text_muted`: the file path, then the stored reason after a `·`. The path truncates in the middle so the file name stays visible, with the full text in a tooltip. Show only what is stored. Never infer a reason, and show no raw ids or error dumps.
+- **Rows below** move down. The selection stays on the aggregate row and Up and Down continue through the normal results, skipping the detail lines (they are text, not targets).
+- **Many.** Show 5 lines and then "{k} more" as plain muted text, no action. Full lists live in the definition files.
+- **Capture.** Light and dark: the collapsed row selected with "Details", and the expanded state with a long path.
+
+## Fresh store (no project open)
+
+With no project open, the palette still has something to do.
+
+- **Open folder** is always listed, with the same label and action as the empty-state button, and runs the same folder picker. It is a normal runnable row (icon, name, shortcut chip if one exists), never muted. Enter chip: "Open".
+- **New work** stays in the list, muted, with the second text "Open a project folder first." The selected row's Enter chip reads "Unavailable", per Rows. Once a project is open it becomes runnable and the reason disappears.
+- Other project-bound commands follow the same rule: listed, muted, same reason. No new wording per command.
+- Order: Open folder before any muted row, so the first result on an empty query is something that runs. Searching "folder", "open" or "project" finds it.
+- Capture: light and dark, fresh store with the empty query, and with "new" typed (New work muted with its reason).
+
 ## No match
 
 When the query matches nothing:

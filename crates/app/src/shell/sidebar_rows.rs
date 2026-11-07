@@ -299,12 +299,10 @@ pub(super) fn seat_row(
         status,
         age,
         activity_detail,
-        held,
         pod: _,
     } = seat;
     let task = seat_task_label(current_task);
-    let tooltip_text =
-        seat_accessibility_label(&task, &name, status.label(), held, &activity_detail);
+    let tooltip_text = seat_accessibility_label(&task, &name, status.label(), &activity_detail);
     let age = if status == AppSeatStatus::Running {
         age
     } else {
@@ -413,16 +411,9 @@ pub(super) fn seat_accessibility_label(
     current_task: &str,
     name: &str,
     primary_status: &str,
-    held: Option<u64>,
     activity_detail: &str,
 ) -> String {
-    if let Some(held) = held.filter(|count| *count > 0) {
-        format!(
-            "{current_task}, {name}, {primary_status}, {held} messages waiting, {activity_detail}"
-        )
-    } else {
-        format!("{current_task}, {name}, {primary_status}, {activity_detail}")
-    }
+    format!("{current_task}, {name}, {primary_status}, {activity_detail}")
 }
 
 pub(super) fn seat_task_label(current_task: Option<String>) -> String {

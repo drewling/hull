@@ -95,16 +95,89 @@ struct CancelWorkArguments {
     evidence: Vec<ArtifactRef>,
 }
 
+enum WorkOutcomeDeclaration {
+    Completion {
+        result: String,
+        evidence: Vec<ArtifactRef>,
+    },
+    Cancellation {
+        reason: String,
+        evidence: Vec<ArtifactRef>,
+    },
+}
+
+#[derive(Clone, Copy)]
+enum WorkOutcomeKind {
+    Completion,
+    Cancellation,
+}
+
+impl WorkOutcomeDeclaration {
+    fn kind(&self) -> WorkOutcomeKind {
+        match self {
+            Self::Completion { .. } => WorkOutcomeKind::Completion,
+            Self::Cancellation { .. } => WorkOutcomeKind::Cancellation,
+        }
+    }
+
+    fn evidence(&self) -> &[ArtifactRef] {
+        match self {
+            Self::Completion { evidence, .. } | Self::Cancellation { evidence, .. } => evidence,
+        }
+    }
+}
+
+impl WorkOutcomeKind {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Completion => "completion",
+            Self::Cancellation => "cancellation",
+        }
+    }
+
+    fn success(self, task: TaskId) -> ToolOutcome {
+        ToolOutcome::Success {
+            content: vec![ContentBlock::Text {
+                text: format!("Recorded the {} outcome for work {task}.", self.label()),
+            }],
+        }
+    }
+
+    fn rejected(self) -> ToolOutcome {
+        let (code, message) = match self {
+            Self::Completion => (
+                "work_completion_rejected",
+                "completion was rejected; verify this run owns the single unblocked final assignment and the evidence references are attached and available",
+            ),
+            Self::Cancellation => (
+                "work_cancellation_rejected",
+                "whole-work cancellation was rejected; verify this run owns the single unblocked final assignment, the work has no recorded outcome, and evidence references are attached and available",
+            ),
+        };
+        ToolOutcome::Error {
+            code: code.into(),
+            message: message.into(),
+        }
+    }
+
+    fn uncertain(self) -> ToolOutcome {
+        ToolOutcome::Unknown {
+            reason: format!(
+                "work {} outcome is uncertain; read project work before retrying",
+                self.label()
+            ),
+        }
+    }
+}
+
 pub(crate) async fn complete_work(
     runtime: &Runtime,
     context: ToolExecutionContext,
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
-    if cancellation.is_cancelled() {
-        return ToolOutcome::Unknown {
-            reason: "work completion was admitted but did not start".into(),
-        };
+    if let Some(outcome) = work_outcome_not_started(&cancellation, WorkOutcomeKind::Completion) {
+        return outcome;
     }
     let Ok(arguments) = serde_json::from_value::<CompleteWorkArguments>(call.arguments().clone())
     else {
@@ -114,68 +187,16 @@ pub(crate) async fn complete_work(
         return invalid_arguments();
     }
 
-    let task = context.run.task;
-    let project = context.run.scope.project();
-    let command_id = CommandId::from_uuid(call.id().as_uuid());
-    let fence = context.run.owner;
-    match replay_completion(runtime, &context, command_id, &arguments).await {
-        Ok(true) => return completion_success(task),
-        Ok(false) => {}
-        Err(error) => return command_failure(error),
-    }
-    let snapshot = match runtime
-        .work_snapshot(project, task, crate::workflows::WORK_SNAPSHOT_LIMIT)
-        .await
-    {
-        Ok(snapshot) if snapshot.task == task && snapshot.scope.project() == project => snapshot,
-        Ok(_) => return completion_rejected(),
-        Err(error) => return command_failure(error),
-    };
-    if snapshot.completion.is_some() {
-        return completion_rejected();
-    }
-    let mut active = snapshot.obligations.iter().filter(|obligation| {
-        obligation.owner == context.run.owner.seat
-            && obligation.state == QueueItemState::Pending
-            && obligation.blocked_reason.is_none()
-    });
-    let Some(item) = active.next().map(|obligation| obligation.id) else {
-        return completion_rejected();
-    };
-    if active.next().is_some() {
-        return completion_rejected();
-    }
-    let run = context.run.run;
-    let attempt = context.attempt;
-    let expected_revision = snapshot.revision;
-    let result = arguments.result;
-    let evidence = arguments.evidence;
-    if runtime
-        .verify_work_artifacts(project, task, evidence.clone())
-        .await
-        .is_err()
-    {
-        return completion_rejected();
-    }
-    match runtime
-        .store_call(move |store| {
-            store.declare_work_completed(
-                command_id,
-                task,
-                item,
-                run,
-                attempt,
-                expected_revision,
-                fence,
-                result,
-                evidence,
-            )
-        })
-        .await
-    {
-        Ok(_) => completion_success(task),
-        Err(error) => command_failure(error),
-    }
+    record_work_outcome(
+        runtime,
+        context,
+        call,
+        WorkOutcomeDeclaration::Completion {
+            result: arguments.result,
+            evidence: arguments.evidence,
+        },
+    )
+    .await
 }
 
 pub(crate) async fn cancel_work(
@@ -184,10 +205,8 @@ pub(crate) async fn cancel_work(
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
-    if cancellation.is_cancelled() {
-        return ToolOutcome::Unknown {
-            reason: "work cancellation was admitted but did not start".into(),
-        };
+    if let Some(outcome) = work_outcome_not_started(&cancellation, WorkOutcomeKind::Cancellation) {
+        return outcome;
     }
     let Ok(arguments) = serde_json::from_value::<CancelWorkArguments>(call.arguments().clone())
     else {
@@ -197,25 +216,56 @@ pub(crate) async fn cancel_work(
         return invalid_cancellation_arguments();
     }
 
+    record_work_outcome(
+        runtime,
+        context,
+        call,
+        WorkOutcomeDeclaration::Cancellation {
+            reason: arguments.reason,
+            evidence: arguments.evidence,
+        },
+    )
+    .await
+}
+
+fn work_outcome_not_started(
+    cancellation: &CancellationToken,
+    kind: WorkOutcomeKind,
+) -> Option<ToolOutcome> {
+    cancellation.is_cancelled().then(|| ToolOutcome::Unknown {
+        reason: format!("work {} was admitted but did not start", kind.label()),
+    })
+}
+
+async fn record_work_outcome(
+    runtime: &Runtime,
+    context: ToolExecutionContext,
+    call: &ToolCall,
+    declaration: WorkOutcomeDeclaration,
+) -> ToolOutcome {
+    let kind = declaration.kind();
     let task = context.run.task;
     let project = context.run.scope.project();
     let command_id = CommandId::from_uuid(call.id().as_uuid());
     let fence = context.run.owner;
-    match replay_cancellation(runtime, &context, command_id, &arguments).await {
-        Ok(true) => return cancellation_success(task),
+    match replay_work_outcome(runtime, &context, command_id, &declaration).await {
+        Ok(true) => return kind.success(task),
         Ok(false) => {}
-        Err(error) => return cancellation_command_failure(error),
+        Err(error) => return work_command_failure(error, kind),
     }
     let snapshot = match runtime
         .work_snapshot(project, task, crate::workflows::WORK_SNAPSHOT_LIMIT)
         .await
     {
         Ok(snapshot) if snapshot.task == task && snapshot.scope.project() == project => snapshot,
-        Ok(_) => return cancellation_rejected(),
-        Err(error) => return cancellation_command_failure(error),
+        Ok(_) => return kind.rejected(),
+        Err(error) => return work_command_failure(error, kind),
     };
-    if snapshot.completion.is_some() || snapshot.cancellation.is_some() {
-        return cancellation_rejected();
+    if snapshot.completion.is_some()
+        || (matches!(&declaration, WorkOutcomeDeclaration::Cancellation { .. })
+            && snapshot.cancellation.is_some())
+    {
+        return kind.rejected();
     }
     let mut active = snapshot.obligations.iter().filter(|obligation| {
         obligation.owner == context.run.owner.seat
@@ -223,110 +273,110 @@ pub(crate) async fn cancel_work(
             && obligation.blocked_reason.is_none()
     });
     let Some(item) = active.next().map(|obligation| obligation.id) else {
-        return cancellation_rejected();
+        return kind.rejected();
     };
     if active.next().is_some() {
-        return cancellation_rejected();
+        return kind.rejected();
     }
     let run = context.run.run;
     let attempt = context.attempt;
     let expected_revision = snapshot.revision;
-    let reason = arguments.reason;
-    let evidence = arguments.evidence;
+    let evidence = declaration.evidence().to_vec();
     if runtime
         .verify_work_artifacts(project, task, evidence.clone())
         .await
         .is_err()
     {
-        return cancellation_rejected();
+        return kind.rejected();
     }
-    match runtime
-        .store_call(move |store| {
-            store.declare_work_cancelled(
-                command_id,
-                task,
-                item,
-                run,
-                attempt,
-                expected_revision,
-                fence,
-                reason,
-                evidence,
-            )
-        })
-        .await
-    {
-        Ok(_) => cancellation_success(task),
-        Err(error) => cancellation_command_failure(error),
+    let result = match declaration {
+        WorkOutcomeDeclaration::Completion { result, evidence } => {
+            runtime
+                .store_call(move |store| {
+                    store.declare_work_completed(
+                        command_id,
+                        task,
+                        item,
+                        run,
+                        attempt,
+                        expected_revision,
+                        fence,
+                        result,
+                        evidence,
+                    )
+                })
+                .await
+        }
+        WorkOutcomeDeclaration::Cancellation { reason, evidence } => {
+            runtime
+                .store_call(move |store| {
+                    store.declare_work_cancelled(
+                        command_id,
+                        task,
+                        item,
+                        run,
+                        attempt,
+                        expected_revision,
+                        fence,
+                        reason,
+                        evidence,
+                    )
+                })
+                .await
+        }
+    };
+    match result {
+        Ok(_) => kind.success(task),
+        Err(error) => work_command_failure(error, kind),
     }
 }
 
-async fn replay_completion(
+async fn replay_work_outcome(
     runtime: &Runtime,
     context: &ToolExecutionContext,
     command_id: CommandId,
-    arguments: &CompleteWorkArguments,
+    declaration: &WorkOutcomeDeclaration,
 ) -> Result<bool, RuntimeError> {
     let context = context.clone();
-    let result = arguments.result.clone();
-    let evidence = arguments.evidence.clone();
-    runtime
-        .store_call(move |store| {
-            store.replay_work_outcome(hull_store::WorkOutcomeReplayInput {
-                command_id,
-                scope: &context.run.scope,
-                task: context.run.task,
-                run: context.run.run,
-                attempt: context.attempt,
-                fence: context.run.owner,
-                result: &result,
-                evidence: &evidence,
-            })
-        })
-        .await
-        .map(|receipt| receipt.is_some())
-}
-
-async fn replay_cancellation(
-    runtime: &Runtime,
-    context: &ToolExecutionContext,
-    command_id: CommandId,
-    arguments: &CancelWorkArguments,
-) -> Result<bool, RuntimeError> {
-    let context = context.clone();
-    let reason = arguments.reason.clone();
-    let evidence = arguments.evidence.clone();
-    runtime
-        .store_call(move |store| {
-            store.replay_work_cancellation(hull_store::WorkCancellationReplayInput {
-                command_id,
-                scope: &context.run.scope,
-                task: context.run.task,
-                run: context.run.run,
-                attempt: context.attempt,
-                fence: context.run.owner,
-                reason: &reason,
-                evidence: &evidence,
-            })
-        })
-        .await
-        .map(|receipt| receipt.is_some())
-}
-
-fn completion_success(task: TaskId) -> ToolOutcome {
-    ToolOutcome::Success {
-        content: vec![ContentBlock::Text {
-            text: format!("Recorded the completion outcome for work {task}."),
-        }],
-    }
-}
-
-fn cancellation_success(task: TaskId) -> ToolOutcome {
-    ToolOutcome::Success {
-        content: vec![ContentBlock::Text {
-            text: format!("Recorded the cancellation outcome for work {task}."),
-        }],
-    }
+    let receipt = match declaration {
+        WorkOutcomeDeclaration::Completion { result, evidence } => {
+            let result = result.clone();
+            let evidence = evidence.clone();
+            runtime
+                .store_call(move |store| {
+                    store.replay_work_outcome(hull_store::WorkOutcomeReplayInput {
+                        command_id,
+                        scope: &context.run.scope,
+                        task: context.run.task,
+                        run: context.run.run,
+                        attempt: context.attempt,
+                        fence: context.run.owner,
+                        result: &result,
+                        evidence: &evidence,
+                    })
+                })
+                .await?
+        }
+        WorkOutcomeDeclaration::Cancellation { reason, evidence } => {
+            let reason = reason.clone();
+            let evidence = evidence.clone();
+            runtime
+                .store_call(move |store| {
+                    store.replay_work_cancellation(hull_store::WorkCancellationReplayInput {
+                        command_id,
+                        scope: &context.run.scope,
+                        task: context.run.task,
+                        run: context.run.run,
+                        attempt: context.attempt,
+                        fence: context.run.owner,
+                        reason: &reason,
+                        evidence: &evidence,
+                    })
+                })
+                .await?
+        }
+    };
+    Ok(receipt.is_some())
 }
 
 fn valid_arguments(arguments: &CompleteWorkArguments) -> bool {
@@ -358,13 +408,6 @@ fn invalid_arguments() -> ToolOutcome {
     }
 }
 
-fn completion_rejected() -> ToolOutcome {
-    ToolOutcome::Error {
-        code: "work_completion_rejected".into(),
-        message: "completion was rejected; verify this run owns the single unblocked final assignment and the evidence references are attached and available".into(),
-    }
-}
-
 fn invalid_cancellation_arguments() -> ToolOutcome {
     ToolOutcome::Error {
         code: "invalid_work_cancellation".into(),
@@ -372,14 +415,7 @@ fn invalid_cancellation_arguments() -> ToolOutcome {
     }
 }
 
-fn cancellation_rejected() -> ToolOutcome {
-    ToolOutcome::Error {
-        code: "work_cancellation_rejected".into(),
-        message: "whole-work cancellation was rejected; verify this run owns the single unblocked final assignment, the work has no recorded outcome, and evidence references are attached and available".into(),
-    }
-}
-
-fn command_failure(error: RuntimeError) -> ToolOutcome {
+fn work_command_failure(error: RuntimeError, kind: WorkOutcomeKind) -> ToolOutcome {
     match error {
         RuntimeError::Store(error)
             if !matches!(
@@ -391,33 +427,9 @@ fn command_failure(error: RuntimeError) -> ToolOutcome {
                     | crate::StoreError::Caused { .. }
             ) =>
         {
-            completion_rejected()
+            kind.rejected()
         }
-        _ => ToolOutcome::Unknown {
-            reason: "work completion outcome is uncertain; read project work before retrying"
-                .into(),
-        },
-    }
-}
-
-fn cancellation_command_failure(error: RuntimeError) -> ToolOutcome {
-    match error {
-        RuntimeError::Store(error)
-            if !matches!(
-                error,
-                crate::StoreError::Sqlite(_)
-                    | crate::StoreError::Io(_)
-                    | crate::StoreError::Serialization(_)
-                    | crate::StoreError::Poisoned
-                    | crate::StoreError::Caused { .. }
-            ) =>
-        {
-            cancellation_rejected()
-        }
-        _ => ToolOutcome::Unknown {
-            reason: "work cancellation outcome is uncertain; read project work before retrying"
-                .into(),
-        },
+        _ => kind.uncertain(),
     }
 }
 
