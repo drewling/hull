@@ -699,6 +699,10 @@ impl NewWorkComposer {
 
     fn composer_pill(&mut self, theme: &Theme, cx: &mut Context<Self>) -> ComposerPill {
         let seat = self.model_picker_seat();
+        let preview_seat_name = seat
+            .as_ref()
+            .and_then(|selected| self.status.seats.iter().find(|item| &item.seat == selected))
+            .map(|item| item.display_name.clone());
         let data = self.data.for_project(
             self.status.selected_project.unwrap_or(self.data.project()),
             self.data.project_name(),
@@ -716,7 +720,12 @@ impl NewWorkComposer {
         let explicit_seat_selected = selected_draft
             .and_then(|draft| draft.seat)
             .is_some_and(|seat| self.status.seats.iter().any(|item| item.seat == seat));
-        let model_status = model_status(model_picker);
+        let model_status = model_status(
+            model_picker,
+            (!explicit_seat_selected)
+                .then_some(preview_seat_name.as_deref())
+                .flatten(),
+        );
         let routine_selected = selected_draft.is_some_and(|draft| draft.routine_intent);
         let pill = ComposerPill::new(ComposerPillProps {
             id_prefix: "new-work".to_owned(),
@@ -775,10 +784,22 @@ impl NewWorkComposer {
     }
 }
 
-fn model_status(picker: &model_picker::ModelPicker) -> Option<String> {
+fn auto_unavailable_model_status(seat_name: &str) -> String {
+    format!(
+        "{seat_name}'s model route is unavailable. Auto picks the seat when the work is accepted."
+    )
+}
+
+fn model_status(
+    picker: &model_picker::ModelPicker,
+    auto_preview_seat_name: Option<&str>,
+) -> Option<String> {
     match picker.chip_state() {
         ModelChipState::Loading => None,
-        ModelChipState::Unavailable => Some(unavailable_model_status(picker)),
+        ModelChipState::Unavailable => Some(auto_preview_seat_name.map_or_else(
+            || unavailable_model_status(picker),
+            auto_unavailable_model_status,
+        )),
         ModelChipState::Ready => picker.notice(),
     }
 }
@@ -835,6 +856,14 @@ impl Render for NewWorkComposer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn auto_route_unavailable_status_names_the_preview_seat_without_claiming_fallback() {
+        assert_eq!(
+            auto_unavailable_model_status("Builder"),
+            "Builder's model route is unavailable. Auto picks the seat when the work is accepted."
+        );
+    }
+
     #[test]
     fn unavailable_route_copy_names_the_issue_without_claiming_a_fallback() {
         assert_eq!(

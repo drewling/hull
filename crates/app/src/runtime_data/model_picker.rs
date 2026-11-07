@@ -332,6 +332,14 @@ impl ModelPicker {
         let Some(selection) = &self.selection else {
             return "Model unknown".to_owned();
         };
+        if matches!(
+            &selection.current_route,
+            SeatModelRouteStatus::Unavailable { .. }
+        ) && let Some(label) =
+            unavailable_saved_model_label(&selection.selection.current, self.settings.as_ref())
+        {
+            return label;
+        }
         route_label(&selection.selection.current, &selection.current_route)
     }
 
@@ -415,13 +423,89 @@ fn route_label(target: &SeatModelTarget, route: &SeatModelRouteStatus) -> String
     }
 }
 
+fn unavailable_saved_model_label(
+    target: &SeatModelTarget,
+    settings: Option<&HostProviderRouteSettings>,
+) -> Option<String> {
+    let settings = settings?;
+    let route_id = match target {
+        SeatModelTarget::HostDefault => settings.default_route.as_ref()?.as_str(),
+        SeatModelTarget::Explicit(route)
+            if settings.route_source.as_ref() == Some(&route.source_revision) =>
+        {
+            route.route_id.as_str()
+        }
+        SeatModelTarget::Explicit(_) => return None,
+    };
+    let model = &settings
+        .route_summaries
+        .iter()
+        .find(|summary| summary.id.as_str() == route_id)?
+        .model;
+    if model.trim().is_empty() {
+        return None;
+    }
+    Some(match target {
+        SeatModelTarget::HostDefault => format!("Auto · {model}"),
+        SeatModelTarget::Explicit(_) => model.clone(),
+    })
+}
+
 pub(crate) fn create(data: RuntimeProjectData, cx: &mut gpui::App) -> Entity<ModelPicker> {
     cx.new(|_| ModelPicker::new(data))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::complete_before_timeout;
+    use super::{complete_before_timeout, unavailable_saved_model_label};
+    use hull_core::{
+        ContentHash, ProjectRelativePath, SeatModelRoute, SeatModelTarget, SourceRevision,
+    };
+    use hull_runtime::{ConfiguredRouteSummary, HostProviderRouteSettings, RouteId};
+
+    #[test]
+    fn unavailable_selection_keeps_only_a_still_configured_saved_model_label() {
+        let source = SourceRevision::new(
+            ProjectRelativePath::new("routes/test.toml").expect("valid path"),
+            ContentHash::sha256(b"config-v1"),
+        );
+        let route_id = RouteId::from("openai:standard");
+        let settings = HostProviderRouteSettings {
+            default_route: Some(route_id.clone()),
+            route_source: Some(source.clone()),
+            route_summaries: vec![ConfiguredRouteSummary {
+                id: route_id.clone(),
+                provider_id: "openai".to_owned(),
+                model: "gpt-test".to_owned(),
+                provider_name: "OpenAI",
+                oauth_provider: None,
+                has_credential_metadata: false,
+            }],
+            ..HostProviderRouteSettings::default()
+        };
+        let explicit = SeatModelTarget::Explicit(SeatModelRoute {
+            route_id: route_id.as_str().to_owned(),
+            source_revision: source.clone(),
+        });
+        let stale = SeatModelTarget::Explicit(SeatModelRoute {
+            route_id: route_id.as_str().to_owned(),
+            source_revision: SourceRevision::new(
+                ProjectRelativePath::new("routes/test.toml").expect("valid path"),
+                ContentHash::sha256(b"config-v2"),
+            ),
+        });
+
+        assert_eq!(
+            unavailable_saved_model_label(&explicit, Some(&settings)).as_deref(),
+            Some("gpt-test")
+        );
+        assert_eq!(
+            unavailable_saved_model_label(&SeatModelTarget::HostDefault, Some(&settings))
+                .as_deref(),
+            Some("Auto · gpt-test")
+        );
+        assert_eq!(unavailable_saved_model_label(&stale, Some(&settings)), None);
+    }
 
     #[gpui::test]
     async fn stalled_model_selection_can_become_a_retryable_error() {
