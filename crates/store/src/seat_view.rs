@@ -165,6 +165,7 @@ pub(super) fn current_occupant_generation(
     seat: SeatId,
     _now: Timestamp,
 ) -> Result<Option<Generation>, StoreError> {
+    // Temporary active-run token until the generation projection is removed in PR1b.
     let generation: Option<i64> = transaction
         .query_row(
             "SELECT rowid FROM runs WHERE owner_seat=?1 AND state='running' ORDER BY rowid DESC LIMIT 1",
