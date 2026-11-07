@@ -22,7 +22,7 @@ use super::{RuntimeSeatView, SeatView};
 use crate::voice_capture::VoiceHost;
 
 impl SeatView {
-    fn stop_action(&self, cx: &Context<Self>) -> Option<Button> {
+    pub(super) fn stop_action(&self, cx: &Context<Self>) -> Option<Button> {
         let run = self.active_run()?;
         let target = self.target;
         let stopping = self.stop_requested_for == Some((self.target, run));
@@ -331,7 +331,7 @@ impl SeatView {
                         .then(|| model_picker.error.clone())
                         .flatten()
                 }),
-            send_disabled_reason: super::unknown_run_blocks_send(&self.seat.current_run)
+            send_disabled_reason: super::unknown_run_blocks_send(&self.seat)
                 .then(|| super::unknown_run_send_message(&self.seat.display_name))
                 .or_else(|| Self::model_load_disabled_reason(model_picker))
                 .or_else(|| {
@@ -451,8 +451,8 @@ impl SeatView {
             editor.set_placeholder(placeholder, window, editor_cx);
         });
     }
-    fn provider_recovery_blocks_send_now(&self, cx: &Context<Self>) -> bool {
-        !super::unknown_run_blocks_send(&self.seat.current_run)
+    pub(super) fn provider_recovery_blocks_send_now(&self, cx: &Context<Self>) -> bool {
+        !super::unknown_run_blocks_send(&self.seat)
             && !self.model_picker.read(cx).is_loading()
             && self
                 .provider_recovery
@@ -460,8 +460,8 @@ impl SeatView {
                 .is_some_and(|recovery| recovery.blocks_send)
     }
 
-    fn recovery_notice(&self, cx: &mut Context<Self>) -> Option<ComposerRecoveryNotice> {
-        if super::unknown_run_blocks_send(&self.seat.current_run) {
+    pub(super) fn recovery_notice(&self, cx: &mut Context<Self>) -> Option<ComposerRecoveryNotice> {
+        if super::unknown_run_blocks_send(&self.seat) {
             let refresh_action = self.refresh_project_home.as_ref().map(|listener| {
                 crate::composer_pill::ComposerRecoveryAction {
                     label: "Refresh".to_owned(),

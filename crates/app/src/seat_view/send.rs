@@ -10,7 +10,7 @@ impl SeatView {
         if message.is_empty() || self.composer_sending || self.voice.state.is_active() {
             return;
         }
-        if unknown_run_blocks_send(&self.seat.current_run) {
+        if unknown_run_blocks_send(&self.seat) {
             cx.notify();
             return;
         }

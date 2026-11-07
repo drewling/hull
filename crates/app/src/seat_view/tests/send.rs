@@ -213,7 +213,9 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
 }
 
 #[gpui::test]
-fn unknown_run_blocks_send_and_preserves_the_draft(test_cx: &mut gpui::TestAppContext) {
+fn unknown_seat_status_hides_stop_and_blocks_send_without_losing_draft(
+    test_cx: &mut gpui::TestAppContext,
+) {
     test_cx.executor().allow_parking();
     test_cx.update(gpui_kit::init);
     let root = tempfile::tempdir().unwrap();
@@ -230,15 +232,54 @@ fn unknown_run_blocks_send_and_preserves_the_draft(test_cx: &mut gpui::TestAppCo
         SeatViewFocusHarness { view }
     });
     let view = window.update(|_, cx| harness.read(cx).view.clone());
+    let run = RunId::new();
 
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.seat.current_run = ViewAvailability::Unknown;
+            view.seat.attention = hull_core::SeatAttention::Unknown;
+            view.seat.current_run = ViewAvailability::Available(Some(run));
+            assert_eq!(
+                crate::fixtures::app_seat_status_for_view(&view.seat),
+                crate::fixtures::AppSeatStatus::Unknown
+            );
+            assert_eq!(view.active_run(), None);
+            assert!(view.stop_action(cx).is_none());
+
+            view.refresh_project_home = Some(std::rc::Rc::new(|_, _, _| {}));
+            view.provider_recovery = Some(super::super::provider_recovery::Feedback {
+                message: "Connect a provider to start work.".to_owned(),
+                action_label: "Connect provider".to_owned(),
+                actions: vec![
+                    super::super::provider_recovery::Action::Connect {
+                        route_id: hull_runtime::RouteId::from("openai"),
+                        provider_name: "OpenAI",
+                    },
+                    super::super::provider_recovery::Action::Connect {
+                        route_id: hull_runtime::RouteId::from("anthropic"),
+                        provider_name: "Anthropic",
+                    },
+                ],
+                blocks_send: true,
+            });
+            assert!(!view.provider_recovery_blocks_send_now(cx));
+            let notice = view
+                .recovery_notice(cx)
+                .expect("Unknown status has recovery guidance");
+            assert_eq!(
+                notice.message,
+                "Can't tell if Builder is busy right now. Sending is paused."
+            );
+            assert_eq!(notice.action_label, "Refresh");
+            assert_eq!(notice.actions.len(), 1);
+            assert_eq!(notice.actions[0].label, "Refresh");
+
             view.editor.update(cx, |editor, editor_cx| {
                 editor.set_value("keep this draft", window, editor_cx);
             });
+            view.stop_run(target, run, cx);
             view.send_message(cx);
 
+            assert_eq!(view.stop_requested_for, None);
             assert_eq!(view.editor.read(cx).value(), "keep this draft");
             assert!(!view.composer_sending);
             assert!(view.message_task.is_none());
