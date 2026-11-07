@@ -8,6 +8,10 @@ use hull_store::{
 };
 use tempfile::TempDir;
 
+fn open_store(directory: &TempDir) -> Store {
+    Store::open(directory.path().join("hull.sqlite3")).expect("Store opens")
+}
+
 fn ensure_test_seat(store: &Store, project: ProjectId, seat: SeatId) -> Result<(), StoreError> {
     let snapshot = store.seat_view_snapshot(project, 500)?;
     if !snapshot.seats.iter().any(|view| view.seat == seat) {
