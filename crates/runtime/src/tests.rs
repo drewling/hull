@@ -2,8 +2,8 @@ use super::*;
 use crate::commands::{CommandError, CommandKind, CommandScope};
 use futures_util::stream;
 use hull_core::{
-    ContentHash, HeldDeliveryId, MessageId, ProjectRelativePath, ProviderCallId,
-    QueueItemCloseReason, Role, ToolCallId, ToolOutcome, ToolSchema,
+    ContentHash, MessageId, ProjectRelativePath, ProviderCallId, QueueItemCloseReason, Role,
+    ToolCallId, ToolOutcome, ToolSchema,
 };
 use hull_providers::{
     CapabilityAvailability, CredentialRef, ProviderFuture, ProviderId, ProviderRateLimitWindow,

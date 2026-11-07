@@ -1,7 +1,7 @@
 use crate::{
-    ActiveRun, ActiveRunGuard, DEFAULT_SEAT_SYSTEM_PROMPT, GenerateOutcome,
-    LEGACY_SEAT_SYSTEM_PROMPT, LeaseHeartbeat, ProviderRegistration, Route, RunAdmitted,
-    RunReservation, Runtime, RuntimeError, ToolDispatchMode, UserModelRewriteDispatchPin,
+    ActiveRun, ActiveRunGuard, DEFAULT_SEAT_SYSTEM_PROMPT, LEGACY_SEAT_SYSTEM_PROMPT,
+    LeaseHeartbeat, ProviderRegistration, Route, RunAdmitted, RunReservation, Runtime,
+    RuntimeError, ToolDispatchMode, UserModelRewriteDispatchPin,
     generation_admission::{self, AdmissionResult, PreparedGenerationAdmission},
     generation_payload::GenerateInnerInput,
     generation_setup::PreparedGenerationRoutes,
@@ -17,7 +17,7 @@ use tokio::sync::Mutex as AsyncMutex;
 use tokio_util::sync::CancellationToken;
 
 pub(super) enum ActivationResult {
-    Handled(GenerateOutcome),
+    Handled(CommitReceipt),
     Started(Box<GenerationActivation>),
 }
 
@@ -34,7 +34,6 @@ pub(super) struct GenerationActivation {
     pub(super) retry_interrupted: bool,
     pub(super) tool_dispatch: ToolDispatchMode,
     pub(super) rewrite_pin: Option<UserModelRewriteDispatchPin>,
-    pub(super) seat_message: Option<hull_store::SeatMessageAdmissionInput>,
     pub(super) has_tools: bool,
     pub(super) candidate_routes: Vec<(AttemptId, Route, ProviderRegistration)>,
     pub(super) admission_receipt: CommitReceipt,
@@ -95,7 +94,6 @@ async fn activate_prepared(
         decision_retry,
         tool_dispatch,
         rewrite_pin,
-        seat_message,
         ..
     } = input;
     let PreparedGenerationRoutes {
@@ -113,9 +111,7 @@ async fn activate_prepared(
         newly_admitted,
     } = admission;
     if !newly_admitted {
-        return Ok(ActivationResult::Handled(GenerateOutcome::Submitted(
-            admission_receipt,
-        )));
+        return Ok(ActivationResult::Handled(admission_receipt));
     }
 
     // An interrupted retry may acquire a newer owner generation than the one persisted in the
@@ -183,7 +179,6 @@ async fn activate_prepared(
         retry_interrupted,
         tool_dispatch,
         rewrite_pin,
-        seat_message,
         has_tools,
         candidate_routes,
         admission_receipt,

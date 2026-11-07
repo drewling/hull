@@ -17,7 +17,6 @@ pub enum PaletteCommandId {
     HandBackControl,
     PauseDelivery,
     ResumeDelivery,
-    ReviewHeldMessages,
     StopWork,
     NextSeatNeedingYou,
     OpenProjectSwitcher,
@@ -392,15 +391,6 @@ fn control_actions(
             "Resume automatic delivery".to_owned(),
             "Resume queued work for this project".to_owned(),
             &["continue", "unpause"],
-            None,
-            runtime_unavailable.to_owned(),
-        ),
-        PaletteResult::new(
-            PaletteResultId::Command(PaletteCommandId::ReviewHeldMessages),
-            "Actions",
-            "Review waiting messages…".to_owned(),
-            "Inspect messages waiting for review".to_owned(),
-            &["waiting", "approval", "review"],
             None,
             runtime_unavailable.to_owned(),
         ),
@@ -796,7 +786,6 @@ pub(super) fn visible_results(
 ) -> Vec<PaletteResult> {
     if query.trim().is_empty() {
         let priority = [
-            PaletteCommandId::ReviewHeldMessages,
             PaletteCommandId::HandBackControl,
             PaletteCommandId::TakeControl,
             PaletteCommandId::OpenSelectedSeat,

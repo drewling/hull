@@ -90,24 +90,6 @@ CREATE TABLE generate_admissions(
     run_id TEXT NOT NULL REFERENCES runs(id),
     attempt_id TEXT NOT NULL
 );
-CREATE TABLE held_deliveries(
-    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
-    id TEXT NOT NULL UNIQUE,
-    project_id TEXT NOT NULL REFERENCES projects(id),
-    seat_id TEXT NOT NULL REFERENCES seats(id),
-    original_generation INTEGER CHECK(original_generation IS NULL OR original_generation > 0),
-    source_command_id TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    control_revision INTEGER NOT NULL CHECK(control_revision >= 0),
-    revision INTEGER NOT NULL CHECK(revision > 0),
-    disposition TEXT NOT NULL CHECK(disposition IN ('held','retired','submitted')),
-    retired_reason TEXT CHECK(retired_reason IS NULL OR retired_reason IN ('user_discarded','superseded')),
-    retired_actor TEXT,
-    disposition_command_id TEXT,
-    disposition_at TEXT,
-    record_json TEXT NOT NULL,
-    CHECK((disposition='held' AND disposition_command_id IS NULL AND disposition_at IS NULL) OR (disposition!='held' AND disposition_command_id IS NOT NULL AND disposition_at IS NOT NULL))
-);
 CREATE TABLE host_conversation_draft(
     singleton INTEGER PRIMARY KEY CHECK(singleton=1),
     revision INTEGER NOT NULL CHECK(revision>0),
@@ -498,7 +480,6 @@ CREATE INDEX decision_snapshots_by_inbox ON decision_snapshots(project_id,state,
 CREATE INDEX decision_snapshots_by_project_cursor ON decision_snapshots(project_id,cursor,decision_id);
 CREATE INDEX effects_by_run_state ON effects(run_id,state);
 CREATE INDEX events_by_project_cursor ON events(project_id,cursor);
-CREATE INDEX held_deliveries_by_project_seat_sequence ON held_deliveries(project_id,seat_id,sequence);
 CREATE UNIQUE INDEX one_pending_queue_item_per_task ON queue_items(task_id) WHERE state='pending';
 CREATE INDEX pods_by_project_created ON pods(project_id,created_at,id);
 CREATE INDEX project_mutation_rounds_by_seat ON project_mutation_rounds(seat_id,id);

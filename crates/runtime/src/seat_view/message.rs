@@ -1,8 +1,6 @@
-use crate::{Runtime, RuntimeError, write_artifact};
+use crate::{Runtime, RuntimeError};
 use hull_core::{
-    Actor, ArtifactRef, AttemptId, CommandId, ContentHash, Generation, HeldDeliveryId,
-    HeldDeliveryRecord, HeldDeliverySource, Message, ProjectId, RunId, Scope, SeatId,
-    SourceRevision, TaskId,
+    AttemptId, CommandId, Message, ProjectId, RunId, Scope, SeatId, SourceRevision, TaskId,
 };
 use hull_providers::RouteId;
 use std::{collections::VecDeque, sync::Arc};
@@ -24,23 +22,15 @@ pub struct SeatMessageExecution {
 #[derive(Clone, Debug, PartialEq)]
 pub struct DeliverSeatMessageInput {
     pub command_id: CommandId,
-    pub delivery: HeldDeliveryId,
     pub project: ProjectId,
     pub seat: SeatId,
-    pub expected_generation: Option<Generation>,
-    pub expected_control_revision: u64,
     pub message: Message,
     pub execution: SeatMessageExecution,
 }
 
 /// Result of a seat-message send.
 pub enum SeatMessageDelivery {
-    Held {
-        record: Box<HeldDeliveryRecord>,
-        receipt: crate::CommandReceipt,
-    },
     Submitted {
-        delivery: HeldDeliveryId,
         run: RunId,
         receipt: crate::CommandReceipt,
     },
@@ -55,15 +45,15 @@ pub enum SeatMessageDelivery {
 }
 
 impl Runtime {
-    /// Atomically retains a user message or admits its Generate command.
+    /// Submits a user message through the ordinary Generate admission path.
     ///
     /// Runtime owns the sender identity. Callers cannot submit a seat/system actor label through
-    /// this host API. The message artifact is immutable and written before the Store transaction;
-    /// Store admission remains the authoritative hold-or-run decision.
+    /// this host API. Messages sent during an active run wait in process memory and are admitted
+    /// through Generate after that run completes.
     ///
     /// # Errors
-    /// Returns an error for invalid user message content, stale seat/control pins, an unavailable
-    /// execution route, or a Store/Generate admission failure.
+    /// Returns an error for invalid message content, an unavailable execution route, or a
+    /// Store/Generate admission failure.
     pub async fn deliver_seat_message(
         &self,
         input: DeliverSeatMessageInput,
@@ -71,11 +61,10 @@ impl Runtime {
         self.deliver_seat_message_inner(input, false).await
     }
 
-    /// Atomically records a user message and admits it using the seat's saved model selection.
+    /// Submits a user message using the seat's saved model selection.
     ///
     /// Unlike [`Runtime::deliver_seat_message`], the route pins supplied in `execution` are
-    /// replaced by the current or pending seat selection during Runtime admission. This keeps
-    /// the selected route and message delivery in the same Store transaction.
+    /// replaced by the current or pending seat selection during Runtime admission.
     ///
     /// # Errors
     /// Returns the same errors as [`Runtime::deliver_seat_message`], including when the selected
@@ -106,8 +95,6 @@ impl Runtime {
             return Err(RuntimeError::InvalidSeatMessage);
         }
 
-        let admission = self.prepare_seat_message_admission(&input).await?;
-        let delivery = input.delivery;
         let run = input.execution.run;
         let attempt = input.execution.attempt;
         let task = input.execution.task;
@@ -138,7 +125,6 @@ impl Runtime {
                     });
                 queue.messages.push_back(crate::QueuedSeatMessage {
                     input,
-                    admission,
                     use_seat_model_selection,
                     started,
                     completion,
@@ -162,48 +148,10 @@ impl Runtime {
                 });
             }
         }
-        match self
-            .generate_for_seat_message(input, admission, use_seat_model_selection)
-            .await?
-        {
-            crate::GenerateOutcome::Held { record, receipt } => {
-                Ok(SeatMessageDelivery::Held { record, receipt })
-            }
-            crate::GenerateOutcome::Submitted(receipt) => Ok(SeatMessageDelivery::Submitted {
-                delivery,
-                run,
-                receipt,
-            }),
-        }
-    }
-
-    pub(super) async fn prepare_seat_message_admission(
-        &self,
-        input: &DeliverSeatMessageInput,
-    ) -> Result<hull_store::SeatMessageAdmissionInput, RuntimeError> {
-        let relative =
-            hull_core::ProjectRelativePath::new(format!("seat-messages/{}.json", input.delivery))
-                .map_err(|_| RuntimeError::InvalidSeatMessage)?;
-        let bytes =
-            serde_json::to_vec(&input.message).map_err(|_| RuntimeError::CommandPayloadEncoding)?;
-        let payload = ArtifactRef {
-            path: relative,
-            content_hash: ContentHash::sha256(&bytes),
-            media_type: Some("application/json".to_owned()),
-        };
-        let artifact_path = self.inner.artifact_root.join(payload.path.as_str());
-        self.blocking_call(move || write_artifact(&artifact_path, &bytes))
+        let receipt = self
+            .generate_for_seat_message(input, use_seat_model_selection)
             .await?;
-        Ok(hull_store::SeatMessageAdmissionInput {
-            delivery: input.delivery,
-            expected_generation: input.expected_generation,
-            expected_control_revision: input.expected_control_revision,
-            source: HeldDeliverySource {
-                actor: Actor::User,
-                command: input.command_id,
-            },
-            payload,
-        })
+        Ok(SeatMessageDelivery::Submitted { run, receipt })
     }
 
     pub(super) async fn drain_queued_seat_messages(&self, key: crate::SeatControlKey) {
@@ -254,7 +202,6 @@ impl Runtime {
     pub(super) async fn run_queued_seat_message(&self, queued: crate::QueuedSeatMessage) {
         let crate::QueuedSeatMessage {
             input,
-            admission,
             use_seat_model_selection,
             started: started_sender,
             completion,
@@ -262,7 +209,7 @@ impl Runtime {
         let run = input.execution.run;
         let mut started = Some(started_sender);
         let mut admitted = self.subscribe_run_admitted();
-        let generation = self.generate_for_seat_message(input, admission, use_seat_model_selection);
+        let generation = self.generate_for_seat_message(input, use_seat_model_selection);
         tokio::pin!(generation);
         let mut generation_result = None;
         let mut start_notified = false;
@@ -308,17 +255,11 @@ impl Runtime {
             }
         }
         match result {
-            Ok(crate::GenerateOutcome::Submitted(receipt)) => {
+            Ok(receipt) => {
                 if !start_notified && let Some(started) = started.take() {
                     let _ = started.send(Err(RuntimeError::RunNotActive));
                 }
                 let _ = completion.send(Ok(receipt));
-            }
-            Ok(crate::GenerateOutcome::Held { record, receipt }) => {
-                if let Some(started) = started.take() {
-                    let _ =
-                        started.send(Ok(crate::QueuedSeatMessageStart::Held { record, receipt }));
-                }
             }
             Err(error) => {
                 if start_notified {

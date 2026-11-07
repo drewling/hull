@@ -1,9 +1,7 @@
 use crate::{RouteRegistry, RuntimeError, ToolDispatchMode, UserModelRewriteDispatchPin};
 use hull_core::{AttemptId, Message, RunId, Scope, SeatId, SourceRevision, TaskId};
 use hull_providers::{ProviderEffort, RouteId};
-use hull_store::{
-    HeldGenerateAdmission, SeatMessageAdmissionInput, SeatModelAdmission, WakeGenerateAdmission,
-};
+use hull_store::{SeatModelAdmission, WakeGenerateAdmission};
 
 pub(super) struct GenerateInnerInput {
     pub(super) command_id: hull_core::CommandId,
@@ -21,15 +19,14 @@ pub(super) struct GenerateInnerInput {
     pub(super) retry_interrupted: bool,
     pub(super) decision_retry: Option<hull_store::InterruptedRunDecisionLink>,
     pub(super) route_plan: Option<Vec<(AttemptId, RouteId)>>,
-    pub(super) held_submission: Option<HeldGenerateAdmission>,
     pub(super) wake_admission: Option<WakeGenerateAdmission>,
     pub(super) tool_dispatch: ToolDispatchMode,
     pub(super) rewrite_pin: Option<UserModelRewriteDispatchPin>,
-    pub(super) seat_message: Option<SeatMessageAdmissionInput>,
     pub(super) operation: Option<hull_core::ProjectId>,
     pub(super) route_registry: Option<RouteRegistry>,
     pub(super) use_seat_model_selection: bool,
     pub(super) seat_model_admission: Option<SeatModelAdmission>,
+    pub(super) persist_user_turn: bool,
 }
 
 pub(super) fn encode(input: &GenerateInnerInput) -> Result<Vec<u8>, RuntimeError> {
@@ -37,8 +34,6 @@ pub(super) fn encode(input: &GenerateInnerInput) -> Result<Vec<u8>, RuntimeError
         if !input.retry_interrupted
             || pin.run != input.run
             || input.route_plan.is_some()
-            || input.seat_message.is_some()
-            || input.held_submission.is_some()
             || input.wake_admission.is_some()
             || input.use_seat_model_selection
         {
@@ -53,42 +48,20 @@ pub(super) fn encode(input: &GenerateInnerInput) -> Result<Vec<u8>, RuntimeError
             input.effort,
         );
     }
-    if input.seat_message.is_some()
-        && (input.retry_interrupted
-            || input.held_submission.is_some()
-            || input.wake_admission.is_some()
-            || input.route_plan.is_some()
-            || input.tool_dispatch == ToolDispatchMode::Disabled)
-    {
-        return Err(RuntimeError::InvalidRouteSet);
-    }
     if input.tool_dispatch == ToolDispatchMode::Disabled
-        && (input.wake_admission.is_some()
-            || input.held_submission.is_some()
-            || input.route_plan.is_some())
+        && (input.wake_admission.is_some() || input.route_plan.is_some())
     {
         return Err(RuntimeError::InvalidRouteSet);
     }
-    if input.use_seat_model_selection
-        && (input.retry_interrupted
-            || input.held_submission.is_some()
-            || input.route_plan.is_some())
-    {
+    if input.use_seat_model_selection && (input.retry_interrupted || input.route_plan.is_some()) {
         return Err(RuntimeError::InvalidRouteSet);
     }
     let payload = if input.use_seat_model_selection {
         encode_seat_model_selection(input)
-    } else if let Some(seat_message) = input.seat_message.as_ref() {
-        encode_seat_message(input, seat_message)
     } else if input.tool_dispatch == ToolDispatchMode::Disabled {
         encode_text_only(input)
     } else if let Some(wake) = input.wake_admission.as_ref() {
         encode_wake(input, wake)
-    } else if let Some(held) = input.held_submission.as_ref() {
-        if input.route_plan.is_some() {
-            return Err(RuntimeError::InvalidRouteSet);
-        }
-        encode_held(input, held)
     } else if let Some(routes) = input.route_plan.as_deref() {
         encode_routes(input, routes)
     } else if let Some(effort) = input.effort {
@@ -121,19 +94,7 @@ pub(super) fn encode_decision_retry(
 }
 
 fn encode_seat_model_selection(input: &GenerateInnerInput) -> serde_json::Result<Vec<u8>> {
-    if let Some(seat_message) = input.seat_message.as_ref() {
-        serde_json::to_vec(&(
-            "deliver_seat_message_with_seat_model_v1",
-            input.run,
-            input.attempt,
-            input.task,
-            &input.scope,
-            input.owner,
-            &input.messages,
-            input.max_output_tokens,
-            seat_message,
-        ))
-    } else if let Some(wake) = input.wake_admission.as_ref() {
+    if let Some(wake) = input.wake_admission.as_ref() {
         serde_json::to_vec(&(
             "dispatch_wake_with_seat_model_v1",
             wake,
@@ -161,25 +122,6 @@ fn encode_seat_model_selection(input: &GenerateInnerInput) -> serde_json::Result
     }
 }
 
-fn encode_seat_message(
-    input: &GenerateInnerInput,
-    seat_message: &SeatMessageAdmissionInput,
-) -> serde_json::Result<Vec<u8>> {
-    serde_json::to_vec(&(
-        "deliver_seat_message_v1",
-        input.run,
-        input.attempt,
-        input.task,
-        &input.scope,
-        input.owner,
-        input.route_id.as_str(),
-        &input.route_source,
-        &input.messages,
-        input.max_output_tokens,
-        seat_message,
-    ))
-}
-
 fn encode_text_only(input: &GenerateInnerInput) -> serde_json::Result<Vec<u8>> {
     serde_json::to_vec(&(
         "generate_text_only_v1",
@@ -203,25 +145,6 @@ fn encode_wake(
     serde_json::to_vec(&(
         "dispatch_wake_v1",
         wake,
-        input.run,
-        input.attempt,
-        input.task,
-        &input.scope,
-        input.owner,
-        input.route_id.as_str(),
-        &input.route_source,
-        &input.messages,
-        input.max_output_tokens,
-    ))
-}
-
-fn encode_held(
-    input: &GenerateInnerInput,
-    held: &HeldGenerateAdmission,
-) -> serde_json::Result<Vec<u8>> {
-    serde_json::to_vec(&(
-        "submit_held_delivery_v1",
-        held,
         input.run,
         input.attempt,
         input.task,
@@ -326,15 +249,14 @@ mod tests {
             decision_retry: None,
             retry_interrupted: false,
             route_plan: None,
-            held_submission: None,
             wake_admission: None,
             tool_dispatch: ToolDispatchMode::Enabled,
             rewrite_pin: None,
-            seat_message: None,
             operation: None,
             route_registry: None,
             use_seat_model_selection: false,
             seat_model_admission: None,
+            persist_user_turn: false,
         };
         let expected = serde_json::to_vec(&(
             &input.run,
