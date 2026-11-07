@@ -1,4 +1,4 @@
-use super::*;
+use super::{SearchResult, normalized_attributed_result};
 
 pub(super) fn parse_duckduckgo_results(html: &str, max_results: usize) -> Vec<SearchResult> {
     class_element_fragments(html, "div", "result")
