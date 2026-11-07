@@ -551,7 +551,7 @@ fn cost_label(availability: &ViewAvailability<SeatUsage>) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{composer_error, header_role};
+    use super::header_role;
 
     #[test]
     fn seat_header_capitalizes_roles_and_keeps_the_project_lead_name() {

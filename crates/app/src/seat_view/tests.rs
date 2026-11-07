@@ -1,9 +1,9 @@
 use super::*;
-use futures_util::{StreamExt, stream};
+use futures_util::stream;
 use gpui::{Modifiers, Render, div};
 use hull_core::{
-    AttemptId, ContentHash, DeliveryGuardState, DeliveryPolicy, ProjectRelativePath, QueueItemId,
-    RunId, RunState, Scope, SourceRevision, ViewAvailability,
+    AttemptId, ContentHash, DeliveryPolicy, ProjectRelativePath, QueueItemId, RunId, RunState,
+    Scope, SourceRevision, ViewAvailability,
 };
 use hull_runtime::Store;
 use hull_runtime::{
@@ -16,7 +16,6 @@ use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
 };
-use std::{cell::RefCell, rc::Rc};
 use tempfile::TempDir;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;

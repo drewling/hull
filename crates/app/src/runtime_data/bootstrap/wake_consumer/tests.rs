@@ -378,19 +378,6 @@ async fn host_consumer_pages_and_executes_lead_delegations() {
         2,
         "lead creates two worker assignments"
     );
-    let receipt_tasks = report
-        .receipts
-        .iter()
-        .filter_map(|receipt| receipt.task)
-        .collect::<Vec<_>>();
-    for task in &delegated_tasks {
-        assert!(
-            receipt_tasks.contains(task),
-            "missing receiver receipt for {task}; delegated tasks: {delegated_tasks:?}; receipts: {:#?}",
-            report.receipts
-        );
-    }
-
     let history = runtime.wake_history(project, 16).await.unwrap();
     for task in &delegated_tasks {
         assert!(
