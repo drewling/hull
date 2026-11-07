@@ -6,8 +6,8 @@ use hull_core::{
     Actor, AggregateId, BlockedWorkContext, CommandId, DecisionId, DecisionOption,
     DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
     DecisionRevision, DecisionRouteHop, DecisionSnapshot, DecisionState, DecisionUrgency,
-    DomainEvent, EventCursor, EventEnvelope, EventId, Generation, JournalScope, OwnerFence,
-    ProjectId, RunId, RunState, Scope, SeatId, Timestamp,
+    DomainEvent, EventCursor, EventEnvelope, EventId, JournalScope, OwnerFence, ProjectId, RunId,
+    RunState, Scope, SeatId, Timestamp,
 };
 use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode, Store};
 use std::{
@@ -135,7 +135,6 @@ fn create_routed_decision(
         task: Some(task),
         obligation: Some(obligation),
         requester,
-        requester_generation: fence.generation,
     };
     request.route = vec![
         DecisionRouteHop {
@@ -227,7 +226,6 @@ fn create_inbox_count_fixture_decision(
         task: None,
         obligation: None,
         requester,
-        requester_generation: fence.generation,
     };
     request.route = vec![
         DecisionRouteHop {
@@ -428,7 +426,6 @@ fn inbox_decision_event(project: ProjectId) -> EventEnvelope {
                         task: None,
                         obligation: None,
                         requester: SeatId::new(),
-                        requester_generation: Generation::FIRST,
                     },
                     route: vec![DecisionRouteHop {
                         holder: Actor::User,

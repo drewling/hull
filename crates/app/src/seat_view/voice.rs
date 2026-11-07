@@ -59,7 +59,6 @@ impl VoiceHost for SeatView {
         Some(VoiceTarget::composer(
             self.target.project,
             self.target.seat,
-            None,
             self.voice_target_id,
             DraftRevision::new(self.voice_revision),
         ))
