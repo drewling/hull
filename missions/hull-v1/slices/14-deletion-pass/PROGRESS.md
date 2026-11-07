@@ -2,6 +2,7 @@
 
 Status: active. Target: 50k+ Rust lines removed.
 
+Context compaction Runtime tests are split into manual, retry and generation modules; behavior is unchanged.
 Latest quick count (2026-11-04 02:35Z, `git ls-files 'crates/*.rs' | xargs cat | wc -l` at `origin/staging` a341d15a0): 256,423 lines, about 30.8k below the 287,218 start. Refactor, test and perf PRs merged since 01:00Z net -5,741 (provider, app and store test cuts). The per-bucket table below is from 01:57Z.
 
 ## Current Rust line measurement (2026-11-04 01:57Z)
@@ -66,6 +67,7 @@ Buckets are non-overlapping and sum to the total. The tests bucket includes file
 - [x] 13. Briefing, away, startup snapshot: the original audit found no safe briefing/startup production cut. #1223 removed the redundant away interval pre-scan, reviewed by core-qa. Follow-up in this PR removes per-effect identity lookups from the general briefing event fold. The separate tool-activity scan still resolves effect identity for dispatch and settlement events it counts. No tests were deleted. The full Store package tests, formatting, and strict Store Clippy passed.
 - [ ] 14. Project home and events, ui-impl (2k)
   - [x] File split: `crates/app/src/shell/tests.rs` into behavior-based test modules (pure moves).
+  - [x] File split: `crates/app/src/routines_view/tests.rs` (pure moves, 2026-11-07). No behavior changed.
 - [x] 15. Store project and team plumbing, core-impl-3 (partial cut: removed unused project-mutation eviction-history tracking, 81 deletions, 3 additions, 78 net). Current-tree audit: Runtime retains portable project import/export and root validation in `crates/runtime/src/project_definition.rs`, team/pod workflows in `crates/runtime/src/team_composition.rs`, and project undo in `crates/runtime/src/project_undo.rs`. No further dead path is evidenced.
 - [x] 16. Provider auth adapters and tests, core-impl-3 (46 test-fixture lines removed in PRs #1267 and #1270. Current-tree review retains refresh/rotation, cross-process serialization, and secret-safe diagnostics. Coverage includes `refresh_waiter_uses_keychain_profile_rotated_by_another_process`, `separate_descriptors_serialize_on_the_same_credential_lock`, `lock_file_name_does_not_disclose_credential_reference`, and both OAuth safe-diagnostics tests. No further auth deletion is evidenced.)
 
