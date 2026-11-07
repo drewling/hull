@@ -205,7 +205,7 @@ async fn runtime_control_lease_replays_and_is_invalidated_by_restart() {
         )
         .await
         .unwrap();
-    assert_eq!(replay.status.receipt, acquired.status.receipt);
+    assert_eq!(replay.status.outcome, acquired.status.outcome);
     let replayed_lease = replay
         .lease
         .expect("same Runtime replays the same capability");
