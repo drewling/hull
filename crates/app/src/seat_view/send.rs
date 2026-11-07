@@ -54,7 +54,12 @@ impl SeatView {
         cx.notify();
     }
 
-    fn record_pending_sent_draft(&mut self, target: SeatViewTarget, run: RunId, text: String) {
+    pub(super) fn record_pending_sent_draft(
+        &mut self,
+        target: SeatViewTarget,
+        run: RunId,
+        text: String,
+    ) {
         self.composer_send_generation = self.composer_send_generation.wrapping_add(1);
         self.pending_sent_draft = Some(PendingSentDraft {
             target,
@@ -65,7 +70,7 @@ impl SeatView {
         });
     }
 
-    fn apply_send_result(
+    pub(super) fn apply_send_result(
         &mut self,
         result: Result<crate::shell::runtime_data::SeatMessageResult, String>,
         run: RunId,
