@@ -1,8 +1,8 @@
 use super::take_read_hash;
 use crate::{Runtime, ShutdownMode, Store, ToolRegistration};
 use hull_core::{
-    ContentBlock, Generation, OwnerFence, ProjectId, RunContext, RunId, Scope, SeatId, TaskId,
-    ToolCall, ToolCallId, ToolOutcome,
+    ContentBlock, ProjectId, RunContext, RunId, Scope, SeatId, TaskId, ToolCall, ToolCallId,
+    ToolOutcome,
 };
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -44,7 +44,7 @@ async fn oversized_path_only_reads_continue_without_edit_authority() {
         run,
         TaskId::new(),
         Scope::new(project, None, None).unwrap(),
-        OwnerFence::new(seat, Generation::FIRST),
+        seat,
         vec![],
     );
 
