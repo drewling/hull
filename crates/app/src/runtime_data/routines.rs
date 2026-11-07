@@ -89,7 +89,7 @@ impl RuntimeProjectData {
         {
             let runtime = self.runtime.clone();
             self.executor
-                .spawn(async move { runtime.create_routine(input).await.map(|_| ()) })
+                .spawn(async move { runtime.create_routine(input).await })
                 .await
                 .map_err(|_| ProjectCommandError::ExecutorStopped)
                 .and_then(|result| result.map_err(ProjectCommandError::Runtime))
@@ -118,7 +118,7 @@ impl RuntimeProjectData {
         {
             let runtime = self.runtime.clone();
             self.executor
-                .spawn(async move { runtime.edit_routine(input).await.map(|_| ()) })
+                .spawn(async move { runtime.edit_routine(input).await })
                 .await
                 .map_err(|_| ProjectCommandError::ExecutorStopped)
                 .and_then(|result| result.map_err(ProjectCommandError::Runtime))
@@ -152,7 +152,6 @@ impl RuntimeProjectData {
                     runtime
                         .set_routine_paused(input)
                         .await
-                        .map(|_| ())
                         .map_err(ProjectCommandError::Runtime)
                 })
                 .await
@@ -188,7 +187,6 @@ impl RuntimeProjectData {
                     runtime
                         .delete_routine(input)
                         .await
-                        .map(|_| ())
                         .map_err(ProjectCommandError::Runtime)
                 })
                 .await
