@@ -1,6 +1,6 @@
 use crate::{
     NativeSearchContext, ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration,
-    tools::RuntimeTool,
+    tools::{RuntimeTool, tool_error},
 };
 use hull_core::{ContentBlock, ContentHash, ToolCall, ToolOutcome, ToolSchema};
 use hull_providers::ProviderError;
@@ -808,13 +808,6 @@ fn provider_error_reason(error: &ProviderError) -> &'static str {
         hull_providers::FailureKind::UnsupportedCapability => "native_search_unsupported",
         hull_providers::FailureKind::RateLimited => "rate_limited",
         _ => "provider_unavailable",
-    }
-}
-
-fn tool_error(code: &str, message: &str) -> ToolOutcome {
-    ToolOutcome::Error {
-        code: code.to_owned(),
-        message: message.to_owned(),
     }
 }
 

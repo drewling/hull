@@ -10,7 +10,9 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     DecisionReadContext, Runtime, RuntimeError,
-    tools::{RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration},
+    tools::{
+        RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration, tool_error,
+    },
 };
 
 const TOOL_NAME: &str = "todo";
@@ -329,18 +331,11 @@ where
     }
 }
 
-fn tool_error(code: &str, message: &str) -> ToolOutcome {
-    ToolOutcome::Error {
-        code: code.to_owned(),
-        message: message.to_owned(),
-    }
-}
-
 fn store_error(error: &StoreError) -> ToolOutcome {
     if matches!(error, StoreError::TodoPlanTooLarge) {
         return tool_error(
             "todo_plan_too_large",
-            &format!(
+            format!(
                 "The saved todo plan exceeds the {MAX_TODO_PLAN_SERIALIZED_BYTES}-byte safety limit."
             ),
         );
