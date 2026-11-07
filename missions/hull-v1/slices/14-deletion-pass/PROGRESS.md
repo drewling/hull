@@ -2,6 +2,7 @@
 
 Status: active. Target: 50k+ Rust lines removed.
 
+Context compaction Runtime tests are split into manual, retry and generation modules; behavior is unchanged.
 Latest quick count (2026-11-04 02:35Z, `git ls-files 'crates/*.rs' | xargs cat | wc -l` at `origin/staging` a341d15a0): 256,423 lines, about 30.8k below the 287,218 start. Refactor, test and perf PRs merged since 01:00Z net -5,741 (provider, app and store test cuts). The per-bucket table below is from 01:57Z.
 
 ## Current Rust line measurement (2026-11-04 01:57Z)
@@ -57,14 +58,17 @@ Buckets are non-overlapping and sum to the total. The tests bucket includes file
 - PR #1797 project-patch test cleanup: removed the test-only `plan_patch`, `apply_hunks`, and `join_added_lines` copies. The existing planner assertions now materialize output from production `spool_patch_after`, `write_hunks`, and `write_added_lines`; the public Runtime `project.apply_patch` acceptance coverage remains. PR checks passed formatting, diff hygiene, 543 Runtime unit tests, all runnable integration tests, and strict Runtime Clippy.
 - Runtime todo-store cleanup: removed the ignored `RunId` pass-through and no-op read from `run_todo_store_call`; the durable replacement input still carries its run ID, and cancellation/worker-drain coverage remains. Audited the other item 10 paths and retained distinct route validation, decision/artifact authorization, web-fetch SSRF protections, and private-artifact read/write/path-swap defenses. Runtime all-target tests, doc tests, fmt, diff hygiene, and strict Clippy pass.
   Host-context/config follow-through (this PR): `runtime_builder` initializes the project-context map empty, registration has one writer, and the per-project gate spans the root/idempotency check, MCP setup, and insertion. Removed `install_project_context`'s unreachable duplicate-root conflict/session-cleanup branch while retaining different-root rejection, lock-poison handling, and direct insertion. Route auth/timeout/OAuth provenance, MCP transport and secret checks, and project tool scope/schema behavior remain distinct. No further safe deletion was found in the reviewed host-config, tool-registration, or project-MCP parsing paths. `concurrent_project_context_registration_starts_one_mcp_child`, `cargo fmt --all -- --check`, `cargo clippy -p hull-runtime --all-targets -- -D warnings`, and `cargo test -p hull-runtime --all-targets` passed.
+- Host config module split (this PR): extracted project-context registration into `project_context.rs` and route configuration/runtime opening into `provider_routes.rs`. Existing tests and API paths are preserved; only module wiring and visibility changed.
 
 ## Batch 2 (est. lines)
 
-- [ ] 11. Decisions view, ui-impl-2 (3k; #1299 +35/-112, #1332 +26/-53, #1339 +17/-23. Combined +78/-188, net -110. No behavior tests were deleted; retry, draft, replay, and navigation coverage remains. The bulk/mirror tests cut remains open.)
+- [ ] 11. Decisions view, ui-impl-2 (3k; #1299 +35/-112, #1332 +26/-53, #1339 +17/-23. Combined +78/-188, net -110. No behavior tests were deleted; retry, draft, replay, and navigation coverage remains. The bulk/mirror tests cut remains open; pure move split of `detail.rs` in progress.
 - [x] 12. User model, core-app-split (8 Runtime lines removed: impossible evidence-set membership check after bounds-checked index mapping. The UI/parser audit found no further safe mirror cuts. Kept revision history, import limits, source eligibility, stale-write checks, persistence behavior, and UI interactions. No tests deleted.)
   - Verified 2026-11-06: `cargo fmt --all -- --check`, `git diff --check origin/staging...HEAD`, strict Runtime Clippy, and `cargo test -p hull-runtime --test runtime_acceptance user_model_rewrite` (1 passed).
 - [x] 13. Briefing, away, startup snapshot: the original audit found no safe briefing/startup production cut. #1223 removed the redundant away interval pre-scan, reviewed by core-qa. Follow-up in this PR removes per-effect identity lookups from the general briefing event fold. The separate tool-activity scan still resolves effect identity for dispatch and settlement events it counts. No tests were deleted. The full Store package tests, formatting, and strict Store Clippy passed.
 - [ ] 14. Project home and events, ui-impl (2k)
+  - [x] File split: `crates/app/src/shell/tests.rs` into behavior-based test modules (pure moves).
+  - [x] File split: `crates/app/src/routines_view/tests.rs` (pure moves, 2026-11-07). No behavior changed.
 - [x] 15. Store project and team plumbing, core-impl-3 (partial cut: removed unused project-mutation eviction-history tracking, 81 deletions, 3 additions, 78 net). Current-tree audit: Runtime retains portable project import/export and root validation in `crates/runtime/src/project_definition.rs`, team/pod workflows in `crates/runtime/src/team_composition.rs`, and project undo in `crates/runtime/src/project_undo.rs`. No further dead path is evidenced.
 - [x] 16. Provider auth adapters and tests, core-impl-3 (46 test-fixture lines removed in PRs #1267 and #1270. Current-tree review retains refresh/rotation, cross-process serialization, and secret-safe diagnostics. Coverage includes `refresh_waiter_uses_keychain_profile_rotated_by_another_process`, `separate_descriptors_serialize_on_the_same_credential_lock`, `lock_file_name_does_not_disclose_credential_reference`, and both OAuth safe-diagnostics tests. No further auth deletion is evidenced.)
 
@@ -79,6 +83,8 @@ Buckets are non-overlapping and sum to the total. The tests bucket includes file
 - [x] 23. Workflows and terminal modules, core-impl-3 (audited, 0 lines, terminal.rs gone in #1224)
 
 ## Batch 4 (est. lines)
+
+- [x] File split, core-impl-2: `crates/app/src/runtime_data/bootstrap/tests.rs` (pure moves, 2026-11-07).
 
 - [x] 27. Runtime inline tests in `todo.rs`, `web_fetch.rs`, and `ask_user.rs`, core-impl (audit complete 2026-11-06). Removed the ask-user host test's source-obligation and answer/continuation assertion block because `work_routing_acceptance::ask_user_generate_replay_records_one_decision_and_dispatches_one_continuation` proves source binding and blocking, replay idempotency, answering, and continuation dispatch; `automatic_answer_continuation` verifies the question and selected answer in provider context. Kept direct host-tool replay, canonical artifact authorization, invalid-attempt, and tamper checks. No safe duplicate was found in `todo.rs` or `web_fetch.rs`; durable todo, worker cancellation, SSRF, DNS pinning, redirect, output-bound, and fetch cancellation coverage remains. Workspace formatting, strict Runtime Clippy, all Runtime targets, and focused host-replay and public acceptance tests passed.
 
@@ -156,3 +162,4 @@ The earlier wording proposals for GOAL.md, PRODUCT.md and DECISIONS.md are rejec
 - [ ] R6. Completed-outcome landing and startup snapshots: core-impl-2, after the owner-generation and cancel cuts and the receipt cuts (active claim: core-app-split, 2026-11-06; R3 and R4 remain open, and startup recovery/retry projections still serve live reconciliation).
 
 - Send-path first cut (this PR): removed the CLI-only held-delivery record and `cli/held/*.json` artifact path, plus pipe-mode handling of a held result. Normal automatic CLI sends still create their task input and proceed; a paused or human-controlled CLI send now returns an explicit error without creating a task. CLI user sends no longer require generation or control-revision pins; compaction retains its generation fence. Runtime send unification and the app/store paths remain open. Workspace fmt, the focused paused-send regression, and strict Runtime Clippy passed.
+- [x] File split: `crates/app/src/transcript.rs` presentation/rendering moved to `crates/app/src/transcript/presentation.rs` (pure move; no behavior change).
