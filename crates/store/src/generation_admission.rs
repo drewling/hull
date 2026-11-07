@@ -1,8 +1,8 @@
 use super::{
     Actor, AggregateId, ArtifactRef, AttemptId, CommandId, CommitReceipt, ContentHash, DomainEvent,
-    Generation, Message, OwnerFence, ProjectId, RunContext, RunId, RunState, Scope, SeatId,
+    Message, ProjectId, RunContext, RunId, RunState, Scope, SeatId,
     SourceRevision, Store, StoreError, TaskId, Timestamp, TransactionBehavior, WakeId,
-    append_event, current_human_control_revision, execution, is_unexpired, load_run_context,
+    append_event, current_human_control_revision, execution, load_run_context,
     params, parse_id, payload_hash, replay_receipt, routine, save_receipt, seat_view,
 };
 use rusqlite::OptionalExtension;
@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 pub struct GeneratePayloadHashV1(pub ContentHash);
 
 /// Durable result of a Generate admission. Exact command replays return the original run context
-/// and receipt with `newly_admitted` false, without changing owner generation.
+/// and receipt with `newly_admitted` false.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GenerateAdmission {
     pub receipt: CommitReceipt,
@@ -132,8 +132,6 @@ impl Store {
         scope: &Scope,
         sources: Vec<SourceRevision>,
         owner: SeatId,
-        holder: &str,
-        expires_at: Timestamp,
         control: GenerateSeatModelControl<'_>,
     ) -> Result<GenerateAdmission, StoreError> {
         self.admit_generate_inner(
@@ -145,8 +143,6 @@ impl Store {
             scope,
             sources,
             owner,
-            holder,
-            expires_at,
             control.wake,
             Some(control.selection),
             control.initial_user_turn,
@@ -168,8 +164,6 @@ impl Store {
         scope: &Scope,
         sources: Vec<SourceRevision>,
         owner: SeatId,
-        holder: &str,
-        expires_at: Timestamp,
         initial_user_turn: &Message,
     ) -> Result<GenerateAdmission, StoreError> {
         self.admit_generate_inner(
@@ -181,26 +175,22 @@ impl Store {
             scope,
             sources,
             owner,
-            holder,
-            expires_at,
             None,
             None,
             Some(initial_user_turn),
         )
     }
 
-    /// Atomically admits a provider Generate command, pinning its source and acquiring owner
-    /// generation only for the first matching command ID and versioned payload hash.
+    /// Atomically admits a provider Generate command, pinning its source for the owning seat.
     ///
     /// `payload_hash` must be the SHA-256 digest of the canonical full external Generate payload
     /// (run, attempt, task, scope, owner, route, route source, messages, and output limit). Exact
-    /// retries return the original receipt and persisted context without acquiring a lease.
+    /// retries return the original receipt and persisted context.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::CommandPayloadConflict`] when the command ID is reused with different
-    /// payload data, [`StoreError::StaleFence`] when the seat has a live lease, or a typed
-    /// validation/database error when the run cannot be admitted.
+    /// payload data, or a typed validation/database error when the run cannot be admitted.
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub fn admit_generate(
         &self,
@@ -212,8 +202,6 @@ impl Store {
         scope: &Scope,
         sources: Vec<SourceRevision>,
         owner: SeatId,
-        holder: &str,
-        expires_at: Timestamp,
     ) -> Result<GenerateAdmission, StoreError> {
         self.admit_generate_inner(
             command_id,
@@ -224,8 +212,6 @@ impl Store {
             scope,
             sources,
             owner,
-            holder,
-            expires_at,
             None,
             None,
             None,
@@ -235,8 +221,7 @@ impl Store {
     /// Admits generation and consumes the wake atomically with the run admission.
     ///
     /// # Errors
-    /// Returns [`StoreError::OwnerBusy`] when the target seat has an active owner; the wake remains
-    /// pending. Also returns an error if the wake, task input pin, project, or automatic admission
+    /// Returns an error if the wake, task input pin, project, or automatic admission
     /// state is stale or ineligible, or if the command conflicts or persistence fails.
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub fn admit_wake_generate(
@@ -249,8 +234,6 @@ impl Store {
         scope: &Scope,
         sources: Vec<SourceRevision>,
         owner: SeatId,
-        holder: &str,
-        expires_at: Timestamp,
         held: &WakeGenerateAdmission,
     ) -> Result<GenerateAdmission, StoreError> {
         self.admit_generate_inner(
@@ -262,8 +245,6 @@ impl Store {
             scope,
             sources,
             owner,
-            holder,
-            expires_at,
             Some(held),
             None,
             None,
@@ -281,8 +262,6 @@ impl Store {
         scope: &Scope,
         sources: Vec<SourceRevision>,
         owner: SeatId,
-        holder: &str,
-        expires_at: Timestamp,
         wake: Option<&WakeGenerateAdmission>,
         seat_model_admission: Option<&super::SeatModelAdmission>,
         initial_user_turn: Option<&Message>,
@@ -327,10 +306,6 @@ impl Store {
                 attempt,
                 newly_admitted: false,
             });
-        }
-
-        if expires_at.as_utc() <= chrono::Utc::now() {
-            return Err(StoreError::StaleFence);
         }
 
         seat_view::ensure_automatic_admission(
@@ -421,55 +396,15 @@ impl Store {
             )?;
         }
 
-        let fence = {
-            let existing_lease: Option<(i64, String)> = transaction
-                .query_row(
-                    "SELECT generation, expires_at FROM owner_leases WHERE seat_id=?1",
-                    [owner.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()?;
-            let generation = match existing_lease {
-                Some((_generation, expiry)) if is_unexpired(&expiry, chrono::Utc::now()) => {
-                    return Err(if wake.is_some() {
-                        StoreError::OwnerBusy
-                    } else {
-                        StoreError::StaleFence
-                    });
-                }
-                Some((generation, _)) => {
-                    generation.checked_add(1).ok_or(StoreError::StaleFence)?
-                }
-                None => 1,
-            };
-            let generation_value =
-                u64::try_from(generation).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-            let fence = OwnerFence::new(
-                owner,
-                Generation::new(generation_value).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-            );
-            transaction.execute(
-                "INSERT INTO owner_leases(seat_id,generation,holder,expires_at) VALUES(?1,?2,?3,?4) ON CONFLICT(seat_id) DO UPDATE SET generation=excluded.generation, holder=excluded.holder, expires_at=excluded.expires_at",
-                params![
-                    owner.to_string(),
-                    generation,
-                    holder,
-                    expires_at.as_utc().to_rfc3339(),
-                ],
-            )?;
-            fence
-        };
-
         let context = RunContext::new(run, task, *scope, owner, sources);
         transaction.execute(
-            "INSERT INTO runs(id,project_id,task_id,context_json,state,owner_seat,owner_generation,source_queue_item_id,human_control_revision) VALUES(?1,?2,?3,?4,'running',?5,?6,?7,?8)",
+            "INSERT INTO runs(id,project_id,task_id,context_json,state,owner_seat,source_queue_item_id,human_control_revision) VALUES(?1,?2,?3,?4,'running',?5,?6,?7)",
             params![
                 run.to_string(),
                 scope.project().to_string(),
                 task.to_string(),
                 serde_json::to_string(&context)?,
                 owner.to_string(),
-                i64::try_from(fence.generation.get()).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                 source_queue_item.map(|item| item.to_string()),
                 i64::try_from(human_control_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
             ],

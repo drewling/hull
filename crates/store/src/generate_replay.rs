@@ -1,10 +1,10 @@
 use super::{
     AttemptAdmission, AttemptId, AttemptRouteSnapshot, CommitReceipt, GenerateAdmission,
-    GeneratePayloadHashV1, InterruptedRunDecisionLink, OwnerFence, RunId, Store, StoreError,
+    GeneratePayloadHashV1, InterruptedRunDecisionLink, RunId, Store, StoreError,
     TransactionBehavior, load_run_context, parse_id, payload_hash, replay_receipt,
-    start_attempt_in_transaction, validate_run_owner_fence_for_attempt_start,
+    start_attempt_in_transaction, validate_run_owner_for_attempt_start,
 };
-use hull_core::CommandId;
+use hull_core::{CommandId, SeatId};
 use rusqlite::params;
 
 fn retry_receipt_hash(
@@ -39,7 +39,7 @@ impl Store {
         run: RunId,
         attempt: AttemptId,
         route: &AttemptRouteSnapshot,
-        fence: OwnerFence,
+        owner: SeatId,
     ) -> Result<CommitReceipt, StoreError> {
         self.admit_interrupted_generate_pinned(
             command_id,
@@ -47,7 +47,7 @@ impl Store {
             run,
             attempt,
             route,
-            fence,
+            owner,
             None,
         )
     }
@@ -65,7 +65,7 @@ impl Store {
         pin: &InterruptedRunDecisionLink,
         attempt: AttemptId,
         route: &AttemptRouteSnapshot,
-        fence: OwnerFence,
+        owner: SeatId,
     ) -> Result<CommitReceipt, StoreError> {
         self.admit_interrupted_generate_pinned(
             command_id,
@@ -73,7 +73,7 @@ impl Store {
             pin.run,
             attempt,
             route,
-            fence,
+            owner,
             Some(pin),
         )
     }
@@ -86,7 +86,7 @@ impl Store {
         run: RunId,
         attempt: AttemptId,
         route: &AttemptRouteSnapshot,
-        fence: OwnerFence,
+        owner: SeatId,
         pin: Option<&InterruptedRunDecisionLink>,
     ) -> Result<CommitReceipt, StoreError> {
         let receipt_hash = retry_receipt_hash(external_payload_hash, pin, true)?;
@@ -120,7 +120,7 @@ impl Store {
                 return Err(StoreError::InvalidTransition);
             }
             let (_, retrying_interrupted_run) =
-                validate_run_owner_fence_for_attempt_start(&transaction, run, fence)?;
+                validate_run_owner_for_attempt_start(&transaction, run, owner)?;
             if !retrying_interrupted_run {
                 return Err(StoreError::InvalidTransition);
             }
@@ -131,7 +131,7 @@ impl Store {
                 attempt,
                 route,
                 AttemptAdmission {
-                    fence,
+                    owner,
                     initial_dispatch_certainty: Some("not_dispatched"),
                 },
                 &receipt_hash,

@@ -119,10 +119,10 @@ pub(crate) use receipts::{
 pub(crate) use run_state::{
     attempt_state_text, is_queue_less_execution_task, load_run_context, load_unsettled_effects,
     parse_attempt_state, parse_effect_state, parse_run_state, run_state_text,
-    validate_completed_outcome_attempt_fence, validate_run_attempt_fence,
+    validate_completed_outcome_attempt_owner, validate_run_attempt_fence,
     validate_run_attempt_owner, validate_run_owner, validate_run_owner_fence,
-    validate_run_owner_fence_for_attempt_start, validate_run_recovery_fence,
-    validate_run_terminal_fence,
+    validate_run_owner_for_attempt_start, validate_run_recovery_owner,
+    validate_run_terminal_owner,
 };
 pub(crate) use work_validation::{
     increment_work_revision, insert_work_evidence, load_work_artifacts, parse_queue_item_state,
@@ -665,7 +665,7 @@ pub enum WakeState {
 
 #[derive(Clone, Copy)]
 struct AttemptAdmission {
-    fence: OwnerFence,
+    owner: SeatId,
     initial_dispatch_certainty: Option<&'static str>,
 }
 

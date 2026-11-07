@@ -282,8 +282,8 @@ fn seed_recovery_history(
             };
             transaction
                 .execute(
-                    "INSERT INTO runs(id,project_id,task_id,context_json,state,owner_seat,owner_generation)
-                     VALUES(?1,?2,?3,?4,?5,?6,?7)",
+                    "INSERT INTO runs(id,project_id,task_id,context_json,state,owner_seat)
+                     VALUES(?1,?2,?3,?4,?5,?6)",
                     params![
                         run.to_string(),
                         project.to_string(),
@@ -291,7 +291,6 @@ fn seed_recovery_history(
                         serde_json::to_string(&context).unwrap(),
                         state,
                         seat.to_string(),
-                        1_i64,
                     ],
                 )
                 .unwrap();
