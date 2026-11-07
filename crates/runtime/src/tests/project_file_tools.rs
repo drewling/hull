@@ -372,7 +372,7 @@ async fn seed_project_mutation_conflict_run(
                     ContentHash::sha256(b"fixture route"),
                 )],
             );
-            store.begin_run(CommandId::new(), context.clone())?;
+            store.begin_run(context.clone())?;
             let source_revision = SourceRevision::new(
                 ProjectRelativePath::new("route.toml").unwrap(),
                 ContentHash::sha256(b"fixture route"),
@@ -430,26 +430,22 @@ async fn stale_project_write_hash_does_not_install_or_leave_a_snapshot() {
         b"current"
     );
 
-    let fence = context.owner;
     let snapshots = runtime
-        .store_call(move |store| store.project_mutation_snapshots(project, run, seat, 1, fence))
+        .store_call(move |store| store.project_mutation_snapshots(project, run, seat, 1))
         .await
         .unwrap();
     assert_eq!(snapshots, Vec::new());
     runtime
-        .store_call({
-            let holder = "project-mutation-conflict-test".to_owned();
-            move |store| {
-                store.transition_attempt(
-                    CommandId::new(),
-                    run,
-                    attempt,
-                    AttemptState::Completed,
-                    context.owner,
-                )?;
-                store.transition_run(CommandId::new(), run, RunState::Completed, context.owner)?;
-                store.release_owner(project, context.owner, &holder)
-            }
+        .store_call(move |store| {
+            store.transition_attempt(
+                CommandId::new(),
+                run,
+                attempt,
+                AttemptState::Completed,
+                context.owner,
+            )?;
+            store.transition_run(CommandId::new(), run, RunState::Completed, context.owner)?;
+            Ok(())
         })
         .await
         .unwrap();
