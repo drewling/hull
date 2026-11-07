@@ -2,6 +2,7 @@ use super::*;
 use crate::adapters::oauth_callback::parse_callback;
 use futures_util::StreamExt;
 use keyring_core::{api::CredentialStore, mock};
+use std::collections::HashMap;
 use std::sync::{
     Mutex,
     atomic::{AtomicBool, Ordering},
