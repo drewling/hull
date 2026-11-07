@@ -305,13 +305,8 @@ async fn held_human_control_prevents_an_open_todo_nudge_dispatch() {
         run_unfinished_plan_fixture().await;
     let calls_before_hold = provider.calls.load(Ordering::SeqCst);
     let messages_before_hold = provider.observed_messages.lock().unwrap().clone();
-    let holder = "todo-nudge-human-control".to_owned();
     let expiry =
         hull_core::Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(300));
-    let owner = runtime
-        .acquire_owner(project, seat, holder.clone(), expiry)
-        .await
-        .unwrap();
     runtime
         .set_human_control_lease(
             CommandId::new(),
@@ -321,15 +316,11 @@ async fn held_human_control_prevents_an_open_todo_nudge_dispatch() {
             Some(crate::HumanControlLease {
                 project,
                 seat,
-                generation: owner.fence.generation,
+                generation: hull_core::Generation::FIRST,
                 control_revision: 1,
                 expires_at: expiry,
             }),
         )
-        .await
-        .unwrap();
-    runtime
-        .release_owner(project, owner.fence, holder)
         .await
         .unwrap();
 
