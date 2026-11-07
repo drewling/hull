@@ -143,6 +143,7 @@ Advisory only. This audit changes no code or authority document and is not autho
 
 ### Recovery and consistency boundaries
 
+- Store routine read methods moved into a separate module without behavior changes.
 - Project Home active-work seat snapshot handling is split into its own module without behavior changes.
 - Away briefing rendering is split into its own module without behavior changes.
 - Project Home tests are moved into a separate module without behavior changes.
