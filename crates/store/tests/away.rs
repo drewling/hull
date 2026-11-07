@@ -171,7 +171,7 @@ fn seed_decision(
         .create_decision(CreateDecisionInput {
             command_id: CommandId::new(),
             actor: Actor::Seat(requester),
-            owner: owner,
+            owner,
             request,
         })
         .unwrap();

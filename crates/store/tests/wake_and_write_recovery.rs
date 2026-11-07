@@ -149,6 +149,7 @@ fn checked_dormancy_rechecks_snapshot_cursor_and_live_blockers() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let seat = SeatId::new();
+    super::ensure_test_seat(&store, project, seat).unwrap();
     let (task, _) = create_task(&store, project, seat);
     let context = RunContext::new(
         RunId::new(),
@@ -297,6 +298,8 @@ fn only_due_retry_wakes_block_dormancy() {
     let project = create_project(&store);
     let source_seat = SeatId::new();
     let target_seat = SeatId::new();
+    super::ensure_test_seat(&store, project, source_seat).unwrap();
+    super::ensure_test_seat(&store, project, target_seat).unwrap();
     let (task, source_item) = create_task(&store, project, source_seat);
     store
         .handoff(

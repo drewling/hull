@@ -149,8 +149,8 @@ fn seat_evidence_uses_membership_without_owner_generation() {
         .unwrap();
     let expected_state = enable_learning(&fixture);
     let source = source(&fixture, ModelSourceId::new());
-    let seat_event_episode =
-        seat_episode(&fixture, &source, Actor::Seat(seat), fixture.origin_event);
+    let origin_event = completed_attempt_event_for_seat(&fixture, seat);
+    let seat_event_episode = seat_episode(&fixture, &source, Actor::Seat(seat), origin_event);
 
     let accepted = fixture
         .store
@@ -165,6 +165,10 @@ fn seat_evidence_uses_membership_without_owner_generation() {
         })
         .unwrap();
     assert!(accepted.first_cursor.is_some());
+    let accepted_snapshot = fixture
+        .store
+        .user_model_snapshot(fixture.model, fixture.scope.clone())
+        .unwrap();
 
     let outsider = SeatId::new();
     let rejected = fixture.store.record_evidence(RecordEvidenceInput {
@@ -181,13 +185,13 @@ fn seat_evidence_uses_membership_without_owner_generation() {
             fixture.origin_event,
         ),
     });
-    assert!(matches!(rejected, Err(StoreError::UserModelNotAuthorized)));
+    assert!(matches!(rejected, Err(StoreError::SeatNotFound)));
     let unchanged = fixture
         .store
         .user_model_snapshot(fixture.model, fixture.scope.clone())
         .unwrap();
-    assert_eq!(unchanged.evidence_cursor, EvidenceCursor::new(1));
-    assert_eq!(unchanged.state_revision, expected_state);
+    assert_eq!(unchanged.evidence_cursor, accepted_snapshot.evidence_cursor);
+    assert_eq!(unchanged.state_revision, accepted_snapshot.state_revision);
 }
 
 #[test]
