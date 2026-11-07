@@ -266,3 +266,164 @@ fn focused_row_enter_shows_approval_confirmation_before_submission(
     );
     assert!(window.update(|window, cx| view.read(cx).row_focus_handle.is_focused(window)));
 }
+
+#[gpui::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "Exercises the answer-choice keyboard, draft, and submission-source behavior in one flow."
+)]
+fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use crate::shell::runtime_data::RuntimeProjectData;
+    use hull_core::{CommandId, DecisionResponsePayload, DecisionValue, ProjectId};
+    use hull_runtime::{DecisionInboxFilter, Runtime, RuntimeCommand, Store};
+
+    test_cx.executor().allow_parking();
+    test_cx.update(gpui_kit::init);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+
+    let root = tempfile::tempdir().expect("test data directory");
+    let project = ProjectId::new();
+    let runtime = Runtime::new(
+        Store::open(root.path().join("inbox-choice.sqlite")).expect("test store"),
+        root.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .expect("test runtime");
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test executor");
+    executor
+        .block_on(runtime.submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "Inbox choice test".into(),
+            root: Some(root.path().to_owned()),
+        }))
+        .expect("test project");
+    let data = RuntimeProjectData::for_test(
+        runtime,
+        executor.handle().clone(),
+        project,
+        "Inbox choice test",
+    );
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        DecisionsView::new(data, DecisionInboxFilter::WaitingOnYou, window, cx)
+    });
+
+    let (decision, option) = window.update(|window, cx| {
+        let decision = view.update(cx, |view, cx| {
+            view.load_task = None;
+            let (mut snapshot, _) = crate::decisions::tests::fixture();
+            snapshot.request.scope =
+                hull_core::Scope::new(project, None, None).expect("project scope");
+            let decision = snapshot.request.id;
+            let option = snapshot.request.response_options[0].id;
+            view.state.rows = vec![snapshot];
+            view.state.authorized_projects = vec![project];
+            view.state.status = crate::decisions::InboxStatus::Ready;
+            view.state.inbox_count = crate::decisions::InboxCountState::Ready(1);
+            assert!(view.state.select(Some(decision)));
+            view.detail_open = true;
+            view.choice_focus_handle.focus(window, cx);
+            (decision, option)
+        });
+        window.draw(cx).clear(cx);
+        decision
+    });
+
+    window.simulate_keystrokes("cmd-enter");
+    let unselected = window.update(|_, cx| {
+        let view = view.read(cx);
+        (
+            view.state.answer_status.clone(),
+            view.state.pending_answer.is_none(),
+            view.state.answer_in_flight,
+            view.choice_selection,
+        )
+    });
+    assert_eq!(
+        unselected,
+        (Some("Choose an answer".to_owned()), true, false, None)
+    );
+
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.editor.read(cx).focus_handle(cx).focus(window, cx);
+        });
+    });
+    window.simulate_keystrokes("x");
+    let initial_edit = window.update(|_, cx| {
+        let view = view.read(cx);
+        (view.state.draft.clone(), view.state.answer_status.clone())
+    });
+    assert_eq!(initial_edit, ("x".into(), None));
+
+    let draft = "Unsent custom draft".to_owned();
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.editor.update(cx, |editor, cx| {
+                editor.set_value(draft.clone(), window, cx);
+            });
+            view.state.draft.clone_from(&draft);
+            view.select_answer_choice(decision, 0, window, cx);
+            assert_eq!(view.state.draft, draft);
+            assert_eq!(view.editor.read(cx).value(), draft);
+            assert_eq!(view.choice_selection, Some((decision, 0)));
+        });
+    });
+
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.editor.read(cx).focus_handle(cx).focus(window, cx);
+        });
+    });
+    window.simulate_keystrokes("y");
+    let edited = window.update(|_, cx| {
+        let view = view.read(cx);
+        (
+            view.state.draft.clone(),
+            view.selected_answer_choice(),
+            view.choice_selection,
+        )
+    });
+    assert_ne!(edited.0, draft);
+    assert!(edited.0.contains('y'));
+    assert!(edited.1.is_none());
+    assert!(edited.2.is_none());
+
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let (_, custom_payload) = manual_answer_payload(
+                &view.state.selected().expect("selected question").request,
+                &view.state.draft,
+            )
+            .expect("edited draft is a valid custom answer");
+            assert_eq!(
+                custom_payload,
+                DecisionResponsePayload::Choose {
+                    value: DecisionValue::Text(view.state.draft.clone()),
+                }
+            );
+
+            view.select_answer_choice(decision, 0, window, cx);
+            assert_eq!(view.state.draft, edited.0);
+            view.answer_footer(cx);
+            let pending = view
+                .state
+                .pending_answer
+                .as_ref()
+                .expect("selected preset is submitted");
+            assert_eq!(pending.answer.selected_option, option);
+            assert_eq!(
+                pending.answer.payload,
+                DecisionResponsePayload::Choose {
+                    value: DecisionValue::Text("Keep".into()),
+                }
+            );
+        });
+    });
+}

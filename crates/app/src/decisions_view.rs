@@ -309,6 +309,9 @@ impl DecisionsView {
             if matches!(event, InputEvent::Change) {
                 this.state.draft = editor.read(cx).value().to_string();
                 this.choice_selection = None;
+                if this.state.answer_status.as_deref() == Some(answer::CHOOSE_ANSWER_HINT) {
+                    this.state.answer_status = None;
+                }
                 this.invalidate_answer_voice(cx);
                 cx.notify();
             }
