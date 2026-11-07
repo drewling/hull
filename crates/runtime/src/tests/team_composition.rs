@@ -1,6 +1,8 @@
 use super::*;
 use hull_core::{MissionId, SliceId};
 
+#[path = "team_composition/create_seat_instructions.rs"]
+mod create_seat_instructions;
 #[path = "team_composition/lead_capabilities.rs"]
 mod lead_capabilities;
 #[path = "team_composition/roster_cursor.rs"]
@@ -404,9 +406,6 @@ fn team_tools(project: ProjectId) -> Vec<ToolRegistration> {
         ToolRegistration::project_read_seat_plan(project),
     ]
 }
-
-#[path = "team_composition/instructions_path.rs"]
-mod instructions_path;
 
 async fn assert_project_mission_created(
     runtime: &Runtime,
