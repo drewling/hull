@@ -1,5 +1,50 @@
 use super::*;
 
+#[test]
+fn unavailable_model_route_blocks_explicit_run_now_but_not_auto_or_routines() {
+    assert_eq!(
+        unavailable_model_send_blocker(ModelChipState::Unavailable, false, true),
+        Some(MODEL_ROUTE_UNAVAILABLE_MESSAGE)
+    );
+    assert_eq!(
+        unavailable_model_send_blocker(ModelChipState::Unavailable, false, false),
+        None
+    );
+    assert_eq!(
+        unavailable_model_send_blocker(ModelChipState::Unavailable, true, true),
+        None
+    );
+    assert_eq!(
+        unavailable_model_send_blocker(ModelChipState::Ready, false, true),
+        None
+    );
+    assert_eq!(
+        unavailable_model_send_blocker(ModelChipState::Loading, false, true),
+        None
+    );
+}
+
+#[gpui::test]
+fn example_fills_the_selected_project_draft(test_cx: &mut gpui::TestAppContext) {
+    test_cx.update(gpui_kit::init);
+    let (_root, _executor, data) = close_test_data();
+    let project = data.project();
+    let (harness, window) = close_test_harness(test_cx, &data);
+    let composer = window.update(|_, cx| harness.read(cx).composer.clone());
+
+    window.update(|window, cx| {
+        composer.update(cx, |composer, cx| {
+            composer.status.selected_project = Some(project);
+            composer.fill_example("Fix a bug", window, cx);
+            assert_eq!(composer.editor.read(cx).value(), "Fix a bug");
+            let draft = composer.drafts.get(&project).expect("selected draft");
+            assert_eq!(draft.ask, "Fix a bug");
+            assert!(draft.command_instruction.is_none());
+            assert!(!composer.status.submitting);
+        });
+    });
+}
+
 pub(super) struct ComposerCloseHarness {
     shell: Entity<AppShell>,
     pub(super) composer: Entity<NewWorkComposer>,

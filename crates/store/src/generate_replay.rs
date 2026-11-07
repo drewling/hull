@@ -13,11 +13,10 @@ fn retry_receipt_hash(
     dispatch_tracking: bool,
 ) -> Result<hull_core::ContentHash, StoreError> {
     match pin {
-        Some(pin) if dispatch_tracking => payload_hash(
+        Some(pin) => payload_hash(
             "runtime.retry_decision.dispatch_tracked.v1",
             &(payload, pin),
         ),
-        Some(pin) => payload_hash("runtime.retry_decision.v1", &(payload, pin)),
         None if dispatch_tracking => payload_hash("runtime.generate.dispatch_tracked.v1", payload),
         None => payload_hash("runtime.generate.v1", payload),
     }
@@ -179,20 +178,6 @@ impl Store {
         external_payload_hash: &GeneratePayloadHashV1,
     ) -> Result<Option<GenerateAdmission>, StoreError> {
         self.replay_generate_pinned(command_id, external_payload_hash, None, true)
-    }
-
-    /// Replays an exact decision retry before inspecting current stop or provider configuration.
-    ///
-    /// # Errors
-    /// Returns a command payload conflict when any pin field or payload differs from the receipt,
-    /// or a database/record error if persisted replay data cannot be read.
-    pub fn replay_generate_for_decision(
-        &self,
-        command_id: CommandId,
-        external_payload_hash: &GeneratePayloadHashV1,
-        pin: &InterruptedRunDecisionLink,
-    ) -> Result<Option<GenerateAdmission>, StoreError> {
-        self.replay_generate_pinned(command_id, external_payload_hash, Some(pin), false)
     }
 
     /// Replays an exact dispatch-instrumented decision retry before current configuration checks.
