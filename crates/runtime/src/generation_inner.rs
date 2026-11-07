@@ -11,6 +11,7 @@ use super::{
 use std::sync::atomic::Ordering;
 
 mod context;
+mod model_call;
 mod setup;
 
 impl Runtime {
@@ -421,79 +422,53 @@ impl Runtime {
                             break 'generation_turns;
                         }
                     }
-                    let dispatch_certainty = completed_landing.map_or(
-                        crate::dispatch_certainty::DispatchCertainty::Track,
-                        |(completion_command_id, outcome_revision)| {
-                            crate::dispatch_certainty::DispatchCertainty::CompletedWorkLanding {
-                                completion_command_id,
-                                outcome_revision,
-                            }
-                        },
-                    );
                     let request_tool_names = call_tools
                         .iter()
                         .map(|tool| tool.name.clone())
                         .collect::<Vec<_>>();
-                    let turn = self
-                        .run_provider(
+                    let turn = match model_call::run(
+                        self,
+                        model_call::ProviderCallInput {
                             run,
                             attempt,
-                            route.clone(),
-                            provider.adapter.clone(),
-                            conversation.clone(),
-                            call_tools.clone(),
-                            call_output_tokens,
+                            route: &route,
+                            adapter: &provider.adapter,
+                            conversation: &conversation,
+                            tools: &call_tools,
+                            max_output_tokens: call_output_tokens,
                             effort,
-                            cancellation.clone(),
-                            true,
-                            crate::dispatch_certainty::ProviderDispatchContext::Store {
-                                project,
-                                seat: owner,
-                                fence: lease.fence,
-                                certainty: dispatch_certainty,
-                            },
-                            call_kind != turn_loop::CallKind::Landing,
-                        )
-                        .await;
-                    let turn = match turn {
-                        Ok(turn) => turn,
-                        Err((error, partial)) => {
-                            let partial = *partial;
-                            let activity_started = partial.activity_started;
-                            generation_activity_started |= activity_started;
-                            generation_tool_activity_started |= partial.tool_activity_started;
-                            let retryable_context_error = matches!(
-                                &error,
-                                RuntimeError::Provider(provider_error)
-                                    if provider_error.failure_kind()
-                                        == hull_providers::FailureKind::ContextWindowExceeded
-                            );
-                            final_text = partial.text;
-                            every_provider_turn_reported_usage &= partial.tokens.is_some();
-                            usage_aggregation_overflowed |=
-                                usage_counts_overflow(tokens.as_ref(), partial.tokens.as_ref());
-                            tokens = merge_usage(tokens, partial.tokens);
-                            if retryable_context_error
-                                && completed_landing.is_none()
-                                && !context_window_retry_used
-                                && !generation_activity_started
-                            {
-                                context_window_retry_used = true;
-                                context_window_retry_pending = true;
-                                context_window_retry_original = Some(error);
-                                retry_call_kind = Some(call_kind);
-                                continue 'generation_turns;
-                            }
+                            cancellation: &cancellation,
+                            project,
+                            owner,
+                            fence: lease.fence,
+                            call_kind,
+                            completed_landing,
+                        },
+                        model_call::ProviderCallState {
+                            final_text: &mut final_text,
+                            tokens: &mut tokens,
+                            usage_aggregation_overflowed: &mut usage_aggregation_overflowed,
+                            every_provider_turn_reported_usage:
+                                &mut every_provider_turn_reported_usage,
+                            generation_activity_started: &mut generation_activity_started,
+                            generation_tool_activity_started: &mut generation_tool_activity_started,
+                            context_window_retry_used: &mut context_window_retry_used,
+                            context_window_retry_pending: &mut context_window_retry_pending,
+                            context_window_retry_original: &mut context_window_retry_original,
+                            retry_call_kind: &mut retry_call_kind,
+                        },
+                    )
+                    .await
+                    {
+                        model_call::ProviderCallOutcome::Turn(turn) => turn,
+                        model_call::ProviderCallOutcome::Retry => {
+                            continue 'generation_turns;
+                        }
+                        model_call::ProviderCallOutcome::Failed(error) => {
                             provider_error = Some(error);
                             break;
                         }
                     };
-                    generation_activity_started |= turn.activity_started;
-                    generation_tool_activity_started |= turn.tool_activity_started;
-                    every_provider_turn_reported_usage &= turn.tokens.is_some();
-                    usage_aggregation_overflowed |=
-                        usage_counts_overflow(tokens.as_ref(), turn.tokens.as_ref());
-                    tokens = merge_usage(tokens, turn.tokens);
                     if call_kind == turn_loop::CallKind::Landing {
                         if !turn.tool_calls.is_empty() {
                             let notice = if completed_work_landing_turn {
