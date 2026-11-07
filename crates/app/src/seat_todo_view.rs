@@ -935,6 +935,14 @@ mod tests {
             plan_summary(&plan),
             ("1 of 3 done · Wait for approval".to_owned(), false)
         );
+
+        let mut blocked_before_active = plan;
+        blocked_before_active.items[1].status = TodoStatus::Pending;
+        blocked_before_active.items[2].status = TodoStatus::InProgress;
+        assert_eq!(
+            plan_summary(&blocked_before_active),
+            ("1 of 3 done · Wait for approval".to_owned(), false)
+        );
     }
 
     #[test]
