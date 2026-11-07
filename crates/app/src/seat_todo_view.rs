@@ -8,7 +8,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::scroll::ScrollableElement;
 use gpui_component::{Icon, Sizable, h_flex};
 use gpui_kit::assets::IconName;
-use hull_core::{TodoItem, TodoPlan, TodoStatus};
+use hull_core::{AttentionReason, SeatAttention, TodoItem, TodoPlan, TodoStatus};
 
 use crate::{
     seat_view::SeatViewTarget,
@@ -31,12 +31,14 @@ pub(crate) struct SeatTodoView {
     load_task: Option<Task<()>>,
     load_generation: u64,
     cue_measure_scheduled: bool,
+    attention: SeatAttention,
 }
 
 impl SeatTodoView {
     pub(crate) fn new(
         data: RuntimeProjectData,
         target: SeatViewTarget,
+        attention: SeatAttention,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -52,6 +54,7 @@ impl SeatTodoView {
             load_task: None,
             load_generation: 0,
             cue_measure_scheduled: false,
+            attention,
         };
         view.load(cx);
         view
@@ -61,13 +64,19 @@ impl SeatTodoView {
         &mut self,
         data: RuntimeProjectData,
         target: SeatViewTarget,
+        attention: SeatAttention,
         cx: &mut Context<Self>,
     ) {
         if self.target == target {
+            if self.attention != attention {
+                self.attention = attention;
+                cx.notify();
+            }
             return;
         }
         self.data = data;
         self.target = target;
+        self.attention = attention;
         self.state = TodoPlanLoadState::Loading;
         self.expanded = false;
         self.has_completed_initial_load = false;
@@ -142,12 +151,25 @@ impl SeatTodoView {
     }
 
     fn render_header(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let (summary, error) = match &self.state {
-            TodoPlanLoadState::Loading => ("Loading saved steps…".to_owned(), None),
-            TodoPlanLoadState::Failed(error) => (String::new(), Some(error)),
-            TodoPlanLoadState::Ready(plan) => (plan_summary(plan), None),
+        let (summary, error, waiting) = match &self.state {
+            TodoPlanLoadState::Loading => ("Loading saved steps…".to_owned(), None, false),
+            TodoPlanLoadState::Failed(error) => (String::new(), Some(error), false),
+            TodoPlanLoadState::Ready(plan) => (
+                plan_summary(plan, seat_needs_restart(self.attention)),
+                None,
+                plan_waits_for_restart(plan, seat_needs_restart(self.attention)),
+            ),
         };
-        let summary_color = error.map_or(self.theme.text_muted, |_| self.theme.status_error);
+        let summary_color = error.map_or_else(
+            || {
+                if waiting {
+                    self.theme.status_waiting
+                } else {
+                    self.theme.text_muted
+                }
+            },
+            |_| self.theme.status_error,
+        );
         let refresh = matches!(&self.state, TodoPlanLoadState::Failed(_))
             .then(|| self.render_plan_refresh(cx));
         h_flex()
@@ -327,6 +349,15 @@ impl SeatTodoView {
     }
 }
 
+fn seat_needs_restart(attention: SeatAttention) -> bool {
+    matches!(
+        attention,
+        SeatAttention::NeedsAttention {
+            reason: AttentionReason::Stale
+        }
+    )
+}
+
 impl Render for SeatTodoView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if matches!(&self.state, TodoPlanLoadState::Ready(plan) if plan.items.is_empty()) {
@@ -366,7 +397,7 @@ fn render_plan(plan: &TodoPlan, theme: &Theme) -> impl IntoElement {
     content
 }
 
-pub(crate) fn plan_summary(plan: &TodoPlan) -> String {
+pub(crate) fn plan_summary(plan: &TodoPlan, needs_restart: bool) -> String {
     let completed = plan
         .items
         .iter()
@@ -389,6 +420,10 @@ pub(crate) fn plan_summary(plan: &TodoPlan) -> String {
         });
     if let Some(item) = current_step {
         if item.blocked_reason.is_some() {
+            if plan_waits_for_restart(plan, needs_restart) {
+                summary.push_str(" · Waiting: this seat needs to be restarted");
+                return summary;
+            }
             summary.push_str(" · Blocked: ");
         } else {
             summary.push_str(" · ");
@@ -396,6 +431,10 @@ pub(crate) fn plan_summary(plan: &TodoPlan) -> String {
         summary.push_str(&item.title);
     }
     summary
+}
+
+fn plan_waits_for_restart(plan: &TodoPlan, needs_restart: bool) -> bool {
+    needs_restart && plan.items.iter().any(|item| item.blocked_reason.is_some())
 }
 
 fn todo_item_row(item: &TodoItem, theme: &Theme) -> impl IntoElement {
@@ -531,12 +570,13 @@ mod tests {
             epoch: 2,
         };
         let theme = crate::theme::Theme::for_appearance(gpui::WindowAppearance::Light, false);
-        let (view, window) = test_cx
-            .add_window_view(|_, cx| SeatTodoView::new(data.clone(), old_target, &theme, cx));
+        let (view, window) = test_cx.add_window_view(|_, cx| {
+            SeatTodoView::new(data.clone(), old_target, SeatAttention::None, &theme, cx)
+        });
 
         window.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.set_target(data.clone(), current_target, cx);
+                view.set_target(data.clone(), current_target, SeatAttention::None, cx);
                 view.apply_projection(
                     old_target,
                     Ok(TodoPlan {
@@ -576,7 +616,7 @@ mod tests {
                     seat: hull_core::SeatId::new(),
                     epoch: 3,
                 };
-                view.set_target(data.clone(), blocked_target, cx);
+                view.set_target(data.clone(), blocked_target, SeatAttention::None, cx);
                 let blocked_plan = TodoPlan {
                     project,
                     seat: blocked_target.seat,
@@ -594,7 +634,7 @@ mod tests {
                     "a blocked plan stays collapsed on its seat's first load"
                 );
                 assert_eq!(
-                    plan_summary(&blocked_plan),
+                    plan_summary(&blocked_plan, false),
                     "0 of 1 done · Blocked: Blocked step"
                 );
             });
@@ -633,8 +673,9 @@ mod tests {
             "Empty seat plan test",
         );
         let theme = crate::theme::Theme::for_appearance(gpui::WindowAppearance::Light, false);
-        let (view, window) =
-            test_cx.add_window_view(|_, cx| SeatTodoView::new(data.clone(), target, &theme, cx));
+        let (view, window) = test_cx.add_window_view(|_, cx| {
+            SeatTodoView::new(data.clone(), target, SeatAttention::None, &theme, cx)
+        });
 
         window.update(|_, cx| {
             view.update(cx, |view, cx| {
@@ -696,7 +737,8 @@ mod tests {
         let view_slot = std::rc::Rc::new(std::cell::RefCell::new(None));
         let view_slot_for_window = view_slot.clone();
         let (_root, window) = test_cx.add_window_view(move |window, cx| {
-            let view = cx.new(|cx| SeatTodoView::new(data.clone(), target, &theme, cx));
+            let view = cx
+                .new(|cx| SeatTodoView::new(data.clone(), target, SeatAttention::None, &theme, cx));
             *view_slot_for_window.borrow_mut() = Some(view.clone());
             gpui_kit::base::Root::new(view, window, cx)
         });
@@ -842,13 +884,13 @@ mod tests {
             ],
         };
 
-        assert_eq!(plan_summary(&plan), "1 of 2 done · Next step");
+        assert_eq!(plan_summary(&plan, false), "1 of 2 done · Next step");
 
         let mut blocked_plan = plan;
         blocked_plan.items[1].status = TodoStatus::InProgress;
         blocked_plan.items[1].blocked_reason = Some("Needs input".into());
         assert_eq!(
-            plan_summary(&blocked_plan),
+            plan_summary(&blocked_plan, false),
             "1 of 2 done · Blocked: Next step"
         );
     }
@@ -903,8 +945,48 @@ mod tests {
         };
 
         assert_eq!(
-            plan_summary(&plan),
+            plan_summary(&plan, false),
             "1 of 3 done · Blocked: Wait for approval"
+        );
+    }
+
+    #[test]
+    fn stale_seat_plan_summary_names_the_restart_action_without_rewriting_other_blocks() {
+        let mut plan = TodoPlan {
+            project: hull_core::ProjectId::new(),
+            seat: hull_core::SeatId::new(),
+            revision: 1,
+            items: vec![TodoItem {
+                id: hull_core::TodoItemId::new(),
+                title: "Resume work after seat recovery".into(),
+                status: TodoStatus::InProgress,
+                blocked_reason: Some("The seat has not checked in".into()),
+            }],
+        };
+
+        assert_eq!(
+            plan_summary(
+                &plan,
+                seat_needs_restart(SeatAttention::NeedsAttention {
+                    reason: AttentionReason::Stale,
+                }),
+            ),
+            "0 of 1 done · Waiting: this seat needs to be restarted"
+        );
+        assert_eq!(
+            plan_summary(
+                &plan,
+                seat_needs_restart(SeatAttention::NeedsAttention {
+                    reason: AttentionReason::Waiting,
+                }),
+            ),
+            "0 of 1 done · Blocked: Resume work after seat recovery"
+        );
+
+        plan.items[0].title = "Wait for approval".into();
+        assert_eq!(
+            plan_summary(&plan, seat_needs_restart(SeatAttention::None)),
+            "0 of 1 done · Blocked: Wait for approval"
         );
     }
 }

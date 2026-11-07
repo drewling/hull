@@ -295,7 +295,8 @@ fn transcript_message_for_display<'a>(
         .content()
         .iter()
         .filter(|block| match (message.role(), block) {
-            // Keep hook calls for the shared Result card and hide their linked result rows.
+            // Hide hook execution details; the denied user action remains visible as its own row.
+            (Role::Assistant, ContentBlock::ToolCall(call)) => !hook_call_ids.contains(&call.id()),
             (Role::Tool, ContentBlock::ToolResult(result)) => {
                 !hook_call_ids.contains(&result.call_id())
             }
