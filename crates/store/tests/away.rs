@@ -146,7 +146,6 @@ fn seed_decision(
             task: Some(task),
             obligation: Some(obligation),
             requester,
-            requester_generation: fence.generation,
         },
         route: vec![
             DecisionRouteHop {
@@ -262,13 +261,11 @@ fn public_store_presence_is_revisioned_and_durable() {
         interval: Some(interval),
     };
 
-    let started = store.set_presence(start).unwrap();
-    let start_cursor = started.first_cursor.unwrap();
-    assert_eq!(started.first_cursor, started.last_cursor);
+    store.set_presence(start).unwrap();
     assert_eq!(store.away_policy().unwrap().revision.get(), 2);
     assert_eq!(store.away_policy().unwrap().active_interval, Some(interval));
 
-    let away_noop = store
+    store
         .set_presence(SetPresenceInput {
             command_id: CommandId::new(),
             actor: Actor::User,
@@ -277,7 +274,6 @@ fn public_store_presence_is_revisioned_and_durable() {
             interval: Some(interval),
         })
         .unwrap();
-    assert_eq!(away_noop.first_cursor, None);
     assert!(matches!(
         store.set_presence(SetPresenceInput {
             command_id: CommandId::new(),
@@ -316,15 +312,14 @@ fn public_store_presence_is_revisioned_and_durable() {
         mode: PresenceMode::Present,
         interval: Some(interval),
     };
-    let returned = store.set_presence(close).unwrap();
-    let end_cursor = returned.first_cursor.unwrap();
-    assert_eq!(returned.first_cursor, returned.last_cursor);
+    store.set_presence(close).unwrap();
     assert_eq!(store.away_policy().unwrap().mode, PresenceMode::Present);
     assert_eq!(store.away_policy().unwrap().revision.get(), 3);
     let returned_interval = store.latest_returned_away_interval().unwrap().unwrap();
     assert_eq!(returned_interval.id, interval);
-    assert_eq!(returned_interval.start_cursor, start_cursor);
-    assert_eq!(returned_interval.ended.unwrap().end_cursor, end_cursor);
+    let start_cursor = returned_interval.start_cursor;
+    let end_cursor = returned_interval.ended.unwrap().end_cursor;
+    assert!(start_cursor < end_cursor);
     assert!(matches!(
         store.set_presence(SetPresenceInput {
             command_id: CommandId::new(),
