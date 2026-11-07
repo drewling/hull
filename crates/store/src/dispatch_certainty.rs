@@ -1,6 +1,6 @@
 use super::{
-    Actor, AggregateId, AttemptId, CommandId, CommitReceipt, DomainEvent, RunId, SeatId, Store,
-    StoreError, TransactionBehavior, append_event, load_run_context, next_aggregate_version,
+    Actor, AggregateId, AttemptId, CommandId, DomainEvent, RunId, SeatId, Store, StoreError,
+    TransactionBehavior, append_event, load_run_context, next_aggregate_version,
     validate_run_attempt_owner,
 };
 use rusqlite::params;
@@ -19,7 +19,7 @@ impl Store {
         run: RunId,
         attempt: AttemptId,
         owner: SeatId,
-    ) -> Result<CommitReceipt, StoreError> {
+    ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -33,7 +33,7 @@ impl Store {
             if updated != 1 {
                 return Err(StoreError::InvalidTransition);
             }
-            let cursor = append_event(
+            append_event(
                 &transaction,
                 &context.scope,
                 AggregateId::Attempt(attempt),
@@ -42,15 +42,8 @@ impl Store {
                 Actor::Seat(owner),
                 DomainEvent::ProviderInvocationMayHaveDispatched { run, attempt },
             )?;
-            let receipt = CommitReceipt {
-                command_id,
-                first_cursor: Some(cursor),
-                last_cursor: Some(cursor),
-                task: Some(context.task),
-                queue_item: None,
-            };
             transaction.commit()?;
-            Ok(receipt)
+            Ok(())
         })
     }
 }
