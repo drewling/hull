@@ -69,6 +69,21 @@ pub(crate) struct NeedsYouRow {
     pub waiting_seconds: i64,
 }
 
+pub(crate) const NEEDS_YOU_PREVIEW_COUNT: usize = 5;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ProjectHomeRow {
+    NeedsYou(hull_core::DecisionId),
+}
+
+impl ProjectHomeRow {
+    pub(crate) fn focus_key(self) -> String {
+        match self {
+            Self::NeedsYou(decision) => format!("project-home-decision-{}", decision.as_uuid()),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct NeedsYouSection {
     pub rows: Vec<NeedsYouRow>,
@@ -282,6 +297,10 @@ pub(crate) struct ProjectHomeModel {
     pub lead_restore: ProjectLeadRestoreState,
     pub seats: ProjectHomeSection<Vec<ProjectHomeSeat>>,
     pub needs_you: ProjectHomeSection<NeedsYouSection>,
+    pub needs_you_expanded: bool,
+    pub sidebar_needs_you_expanded: bool,
+    pub active_work_expanded: bool,
+    pub selected_row: Option<ProjectHomeRow>,
     pub cost: ProjectCostSummary,
     pub mission_usage: ProjectHomeSection<SeatUsage>,
     pub mission_usage_mission: Option<hull_core::MissionId>,
@@ -363,6 +382,10 @@ impl ProjectHomeModel {
             lead_restore: ProjectLeadRestoreState::Idle,
             seats: ProjectHomeSection::Loading,
             needs_you: ProjectHomeSection::Loading,
+            needs_you_expanded: false,
+            sidebar_needs_you_expanded: false,
+            active_work_expanded: false,
+            selected_row: None,
             cost: ProjectCostSummary::unknown(),
             mission_usage: ProjectHomeSection::Loading,
             mission_usage_mission: None,
@@ -425,6 +448,42 @@ impl ProjectHomeModel {
             ProjectHomeSection::Loading
             | ProjectHomeSection::Failed(_)
             | ProjectHomeSection::Ready(_) => None,
+        }
+    }
+
+    pub(crate) fn selectable_rows(&self) -> Vec<ProjectHomeRow> {
+        self.visible_needs_you_rows()
+            .unwrap_or_default()
+            .into_iter()
+            .take(if self.needs_you_expanded {
+                usize::MAX
+            } else {
+                NEEDS_YOU_PREVIEW_COUNT
+            })
+            .map(|row| ProjectHomeRow::NeedsYou(row.decision.request.id))
+            .collect()
+    }
+
+    pub(crate) fn move_selected_row(&mut self, delta: i8) -> Option<ProjectHomeRow> {
+        let rows = self.selectable_rows();
+        let current = self
+            .selected_row
+            .and_then(|selected| rows.iter().position(|row| *row == selected));
+        let index = crate::list_nav::step_clamped(current, rows.len(), isize::from(delta))?;
+        let selected = rows[index];
+        self.selected_row = Some(selected);
+        Some(selected)
+    }
+
+    pub(crate) fn toggle_needs_you_expanded(&mut self) {
+        self.needs_you_expanded = !self.needs_you_expanded;
+        if !self.needs_you_expanded
+            && let Some(ProjectHomeRow::NeedsYou(selected)) = self.selected_row
+            && !self
+                .selectable_rows()
+                .contains(&ProjectHomeRow::NeedsYou(selected))
+        {
+            self.selected_row = None;
         }
     }
 

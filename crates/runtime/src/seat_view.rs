@@ -1,16 +1,12 @@
 use hull_core::{
-    Actor, ArtifactRef, AttemptId, CommandId, ContentHash, ControlHolderId, DeliveryGuardState,
-    DeliveryPolicy, EventCursor, ExecutionState, Generation, HeldDeliveryDisposition,
-    HeldDeliveryId, Message, ProjectId, QuiescenceState, Role, RunId, Scope, SeatControlOutcome,
-    SeatId, SeatViewSnapshot, SourceRevision, TaskId, Timestamp, TranscriptCursor, TranscriptPage,
-    ViewAvailability,
+    Actor, ArtifactRef, CommandId, ContentHash, ControlHolderId, DeliveryGuardState,
+    DeliveryPolicy, EventCursor, ExecutionState, Generation, Message, ProjectId, QuiescenceState,
+    Role, RunId, SeatControlOutcome, SeatId, SeatViewSnapshot, TaskId, Timestamp, TranscriptCursor,
+    TranscriptPage, ViewAvailability,
 };
-use hull_providers::RouteId;
 use hull_store::{
     AcquireSeatControlInput, EnsureNativeSeatInput as StoreEnsureNativeSeatInput,
-    EnsureNativeSeatReceipt, HeldDeliveryCursor, HeldDeliveryInput, HeldDeliveryPage,
-    HeldGenerateAdmission, ReleaseSeatControlInput, RequestSeatControlInput,
-    RetireHeldDeliveryInput, SeatControlStatus,
+    EnsureNativeSeatReceipt, ReleaseSeatControlInput, RequestSeatControlInput, SeatControlStatus,
 };
 
 use crate::{CommandReceipt, Runtime, RuntimeError};
@@ -19,8 +15,6 @@ use std::{fs::File, io::Read};
 
 mod message;
 pub use message::{DeliverSeatMessageInput, SeatMessageDelivery, SeatMessageExecution};
-
-const MAX_HELD_DELIVERY_ARTIFACT_BYTES: usize = 1_048_576;
 
 /// Request to reuse or provision the seat for one Start request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -61,27 +55,6 @@ pub struct SeatTranscriptRun {
     pub run: RunId,
     pub task: TaskId,
     pub user_messages: Vec<Message>,
-}
-
-/// Explicit selection of a held message for a new Generate command. Call only after an
-/// acknowledged handback; Store rechecks the current generation, control revision and guard in
-/// the same transaction that admits Generate and changes the held record to Submitted.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SubmitHeldDeliveryInput {
-    pub command_id: CommandId,
-    pub delivery: HeldDeliveryId,
-    pub seat: SeatId,
-    pub expected_delivery_revision: u64,
-    pub expected_generation: Option<Generation>,
-    pub expected_control_revision: u64,
-    pub actor: Actor,
-    pub run: RunId,
-    pub attempt: AttemptId,
-    pub task: TaskId,
-    pub scope: Scope,
-    pub route: RouteId,
-    pub route_source: SourceRevision,
-    pub max_output_tokens: Option<u32>,
 }
 
 /// An unforgeable, process-local capability for a single acquired seat-control session.
@@ -538,25 +511,6 @@ impl Runtime {
         Ok(snapshot)
     }
 
-    /// Reads one bounded page of currently held deliveries for a project seat.
-    ///
-    /// Retired deliveries are retained in the event history, not returned in this page. Reading
-    /// does not wake the seat or submit an item.
-    ///
-    /// # Errors
-    /// Returns a Store error for invalid membership, cursor, limit, or persisted data.
-    pub async fn held_delivery_page(
-        &self,
-        project: ProjectId,
-        seat: SeatId,
-        after: Option<HeldDeliveryCursor>,
-        limit: usize,
-    ) -> Result<HeldDeliveryPage, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.held_delivery_page(project, seat, after, limit))
-            .await
-    }
-
     /// Changes the desired delivery policy using the caller's expected generation and control
     /// revision. This is a durable preference, not proof that the effective runtime guard changed.
     ///
@@ -598,110 +552,6 @@ impl Runtime {
             None,
         )?;
         Ok(receipt)
-    }
-
-    /// Records metadata for an input that Runtime has elected to hold instead of dispatching.
-    /// Payload bytes remain in the immutable artifact referenced by `input`.
-    ///
-    /// # Errors
-    /// Returns a Store error if project membership or the expected control preconditions changed.
-    pub async fn record_held_delivery(
-        &self,
-        command_id: CommandId,
-        input: HeldDeliveryInput,
-    ) -> Result<CommandReceipt, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.record_held_delivery(command_id, input))
-            .await
-    }
-
-    /// Retires one held delivery with the actual initiating actor and an auditable command.
-    /// This does not submit, deliver, or execute the held payload.
-    ///
-    /// # Errors
-    /// Returns a Store error if the delivery is missing, no longer held, or its revision conflicts.
-    pub async fn retire_held_delivery(
-        &self,
-        input: RetireHeldDeliveryInput,
-    ) -> Result<CommandReceipt, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.retire_held_delivery(input))
-            .await
-    }
-
-    /// Explicitly admits a selected held artifact as a new Generate after acknowledged handback.
-    /// This never flushes held items automatically. Artifact bytes are verified before admission;
-    /// the Store atomically revalidates the guard/revision/generation and records both admissions.
-    ///
-    /// # Errors
-    /// Returns an error if the held record or artifact is unavailable/invalid, handback or control
-    /// preconditions changed, or Store rejects the Generate admission.
-    pub async fn submit_held_delivery(
-        &self,
-        input: SubmitHeldDeliveryInput,
-    ) -> Result<CommandReceipt, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        let SubmitHeldDeliveryInput {
-            command_id,
-            delivery,
-            seat,
-            expected_delivery_revision,
-            expected_generation,
-            expected_control_revision,
-            actor,
-            run,
-            attempt,
-            task,
-            scope,
-            route,
-            route_source,
-            max_output_tokens,
-        } = input;
-        let project = scope.project();
-        let record = self
-            .store_call(move |store| store.held_delivery(project, seat, delivery))
-            .await?;
-        match &record.disposition {
-            HeldDeliveryDisposition::Held if record.revision == expected_delivery_revision => {}
-            HeldDeliveryDisposition::Submitted { new_command, .. }
-                if *new_command == command_id
-                    && record.revision == expected_delivery_revision.saturating_add(1) => {}
-            _ => return Err(hull_store::StoreError::HeldDeliveryConflict.into()),
-        }
-        let held = HeldGenerateAdmission {
-            project,
-            seat,
-            delivery,
-            expected_delivery_revision,
-            expected_generation,
-            expected_control_revision,
-            payload: record.payload,
-            actor,
-        };
-        self.generate(
-            command_id,
-            run,
-            attempt,
-            task,
-            scope,
-            seat,
-            route,
-            route_source,
-            Vec::new(),
-            max_output_tokens,
-            None,
-            false,
-            None,
-            Some(held),
-            None,
-            crate::ToolDispatchMode::Enabled,
-            None,
-            None,
-            None,
-            false,
-            None,
-        )
-        .await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -783,32 +633,4 @@ fn decode_transcript_content_page(
         blocks,
         next_cursor: page.next_cursor,
     })
-}
-
-pub(super) fn load_held_delivery_message(
-    artifact_root: &std::path::Path,
-    artifact: &ArtifactRef,
-) -> Result<Message, RuntimeError> {
-    let root = artifact_root
-        .canonicalize()
-        .map_err(|_| RuntimeError::TranscriptRead)?;
-    let path = artifact_root.join(artifact.path.as_str());
-    let resolved = path
-        .canonicalize()
-        .map_err(|_| RuntimeError::TranscriptRead)?;
-    if !resolved.starts_with(root) {
-        return Err(RuntimeError::TranscriptRead);
-    }
-    let mut bytes = Vec::new();
-    File::open(resolved)
-        .map_err(|_| RuntimeError::TranscriptRead)?
-        .take((MAX_HELD_DELIVERY_ARTIFACT_BYTES + 1) as u64)
-        .read_to_end(&mut bytes)
-        .map_err(|_| RuntimeError::TranscriptRead)?;
-    if bytes.len() > MAX_HELD_DELIVERY_ARTIFACT_BYTES
-        || ContentHash::sha256(&bytes) != artifact.content_hash
-    {
-        return Err(RuntimeError::TranscriptRead);
-    }
-    serde_json::from_slice(&bytes).map_err(|_| RuntimeError::TranscriptRead)
 }

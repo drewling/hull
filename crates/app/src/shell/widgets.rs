@@ -306,7 +306,7 @@ fn loading_main(
         )
 }
 
-fn loading_section_placeholder(
+pub(super) fn loading_section_placeholder(
     title: &'static str,
     theme: &Theme,
     row_count: usize,
@@ -319,6 +319,7 @@ fn loading_section_placeholder(
         .border_1()
         .border_color(theme.border)
         .rounded(px(SURFACE_RADIUS))
+        .bg(theme.raised)
         .overflow_hidden();
     for index in 0..row_count {
         // Same anatomy and padding as a loaded row: dot, title and meta lines, age.

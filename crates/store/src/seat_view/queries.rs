@@ -1,9 +1,7 @@
 use super::{
-    HeldDeliveryCursor, HeldDeliveryId, HeldDeliveryPage, HeldDeliveryRecord,
-    MAX_HELD_DELIVERY_PAGE_LIMIT, MAX_SEAT_VIEW_LIMIT, MAX_TRANSCRIPT_PAGE_BYTES,
-    MAX_TRANSCRIPT_PAGE_LIMIT, ProjectId, SeatId, SeatViewSnapshot, Store, StoreError,
-    TransactionBehavior, TranscriptCursor, TranscriptPage, TranscriptRecord, current_event_cursor,
-    parse_id, seat_view_snapshot_in_transaction, validate_project_seat,
+    MAX_SEAT_VIEW_LIMIT, MAX_TRANSCRIPT_PAGE_BYTES, MAX_TRANSCRIPT_PAGE_LIMIT, ProjectId,
+    SeatViewSnapshot, Store, StoreError, TransactionBehavior, TranscriptCursor, TranscriptPage,
+    TranscriptRecord, current_event_cursor, parse_id, seat_view_snapshot_in_transaction,
 };
 use rusqlite::{OptionalExtension, params};
 
@@ -30,124 +28,6 @@ impl Store {
             let snapshot = seat_view_snapshot_in_transaction(&transaction, project, limit)?;
             transaction.commit()?;
             Ok(snapshot)
-        })
-    }
-
-    /// Returns a stable keyset page of currently held details; retired items remain in events.
-    ///
-    /// # Errors
-    /// Returns an error if the project/seat is missing, the limit or cursor is invalid, or a
-    /// persisted record cannot be decoded.
-    pub fn held_delivery_page(
-        &self,
-        project: ProjectId,
-        seat: SeatId,
-        after: Option<HeldDeliveryCursor>,
-        limit: usize,
-    ) -> Result<HeldDeliveryPage, StoreError> {
-        if limit == 0 || limit > MAX_HELD_DELIVERY_PAGE_LIMIT {
-            return Err(StoreError::LimitExceeded);
-        }
-        if after.is_some_and(|cursor| {
-            cursor.project != project
-                || cursor.seat != seat
-                || cursor.after_sequence < 0
-                || cursor.snapshot_sequence < cursor.after_sequence
-        }) {
-            return Err(StoreError::InvalidHeldDeliveryCursor);
-        }
-        self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            validate_project_seat(&transaction, project, seat)?;
-            let current_cursor = current_event_cursor(&transaction, project)?;
-            if after.is_some_and(|cursor| cursor.snapshot_event_cursor > current_cursor) {
-                return Err(StoreError::InvalidHeldDeliveryCursor);
-            }
-            let snapshot_event_cursor =
-                after.map_or(current_cursor, |cursor| cursor.snapshot_event_cursor);
-            let max_sequence: i64 = transaction.query_row(
-                "SELECT COALESCE(MAX(sequence),0) FROM held_deliveries WHERE project_id=?1 AND seat_id=?2",
-                params![project.to_string(), seat.to_string()],
-                |row| row.get(0),
-            )?;
-            let snapshot_sequence = after.map_or(max_sequence, |cursor| cursor.snapshot_sequence);
-            let after_sequence = after.map_or(0, |cursor| cursor.after_sequence);
-            let mut statement = transaction.prepare(
-                "SELECT sequence,record_json FROM held_deliveries WHERE project_id=?1 AND seat_id=?2 AND disposition='held' AND sequence>?3 AND sequence<=?4 ORDER BY sequence LIMIT ?5",
-            )?;
-            let rows = statement.query_map(
-                params![
-                    project.to_string(),
-                    seat.to_string(),
-                    after_sequence,
-                    snapshot_sequence,
-                    i64::try_from(limit + 1).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?
-                ],
-                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
-            )?;
-            let mut result = Vec::new();
-            for row in rows {
-                let (sequence, json) = row?;
-                result.push((sequence, serde_json::from_str::<HeldDeliveryRecord>(&json)?));
-            }
-            let has_more = result.len() > limit;
-            result.truncate(limit);
-            let next_cursor = if has_more {
-                result.last().map(|(sequence, _)| HeldDeliveryCursor {
-                    project,
-                    seat,
-                    after_sequence: *sequence,
-                    snapshot_sequence,
-                    snapshot_event_cursor,
-                })
-            } else {
-                None
-            };
-            let records = result.into_iter().map(|(_, record)| record).collect();
-            drop(statement);
-            transaction.commit()?;
-            Ok(HeldDeliveryPage {
-                project,
-                seat,
-                cursor: snapshot_event_cursor,
-                records,
-                next_cursor,
-            })
-        })
-    }
-
-    /// Reads one durable held-delivery record, including retired/submitted dispositions, for
-    /// Runtime replay validation. The lookup is bounded to a single project/seat/item tuple.
-    ///
-    /// # Errors
-    /// Returns an error if the project/seat is invalid, the record is missing or malformed, or
-    /// `SQLite` cannot complete the read.
-    pub fn held_delivery(
-        &self,
-        project: ProjectId,
-        seat: SeatId,
-        delivery: HeldDeliveryId,
-    ) -> Result<HeldDeliveryRecord, StoreError> {
-        self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            validate_project_seat(&transaction, project, seat)?;
-            let record_json: Option<String> = transaction
-                .query_row(
-                    "SELECT record_json FROM held_deliveries
-                     WHERE id=?1 AND project_id=?2 AND seat_id=?3",
-                    params![delivery.to_string(), project.to_string(), seat.to_string()],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            let record_json = record_json.ok_or(StoreError::HeldDeliveryNotFound)?;
-            let record: HeldDeliveryRecord = serde_json::from_str(&record_json)?;
-            if record.id != delivery || record.project != project || record.seat != seat {
-                return Err(StoreError::MalformedRecord);
-            }
-            transaction.commit()?;
-            Ok(record)
         })
     }
 

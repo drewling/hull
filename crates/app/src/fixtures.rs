@@ -52,7 +52,6 @@ pub struct AppSeat {
     pub status: AppSeatStatus,
     pub age: String,
     pub activity_detail: String,
-    pub held: Option<u64>,
 }
 
 #[derive(Clone, Debug)]
@@ -97,10 +96,6 @@ impl AppSnapshot {
                     }
                     _ => None,
                 };
-                let held = match seat.delivery.held_delivery_count {
-                    ViewAvailability::Available(count) => Some(count),
-                    _ => None,
-                };
                 AppSeat {
                     id: seat.seat.to_string(),
                     name: seat.display_name,
@@ -109,7 +104,6 @@ impl AppSnapshot {
                     status,
                     age,
                     activity_detail,
-                    held,
                 }
             })
             .collect::<Vec<_>>();
@@ -227,7 +221,7 @@ mod tests {
                 execution: ExecutionState::Unknown,
                 quiescence: QuiescenceState::Unknown,
                 control_revision: ViewAvailability::Unknown,
-                held_delivery_count: ViewAvailability::Unknown,
+                held_delivery_count: ViewAvailability::Unsupported,
                 reason: None,
             },
         };
@@ -259,7 +253,7 @@ mod tests {
                 execution: ExecutionState::Unknown,
                 quiescence: QuiescenceState::Unknown,
                 control_revision: ViewAvailability::Unknown,
-                held_delivery_count: ViewAvailability::Unknown,
+                held_delivery_count: ViewAvailability::Unsupported,
                 reason: None,
             },
         };

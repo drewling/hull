@@ -6,7 +6,6 @@ use super::presentation::{
 use super::{
     CompactionDivider, LoadedTranscriptRun, OlderRunLoadState, TranscriptHistoryLoadState,
     TranscriptPageLoadState, TranscriptRow, TranscriptRowKind, TranscriptView, compaction_divider,
-    is_duplicate_compaction_divider,
 };
 use crate::{seat_view::SeatViewTarget, shell::runtime_data::RuntimeProjectData};
 use gpui::px;
@@ -67,12 +66,7 @@ fn seed_loaded_transcript(
     view.list.reset(view.rows.len());
 }
 
-fn compaction_summary_row(
-    run: RunId,
-    sequence: u64,
-    text: &str,
-    covered_up_to: MessageId,
-) -> TranscriptRow {
+fn compaction_summary_row(run: RunId, sequence: u64, text: &str) -> TranscriptRow {
     TranscriptRow {
         run,
         kind: TranscriptRowKind::Block(TranscriptMessageBlock {
@@ -90,7 +84,7 @@ fn compaction_summary_row(
                     text: text.to_owned(),
                 }],
             )
-            .with_covered_up_to(covered_up_to),
+            .with_covered_up_to(MessageId::new()),
             committed_at: None,
         }),
     }
@@ -305,43 +299,12 @@ fn compaction_summary_hides_empty_done_heading_without_changing_saved_text() {
 }
 
 #[test]
-fn adjacent_duplicate_compaction_divider_keeps_both_summary_texts() {
-    let run = RunId::new();
-    let covered_up_to = MessageId::new();
-    let rows = vec![
-        compaction_summary_row(run, 1, "Earlier conversation summary", covered_up_to),
-        compaction_summary_row(run, 2, "Earlier conversation summary", covered_up_to),
-    ];
-
-    assert!(!is_duplicate_compaction_divider(&rows, 0));
-    assert!(is_duplicate_compaction_divider(&rows, 1));
-    assert_eq!(compaction_divider(&rows, 0), CompactionDivider::First);
-    assert_eq!(compaction_divider(&rows, 1), CompactionDivider::Hidden);
-    assert_eq!(
-        compaction_summary_display_text(rows[0].message(), true),
-        Some("Earlier conversation summary".to_owned())
-    );
-    assert_eq!(
-        compaction_summary_display_text(rows[1].message(), true),
-        Some("Earlier conversation summary".to_owned())
-    );
-}
-
-#[test]
 fn successive_compactions_in_one_run_say_again_but_a_new_run_starts_over() {
     let (run, other_run) = (RunId::new(), RunId::new());
-    let first_coverage = MessageId::new();
-    let second_coverage = MessageId::new();
-    let other_run_coverage = MessageId::new();
     let rows = vec![
-        compaction_summary_row(run, 1, "Earlier conversation summary", first_coverage),
-        compaction_summary_row(run, 2, "Earlier conversation summary", second_coverage),
-        compaction_summary_row(
-            other_run,
-            1,
-            "Earlier conversation summary",
-            other_run_coverage,
-        ),
+        compaction_summary_row(run, 1, "Earlier conversation summary"),
+        compaction_summary_row(run, 2, "Earlier conversation summary"),
+        compaction_summary_row(other_run, 1, "Earlier conversation summary"),
     ];
 
     assert_eq!(compaction_divider(&rows, 0), CompactionDivider::First);

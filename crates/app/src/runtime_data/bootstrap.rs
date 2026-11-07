@@ -111,7 +111,6 @@ pub(crate) enum WorkStartOutcome {
 pub(crate) enum SeatMessageResult {
     Started(StartedRun),
     Compacted,
-    Held,
 }
 
 #[cfg(test)]

@@ -817,7 +817,13 @@ fn command_description(
     let Ok(prefix) = std::str::from_utf8(&prefix_bytes[..valid_prefix_len]) else {
         return fallback;
     };
-    parse_command_description(prefix, fallback, path, diagnostics)
+    parse_command_description(
+        prefix,
+        fallback,
+        path,
+        diagnostics,
+        bytes.len() <= MAX_COMMAND_METADATA_BYTES,
+    )
 }
 
 fn parse_command_description(
@@ -825,24 +831,14 @@ fn parse_command_description(
     fallback: String,
     path: &Path,
     diagnostics: &mut Vec<CommandDiagnostic>,
+    source_is_complete: bool,
 ) -> String {
     let mut lines = prefix.lines();
     if lines.next().is_none_or(|line| line.trim() != "---") {
-        if prefix.lines().skip(1).any(|line| line.trim() == "---") {
-            push_diagnostic(
-                diagnostics,
-                CommandDiagnostic {
-                    source: path.to_path_buf(),
-                    message:
-                        "command frontmatter has a closing delimiter without an opening delimiter"
-                            .to_owned(),
-                    kind: CommandDiagnosticKind::Definition,
-                },
-            );
-        }
         return fallback;
     }
     let mut parsed_description = None;
+    let mut has_description_field = false;
     let mut closed = false;
     for line in lines {
         if line.trim() == "---" {
@@ -850,6 +846,7 @@ fn parse_command_description(
             break;
         }
         if let Some(value) = line.strip_prefix("description:") {
+            has_description_field = true;
             let value = value.trim().trim_matches(['"', '\'']);
             if !value.is_empty() {
                 parsed_description = Some(value.chars().take(160).collect());
@@ -859,6 +856,18 @@ fn parse_command_description(
     if closed {
         parsed_description.unwrap_or(fallback)
     } else {
+        if source_is_complete && has_description_field {
+            push_diagnostic(
+                diagnostics,
+                CommandDiagnostic {
+                    source: path.to_path_buf(),
+                    message:
+                        "command frontmatter has an opening delimiter without a closing delimiter"
+                            .to_owned(),
+                    kind: CommandDiagnosticKind::Definition,
+                },
+            );
+        }
         fallback
     }
 }

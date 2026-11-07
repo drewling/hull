@@ -404,23 +404,10 @@ pub(crate) fn plan_summary(plan: &TodoPlan, needs_restart: bool) -> String {
         .filter(|item| item.status == TodoStatus::Completed)
         .count();
     let mut summary = format!("{completed} of {} done", plan.items.len());
-    let current_step = plan
-        .items
-        .iter()
-        .find(|item| item.blocked_reason.is_some())
-        .or_else(|| {
-            plan.items
-                .iter()
-                .find(|item| item.status == TodoStatus::InProgress)
-        })
-        .or_else(|| {
-            plan.items
-                .iter()
-                .find(|item| item.status == TodoStatus::Pending)
-        });
+    let current_step = selected_plan_step(plan);
     if let Some(item) = current_step {
         if item.blocked_reason.is_some() {
-            if plan_waits_for_restart(plan, needs_restart) {
+            if restart_block_is_selected(item, needs_restart) {
                 summary.push_str(" · Waiting: this seat needs to be restarted");
                 return summary;
             }
@@ -433,8 +420,27 @@ pub(crate) fn plan_summary(plan: &TodoPlan, needs_restart: bool) -> String {
     summary
 }
 
+fn selected_plan_step(plan: &TodoPlan) -> Option<&TodoItem> {
+    plan.items
+        .iter()
+        .find(|item| item.status == TodoStatus::InProgress)
+        .or_else(|| {
+            plan.items
+                .iter()
+                .find(|item| item.status == TodoStatus::Pending)
+        })
+}
+
 fn plan_waits_for_restart(plan: &TodoPlan, needs_restart: bool) -> bool {
-    needs_restart && plan.items.iter().any(|item| item.blocked_reason.is_some())
+    selected_plan_step(plan).is_some_and(|item| restart_block_is_selected(item, needs_restart))
+}
+
+fn restart_block_is_selected(item: &TodoItem, needs_restart: bool) -> bool {
+    needs_restart
+        && item
+            .blocked_reason
+            .as_deref()
+            .is_some_and(|reason| reason.eq_ignore_ascii_case("The seat has not checked in"))
 }
 
 fn todo_item_row(item: &TodoItem, theme: &Theme) -> impl IntoElement {
@@ -951,7 +957,7 @@ mod tests {
     }
 
     #[test]
-    fn stale_seat_plan_summary_names_the_restart_action_without_rewriting_other_blocks() {
+    fn stale_seat_plan_summary_only_marks_the_selected_restart_block_as_waiting() {
         let mut plan = TodoPlan {
             project: hull_core::ProjectId::new(),
             seat: hull_core::SeatId::new(),
@@ -973,6 +979,7 @@ mod tests {
             ),
             "0 of 1 done · Waiting: this seat needs to be restarted"
         );
+        assert!(plan_waits_for_restart(&plan, true));
         assert_eq!(
             plan_summary(
                 &plan,
@@ -984,9 +991,35 @@ mod tests {
         );
 
         plan.items[0].title = "Wait for approval".into();
+        plan.items[0].blocked_reason = Some("Needs lead confirmation".into());
         assert_eq!(
-            plan_summary(&plan, seat_needs_restart(SeatAttention::None)),
+            plan_summary(
+                &plan,
+                seat_needs_restart(SeatAttention::NeedsAttention {
+                    reason: AttentionReason::Stale,
+                }),
+            ),
             "0 of 1 done · Blocked: Wait for approval"
         );
+        assert!(!plan_waits_for_restart(&plan, true));
+
+        plan.items.push(TodoItem {
+            id: hull_core::TodoItemId::new(),
+            title: "Review approval outcome".into(),
+            status: TodoStatus::Pending,
+            blocked_reason: Some("Needs lead confirmation".into()),
+        });
+        plan.items[0].title = "Continue current work".into();
+        plan.items[0].blocked_reason = None;
+        assert_eq!(
+            plan_summary(
+                &plan,
+                seat_needs_restart(SeatAttention::NeedsAttention {
+                    reason: AttentionReason::Stale,
+                }),
+            ),
+            "0 of 2 done · Continue current work"
+        );
+        assert!(!plan_waits_for_restart(&plan, true));
     }
 }
