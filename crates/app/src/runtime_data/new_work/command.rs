@@ -159,6 +159,12 @@ impl NewWorkComposer {
         if self.status.submitting {
             return;
         }
+        if self.status.projects_loaded && self.status.projects.is_empty() {
+            self.submit_attempted = true;
+            self.status.error = Some("Choose a project before starting work.".to_owned());
+            cx.notify();
+            return;
+        }
         let picker = self.model_picker.read(cx);
         if let Some(reason) = picker
             .submission_blocker()
@@ -201,7 +207,7 @@ impl NewWorkComposer {
             cx.notify();
             return;
         }
-        if self.model_picker_seat().is_none()
+        if self.has_authoritatively_empty_roster()
             && let Some(reason) = self.data.default_route_presentation().disabled_reason
         {
             self.status.error = Some(reason);

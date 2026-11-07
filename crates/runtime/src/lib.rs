@@ -135,8 +135,9 @@ pub use prompt_context::{
     TokenMeasurement,
 };
 pub use provider_connection::{
-    ProviderConnectOutcome, ProviderConnectionError, ProviderConnectionOption,
-    ProviderReconnectOutcome, ProviderRecoveryStatus, ProviderRouteSelectionOutcome,
+    PROVIDER_CHECK_FAILED_MESSAGE, ProviderConnectOutcome, ProviderConnectionError,
+    ProviderConnectionOption, ProviderReconnectOutcome, ProviderRecoveryStatus,
+    ProviderRouteSelectionOutcome,
 };
 pub use provider_usage::{ProviderUsageSnapshot, ProviderUsageWindow};
 pub(crate) use provider_usage::{merge_usage, usage_counts_overflow};
