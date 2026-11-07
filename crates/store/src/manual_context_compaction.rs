@@ -5,6 +5,9 @@ use super::{
 use hull_core::{AttemptRouteSnapshot, TaskId};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
+#[cfg(test)]
+mod tests;
+
 /// One completed queue-less chat task's authored input and transcript messages.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChatHistorySource {
