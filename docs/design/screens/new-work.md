@@ -57,6 +57,8 @@ Tab order: Name, Goal, Done condition (mission only), Mode chip, Project, Seat, 
 
 Mission, goal, done condition (placeholder wording only), slice, project lead. Not "workspace" or "autopilot". "Defined" and "Open-ended" are Tayo's names. product-partner approved (05:10Z) the chip names and menu lines, both prompts, validation lines, "Project lead" and the chip tooltip, with the helper, toast and failure rewritten as above. Still proposals: the Name input copy, and the derived Name, locked Project lead and hidden Schedule behaviours. Full list: "Ad-hoc", "Defined", "Open-ended", the three menu lines, both placeholders, the open-ended helper, "Mission name", "Name the mission", "Add a goal", "Say when it is done", "Create mission (⌘↵)", "Mission created: {name}", "Could not create the mission. Try again.", "Project lead", "Choose how to start this work".
 
+The seat chip always reads "Seat · Auto" or "Seat · {seat name}", never bare, because the model chip can also say "Auto". Its accessible name is "Seat, {Auto or seat name}".
+
 ## Model chip: loading and unavailable
 
 Seen on a fresh store: "Loading model…" plus a status line for 10 s or more, then "Saved model unavailable" with no reason or next step, and the composer jumps when it resolves.
