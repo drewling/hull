@@ -3,11 +3,12 @@ mod decisions;
 
 use hull_core::{
     Actor, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, BlockedWorkContext,
-    CommandId, ContentHash, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId,
-    DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionRevision,
-    DecisionRouteHop, DecisionState, DecisionUrgency, EventCursor, MissionId, OwnerFence,
-    ProjectId, ProjectRelativePath, QueueItemId, RunContext, RunId, RunState, RunStopReason, Scope,
-    SeatId, SourceRevision, TaskId, Timestamp, WakeId,
+    CommandId, ContentBlock, ContentHash, DecisionHopState, DecisionId, DecisionOption,
+    DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
+    DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, EventCursor, Message,
+    MessageId, MissionId, OwnerFence, ProjectId, ProjectRelativePath, QueueItemId, Role,
+    RunContext, RunId, RunState, RunStopReason, Scope, SeatId, SourceRevision, TaskId, Timestamp,
+    WakeId,
 };
 use hull_store::{
     CancelDecisionInput, CreateDecisionForRunInput, CreateTaskWithInput, CreateWorkInput,
@@ -614,13 +615,14 @@ fn seat_message_admission_commits_initial_transcript_with_run() {
         ProjectRelativePath::new("route.toml").unwrap(),
         ContentHash::sha256(b"route source"),
     );
-    let artifact = ArtifactRef {
-        path: ProjectRelativePath::new(format!("{project}/transcripts/{run}-{attempt}-1.json"))
-            .unwrap(),
-        content_hash: ContentHash::sha256(b"initial user turn"),
-        media_type: Some("application/json".to_owned()),
-    };
-    let admitted = store
+    let message = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "initial user turn".into(),
+        }],
+    );
+    store
         .admit_seat_message_generate(
             command,
             &GeneratePayloadHashV1(ContentHash::sha256(b"seat message payload")),
@@ -632,17 +634,13 @@ fn seat_message_admission_commits_initial_transcript_with_run() {
             owner,
             "runtime-seat-message",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-            &artifact,
+            &message,
         )
         .unwrap();
 
-    let (transcripts, snapshot) = store.context_transcripts_with_snapshot(run).unwrap();
-    assert_eq!(snapshot.high_water, Some(1));
+    let transcripts = store.transcripts_for_run(run).unwrap();
     assert_eq!(transcripts.len(), 1);
-    assert_eq!(transcripts[0].artifact, artifact);
-    assert!(
-        admitted.receipt.last_cursor.unwrap().get() > admitted.receipt.first_cursor.unwrap().get()
-    );
+    assert_eq!(transcripts[0].message, message);
     let events = store
         .events_after(project, EventCursor::ZERO, 100)
         .unwrap()
@@ -651,9 +649,9 @@ fn seat_message_admission_commits_initial_transcript_with_run() {
         &event.event,
         hull_core::DomainEvent::TranscriptCommitted {
             run: event_run,
-            artifact: event_artifact,
+            message: event_message,
             sequence: 1,
-        } if *event_run == run && *event_artifact == artifact
+        } if *event_run == run && *event_message == message
     )));
 }
 
