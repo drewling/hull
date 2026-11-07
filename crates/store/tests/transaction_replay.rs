@@ -5,9 +5,9 @@ use hull_core::{
     Actor, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, BlockedWorkContext,
     CommandId, ContentHash, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId,
     DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionRevision,
-    DecisionRouteHop, DecisionState, DecisionUrgency, EventCursor, MissionId, OwnerFence,
-    ProjectId, ProjectRelativePath, QueueItemId, RunContext, RunId, RunState, RunStopReason, Scope,
-    SeatId, SourceRevision, TaskId, Timestamp, WakeId,
+    DecisionRouteHop, DecisionState, DecisionUrgency, EventCursor, MissionId, ProjectId,
+    ProjectRelativePath, QueueItemId, RunContext, RunId, RunState, RunStopReason, Scope, SeatId,
+    SourceRevision, TaskId, Timestamp, WakeId,
 };
 use hull_store::{
     CancelDecisionInput, CreateDecisionForRunInput, CreateTaskWithInput, CreateWorkInput,
@@ -30,7 +30,7 @@ fn create_run(
     store: &Store,
     project: ProjectId,
     owner: SeatId,
-) -> (TaskId, QueueItemId, OwnerFence, RunContext) {
+) -> (TaskId, QueueItemId, RunContext) {
     let task = TaskId::new();
     let source_item = QueueItemId::new();
     super::ensure_test_seat(store, project, owner).unwrap();
@@ -47,15 +47,6 @@ fn create_run(
             source_revision: None,
         })
         .unwrap();
-    let fence = store
-        .acquire_owner(
-            project,
-            owner,
-            "replay-test-owner",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-        )
-        .unwrap()
-        .fence;
     let context = RunContext::new(
         RunId::new(),
         task,
@@ -66,24 +57,20 @@ fn create_run(
             ContentHash::sha256(b"pinned instructions"),
         )],
     );
-    (task, source_item, fence, context)
+    (task, source_item, context)
 }
 
-fn start_attempt(
-    store: &Store,
-    project: ProjectId,
-    owner: SeatId,
-) -> (OwnerFence, RunId, AttemptId) {
-    let (fence, run, attempt, _, _) = start_attempt_with_source(store, project, owner);
-    (fence, run, attempt)
+fn start_attempt(store: &Store, project: ProjectId, owner: SeatId) -> (RunId, AttemptId) {
+    let (run, attempt, _, _) = start_attempt_with_source(store, project, owner);
+    (run, attempt)
 }
 
 fn start_attempt_with_source(
     store: &Store,
     project: ProjectId,
     owner: SeatId,
-) -> (OwnerFence, RunId, AttemptId, TaskId, QueueItemId) {
-    let (task, source_item, fence, context) = create_run(store, project, owner);
+) -> (RunId, AttemptId, TaskId, QueueItemId) {
+    let (task, source_item, context) = create_run(store, project, owner);
     let run = context.run;
     let revision = context.sources[0].clone();
     store.begin_run(context).unwrap();
@@ -102,13 +89,12 @@ fn start_attempt_with_source(
             None,
         )
         .unwrap();
-    (fence, run, attempt, task, source_item)
+    (run, attempt, task, source_item)
 }
 
 fn run_decision_request(
     project: ProjectId,
     owner: SeatId,
-    _fence: OwnerFence,
     task: TaskId,
     source_item: QueueItemId,
 ) -> DecisionRequest {
@@ -300,7 +286,7 @@ fn loop_stop_atomically_interrupts_run_and_creates_one_user_inbox_item() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (_fence, run, attempt) = start_attempt(&store, project, owner);
+    let (run, attempt) = start_attempt(&store, project, owner);
     let input = loop_stop_input(project, owner, run, attempt);
     let command_id = input.command_id;
 

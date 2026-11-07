@@ -74,7 +74,7 @@ fn set_lifecycle(
     seat: SeatId,
     revision: u64,
     state: SeatLifecycleState,
-) -> Result<hull_store::CommitReceipt, StoreError> {
+) -> Result<(), StoreError> {
     let snapshot = store.startup_snapshot(project, 500)?;
     set_lifecycle_with_preconditions(
         store,
@@ -93,7 +93,7 @@ fn set_lifecycle_with_preconditions(
     revision: u64,
     state: SeatLifecycleState,
     preconditions: hull_store::LifecyclePreconditions,
-) -> Result<hull_store::CommitReceipt, StoreError> {
+) -> Result<(), StoreError> {
     store.set_seat_lifecycle_checked(
         CommandId::new(),
         project,
@@ -165,7 +165,7 @@ fn race_lifecycle_writers(
     revision: u64,
     first_state: SeatLifecycleState,
     second_state: SeatLifecycleState,
-) -> [Result<hull_store::CommitReceipt, StoreError>; 2] {
+) -> [Result<(), StoreError>; 2] {
     let barrier = Arc::new(Barrier::new(3));
     std::thread::scope(|scope| {
         let first_store = store.clone();
