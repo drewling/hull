@@ -10,7 +10,7 @@ Native macOS desktop first. Fully Rust application and harness, no web shell. Na
 
 ## Users and purpose
 
-Hull V1 is a native project workspace for coordinated agent teams: the owner can inspect seats, message them, follow durable work and answer project decisions in the shared inbox. Hull V2 extends the same harness with reusable skills and commands, lifecycle hooks, sourced web research, agent-managed teams and one same-store operator. Some V2 increments have shipped, but the V2 slices remain partial and unaccepted. See [V2 progress](missions/hull-v2/PROGRESS.md).
+Hull V1 is a native project workspace where the owner inspects and messages seats, follows durable work, and answers project decisions in one inbox. V2 aims to extend that same harness so Hull's lead delegates through project leads to seats and one same-store operator handles staffing and repairs, alongside reusable skills and commands, lifecycle hooks, and sourced web research. Some V2 increments have shipped, but no V2 slice has passed acceptance. See [V2 progress](missions/hull-v2/PROGRESS.md).
 
 ## Product principles
 
