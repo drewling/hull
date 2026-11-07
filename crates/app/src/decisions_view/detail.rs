@@ -1,7 +1,8 @@
 use super::*;
 use crate::components::{empty_state, error_state, loading_state};
 use crate::theme::{
-    CHAT_COLUMN_MAX_WIDTH, CONTROL_HEIGHT, ICON_SIZE_SM, INBOX_REVIEW_LINK_KIND_WIDTH, spacing,
+    CHAT_COLUMN_MAX_WIDTH, CONTROL_HEIGHT, ICON_SIZE, ICON_SIZE_SM, INBOX_REVIEW_LINK_KIND_WIDTH,
+    STATUS_DOT_SIZE, SURFACE_RADIUS, spacing,
 };
 use gpui::{InteractiveElement, StatefulInteractiveElement};
 use gpui_component::tooltip::Tooltip;
@@ -68,16 +69,16 @@ impl DecisionsView {
         content = content.child(self.render_loop_stop_retry(theme, cx));
         let body = div()
             .id("decision-detail-scroll")
-            .flex_1()
             .min_h_0()
             .min_w_0()
             .overflow_y_scroll()
             .py(px(spacing::LG))
-            .pb(px(spacing::XL))
+            .pb(px(spacing::LG))
             .flex()
             .flex_col()
             .items_center()
-            .child(content);
+            .child(content)
+            .when(!self.state.can_answer(), |body| body.flex_1());
         let detail = div()
             .id("decision-detail")
             .flex_1()
@@ -330,8 +331,8 @@ impl DecisionsView {
         }
         let decision_id = request.id;
         let active = self.choice_focus_handle.is_focused(window);
-        let selected_index = self
-            .choice_selection
+        let focus_index = self
+            .choice_focus
             .filter(|(id, _)| *id == decision_id)
             .map_or(0, |(_, index)| index.min(choices.len() - 1));
         let choice_count = choices.len();
@@ -339,20 +340,40 @@ impl DecisionsView {
             .into_iter()
             .enumerate()
             .map(|(index, (_, _, label))| {
-                let selected = selected_index == index && (active || choice_count == 1);
-                let keyboard_focused = active && selected_index == index;
+                let checked = self.choice_selection == Some((decision_id, index));
+                let keyboard_focused = active && focus_index == index;
                 let mut row = HullRow::new(("answer-choice", index), theme)
-                    .selected(selected)
+                    .selected(checked)
+                    .radio(checked)
                     .keyboard_focused(keyboard_focused)
                     .accessibility_label(label.clone())
                     .min_h(px(CONTROL_HEIGHT))
                     .px_3()
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap(px(spacing::SM))
                     .when(index + 1 < choice_count, |row| {
                         row.border_b_1().border_color(theme.border)
                     })
+                    .child(
+                        div()
+                            .size(px(ICON_SIZE))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .border_1()
+                            .border_color(if checked { theme.accent } else { theme.border })
+                            .when(checked, |ring| {
+                                ring.child(
+                                    div()
+                                        .size(px(STATUS_DOT_SIZE))
+                                        .rounded_full()
+                                        .bg(theme.accent),
+                                )
+                            }),
+                    )
                     .child(div().flex_1().min_w_0().child(label))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.select_answer_choice(decision_id, index, window, cx);
@@ -368,28 +389,35 @@ impl DecisionsView {
                 row.into_any_element()
             })
             .collect::<Vec<_>>();
-        content.child(
-            div()
-                .id("inbox-answer-choices")
-                .w_full()
-                .track_focus(&self.choice_focus_handle)
-                .focusable()
-                .tab_stop(true)
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    div()
-                        .w_full()
-                        .mt(px(spacing::LG))
-                        .mb(px(spacing::XS))
-                        .text_size(px(META_SIZE))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(theme.text_muted)
-                        .child("Choose an answer"),
-                )
-                .children(rows),
-        )
+        content
+            .child(
+                div()
+                    .w_full()
+                    .mt(px(spacing::LG))
+                    .mb(px(spacing::XS))
+                    .text_size(px(META_SIZE))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(theme.text_muted)
+                    .child("Choose an answer"),
+            )
+            .child(
+                div()
+                    .id("inbox-answer-choices")
+                    .w_full()
+                    .role(gpui::Role::RadioGroup)
+                    .aria_label("Choose an answer")
+                    .track_focus(&self.choice_focus_handle)
+                    .focusable()
+                    .tab_stop(true)
+                    .flex()
+                    .flex_col()
+                    .border_1()
+                    .border_color(theme.border)
+                    .rounded(px(SURFACE_RADIUS))
+                    .bg(theme.raised)
+                    .overflow_hidden()
+                    .children(rows),
+            )
     }
 
     pub(super) fn select_answer_choice(
@@ -409,7 +437,13 @@ impl DecisionsView {
         if !self.state.can_answer() || index >= answer_choices(&snapshot.request, "").len() {
             return;
         }
+        if !self.state.draft.is_empty() {
+            let editor = self.editor.clone();
+            editor.update(cx, |editor, cx| editor.set_value(String::new(), window, cx));
+            self.state.draft.clear();
+        }
         self.choice_selection = Some((decision, index));
+        self.choice_focus = Some((decision, index));
         self.choice_focus_handle.focus(window, cx);
         cx.notify();
     }
@@ -429,10 +463,12 @@ impl DecisionsView {
         let can_answer = self.state.selected().is_some_and(|snapshot| {
             super::footer_can_answer(&snapshot.request, &self.state.draft, choice_selected)
         });
+        let answer_action_tooltip =
+            inbox_action_tooltip(crate::keymap::ActionId::AnswerInbox, "⌘↵", cx);
         let answer_tooltip = if can_answer {
-            inbox_action_tooltip(crate::keymap::ActionId::AnswerInbox, "⌘↵", cx)
+            answer_action_tooltip
         } else {
-            "Choose an answer first".to_owned()
+            format!("{answer_action_tooltip}\nChoose an answer first")
         };
         let answer_disabled = !can_answer || self.state.answer_in_flight;
         let footer_content = div()
@@ -483,16 +519,18 @@ impl DecisionsView {
                             })
                             .child(
                                 Button::new("answer-decision-footer")
-                                    .label("Answer")
+                                    .label(if can_answer {
+                                        inbox_action_label(
+                                            crate::keymap::ActionId::AnswerInbox,
+                                            "⌘↵",
+                                            "Answer",
+                                            cx,
+                                        )
+                                    } else {
+                                        "Answer".to_owned()
+                                    })
                                     .small()
                                     .primary()
-                                    .when(answer_disabled, |button| {
-                                        button
-                                            .outline()
-                                            .bg(theme.disabled_surface)
-                                            .border_color(theme.disabled_border)
-                                            .text_color(theme.disabled_text)
-                                    })
                                     .disabled(answer_disabled)
                                     .on_click(cx.listener(|this, _, _, cx| this.answer_footer(cx))),
                             ),
@@ -694,7 +732,7 @@ pub(super) fn handle_choice_key(
         return false;
     }
     let current = this
-        .choice_selection
+        .choice_focus
         .filter(|(id, _)| *id == decision_id)
         .map_or(0, |(_, index)| index.min(choices.len() - 1));
     match event.keystroke.key.to_ascii_lowercase().as_str() {
@@ -706,9 +744,7 @@ pub(super) fn handle_choice_key(
                 .unwrap_or(0)
                 .saturating_sub(1);
             if index < choices.len() {
-                this.choice_selection = Some((decision_id, index));
-                this.choice_focus_handle.focus(window, cx);
-                cx.notify();
+                this.select_answer_choice(decision_id, index, window, cx);
                 window.prevent_default();
                 true
             } else {
@@ -716,14 +752,14 @@ pub(super) fn handle_choice_key(
             }
         }
         "j" | "down" => {
-            this.choice_selection = Some((decision_id, (current + 1) % choices.len()));
+            this.choice_focus = Some((decision_id, (current + 1) % choices.len()));
             this.choice_focus_handle.focus(window, cx);
             cx.notify();
             window.prevent_default();
             true
         }
         "k" | "up" => {
-            this.choice_selection = Some((
+            this.choice_focus = Some((
                 decision_id,
                 if current == 0 {
                     choices.len() - 1
@@ -736,9 +772,8 @@ pub(super) fn handle_choice_key(
             window.prevent_default();
             true
         }
-        "enter" => {
-            let (option, payload, _) = choices[current].clone();
-            this.choose(option, payload, false, cx);
+        "enter" | "space" => {
+            this.select_answer_choice(decision_id, current, window, cx);
             window.prevent_default();
             true
         }
