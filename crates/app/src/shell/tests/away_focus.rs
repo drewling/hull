@@ -14,8 +14,6 @@ fn new_rostered_shortcuts_shell(
             crate::launch::AppLaunch {
                 data_dir: None,
                 fixture: Some(snapshot),
-                capture_decision: None,
-                capture_answered: false,
             },
         )
     })
