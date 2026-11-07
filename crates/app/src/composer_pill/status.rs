@@ -1,4 +1,9 @@
-use gpui::{ClickEvent, FocusHandle, Window, div, prelude::*, px};
+use std::{sync::Arc, time::Duration};
+
+use gpui::{
+    Animation, AnimationExt as _, ClickEvent, FocusHandle, FontFeatures, Window, div, prelude::*,
+    px,
+};
 use gpui_component::{
     Sizable,
     button::{Button, ButtonVariants},
@@ -115,7 +120,27 @@ impl ComposerPill {
         None
     }
 
-    pub(super) fn status_messages(&self, window: &Window, theme: &Theme) -> Vec<gpui::AnyElement> {
+    fn recording_status_dot(theme: &Theme, reduce_motion: bool) -> gpui::AnyElement {
+        let dot = div()
+            .size(px(crate::theme::STATUS_DOT_SIZE))
+            .rounded_full()
+            .bg(theme.status_error);
+        if reduce_motion || theme.increase_contrast {
+            dot.into_any_element()
+        } else {
+            dot.with_animation(
+                "new-work-recording-status-pulse",
+                Animation::new(Duration::from_millis(1200)).repeat(),
+                |element, phase| {
+                    let opacity = 0.55 + 0.45 * (1.0 - (std::f32::consts::TAU * phase).cos()) / 2.0;
+                    element.opacity(opacity)
+                },
+            )
+            .into_any_element()
+        }
+    }
+
+    fn voice_status_messages(&self, theme: &Theme, reduce_motion: bool) -> Vec<gpui::AnyElement> {
         let mut messages = Vec::new();
         if let Some(state) = crate::voice_controls::capture_fixture_state() {
             let mut row = div()
@@ -125,33 +150,95 @@ impl ComposerPill {
                 .flex()
                 .items_center()
                 .gap(px(spacing::XS))
+                .role(gpui::Role::Status)
                 .child(crate::voice_controls::simulated_marker(
                     theme,
                     &self.props.id_prefix,
                 ));
             if let Some(label) = match state {
-                VoiceControlState::Recording => Some("Recording"),
-                VoiceControlState::Transcribing => Some("Transcribing…"),
+                VoiceControlState::Recording => {
+                    let elapsed =
+                        crate::voice_controls::format_recording_elapsed(Duration::from_secs(
+                            crate::voice_controls::capture_fixture_elapsed_seconds(),
+                        ));
+                    Some(if self.props.send_label == "Send work" {
+                        format!("Recording {elapsed} · Stop and insert transcript")
+                    } else {
+                        format!("Recording {elapsed}")
+                    })
+                }
+                VoiceControlState::Transcribing => Some("Transcribing…".to_owned()),
                 _ => None,
             } {
+                if state == VoiceControlState::Recording && self.props.send_label == "Send work" {
+                    row = row.child(Self::recording_status_dot(theme, reduce_motion));
+                }
                 row = row.child(
                     div()
                         .min_w_0()
+                        .truncate()
                         .text_size(px(META_SIZE))
                         .text_color(theme.text_muted)
+                        .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
                         .child(label),
                 );
             }
             messages.push(row.into_any_element());
         } else if let Some(status) = self.voice_status.clone() {
-            messages.push(crate::voice_controls::status_line(
-                status,
-                theme,
-                &self.props.id_prefix,
-                self.voice_state != VoiceControlState::Recording,
-            ));
+            if self.props.send_label == "Send work"
+                && self.rendered_voice_state() == VoiceControlState::Recording
+            {
+                messages.push(
+                    div()
+                        .id(format!("{}.status-recording", self.props.id_prefix))
+                        .w_full()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(spacing::XS))
+                        .role(gpui::Role::Status)
+                        .child(Self::recording_status_dot(theme, reduce_motion))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.text_muted)
+                                .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
+                                .child(if self.props.send_label == "Send work" {
+                                    format!("{status} · Stop and insert transcript")
+                                } else {
+                                    status.clone()
+                                }),
+                        )
+                        .into_any_element(),
+                );
+            } else {
+                messages.push(crate::voice_controls::status_line(
+                    status,
+                    theme,
+                    &self.props.id_prefix,
+                    self.rendered_voice_state() != VoiceControlState::Recording,
+                ));
+            }
         }
-        if let Some(model_status) = self.model_status_message(window, theme) {
+        messages
+    }
+
+    pub(super) fn status_messages(
+        &self,
+        window: &Window,
+        theme: &Theme,
+        reduce_motion: bool,
+    ) -> Vec<gpui::AnyElement> {
+        let mut messages = self.voice_status_messages(theme, reduce_motion);
+        let reserve_model_status = self.props.reserve_model_status_line
+            && !(self.props.send_label == "Send work"
+                && self.rendered_voice_state().is_busy()
+                && self.props.model_status.is_none());
+        if (reserve_model_status || self.props.model_status.is_some())
+            && let Some(model_status) = self.model_status_message(window, theme)
+        {
             messages.push(model_status);
         }
         if let Some(notice) = self.props.notice.clone() {

@@ -56,10 +56,10 @@ impl NewWorkComposer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let voice_active = self.voice.state.is_active();
         if self.dictate_key_down(event, window, cx) {
             return;
         }
+        let voice_active = self.voice.state.is_active();
         let starts_work = cx
             .try_global::<KeymapState>()
             .is_some_and(|state| keymap::matches_state(event, ActionId::StartWork, state));
@@ -75,11 +75,20 @@ impl NewWorkComposer {
 
         let key = event.keystroke.key.as_str();
         if key.eq_ignore_ascii_case("escape") {
-            if voice_active {
-                self.status.routine_notice = Some("Dictation discarded".to_owned());
-                self.cancel_voice_capture(cx);
-            } else if !self.cancel_pending_hold() {
-                self.close(window, cx);
+            match self.voice.state {
+                crate::voice_capture::VoiceState::Recording { .. } => {
+                    self.stop_voice_capture(cx);
+                }
+                crate::voice_capture::VoiceState::Starting => {
+                    self.cancel_voice_capture(cx);
+                }
+                crate::voice_capture::VoiceState::CancellingStart
+                | crate::voice_capture::VoiceState::Transcribing { .. } => {}
+                _ => {
+                    if !self.cancel_pending_hold() {
+                        self.close(window, cx);
+                    }
+                }
             }
             window.prevent_default();
             cx.stop_propagation();
