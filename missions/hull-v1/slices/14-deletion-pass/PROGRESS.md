@@ -11,6 +11,7 @@ Status: active; non-split work is paused. The 50k-line reduction is a target, no
 - [x] CLI held-send first cut: #1962 removed the CLI held-delivery artifact path. A paused or human-controlled CLI send returns an error instead of creating a held task. This did not remove the App, Runtime, or Store held-send paths.
 - [x] Capture tooling: #1218 removed routines capture scaffolding, and #1984 removed unsupported native-window capture helpers and scenarios. The shared offscreen capture path and Runtime seed support remain.
 - [x] File splits: behavior-preserving moves landed across App, Runtime, Store, providers, MCP, and voice, including Hull Conversation #2102, transcript #2107 and #2111, seat view #2110 and #2115, Runtime test fixtures #2108, and MCP tests #2058. These improve file organization, not the deletion count.
+- [x] MCP and voice test cut (item 39): retained one stdio connect/tool-call integration path, including a broker denial that is not dispatched and child shutdown. Retained one resampling check and one capture start/stop check for captured audio, pause/drop, and bounded-buffer exhaustion. Removed 803 net lines from the selected MCP and voice test files.
 - [x] Other completed cuts include routine send ledger #1227, Recently Done #1521, and residual schema migrations #1515. Provider auth and Runtime tool audits retained the distinct security and replay paths they still need.
 
 ## Remaining
