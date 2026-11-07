@@ -31,6 +31,20 @@ fn header_role(role: &str) -> String {
     })
 }
 
+fn composer_error(
+    control_error: Option<String>,
+    inline_notice: Option<String>,
+    composer_error: Option<String>,
+    stop_error: Option<String>,
+    model_error: Option<String>,
+) -> Option<String> {
+    control_error
+        .or(inline_notice)
+        .or(composer_error)
+        .or(stop_error)
+        .or(model_error)
+}
+
 impl SeatView {
     fn stop_action(&self, cx: &Context<Self>) -> Option<Button> {
         let run = self.active_run()?;
@@ -201,6 +215,18 @@ impl SeatView {
                     .text_color(self.theme.text_muted)
                     .child(metadata),
             )
+    }
+
+    fn held_delivery_notice(&self, count: u64) -> impl IntoElement {
+        div()
+            .px(px(spacing::MD))
+            .py(px(spacing::XS))
+            .text_size(px(META_SIZE))
+            .text_color(self.theme.text_muted)
+            .child(format!(
+                "Automatic messages wait while you have control · {count} {} waiting",
+                if count == 1 { "message" } else { "messages" }
+            ))
     }
 
     fn control_action(&self, cx: &Context<Self>) -> Option<Button> {
@@ -398,16 +424,15 @@ impl SeatView {
                 .or_else(|| model_picker.status.clone())
                 .or_else(|| model_picker.credential_notice.clone()),
             recovery_notice,
-            error: self
-                .composer_error
-                .clone()
-                .or(feedback.inline_notice)
-                .or_else(|| self.active_stop_error())
-                .or_else(|| {
-                    (!has_recovery_notice)
-                        .then(|| model_picker.error.clone())
-                        .flatten()
-                }),
+            error: composer_error(
+                self.control_error.clone(),
+                feedback.inline_notice,
+                self.composer_error.clone(),
+                self.active_stop_error(),
+                (!has_recovery_notice)
+                    .then(|| model_picker.error.clone())
+                    .flatten(),
+            ),
             send_disabled_reason,
             notice: self
                 .composer_notice
@@ -462,6 +487,10 @@ impl SeatView {
 impl Render for SeatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let composer = self.composer_pill(window, cx);
+        let held_count = match self.seat.delivery.held_delivery_count {
+            ViewAvailability::Available(count) if count > 0 => Some(count),
+            _ => None,
+        };
         div()
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
                 if event.keystroke.key.eq_ignore_ascii_case("escape")
@@ -481,6 +510,9 @@ impl Render for SeatView {
             .child(self.render_header(window, cx))
             .child(self.todo_view.clone())
             .child(self.transcript.clone())
+            .when_some(held_count, |this, count| {
+                this.child(self.held_delivery_notice(count))
+            })
             .child(
                 div()
                     .w_full()
@@ -600,6 +632,25 @@ impl SeatView {
             }
         }
         notice
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::composer_error;
+
+    #[test]
+    fn seat_control_errors_reach_composer_feedback() {
+        assert_eq!(
+            composer_error(
+                Some("Could not take control. Try again.".to_owned()),
+                Some("A lower-priority notice".to_owned()),
+                Some("A composer error".to_owned()),
+                None,
+                None,
+            ),
+            Some("Could not take control. Try again.".to_owned())
+        );
     }
 }
 
