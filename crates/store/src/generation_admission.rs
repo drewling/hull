@@ -104,11 +104,12 @@ pub struct WakeGenerateAdmission {
     pub expected_source_queue_item: Option<hull_core::QueueItemId>,
 }
 
-/// Optional delivery controls that must commit together with a seat-model selection.
+/// Optional controls persisted as part of the Generate admission transaction.
 #[derive(Clone, Copy, Debug)]
 pub struct GenerateSeatModelControl<'a> {
     pub selection: &'a super::SeatModelAdmission,
     pub wake: Option<&'a WakeGenerateAdmission>,
+    pub initial_user_turn: Option<&'a ArtifactRef>,
 }
 
 impl Store {
@@ -148,6 +149,43 @@ impl Store {
             expires_at,
             control.wake,
             Some(control.selection),
+            control.initial_user_turn,
+        )
+    }
+
+    /// Admits a seat-message turn and commits its initial transcript with the run.
+    ///
+    /// # Errors
+    /// Returns an error if admission validation or any part of the transaction fails.
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    pub fn admit_seat_message_generate(
+        &self,
+        command_id: CommandId,
+        external_payload_hash: &GeneratePayloadHashV1,
+        run: RunId,
+        attempt: AttemptId,
+        task: TaskId,
+        scope: &Scope,
+        sources: Vec<SourceRevision>,
+        owner: SeatId,
+        holder: &str,
+        expires_at: Timestamp,
+        initial_user_turn: &ArtifactRef,
+    ) -> Result<GenerateAdmission, StoreError> {
+        self.admit_generate_inner(
+            command_id,
+            external_payload_hash,
+            run,
+            attempt,
+            task,
+            scope,
+            sources,
+            owner,
+            holder,
+            expires_at,
+            None,
+            None,
+            Some(initial_user_turn),
         )
     }
 
@@ -190,6 +228,7 @@ impl Store {
             expires_at,
             None,
             None,
+            None,
         )
     }
 
@@ -227,6 +266,7 @@ impl Store {
             expires_at,
             Some(held),
             None,
+            None,
         )
     }
 
@@ -245,6 +285,7 @@ impl Store {
         expires_at: Timestamp,
         wake: Option<&WakeGenerateAdmission>,
         seat_model_admission: Option<&super::SeatModelAdmission>,
+        initial_user_turn: Option<&ArtifactRef>,
     ) -> Result<GenerateAdmission, StoreError> {
         let receipt_hash = payload_hash("runtime.generate.v1", &external_payload_hash)?;
         self.with_connection(|connection| {
@@ -460,10 +501,33 @@ impl Store {
                 state: RunState::Running,
             },
         )?;
+        let mut last_cursor = cursor;
+        if let Some(artifact) = initial_user_turn {
+            let sequence = 1_u64;
+            let sequence_sql = i64::try_from(sequence)
+                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+            transaction.execute(
+                "INSERT INTO transcripts (run_id, sequence, artifact_json) VALUES (?1, ?2, ?3)",
+                params![run.to_string(), sequence_sql, serde_json::to_string(artifact)?],
+            )?;
+            last_cursor = append_event(
+                &transaction,
+                scope,
+                AggregateId::Run(run),
+                super::next_aggregate_version(&transaction, "run", &run.to_string())?,
+                command_id,
+                Actor::Seat(owner),
+                DomainEvent::TranscriptCommitted {
+                    run,
+                    artifact: artifact.clone(),
+                    sequence,
+                },
+            )?;
+        }
         let receipt = CommitReceipt {
             command_id,
             first_cursor: Some(cursor),
-            last_cursor: Some(cursor),
+            last_cursor: Some(last_cursor),
             task: Some(task),
             queue_item: None,
         };
