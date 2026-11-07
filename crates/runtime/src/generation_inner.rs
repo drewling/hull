@@ -8,8 +8,9 @@ use super::{
     loop_stop, merge_usage, prompt_context, tool_call_activity_outcome, tool_failure_loop,
     turn_loop, usage_counts_overflow,
 };
-use std::{collections::HashSet, sync::atomic::Ordering};
+use std::sync::atomic::Ordering;
 
+mod context;
 mod setup;
 
 impl Runtime {
@@ -96,32 +97,16 @@ impl Runtime {
                 lease.fence,
             )
             .await?;
-            let prior_history = context_compaction::covered_summary_projection(&prior_chat_history);
-            let prior_hook_call_ids = hook_runtime::hook_audit_call_ids(&prior_history);
-            let mut conversation = prompt_messages.clone();
-            conversation.extend(
-                prior_history
-                    .iter()
-                    .filter(|message| {
-                        !hook_runtime::is_hook_audit_message(message, &prior_hook_call_ids)
-                    })
-                    .cloned(),
+            let context::RouteContext {
+                mut conversation,
+                raw_projected_transcript,
+                projected_transcript,
+            } = context::prepare_route_context(
+                &prompt_messages,
+                &prior_chat_history,
+                &messages,
+                &transcript_history,
             );
-            conversation.extend(messages.iter().cloned());
-            let hook_call_ids = hook_runtime::hook_audit_call_ids(&transcript_history);
-            let request_message_ids = messages.iter().map(Message::id).collect::<HashSet<_>>();
-            let raw_projected_transcript = crate::transcript_artifacts::unique_messages_by_id(
-                generation_activation::transcript_without_builtin_prompt(&transcript_history)
-                    .into_iter()
-                    .filter(|message| !request_message_ids.contains(&message.id()))
-                    .collect(),
-            );
-            let projected_transcript =
-                context_compaction::covered_summary_projection(&raw_projected_transcript)
-                    .into_iter()
-                    .filter(|message| !hook_runtime::is_hook_audit_message(message, &hook_call_ids))
-                    .collect::<Vec<_>>();
-            conversation.extend(projected_transcript.iter().cloned());
             let mut transcript_sequence = prior_transcript_sequence;
             let mut compaction_hooks = hook_runtime::AutomaticCompactionHooks::default();
             let configured_limit = if pre_dispatch_error.is_some() || seat_message.is_some() {
@@ -160,36 +145,14 @@ impl Runtime {
             } else {
                 async {
                 conversation.insert(0, default_system_message.clone());
-                let mut transcript_ids = projected_transcript
-                    .iter()
-                    .map(Message::id)
-                    .collect::<Vec<_>>();
-                transcript_ids.extend(prior_chat_history.iter().map(Message::id));
-                let mut protected_context = conversation
-                    .iter()
-                    .filter(|message| !transcript_ids.contains(&message.id()))
-                    .cloned()
-                    .collect::<Vec<_>>();
-                protected_context.extend(
-                    projected_transcript
-                        .iter()
-                        .filter(|message| message.role() == Role::System)
-                        .cloned(),
-                );
-                let raw_hook_call_ids =
-                    hook_runtime::hook_audit_call_ids(&raw_projected_transcript);
-                let mut compaction_history = prior_chat_history.clone();
-                compaction_history.extend(
-                    raw_projected_transcript
-                        .iter()
-                        .filter(|message| {
-                            message.role() != Role::System
-                                || hook_runtime::is_hook_audit_message(
-                                    message,
-                                    &raw_hook_call_ids,
-                                )
-                        })
-                        .cloned(),
+                let context::CompactionContext {
+                    protected_messages: mut protected_context,
+                    history: mut compaction_history,
+                } = context::prepare_compaction_context(
+                    &conversation,
+                    &projected_transcript,
+                    &prior_chat_history,
+                    &raw_projected_transcript,
                 );
                 let mut todo_nudge = None;
                 if let Some(reason) = &prompt_veto {
