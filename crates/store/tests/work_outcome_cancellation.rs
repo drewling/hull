@@ -1,7 +1,7 @@
 use super::{create_project, start_run};
 use hull_core::{
-    Actor, AttemptState, CommandId, ContentHash, EffectId, OwnerFence, ProjectId, RunId, RunState,
-    SeatId, Timestamp, ToolCallId,
+    Actor, AttemptState, CommandId, ContentHash, EffectId, ProjectId, RunId, RunState, SeatId,
+    Timestamp, ToolCallId,
 };
 use hull_store::{Store, StoreError, WorkCancellationReplayInput};
 use tempfile::TempDir;
@@ -21,7 +21,7 @@ fn check_completion_cancellation(reopen: bool) {
     let store = Store::open(directory.path().join("cancel-after-outcome.sqlite3")).unwrap();
     let project = create_project(&store, "Cancellation outcome project");
     let owner = SeatId::new();
-    let (task, item, run, attempt, fence) = start_run(&store, project, owner);
+    let (task, item, run, attempt, _fence) = start_run(&store, project, owner);
     let effect = EffectId::new();
     store
         .record_effect_intent(
@@ -52,7 +52,7 @@ fn check_completion_cancellation(reopen: bool) {
         )
         .unwrap();
     assert!(matches!(
-        store.cancel_run_attempt(CommandId::new(), run, attempt, fence),
+        store.cancel_run_attempt(CommandId::new(), run, attempt, owner),
         Err(StoreError::InvalidTransition)
     ));
     if reopen {
@@ -62,7 +62,7 @@ fn check_completion_cancellation(reopen: bool) {
             project,
             run,
             effect,
-            fence,
+            owner,
         );
         return;
     }
@@ -71,11 +71,11 @@ fn check_completion_cancellation(reopen: bool) {
             CommandId::new(),
             effect,
             hull_core::ToolOutcome::Success { content: vec![] },
-            fence.seat,
+            owner,
         )
         .unwrap();
     store
-        .cancel_run_attempt(CommandId::new(), run, attempt, fence)
+        .cancel_run_attempt(CommandId::new(), run, attempt, owner)
         .unwrap();
     let snapshot = store.work_snapshot(project, task, 10).unwrap();
     assert_eq!(
@@ -245,7 +245,7 @@ fn check_completion_settlement_after_reopen(
     project: ProjectId,
     run: RunId,
     effect: EffectId,
-    fence: OwnerFence,
+    owner: SeatId,
 ) {
     let store = Store::open(database).unwrap();
     let snapshot = store.recovery_snapshot(project).unwrap();
@@ -262,7 +262,7 @@ fn check_completion_settlement_after_reopen(
             CommandId::new(),
             effect,
             hull_core::ToolOutcome::Success { content: vec![] },
-            fence.seat,
+            owner,
         )
         .unwrap();
     assert_eq!(store.recovery_snapshot(project).unwrap().effects.len(), 0);

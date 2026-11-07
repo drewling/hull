@@ -8,7 +8,7 @@ use hull_core::{
     DecisionQuestionKind, DecisionRevision, DecisionSnapshot, DecisionState, DomainEvent, RunState,
     Timestamp, WakeId,
 };
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{TransactionBehavior, params};
 
 impl Store {
     /// Atomically interrupts an active generation, records its typed stop reason, and creates the
@@ -72,22 +72,14 @@ impl Store {
                 .validate()
                 .map_err(|_| StoreError::InvalidDecision)?;
             crate::validate_seat_membership(&transaction, project, input.owner)?;
-            crate::validate_run_owner(&transaction, input.run, project, input.owner)?;
-
-            let attempt_row: Option<(String, String)> = transaction
-                .query_row(
-                    "SELECT state,owner_seat FROM attempts WHERE run_id=?1 AND attempt_id=?2",
-                    rusqlite::params![input.run.to_string(), input.attempt.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()?;
-            let Some((attempt_state, owner_seat)) = attempt_row else {
-                return Err(StoreError::AttemptNotFound);
-            };
-            if crate::parse_id::<hull_core::SeatId>(&owner_seat)? != input.owner
-                || crate::parse_attempt_state(&attempt_state)? != AttemptState::Running
-            {
-                return Err(StoreError::InvalidTransition);
+            let (attempt_project, _) = crate::validate_run_attempt_owner(
+                &transaction,
+                input.run,
+                input.attempt,
+                input.owner,
+            )?;
+            if attempt_project != project {
+                return Err(StoreError::ProjectNotFound);
             }
             let unresolved_effect: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM effects WHERE run_id=?1 AND state IN ('intent','dispatched','unknown'))",
@@ -202,13 +194,13 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns an error for invalid request state, project/work scope, actor/fence, or persistence.
+    /// Returns an error for invalid request state, project/work scope, actor/owner, or persistence.
     #[allow(clippy::needless_pass_by_value)]
     pub fn create_decision(&self, input: CreateDecisionInput) -> Result<(), StoreError> {
         super::create::create_decision(self, &input)
     }
 
-    /// Persists a decision only while the exact asking attempt still holds its owner fence.
+    /// Persists a decision only while the exact asking attempt is still active for its owner.
     ///
     /// # Errors
     ///
@@ -255,9 +247,13 @@ impl Store {
                 .ok_or(StoreError::InvalidTransition)?;
             let is_override = input.actor == Actor::User && current_holder != Actor::User;
             if input.actor == current_holder {
-                match (input.actor, input.fence) {
-                    (Actor::Seat(seat), Some(fence)) if seat == fence.seat => {
-                        crate::validate_fence(&transaction, fence)?;
+                match (input.actor, input.owner) {
+                    (Actor::Seat(seat), Some(owner)) if seat == owner => {
+                        crate::validate_seat_membership(
+                            &transaction,
+                            request.scope.project(),
+                            seat,
+                        )?;
                     }
                     (Actor::User, None) => {}
                     _ => return Err(StoreError::DecisionNotAuthorized),
@@ -266,7 +262,7 @@ impl Store {
                     return Err(StoreError::InvalidDecision);
                 }
             } else if is_override {
-                if input.fence.is_some()
+                if input.owner.is_some()
                     || input
                         .user_override_reason
                         .as_deref()
@@ -345,15 +341,23 @@ impl Store {
                 .request
                 .current_holder()
                 .ok_or(StoreError::InvalidDecision)?;
-            match (answer.actor, input.fence) {
-                (Actor::Seat(seat), Some(fence)) if current_holder == Actor::Seat(seat) && fence.seat == seat => {
-                    crate::validate_fence(&transaction, fence)?;
+            match (answer.actor, input.owner) {
+                (Actor::Seat(seat), Some(owner)) if current_holder == Actor::Seat(seat) && owner == seat => {
+                    crate::validate_seat_membership(
+                        &transaction,
+                        snapshot.request.scope.project(),
+                        seat,
+                    )?;
                 }
                 (Actor::User | Actor::System, None) if current_holder == Actor::User => {}
-                (Actor::System, Some(fence))
-                    if current_holder == Actor::Seat(fence.seat) =>
+                (Actor::System, Some(owner))
+                    if current_holder == Actor::Seat(owner) =>
                 {
-                    crate::validate_fence(&transaction, fence)?;
+                    crate::validate_seat_membership(
+                        &transaction,
+                        snapshot.request.scope.project(),
+                        owner,
+                    )?;
                 }
                 _ => return Err(StoreError::DecisionNotAuthorized),
             }
@@ -482,7 +486,7 @@ impl Store {
             if snapshot.request.revision != input.expected_revision {
                 return Err(StoreError::RevisionConflict);
             }
-            authorize_cancel(&transaction, &snapshot, input.actor, input.fence)?;
+            authorize_cancel(&transaction, &snapshot, input.actor, input.owner)?;
             let resolves_block = snapshot.blocker_pin.is_some();
             if resolves_block != input.continuation_wake.is_some() {
                 return Err(StoreError::InvalidDecision);
