@@ -16,7 +16,7 @@ Tayo's direction (2026-11-03): 50 to 100k lines can go without changing function
 
 GOAL and GOAL-V2 capabilities. Basic send, save-draft, persist-across-restart and secret redaction, each with one test. Everything else is a candidate.
 
-Tayo's 6 Nov send-path decision: converge user and agent messages on `Runtime::send_message_to_seat`, with busy-seat messages delivered on the next turn. Remove held delivery, user-send control-revision and generation pins, per-message artifact files and the separate CLI held path. Preserve send, draft, restart and secret safety. The existing paths remain until the code cut lands; see [seat view integration](../../../../docs/architecture/seat-view-ui.md).
+Tayo's 6 Nov send-path decision shipped in #1976 and #2150: user and agent messages use `Runtime::send_message_to_seat`, and busy-seat messages arrive on the next turn through the normal persisted send path. The held-delivery persistence and admission paths, user-send control-revision and generation pins, per-message artifact files, and separate CLI held path are removed. Core keeps hidden raw decoders for historical HeldDelivery journal rows while Store schema v58 remains accepted; this does not restore active held-delivery behavior. Preserve send, draft, restart and secret safety. See [seat view integration](../../../../docs/architecture/seat-view-ui.md).
 
 ## Delete bias
 
