@@ -878,24 +878,6 @@ fn assert_cancelled_event_order(
     )));
 }
 
-async fn transcript_message_for_run(runtime: &Runtime, project: ProjectId, run: RunId) -> Message {
-    runtime
-        .events_after(project, EventCursor::ZERO)
-        .await
-        .unwrap()
-        .events
-        .into_iter()
-        .find_map(|event| match event.event {
-            hull_core::DomainEvent::TranscriptCommitted {
-                run: committed_run,
-                message,
-                sequence: 2,
-            } if committed_run == run => Some(message),
-            _ => None,
-        })
-        .unwrap()
-}
-
 async fn create_due_wake(runtime: &Runtime, project: ProjectId, seat: SeatId) -> hull_core::WakeId {
     create_due_wakes(runtime, project, seat, 1)
         .await
