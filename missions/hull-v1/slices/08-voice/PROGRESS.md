@@ -9,6 +9,10 @@ State: in progress.
 - Run the required same-corpus comparison and obtain designer review. Offline metrics do not prove live App behavior or a comparison.
 - Validate the final integrated source through the existing staging policy. Current-head native microphone and visual proof are not claimed; this progress record adds no per-feature validation gate.
 
+## Native attempt, 7 Nov
+
+In the scratch app, New Work's Dictate control reported `To record, run hull voice install in Terminal.` Installing into the scratch data directory with the shared dev CLI failed because the downloaded archive did not match its published size or SHA-256. No integrity check was bypassed and no microphone permission was changed. Recording and transcription were therefore not demonstrated; the acceptance gap stays open.
+
 ## Safety conditions
 
 Dictation inserts editable text only. Never auto-run, send or answer. Cancel must discard pending speech without losing unrelated draft text. Missing model, denied permission and transcription failure must report the actual condition, preserve drafts and leave ordinary typing available. Do not change the owner's permissions for acceptance.

@@ -16,6 +16,12 @@ In a clean scratch project, switched Away on at 17:08 UTC and submitted a small 
 
 This short, actively observed exercise is not the required real away period. It did not exercise the automatic answer to a blocked decision, shell or configured MCP work, all consequence categories, or a full journal and usage comparison. The acceptance box stays open.
 
+### Unattended scheduled work
+
+A one-off routine was created before Away, then the scratch app was left unattended from 17:15 to 17:19 UTC. The stored occurrence started at 17:18:03 and completed at 17:18:09. Its Haiku 5.5 transcript records two successful shell calls writing and verifying `away-note.txt`; the file contained `Hello from the project! Greetings and welcome.` The return briefing listed `Write away-note.txt greeting` as completed with one evidence item, consistent with the occurrence and file. The assistant did not explain the wording despite the request. Provider-reported usage was 35,408 input and 674 output tokens, with no cost reported; the visible briefing did not include that usage or shell details.
+
+This proves one unattended scheduled shell task and its high-level briefing, not the entire acceptance contract. There was no blocked decision to self-answer and no configured MCP operation or broad consequence-category exercise. The box remains open.
+
 ## Next
 
 Complete the real-App journey against the existing journal and transcript, then review the visible tool-activity and briefing states before slice acceptance.
