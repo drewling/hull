@@ -270,12 +270,7 @@ pub(super) async fn edit(
     }
 }
 
-pub(super) fn error(code: &str, message: &str) -> ToolOutcome {
-    ToolOutcome::Error {
-        code: code.into(),
-        message: message.into(),
-    }
-}
+pub(super) use crate::tools::tool_error as error;
 
 enum ReplaceOutputError {
     Io,
