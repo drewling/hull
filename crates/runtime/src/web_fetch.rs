@@ -1,4 +1,7 @@
-use crate::{ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration, tools::RuntimeTool};
+use crate::{
+    ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration,
+    tools::{RuntimeTool, tool_error},
+};
 use futures_util::StreamExt;
 use hull_core::{ContentBlock, ContentHash, ToolCall, ToolOutcome, ToolSchema};
 use serde::Deserialize;
@@ -524,13 +527,6 @@ fn map_target_error(error: TargetError) -> FetchFailure {
             code: "redirect_stopped",
             message: "The target changed its allowed network scope.".to_owned(),
         },
-    }
-}
-
-fn tool_error(code: &'static str, message: impl Into<String>) -> ToolOutcome {
-    ToolOutcome::Error {
-        code: code.to_owned(),
-        message: message.into(),
     }
 }
 

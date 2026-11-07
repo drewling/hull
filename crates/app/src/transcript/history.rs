@@ -12,6 +12,7 @@ impl TranscriptView {
         let data = self.data.clone();
         self.history_load_state = TranscriptHistoryLoadState::Loading;
         self.error = None;
+        self.start_slow_load_timer(cx);
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = data.load_seat_transcript_runs(target.seat).await;
             let _ = this.update(cx, |this, cx| {
@@ -48,6 +49,7 @@ impl TranscriptView {
                             this.load_run_page(run, None, cx);
                         }
                         this.history_load_state = TranscriptHistoryLoadState::Loaded;
+                        this.clear_slow_load_if_idle();
                         if let Some(run) = this.pending_run_refresh.take() {
                             let page_is_loading = this
                                 .loaded_runs
@@ -62,6 +64,7 @@ impl TranscriptView {
                     Err(error) => {
                         this.error = Some(transcript_error_copy(&error));
                         this.history_load_state = TranscriptHistoryLoadState::NotLoaded;
+                        this.clear_slow_load();
                     }
                 }
                 if std::mem::take(&mut this.history_reload_pending) {
@@ -320,6 +323,8 @@ impl TranscriptView {
         self.loaded_runs.retain(|loaded| loaded.metadata.run != run);
         self.code_scroll_controls
             .retain(|target, _| target.run() != run);
+        self.summary_scroll_controls
+            .retain(|key, _| key.run() != run);
         self.expanded_message_details.retain(|key| key.run() != run);
         self.expanded_tool_calls.retain(|(key, _)| key.run() != run);
         self.recalculate_loaded_run_count();
@@ -358,6 +363,8 @@ impl TranscriptView {
         cursor: Option<TranscriptCursor>,
         cx: &mut Context<Self>,
     ) {
+        let starts_initial_page =
+            cursor.is_none() && self.rows.is_empty() && self.provisional_text.is_empty();
         let Some(loaded) = self
             .loaded_runs
             .iter_mut()
@@ -376,6 +383,9 @@ impl TranscriptView {
         let request_generation = self.request_generation;
         let data = self.data.clone();
         self.error = None;
+        if starts_initial_page {
+            self.start_slow_load_timer(cx);
+        }
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = data.load_transcript_content_page(run, cursor).await;
             let _ = this.update(cx, |this, cx| {
@@ -426,6 +436,7 @@ impl TranscriptView {
                         this.error = Some(transcript_error_copy(&error));
                     }
                 }
+                this.clear_slow_load_if_idle();
                 if this.older_run_load_state == OlderRunLoadState::Pending {
                     this.older_run_load_state = OlderRunLoadState::Idle;
                     this.request_older_run(cx);
@@ -483,6 +494,8 @@ impl TranscriptView {
         }
         self.code_scroll_controls
             .retain(|target, _| target.run() != run);
+        self.summary_scroll_controls
+            .retain(|key, _| key.run() != run);
         self.expanded_message_details.retain(|key| key.run() != run);
         self.expanded_tool_calls.retain(|(key, _)| key.run() != run);
         if let Some(loaded) = self
@@ -517,13 +530,65 @@ impl TranscriptView {
     }
 
     pub(super) fn retry_load(&mut self, cx: &mut Context<Self>) {
-        if self.older_run_load_state == OlderRunLoadState::Retry {
+        if self.initial_load_is_active() {
+            self.request_generation = self.request_generation.wrapping_add(1);
+            self.load_task = None;
+            self.history_load_state = TranscriptHistoryLoadState::NotLoaded;
+            for loaded in &mut self.loaded_runs {
+                if loaded.page_load_state == TranscriptPageLoadState::LoadingFirstPage {
+                    loaded.page_load_state = TranscriptPageLoadState::NotLoaded;
+                }
+            }
+            self.clear_slow_load();
+            self.error = None;
+            self.load_history(cx);
+        } else if self.older_run_load_state == OlderRunLoadState::Retry {
             self.older_run_load_state = OlderRunLoadState::Idle;
             self.request_older_run(cx);
         } else if self.history_load_state != TranscriptHistoryLoadState::Loaded {
             self.load_history(cx);
         } else {
             self.load_next_page(cx);
+        }
+    }
+
+    pub(super) fn initial_load_is_active(&self) -> bool {
+        self.rows.is_empty()
+            && self.provisional_text.is_empty()
+            && (self.history_load_state == TranscriptHistoryLoadState::Loading
+                || self.current_page_state() == TranscriptPageLoadState::LoadingFirstPage)
+    }
+
+    fn start_slow_load_timer(&mut self, cx: &mut Context<Self>) {
+        if !self.rows.is_empty()
+            || !self.provisional_text.is_empty()
+            || self.slow_load_task.is_some()
+        {
+            return;
+        }
+        let generation = self.request_generation;
+        self.slow_load_state = SlowLoadState::Hidden;
+        self.slow_load_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_secs(10))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.request_generation == generation && this.initial_load_is_active() {
+                    this.slow_load_state = SlowLoadState::Visible;
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    pub(super) fn clear_slow_load(&mut self) {
+        self.slow_load_task.take();
+        self.slow_load_state = SlowLoadState::Hidden;
+    }
+
+    fn clear_slow_load_if_idle(&mut self) {
+        if !self.initial_load_is_active() {
+            self.clear_slow_load();
         }
     }
 

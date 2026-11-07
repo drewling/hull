@@ -1,7 +1,33 @@
-use super::*;
+use super::{
+    Button, ButtonVariants, ContentBlock, MAX_FETCH_PREVIEW_CHARS, Message, Role, Selectable,
+    Sizable, Theme, ToolResult, TranscriptMessageKey, TranscriptView, bounded_text, div, px,
+    redact_embedded_urls,
+};
+use gpui::prelude::*;
 
 const MAX_RESEARCH_RESULTS: usize = 20;
 const MAX_RESEARCH_TEXT_CHARS: usize = 480;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::transcript) struct ResearchTranscript {
+    pub(in crate::transcript) summary: String,
+    pub(in crate::transcript) details: Vec<String>,
+}
+
+impl ResearchTranscript {
+    pub(in crate::transcript) fn copy_text(&self) -> String {
+        std::iter::once(self.summary.clone())
+            .chain(self.details.clone())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::transcript) struct InboxQuestionTranscript {
+    pub(in crate::transcript) summary: &'static str,
+    pub(in crate::transcript) details: String,
+}
 
 pub(in crate::transcript) fn research_result_for_message(
     message: &Message,
