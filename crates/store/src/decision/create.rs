@@ -83,7 +83,6 @@ fn validate_run_decision_authority(
         || context.task != run_task
         || input.actor != Actor::Seat(input.fence.seat)
         || input.request.origin.requester != input.fence.seat
-        || input.request.origin.requester_generation != input.fence.generation
         || input.request.origin.task != Some(run_task)
         || (source_item.is_none() && !queue_less_task)
         || input.request.origin.obligation != source_item
@@ -127,7 +126,6 @@ fn persist_decision_create(
             .any(|hop| hop.state != DecisionHopState::Waiting)
         || input.actor != Actor::Seat(request.origin.requester)
         || input.fence.seat != request.origin.requester
-        || input.fence.generation != request.origin.requester_generation
     {
         return Err(StoreError::InvalidDecisionState);
     }
