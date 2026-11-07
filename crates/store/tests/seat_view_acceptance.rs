@@ -2,8 +2,8 @@ use hull_core::{
     AttemptId, AttemptRouteSnapshot, CacheWriteDetails, CommandId, ContentBlock, ContentHash,
     CostAmount, CurrencyCode, DeliveryGuardState, DeliveryPolicy, EventCursor, Message, MessageId,
     ProjectId, ProjectRelativePath, QueueItemId, Role, RunContext, RunId, Scope, SeatId,
-    SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage, TranscriptCursor, UsageRecord,
-    UsageRoute, UsageStatus, ViewAvailability,
+    SourceRevision, TaskId, TerminalReason, TokenUsage, TranscriptCursor, UsageRecord, UsageRoute,
+    UsageStatus, ViewAvailability,
 };
 use hull_store::{GeneratePayloadHashV1, Store, StoreError};
 use tempfile::TempDir;
@@ -167,8 +167,6 @@ fn durable_pause_blocks_generate_admission_without_partial_run_or_event() {
         &Scope::new(project, None, None).unwrap(),
         vec![source],
         seat,
-        "guarded-admission-test",
-        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
     );
     assert!(matches!(result, Err(StoreError::ControlBlocked)));
     assert_eq!(

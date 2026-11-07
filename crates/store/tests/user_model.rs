@@ -558,15 +558,6 @@ fn completed_generation(fixture: &Fixture) -> (RunId, AttemptId) {
             seat,
         )
         .unwrap();
-    let fence = super::test_acquire_owner(
-        &fixture.store,
-        project,
-        seat,
-        "m1-store-test",
-        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-    )
-    .unwrap()
-    .fence;
     let run = RunId::new();
     let source_revision = SourceRevision::new(
         ProjectRelativePath::new("generation/instructions.md").unwrap(),
@@ -605,12 +596,12 @@ fn completed_generation(fixture: &Fixture) -> (RunId, AttemptId) {
             run,
             attempt,
             AttemptState::Completed,
-            fence,
+            seat,
         )
         .unwrap();
     fixture
         .store
-        .transition_run(CommandId::new(), run, RunState::Completed, fence)
+        .transition_run(CommandId::new(), run, RunState::Completed, seat)
         .unwrap();
     (run, attempt)
 }
