@@ -262,19 +262,8 @@ async fn worker_can_hand_off_active_work_with_context() {
     let operation_first_context = first_context.clone();
     let operation_final_context = final_context.clone();
     *runtime.inner.wake_before_admission_hook.lock().unwrap() =
-        Some(Box::new(move |project, target_seat| {
+        Some(Box::new(move |_project, _target_seat| {
             Box::pin(async move {
-                let target_owner = runtime_for_hook
-                    .store_call(move |store| {
-                        store.acquire_owner(
-                            project,
-                            target_seat,
-                            "handoff-race-target",
-                            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(2)),
-                        )
-                    })
-                    .await
-                    .unwrap();
                 runtime_for_hook
                     .store_call(move |store| {
                         store.handoff_with_context(
@@ -284,19 +273,8 @@ async fn worker_can_hand_off_active_work_with_context() {
                             first_interleaved_successor,
                             to,
                             intermediate,
-                            target_owner.fence,
+                            to,
                             &operation_first_context,
-                        )
-                    })
-                    .await
-                    .unwrap();
-                let intermediate_lease = runtime_for_hook
-                    .store_call(move |store| {
-                        store.acquire_owner(
-                            project,
-                            intermediate,
-                            "handoff-race-intermediate",
-                            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(2)),
                         )
                     })
                     .await
@@ -310,15 +288,9 @@ async fn worker_can_hand_off_active_work_with_context() {
                             final_successor,
                             intermediate,
                             to,
-                            intermediate_lease.fence,
+                            intermediate,
                             &operation_final_context,
                         )
-                    })
-                    .await
-                    .unwrap();
-                runtime_for_hook
-                    .store_call(move |store| {
-                        store.release_owner(project, target_owner.fence, "handoff-race-target")
                     })
                     .await
                     .unwrap();

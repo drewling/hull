@@ -16,13 +16,13 @@ Provider fallback and restart must keep work moving without repeating tool effec
 
 ## Accepted decision
 
-A task/run owns stable attempt and effect identities. Persist each attempt route before request dispatch. Persist each complete tool call, input hash, owner generation and authorization reference before execution. Commit its correlated result afterward. An interrupted external call with no trusted result is unknown, not failed-safe-to-retry. Reconcile receipts/idempotency keys or require an explicit resolution. Do not promise external exactly-once execution.
+A task/run owns stable attempt and effect identities. Persist each attempt route before request dispatch. Persist each complete tool call and input before execution. Commit its correlated result afterward. An interrupted external call with no trusted result is unknown, not failed-safe-to-retry. Reconcile receipts/idempotency keys or require an explicit resolution. Do not promise external exactly-once execution.
 
 Provider retry/failover creates another generation attempt over the same recoverable work. It never automatically replays completed or unknown effects. Use a primary seat route, optional task-type override and ordered configured fallbacks. Routes include endpoint/model/credential identity and required capabilities. Transient failures may use bounded retry with validated Retry-After and an overall deadline. Invalid requests and broken credentials need typed handling, not infinite sibling-model retries.
 
 Fallback uses only routes explicitly configured for the run and cannot widen spending authority or required capabilities. In-project user-model data can be used without separate disclosure approvals. User-controlled learning and model-use settings remain in force. Exhausted routes become durable actionable work. Actual provider coverage and prices require current implementation checks, not a promise inherited from source projects. Keep usage/reporting distinct from estimated costs and pin the price-catalog revision per attempt.
 
-Cancellation/takeover stops new dispatch and fences local writes. It cannot revoke an already-issued remote effect. Human control uses an explicit epoch and typing guard. Reconcile outstanding effects before automatic continuation. [Runtime contract](../architecture/durability-and-events.md), [authority contract](../architecture/domain.md).
+Cancellation stops new dispatch. It cannot revoke an already-issued remote effect. Reconcile outstanding effects before automatic continuation. [Runtime contract](../architecture/durability-and-events.md), [authority contract](../architecture/domain.md).
 
 ## Alternatives and consequences
 
@@ -30,4 +30,4 @@ Reject resending an entire turn on every outage, provider-error-as-tool-failure 
 
 ## Acceptance
 
-Foundation must exercise real local tools plus deterministic provider fault fixtures: 429, invalid request, expired credential, outage, midstream disconnect, cancellation and restart after effect dispatch. Assert owner fencing, no duplicate local effect, preserved unknown outcome and non-duplicated usage. Later takeover QA adds races between automatic messages and human composition. Planned tests are in [validation.md](../architecture/validation.md), not implemented by this ADR.
+Foundation must exercise real local tools plus deterministic provider fault fixtures: 429, invalid request, expired credential, outage, midstream disconnect, cancellation and restart after effect dispatch. Assert no duplicate local effect, preserved unknown outcome and non-duplicated usage. Later takeover QA adds races between automatic messages and human composition. Planned tests are in [validation.md](../architecture/validation.md), not implemented by this ADR.

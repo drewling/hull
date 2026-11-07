@@ -42,9 +42,9 @@ mod tests {
     use super::super::{MAX_ACTIVE_READS, ReadAdmission, RuntimeHost};
     use super::*;
     use hull_core::{
-        Actor, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId, ContentHash, OwnerFence,
-        ProjectRelativePath, RunContext, RunId, RunState, Scope, SourceRevision, TaskId, Timestamp,
-        TodoItem, TodoItemId, TodoPlanContent, TodoStatus,
+        Actor, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId, ContentHash,
+        ProjectRelativePath, RunContext, RunId, RunState, Scope, SourceRevision, TaskId, TodoItem,
+        TodoItemId, TodoPlanContent, TodoStatus,
     };
     use hull_runtime::{ReplaceSeatTodoPlanInput, Store};
     use std::{fs, path::PathBuf, time::Duration};
@@ -67,15 +67,6 @@ mod tests {
         store
             .create_seat(CommandId::new(), project, seat, "Builder", "implementer")
             .unwrap();
-        let fence = store
-            .acquire_owner(
-                project,
-                seat,
-                "seat-todo-view-test",
-                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::hours(1)),
-            )
-            .unwrap()
-            .fence;
         let task = TaskId::new();
         store
             .create_task(
@@ -94,20 +85,16 @@ mod tests {
             ContentHash::sha256(b"saved plan"),
         );
         store
-            .begin_run(
-                CommandId::new(),
-                RunContext::new(
-                    run,
-                    task,
-                    Scope::new(project, None, None).unwrap(),
-                    fence,
-                    vec![source_revision.clone()],
-                ),
-            )
+            .begin_run(RunContext::new(
+                run,
+                task,
+                Scope::new(project, None, None).unwrap(),
+                seat,
+                vec![source_revision.clone()],
+            ))
             .unwrap();
         store
             .start_attempt(
-                CommandId::new(),
                 run,
                 attempt,
                 AttemptRouteSnapshot {
@@ -117,7 +104,7 @@ mod tests {
                     source_revision,
                     credential_ref: None,
                 },
-                fence,
+                None,
             )
             .unwrap();
         let items = vec![
@@ -141,7 +128,7 @@ mod tests {
                 seat,
                 run,
                 actor: Actor::Seat(seat),
-                fence: OwnerFence::new(seat, fence.generation),
+                owner: seat,
                 expected_revision: 0,
                 content: TodoPlanContent {
                     items: items.clone(),
@@ -155,11 +142,11 @@ mod tests {
                 run,
                 attempt,
                 AttemptState::Completed,
-                fence,
+                seat,
             )
             .unwrap();
         store
-            .transition_run(CommandId::new(), run, RunState::Completed, fence)
+            .transition_run(CommandId::new(), run, RunState::Completed, seat)
             .unwrap();
         drop(store);
 

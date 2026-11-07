@@ -1,6 +1,6 @@
 use super::*;
 use futures_util::stream;
-use hull_core::{Generation, OwnerFence, ProviderCallId};
+use hull_core::ProviderCallId;
 
 #[derive(Clone)]
 enum Script {
@@ -313,7 +313,7 @@ async fn background_shell_queues_beyond_active_capacity_and_cancels_by_task_id()
 
     let shell_tasks = runtime.inner.shell_tasks.clone();
     let blocker_run = RunId::new();
-    let blocker_owner = OwnerFence::new(seat, Generation::FIRST);
+    let blocker_owner = seat;
     let mut blockers = Vec::new();
     for _ in 0..shell::MAX_ACTIVE_TASKS {
         let blocker = shell_tasks
@@ -464,18 +464,17 @@ async fn background_handle_after_runtime_restart_is_uncertain_and_not_relaunched
         .transcripts_for_run(resumed_run)
         .unwrap();
     let unknown_reason = records.iter().find_map(|record| {
-        let artifact = root
-            .path()
-            .join("artifacts")
-            .join(record.artifact.path.as_str());
-        let message: Message = serde_json::from_slice(&std::fs::read(artifact).ok()?).ok()?;
-        message.content().iter().find_map(|block| match block {
-            ContentBlock::ToolResult(result) => match result.outcome() {
-                ToolOutcome::Unknown { reason } => Some(reason.clone()),
+        record
+            .message
+            .content()
+            .iter()
+            .find_map(|block| match block {
+                ContentBlock::ToolResult(result) => match result.outcome() {
+                    ToolOutcome::Unknown { reason } => Some(reason.clone()),
+                    _ => None,
+                },
                 _ => None,
-            },
-            _ => None,
-        })
+            })
     });
     assert!(unknown_reason.as_deref().is_some_and(|reason| {
         reason.contains("uncertain") && reason.contains("not restarted")

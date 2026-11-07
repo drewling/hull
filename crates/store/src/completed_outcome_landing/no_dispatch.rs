@@ -3,24 +3,24 @@ use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 use crate::{
     CommitReceipt, RecordToolCallNotDispatchedInput, Store, StoreError, append_event,
-    load_run_context, next_aggregate_version, payload_hash, replay_receipt, save_receipt,
+    load_run_context, next_aggregate_version,
 };
 
-use super::{CompletedOutcomeLandingInput, validate_completion_receipt, validate_landing_binding};
+use super::{CompletedOutcomeLandingInput, validate_landing_binding};
 
 impl Store {
-    /// Persists a pre-intent tool result authorized by an exact completed-work receipt.
+    /// Persists a pre-intent tool result for the current completed work.
     ///
-    /// The completion receipt must bind the supplied run, attempt, owner, and outcome revision.
+    /// The completed outcome must match the supplied run, attempt, owner, and revision.
     /// This path records only the no-dispatch outcome and never marks a provider invocation as
     /// potentially dispatched.
     ///
     /// # Errors
     /// Returns an error for stale or mismatched completion evidence, an existing effect intent,
-    /// conflicting replay, or database failure.
+    /// conflicting tool outcomes, or database failure.
     #[allow(
         clippy::too_many_lines,
-        reason = "Receipt validation, idempotency, effect exclusion, and event persistence must be atomic."
+        reason = "Completion validation, effect exclusion, and event persistence must be atomic."
     )]
     pub fn record_completed_work_tool_call_not_dispatched(
         &self,
@@ -28,19 +28,6 @@ impl Store {
         completion_command_id: CommandId,
         outcome_revision: u64,
     ) -> Result<CommitReceipt, StoreError> {
-        let payload = payload_hash(
-            "record_completed_work_tool_call_not_dispatched_v1",
-            &(
-                input.run,
-                input.attempt,
-                input.call,
-                input.category,
-                input.outcome,
-                input.fence,
-                completion_command_id,
-                outcome_revision,
-            ),
-        )?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let context = load_run_context(&transaction, input.run)?;
@@ -50,11 +37,10 @@ impl Store {
                 completion_command_id,
                 run: input.run,
                 attempt: input.attempt,
-                fence: input.fence,
+                owner: input.owner,
                 outcome_revision,
             };
-            let (task, item) = validate_landing_binding(&transaction, &completion, project)?;
-            validate_completion_receipt(&transaction, &completion, project, task, item)?;
+            validate_landing_binding(&transaction, &completion, project)?;
 
             let effect_exists: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM effects WHERE run_id=?1 AND attempt_id=?2 AND call_id=?3)",
@@ -63,10 +49,6 @@ impl Store {
             )?;
             if effect_exists {
                 return Err(StoreError::InvalidTransition);
-            }
-
-            if let Some(receipt) = replay_receipt(&transaction, input.command_id, &payload)? {
-                return Ok(receipt);
             }
 
             let prior: Option<(String, String, i64)> = transaction
@@ -92,7 +74,6 @@ impl Store {
                     task: Some(context.task),
                     queue_item: None,
                 };
-                save_receipt(&transaction, &payload, &receipt)?;
                 transaction.commit()?;
                 return Ok(receipt);
             }
@@ -103,7 +84,7 @@ impl Store {
                 AggregateId::Run(input.run),
                 next_aggregate_version(&transaction, "run", &input.run.to_string())?,
                 input.command_id,
-                Actor::Seat(input.fence.seat),
+                Actor::Seat(input.owner),
                 DomainEvent::ToolCallNotDispatched {
                     run: input.run,
                     attempt: input.attempt,
@@ -132,7 +113,6 @@ impl Store {
                 task: Some(context.task),
                 queue_item: None,
             };
-            save_receipt(&transaction, &payload, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })

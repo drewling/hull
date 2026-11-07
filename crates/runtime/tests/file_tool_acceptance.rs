@@ -130,7 +130,7 @@ impl Provider for FileToolProvider {
 }
 
 #[tokio::test]
-async fn public_runtime_file_tool_persists_effect_and_result_and_replay_does_not_repeat_it() {
+async fn public_runtime_file_tool_persists_effect_and_restart_does_not_repeat_it() {
     let acceptance = setup_file_acceptance().await;
     let command = file_generate_command(&acceptance);
     let receipt = acceptance.runtime.submit(command).await.unwrap();
@@ -140,7 +140,6 @@ async fn public_runtime_file_tool_persists_effect_and_result_and_replay_does_not
     assert_file_effect_event_order(&acceptance.runtime, acceptance.project, acceptance.run).await;
     assert_persisted_file_tool_correlation(
         &acceptance.store_observer,
-        &acceptance.artifacts,
         acceptance.project,
         acceptance.run,
     );
@@ -155,17 +154,10 @@ async fn public_runtime_file_tool_persists_effect_and_result_and_replay_does_not
         project_root,
         store_path,
         artifacts,
-        project,
         runtime,
         store_observer,
         provider,
-        task,
-        owner,
-        route_id,
-        command_id,
-        run,
-        attempt,
-        message_id,
+        ..
     } = acceptance;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
@@ -177,20 +169,6 @@ async fn public_runtime_file_tool_persists_effect_and_result_and_replay_does_not
         Vec::new(),
     )
     .unwrap();
-    let replay = reopened
-        .submit(file_generate_command_parts(FileCommandIdentity {
-            project,
-            task,
-            owner,
-            route: route_id,
-            command_id,
-            run,
-            attempt,
-            message_id,
-        }))
-        .await
-        .unwrap();
-    assert_eq!(replay, receipt);
     assert_eq!(provider.calls.load(Ordering::SeqCst), 2);
     assert_eq!(
         fs::read_to_string(project_root.join(FILE_PATH)).unwrap(),
@@ -426,7 +404,7 @@ async fn assert_file_effect_event_order(runtime: &Runtime, project: ProjectId, r
             .position(|event| matches(&event.event))
             .unwrap()
     };
-    let proposal = position(&|event| {
+    let tool_result_commit = position(&|event| {
         matches!(event,
         hull_core::DomainEvent::TranscriptCommitted { run: event_run, sequence: 1, .. }
             if *event_run == run)
@@ -444,47 +422,38 @@ async fn assert_file_effect_event_order(runtime: &Runtime, project: ProjectId, r
             }
         )
     });
-    let tool_result_commit = position(&|event| {
+    let assistant_commit = position(&|event| {
         matches!(event,
         hull_core::DomainEvent::TranscriptCommitted { run: event_run, sequence: 2, .. }
             if *event_run == run)
     });
-    assert!(proposal < effect_intent);
     assert!(effect_intent < effect_settled);
     assert!(effect_settled < tool_result_commit);
+    assert!(tool_result_commit < assistant_commit);
 }
 
-fn assert_persisted_file_tool_correlation(
-    store: &Store,
-    artifacts: &std::path::Path,
-    project: ProjectId,
-    run: RunId,
-) {
+fn assert_persisted_file_tool_correlation(store: &Store, project: ProjectId, run: RunId) {
     let records = store.transcripts_for_run(run).unwrap();
     assert_eq!(records.len(), 4);
-    let read_transcript = |sequence: usize| -> Message {
-        serde_json::from_slice(
-            &fs::read(artifacts.join(records[sequence].artifact.path.as_str())).unwrap(),
-        )
-        .unwrap()
-    };
-    let system_prompt = read_transcript(0);
-    assert_eq!(system_prompt.role(), Role::System);
+    let system_prompt = records
+        .iter()
+        .map(|record| &record.message)
+        .find(|message| message.role() == Role::System)
+        .expect("persisted system prompt");
     assert!(system_prompt.content().iter().any(|block| matches!(
         block,
         ContentBlock::Text { text }
             if text.contains("Avoid irreversible harm outside the project")
                 && text.contains("think twice before anything that cannot be undone")
     )));
-    let persisted_proposal = read_transcript(1);
-    let persisted_call = persisted_proposal
-        .content()
+    let persisted_call = records
         .iter()
+        .flat_map(|record| record.message.content())
         .find_map(|block| match block {
             ContentBlock::ToolCall(call) => Some(call),
             _ => None,
         })
-        .unwrap();
+        .expect("persisted file tool call");
     assert_eq!(
         persisted_call.provider_call_id().unwrap().as_str(),
         PROVIDER_CALL_ID
@@ -505,13 +474,16 @@ fn assert_persisted_file_tool_correlation(
             _ => None,
         })
         .unwrap();
-    let persisted_result = read_transcript(2);
-    assert!(persisted_result.content().iter().any(|block| matches!(
-        block,
-        ContentBlock::ToolResult(result)
-            if result.call_id() == persisted_call.id()
-                && result.call_id() == effect_call.1
-                && result.effect_id() == Some(effect_call.0)
-                && matches!(result.outcome(), hull_core::ToolOutcome::Success { .. })
-    )));
+    assert!(records.iter().any(|record| {
+        record.message.content().iter().any(|block| {
+            matches!(
+                block,
+                ContentBlock::ToolResult(result)
+                    if result.call_id() == persisted_call.id()
+                        && result.call_id() == effect_call.1
+                        && result.effect_id() == Some(effect_call.0)
+                        && matches!(result.outcome(), hull_core::ToolOutcome::Success { .. })
+            )
+        })
+    }));
 }

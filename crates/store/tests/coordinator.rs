@@ -1,9 +1,8 @@
-use chrono::{Duration as ChronoDuration, Utc};
 use hull_core::{
     CommandId, ContentHash, ProjectId, ProjectRelativePath, QueueItemId, SeatId, SourceRevision,
     TaskId, Timestamp,
 };
-use hull_store::{OwnerLease, SeatLifecycleState, Store, StoreError};
+use hull_store::{SeatLifecycleState, Store, StoreError};
 use serde::de::DeserializeOwned;
 use std::{
     env,
@@ -23,8 +22,6 @@ struct TwoSeatFixture {
     project: ProjectId,
     first_seat: SeatId,
     second_seat: SeatId,
-    first_fence: hull_core::OwnerFence,
-    second_fence: hull_core::OwnerFence,
 }
 
 fn source_revision() -> SourceRevision {
@@ -32,20 +29,6 @@ fn source_revision() -> SourceRevision {
         ProjectRelativePath::new("instructions.md").unwrap(),
         ContentHash::sha256(b"Store coordinator race fixture"),
     )
-}
-
-fn expiry() -> Timestamp {
-    Timestamp::from_utc(Utc::now() + ChronoDuration::hours(1))
-}
-
-fn acquire_owner(store: &Store, project: ProjectId, seat: SeatId, holder: &str) -> OwnerLease {
-    store
-        .acquire_owner(project, seat, holder, expiry())
-        .unwrap()
-}
-
-fn release_owner(store: &Store, project: ProjectId, fence: hull_core::OwnerFence, holder: &str) {
-    store.release_owner(project, fence, holder).unwrap();
 }
 
 fn open_store(directory: &TempDir) -> Store {
@@ -91,8 +74,7 @@ fn set_lifecycle(
     seat: SeatId,
     revision: u64,
     state: SeatLifecycleState,
-    fence: hull_core::OwnerFence,
-) -> Result<hull_store::CommitReceipt, StoreError> {
+) -> Result<(), StoreError> {
     let snapshot = store.startup_snapshot(project, 500)?;
     set_lifecycle_with_preconditions(
         store,
@@ -100,7 +82,6 @@ fn set_lifecycle(
         seat,
         revision,
         state,
-        fence,
         lifecycle_preconditions(&snapshot, seat, Timestamp::now()),
     )
 }
@@ -111,9 +92,8 @@ fn set_lifecycle_with_preconditions(
     seat: SeatId,
     revision: u64,
     state: SeatLifecycleState,
-    fence: hull_core::OwnerFence,
     preconditions: hull_store::LifecyclePreconditions,
-) -> Result<hull_store::CommitReceipt, StoreError> {
+) -> Result<(), StoreError> {
     store.set_seat_lifecycle_checked(
         CommandId::new(),
         project,
@@ -122,7 +102,6 @@ fn set_lifecycle_with_preconditions(
         state,
         preconditions.now,
         source_revision(),
-        fence,
         preconditions,
     )
 }
@@ -150,48 +129,7 @@ fn seed_project_with_seat(store: &Store) -> (ProjectId, SeatId, TaskId) {
     (project, seat, task)
 }
 
-#[test]
-fn recovery_owner_replacement_requires_the_exact_observed_lease() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let (project, seat, _) = seed_project_with_seat(&store);
-    let original = acquire_owner(&store, project, seat, "prior-owner");
-    let replacement_expiry = expiry();
-
-    assert!(matches!(
-        store.replace_owner_during_recovery(
-            project,
-            &original,
-            "different-holder",
-            "recovery-holder",
-            replacement_expiry,
-        ),
-        Err(StoreError::StaleFence)
-    ));
-
-    let replacement = store
-        .replace_owner_during_recovery(
-            project,
-            &original,
-            "prior-owner",
-            "recovery-holder",
-            replacement_expiry,
-        )
-        .unwrap();
-    assert!(replacement.fence.generation > original.fence.generation);
-    assert!(matches!(
-        store.replace_owner_during_recovery(
-            project,
-            &original,
-            "prior-owner",
-            "second-recovery-holder",
-            replacement_expiry,
-        ),
-        Err(StoreError::StaleFence)
-    ));
-}
-
-fn seed_project_with_two_owned_seats(store: &Store) -> TwoSeatFixture {
+fn seed_project_with_two_seats(store: &Store) -> TwoSeatFixture {
     let project = ProjectId::new();
     store
         .create_project(CommandId::new(), project, "concurrent Store writes")
@@ -213,14 +151,10 @@ fn seed_project_with_two_owned_seats(store: &Store) -> TwoSeatFixture {
             )
             .unwrap();
     }
-    let first_fence = acquire_owner(store, project, first_seat, "coordinator-clone-a").fence;
-    let second_fence = acquire_owner(store, project, second_seat, "coordinator-clone-b").fence;
     TwoSeatFixture {
         project,
         first_seat,
         second_seat,
-        first_fence,
-        second_fence,
     }
 }
 
@@ -231,21 +165,20 @@ fn race_lifecycle_writers(
     revision: u64,
     first_state: SeatLifecycleState,
     second_state: SeatLifecycleState,
-    fence: hull_core::OwnerFence,
-) -> [Result<hull_store::CommitReceipt, StoreError>; 2] {
+) -> [Result<(), StoreError>; 2] {
     let barrier = Arc::new(Barrier::new(3));
     std::thread::scope(|scope| {
         let first_store = store.clone();
         let first_barrier = Arc::clone(&barrier);
         let first = scope.spawn(move || {
             first_barrier.wait();
-            set_lifecycle(&first_store, project, seat, revision, first_state, fence)
+            set_lifecycle(&first_store, project, seat, revision, first_state)
         });
         let second_store = store.clone();
         let second_barrier = Arc::clone(&barrier);
         let second = scope.spawn(move || {
             second_barrier.wait();
-            set_lifecycle(&second_store, project, seat, revision, second_state, fence)
+            set_lifecycle(&second_store, project, seat, revision, second_state)
         });
         barrier.wait();
         [first.join().unwrap(), second.join().unwrap()]
@@ -271,7 +204,6 @@ fn coordinator_child() {
             let project: ProjectId = deserialize_env(PROJECT);
             let seat: SeatId = deserialize_env(SEAT);
             let store = Store::open(database).expect("child opens after parent releases Store");
-            let fence = acquire_owner(&store, project, seat, "coordinator-sequential-child").fence;
             let before = store.startup_snapshot(project, 100).unwrap();
             assert_eq!(before.seats.len(), 1);
             assert_eq!(before.seats[0].revision, 2);
@@ -279,7 +211,7 @@ fn coordinator_child() {
             let cursor = store.snapshot(project).unwrap().cursor;
 
             assert!(matches!(
-                set_lifecycle(&store, project, seat, 1, SeatLifecycleState::Awake, fence),
+                set_lifecycle(&store, project, seat, 1, SeatLifecycleState::Awake),
                 Err(StoreError::RevisionConflict)
             ));
             assert_eq!(store.snapshot(project).unwrap().cursor, cursor);
@@ -287,7 +219,7 @@ fn coordinator_child() {
             assert_eq!(unchanged.seats[0].revision, 2);
             assert_eq!(unchanged.seats[0].state, SeatLifecycleState::IdlePending);
 
-            set_lifecycle(&store, project, seat, 2, SeatLifecycleState::Awake, fence)
+            set_lifecycle(&store, project, seat, 2, SeatLifecycleState::Awake)
                 .expect("fresh revision commits after stale CAS rejection");
             let after = store.startup_snapshot(project, 100).unwrap();
             assert_eq!(after.seats[0].revision, 3);
@@ -302,13 +234,11 @@ fn coordinator_child() {
 fn concurrent_cloned_store_lifecycle_writers_reject_a_stale_project_cursor() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
-    let fixture = seed_project_with_two_owned_seats(&store);
+    let fixture = seed_project_with_two_seats(&store);
     let TwoSeatFixture {
         project,
         first_seat,
         second_seat,
-        first_fence,
-        second_fence,
     } = fixture;
     let snapshot = store.startup_snapshot(project, 500).unwrap();
     let starting_cursor = snapshot.cursor;
@@ -328,7 +258,6 @@ fn concurrent_cloned_store_lifecycle_writers_reject_a_stale_project_cursor() {
                 first_seat,
                 1,
                 SeatLifecycleState::IdlePending,
-                first_fence,
                 first_preconditions,
             )
         });
@@ -342,7 +271,6 @@ fn concurrent_cloned_store_lifecycle_writers_reject_a_stale_project_cursor() {
                 second_seat,
                 1,
                 SeatLifecycleState::IdlePending,
-                second_fence,
                 second_preconditions,
             )
         });
@@ -398,16 +326,13 @@ fn same_revision_cloned_handle_writers_have_one_cas_winner_without_lost_updates(
         project,
         first_seat,
         second_seat,
-        first_fence,
-        second_fence,
-    } = seed_project_with_two_owned_seats(&store);
+    } = seed_project_with_two_seats(&store);
     set_lifecycle(
         &store,
         project,
         first_seat,
         1,
         SeatLifecycleState::IdlePending,
-        first_fence,
     )
     .unwrap();
     set_lifecycle(
@@ -416,7 +341,6 @@ fn same_revision_cloned_handle_writers_have_one_cas_winner_without_lost_updates(
         second_seat,
         1,
         SeatLifecycleState::IdlePending,
-        second_fence,
     )
     .unwrap();
     let cursor = store.snapshot(project).unwrap().cursor;
@@ -427,7 +351,6 @@ fn same_revision_cloned_handle_writers_have_one_cas_winner_without_lost_updates(
         2,
         SeatLifecycleState::Awake,
         SeatLifecycleState::IdlePending,
-        first_fence,
     );
     assert_eq!(outcomes.iter().filter(|result| result.is_ok()).count(), 1);
     assert_eq!(
@@ -551,17 +474,7 @@ fn sequential_second_process_rejects_stale_cas_then_preserves_both_commits() {
     let database = directory.path().join("coordinator-concurrency.sqlite3");
     let store = Store::open(&database).unwrap();
     let (project, seat, _task) = seed_project_with_seat(&store);
-    let initial_fence = acquire_owner(&store, project, seat, "coordinator-parent").fence;
-    set_lifecycle(
-        &store,
-        project,
-        seat,
-        1,
-        SeatLifecycleState::IdlePending,
-        initial_fence,
-    )
-    .unwrap();
-    release_owner(&store, project, initial_fence, "coordinator-parent");
+    set_lifecycle(&store, project, seat, 1, SeatLifecycleState::IdlePending).unwrap();
     let first_cursor = store.snapshot(project).unwrap().cursor;
     drop(store);
 

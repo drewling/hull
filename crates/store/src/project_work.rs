@@ -2,8 +2,7 @@ use super::{
     Actor, AggregateId, ArtifactRef, CommandId, CommitReceipt, DomainEvent, EventCursor, MissionId,
     ProjectId, QueueItemId, Scope, SeatId, SliceId, SourceRevision, Store, StoreError, TaskId,
     Timestamp, append_event, lifecycle, next_aggregate_version, parse_id, parse_timestamp,
-    payload_hash, project_receipt, replay_receipt, save_receipt, timestamp_text,
-    validate_project_exists,
+    project_receipt, timestamp_text, validate_project_exists,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -276,18 +275,10 @@ impl Store {
         let root_text = root
             .map(|path| path.to_str().ok_or(StoreError::InvalidProjectRoot))
             .transpose()?;
-        let payload_hash = if let Some(root) = root_text {
-            payload_hash("create_project", &(project, &name, root))?
-        } else {
-            payload_hash("create_project", &(project, &name))?
-        };
         let created_at = Timestamp::now();
         let receipt = self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
-                return Ok(receipt);
-            }
             let sort_order: i64 = transaction.query_row(
                 "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM projects WHERE archived_at IS NULL",
                 [],
@@ -326,7 +317,6 @@ impl Store {
                 task: None,
                 queue_item: None,
             };
-            save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })?;
@@ -450,7 +440,7 @@ impl Store {
         })
     }
 
-    /// Renames a project with receipt and event committed atomically.
+    /// Renames a project and commits its event atomically.
     ///
     /// # Errors
     ///
@@ -462,13 +452,9 @@ impl Store {
         name: &str,
     ) -> Result<CommitReceipt, StoreError> {
         let name = super::normalize_project_name(name)?;
-        let payload_hash = payload_hash("rename_project", &(project, &name))?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
-                return Ok(receipt);
-            }
             validate_project_exists(&transaction, project)?;
             transaction.execute(
                 "UPDATE projects SET name=?2 WHERE id=?1",
@@ -486,7 +472,6 @@ impl Store {
                 DomainEvent::ProjectRenamed { name },
             )?;
             let receipt = project_receipt(command_id, Some(cursor));
-            save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
