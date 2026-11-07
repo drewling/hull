@@ -2,14 +2,14 @@ use super::*;
 
 #[test]
 fn resolve_block_pins_blocker_and_admits_exactly_one_wake_atomically() {
-    let (_directory, store, project, requester, task, item, fence) = setup();
+    let (_directory, store, project, requester, task, item, owner) = setup();
     store
         .set_obligation_blocked(
             CommandId::new(),
             task,
             item,
             1,
-            fence,
+            owner,
             Some("Needs a decision".to_owned()),
         )
         .unwrap();
@@ -33,7 +33,7 @@ fn resolve_block_pins_blocker_and_admits_exactly_one_wake_atomically() {
         .create_decision(CreateDecisionInput {
             command_id: CommandId::new(),
             actor: Actor::Seat(requester),
-            owner: fence.seat,
+            owner,
             request,
         })
         .unwrap();
@@ -62,7 +62,7 @@ fn resolve_block_pins_blocker_and_admits_exactly_one_wake_atomically() {
             proposal: None,
             note: None,
         },
-        owner: Some(fence.seat),
+        owner: Some(owner),
         continuation_wake: Some(wake),
     };
     store.answer_decision(answer).unwrap();
@@ -81,14 +81,14 @@ fn resolve_block_pins_blocker_and_admits_exactly_one_wake_atomically() {
 
 #[test]
 fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
-    let (_directory, store, project, requester, task, item, fence) = setup();
+    let (_directory, store, project, requester, task, item, owner) = setup();
     store
         .set_obligation_blocked(
             CommandId::new(),
             task,
             item,
             1,
-            fence,
+            owner,
             Some("Needs a decision".to_owned()),
         )
         .unwrap();
@@ -111,12 +111,12 @@ fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
         .create_decision(CreateDecisionInput {
             command_id: CommandId::new(),
             actor: Actor::Seat(requester),
-            owner: fence.seat,
+            owner,
             request,
         })
         .unwrap();
     store
-        .set_obligation_blocked(CommandId::new(), task, item, 2, fence, None)
+        .set_obligation_blocked(CommandId::new(), task, item, 2, owner, None)
         .unwrap();
     let before = store
         .events_after(project, hull_core::EventCursor::ZERO, 100)
@@ -135,7 +135,7 @@ fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
             proposal: None,
             note: None,
         },
-        owner: Some(fence.seat),
+        owner: Some(owner),
         continuation_wake: Some(WakeId::new()),
     };
     assert!(matches!(
