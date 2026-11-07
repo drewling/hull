@@ -104,7 +104,7 @@ async fn answer_inbox(
     let submission = runtime
         .answer_decision_with_learning(AnswerDecisionInput {
             answer,
-            fence: None,
+            owner: None,
             continuation_wake,
         })
         .await?;

@@ -250,7 +250,6 @@ fn failed_task_input_creation_leaves_no_partial_task() {
 fn loop_stop_input(
     project: ProjectId,
     owner: SeatId,
-    fence: OwnerFence,
     run: RunId,
     attempt: AttemptId,
 ) -> StopRunWithDecisionInput {
@@ -260,7 +259,7 @@ fn loop_stop_input(
         run,
         attempt,
         reason: RunStopReason::LoopDetected,
-        owner: fence.seat,
+        owner,
         decision: DecisionRequest {
             id: DecisionId::new(),
             revision: DecisionRevision::FIRST,
@@ -306,8 +305,8 @@ fn loop_stop_atomically_interrupts_run_and_creates_one_user_inbox_item() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (fence, run, attempt) = start_attempt(&store, project, owner);
-    let input = loop_stop_input(project, owner, fence, run, attempt);
+    let (_fence, run, attempt) = start_attempt(&store, project, owner);
+    let input = loop_stop_input(project, owner, run, attempt);
     let command_id = input.command_id;
 
     let mut mismatched_scope = input.clone();
@@ -412,7 +411,6 @@ fn generate_admission_replay_is_atomic_and_does_not_advance_owner_generation() {
         ProjectRelativePath::new("route.toml").unwrap(),
         ContentHash::sha256(b"route source"),
     );
-    let expires_at = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60));
     let barrier = Arc::new(Barrier::new(3));
 
     let spawn_admission = |store: Store, barrier: Arc<Barrier>| {
@@ -429,8 +427,6 @@ fn generate_admission_replay_is_atomic_and_does_not_advance_owner_generation() {
                 &scope,
                 vec![source],
                 owner,
-                "runtime-generate",
-                expires_at,
             )
         })
     };
@@ -454,8 +450,6 @@ fn generate_admission_replay_is_atomic_and_does_not_advance_owner_generation() {
             &Scope::new(project, None, None).unwrap(),
             vec![source.clone()],
             owner,
-            "runtime-generate",
-            expires_at,
         )
         .unwrap();
     assert!(!duplicate.newly_admitted);
@@ -494,11 +488,11 @@ fn generate_admission_replay_is_atomic_and_does_not_advance_owner_generation() {
             run,
             attempt,
             AttemptState::Failed,
-            first_fence,
+            first_fence.seat,
         )
         .unwrap();
     store
-        .transition_run(CommandId::new(), run, RunState::Failed, first_fence)
+        .transition_run(CommandId::new(), run, RunState::Failed, first_fence.seat)
         .unwrap();
     release_owner(&store, project, first_fence, "runtime-generate");
 
@@ -512,8 +506,6 @@ fn generate_admission_replay_is_atomic_and_does_not_advance_owner_generation() {
             &Scope::new(project, None, None).unwrap(),
             vec![source],
             owner,
-            "runtime-next",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
         )
         .unwrap();
     assert!(next.newly_admitted);
@@ -572,8 +564,6 @@ fn seat_message_admission_commits_initial_transcript_with_run() {
             &scope,
             vec![source],
             owner,
-            "runtime-seat-message",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
             &initial_user_turn,
         )
         .unwrap();

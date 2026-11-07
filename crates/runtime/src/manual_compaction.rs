@@ -7,7 +7,7 @@ use crate::{
     },
 };
 use hull_core::{
-    AttemptId, CommandId, Message, OwnerFence, ProjectId, RunId, Scope, SeatId, TerminalReason,
+    AttemptId, CommandId, Message, ProjectId, RunId, Scope, SeatId, TerminalReason,
     TokenUsage, UsageRecord, UsageRoute, UsageStatus,
 };
 use hull_providers::{Capability, Provider, ProviderEffort, RouteId};
@@ -21,7 +21,6 @@ pub struct CompactContextInput {
     pub command_id: CommandId,
     pub project: ProjectId,
     pub seat: SeatId,
-    pub owner: OwnerFence,
     pub route: RouteId,
     pub what_to_keep: Option<String>,
     pub effort: Option<ProviderEffort>,
@@ -73,8 +72,7 @@ impl Runtime {
                 dispatch_context: crate::dispatch_certainty::ProviderDispatchContext::Store {
                     project: input.project,
                     owner: input.seat,
-                    certainty:
-                        crate::dispatch_certainty::DispatchCertainty::CompletedManualCompaction,
+                    certainty: crate::dispatch_certainty::DispatchCertainty::CompletedManualCompaction,
                 },
             })
             .await

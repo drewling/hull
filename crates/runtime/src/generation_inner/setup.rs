@@ -41,11 +41,7 @@ async fn prepare_session_start(
             }],
         );
         runtime
-            .persist_transcript(
-                activation.run,
-                activation.attempt,
-                notice.clone(),
-            )
+            .persist_transcript(activation.run, activation.attempt, notice.clone())
             .await?;
         activation.prior_transcript_sequence =
             activation.prior_transcript_sequence.saturating_add(1);
@@ -93,11 +89,7 @@ pub(super) async fn prepare(
                             }],
                         );
                         runtime
-                            .persist_transcript(
-                                activation.run,
-                                activation.attempt,
-                                message.clone(),
-                            )
+                            .persist_transcript(activation.run, activation.attempt, message.clone())
                             .await?;
                         activation.prior_transcript_sequence =
                             activation.prior_transcript_sequence.saturating_add(1);
