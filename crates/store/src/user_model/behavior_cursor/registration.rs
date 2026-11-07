@@ -41,7 +41,9 @@ fn register_model_source_in_transaction(
 ) -> Result<crate::CommitReceipt, StoreError> {
     if let Some(answer_command) = input.before_answer {
         let answer_already_committed: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM receipts WHERE command_id=?1)",
+            "SELECT EXISTS(SELECT 1 FROM events
+             WHERE json_extract(payload,'$.event.kind')='decision_answered'
+               AND json_extract(payload,'$.event.data.answer.command')=?1)",
             [answer_command.to_string()],
             |row| row.get(0),
         )?;

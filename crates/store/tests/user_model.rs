@@ -82,7 +82,6 @@ fn fixture() -> Fixture {
             task: None,
             obligation: None,
             requester,
-            requester_generation: fence.generation,
         },
         route: vec![
             hull_core::DecisionRouteHop {
@@ -584,22 +583,18 @@ fn completed_generation(fixture: &Fixture) -> (RunId, AttemptId) {
     );
     fixture
         .store
-        .begin_run(
-            CommandId::new(),
-            RunContext::new(
-                run,
-                task,
-                Scope::new(project, None, None).unwrap(),
-                fence,
-                vec![source_revision.clone()],
-            ),
-        )
+        .begin_run(RunContext::new(
+            run,
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            vec![source_revision.clone()],
+        ))
         .unwrap();
     let attempt = AttemptId::new();
     fixture
         .store
         .start_attempt(
-            CommandId::new(),
             run,
             attempt,
             AttemptRouteSnapshot {
@@ -609,7 +604,7 @@ fn completed_generation(fixture: &Fixture) -> (RunId, AttemptId) {
                 source_revision,
                 credential_ref: None,
             },
-            fence,
+            None,
         )
         .unwrap();
     fixture
