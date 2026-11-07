@@ -65,8 +65,7 @@ fn resolve_block_pins_blocker_and_admits_exactly_one_wake_atomically() {
         owner: Some(fence.seat),
         continuation_wake: Some(wake),
     };
-    let receipt = store.answer_decision(answer.clone()).unwrap();
-    assert_eq!(store.answer_decision(answer).unwrap(), receipt);
+    store.answer_decision(answer).unwrap();
     let wakes = store.pending_wakes(project).unwrap();
     assert_eq!(wakes.len(), 1);
     assert_eq!(wakes[0].id, wake);

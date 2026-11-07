@@ -26,10 +26,6 @@ fn create_project(store: &Store) -> ProjectId {
     project
 }
 
-fn release_owner(store: &Store, project: ProjectId, fence: OwnerFence, holder: &str) {
-    store.release_owner(project, fence, holder).unwrap();
-}
-
 fn create_run(
     store: &Store,
     project: ProjectId,
