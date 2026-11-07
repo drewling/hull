@@ -168,10 +168,6 @@ pub enum AggregateId {
     Run(RunId),
     Attempt(AttemptId),
     Effect(EffectId),
-    /// Legacy aggregate tag retained so accepted Store schema v58 journals remain readable.
-    #[doc(hidden)]
-    #[serde(rename = "held_delivery")]
-    LegacyHeldDelivery(uuid::Uuid),
     Decision(DecisionId),
     Routine(RoutineId),
     AwayPolicy,
@@ -290,28 +286,6 @@ pub enum DomainEvent {
         holder: Option<ControlHolderId>,
         outcome: crate::SeatControlOutcome,
         reason: Option<crate::SeatControlReason>,
-    },
-    /// Legacy journal payload retained while Store schema v58 remains accepted.
-    #[doc(hidden)]
-    #[serde(rename = "held_delivery_recorded")]
-    LegacyHeldDeliveryRecorded {
-        record: serde_json::Value,
-    },
-    /// Legacy journal payload retained while Store schema v58 remains accepted.
-    #[doc(hidden)]
-    #[serde(rename = "held_delivery_retired")]
-    LegacyHeldDeliveryRetired {
-        delivery: uuid::Uuid,
-        record_revision: u64,
-        reason: serde_json::Value,
-    },
-    /// Legacy journal payload retained while Store schema v58 remains accepted.
-    #[doc(hidden)]
-    #[serde(rename = "held_delivery_submitted")]
-    LegacyHeldDeliverySubmitted {
-        delivery: uuid::Uuid,
-        record_revision: u64,
-        command: CommandId,
     },
     TaskCreated {
         task: crate::TaskId,
