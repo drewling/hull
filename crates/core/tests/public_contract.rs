@@ -168,7 +168,7 @@ fn counters_check_overflow_and_run_context_round_trips() {
         RunId::new(),
         TaskId::new(),
         scope,
-        hull_core::OwnerFence::new(SeatId::new(), Generation::new(1).unwrap()),
+        SeatId::new(),
         vec![hull_core::SourceRevision::new(
             ProjectRelativePath::new("README.md").unwrap(),
             ContentHash::new("a".repeat(64)).unwrap(),
@@ -349,7 +349,7 @@ fn mcp_call_is_serializable_request_data_with_effect_and_schema_revisions() {
         RunId::new(),
         TaskId::new(),
         scope,
-        hull_core::OwnerFence::new(SeatId::new(), Generation::FIRST),
+        SeatId::new(),
         vec![],
     );
     let call_id = ToolCallId::new();
