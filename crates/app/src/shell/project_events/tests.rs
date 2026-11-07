@@ -1,4 +1,3 @@
-
 use super::{ProjectEventProgress, run_terminal_event};
 use crate::shell::PROJECT_PAGE_SIZE;
 use crate::shell::ProjectSelection;
