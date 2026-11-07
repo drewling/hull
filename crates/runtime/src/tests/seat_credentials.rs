@@ -62,7 +62,6 @@ async fn finishing_active_generation_keeps_pending_route_observation_current() {
     let generation = tokio::spawn(async move {
         runner
             .generate_with_seat_model_selection(
-                CommandId::new(),
                 RunId::new(),
                 AttemptId::new(),
                 task,
