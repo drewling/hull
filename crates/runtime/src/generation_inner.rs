@@ -38,7 +38,6 @@ impl Runtime {
         input: generation_payload::GenerateInnerInput,
     ) -> Result<CommandReceipt, RuntimeError> {
         let mut activation = match generation_activation::activate(self, input).await? {
-            generation_activation::ActivationResult::Handled(receipt) => return Ok(receipt),
             generation_activation::ActivationResult::Started(activation) => *activation,
         };
         let prompt_messages =
@@ -54,7 +53,7 @@ impl Runtime {
             messages,
             max_output_tokens,
             effort,
-            retry_interrupted,
+            retry_interrupted: _,
             tool_dispatch,
             rewrite_pin,
             has_tools,
@@ -66,7 +65,6 @@ impl Runtime {
             prior_transcript_sequence,
             default_system_message,
             default_system_is_persisted,
-            start_receipt,
             cancellation,
             finalization,
             active_run,
@@ -939,11 +937,7 @@ impl Runtime {
             if let Some(error) = provider_error {
                 return Err(error);
             }
-            return Ok(if retry_interrupted {
-                start_receipt
-            } else {
-                admission_receipt
-            });
+            return Ok(admission_receipt);
         }
         Err(RuntimeError::Provider(ProviderError::Transient))
     }
