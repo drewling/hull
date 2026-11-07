@@ -17,7 +17,7 @@ Dictation inserts editable text only. Never auto-run, send or answer. Cancel mus
 
 1. Complete the approved awake-session live input checks and window-only demo.
 2. Run the comparison, review the visuals and validate the final integrated build.
-3. Resolve the native archive integrity gap without weakening model-install safety.
+3. BLOCKED on publisher checksum: the re-uploaded upstream k2-fsa/sherpa-onnx asset digest (1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9) differs from checksum.txt (5793d0fd397c5778d2cf2126994d58e9d56b1be7c04d13c7a15bb1b4eafb16bf). Encoder, decoder, joiner and test WAV hashes match Hugging Face revision ed5d745, but tokens.txt differs. Keep the pin unchanged until the publisher confirms the token file and archive checksum.
 
 ## Spec sections for UI proof (design-designer, 6 Nov 2026)
 
