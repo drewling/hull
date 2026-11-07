@@ -95,7 +95,6 @@ CREATE TABLE host_conversation_draft(
 );
 CREATE TABLE host_conversation_turns(
     command_id TEXT PRIMARY KEY,
-    payload_hash TEXT NOT NULL,
     user_text TEXT NOT NULL,
     assistant_text TEXT,
     state TEXT NOT NULL CHECK(state IN ('pending','completed','failed','uncertain')),
