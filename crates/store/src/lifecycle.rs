@@ -1,11 +1,10 @@
 use super::{
-    Actor, AggregateId, CommandId, CommitReceipt, ContentHash, DomainEvent, Generation,
+    append_event, current_cursor, is_unexpired, next_aggregate_version, parse_id, timestamp_text,
+    validate_fence, Actor, AggregateId, CommandId, ContentHash, DomainEvent, Generation,
     LifecyclePreconditions, OwnerFence, ProjectId, ProjectRelativePath, Scope, SeatId,
-    SeatLifecycleState, SourceRevision, Store, StoreError, Timestamp, append_event, current_cursor,
-    is_unexpired, next_aggregate_version, parse_id, payload_hash, replay_receipt, save_receipt,
-    timestamp_text, validate_fence, validate_fence_at,
+    SeatLifecycleState, SourceRevision, Store, StoreError, Timestamp,
 };
-use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
 pub(super) fn initialize_seat_lifecycle(
@@ -442,8 +441,8 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::RevisionConflict`] for stale lifecycle, event-cursor, or control
-    /// revisions; [`StoreError::LifecycleBlocked`] when dormancy has active blockers; or an owner,
-    /// serialization, or database error.
+    /// revisions; [`StoreError::LifecycleBlocked`] when dormancy has active blockers; or a
+    /// serialization or database error.
     #[allow(clippy::needless_pass_by_value, clippy::too_many_arguments)]
     pub fn set_seat_lifecycle_checked(
         &self,
@@ -454,9 +453,8 @@ impl Store {
         state: SeatLifecycleState,
         last_activity_utc: Timestamp,
         source_revision: SourceRevision,
-        fence: OwnerFence,
         preconditions: LifecyclePreconditions,
-    ) -> Result<CommitReceipt, StoreError> {
+    ) -> Result<(), StoreError> {
         self.set_seat_lifecycle_inner(
             command_id,
             project,
@@ -465,7 +463,6 @@ impl Store {
             state,
             last_activity_utc,
             source_revision,
-            fence,
             preconditions,
         )
     }
@@ -484,22 +481,8 @@ impl Store {
         state: SeatLifecycleState,
         last_activity_utc: Timestamp,
         source_revision: SourceRevision,
-        fence: OwnerFence,
         preconditions: LifecyclePreconditions,
-    ) -> Result<CommitReceipt, StoreError> {
-        let payload_hash = payload_hash(
-            "set_seat_lifecycle_checked",
-            &(
-                project,
-                seat,
-                expected_revision,
-                state,
-                last_activity_utc,
-                &source_revision,
-                fence,
-                &preconditions,
-            ),
-        )?;
+    ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let project_exists: bool = transaction.query_row(
@@ -520,14 +503,7 @@ impl Store {
             if seat_project.as_deref() != Some(project.to_string().as_str()) {
                 return Err(StoreError::SeatNotFound);
             }
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
-                return Ok(receipt);
-            }
-            if fence.seat != seat {
-                return Err(StoreError::WrongOwner);
-            }
             let now = preconditions.now;
-            validate_fence_at(&transaction, fence, now.as_utc())?;
             let stored_revision: Option<i64> = transaction
                 .query_row(
                     "SELECT revision FROM seat_lifecycle WHERE project_id=?1 AND seat_id=?2",
@@ -584,7 +560,7 @@ impl Store {
                 ],
             )?;
             let scope = Scope::new(project, None, None).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-            let cursor = append_event(
+            append_event(
                 &transaction,
                 &scope,
                 AggregateId::Seat(seat),
@@ -595,16 +571,8 @@ impl Store {
                     dormant: state == SeatLifecycleState::Dormant,
                 },
             )?;
-            let receipt = CommitReceipt {
-                command_id,
-                first_cursor: Some(cursor),
-                last_cursor: Some(cursor),
-                task: None,
-                queue_item: None,
-            };
-            save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
-            Ok(receipt)
+            Ok(())
         })
     }
 }
