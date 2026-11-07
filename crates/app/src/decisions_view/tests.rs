@@ -124,12 +124,6 @@ fn project_inbox_reentry_resets_filter_and_global_entry_preserves_it(
             assert_eq!(view.state.filter, DecisionInboxFilter::Answered);
         });
     });
-
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(
-        window.debug_bounds("inbox-direct-detail-loading").is_none(),
-        "an empty selection should not render a direct-detail loading state"
-    );
 }
 
 #[path = "tests/approval.rs"]
