@@ -643,14 +643,7 @@ mod tests {
             Err(ShellTaskAccessError::Denied)
         ));
         assert!(matches!(
-            tasks.read(
-                &handle.id,
-                project,
-                SeatId::new(),
-                run,
-                0,
-                MAX_READ_BYTES
-            ),
+            tasks.read(&handle.id, project, SeatId::new(), run, 0, MAX_READ_BYTES),
             Err(ShellTaskAccessError::Denied)
         ));
     }
