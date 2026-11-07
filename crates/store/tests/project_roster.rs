@@ -3,7 +3,9 @@ use hull_store::{Store, StoreError};
 use rusqlite::Connection;
 use tempfile::TempDir;
 
-use super::open_store;
+fn open_store(directory: &TempDir) -> Store {
+    Store::open(directory.path().join("hull.sqlite3")).expect("store should open")
+}
 
 #[test]
 fn project_and_seat_roster_persists_events_and_replays_after_reopen() {
