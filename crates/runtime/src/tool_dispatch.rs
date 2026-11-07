@@ -878,14 +878,14 @@ impl Runtime {
             "tool execution finished"
         );
         let effect_for_settlement = effect;
-        let recorded_dispatch_fence = fence;
+        let recorded_dispatch_seat = fence.seat;
         let outcome_for_settlement = outcome.clone();
         self.store_call(move |store| {
             store.settle_effect(
                 CommandId::new(),
                 effect_for_settlement,
                 outcome_for_settlement,
-                recorded_dispatch_fence,
+                recorded_dispatch_seat,
             )
         })
         .await

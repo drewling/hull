@@ -274,14 +274,12 @@ fn validate_manual_compaction_source(
             SELECT 1 FROM runs r JOIN attempts a ON a.run_id=r.id
              WHERE r.id=?1 AND r.state='completed'
                AND a.attempt_id=?2 AND a.state='completed'
-               AND a.owner_seat=?3 AND a.owner_generation=?4
+               AND a.owner_seat=?3
         )",
         params![
             input.run.to_string(),
             input.attempt.to_string(),
             input.source_owner.seat.to_string(),
-            i64::try_from(input.source_owner.generation.get())
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
         ],
         |row| row.get(0),
     )?;
@@ -336,12 +334,8 @@ fn validate_transcript_fence(
 ) -> Result<(), StoreError> {
     let owns_run = context.owner == fence;
     let owns_attempt: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND owner_seat=?2 AND owner_generation=?3)",
-        params![
-            run.to_string(),
-            fence.seat.to_string(),
-            i64::try_from(fence.generation.get()).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-        ],
+        "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND owner_seat=?2)",
+        params![run.to_string(), fence.seat.to_string(),],
         |row| row.get(0),
     )?;
     if owns_run || owns_attempt {

@@ -6,7 +6,7 @@ use crate::{CommitReceipt, Store, StoreError};
 use hull_core::{
     Actor, AggregateId, AnswerOrigin, AttemptState, CommandId, DecisionHopState,
     DecisionQuestionKind, DecisionRevision, DecisionSnapshot, DecisionState, DomainEvent,
-    EventCursor, Generation, OwnerFence, RunState, Timestamp, WakeId,
+    EventCursor, RunState, Timestamp, WakeId,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
@@ -93,25 +93,17 @@ impl Store {
             )?;
             crate::validate_run_owner_fence(&transaction, input.run, input.fence)?;
 
-            let attempt_row: Option<(String, String, i64)> = transaction
+            let attempt_row: Option<(String, String)> = transaction
                 .query_row(
-                    "SELECT state,owner_seat,owner_generation FROM attempts WHERE run_id=?1 AND attempt_id=?2",
+                    "SELECT state,owner_seat FROM attempts WHERE run_id=?1 AND attempt_id=?2",
                     rusqlite::params![input.run.to_string(), input.attempt.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()?;
-            let Some((attempt_state, owner_seat, owner_generation)) = attempt_row else {
+            let Some((attempt_state, owner_seat)) = attempt_row else {
                 return Err(StoreError::AttemptNotFound);
             };
-            let attempt_fence = OwnerFence::new(
-                crate::parse_id(&owner_seat)?,
-                Generation::new(
-                    u64::try_from(owner_generation)
-                        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-                )
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-            );
-            if attempt_fence != input.fence
+            if crate::parse_id::<hull_core::SeatId>(&owner_seat)? != input.fence.seat
                 || crate::parse_attempt_state(&attempt_state)? != AttemptState::Running
             {
                 return Err(StoreError::InvalidTransition);
