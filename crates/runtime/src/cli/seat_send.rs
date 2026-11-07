@@ -1,11 +1,10 @@
 //! Seat-send requests and slash-command message expansion for the CLI.
 
 use super::{
-    Actor, ArtifactRef, AttemptId, CliError, CommandId, ContentBlock, ContentHash, DeliveryPolicy,
-    HeldDeliveryId, HeldDeliveryInput, HeldDeliveryReason, HeldDeliverySource, Message, MessageId,
+    AttemptId, CliError, CommandId, ContentBlock, ContentHash, DeliveryPolicy, Message, MessageId,
     Path, PathBuf, ProjectId, ProjectRelativePath, ProviderEffort, ProviderRequestDefaults,
     ROSTER_LIMIT, Role, RunId, Runtime, RuntimeCommand, Scope, SeatId, SourceRevision, TaskId,
-    Timestamp, ViewAvailability, json_error, parse_id, undo,
+    Timestamp, ViewAvailability, parse_id, undo,
 };
 use serde_json::{Value, json};
 use std::{env, fs};
@@ -21,7 +20,6 @@ pub(super) async fn send(
     source_path: Option<&Path>,
     effort_override: Option<ProviderEffort>,
     max_output_tokens_override: Option<u32>,
-    persist_held_delivery: bool,
 ) -> Result<Value, CliError> {
     if text.trim().is_empty() {
         return Err(CliError(
@@ -61,101 +59,40 @@ pub(super) async fn send(
         .iter()
         .find(|seat| seat.seat == seat_id)
         .ok_or_else(|| CliError("seat was not found in this project".into()))?;
-    let ViewAvailability::Available(generation) = seat.generation else {
-        return Err(CliError(
-            "seat generation is unknown; refresh the seat projection".into(),
-        ));
-    };
-    let ViewAvailability::Available(control_revision) = seat.delivery.control_revision else {
-        return Err(CliError("seat control revision is unknown".into()));
+    let generation = if compact.is_some() {
+        let ViewAvailability::Available(generation) = seat.generation else {
+            return Err(CliError(
+                "seat generation is unknown; refresh the seat projection".into(),
+            ));
+        };
+        generation
+    } else {
+        None
     };
     let now = Timestamp::now();
     let human_control = runtime
         .human_control_lease(project, seat_id, now)
         .await?
         .is_some();
-    let held_reason = if human_control {
-        Some(HeldDeliveryReason::HumanControlActive)
+    let blocked_reason = if human_control {
+        Some("human control is active")
     } else {
         match seat.delivery.desired_policy {
-            ViewAvailability::Available(DeliveryPolicy::Paused) => {
-                Some(HeldDeliveryReason::DeliveryPaused)
-            }
+            ViewAvailability::Available(DeliveryPolicy::Paused) => Some("delivery is paused"),
             ViewAvailability::Available(DeliveryPolicy::Automatic) => None,
-            _ => Some(HeldDeliveryReason::ControlStateUnknown),
+            _ => Some("seat delivery state is unknown"),
         }
     };
     let command = CommandId::new();
-    if compact.is_some() && held_reason.is_some() {
+    if compact.is_some() && blocked_reason.is_some() {
         return Err(CliError(
             "Cannot compact while delivery is paused or human control is active.".into(),
         ));
     }
-    if held_reason.is_some() && !persist_held_delivery {
-        return Err(CliError(
-            "pipe mode cannot continue while delivery is paused or human control is active".into(),
-        ));
-    }
-    if let Some(reason) = held_reason {
-        if route_id.is_some()
-            || source_path.is_some()
-            || effort_override.is_some()
-            || max_output_tokens_override.is_some()
-        {
-            return Err(CliError(
-                "cannot hold a seat send with --route, --source, --effort, or --max-output-tokens; after handback, submit the message again with the desired options"
-                    .into(),
-            ));
-        }
-        let message = message.as_ref().ok_or_else(|| {
-            CliError("Cannot persist a compact command as a held message.".into())
-        })?;
-        let delivery = HeldDeliveryId::new();
-        let relative = ProjectRelativePath::new(format!("cli/held/{delivery}.json"))
-            .map_err(|error| CliError(error.to_string()))?;
-        let bytes = serde_json::to_vec(&message).map_err(json_error)?;
-        let destination = artifact_root.join(relative.as_str());
-        let parent = destination
-            .parent()
-            .ok_or_else(|| CliError("held message path has no parent".into()))?;
-        let parent = parent.to_path_buf();
-        runtime
-            .blocking_call(move || Ok(fs::create_dir_all(parent)))
-            .await?
-            .map_err(|error| CliError(format!("create held message directory: {error}")))?;
-        let (bytes, write_result) = runtime
-            .blocking_call(move || {
-                let result = fs::write(destination, &bytes);
-                Ok((bytes, result))
-            })
-            .await?;
-        write_result.map_err(|error| CliError(format!("persist held message: {error}")))?;
-        let payload = ArtifactRef {
-            path: relative,
-            content_hash: ContentHash::sha256(&bytes),
-            media_type: Some("application/json".to_owned()),
-        };
-        runtime
-            .record_held_delivery(
-                command,
-                HeldDeliveryInput {
-                    id: delivery,
-                    project,
-                    seat: seat_id,
-                    expected_generation: generation,
-                    source: HeldDeliverySource {
-                        actor: Actor::User,
-                        command,
-                    },
-                    payload,
-                    reason,
-                    expected_control_revision: control_revision,
-                },
-            )
-            .await?;
-        return Ok(
-            json!({ "seat": seat_id, "held": true, "delivery": delivery, "reason": reason }),
-        );
+    if let Some(reason) = blocked_reason {
+        return Err(CliError(format!(
+            "cannot send while {reason}; no task was created"
+        )));
     }
     let explicit_route_override = route_id.is_some() || source_path.is_some();
     let operation_name = if compact.is_some() { "compact" } else { "send" };

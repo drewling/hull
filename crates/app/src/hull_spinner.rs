@@ -42,11 +42,6 @@ pub(crate) fn hull_spinner_inked(
         |_, _, _| (),
         move |bounds, (), window, cx| {
             let reduced_motion = cx.reduce_motion();
-            #[cfg(feature = "offscreen-capture")]
-            let reduced_motion = reduced_motion
-                || cx
-                    .try_global::<crate::transcript::capture::LoaderCapture>()
-                    .is_some_and(|capture| capture.reduced_motion);
             if reduced_motion || high_contrast {
                 let alpha = if high_contrast {
                     1.0
