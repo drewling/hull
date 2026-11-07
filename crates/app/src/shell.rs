@@ -171,6 +171,9 @@ pub struct AppShell {
     user_model_view: Option<gpui::Entity<UserModelView>>,
     shortcuts_view: Option<gpui::Entity<crate::shortcuts_view::ShortcutsView>>,
     new_work: Option<gpui::Entity<NewWorkComposer>>,
+    #[cfg(feature = "offscreen-capture")]
+    capture_new_work_recording:
+        Option<gpui::Entity<crate::capture_fixtures::NewWorkRecordingFixture>>,
     new_work_subscription: Option<Subscription>,
     new_work_notice: Option<String>,
     destination: AppDestination,
@@ -310,6 +313,40 @@ impl AppShell {
         let capture_mode = launch.fixture.is_some();
         #[cfg(not(any(test, feature = "offscreen-capture")))]
         let capture_mode = false;
+        #[cfg(feature = "offscreen-capture")]
+        let capture_new_work_recording = if launch
+            .fixture
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.screen == AppScreen::Populated)
+            && crate::voice_controls::capture_fixture_state()
+                == Some(crate::voice_controls::VoiceControlState::Recording)
+        {
+            Some(cx.new(|cx| crate::capture_fixtures::NewWorkRecordingFixture::new(window, cx)))
+        } else {
+            None
+        };
+        #[cfg(feature = "offscreen-capture")]
+        let project_items = if capture_new_work_recording.is_some() {
+            snapshot
+                .project_name
+                .as_ref()
+                .map(|name| {
+                    vec![hull_runtime::ProjectListItem {
+                        id: ProjectId::new(),
+                        name: name.clone(),
+                        root: None,
+                        created_at: None,
+                        order: 0,
+                        archived_at: None,
+                    }]
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        #[cfg(not(feature = "offscreen-capture"))]
+        let project_items = Vec::new();
+        let destination = initial_destination(&launch);
         let appearance_subscription =
             cx.observe_window_appearance(window, |_this, _window, cx| cx.notify());
         let activation_subscription = cx.observe_window_activation(window, |shell, window, cx| {
@@ -382,9 +419,11 @@ impl AppShell {
             user_model_view: None,
             shortcuts_view: None,
             new_work: None,
+            #[cfg(feature = "offscreen-capture")]
+            capture_new_work_recording,
             new_work_subscription: None,
             new_work_notice: None,
-            destination: initial_destination(&launch),
+            destination,
             destination_generation: 0,
             window_title_is_settings: false,
             snapshot,
@@ -394,7 +433,7 @@ impl AppShell {
             runtime_host: None,
             runtime_startup_error: None,
             runtime_data: None,
-            project_items: Vec::new(),
+            project_items,
             project_list_next_offset: None,
             project_list_loading: false,
             project_list_refreshing: false,
