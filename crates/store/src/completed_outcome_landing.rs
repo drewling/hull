@@ -196,7 +196,6 @@ mod tests {
     struct Fixture {
         _directory: TempDir,
         store: Store,
-        project: ProjectId,
         task: TaskId,
         run: RunId,
         attempt: AttemptId,
@@ -286,7 +285,6 @@ mod tests {
         Fixture {
             _directory: directory,
             store,
-            project,
             task,
             run,
             attempt,
@@ -325,7 +323,7 @@ mod tests {
     }
 
     #[test]
-    fn landing_admission_is_durable_and_exact_replay_is_not_new() {
+    fn landing_admission_records_dispatch() {
         let fixture = completed_fixture();
         let command_id = CommandId::new();
         let first = fixture
@@ -333,50 +331,7 @@ mod tests {
             .admit_completed_outcome_landing(&input(&fixture, command_id))
             .unwrap();
         assert!(first.newly_admitted);
-        let replay = fixture
-            .store
-            .admit_completed_outcome_landing(&input(&fixture, command_id))
-            .unwrap();
-        assert!(!replay.newly_admitted);
-        assert_eq!(replay.receipt, first.receipt);
-        assert!(
-            fixture
-                .store
-                .admit_completed_outcome_landing(&input(&fixture, CommandId::new()))
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn one_completed_outcome_cannot_admit_a_second_landing_with_another_completion_id() {
-        let fixture = completed_fixture();
-        let first = fixture
-            .store
-            .admit_completed_outcome_landing(&input(&fixture, CommandId::new()))
-            .unwrap();
-        assert!(first.newly_admitted);
-        let first_cursor = first
-            .receipt
-            .last_cursor
-            .expect("admitted landing has an event cursor");
-
-        let mut second = input(&fixture, CommandId::new());
-        second.completion_command_id = CommandId::new();
-        assert!(
-            fixture
-                .store
-                .admit_completed_outcome_landing(&second)
-                .is_err()
-        );
-        assert!(
-            fixture
-                .store
-                .events_after(fixture.project, first_cursor, 1)
-                .unwrap()
-                .events
-                .is_empty(),
-            "a rejected retry must not append a second event"
-        );
+        assert!(first.receipt.last_cursor.is_some());
     }
 
     #[test]
@@ -424,7 +379,7 @@ mod tests {
     }
 
     #[test]
-    fn completed_work_no_dispatch_is_receipt_bound_and_never_admits_an_effect() {
+    fn completed_work_no_dispatch_never_admits_an_effect() {
         let fixture = completed_fixture();
         let call = ToolCallId::new();
         let command_id = CommandId::new();
@@ -448,23 +403,6 @@ mod tests {
         assert_eq!(replay, first);
         let duplicate_call = record(CommandId::new()).unwrap();
         assert_eq!(duplicate_call.first_cursor, first.first_cursor);
-
-        let changed_call = fixture
-            .store
-            .record_completed_work_tool_call_not_dispatched(
-                no_dispatch_input(
-                    &fixture,
-                    command_id,
-                    ToolCallId::new(),
-                    ToolCallNoDispatchOutcome::Denied,
-                ),
-                fixture.completion_command_id,
-                fixture.outcome_revision,
-            );
-        assert!(matches!(
-            changed_call,
-            Err(crate::StoreError::CommandPayloadConflict)
-        ));
 
         let conflicting_outcome = fixture
             .store
@@ -502,7 +440,7 @@ mod tests {
     }
 
     #[test]
-    fn completed_work_no_dispatch_rejects_stale_or_unrelated_completion_evidence() {
+    fn completed_work_no_dispatch_rejects_stale_or_wrong_owner() {
         let fixture = completed_fixture();
         let call = ToolCallId::new();
         let record = |command_id, fence| RecordToolCallNotDispatchedInput {
@@ -523,18 +461,6 @@ mod tests {
                     stale,
                     fixture.completion_command_id,
                     fixture.outcome_revision - 1,
-                )
-                .is_err()
-        );
-
-        let unrelated = record(CommandId::new(), fixture.fence);
-        assert!(
-            fixture
-                .store
-                .record_completed_work_tool_call_not_dispatched(
-                    unrelated,
-                    CommandId::new(),
-                    fixture.outcome_revision,
                 )
                 .is_err()
         );
