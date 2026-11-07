@@ -7,7 +7,6 @@ fn completed_work_can_be_user_accepted_after_reopen_and_replayed() {
     let store = Store::open(&path).unwrap();
     let (project, owner) = create_project_and_owner(&store);
     let (task, item) = create_work(&store, project, owner);
-    let fence = owner_fence(&store, project, owner);
     let evidence = artifact("evidence/result.txt", b"verified result");
     store
         .complete_work_with_evidence(
@@ -15,7 +14,7 @@ fn completed_work_can_be_user_accepted_after_reopen_and_replayed() {
             task,
             item,
             1,
-            fence,
+            owner,
             vec![evidence.clone()],
         )
         .unwrap();
@@ -83,27 +82,26 @@ fn attach_work_evidence_receipt_preflight_is_read_only_and_payload_bound() {
     let store = Store::open(&path).unwrap();
     let (project, owner) = create_project_and_owner(&store);
     let (task, item) = create_work(&store, project, owner);
-    let fence = owner_fence(&store, project, owner);
     let command_id = CommandId::new();
     let evidence_ref = artifact("evidence/attach.txt", b"verified attachment");
 
     assert_eq!(
         store
-            .attach_work_evidence_receipt(command_id, task, item, 1, fence, &evidence_ref)
+            .attach_work_evidence_receipt(command_id, task, item, 1, owner, &evidence_ref)
             .unwrap(),
         None
     );
     assert_eq!(store.work_snapshot(project, task, 10).unwrap().revision, 1);
 
     let receipt = store
-        .attach_work_evidence(command_id, task, item, 1, fence, evidence_ref.clone())
+        .attach_work_evidence(command_id, task, item, 1, owner, evidence_ref.clone())
         .unwrap();
     drop(store);
 
     let reopened = Store::open(&path).unwrap();
     assert_eq!(
         reopened
-            .attach_work_evidence_receipt(command_id, task, item, 1, fence, &evidence_ref)
+            .attach_work_evidence_receipt(command_id, task, item, 1, owner, &evidence_ref)
             .unwrap(),
         Some(receipt)
     );
@@ -114,7 +112,7 @@ fn attach_work_evidence_receipt_preflight_is_read_only_and_payload_bound() {
             task,
             item,
             1,
-            fence,
+            owner,
             &artifact("evidence/changed.txt", b"different attachment"),
         ),
         Err(StoreError::CommandPayloadConflict)
@@ -125,19 +123,18 @@ fn attach_work_evidence_receipt_preflight_is_read_only_and_payload_bound() {
             task,
             item,
             1,
-            fence,
+            owner,
             std::slice::from_ref(&evidence_ref),
         ),
         Err(StoreError::CommandPayloadConflict)
     ));
-    let changed_fence = OwnerFence::new(owner, fence.generation.next().unwrap());
     assert!(matches!(
         reopened.attach_work_evidence_receipt(
             command_id,
             task,
             item,
             1,
-            changed_fence,
+            SeatId::new(),
             &evidence_ref,
         ),
         Err(StoreError::CommandPayloadConflict)
@@ -155,43 +152,41 @@ fn work_completion_receipt_preflight_is_read_only_and_payload_bound() {
     let store = Store::open(&path).unwrap();
     let (project, owner) = create_project_and_owner(&store);
     let (task, item) = create_work(&store, project, owner);
-    let fence = owner_fence(&store, project, owner);
     let command_id = CommandId::new();
     let evidence = vec![artifact("evidence/complete.txt", b"verified completion")];
 
     assert_eq!(
         store
-            .work_completion_receipt(command_id, task, item, 1, fence, &evidence)
+            .work_completion_receipt(command_id, task, item, 1, owner, &evidence)
             .unwrap(),
         None
     );
     assert_eq!(store.work_snapshot(project, task, 10).unwrap().revision, 1);
 
     let receipt = store
-        .complete_work_with_evidence(command_id, task, item, 1, fence, evidence.clone())
+        .complete_work_with_evidence(command_id, task, item, 1, owner, evidence.clone())
         .unwrap();
     drop(store);
 
     let reopened = Store::open(&path).unwrap();
     assert_eq!(
         reopened
-            .work_completion_receipt(command_id, task, item, 1, fence, &evidence)
+            .work_completion_receipt(command_id, task, item, 1, owner, &evidence)
             .unwrap(),
         Some(receipt)
     );
     let before_conflict = reopened.work_snapshot(project, task, 10).unwrap();
     let changed_evidence = vec![artifact("evidence/changed.txt", b"different completion")];
     assert!(matches!(
-        reopened.work_completion_receipt(command_id, task, item, 1, fence, &changed_evidence),
+        reopened.work_completion_receipt(command_id, task, item, 1, owner, &changed_evidence),
         Err(StoreError::CommandPayloadConflict)
     ));
     assert!(matches!(
-        reopened.attach_work_evidence_receipt(command_id, task, item, 1, fence, &evidence[0]),
+        reopened.attach_work_evidence_receipt(command_id, task, item, 1, owner, &evidence[0]),
         Err(StoreError::CommandPayloadConflict)
     ));
-    let changed_fence = OwnerFence::new(owner, fence.generation.next().unwrap());
     assert!(matches!(
-        reopened.work_completion_receipt(command_id, task, item, 1, changed_fence, &evidence),
+        reopened.work_completion_receipt(command_id, task, item, 1, SeatId::new(), &evidence),
         Err(StoreError::CommandPayloadConflict)
     ));
     assert_eq!(
@@ -355,7 +350,7 @@ fn empty_evidence_cannot_complete_or_accept_work() {
     let fence = owner_fence(&store, project, owner);
 
     assert!(matches!(
-        store.complete_work_with_evidence(CommandId::new(), task, item, 1, fence, Vec::new()),
+        store.complete_work_with_evidence(CommandId::new(), task, item, 1, owner, Vec::new()),
         Err(StoreError::WorkEvidenceMismatch)
     ));
     store
