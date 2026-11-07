@@ -229,23 +229,10 @@ async fn explicit_compaction_saves_summary_and_projects_transcript_history() {
         .release_owner(project, lease.fence, holder.clone())
         .await
         .unwrap();
-    let compactor_holder = format!("manual-compaction:{run}");
-    let compactor_lease = runtime
-        .acquire_owner(
-            project,
-            seat,
-            compactor_holder.clone(),
-            Timestamp::from_utc(
-                chrono::Utc::now() + chrono::Duration::seconds(OWNER_LEASE_SECONDS),
-            ),
-        )
-        .await
-        .unwrap();
     let input = CompactContextInput {
         command_id: CommandId::new(),
         project,
         seat,
-        owner: compactor_lease.fence,
         route: RouteId::from("scripted-route"),
         what_to_keep: Some("Preserve the decision and next action".into()),
         effort: None,
