@@ -32,6 +32,35 @@ pub(super) const MAX_FETCH_PREVIEW_CHARS: usize = 1_200;
 pub(super) const MAX_TOOL_CARD_PATH_CHARS: usize = 96;
 pub(super) const MAX_TOOL_CARD_PREVIEW_CHARS: usize = 128;
 
+const TRANSCRIPT_SKELETON_WIDTHS: [(f32, f32); 3] = [
+    (CHAT_COLUMN_MAX_WIDTH * 0.72, CHAT_COLUMN_MAX_WIDTH * 0.48),
+    (CHAT_COLUMN_MAX_WIDTH * 0.61, CHAT_COLUMN_MAX_WIDTH * 0.39),
+    (CHAT_COLUMN_MAX_WIDTH * 0.82, CHAT_COLUMN_MAX_WIDTH * 0.55),
+];
+
+fn render_transcript_skeleton_message(
+    first_width: f32,
+    second_width: f32,
+    theme: &Theme,
+) -> gpui::Div {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(crate::theme::spacing::XS))
+        .child(transcript_skeleton_line(first_width, theme))
+        .child(transcript_skeleton_line(second_width, theme))
+}
+
+fn transcript_skeleton_line(width: f32, theme: &Theme) -> gpui::Div {
+    div()
+        .w(px(width))
+        .max_w_full()
+        .h(px(crate::theme::BODY_SIZE))
+        .rounded(px(crate::theme::CONTROL_RADIUS))
+        .bg(theme.hover)
+}
+
 fn redact_embedded_urls(text: &str) -> String {
     let mut output = String::with_capacity(text.len());
     let mut remaining = text;
@@ -95,6 +124,9 @@ impl TranscriptView {
             return self.render_no_run_content(theme, cx);
         }
         if self.rows.is_empty() {
+            if self.initial_load_is_active() {
+                return self.render_initial_loading_content(theme, cx);
+            }
             if self.run_waiting() {
                 return Self::render_run_waiting(theme);
             }
@@ -117,14 +149,7 @@ impl TranscriptView {
 
     fn render_no_run_content(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         if self.history_load_state == TranscriptHistoryLoadState::Loading {
-            return div()
-                .flex_1()
-                .p_4()
-                .text_size(px(crate::theme::META_SIZE))
-                .child(crate::components::loading_state(
-                    "Loading transcript history…",
-                    theme,
-                ));
+            return self.render_initial_loading_content(theme, cx);
         }
         if self.run.is_none() {
             if self.error.is_none() {
@@ -193,6 +218,53 @@ impl TranscriptView {
                     .role(gpui::Role::Status)
                     .child("Working…"),
             )
+    }
+
+    fn render_initial_loading_content(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let mut content = div()
+            .flex_1()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(crate::theme::spacing::LG))
+            .px(px(crate::theme::spacing::MD))
+            .py(px(crate::theme::spacing::LG));
+        if self.slow_load_state == SlowLoadState::Visible {
+            content = content.child(
+                gpui_component::h_flex()
+                    .id("transcript-slow-load-status")
+                    .debug_selector(|| "transcript-slow-load-status".into())
+                    .items_center()
+                    .gap(px(crate::theme::spacing::SM))
+                    .text_size(px(crate::theme::META_SIZE))
+                    .text_color(theme.text_muted)
+                    .role(gpui::Role::Status)
+                    .aria_label("Still loading this seat's saved transcript")
+                    .child("Taking longer than usual")
+                    .child(
+                        Button::new("transcript-slow-load-retry")
+                            .debug_selector(|| "transcript-slow-load-retry".into())
+                            .label("Retry")
+                            .accessibility_label("Retry loading this seat's saved transcript")
+                            .small()
+                            .ghost()
+                            .on_click(cx.listener(|this, _, _, cx| this.retry_load(cx))),
+                    ),
+            );
+        } else {
+            content = content.child(crate::components::loading_state(
+                "Loading this seat…",
+                theme,
+            ));
+        }
+        for (first_width, second_width) in TRANSCRIPT_SKELETON_WIDTHS {
+            content = content.child(render_transcript_skeleton_message(
+                first_width,
+                second_width,
+                theme,
+            ));
+        }
+        content
     }
 
     fn render_tool_waiting(theme: &Theme) -> gpui::Div {
