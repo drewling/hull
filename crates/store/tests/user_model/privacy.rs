@@ -37,7 +37,6 @@ fn forgetting_a_source_purges_dependent_content_before_restart_safe_rebuild() {
             .replace_user_model(ReplaceUserModelInput {
                 command_id: CommandId::new(),
                 actor: Actor::User,
-                fence: None,
                 revision: first,
             })
             .unwrap();
@@ -96,7 +95,6 @@ fn forgetting_a_source_purges_dependent_content_before_restart_safe_rebuild() {
             .replace_user_model(ReplaceUserModelInput {
                 command_id: CommandId::new(),
                 actor: Actor::User,
-                fence: None,
                 revision: replacement,
             })
             .unwrap();
@@ -138,7 +136,7 @@ fn forgetting_a_source_purges_dependent_content_before_restart_safe_rebuild() {
 }
 
 #[test]
-fn evidence_actor_fences_are_required_for_seats_and_forbidden_for_users() {
+fn seat_evidence_uses_membership_without_owner_generation() {
     let fixture = fixture();
     let project = match &fixture.scope {
         ModelScope::Project(project) => *project,
@@ -149,74 +147,46 @@ fn evidence_actor_fences_are_required_for_seats_and_forbidden_for_users() {
         .store
         .create_seat(CommandId::new(), project, seat, "M1 seat", "worker")
         .unwrap();
-    let fence = super::super::test_acquire_owner(
-        &fixture.store,
-        project,
-        seat,
-        "m1-fence-test",
-        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-    )
-    .unwrap()
-    .fence;
     let expected_state = enable_learning(&fixture);
     let source = source(&fixture, ModelSourceId::new());
     let seat_event_episode =
         seat_episode(&fixture, &source, Actor::Seat(seat), fixture.origin_event);
 
-    let missing_fence = fixture.store.record_evidence(RecordEvidenceInput {
-        command_id: CommandId::new(),
-        actor: Actor::Seat(seat),
-        fence: None,
-        model: fixture.model,
-        scope: fixture.scope.clone(),
-        expected_state,
-        source: source.clone(),
-        episode: seat_event_episode.clone(),
-    });
-    assert!(matches!(
-        missing_fence,
-        Err(StoreError::UserModelNotAuthorized)
-    ));
-
-    let user_with_fence = fixture.store.record_evidence(RecordEvidenceInput {
-        command_id: CommandId::new(),
-        actor: Actor::User,
-        fence: Some(fence),
-        model: fixture.model,
-        scope: fixture.scope.clone(),
-        expected_state,
-        source: source.clone(),
-        episode: episode(&fixture, &source, "user-spurious-fence"),
-    });
-    assert!(matches!(
-        user_with_fence,
-        Err(StoreError::UserModelNotAuthorized)
-    ));
-
-    let connection = rusqlite::Connection::open(&fixture.database).unwrap();
-    connection
-        .execute(
-            "UPDATE owner_leases SET generation=generation+1 WHERE seat_id=?1",
-            [seat.to_string()],
-        )
+    let accepted = fixture
+        .store
+        .record_evidence(RecordEvidenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::Seat(seat),
+            model: fixture.model,
+            scope: fixture.scope.clone(),
+            expected_state,
+            source: source.clone(),
+            episode: seat_event_episode,
+        })
         .unwrap();
-    drop(connection);
-    let stale_fence = fixture.store.record_evidence(RecordEvidenceInput {
+    assert!(accepted.first_cursor.is_some());
+
+    let outsider = SeatId::new();
+    let rejected = fixture.store.record_evidence(RecordEvidenceInput {
         command_id: CommandId::new(),
-        actor: Actor::Seat(seat),
-        fence: Some(fence),
+        actor: Actor::Seat(outsider),
         model: fixture.model,
         scope: fixture.scope.clone(),
         expected_state,
-        source,
-        episode: seat_event_episode,
+        source: source.clone(),
+        episode: seat_episode(
+            &fixture,
+            &source,
+            Actor::Seat(outsider),
+            fixture.origin_event,
+        ),
     });
-    assert!(matches!(stale_fence, Err(StoreError::StaleFence)));
+    assert!(matches!(rejected, Err(StoreError::UserModelNotAuthorized)));
     let unchanged = fixture
         .store
         .user_model_snapshot(fixture.model, fixture.scope.clone())
         .unwrap();
-    assert_eq!(unchanged.evidence_cursor, EvidenceCursor::new(0));
+    assert_eq!(unchanged.evidence_cursor, EvidenceCursor::new(1));
     assert_eq!(unchanged.state_revision, expected_state);
 }
 
@@ -309,7 +279,6 @@ fn project_creation_event_cannot_authorize_user_choice_evidence() {
     let result = fixture.store.record_evidence(RecordEvidenceInput {
         command_id: CommandId::new(),
         actor: Actor::User,
-        fence: None,
         model: fixture.model,
         scope: fixture.scope.clone(),
         expected_state,
@@ -340,7 +309,6 @@ fn user_choice_evidence_must_match_the_authoritative_answer_value() {
     let result = fixture.store.record_evidence(RecordEvidenceInput {
         command_id: CommandId::new(),
         actor: Actor::User,
-        fence: None,
         model: fixture.model,
         scope: fixture.scope.clone(),
         expected_state,

@@ -162,16 +162,6 @@ async fn harness(with_input: bool, with_evidence: bool) -> Harness {
         write_artifact(&root.path().join("artifacts"), &artifact, bytes);
         artifact
     });
-    let holder = "wake-test-first-owner".to_owned();
-    let first_owner = runtime
-        .acquire_owner(
-            project,
-            first_seat,
-            holder.clone(),
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(2)),
-        )
-        .await
-        .unwrap();
     if let Some(artifact) = evidence.clone() {
         let revision = runtime
             .work_snapshot(project, task, 32)
@@ -185,7 +175,7 @@ async fn harness(with_input: bool, with_evidence: bool) -> Harness {
                 task,
                 item: obligation,
                 expected_work_revision: revision,
-                fence: first_owner.fence,
+                seat: first_seat,
                 artifact,
             })
             .await
@@ -199,17 +189,13 @@ async fn harness(with_input: bool, with_evidence: bool) -> Harness {
             successor,
             from_owner: first_seat,
             to_owner: target,
-            fence: first_owner.fence,
+            seat: first_seat,
             context: hull_core::WorkHandoffContext {
                 summary: "Continue the current work.".into(),
                 next_action: "Review the existing task and proceed.".into(),
                 evidence: evidence.clone().into_iter().collect(),
             },
         })
-        .await
-        .unwrap();
-    runtime
-        .release_owner(project, first_owner.fence, holder)
         .await
         .unwrap();
     let wake = runtime
