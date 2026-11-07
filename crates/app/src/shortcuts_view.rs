@@ -933,7 +933,15 @@ mod accessibility_tests {
             .collect::<Vec<_>>();
         assert_eq!(
             section_names,
-            vec!["General", "Work", "Composer", "Inbox", "Navigation", "Chat"]
+            vec![
+                "General",
+                "Work",
+                "Composer",
+                "Inbox",
+                "Navigation",
+                "Chat",
+                "Project Home"
+            ]
         );
 
         let work = sections
@@ -946,6 +954,23 @@ mod accessibility_tests {
                 ActionId::NewWork,
                 ActionId::StartWork,
                 ActionId::ScheduleWork
+            ]
+        );
+
+        let project_home = sections
+            .iter()
+            .find(|(section, _)| *section == "Project Home")
+            .expect("Project Home section exists");
+        assert_eq!(
+            project_home
+                .1
+                .iter()
+                .map(|binding| binding.id)
+                .collect::<Vec<_>>(),
+            vec![
+                ActionId::NextProjectHomeRow,
+                ActionId::PreviousProjectHomeRow,
+                ActionId::OpenProjectHomeRow
             ]
         );
     }

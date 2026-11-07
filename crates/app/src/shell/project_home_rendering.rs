@@ -1,6 +1,6 @@
 use super::project_home_age::waiting_time_label;
 use super::*;
-use crate::components::{error_state, loading_state, page_title, section_heading};
+use crate::components::{page_title, section_heading};
 use gpui_component::FocusableExt;
 
 pub(super) struct ProjectHomeViewInput<'a> {
@@ -50,7 +50,14 @@ pub(super) fn project_home_view(
     if let Some(model) = model {
         content = content.child(project_home_sections(model, theme, shell, window, cx));
     } else {
-        content = content.child(loading_state("Loading project", theme));
+        content = content
+            .child(super::widgets::loading_section_placeholder(
+                "Active work",
+                theme,
+                3,
+                None,
+            ))
+            .child(project_home_needs_you_loading_section(theme));
     }
     div()
         .id("project-home-scroll")
@@ -223,12 +230,17 @@ fn mission_usage_header(
     }
 }
 
-fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> impl IntoElement {
-    let mut metadata = h_flex()
+fn project_home_metadata(
+    model: Option<&ProjectHomeModel>,
+    theme: &Theme,
+    root_recovery_visible: bool,
+) -> impl IntoElement {
+    let mut properties = h_flex()
         .gap(px(spacing::MD))
         .flex_wrap()
         .text_size(px(META_SIZE))
         .text_color(theme.text_muted);
+    let mut live_status_note: Option<String> = None;
     if let Some(model) = model {
         match &model.metadata {
             ProjectHomeSection::Ready(_) => match model.project_root() {
@@ -240,7 +252,7 @@ fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> imp
                         .unwrap_or(&path)
                         .to_owned();
                     let tooltip_path = path.clone();
-                    metadata = metadata.child(
+                    properties = properties.child(
                         h_flex()
                             .id("project-home-path")
                             .gap(px(spacing::XXS))
@@ -259,48 +271,63 @@ fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> imp
                             ),
                     );
                 }
-                None => metadata = metadata.child("Folder not set"),
+                None => properties = properties.child("Folder not set"),
             },
-            ProjectHomeSection::Loading => metadata = metadata.child("Loading folder"),
+            ProjectHomeSection::Loading => properties = properties.child("Loading folder"),
             ProjectHomeSection::Failed(error) => {
-                metadata = metadata.child(project_load_error_label(error));
+                properties = properties.child(project_load_error_label(error));
             }
         }
         match &model.seats {
             ProjectHomeSection::Ready(seats) => {
-                if project_seat_activity_recorded_but_unconfirmed(model, seats) {
-                    metadata =
-                        metadata.child("Seat activity is recorded. Live status is unconfirmed.");
-                } else if seats
-                    .iter()
-                    .any(|seat| home_seat_status(seat) == AppSeatStatus::Unknown)
-                {
-                    metadata = metadata.child("Seat status is unconfirmed.");
+                let seat_count = seats.len();
+                properties = properties.child(format!(
+                    "{seat_count} seat{}",
+                    if seat_count == 1 { "" } else { "s" }
+                ));
+                if let Some((working, idle, unknown)) = project_seat_state_counts(model, seats) {
+                    properties =
+                        properties.child(seat_state_summary(working, idle, unknown, theme));
                 } else {
-                    let (working, idle) = seats.iter().fold((0, 0), |(working, idle), seat| {
-                        match home_seat_status(seat) {
-                            AppSeatStatus::Running => (working + 1, idle),
-                            AppSeatStatus::Idle => (working, idle + 1),
-                            _ => (working, idle),
-                        }
-                    });
-                    metadata = metadata.child(seat_state_summary(working, idle, theme));
+                    live_status_note = Some("Live status is unconfirmed.".to_owned());
                 }
             }
-            ProjectHomeSection::Loading => metadata = metadata.child("Loading seats"),
-            ProjectHomeSection::Failed(_) => metadata = metadata.child("Seat count unavailable"),
+            ProjectHomeSection::Loading => properties = properties.child("Loading seats"),
+            ProjectHomeSection::Failed(_) => {
+                properties = properties.child("Seat count unavailable");
+            }
         }
-        metadata = metadata.child(
+        properties = properties.child(
             h_flex()
                 .gap(px(spacing::XXXS))
                 .child(Icon::new(IconName::ChartPie).size(px(ICON_SIZE)))
                 .child(project_cost_label(model)),
         );
-        if let Some(issue) = model.recovery_issue {
-            metadata = metadata.child(issue.wake_admission_message());
-        }
     }
-    metadata
+    let notice = if root_recovery_visible {
+        None
+    } else {
+        model.and_then(|model| {
+            model
+                .recovery_issue
+                .map(|issue| issue.wake_admission_message().to_owned())
+                .or(live_status_note)
+        })
+    };
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .gap(px(spacing::XXS))
+        .child(properties)
+        .when_some(notice, |header, notice| {
+            header.child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(notice),
+            )
+        })
 }
 
 fn project_home_header(
@@ -312,10 +339,10 @@ fn project_home_header(
     new_work_shortcut: Option<String>,
     project_home_title_focus: &gpui::FocusHandle,
 ) -> impl IntoElement {
-    let metadata = project_home_metadata(model, theme);
     let root_recovery = model.and_then(|model| {
         super::project_root_recovery::project_root_recovery_notice(model, theme, shell)
     });
+    let metadata = project_home_metadata(model, theme, root_recovery.is_some());
     let weak = shell.clone();
     div()
         .flex()
@@ -390,24 +417,65 @@ fn seat_has_recorded_unconfirmed_run(seat: &crate::project_home::ProjectHomeSeat
     ) && seat.view.delivery.execution != hull_core::ExecutionState::Active
 }
 
-fn project_seat_activity_recorded_but_unconfirmed(
+fn project_seat_state_counts(
     model: &ProjectHomeModel,
     seats: &[crate::project_home::ProjectHomeSeat],
-) -> bool {
-    model.folder_issue.is_some()
-        || model.recovery_issue.is_some()
-        || seats.iter().any(seat_has_recorded_unconfirmed_run)
+) -> Option<(usize, usize, usize)> {
+    if model.folder_issue.is_some() || model.recovery_issue.is_some() {
+        return None;
+    }
+    seat_state_counts(seats.iter().map(|seat| {
+        if seat_has_recorded_unconfirmed_run(seat) {
+            AppSeatStatus::Unknown
+        } else {
+            home_seat_status(seat)
+        }
+    }))
 }
 
-fn seat_state_summary(working: usize, idle: usize, theme: &Theme) -> impl IntoElement {
+fn seat_state_counts(
+    statuses: impl IntoIterator<Item = AppSeatStatus>,
+) -> Option<(usize, usize, usize)> {
+    let (mut working, mut idle, mut unknown) = (0, 0, 0);
+    let mut total = 0;
+    for status in statuses {
+        total += 1;
+        match status {
+            AppSeatStatus::Running => working += 1,
+            AppSeatStatus::Idle => idle += 1,
+            AppSeatStatus::Waiting
+            | AppSeatStatus::Failed
+            | AppSeatStatus::Stale
+            | AppSeatStatus::Human
+            | AppSeatStatus::Unknown => unknown += 1,
+        }
+    }
+    (total == 0 || working + idle > 0).then_some((working, idle, unknown))
+}
+
+fn seat_state_summary(
+    working: usize,
+    idle: usize,
+    unknown: usize,
+    theme: &Theme,
+) -> impl IntoElement {
     h_flex()
         .gap(px(spacing::XXXS))
         .items_center()
+        .text_size(px(META_SIZE))
+        .text_color(theme.text_muted)
         .child(
             h_flex()
                 .gap(px(spacing::ICON_GAP))
                 .items_center()
-                .child(status_dot(AppSeatStatus::Running, theme))
+                .child(status_dot(
+                    if working == 0 {
+                        AppSeatStatus::Idle
+                    } else {
+                        AppSeatStatus::Running
+                    },
+                    theme,
+                ))
                 .child(format!("{working} working")),
         )
         .child("·")
@@ -418,10 +486,51 @@ fn seat_state_summary(working: usize, idle: usize, theme: &Theme) -> impl IntoEl
                 .child(status_dot(AppSeatStatus::Idle, theme))
                 .child(format!("{idle} idle")),
         )
+        .when(unknown > 0, |summary| {
+            summary
+                .child("·")
+                .child(format!("{unknown} status unknown"))
+        })
 }
 
 fn should_show_needs_you_empty_state(visible_row_count: usize, has_more: bool) -> bool {
     visible_row_count == 0 && has_more
+}
+
+fn needs_you_heading(visible_count: usize, total_count: usize, expanded: bool) -> String {
+    if !expanded && visible_count < total_count {
+        format!("Needs you · {visible_count} of {total_count}")
+    } else {
+        format!("Needs you · {total_count}")
+    }
+}
+
+fn needs_you_heading_for_page(
+    visible_count: usize,
+    exact_total: Option<usize>,
+    expanded: bool,
+) -> String {
+    exact_total.map_or_else(
+        || format!("Needs you · {visible_count} shown"),
+        |total| needs_you_heading(visible_count, total, expanded),
+    )
+}
+
+fn needs_you_toggle_label(
+    exact_total: Option<usize>,
+    loaded_count: usize,
+    expanded: bool,
+) -> Option<String> {
+    let count = exact_total.unwrap_or(loaded_count);
+    (count > NEEDS_YOU_PREVIEW_COUNT).then(|| {
+        if expanded {
+            "Show fewer".to_owned()
+        } else if let Some(total) = exact_total {
+            format!("Show all {total}")
+        } else {
+            "Show all loaded".to_owned()
+        }
+    })
 }
 
 #[allow(
@@ -435,6 +544,26 @@ fn project_home_sections(
     window: &mut Window,
     cx: &mut Context<AppShell>,
 ) -> impl IntoElement {
+    #[cfg(feature = "offscreen-capture")]
+    if let Some(state) = project_home_capture_state() {
+        let mut sections = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .gap(px(PROJECT_HOME_SECTION_GAP));
+        match state {
+            ProjectHomeCaptureState::Loading => {
+                sections = sections
+                    .child(project_home_loading_section("Active work", theme, 3))
+                    .child(project_home_needs_you_loading_section(theme));
+            }
+            ProjectHomeCaptureState::Error => {
+                sections = sections.child(project_home_error_section("Active work", theme, shell));
+            }
+        }
+        return sections;
+    }
+
     let mut sections = div()
         .flex()
         .flex_col()
@@ -452,9 +581,18 @@ fn project_home_sections(
     };
     let project = model.project;
     if let Some(needs_you) = needs_you {
-        let visible_rows = model.visible_needs_you_rows().unwrap_or_default();
+        let all_visible_rows = model.visible_needs_you_rows().unwrap_or_default();
+        let visible_rows: Vec<_> = all_visible_rows
+            .iter()
+            .take(if model.needs_you_expanded {
+                usize::MAX
+            } else {
+                NEEDS_YOU_PREVIEW_COUNT
+            })
+            .copied()
+            .collect();
         let has_more = needs_you.next.is_some();
-        if should_show_needs_you_empty_state(visible_rows.len(), has_more) {
+        if should_show_needs_you_empty_state(all_visible_rows.len(), has_more) {
             let weak = shell.clone();
             let empty = div()
                 .flex()
@@ -474,30 +612,28 @@ fn project_home_sections(
                             });
                         }),
                 );
-            sections = sections.child(project_home_section("Needs you", empty, theme));
+            sections = sections.child(project_home_section(
+                "Needs you",
+                project_home_raised_group(empty, theme),
+                theme,
+            ));
         } else if !visible_rows.is_empty() {
-            let mut rows = div()
-                .flex()
-                .flex_col()
-                .w_full()
-                .border_1()
-                .border_color(theme.border)
-                .rounded(px(SURFACE_RADIUS))
-                .overflow_hidden();
+            let mut rows = div().flex().flex_col().w_full();
             for (index, row) in visible_rows.iter().enumerate() {
                 let title = row.decision.request.question.clone();
                 let requester = row.requester_name.as_deref().unwrap_or("A seat").to_owned();
                 let waiting = waiting_time_label(row.waiting_seconds);
                 let decision_id = row.decision.request.id;
                 let project = row.decision.request.scope.project();
-                let group_id = format!("project-home-needs-row-{index}");
+                let group_id = format!("project-home-needs-row-{decision_id}");
                 let weak = shell.clone();
-                let weak_answer = shell.clone();
                 let weak_snooze = shell.clone();
                 let focus_handle = window
-                    .use_keyed_state(("project-home-needs-you", index), cx, |_, cx| {
-                        cx.focus_handle()
-                    })
+                    .use_keyed_state(
+                        ProjectHomeRow::NeedsYou(decision_id).focus_key(),
+                        cx,
+                        |_, cx| cx.focus_handle(),
+                    )
                     .read(cx)
                     .clone();
                 rows = rows.child(
@@ -506,10 +642,15 @@ fn project_home_sections(
                         .track_focus(&focus_handle)
                         .tab_stop(false)
                         .w_full()
+                        .text_size(px(META_SIZE))
                         .h(px(PROJECT_HOME_DECISION_ROW_HEIGHT))
                         .items_center()
                         .gap(px(spacing::XS))
                         .px(px(spacing::MD))
+                        .when(
+                            model.selected_row == Some(ProjectHomeRow::NeedsYou(decision_id)),
+                            |row| row.bg(theme.selected),
+                        )
                         .when(index > 0, |this| {
                             this.border_t_1().border_color(theme.border)
                         })
@@ -519,7 +660,7 @@ fn project_home_sections(
                             this
                         })
                         .child(
-                            Button::new(("project-home-needs-you", index))
+                            Button::new(format!("project-home-needs-you-{decision_id}"))
                                 .focus_ring(false)
                                 .text()
                                 .h_full()
@@ -529,29 +670,38 @@ fn project_home_sections(
                                 .justify_start()
                                 .accessibility_label(format!("Open decision: {title}"))
                                 .child(
-                                    h_flex().w_full().min_w_0().gap(px(spacing::SM)).child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .flex()
-                                            .flex_col()
-                                            .gap(px(spacing::XXXS))
-                                            .child(
-                                                div()
-                                                    .truncate()
-                                                    .text_size(px(BODY_SIZE))
-                                                    .child(title),
-                                            )
-                                            .child(
-                                                h_flex()
-                                                    .gap(px(spacing::XS))
-                                                    .text_size(px(META_SIZE))
-                                                    .text_color(theme.text_muted)
-                                                    .child(requester)
-                                                    .child("·")
-                                                    .child(waiting),
-                                            ),
-                                    ),
+                                    h_flex()
+                                        .w_full()
+                                        .min_w_0()
+                                        .gap(px(spacing::SM))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .flex()
+                                                .flex_col()
+                                                .gap(px(spacing::XXXS))
+                                                .child(
+                                                    div()
+                                                        .truncate()
+                                                        .text_size(px(BODY_SIZE))
+                                                        .child(title),
+                                                )
+                                                .child(
+                                                    h_flex()
+                                                        .gap(px(spacing::XS))
+                                                        .text_color(theme.text_muted)
+                                                        .child(requester)
+                                                        .child("·")
+                                                        .child(waiting),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(META_SIZE))
+                                                .text_color(theme.accent)
+                                                .child("Answer"),
+                                        ),
                                 )
                                 .on_click(move |_, window, cx| {
                                     let _ = weak.update(cx, |shell, cx| {
@@ -560,21 +710,7 @@ fn project_home_sections(
                                 }),
                         )
                         .child(
-                            Button::new(("project-home-answer", index))
-                                .label("Answer")
-                                .ghost()
-                                .h(px(CONTROL_HEIGHT_SM))
-                                .opacity(0.)
-                                .group_hover(group_id.clone(), |style| style.opacity(1.))
-                                .focus(|style| style.opacity(1.))
-                                .on_click(move |_, window, cx| {
-                                    let _ = weak_answer.update(cx, |shell, cx| {
-                                        shell.open_inbox_decision(project, decision_id, window, cx);
-                                    });
-                                }),
-                        )
-                        .child(
-                            Button::new(("project-home-snooze", index))
+                            Button::new(format!("project-home-snooze-{decision_id}"))
                                 .label("Snooze")
                                 .ghost()
                                 .h(px(CONTROL_HEIGHT_SM))
@@ -601,11 +737,43 @@ fn project_home_sections(
                         ),
                 );
             }
+            let exact_count = model.exact_visible_needs_you_count();
+            let heading = needs_you_heading_for_page(
+                visible_rows.len(),
+                exact_count,
+                model.needs_you_expanded,
+            );
+            let toggle_label = needs_you_toggle_label(
+                exact_count,
+                all_visible_rows.len(),
+                model.needs_you_expanded,
+            );
+            let has_heading_actions = toggle_label.is_some() || needs_you.next.is_some();
+            let mut heading_actions = h_flex().items_center().gap(px(spacing::XS));
+            if let Some(label) = toggle_label {
+                let weak = shell.clone();
+                heading_actions = heading_actions.child(
+                    Button::new("project-home-toggle-needs-you")
+                        .label(label)
+                        .small()
+                        .ghost()
+                        .text_color(theme.accent)
+                        .on_click(move |_, _, cx| {
+                            let _ = weak.update(cx, |shell, cx| {
+                                if let Some(home) = shell.project_home.as_mut() {
+                                    home.toggle_needs_you_expanded();
+                                }
+                                cx.notify();
+                            });
+                        }),
+                );
+            }
             if needs_you.next.is_some() {
                 let weak = shell.clone();
-                rows = rows.child(
+                heading_actions = heading_actions.child(
                     Button::new("project-home-more-decisions")
                         .label("See all in Inbox")
+                        .small()
                         .ghost()
                         .on_click(move |_, window, cx| {
                             let _ = weak.update(cx, |shell, cx| {
@@ -615,18 +783,21 @@ fn project_home_sections(
                         }),
                 );
             }
-            let heading = if needs_you.next.is_none() {
-                format!("Needs you · {}", visible_rows.len())
-            } else {
-                "Needs you".to_owned()
-            };
-            sections = sections.child(project_home_section(heading, rows, theme));
+            let trailing = has_heading_actions.then(|| heading_actions.into_any_element());
+            let section = div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .gap(px(spacing::XS))
+                .child(section_heading(heading, trailing, theme))
+                .child(project_home_raised_group(rows, theme));
+            sections = sections.child(section);
         }
     }
     match &model.needs_you {
         ProjectHomeSection::Ready(_) => {}
         ProjectHomeSection::Loading => {
-            sections = sections.child(project_home_loading_section("Needs you", theme));
+            sections = sections.child(project_home_needs_you_loading_section(theme));
         }
         ProjectHomeSection::Failed(_) => {
             sections = sections.child(project_home_error_section("Needs you", theme, shell));
@@ -634,6 +805,28 @@ fn project_home_sections(
     }
 
     sections
+}
+
+#[cfg(feature = "offscreen-capture")]
+#[derive(Clone, Copy)]
+enum ProjectHomeCaptureState {
+    Loading,
+    Error,
+}
+
+#[cfg(feature = "offscreen-capture")]
+fn project_home_capture_state() -> Option<ProjectHomeCaptureState> {
+    // Keep state injection limited to an offscreen scenario. The seeded project and header still
+    // come from Runtime; only the section state is simulated for visual capture.
+    std::env::var_os("HULL_OFFSCREEN_SCENARIO")?;
+    match std::env::var("HULL_CAPTURE_PROJECT_HOME_STATE")
+        .ok()?
+        .as_str()
+    {
+        "loading" => Some(ProjectHomeCaptureState::Loading),
+        "error" => Some(ProjectHomeCaptureState::Error),
+        _ => None,
+    }
 }
 
 pub(super) fn project_home_section(
@@ -650,8 +843,37 @@ pub(super) fn project_home_section(
         .child(content)
 }
 
-pub(super) fn project_home_loading_section(title: &'static str, theme: &Theme) -> impl IntoElement {
-    project_home_section(title, loading_state("Loading", theme), theme)
+pub(super) fn project_home_raised_group(
+    content: impl IntoElement,
+    theme: &Theme,
+) -> impl IntoElement {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .border_1()
+        .border_color(theme.border)
+        .rounded(px(SURFACE_RADIUS))
+        .bg(theme.raised)
+        .overflow_hidden()
+        .child(content)
+}
+
+pub(super) fn project_home_loading_section(
+    title: &'static str,
+    theme: &Theme,
+    row_count: usize,
+) -> impl IntoElement {
+    super::widgets::loading_section_placeholder(title, theme, row_count, None)
+}
+
+fn project_home_needs_you_loading_section(theme: &Theme) -> impl IntoElement {
+    super::widgets::loading_section_placeholder(
+        "Needs you",
+        theme,
+        NEEDS_YOU_PREVIEW_COUNT,
+        Some(PROJECT_HOME_DECISION_ROW_HEIGHT),
+    )
 }
 
 pub(super) fn project_home_error_section(
@@ -662,13 +884,26 @@ pub(super) fn project_home_error_section(
     let weak = shell.clone();
     project_home_section(
         title,
-        error_state(
-            format!("retry-project-home-{title}"),
-            "Couldn't load this project.",
-            false,
-            move |_, _, cx| {
-                let _ = weak.update(cx, AppShell::request_project_home_load);
-            },
+        project_home_raised_group(
+            h_flex()
+                .items_center()
+                .gap(px(spacing::SM))
+                .px(px(spacing::MD))
+                .py(px(spacing::SM))
+                .child(
+                    div()
+                        .text_color(theme.status_error)
+                        .child("Couldn't load this project"),
+                )
+                .child(
+                    Button::new(format!("retry-project-home-{title}"))
+                        .label("Retry")
+                        .small()
+                        .ghost()
+                        .on_click(move |_, _, cx| {
+                            let _ = weak.update(cx, AppShell::request_project_home_load);
+                        }),
+                ),
             theme,
         ),
         theme,
@@ -686,10 +921,14 @@ fn project_load_error_label(error: &ProjectLoadError) -> &'static str {
 }
 
 fn project_cost_label(model: &ProjectHomeModel) -> String {
-    project_cost_label_for(&model.cost)
+    let no_active_work = matches!(
+        &model.active_work,
+        ProjectHomeSection::Ready(snapshot) if snapshot.items.is_empty() && !snapshot.has_more
+    );
+    project_cost_label_for(&model.cost, no_active_work)
 }
 
-fn project_cost_label_for(cost: &ProjectCostSummary) -> String {
+fn project_cost_label_for(cost: &ProjectCostSummary, no_active_work: bool) -> String {
     if cost.coverage == ProjectCostCoverage::Unknown {
         return "Cost unknown".to_owned();
     }
@@ -708,6 +947,8 @@ fn project_cost_label_for(cost: &ProjectCostSummary) -> String {
     if totals.is_empty() {
         return if cost.coverage == ProjectCostCoverage::Partial {
             "Cost unknown".to_owned()
+        } else if no_active_work {
+            "No cost yet".to_owned()
         } else {
             "Cost $0.00".to_owned()
         };
@@ -723,8 +964,9 @@ fn project_cost_label_for(cost: &ProjectCostSummary) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        ProjectCostCoverage, ProjectCostSummary, project_cost_label_for,
-        should_show_needs_you_empty_state,
+        AppSeatStatus, ProjectCostCoverage, ProjectCostSummary, needs_you_heading,
+        needs_you_heading_for_page, needs_you_toggle_label, project_cost_label_for,
+        seat_state_counts, should_show_needs_you_empty_state,
     };
 
     #[test]
@@ -734,7 +976,7 @@ mod tests {
             amounts: Vec::new(),
         };
 
-        assert_eq!(project_cost_label_for(&cost), "Cost unknown");
+        assert_eq!(project_cost_label_for(&cost, true), "Cost unknown");
     }
 
     #[test]
@@ -744,7 +986,8 @@ mod tests {
             amounts: Vec::new(),
         };
 
-        assert_eq!(project_cost_label_for(&cost), "Cost $0.00");
+        assert_eq!(project_cost_label_for(&cost, false), "Cost $0.00");
+        assert_eq!(project_cost_label_for(&cost, true), "No cost yet");
     }
 
     #[test]
@@ -752,5 +995,60 @@ mod tests {
         assert!(!should_show_needs_you_empty_state(0, false));
         assert!(should_show_needs_you_empty_state(0, true));
         assert!(!should_show_needs_you_empty_state(1, true));
+    }
+
+    #[test]
+    fn needs_you_heading_shows_visible_preview_and_exact_total() {
+        assert_eq!(needs_you_heading(5, 12, false), "Needs you · 5 of 12");
+        assert_eq!(needs_you_heading(12, 12, true), "Needs you · 12");
+    }
+
+    #[test]
+    fn paginated_needs_you_expands_loaded_rows_without_inventing_a_total() {
+        assert_eq!(
+            needs_you_heading_for_page(5, None, false),
+            "Needs you · 5 shown"
+        );
+        assert_eq!(
+            needs_you_toggle_label(None, 9, false).as_deref(),
+            Some("Show all loaded")
+        );
+        assert_eq!(
+            needs_you_heading_for_page(9, None, true),
+            "Needs you · 9 shown"
+        );
+        assert_eq!(
+            needs_you_toggle_label(None, 9, true).as_deref(),
+            Some("Show fewer")
+        );
+        assert_eq!(needs_you_toggle_label(None, 5, false), None);
+    }
+
+    #[test]
+    fn fully_loaded_needs_you_keeps_exact_count_controls() {
+        assert_eq!(
+            needs_you_heading_for_page(5, Some(12), false),
+            "Needs you · 5 of 12"
+        );
+        assert_eq!(
+            needs_you_toggle_label(Some(12), 12, false).as_deref(),
+            Some("Show all 12")
+        );
+        assert_eq!(needs_you_toggle_label(Some(5), 5, false), None);
+    }
+
+    #[test]
+    fn project_seat_summary_counts_unconfirmed_remainder_without_calling_it_idle() {
+        assert_eq!(
+            seat_state_counts([
+                AppSeatStatus::Running,
+                AppSeatStatus::Idle,
+                AppSeatStatus::Unknown,
+                AppSeatStatus::Waiting,
+            ]),
+            Some((1, 1, 2))
+        );
+        assert_eq!(seat_state_counts([]), Some((0, 0, 0)));
+        assert_eq!(seat_state_counts([AppSeatStatus::Unknown]), None);
     }
 }

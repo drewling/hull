@@ -16,6 +16,10 @@ State: in progress.
 - Verify Seat Work plan density in the running release app against Zed and Zeron before Slice 05 delivery: capture light-mode frames at 900px and 1280px for an unblocked collapsed plan, first-load blocked expanded plan, failed plan with Retry, and a 15-item plan using its 300px scroll. Check that the collapsed `Blocked` summary is discernible at META size or apply the existing `status_waiting` color. The designer's source-only review of PR #1186 does not close this visual proof.
 - Routine editor and delete-dialog visual proof for #622 remains open; its capture did not open the editor. Also verify the #1013 custom-day frequency affordance, multi-day schedules, custom-to-Daily/Weekdays, conflict/error and keyboard states.
 
+## Verified proof
+
+- [x] Away-return briefing shows a real completed-work Why line. One Haiku-low `hi` run completed in an isolated scratch Store; after returning from Away, shared-dev showed `Work completed` and `Why hi` (November 7, 2026).
+
 ## Next
 
 1. Complete model-backed Routine App acceptance and the stopped-app scheduler journey.

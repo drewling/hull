@@ -1,8 +1,7 @@
 use super::*;
 use gpui::{Render, div};
 use hull_core::{RunId, RunState, ViewAvailability};
-use hull_runtime::Store;
-use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode};
+use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode, Store};
 use tempfile::TempDir;
 
 struct SeatViewFocusHarness {

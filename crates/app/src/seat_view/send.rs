@@ -87,11 +87,6 @@ impl SeatView {
                     "Context compacted. Future responses will use the saved summary.".to_owned(),
                 );
             }
-            Ok(crate::shell::runtime_data::SeatMessageResult::Held) => {
-                self.discard_pending_sent_draft(run);
-                self.composer_error =
-                    Some("Message saved and waiting for delivery to resume.".to_owned());
-            }
             Err(error) => {
                 self.discard_pending_sent_draft(run);
                 self.composer_error = Some(error);

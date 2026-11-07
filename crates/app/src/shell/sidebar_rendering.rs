@@ -390,7 +390,12 @@ fn project_sidebar_tree(
         .flex()
         .flex_col()
         .when_some(root_status, gpui::ParentElement::child)
-        .child(needs_you_sidebar_section(home, theme, shell))
+        .child(needs_you_sidebar_section(
+            home,
+            theme,
+            shell,
+            selection.destination == super::AppDestination::ProjectHome,
+        ))
         .child(mission_sidebar_section(
             window, cx, home, theme, selection, shell,
         ))
@@ -470,9 +475,6 @@ pub(super) fn sidebar_seats_for_unconfirmed_status(
                 seat.status = AppSeatStatus::Unknown;
                 seat.age.clear();
                 "Live status unconfirmed".clone_into(&mut seat.activity_detail);
-                seat.current_task = seat
-                    .current_task
-                    .map(|task| format!("Recorded task: {task}"));
             }
             seat
         })

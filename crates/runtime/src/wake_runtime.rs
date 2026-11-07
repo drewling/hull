@@ -568,7 +568,6 @@ impl Runtime {
                 input.effort,
                 false,
                 None,
-                None,
                 Some(wake_admission),
                 ToolDispatchMode::Enabled,
                 None,
@@ -581,6 +580,7 @@ impl Runtime {
                     target,
                     apply_pending,
                 }),
+                false,
             )
             .await?;
         Ok(WakeDispatchOutcome::Dispatched {

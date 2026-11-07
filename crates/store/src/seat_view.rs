@@ -6,11 +6,10 @@ use super::{
     parse_seat_lifecycle_state, parse_timestamp, payload_hash, replay_receipt, save_receipt,
 };
 use hull_core::{
-    DeliveryGuardState, DeliveryPolicy, ExecutionState, HeldDeliveryDisposition, HeldDeliveryId,
-    HeldDeliveryReason, HeldDeliveryRecord, HeldDeliveryRetirementReason, HeldDeliverySource,
-    LastActivity, QuiescenceState, SeatAttention, SeatControlOutcome, SeatControlReason,
-    SeatDeliveryControl, SeatTaskSummary, SeatView, SeatViewSnapshot, TranscriptCursor,
-    TranscriptPage, TranscriptRecord, ViewAvailability,
+    DeliveryGuardState, DeliveryPolicy, ExecutionState, LastActivity, QuiescenceState,
+    SeatAttention, SeatControlOutcome, SeatControlReason, SeatDeliveryControl, SeatTaskSummary,
+    SeatView, SeatViewSnapshot, TranscriptCursor, TranscriptPage, TranscriptRecord,
+    ViewAvailability,
 };
 
 mod control;
@@ -33,7 +32,6 @@ pub struct SeatTranscriptRunSource {
 }
 
 const MAX_SEAT_VIEW_LIMIT: usize = 500;
-const MAX_HELD_DELIVERY_PAGE_LIMIT: usize = 100;
 const MAX_TRANSCRIPT_PAGE_LIMIT: usize = 100;
 const MAX_TRANSCRIPT_PAGE_BYTES: usize = 1_048_576;
 
@@ -76,53 +74,6 @@ type SeatControlSessionRow = (
     String,
     Option<String>,
 );
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct HeldDeliveryInput {
-    pub id: HeldDeliveryId,
-    pub project: ProjectId,
-    pub seat: SeatId,
-    pub expected_generation: Option<Generation>,
-    pub source: HeldDeliverySource,
-    pub payload: ArtifactRef,
-    pub reason: HeldDeliveryReason,
-    pub expected_control_revision: u64,
-}
-
-/// Immutable message artifact and expected control pins for one user-initiated seat message.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct SeatMessageAdmissionInput {
-    pub delivery: HeldDeliveryId,
-    pub expected_generation: Option<Generation>,
-    pub expected_control_revision: u64,
-    pub source: HeldDeliverySource,
-    pub payload: ArtifactRef,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct RetireHeldDeliveryInput {
-    pub command_id: CommandId,
-    pub project: ProjectId,
-    pub seat: SeatId,
-    pub delivery: HeldDeliveryId,
-    pub expected_revision: u64,
-    pub actor: Actor,
-    pub reason: HeldDeliveryRetirementReason,
-}
-
-/// Admission preconditions for explicitly submitting one held artifact as a new Generate.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct HeldGenerateAdmission {
-    pub project: ProjectId,
-    pub seat: SeatId,
-    pub delivery: hull_core::HeldDeliveryId,
-    pub expected_delivery_revision: u64,
-    pub expected_generation: Option<Generation>,
-    pub expected_control_revision: u64,
-    /// Exact immutable artifact reference covered by the Generate command hash.
-    pub payload: ArtifactRef,
-    pub actor: Actor,
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RequestSeatControlInput {
@@ -183,24 +134,6 @@ pub struct AcquireSeatControlResult {
     pub lease_valid: bool,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct HeldDeliveryCursor {
-    project: ProjectId,
-    seat: SeatId,
-    after_sequence: i64,
-    snapshot_sequence: i64,
-    snapshot_event_cursor: EventCursor,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct HeldDeliveryPage {
-    pub project: ProjectId,
-    pub seat: SeatId,
-    pub cursor: EventCursor,
-    pub records: Vec<HeldDeliveryRecord>,
-    pub next_cursor: Option<HeldDeliveryCursor>,
-}
-
 pub(super) fn validate_project_seat(
     transaction: &Transaction<'_>,
     project: ProjectId,
@@ -238,7 +171,7 @@ pub(super) fn validate_expected_generation(
     }
 }
 
-fn current_occupant_generation(
+pub(super) fn current_occupant_generation(
     transaction: &Transaction<'_>,
     seat: SeatId,
     now: Timestamp,
@@ -305,7 +238,7 @@ fn empty_receipt(command_id: CommandId, cursor: EventCursor) -> CommitReceipt {
     }
 }
 
-fn ensure_delivery_paused(
+pub(super) fn ensure_delivery_paused(
     transaction: &Transaction<'_>,
     project: ProjectId,
     seat: SeatId,
@@ -353,57 +286,6 @@ pub(super) fn ensure_automatic_admission(
         return Err(StoreError::HumanControlActive);
     }
     Ok(())
-}
-
-pub(super) fn seat_message_hold_reason(
-    transaction: &Transaction<'_>,
-    project: ProjectId,
-    seat: SeatId,
-    expected_generation: Option<Generation>,
-    now: Timestamp,
-) -> Result<Option<HeldDeliveryReason>, StoreError> {
-    if current_occupant_generation(transaction, seat, now)? != expected_generation {
-        return Ok(Some(HeldDeliveryReason::GenerationChanged));
-    }
-
-    let policy: Option<String> = transaction
-        .query_row(
-            "SELECT desired_policy FROM seat_delivery_controls WHERE project_id=?1 AND seat_id=?2",
-            params![project.to_string(), seat.to_string()],
-            |row| row.get(0),
-        )
-        .optional()?
-        .flatten();
-    let Some(policy) = policy else {
-        return Ok(Some(HeldDeliveryReason::ControlStateUnknown));
-    };
-    match parse_policy(&policy)? {
-        DeliveryPolicy::Paused => return Ok(Some(HeldDeliveryReason::DeliveryPaused)),
-        DeliveryPolicy::Automatic => {}
-    }
-
-    let human_controlled: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM seat_control_sessions WHERE project_id=?1 AND seat_id=?2 AND outcome='acquired')
-         OR EXISTS(SELECT 1 FROM human_control_state WHERE project_id=?1 AND seat_id=?2 AND expires_at>?3)",
-        params![project.to_string(), seat.to_string(), now.as_utc().to_rfc3339()],
-        |row| row.get(0),
-    )?;
-    if human_controlled {
-        return Ok(Some(HeldDeliveryReason::HumanControlActive));
-    }
-
-    let run_active: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM runs WHERE project_id=?1 AND owner_seat=?2 AND state='running')
-         OR EXISTS(SELECT 1 FROM attempts a JOIN runs r ON r.id=a.run_id
-                   WHERE r.project_id=?1 AND r.owner_seat=?2 AND a.state='running')",
-        params![project.to_string(), seat.to_string()],
-        |row| row.get(0),
-    )?;
-    if run_active {
-        return Ok(Some(HeldDeliveryReason::SeatBusy));
-    }
-
-    Ok(None)
 }
 
 // The caller's transaction and project/seat IDs are the complete blocker-check context.
@@ -515,13 +397,6 @@ fn parse_policy(value: &str) -> Result<DeliveryPolicy, StoreError> {
     }
 }
 
-fn retirement_reason_text(reason: HeldDeliveryRetirementReason) -> &'static str {
-    match reason {
-        HeldDeliveryRetirementReason::UserDiscarded => "user_discarded",
-        HeldDeliveryRetirementReason::Superseded => "superseded",
-    }
-}
-
 pub(super) fn timestamp_text(timestamp: Timestamp) -> String {
     timestamp
         .as_utc()
@@ -575,11 +450,6 @@ fn project_seat_view(
         .optional()?
         .flatten();
     let control_revision = current_control_revision(transaction, project, seat)?;
-    let held_count: i64 = transaction.query_row(
-        "SELECT COUNT(*) FROM held_deliveries WHERE project_id=?1 AND seat_id=?2 AND disposition='held'",
-        params![project.to_string(), seat.to_string()],
-        |row| row.get(0),
-    )?;
     Ok(SeatView {
         project,
         seat,
@@ -602,10 +472,7 @@ fn project_seat_view(
             execution: ExecutionState::Unknown,
             quiescence: QuiescenceState::Unknown,
             control_revision: ViewAvailability::Available(control_revision),
-            held_delivery_count: ViewAvailability::Available(
-                u64::try_from(held_count)
-                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-            ),
+            held_delivery_count: ViewAvailability::Unsupported,
             reason: None,
         },
     })
