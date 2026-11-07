@@ -228,8 +228,8 @@ impl Runtime {
         messages: Vec<Message>,
         max_output_tokens: Option<u32>,
     ) -> Result<CommitReceipt, RuntimeError> {
-        // The common generation path performs durable replay before route validation. Empty
-        // route plans therefore use inert placeholders that never reach Store or provider setup.
+        // Empty route plans are rejected before Store admission or provider setup. This inert
+        // route only supplies the common generation entry point's single-route argument.
         let (attempt, route_id) = routes
             .first()
             .cloned()
