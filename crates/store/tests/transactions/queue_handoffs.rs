@@ -272,7 +272,6 @@ fn assert_terminal_queue_item_cannot_be_handed_off(
             source,
             owner,
             QueueItemCloseReason::Completed,
-            owner,
         )
         .unwrap();
     let terminal_cursor = store.snapshot(project).unwrap().cursor;
