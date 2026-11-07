@@ -1,7 +1,7 @@
-use super::{StoreError, is_unexpired};
+use super::StoreError;
 use hull_core::{
     Actor, AggregateId, CommandId, DomainEvent, EventCursor, EventEnvelope, EventId, JournalScope,
-    OwnerFence, ProjectId, Scope, SeatId, Timestamp,
+    ProjectId, Scope, SeatId, Timestamp,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 
@@ -125,34 +125,4 @@ pub(super) fn current_cursor(transaction: &Transaction<'_>) -> Result<EventCurso
     Ok(EventCursor::new(u64::try_from(cursor).map_err(
         |source| StoreError::caused(StoreError::MalformedRecord, source),
     )?))
-}
-
-pub(super) fn validate_fence(
-    transaction: &Transaction<'_>,
-    fence: OwnerFence,
-) -> Result<(), StoreError> {
-    validate_fence_at(transaction, fence, chrono::Utc::now())
-}
-
-pub(super) fn validate_fence_at(
-    transaction: &Transaction<'_>,
-    fence: OwnerFence,
-    now: chrono::DateTime<chrono::Utc>,
-) -> Result<(), StoreError> {
-    let current: Option<(i64, String)> = transaction
-        .query_row(
-            "SELECT generation,expires_at FROM owner_leases WHERE seat_id=?1",
-            [fence.seat.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    match current {
-        Some((generation, expiry))
-            if generation == i64::try_from(fence.generation.get()).unwrap_or(i64::MAX)
-                && is_unexpired(&expiry, now) =>
-        {
-            Ok(())
-        }
-        _ => Err(StoreError::StaleFence),
-    }
 }
