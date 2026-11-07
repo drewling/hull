@@ -1,4 +1,3 @@
-
 use super::*;
 use hull_core::{SeatUsage, UsageStatus};
 
