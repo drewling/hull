@@ -2,7 +2,7 @@ use super::*;
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
-async fn ask_user_generate_replay_records_one_decision_and_dispatches_one_continuation() {
+async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation() {
     let directory = TempDir::new().unwrap();
     let artifacts = directory.path().join("artifacts");
     let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
@@ -146,7 +146,6 @@ async fn ask_user_generate_replay_records_one_decision_and_dispatches_one_contin
         .unwrap();
     assert_eq!(inbox.decisions.len(), 1);
     let decision = &inbox.decisions[0];
-    let decision_id = decision.request.id;
     assert_eq!(decision.source_run, Some(run));
     assert_eq!(decision.request.origin.task, Some(task));
     let source_obligation = decision
@@ -167,21 +166,7 @@ async fn ask_user_generate_replay_records_one_decision_and_dispatches_one_contin
             .is_some_and(|reason| { reason.contains(&decision.request.id.to_string()) })
     );
 
-    runtime.submit(generate()).await.unwrap();
-    let replayed_inbox = store
-        .decision_inbox_page(
-            Actor::User,
-            &[project],
-            DecisionInboxFilter::WaitingOnYou,
-            None,
-            10,
-        )
-        .unwrap();
-    assert_eq!(replayed_inbox.decisions.len(), 1);
-    assert_eq!(replayed_inbox.decisions[0].request.id, decision_id);
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-
-    let decision = &replayed_inbox.decisions[0].request;
+    let decision = &inbox.decisions[0].request;
     runtime
         .submit(RuntimeCommand::AnswerDecision(AnswerDecisionInput {
             answer: hull_core::DecisionAnswer {
@@ -197,7 +182,7 @@ async fn ask_user_generate_replay_records_one_decision_and_dispatches_one_contin
                 proposal: None,
                 note: None,
             },
-            fence: None,
+            owner: None,
             continuation_wake: Some(WakeId::new()),
         }))
         .await

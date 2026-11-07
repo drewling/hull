@@ -2,14 +2,12 @@ use hull_core::{
     Actor, ArtifactRef, BlockedWorkContext, CommandId, ContentBlock, ContentHash, DecisionHopState,
     DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind,
     DecisionRequest, DecisionResponseKind, DecisionRouteHop, DecisionState, DecisionUrgency,
-    OwnerFence, ProjectRelativePath, ReviewLink, Timestamp, ToolCall, ToolCallId, ToolOutcome,
-    ToolSchema,
+    ProjectRelativePath, ReviewLink, Timestamp, ToolCall, ToolCallId, ToolOutcome, ToolSchema,
 };
 use hull_store::{CreateDecisionForRunInput, Store, StoreError};
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashSet;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tokio_util::sync::CancellationToken;
 
@@ -62,14 +60,12 @@ struct StrictArtifactRef {
 struct AskUserTool {
     store: Arc<Mutex<Option<Store>>>,
     store_workers: Arc<crate::store_workers::StoreWorkerPool>,
-    artifact_root: PathBuf,
     schema: ToolSchema,
 }
 
 pub(super) fn tool_registration(
     store: Arc<Mutex<Option<Store>>>,
     store_workers: Arc<crate::store_workers::StoreWorkerPool>,
-    artifact_root: PathBuf,
 ) -> Result<ToolRegistration, RuntimeError> {
     let schema_value = json!({
         "type": "object",
@@ -147,7 +143,6 @@ pub(super) fn tool_registration(
     Ok(ToolRegistration::new(Arc::new(AskUserTool {
         store,
         store_workers,
-        artifact_root,
         schema: ToolSchema {
             name: TOOL_NAME.to_owned(),
             version: 1,
@@ -177,7 +172,6 @@ impl RuntimeTool for AskUserTool {
             }
         };
         let store_workers = self.store_workers.clone();
-        let artifact_root = self.artifact_root.clone();
         Box::pin(async move {
             let Some(store) = store else {
                 return Ok(tool_error(
@@ -197,13 +191,8 @@ impl RuntimeTool for AskUserTool {
                 ));
             };
             let run = context.run.run;
-            let Ok(run_artifacts) = load_run_artifacts_for_run(
-                store_workers.clone(),
-                store.clone(),
-                run,
-                artifact_root,
-            )
-            .await
+            let Ok(run_artifacts) =
+                load_run_artifacts_for_run(store_workers.clone(), store.clone(), run).await
             else {
                 return Ok(unknown_outcome());
             };
@@ -221,8 +210,8 @@ impl RuntimeTool for AskUserTool {
                 command_id: call_id,
                 run: context.run.run,
                 attempt: context.attempt,
-                actor: Actor::Seat(context.run.owner.seat),
-                fence: OwnerFence::new(context.run.owner.seat, context.run.owner.generation),
+                actor: Actor::Seat(context.run.owner),
+                owner: context.run.owner,
                 request,
             };
             let run = context.run.run;
@@ -235,7 +224,7 @@ impl RuntimeTool for AskUserTool {
                     store,
                     move |store: Store| {
                         let source_obligation = store
-                            .run_source_obligation(run, attempt, input.fence)
+                            .run_source_obligation(run, attempt, input.owner)
                             .map_err(RuntimeError::Store)?;
                         let mut input = input;
                         input.request.origin.obligation = source_obligation;
@@ -357,7 +346,7 @@ fn build_decision_request(
         });
     }
 
-    let seat = context.run.owner.seat;
+    let seat = context.run.owner;
     let request = DecisionRequest {
         id: decision,
         revision: hull_core::DecisionRevision::FIRST,
@@ -367,7 +356,6 @@ fn build_decision_request(
             task: Some(context.run.task),
             obligation: None,
             requester: seat,
-            requester_generation: context.run.owner.generation,
         },
         route: vec![DecisionRouteHop {
             holder: Actor::User,
@@ -393,31 +381,18 @@ fn build_decision_request(
     Ok(request)
 }
 
-async fn load_run_artifacts(
-    artifact_root: PathBuf,
-    records: Vec<hull_core::TranscriptRecord>,
-) -> Result<Vec<ArtifactRef>, ()> {
-    tokio::task::spawn_blocking(move || {
-        let mut messages = Vec::with_capacity(records.len());
-        for record in records {
-            let message = crate::transcript_artifacts::read_transcript(
-                &artifact_root.join(record.artifact.path.as_str()),
-                &record.artifact.content_hash,
-            )
-            .map_err(|_| ())?;
-            messages.push(message);
-        }
-        Ok(crate::transcript_artifacts::image_artifacts(&messages))
-    })
-    .await
-    .map_err(|_| ())?
+fn load_run_artifacts(records: Vec<hull_core::TranscriptRecord>) -> Vec<ArtifactRef> {
+    let messages = records
+        .into_iter()
+        .map(|record| record.message)
+        .collect::<Vec<_>>();
+    crate::transcript_artifacts::image_artifacts(&messages)
 }
 
 async fn load_run_artifacts_for_run(
     store_workers: Arc<crate::store_workers::StoreWorkerPool>,
     store: Arc<Mutex<Option<Store>>>,
     run: hull_core::RunId,
-    artifact_root: PathBuf,
 ) -> Result<Vec<ArtifactRef>, ()> {
     let records = store_workers
         .call(store, move |store| {
@@ -425,7 +400,7 @@ async fn load_run_artifacts_for_run(
         })
         .await
         .map_err(|_| ())?;
-    load_run_artifacts(artifact_root, records).await
+    Ok(load_run_artifacts(records))
 }
 
 fn store_error(error: &StoreError) -> ToolOutcome {

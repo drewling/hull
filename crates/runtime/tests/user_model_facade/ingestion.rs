@@ -4,7 +4,7 @@ use super::*;
 async fn durable_cursor_ingests_only_answers_committed_after_source_registration() {
     let directory = tempfile::tempdir().unwrap();
     let fixture = Box::pin(ingestion_fixture(&directory)).await;
-    let (_, answer_receipt) = register_source_before_manual_answer(&fixture).await;
+    let (_, answer_cursor) = register_source_before_manual_answer(&fixture).await;
     let automatic_answer = answer_payload(
         &fixture.automatic,
         Actor::System,
@@ -31,10 +31,14 @@ async fn durable_cursor_ingests_only_answers_committed_after_source_registration
         })
         .await
         .unwrap();
-    let automatic_receipt = fixture
+    fixture
         .runtime
         .submit(RuntimeCommand::AnswerDecision(automatic_answer))
         .await
+        .unwrap();
+    let automatic_cursor = fixture
+        .store
+        .project_event_head(fixture.manual.scope.project())
         .unwrap();
 
     let expected_state = fixture
@@ -45,7 +49,7 @@ async fn durable_cursor_ingests_only_answers_committed_after_source_registration
         .state_revision;
     let progress = ingest_fixture_page(&fixture, expected_state, None).await;
     assert_eq!(progress.recorded, 1);
-    assert_eq!(progress.next_cursor, answer_receipt.last_cursor.unwrap());
+    assert_eq!(progress.next_cursor, answer_cursor);
 
     let project = fixture.manual.scope.project();
     let cursor = fixture
@@ -59,7 +63,7 @@ async fn durable_cursor_ingests_only_answers_committed_after_source_registration
     assert_eq!(skipped_automatic.recorded, 0);
     // Recording the manual answer appends an evidence event, so this cursor may
     // advance beyond the automatic answer's receipt while skipping both events.
-    assert!(skipped_automatic.next_cursor >= automatic_receipt.last_cursor.unwrap());
+    assert!(skipped_automatic.next_cursor >= automatic_cursor);
     let cursor = fixture
         .runtime
         .user_behavior_cursor(project, fixture.model, fixture.source.id())
@@ -82,7 +86,7 @@ async fn durable_cursor_ingests_only_answers_committed_after_source_registration
 }
 
 #[tokio::test]
-async fn direct_runtime_answer_registers_before_commit_and_replay_does_not_duplicate_learning() {
+async fn direct_runtime_answer_registers_before_commit_and_records_learning() {
     let directory = tempfile::tempdir().unwrap();
     let fixture = Box::pin(ingestion_fixture(&directory)).await;
     let default_model = fixture
@@ -131,19 +135,6 @@ async fn direct_runtime_answer_registers_before_commit_and_replay_does_not_dupli
         .await
         .unwrap();
     assert_eq!(evidence.episodes.len(), 1);
-
-    let replay = fixture
-        .runtime
-        .answer_decision_with_learning(answer)
-        .await
-        .unwrap();
-    assert_eq!(replay.learning, ManualAnswerLearningStatus::Drained);
-    let replayed_evidence = fixture
-        .runtime
-        .user_model_evidence_page(default_model.model, fixture.scope, None, 10, 16 * 1024)
-        .await
-        .unwrap();
-    assert_eq!(replayed_evidence.episodes.len(), 1);
 }
 
 #[tokio::test]
@@ -181,6 +172,7 @@ async fn answer_learning_is_bounded_and_resumes_from_its_durable_cursor_after_re
     assert_eq!(first.learning, ManualAnswerLearningStatus::Drained);
 
     let project = fixture.manual.scope.project();
+    let first_cursor = fixture.store.project_event_head(project).unwrap();
     for _ in 0..250 {
         fixture
             .runtime
@@ -209,12 +201,7 @@ async fn answer_learning_is_bounded_and_resumes_from_its_durable_cursor_after_re
         .unwrap();
     let bounded_page = fixture
         .store
-        .events_after_through(
-            project,
-            first.receipt.last_cursor.unwrap(),
-            fixed_head,
-            1_000,
-        )
+        .events_after_through(project, first_cursor, fixed_head, 1_000)
         .unwrap();
     assert!(
         bounded_page
@@ -231,12 +218,9 @@ async fn answer_learning_is_bounded_and_resumes_from_its_durable_cursor_after_re
         .next()
         .expect("the test journal head is below the cursor limit");
     assert!(matches!(
-        fixture.store.events_after_through(
-            project,
-            first.receipt.last_cursor.unwrap(),
-            future_high_water,
-            1_000,
-        ),
+        fixture
+            .store
+            .events_after_through(project, first_cursor, future_high_water, 1_000,),
         Err(hull_store::StoreError::RevisionConflict)
     ));
 
@@ -265,7 +249,7 @@ async fn answer_learning_is_bounded_and_resumes_from_its_durable_cursor_after_re
     .unwrap();
     assert_eq!(second.learning, ManualAnswerLearningStatus::Unavailable);
 
-    let answer_cursor = second.receipt.last_cursor.unwrap();
+    let answer_cursor = fixture.store.project_event_head(project).unwrap();
     let registration = fixture
         .runtime
         .prepare_manual_answer_learning(project, CommandId::new())

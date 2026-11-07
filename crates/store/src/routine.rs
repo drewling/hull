@@ -1,15 +1,13 @@
 mod reads;
 
 use super::{
-    Actor, AggregateId, CommitReceipt, DomainEvent, ProjectId, Store, StoreError, Timestamp,
-    TransactionBehavior, append_event, next_aggregate_version, parse_id, payload_hash,
-    replay_receipt, save_receipt, validate_project_exists, validate_scope_parents,
-    validate_seat_membership,
+    Actor, AggregateId, DomainEvent, ProjectId, Store, StoreError, Timestamp, TransactionBehavior,
+    append_event, next_aggregate_version, parse_id, validate_project_exists,
+    validate_scope_parents, validate_seat_membership,
 };
 use hull_core::{
-    Occurrence, OccurrenceDisposition, OccurrenceFailureReason, OccurrenceId, OwnerFence,
-    QueueItemId, RoutineDefinition, RoutineId, RoutineRevision, RunId, RunState, SeatId, TaskId,
-    WakeId,
+    Occurrence, OccurrenceDisposition, OccurrenceFailureReason, OccurrenceId, QueueItemId,
+    RoutineDefinition, RoutineId, RoutineRevision, RunId, RunState, SeatId, TaskId, WakeId,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -182,8 +180,8 @@ pub struct CreateRoutineInput {
 #[derive(Clone, Copy)]
 enum RoutineCreationAuthority {
     User,
-    Lead { run: RunId, fence: OwnerFence },
-    Seat { run: RunId, fence: OwnerFence },
+    Lead { run: RunId, seat: SeatId },
+    Seat { run: RunId, seat: SeatId },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -219,7 +217,6 @@ pub struct DeleteOwnRoutineInput {
     pub project: ProjectId,
     pub seat: SeatId,
     pub run: RunId,
-    pub fence: OwnerFence,
     pub routine: RoutineId,
     pub expected_revision: RoutineRevision,
 }
@@ -275,13 +272,7 @@ pub struct RunRoutineNowInput {
     pub title: String,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct RunRoutineNowOutcome {
-    pub command_id: super::CommandId,
-    pub receipt: CommitReceipt,
-    pub occurrence: hull_core::Occurrence,
-    pub newly_created: bool,
-}
+pub type RunRoutineNowOutcome = hull_core::Occurrence;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct AdmitScheduledOccurrenceInput {
@@ -303,50 +294,44 @@ pub struct ScheduledOccurrenceHistory {
     pub occurrence: hull_core::Occurrence,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct AdmitScheduledOccurrenceOutcome {
-    pub command_id: super::CommandId,
-    pub receipt: CommitReceipt,
-    pub occurrence: hull_core::Occurrence,
-    pub newly_created: bool,
-}
+pub type AdmitScheduledOccurrenceOutcome = hull_core::Occurrence;
 
 impl Store {
     /// Persists an enabled routine's first immutable definition revision.
     ///
     /// # Errors
-    /// Returns an error if validation, persistence, or command replay fails.
+    /// Returns an error if validation or persistence fails.
     #[allow(clippy::needless_pass_by_value)] // Store commands are submitted as owned immutable payloads.
-    pub fn create_routine(&self, input: CreateRoutineInput) -> Result<CommitReceipt, StoreError> {
+    pub fn create_routine(&self, input: CreateRoutineInput) -> Result<(), StoreError> {
         self.create_routine_inner(input, RoutineCreationAuthority::User)
     }
 
     /// Persists a routine only while the creating run remains owned by the designated project lead.
     ///
     /// # Errors
-    /// Returns an error when the routine is invalid, the run no longer has lead authority, or the
-    /// command receipt conflicts with a prior command.
+    /// Returns an error when the routine is invalid, the run is not owned by the active project
+    /// lead, or persistence fails.
     pub fn create_routine_for_lead(
         &self,
         input: CreateRoutineInput,
         run: RunId,
-        fence: OwnerFence,
-    ) -> Result<CommitReceipt, StoreError> {
-        self.create_routine_inner(input, RoutineCreationAuthority::Lead { run, fence })
+        seat: SeatId,
+    ) -> Result<(), StoreError> {
+        self.create_routine_inner(input, RoutineCreationAuthority::Lead { run, seat })
     }
 
     /// Persists a routine only when it targets the seat that owns the creating run.
     ///
     /// # Errors
-    /// Returns an error when the run owner fence is stale, the routine targets another seat, or
-    /// routine validation, persistence, or command replay fails.
+    /// Returns an error when the run is not owned by the seat, the routine targets another seat,
+    /// or routine validation or persistence fails.
     pub fn create_routine_for_seat(
         &self,
         input: CreateRoutineInput,
         run: RunId,
-        fence: OwnerFence,
-    ) -> Result<CommitReceipt, StoreError> {
-        self.create_routine_inner(input, RoutineCreationAuthority::Seat { run, fence })
+        seat: SeatId,
+    ) -> Result<(), StoreError> {
+        self.create_routine_inner(input, RoutineCreationAuthority::Seat { run, seat })
     }
 
     #[allow(clippy::needless_pass_by_value)] // Store commands are submitted as owned immutable payloads.
@@ -354,46 +339,28 @@ impl Store {
         &self,
         input: CreateRoutineInput,
         authority: RoutineCreationAuthority,
-    ) -> Result<CommitReceipt, StoreError> {
+    ) -> Result<(), StoreError> {
         validate_routine_definition(&input.definition)?;
         let project = input.definition.scope.project();
-        let hash = match authority {
-            RoutineCreationAuthority::User => create_routine_payload_hash(&input, false)?,
-            RoutineCreationAuthority::Lead { .. } => create_routine_payload_hash(&input, true)?,
-            RoutineCreationAuthority::Seat { run, fence } => {
-                let mut definition = input.definition.clone();
-                definition.next_due = None;
-                payload_hash(
-                    "create_routine_for_seat",
-                    &(project, run, fence, &definition),
-                )?
-            }
-        };
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, input.command_id, &hash)? {
-                return Ok(receipt);
-            }
             let actor = match authority {
                 RoutineCreationAuthority::User => Actor::User,
-                RoutineCreationAuthority::Lead { run, fence } => {
+                RoutineCreationAuthority::Lead { run, seat } => {
                     super::team_composition::validate_lead_mutation(
                         &transaction,
                         project,
-                        Actor::Seat(fence.seat),
-                        Some((run, fence)),
+                        Actor::Seat(seat),
+                        Some((run, seat)),
                     )?;
-                    Actor::Seat(fence.seat)
+                    Actor::Seat(seat)
                 }
-                RoutineCreationAuthority::Seat { run, fence } => {
-                    let run_project = crate::validate_run_owner_fence(&transaction, run, fence)?;
-                    if run_project != project {
-                        return Err(StoreError::ProjectNotFound);
-                    }
-                    if input.definition.target != fence.seat {
+                RoutineCreationAuthority::Seat { run, seat } => {
+                    super::validate_run_owner(&transaction, run, project, seat)?;
+                    if input.definition.target != seat {
                         return Err(StoreError::WrongOwner);
                     }
-                    Actor::Seat(fence.seat)
+                    Actor::Seat(seat)
                 }
             };
             if input.definition.revision != RoutineRevision::FIRST || !input.definition.enabled {
@@ -422,7 +389,7 @@ impl Store {
                     timestamp_text(now),
                 ],
             )?;
-            let cursor = append_event(
+            append_event(
                 &transaction,
                 &input.definition.scope,
                 AggregateId::Routine(input.definition.id),
@@ -433,41 +400,21 @@ impl Store {
                     definition: input.definition.clone(),
                 },
             )?;
-            let receipt = CommitReceipt {
-                command_id: input.command_id,
-                first_cursor: Some(cursor),
-                last_cursor: Some(cursor),
-                task: None,
-                queue_item: None,
-            };
-            save_receipt(&transaction, &hash, &receipt)?;
             transaction.commit()?;
-            Ok(receipt)
+            Ok(())
         })
     }
 
     /// Appends a new immutable revision while preserving prior routine history.
     ///
     /// # Errors
-    /// Returns an error if validation, revision checks, persistence, or replay fails.
+    /// Returns an error if validation, revision checks, or persistence fails.
     #[allow(clippy::needless_pass_by_value)] // Store commands are submitted as owned immutable payloads.
-    pub fn edit_routine(&self, input: EditRoutineInput) -> Result<CommitReceipt, StoreError> {
+    pub fn edit_routine(&self, input: EditRoutineInput) -> Result<(), StoreError> {
         validate_routine_definition(&input.definition)?;
-        let hash = payload_hash(
-            "edit_routine",
-            &(
-                input.routine,
-                input.expected_revision,
-                input.scheduled_at,
-                &input.definition,
-            ),
-        )?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, input.command_id, &hash)? {
-                return Ok(receipt);
-            }
             if input.definition.id != input.routine
                 || input.definition.revision
                     != input
@@ -512,7 +459,7 @@ impl Store {
                         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                 ],
             )?;
-            let cursor = append_event(
+            append_event(
                 &transaction,
                 &input.definition.scope,
                 AggregateId::Routine(input.routine),
@@ -523,10 +470,8 @@ impl Store {
                     definition: input.definition.clone(),
                 },
             )?;
-            let receipt = routine_receipt(input.command_id, Some(cursor));
-            save_receipt(&transaction, &hash, &receipt)?;
             transaction.commit()?;
-            Ok(receipt)
+            Ok(())
         })
     }
 
@@ -535,25 +480,10 @@ impl Store {
     /// # Errors
     /// Returns an error if the routine is missing, the revision is stale, or persistence fails.
     #[allow(clippy::needless_pass_by_value)] // Store commands are submitted as owned immutable payloads.
-    pub fn set_routine_paused(
-        &self,
-        input: SetRoutinePausedInput,
-    ) -> Result<CommitReceipt, StoreError> {
-        let hash = payload_hash(
-            "set_routine_paused",
-            &(
-                input.routine,
-                input.expected_revision,
-                input.paused_at,
-                input.paused,
-            ),
-        )?;
+    pub fn set_routine_paused(&self, input: SetRoutinePausedInput) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, input.command_id, &hash)? {
-                return Ok(receipt);
-            }
             let project = routine_project(&transaction, input.routine)?;
             let mut record = load_routine(&transaction, project, input.routine)?;
             if record.deleted_at.is_some() {
@@ -563,10 +493,8 @@ impl Store {
                 return Err(StoreError::RevisionConflict);
             }
             if record.definition.enabled != input.paused {
-                let receipt = routine_receipt(input.command_id, None);
-                save_receipt(&transaction, &hash, &receipt)?;
                 transaction.commit()?;
-                return Ok(receipt);
+                return Ok(());
             }
             if input.paused {
                 record.definition.enabled = false;
@@ -621,7 +549,7 @@ impl Store {
                     resumed_at: input.paused_at,
                 }
             };
-            let cursor = append_event(
+            append_event(
                 &transaction,
                 &record.definition.scope,
                 AggregateId::Routine(input.routine),
@@ -630,10 +558,8 @@ impl Store {
                 Actor::User,
                 event,
             )?;
-            let receipt = routine_receipt(input.command_id, Some(cursor));
-            save_receipt(&transaction, &hash, &receipt)?;
             transaction.commit()?;
-            Ok(receipt)
+            Ok(())
         })
     }
 
@@ -642,24 +568,15 @@ impl Store {
     /// # Errors
     /// Returns an error if the routine is missing, the revision is stale, or persistence fails.
     #[allow(clippy::needless_pass_by_value)] // Store commands are submitted as owned immutable payloads.
-    pub fn delete_routine(&self, input: DeleteRoutineInput) -> Result<CommitReceipt, StoreError> {
-        let hash = payload_hash(
-            "delete_routine",
-            &(input.routine, input.expected_revision, input.deleted_at),
-        )?;
+    pub fn delete_routine(&self, input: DeleteRoutineInput) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, input.command_id, &hash)? {
-                return Ok(receipt);
-            }
             let project = routine_project(&transaction, input.routine)?;
             let record = load_routine(&transaction, project, input.routine)?;
             if record.deleted_at.is_some() {
-                let receipt = routine_receipt(input.command_id, None);
-                save_receipt(&transaction, &hash, &receipt)?;
                 transaction.commit()?;
-                return Ok(receipt);
+                return Ok(());
             }
             if record.definition.revision != input.expected_revision {
                 return Err(StoreError::RevisionConflict);
@@ -675,7 +592,7 @@ impl Store {
                         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                 ],
             )?;
-            let cursor = append_event(
+            append_event(
                 &transaction,
                 &record.definition.scope,
                 AggregateId::Routine(input.routine),
@@ -688,61 +605,31 @@ impl Store {
                     deleted_at: input.deleted_at,
                 },
             )?;
-            let receipt = routine_receipt(input.command_id, Some(cursor));
-            save_receipt(&transaction, &hash, &receipt)?;
             transaction.commit()?;
-            Ok(receipt)
+            Ok(())
         })
     }
 
     /// Soft-deletes a routine only when it is targeted to the requesting seat.
     ///
-    /// Ownership and the admitted run owner fence are checked inside the same transaction as the
-    /// deletion. Replay identity excludes generated deletion time while including the fence, so an
-    /// exact retry returns its original receipt after ownership changes.
+    /// The run owner and routine target are checked inside the same transaction as the deletion.
     ///
     /// # Errors
-    /// Returns an error when the routine is missing, belongs to another seat, the run owner fence
-    /// is stale, the revision changed, or persistence fails.
+    /// Returns an error when the routine is missing, belongs to another seat, the run is not owned
+    /// by that seat, the revision changed, or persistence fails.
     #[allow(clippy::needless_pass_by_value)] // Store commands are submitted as owned immutable payloads.
-    pub fn delete_own_routine(
-        &self,
-        input: DeleteOwnRoutineInput,
-    ) -> Result<CommitReceipt, StoreError> {
-        let hash = payload_hash(
-            "delete_own_routine",
-            &(
-                input.project,
-                input.seat,
-                input.run,
-                input.fence,
-                input.routine,
-                input.expected_revision,
-            ),
-        )?;
+    pub fn delete_own_routine(&self, input: DeleteOwnRoutineInput) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, input.command_id, &hash)? {
-                return Ok(receipt);
-            }
-            let run_project =
-                crate::validate_run_owner_fence(&transaction, input.run, input.fence)?;
-            if run_project != input.project {
-                return Err(StoreError::ProjectNotFound);
-            }
             let record = load_routine(&transaction, input.project, input.routine)?;
             if record.definition.target != input.seat {
                 return Err(StoreError::RoutineNotFound);
             }
-            if input.seat != input.fence.seat {
-                return Err(StoreError::WrongOwner);
-            }
+            super::validate_run_owner(&transaction, input.run, input.project, input.seat)?;
             if record.deleted_at.is_some() {
-                let receipt = routine_receipt(input.command_id, None);
-                save_receipt(&transaction, &hash, &receipt)?;
                 transaction.commit()?;
-                return Ok(receipt);
+                return Ok(());
             }
             if record.definition.revision != input.expected_revision {
                 return Err(StoreError::RevisionConflict);
@@ -759,7 +646,7 @@ impl Store {
                         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                 ],
             )?;
-            let cursor = append_event(
+            append_event(
                 &transaction,
                 &record.definition.scope,
                 AggregateId::Routine(input.routine),
@@ -772,28 +659,9 @@ impl Store {
                     deleted_at,
                 },
             )?;
-            let receipt = routine_receipt(input.command_id, Some(cursor));
-            save_receipt(&transaction, &hash, &receipt)?;
             transaction.commit()?;
-            Ok(receipt)
+            Ok(())
         })
-    }
-}
-
-fn create_routine_payload_hash(
-    input: &CreateRoutineInput,
-    is_lead_command: bool,
-) -> Result<hull_core::ContentHash, StoreError> {
-    // The lead tool derives `scheduled_at` and `next_due` from the current clock. A crash after
-    // commit but before tool-result settlement must replay the same logical command even if that
-    // clock has advanced. The command ID and immutable routine definition still fence changed
-    // tool arguments.
-    if is_lead_command {
-        let mut definition = input.definition.clone();
-        definition.next_due = None;
-        payload_hash("create_routine_for_lead", &definition)
-    } else {
-        payload_hash("create_routine", &(input.scheduled_at, &input.definition))
     }
 }
 
@@ -830,19 +698,6 @@ fn validate_routine_definition(definition: &RoutineDefinition) -> Result<(), Sto
     definition
         .validate()
         .map_err(|source| StoreError::caused(StoreError::InvalidRoutine, source))
-}
-
-fn routine_receipt(
-    command_id: super::CommandId,
-    cursor: Option<super::EventCursor>,
-) -> CommitReceipt {
-    CommitReceipt {
-        command_id,
-        first_cursor: cursor,
-        last_cursor: cursor,
-        task: None,
-        queue_item: None,
-    }
 }
 
 fn load_routine(

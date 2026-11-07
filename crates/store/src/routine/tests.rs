@@ -1,9 +1,9 @@
 use super::*;
 use hull_core::{
     ArtifactRef, CommandId, ContentHash, MissedRunPolicy, NextDue, NominalScheduledOccurrenceKey,
-    Occurrence, OccurrenceId, OccurrenceKey, OccurrenceTiming, OwnerFence, ProjectId,
-    ProjectRelativePath, QueueItemId, Recurrence, RoutineDefinition, RoutineRevision, Scope,
-    SeatId, SourceRevision, TaskId, WakeId,
+    Occurrence, OccurrenceId, OccurrenceKey, OccurrenceTiming, ProjectId, ProjectRelativePath,
+    QueueItemId, Recurrence, RoutineDefinition, RoutineRevision, Scope, SeatId, SourceRevision,
+    TaskId, WakeId,
 };
 use std::path::PathBuf;
 
@@ -115,19 +115,19 @@ fn fixture() -> Fixture {
 }
 
 impl Fixture {
-    fn run_now(&self, input: RunRoutineNowInput) -> Result<RunRoutineNowOutcome, StoreError> {
+    fn run_now(&self, input: RunRoutineNowInput) -> Result<Occurrence, StoreError> {
         self.store.run_routine_now(input, self.project)
     }
 
     fn admit_scheduled(
         &self,
         input: AdmitScheduledOccurrenceInput,
-    ) -> Result<AdmitScheduledOccurrenceOutcome, StoreError> {
+    ) -> Result<Occurrence, StoreError> {
         self.store.admit_scheduled_occurrence(input, self.project)
     }
 }
 
-fn start_routine_run(fixture: &Fixture, holder: &str) -> (RunRoutineNowOutcome, RunId, OwnerFence) {
+fn start_routine_run(fixture: &Fixture) -> (Occurrence, RunId, SeatId) {
     let outcome = fixture.run_now(fixture.input.clone()).unwrap();
     let routine = fixture
         .store
@@ -137,39 +137,40 @@ fn start_routine_run(fixture: &Fixture, holder: &str) -> (RunRoutineNowOutcome, 
         .1;
     fixture
         .store
-        .mark_wake_delivered(fixture.project, outcome.occurrence.wake.unwrap())
+        .mark_wake_delivered(fixture.project, outcome.wake.unwrap())
         .unwrap();
-    let expires_at = Timestamp::from_utc(Timestamp::now().as_utc() + chrono::Duration::minutes(5));
-    let owner = fixture
-        .store
-        .acquire_owner(
-            routine.definition.scope.project(),
-            routine.definition.target,
-            holder,
-            expires_at,
-        )
-        .unwrap();
+    let seat = routine.definition.target;
     let run = RunId::new();
     fixture
         .store
-        .begin_run(
-            CommandId::new(),
-            hull_core::RunContext::new(
-                run,
-                outcome.receipt.task.unwrap(),
-                routine.definition.scope,
-                owner.fence,
-                Vec::new(),
-            ),
-        )
+        .begin_run(hull_core::RunContext::new(
+            run,
+            outcome.task.unwrap(),
+            routine.definition.scope,
+            seat,
+            Vec::new(),
+        ))
         .unwrap();
-    (outcome, run, owner.fence)
+    (outcome, run, seat)
+}
+
+fn persisted_occurrence(store: &Store, id: OccurrenceId) -> Occurrence {
+    store
+        .with_connection(|connection| {
+            let json: String = connection.query_row(
+                "SELECT occurrence_json FROM routine_occurrences WHERE occurrence_id=?1",
+                [id.to_string()],
+                |row| row.get(0),
+            )?;
+            Ok(serde_json::from_str(&json)?)
+        })
+        .unwrap()
 }
 
 #[test]
-fn seat_created_routines_require_the_current_owner_and_replay_safely() {
+fn seat_created_routines_require_the_run_owner_and_persist_the_definition() {
     let fixture = fixture();
-    let (_, run, fence) = start_routine_run(&fixture, "own-routine-create");
+    let (_, run, seat) = start_routine_run(&fixture);
     let (project, existing) = fixture
         .store
         .routine_with_project(fixture.input.routine)
@@ -193,9 +194,9 @@ fn seat_created_routines_require_the_current_owner_and_replay_safely() {
         scheduled_at: Timestamp::now(),
         definition: definition.clone(),
     };
-    let created = fixture
+    fixture
         .store
-        .create_routine_for_seat(input.clone(), run, fence)
+        .create_routine_for_seat(input, run, seat)
         .unwrap();
     drop(fixture.store);
     let reopened = Store::open(&fixture.database).unwrap();
@@ -207,17 +208,13 @@ fn seat_created_routines_require_the_current_owner_and_replay_safely() {
             .definition,
         definition
     );
-    assert_eq!(
-        reopened.create_routine_for_seat(input, run, fence).unwrap(),
-        created
-    );
     assert!(
         reopened
             .events_after(project, hull_core::EventCursor::ZERO, 10_000)
             .unwrap()
             .events
             .iter()
-            .any(|event| event.actor == Actor::Seat(fence.seat)
+            .any(|event| event.actor == Actor::Seat(seat)
                 && matches!(
                     &event.event,
                     DomainEvent::RoutineCreated { definition } if definition.id == routine
@@ -246,12 +243,11 @@ fn seat_created_routines_require_the_current_owner_and_replay_safely() {
                 definition: foreign_definition,
             },
             run,
-            fence,
+            seat,
         ),
         Err(StoreError::WrongOwner)
     ));
 
-    advance_owner_generation(&reopened, fence.seat);
     assert!(matches!(
         reopened.create_routine_for_seat(
             CreateRoutineInput {
@@ -260,25 +256,10 @@ fn seat_created_routines_require_the_current_owner_and_replay_safely() {
                 definition,
             },
             run,
-            fence,
+            seat,
         ),
-        Err(StoreError::StaleFence)
+        Err(StoreError::RoutineAlreadyExists)
     ));
-}
-
-fn advance_owner_generation(store: &Store, seat: SeatId) {
-    store
-        .with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            transaction.execute(
-                "UPDATE owner_leases SET generation=generation+1 WHERE seat_id=?1",
-                [seat.to_string()],
-            )?;
-            transaction.commit()?;
-            Ok(())
-        })
-        .unwrap();
 }
 
 fn scheduled_input(
@@ -432,9 +413,9 @@ fn routine_reads_and_mutations_preserve_revision_and_pause_state_across_reopen()
 }
 
 #[test]
-fn own_routine_deletion_is_seat_scoped_and_replayable() {
+fn own_routine_deletion_is_seat_scoped_and_records_one_domain_event() {
     let fixture = fixture();
-    let (_, run, fence) = start_routine_run(&fixture, "routine-delete-test");
+    let (_, run, _) = start_routine_run(&fixture);
     let (project, item) = fixture
         .store
         .routine_with_project(fixture.input.routine)
@@ -451,7 +432,6 @@ fn own_routine_deletion_is_seat_scoped_and_replayable() {
             project,
             seat: SeatId::new(),
             run,
-            fence,
             routine,
             expected_revision,
         }),
@@ -472,14 +452,10 @@ fn own_routine_deletion_is_seat_scoped_and_replayable() {
         project,
         seat,
         run,
-        fence,
         routine,
         expected_revision,
     };
-    let original = fixture.store.delete_own_routine(input.clone()).unwrap();
-    advance_owner_generation(&fixture.store, fence.seat);
-    let replayed = fixture.store.delete_own_routine(input).unwrap();
-    assert_eq!(replayed, original);
+    fixture.store.delete_own_routine(input).unwrap();
     assert!(
         fixture
             .store
@@ -507,9 +483,9 @@ fn own_routine_deletion_is_seat_scoped_and_replayable() {
 }
 
 #[test]
-fn own_routine_deletion_rejects_a_stale_run_owner_fence() {
+fn own_routine_deletion_uses_run_owner_identity() {
     let fixture = fixture();
-    let (_, run, fence) = start_routine_run(&fixture, "routine-delete-stale-test");
+    let (_, run, _) = start_routine_run(&fixture);
     let (project, item) = fixture
         .store
         .routine_with_project(fixture.input.routine)
@@ -520,17 +496,11 @@ fn own_routine_deletion_rejects_a_stale_run_owner_fence() {
         project,
         seat: item.definition.target,
         run,
-        fence,
         routine: item.definition.id,
         expected_revision: item.definition.revision,
     };
 
-    advance_owner_generation(&fixture.store, fence.seat);
-
-    assert!(matches!(
-        fixture.store.delete_own_routine(input),
-        Err(StoreError::StaleFence)
-    ));
+    fixture.store.delete_own_routine(input).unwrap();
     assert!(
         fixture
             .store
@@ -538,34 +508,18 @@ fn own_routine_deletion_rejects_a_stale_run_owner_fence() {
             .unwrap()
             .unwrap()
             .deleted_at
-            .is_none()
+            .is_some()
     );
 }
 
 mod scheduled;
 
 #[test]
-#[allow(clippy::too_many_lines)] // One integration test deliberately verifies the complete persisted graph and replay.
-fn run_now_preserves_caller_ids_and_exact_replay_survives_reopen() {
+#[allow(clippy::too_many_lines)] // One integration test deliberately verifies the complete persisted graph.
+fn run_now_preserves_caller_ids_and_persists_the_complete_occurrence() {
     let fixture = fixture();
     let original = fixture.run_now(fixture.input.clone()).unwrap();
-    assert!(original.newly_created);
-    assert_eq!(
-        fixture
-            .store
-            .routine_run_now_replay(&fixture.input)
-            .unwrap(),
-        Some(RunRoutineNowOutcome {
-            newly_created: false,
-            ..original.clone()
-        })
-    );
-    assert_eq!(original.occurrence, fixture.input.occurrence);
-    assert_eq!(original.receipt.task, fixture.input.occurrence.task);
-    assert_eq!(
-        original.receipt.queue_item,
-        fixture.input.occurrence.obligation
-    );
+    assert_eq!(original, fixture.input.occurrence);
 
     for (table, column, id) in [
         (
@@ -644,17 +598,7 @@ fn run_now_preserves_caller_ids_and_exact_replay_survives_reopen() {
 
     drop(fixture.store);
     let reopened = Store::open(&fixture.database).unwrap();
-    let project = reopened
-        .routine_with_project(fixture.input.routine)
-        .unwrap()
-        .unwrap()
-        .0;
-    let replayed = reopened
-        .run_routine_now(fixture.input.clone(), project)
-        .unwrap();
-    assert!(!replayed.newly_created);
-    assert_eq!(replayed.receipt, original.receipt);
-    assert_eq!(replayed.occurrence, original.occurrence);
+    assert_eq!(persisted_occurrence(&reopened, original.id), original);
     assert_eq!(
         persisted_count(
             &reopened,
@@ -667,14 +611,14 @@ fn run_now_preserves_caller_ids_and_exact_replay_survives_reopen() {
 }
 
 #[test]
-fn run_now_rejects_changed_payload_and_preexisting_caller_ids() {
+fn run_now_rejects_reused_identifiers_even_for_changed_payload() {
     let fixture = fixture();
     let created = fixture.run_now(fixture.input.clone()).unwrap();
     let mut changed = fixture.input.clone();
     changed.title.push('!');
     assert!(matches!(
         fixture.run_now(changed),
-        Err(StoreError::CommandPayloadConflict)
+        Err(StoreError::RoutineRunIdentifierConflict)
     ));
 
     let mut task_collision = fixture.input.clone();
@@ -683,7 +627,7 @@ fn run_now_rejects_changed_payload_and_preexisting_caller_ids() {
         command: task_collision.command_id,
     };
     task_collision.occurrence.id = OccurrenceId::new();
-    task_collision.occurrence.task = created.occurrence.task;
+    task_collision.occurrence.task = created.task;
     task_collision.occurrence.obligation = Some(QueueItemId::new());
     task_collision.occurrence.wake = Some(WakeId::new());
     assert!(matches!(
@@ -698,7 +642,7 @@ fn run_now_rejects_changed_payload_and_preexisting_caller_ids() {
     };
     obligation_collision.occurrence.id = OccurrenceId::new();
     obligation_collision.occurrence.task = Some(TaskId::new());
-    obligation_collision.occurrence.obligation = created.occurrence.obligation;
+    obligation_collision.occurrence.obligation = created.obligation;
     obligation_collision.occurrence.wake = Some(WakeId::new());
     assert!(matches!(
         fixture.run_now(obligation_collision),
@@ -713,7 +657,7 @@ fn run_now_rejects_changed_payload_and_preexisting_caller_ids() {
     wake_collision.occurrence.id = OccurrenceId::new();
     wake_collision.occurrence.task = Some(TaskId::new());
     wake_collision.occurrence.obligation = Some(QueueItemId::new());
-    wake_collision.occurrence.wake = created.occurrence.wake;
+    wake_collision.occurrence.wake = created.wake;
     assert!(matches!(
         fixture.run_now(wake_collision),
         Err(StoreError::RoutineRunIdentifierConflict)
@@ -724,7 +668,7 @@ fn run_now_rejects_changed_payload_and_preexisting_caller_ids() {
     occurrence_collision.occurrence.key = OccurrenceKey::RunNow {
         command: occurrence_collision.command_id,
     };
-    occurrence_collision.occurrence.id = created.occurrence.id;
+    occurrence_collision.occurrence.id = created.id;
     occurrence_collision.occurrence.task = Some(TaskId::new());
     occurrence_collision.occurrence.obligation = Some(QueueItemId::new());
     occurrence_collision.occurrence.wake = Some(WakeId::new());
@@ -777,16 +721,16 @@ fn routine_run_admissions_reject_missing_task_or_obligation_identity() {
 }
 
 #[test]
-fn run_now_rolls_back_every_write_when_receipt_insert_fails() {
+fn run_now_rolls_back_every_write_when_occurrence_insert_fails() {
     let fixture = fixture();
     fixture
         .store
         .with_connection(|connection| {
             connection
                 .execute_batch(
-                    "CREATE TRIGGER fail_run_now_receipt
-                     BEFORE INSERT ON receipts
-                     BEGIN SELECT RAISE(ABORT,'injected receipt insert failure'); END;",
+                    "CREATE TRIGGER fail_run_now_occurrence
+                     BEFORE INSERT ON routine_occurrences
+                     BEGIN SELECT RAISE(ABORT,'injected occurrence insert failure'); END;",
                 )
                 .map_err(StoreError::from)
         })
@@ -829,11 +773,6 @@ fn run_now_rolls_back_every_write_when_receipt_insert_fails() {
             "task_id",
             fixture.input.occurrence.task.unwrap().to_string(),
         ),
-        (
-            "receipts",
-            "command_id",
-            fixture.input.command_id.to_string(),
-        ),
     ] {
         assert_eq!(persisted_count(&fixture.store, table, column, &id), 0);
     }
@@ -862,14 +801,12 @@ fn run_now_rolls_back_every_write_when_receipt_insert_fails() {
         .store
         .with_connection(|connection| {
             connection
-                .execute_batch("DROP TRIGGER fail_run_now_receipt;")
+                .execute_batch("DROP TRIGGER fail_run_now_occurrence;")
                 .map_err(StoreError::from)
         })
         .unwrap();
-    assert!(
-        fixture
-            .run_now(fixture.input.clone())
-            .unwrap()
-            .newly_created
+    assert_eq!(
+        fixture.run_now(fixture.input.clone()).unwrap(),
+        fixture.input.occurrence
     );
 }

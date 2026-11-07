@@ -210,7 +210,6 @@ pub(crate) fn fixture() -> (DecisionSnapshot, AnswerDecisionInput) {
                 task: None,
                 obligation: None,
                 requester: SeatId::new(),
-                requester_generation: Generation::FIRST,
             },
             route: vec![DecisionRouteHop {
                 holder: Actor::User,
@@ -255,7 +254,7 @@ pub(crate) fn fixture() -> (DecisionSnapshot, AnswerDecisionInput) {
             proposal: None,
             note: None,
         },
-        fence: None,
+        owner: None,
         continuation_wake: None,
     };
     (snapshot, input)

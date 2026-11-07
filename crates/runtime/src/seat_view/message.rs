@@ -112,7 +112,7 @@ impl Runtime {
                 .map_err(|_| hull_store::StoreError::Poisoned)?;
             let seat_is_active = active
                 .values()
-                .any(|active| active.project == key.0 && active.fence.seat == key.1);
+                .any(|active| active.project == key.0 && active.owner == key.1);
             if seat_is_active || queues.contains_key(&key) {
                 let (started, started_receiver) = oneshot::channel();
                 let (completion, receiver) = oneshot::channel();
@@ -170,7 +170,7 @@ impl Runtime {
             let seat_is_active = match self.inner.active.lock() {
                 Ok(active) => active
                     .values()
-                    .any(|active| active.project == key.0 && active.fence.seat == key.1),
+                    .any(|active| active.project == key.0 && active.owner == key.1),
                 Err(_) => return,
             };
             if seat_is_active {

@@ -17,8 +17,8 @@ fn snapshots_and_event_pages_have_cursor_boundaries() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)] // One end-to-end close/replay assertion against real SQLite.
-fn close_queue_item_commits_terminal_reason_without_successor_or_wake_and_replays() {
+#[allow(clippy::too_many_lines)] // End-to-end close behavior against real SQLite.
+fn close_queue_item_commits_terminal_reason_without_successor_or_wake() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let project = create_project(&store);
@@ -29,13 +29,6 @@ fn close_queue_item_commits_terminal_reason_without_successor_or_wake_and_replay
     let created = store
         .create_task(CommandId::new(), project, task, "Finish task", item, owner)
         .unwrap();
-    let lease = acquire_owner(
-        &store,
-        project,
-        owner,
-        "holder",
-        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-    );
     let before_close = created.last_cursor.unwrap();
     let command_id = CommandId::new();
 
@@ -46,7 +39,6 @@ fn close_queue_item_commits_terminal_reason_without_successor_or_wake_and_replay
             item,
             owner,
             QueueItemCloseReason::Completed,
-            lease.fence,
         )
         .unwrap();
     assert_eq!(receipt.first_cursor, receipt.last_cursor);
@@ -70,40 +62,6 @@ fn close_queue_item_commits_terminal_reason_without_successor_or_wake_and_replay
     assert!(queue_item.successor.is_none());
     assert_eq!(store.pending_wakes(project).unwrap(), Vec::new());
 
-    // A duplicate command returns its committed receipt before terminal-state validation.
-    assert_eq!(
-        store
-            .close_queue_item(
-                command_id,
-                task,
-                item,
-                owner,
-                QueueItemCloseReason::Completed,
-                lease.fence,
-            )
-            .unwrap(),
-        receipt
-    );
-    assert!(matches!(
-        store.close_queue_item(
-            command_id,
-            task,
-            item,
-            owner,
-            QueueItemCloseReason::Cancelled,
-            lease.fence,
-        ),
-        Err(StoreError::CommandPayloadConflict)
-    ));
-    assert_eq!(
-        store
-            .events_after(project, before_close, 10)
-            .unwrap()
-            .events
-            .len(),
-        1
-    );
-
     let other_task = TaskId::new();
     let other_item = QueueItemId::new();
     let before_other = store
@@ -125,7 +83,6 @@ fn close_queue_item_commits_terminal_reason_without_successor_or_wake_and_replay
             other_item,
             owner,
             QueueItemCloseReason::HandedOff,
-            lease.fence,
         ),
         Err(StoreError::InvalidCloseSuccessor)
     ));
@@ -148,7 +105,6 @@ fn close_queue_item_commits_terminal_reason_without_successor_or_wake_and_replay
             other_item,
             owner,
             QueueItemCloseReason::Cancelled,
-            lease.fence,
         )
         .unwrap();
     let cancellation_event = store.events_after(project, before_other, 10).unwrap();

@@ -61,15 +61,6 @@ fn fixture() -> Fixture {
             "worker",
         )
         .unwrap();
-    let fence = super::test_acquire_owner(
-        &store,
-        project,
-        requester,
-        "m1-evidence-fixture",
-        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-    )
-    .unwrap()
-    .fence;
     let decision = hull_core::DecisionId::new();
     let option = DecisionOptionId::new();
     let now = Timestamp::now();
@@ -82,7 +73,6 @@ fn fixture() -> Fixture {
             task: None,
             obligation: None,
             requester,
-            requester_generation: fence.generation,
         },
         route: vec![
             hull_core::DecisionRouteHop {
@@ -121,7 +111,7 @@ fn fixture() -> Fixture {
         .create_decision(CreateDecisionInput {
             command_id: CommandId::new(),
             actor: Actor::Seat(requester),
-            fence,
+            owner: requester,
             request,
         })
         .unwrap();
@@ -131,7 +121,7 @@ fn fixture() -> Fixture {
             decision,
             expected_revision: hull_core::DecisionRevision::FIRST,
             actor: Actor::Seat(requester),
-            fence: Some(fence),
+            owner: Some(requester),
             user_override_reason: None,
         })
         .unwrap();
@@ -151,7 +141,7 @@ fn fixture() -> Fixture {
                 proposal: None,
                 note: None,
             },
-            fence: None,
+            owner: None,
             continuation_wake: None,
         })
         .unwrap();
@@ -532,7 +522,6 @@ fn record(
         .record_evidence(RecordEvidenceInput {
             command_id,
             actor: Actor::User,
-            fence: None,
             model: fixture.model,
             scope: fixture.scope.clone(),
             expected_state,
@@ -542,10 +531,6 @@ fn record(
         .unwrap()
 }
 
-#[allow(
-    clippy::too_many_lines,
-    reason = "One fixture helper constructs a completed generation with its persisted attempt and evidence."
-)]
 fn completed_generation(fixture: &Fixture) -> (RunId, AttemptId) {
     let project = match &fixture.scope {
         ModelScope::Project(project) => *project,
@@ -556,6 +541,18 @@ fn completed_generation(fixture: &Fixture) -> (RunId, AttemptId) {
         .store
         .create_seat(CommandId::new(), project, seat, "M1 generator", "worker")
         .unwrap();
+    completed_generation_for_seat(fixture, seat)
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "One fixture helper constructs a completed generation with its persisted attempt and evidence."
+)]
+fn completed_generation_for_seat(fixture: &Fixture, seat: SeatId) -> (RunId, AttemptId) {
+    let project = match &fixture.scope {
+        ModelScope::Project(project) => *project,
+        ModelScope::OwnerGlobal => unreachable!("fixture uses a project scope"),
+    };
     let task = hull_core::TaskId::new();
     fixture
         .store
@@ -568,15 +565,6 @@ fn completed_generation(fixture: &Fixture) -> (RunId, AttemptId) {
             seat,
         )
         .unwrap();
-    let fence = super::test_acquire_owner(
-        &fixture.store,
-        project,
-        seat,
-        "m1-store-test",
-        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-    )
-    .unwrap()
-    .fence;
     let run = RunId::new();
     let source_revision = SourceRevision::new(
         ProjectRelativePath::new("generation/instructions.md").unwrap(),
@@ -584,22 +572,18 @@ fn completed_generation(fixture: &Fixture) -> (RunId, AttemptId) {
     );
     fixture
         .store
-        .begin_run(
-            CommandId::new(),
-            RunContext::new(
-                run,
-                task,
-                Scope::new(project, None, None).unwrap(),
-                fence,
-                vec![source_revision.clone()],
-            ),
-        )
+        .begin_run(RunContext::new(
+            run,
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            vec![source_revision.clone()],
+        ))
         .unwrap();
     let attempt = AttemptId::new();
     fixture
         .store
         .start_attempt(
-            CommandId::new(),
             run,
             attempt,
             AttemptRouteSnapshot {
@@ -609,7 +593,7 @@ fn completed_generation(fixture: &Fixture) -> (RunId, AttemptId) {
                 source_revision,
                 credential_ref: None,
             },
-            fence,
+            None,
         )
         .unwrap();
     fixture
@@ -619,14 +603,42 @@ fn completed_generation(fixture: &Fixture) -> (RunId, AttemptId) {
             run,
             attempt,
             AttemptState::Completed,
-            fence,
+            seat,
         )
         .unwrap();
     fixture
         .store
-        .transition_run(CommandId::new(), run, RunState::Completed, fence)
+        .transition_run(CommandId::new(), run, RunState::Completed, seat)
         .unwrap();
     (run, attempt)
+}
+
+fn completed_attempt_event_for_seat(fixture: &Fixture, seat: SeatId) -> hull_core::EventId {
+    let project = match &fixture.scope {
+        ModelScope::Project(project) => *project,
+        ModelScope::OwnerGlobal => unreachable!("fixture uses a project scope"),
+    };
+    let (run, attempt) = completed_generation_for_seat(fixture, seat);
+    fixture
+        .store
+        .events_after(project, EventCursor::new(0), 100)
+        .unwrap()
+        .events
+        .into_iter()
+        .find(|event| {
+            event.actor == Actor::Seat(seat)
+                && matches!(
+                    &event.event,
+                    hull_core::DomainEvent::AttemptTransitioned {
+                        run: event_run,
+                        attempt: event_attempt,
+                        state: AttemptState::Completed,
+                        ..
+                    } if *event_run == run && *event_attempt == attempt
+                )
+        })
+        .expect("completed seat attempt event is persisted")
+        .id
 }
 
 fn revision(

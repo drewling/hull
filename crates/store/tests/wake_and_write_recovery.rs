@@ -9,7 +9,6 @@ use hull_store::{
 use tempfile::TempDir;
 
 use super::open_store;
-use super::test_owner_fence as acquire;
 
 fn create_project(store: &Store) -> ProjectId {
     let project = ProjectId::new();
@@ -45,22 +44,20 @@ fn source_revision() -> SourceRevision {
 #[test]
 #[allow(
     clippy::too_many_lines,
-    reason = "One reopen scenario verifies stopped-wake history and exact command replay."
+    reason = "One reopen scenario verifies stopped-wake history and stale-revision rejection."
 )]
-fn stopped_wake_preserves_history_and_exact_replay_after_reopen() {
+fn stopped_wake_preserves_history_and_rejects_stale_revision_after_reopen() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let project;
     let wake;
-    let stop_command = CommandId::new();
-    let receipt;
+    let target_owner;
     {
         let store = Store::open(&database).unwrap();
         project = create_project(&store);
         let source_owner = SeatId::new();
-        let target_owner = SeatId::new();
+        target_owner = SeatId::new();
         let (task, source) = create_task(&store, project, source_owner);
-        let fence = acquire(&store, project, source_owner, "stop-wake-test");
         store
             .handoff(
                 CommandId::new(),
@@ -69,15 +66,15 @@ fn stopped_wake_preserves_history_and_exact_replay_after_reopen() {
                 QueueItemId::new(),
                 source_owner,
                 target_owner,
-                fence,
+                source_owner,
             )
             .unwrap();
         wake = store.pending_wakes(project).unwrap()[0].id;
         super::test_defer_wake(
             &store,
-            CommandId::new(),
             project,
             wake,
+            target_owner,
             0,
             Timestamp::from_utc(chrono::Utc::now() - chrono::Duration::minutes(1)),
             WakeFailure::Transient,
@@ -91,11 +88,11 @@ fn stopped_wake_preserves_history_and_exact_replay_after_reopen() {
             1,
             "the wake must be due before stop filtering is tested"
         );
-        receipt = super::test_stop_wake(
+        super::test_stop_wake(
             &store,
-            stop_command,
             project,
             wake,
+            target_owner,
             1,
             WakeStopReason::AttemptsExhausted,
         )
@@ -112,18 +109,6 @@ fn stopped_wake_preserves_history_and_exact_replay_after_reopen() {
     }
 
     let reopened = Store::open(database).unwrap();
-    assert_eq!(
-        super::test_stop_wake(
-            &reopened,
-            stop_command,
-            project,
-            wake,
-            1,
-            WakeStopReason::AttemptsExhausted,
-        )
-        .unwrap(),
-        receipt
-    );
     let history = reopened.wake_history(project, 10).unwrap();
     assert_eq!(history.len(), 1);
     assert_eq!(history[0].id, wake);
@@ -136,16 +121,22 @@ fn stopped_wake_preserves_history_and_exact_replay_after_reopen() {
     );
     let stale_stop = super::test_stop_wake(
         &reopened,
-        CommandId::new(),
         project,
         wake,
+        SeatId::new(),
         1,
         WakeStopReason::AttemptsExhausted,
     );
-    assert!(
-        matches!(stale_stop, Err(StoreError::RevisionConflict)),
-        "{stale_stop:?}"
+    assert!(matches!(stale_stop, Err(StoreError::WrongOwner)));
+    let stale_revision = super::test_stop_wake(
+        &reopened,
+        project,
+        wake,
+        target_owner,
+        1,
+        WakeStopReason::AttemptsExhausted,
     );
+    assert!(matches!(stale_revision, Err(StoreError::RevisionConflict)));
 }
 
 #[test]
@@ -158,17 +149,17 @@ fn checked_dormancy_rechecks_snapshot_cursor_and_live_blockers() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let seat = SeatId::new();
+    super::ensure_test_seat(&store, project, seat).unwrap();
     let (task, _) = create_task(&store, project, seat);
-    let fence = acquire(&store, project, seat, "checked-lifecycle-test");
     let context = RunContext::new(
         RunId::new(),
         task,
         Scope::new(project, None, None).unwrap(),
-        fence,
+        seat,
         vec![source_revision()],
     );
     let run = context.run;
-    store.begin_run(CommandId::new(), context).unwrap();
+    store.begin_run(context).unwrap();
     let snapshot = store.startup_snapshot(project, 100).unwrap();
     let guard = LifecyclePreconditions {
         expected_snapshot_cursor: snapshot.cursor,
@@ -185,14 +176,13 @@ fn checked_dormancy_rechecks_snapshot_cursor_and_live_blockers() {
             SeatLifecycleState::Dormant,
             Timestamp::now(),
             source_revision(),
-            fence,
             guard,
         ),
         Err(StoreError::LifecycleBlocked)
     ));
 
     store
-        .transition_run(CommandId::new(), run, hull_core::RunState::Cancelled, fence)
+        .transition_run(CommandId::new(), run, hull_core::RunState::Cancelled, seat)
         .unwrap();
     store
         .close_queue_item(
@@ -201,7 +191,6 @@ fn checked_dormancy_rechecks_snapshot_cursor_and_live_blockers() {
             store.snapshot(project).unwrap().tasks[0].queue_items[0].id,
             seat,
             hull_core::QueueItemCloseReason::Cancelled,
-            fence,
         )
         .unwrap();
     assert!(matches!(
@@ -214,7 +203,6 @@ fn checked_dormancy_rechecks_snapshot_cursor_and_live_blockers() {
             SeatLifecycleState::Dormant,
             Timestamp::now(),
             source_revision(),
-            fence,
             LifecyclePreconditions {
                 expected_snapshot_cursor: snapshot.cursor,
                 expected_control_revision: 0,
@@ -232,7 +220,7 @@ fn checked_dormancy_rechecks_snapshot_cursor_and_live_blockers() {
         Some(hull_store::HumanControlLease {
             project,
             seat,
-            generation: fence.generation,
+            generation: hull_core::Generation::FIRST,
             control_revision: 1,
             expires_at: Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(2)),
         }),
@@ -249,7 +237,6 @@ fn checked_dormancy_rechecks_snapshot_cursor_and_live_blockers() {
             SeatLifecycleState::Dormant,
             Timestamp::now(),
             source_revision(),
-            fence,
             LifecyclePreconditions {
                 expected_snapshot_cursor: control_snapshot.cursor,
                 expected_control_revision: 0,
@@ -268,7 +255,6 @@ fn checked_dormancy_rechecks_snapshot_cursor_and_live_blockers() {
             SeatLifecycleState::Dormant,
             Timestamp::now(),
             source_revision(),
-            fence,
             LifecyclePreconditions {
                 expected_snapshot_cursor: control_snapshot.cursor,
                 expected_control_revision: 1,
@@ -280,7 +266,7 @@ fn checked_dormancy_rechecks_snapshot_cursor_and_live_blockers() {
     let revoke = CommandId::new();
     super::test_set_human_control_lease(&store, revoke, project, seat, 1, None).unwrap();
     let current = store.startup_snapshot(project, 100).unwrap();
-    let receipt = super::test_set_seat_lifecycle_checked(
+    super::test_set_seat_lifecycle_checked(
         &store,
         CommandId::new(),
         project,
@@ -289,7 +275,6 @@ fn checked_dormancy_rechecks_snapshot_cursor_and_live_blockers() {
         SeatLifecycleState::Dormant,
         Timestamp::now(),
         source_revision(),
-        fence,
         LifecyclePreconditions {
             expected_snapshot_cursor: current.cursor,
             expected_control_revision: 2,
@@ -297,11 +282,9 @@ fn checked_dormancy_rechecks_snapshot_cursor_and_live_blockers() {
         },
     )
     .unwrap();
-    assert_eq!(receipt.last_cursor.unwrap().get(), current.cursor.get() + 1);
-    assert_eq!(
-        store.startup_snapshot(project, 100).unwrap().seats[0].state,
-        SeatLifecycleState::Dormant
-    );
+    let updated = store.startup_snapshot(project, 100).unwrap();
+    assert_eq!(updated.cursor.get(), current.cursor.get() + 1);
+    assert_eq!(updated.seats[0].state, SeatLifecycleState::Dormant);
 }
 
 #[test]
@@ -315,8 +298,9 @@ fn only_due_retry_wakes_block_dormancy() {
     let project = create_project(&store);
     let source_seat = SeatId::new();
     let target_seat = SeatId::new();
+    super::ensure_test_seat(&store, project, source_seat).unwrap();
+    super::ensure_test_seat(&store, project, target_seat).unwrap();
     let (task, source_item) = create_task(&store, project, source_seat);
-    let source_fence = acquire(&store, project, source_seat, "wake-source");
     store
         .handoff(
             CommandId::new(),
@@ -325,7 +309,7 @@ fn only_due_retry_wakes_block_dormancy() {
             QueueItemId::new(),
             source_seat,
             target_seat,
-            source_fence,
+            source_seat,
         )
         .unwrap();
     let target_item = store
@@ -337,13 +321,12 @@ fn only_due_retry_wakes_block_dormancy() {
         .find(|item| item.owner == target_seat && item.state == "pending")
         .unwrap()
         .id;
-    let target_fence = acquire(&store, project, target_seat, "wake-target");
     let wake = store.pending_wakes(project).unwrap()[0].id;
     super::test_defer_wake(
         &store,
-        CommandId::new(),
         project,
         wake,
+        target_seat,
         0,
         Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::hours(1)),
         WakeFailure::Transient,
@@ -356,7 +339,6 @@ fn only_due_retry_wakes_block_dormancy() {
             target_item,
             target_seat,
             hull_core::QueueItemCloseReason::Cancelled,
-            target_fence,
         )
         .unwrap();
     let snapshot = store.startup_snapshot(project, 100).unwrap();
@@ -369,7 +351,6 @@ fn only_due_retry_wakes_block_dormancy() {
         SeatLifecycleState::Dormant,
         Timestamp::now(),
         source_revision(),
-        target_fence,
         LifecyclePreconditions {
             expected_snapshot_cursor: snapshot.cursor,
             expected_control_revision: 0,
@@ -388,7 +369,6 @@ fn only_due_retry_wakes_block_dormancy() {
         SeatLifecycleState::Awake,
         Timestamp::now(),
         source_revision(),
-        target_fence,
         LifecyclePreconditions {
             expected_snapshot_cursor: snapshot.cursor,
             expected_control_revision: 0,
@@ -398,9 +378,9 @@ fn only_due_retry_wakes_block_dormancy() {
     .unwrap();
     super::test_defer_wake(
         &store,
-        CommandId::new(),
         project,
         wake,
+        target_seat,
         1,
         Timestamp::from_utc(chrono::Utc::now() - chrono::Duration::minutes(1)),
         WakeFailure::Transient,
@@ -417,7 +397,6 @@ fn only_due_retry_wakes_block_dormancy() {
             SeatLifecycleState::Dormant,
             Timestamp::now(),
             source_revision(),
-            target_fence,
             LifecyclePreconditions {
                 expected_snapshot_cursor: snapshot.cursor,
                 expected_control_revision: 0,

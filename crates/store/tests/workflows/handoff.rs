@@ -17,11 +17,10 @@ fn handoff_keeps_one_chain_and_writes_successor_wake_atomically() {
         )
         .unwrap();
     let (task, item) = create_work(&store, project, owner);
-    let fence = owner_fence(&store, project, owner);
     let successor = QueueItemId::new();
     let command = CommandId::new();
     let receipt = store
-        .handoff(command, task, item, successor, owner, next_owner, fence)
+        .handoff(command, task, item, successor, owner, next_owner, owner)
         .unwrap();
     assert_eq!(receipt.task, Some(task));
     assert_eq!(receipt.queue_item, Some(successor));
@@ -44,7 +43,7 @@ fn handoff_keeps_one_chain_and_writes_successor_wake_atomically() {
     let reopened = Store::open(&path).unwrap();
     assert_eq!(
         reopened
-            .handoff(command, task, item, successor, owner, next_owner, fence)
+            .handoff(command, task, item, successor, owner, next_owner, owner)
             .unwrap(),
         receipt
     );
@@ -63,10 +62,9 @@ fn contextual_handoff_rejects_unattached_refs_and_persists_exact_context_across_
         .unwrap();
     let (task, source) = create_work(&store, project, owner);
     let successor = QueueItemId::new();
-    let fence = owner_fence(&store, project, owner);
     let attached = artifact("evidence/result.md", b"result bytes");
     store
-        .attach_work_evidence(CommandId::new(), task, source, 1, fence, attached.clone())
+        .attach_work_evidence(CommandId::new(), task, source, 1, owner, attached.clone())
         .unwrap();
 
     let context = WorkHandoffContext {
@@ -81,7 +79,7 @@ fn contextual_handoff_rejects_unattached_refs_and_persists_exact_context_across_
     };
     assert!(matches!(
         store.handoff_with_context(
-            command, task, source, successor, owner, target, fence, &invalid,
+            command, task, source, successor, owner, target, owner, &invalid,
         ),
         Err(StoreError::InvalidHandoffEvidence)
     ));
@@ -95,13 +93,13 @@ fn contextual_handoff_rejects_unattached_refs_and_persists_exact_context_across_
 
     let receipt = store
         .handoff_with_context(
-            command, task, source, successor, owner, target, fence, &context,
+            command, task, source, successor, owner, target, owner, &context,
         )
         .unwrap();
     assert_eq!(
         store
             .handoff_with_context(
-                command, task, source, successor, owner, target, fence, &context,
+                command, task, source, successor, owner, target, owner, &context,
             )
             .unwrap(),
         receipt
@@ -114,7 +112,7 @@ fn contextual_handoff_rejects_unattached_refs_and_persists_exact_context_across_
             successor,
             owner,
             target,
-            fence,
+            owner,
             &WorkHandoffContext {
                 next_action: "Different action".to_owned(),
                 ..context.clone()
@@ -128,7 +126,7 @@ fn contextual_handoff_rejects_unattached_refs_and_persists_exact_context_across_
     assert_eq!(
         reopened
             .handoff_with_context(
-                command, task, source, successor, owner, target, fence, &context,
+                command, task, source, successor, owner, target, owner, &context,
             )
             .unwrap(),
         receipt

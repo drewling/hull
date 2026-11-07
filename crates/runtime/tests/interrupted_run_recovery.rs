@@ -10,8 +10,8 @@ use hull_providers::{
     RouteCapabilities, RouteId,
 };
 use hull_runtime::{
-    ProviderRegistration, Runtime, RuntimeCommand, RuntimeError, RuntimeTool, ShutdownMode,
-    ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration,
+    ProviderRegistration, Runtime, RuntimeCommand, RuntimeTool, ShutdownMode, ToolExecutionContext,
+    ToolFailure, ToolFuture, ToolRegistration,
 };
 use hull_store::Store;
 use std::{
@@ -379,21 +379,6 @@ async fn recover_and_retry(root: &Path, ids: Identity) {
             && record.attempt == ids.first_attempt
             && record.state == hull_core::AttemptState::Interrupted
     }));
-
-    let original_replay = runtime
-        .submit(generate_command(ids, ids.first_command, ids.first_attempt))
-        .await;
-    assert!(matches!(
-        original_replay,
-        Err(RuntimeError::PreviousRunUncertain)
-    ));
-    assert_eq!(
-        fs::read_to_string(root.join(EFFECT_LOG))
-            .unwrap()
-            .lines()
-            .count(),
-        1
-    );
 
     let retry_attempt = AttemptId::new();
     let retry_command_id = CommandId::new();

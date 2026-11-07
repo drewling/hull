@@ -1,15 +1,13 @@
 use hull_core::{
-    ArtifactRef, AttemptId, AttemptRouteSnapshot, CacheWriteDetails, CommandId, ContentHash,
-    CostAmount, CurrencyCode, DeliveryGuardState, DeliveryPolicy, EventCursor, OwnerFence,
-    ProjectId, ProjectRelativePath, QueueItemId, RunContext, RunId, Scope, SeatId, SourceRevision,
-    TaskId, TerminalReason, Timestamp, TokenUsage, TranscriptCursor, UsageRecord, UsageRoute,
+    AttemptId, AttemptRouteSnapshot, CacheWriteDetails, CommandId, ContentBlock, ContentHash,
+    CostAmount, CurrencyCode, DeliveryGuardState, DeliveryPolicy, EventCursor, Message, MessageId,
+    ProjectId, ProjectRelativePath, QueueItemId, Role, RunContext, RunId, Scope, SeatId,
+    SourceRevision, TaskId, TerminalReason, TokenUsage, TranscriptCursor, UsageRecord, UsageRoute,
     UsageStatus, ViewAvailability,
 };
-use hull_store::{GeneratePayloadHashV1, Store, StoreError};
+use hull_store::{Store, StoreError};
 use tempfile::TempDir;
 
-#[path = "seat_view_acceptance/generation_control.rs"]
-mod generation_control;
 #[path = "seat_view_acceptance/mission_usage.rs"]
 mod mission_usage;
 #[path = "usage_pages.rs"]
@@ -26,12 +24,7 @@ fn create_roster(store: &Store, project: ProjectId, seats: &[SeatId]) {
     }
 }
 
-fn start_usage_attempt(
-    store: &Store,
-    project: ProjectId,
-    seat: SeatId,
-    fence: OwnerFence,
-) -> (RunId, AttemptId) {
+fn start_usage_attempt(store: &Store, project: ProjectId, seat: SeatId) -> (RunId, AttemptId) {
     let task = TaskId::new();
     store
         .create_task(
@@ -49,21 +42,17 @@ fn start_usage_attempt(
     );
     let run = RunId::new();
     store
-        .begin_run(
-            CommandId::new(),
-            RunContext::new(
-                run,
-                task,
-                Scope::new(project, None, None).unwrap(),
-                fence,
-                vec![source.clone()],
-            ),
-        )
+        .begin_run(RunContext::new(
+            run,
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            vec![source.clone()],
+        ))
         .unwrap();
     let attempt = AttemptId::new();
     store
         .start_attempt(
-            CommandId::new(),
             run,
             attempt,
             AttemptRouteSnapshot {
@@ -73,7 +62,7 @@ fn start_usage_attempt(
                 source_revision: source,
                 credential_ref: None,
             },
-            fence,
+            None,
         )
         .unwrap();
     (run, attempt)
@@ -171,15 +160,12 @@ fn durable_pause_blocks_generate_admission_without_partial_run_or_event() {
     let run = RunId::new();
     let result = store.admit_generate(
         CommandId::new(),
-        &GeneratePayloadHashV1(ContentHash::sha256(b"guarded Generate payload")),
         run,
         AttemptId::new(),
         task,
         &Scope::new(project, None, None).unwrap(),
         vec![source],
         seat,
-        "guarded-admission-test",
-        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
     );
     assert!(matches!(result, Err(StoreError::ControlBlocked)));
     assert_eq!(
@@ -200,14 +186,6 @@ fn durable_pause_blocks_direct_begin_run_admission() {
     let project = ProjectId::new();
     let seat = SeatId::new();
     create_roster(&store, project, &[seat]);
-    let owner = super::test_acquire_owner(
-        &store,
-        project,
-        seat,
-        "direct-begin-run-test",
-        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-    )
-    .unwrap();
     let task = TaskId::new();
     store
         .create_task(
@@ -224,7 +202,7 @@ fn durable_pause_blocks_direct_begin_run_admission() {
             CommandId::new(),
             project,
             seat,
-            Some(owner.fence.generation),
+            None,
             0,
             DeliveryPolicy::Paused,
         )
@@ -234,14 +212,14 @@ fn durable_pause_blocks_direct_begin_run_admission() {
         RunId::new(),
         task,
         Scope::new(project, None, None).unwrap(),
-        owner.fence,
+        seat,
         vec![SourceRevision::new(
             ProjectRelativePath::new("instructions.md").unwrap(),
             ContentHash::sha256(b"direct paused run"),
         )],
     );
     assert!(matches!(
-        store.begin_run(CommandId::new(), context),
+        store.begin_run(context),
         Err(StoreError::ControlBlocked)
     ));
     assert_eq!(
@@ -258,21 +236,11 @@ fn usage_projection_keeps_partial_coverage_currencies_revisions_and_cache_detail
     let seat = SeatId::new();
     let store = Store::open(&database).unwrap();
     create_roster(&store, project, &[seat]);
-    let fence = super::test_acquire_owner(
-        &store,
-        project,
-        seat,
-        "usage-projection-test",
-        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
-    )
-    .unwrap()
-    .fence;
-
     for (index, (currency, catalog, bucket)) in [("USD", "catalog-b", 5), ("EUR", "catalog-a", 7)]
         .into_iter()
         .enumerate()
     {
-        let (run, attempt) = start_usage_attempt(&store, project, seat, fence);
+        let (run, attempt) = start_usage_attempt(&store, project, seat);
         let usage = UsageRecord {
             report_key: format!("usage-{index}"),
             run,
@@ -301,9 +269,7 @@ fn usage_projection_keeps_partial_coverage_currencies_revisions_and_cache_detail
             status: UsageStatus::ProviderReported,
             terminal_reason: TerminalReason::Completed,
         };
-        store
-            .record_usage(CommandId::new(), usage, fence.seat)
-            .unwrap();
+        store.record_usage(CommandId::new(), usage, seat).unwrap();
     }
     let complete_usage = store
         .seat_view_snapshot(project, 10)
@@ -320,7 +286,7 @@ fn usage_projection_keeps_partial_coverage_currencies_revisions_and_cache_detail
     assert_eq!(complete_tokens.cache_read, Some(4));
     assert_eq!(complete_tokens.cache_write, Some(12));
 
-    let (_, _) = start_usage_attempt(&store, project, seat, fence);
+    let (_, _) = start_usage_attempt(&store, project, seat);
 
     let usage = store
         .seat_view_snapshot(project, 10)
@@ -361,57 +327,24 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
     create_roster(&store, project, &[seat]);
     create_roster(&store, other_project, &[SeatId::new()]);
 
-    let task = TaskId::new();
-    store
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "Transcript pages",
-            QueueItemId::new(),
-            seat,
+    let (run, attempt) = start_usage_attempt(&store, project, seat);
+    let message = |sequence: u64| {
+        Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: format!("Transcript message {sequence}"),
+            }],
         )
-        .unwrap();
-    let fence = super::test_acquire_owner(
-        &store,
-        project,
-        seat,
-        "transcript-page-test",
-        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
-    )
-    .unwrap()
-    .fence;
-    let source = SourceRevision::new(
-        ProjectRelativePath::new("instructions.md").unwrap(),
-        ContentHash::sha256(b"transcript instructions"),
-    );
-    let run = RunId::new();
-    store
-        .begin_run(
-            CommandId::new(),
-            RunContext::new(
-                run,
-                task,
-                Scope::new(project, None, None).unwrap(),
-                fence,
-                vec![source],
-            ),
-        )
-        .unwrap();
-
-    let artifact = |sequence: u64| ArtifactRef {
-        path: ProjectRelativePath::new(format!("transcript/{sequence}.json")).unwrap(),
-        content_hash: ContentHash::sha256(sequence.to_string().as_bytes()),
-        media_type: Some("application/json".into()),
     };
-    for sequence in 1..=2 {
+    for sequence in 0..=1 {
         store
-            .commit_transcript(CommandId::new(), run, artifact(sequence), sequence, fence)
+            .append_transcript(run, attempt, message(sequence))
             .unwrap();
     }
 
     let first = store.transcript_page(project, run, None, 1, 4096).unwrap();
-    assert_eq!(first.high_water_sequence, Some(2));
+    assert_eq!(first.high_water_sequence, Some(1));
     let committed_at = store
         .events_after(project, EventCursor::ZERO, 100)
         .unwrap()
@@ -422,7 +355,7 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
                 &envelope.event,
                 hull_core::DomainEvent::TranscriptCommitted {
                     run: event_run,
-                    sequence: 1,
+                    sequence: 0,
                     ..
                 } if *event_run == run
             )
@@ -436,15 +369,13 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
             .iter()
             .map(|record| record.sequence)
             .collect::<Vec<_>>(),
-        vec![1]
+        vec![0]
     );
     let cursor = first
         .next_cursor
         .expect("second record remains in this snapshot");
 
-    store
-        .commit_transcript(CommandId::new(), run, artifact(3), 3, fence)
-        .unwrap();
+    store.append_transcript(run, attempt, message(2)).unwrap();
     drop(store);
 
     let reopened = Store::open(&database).unwrap();
@@ -452,14 +383,14 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
         .transcript_page(project, run, Some(cursor), 1, 4096)
         .unwrap();
     assert_eq!(second.snapshot_cursor, first.snapshot_cursor);
-    assert_eq!(second.high_water_sequence, Some(2));
+    assert_eq!(second.high_water_sequence, Some(1));
     assert_eq!(
         second
             .records
             .iter()
             .map(|record| record.sequence)
             .collect::<Vec<_>>(),
-        vec![2]
+        vec![1]
     );
     assert!(second.next_cursor.is_none());
     assert!(matches!(
@@ -486,16 +417,22 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
 }
 
 #[test]
-fn policy_command_replays_after_reopen_and_keeps_runtime_effectiveness_unknown() {
+fn delivery_policy_persists_and_keeps_runtime_effectiveness_unknown() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let project = ProjectId::new();
     let seat = SeatId::new();
-    let command = CommandId::new();
     let store = Store::open(&database).unwrap();
     create_roster(&store, project, &[seat]);
     let receipt = store
-        .set_seat_delivery_policy(command, project, seat, None, 0, DeliveryPolicy::Paused)
+        .set_seat_delivery_policy(
+            CommandId::new(),
+            project,
+            seat,
+            None,
+            0,
+            DeliveryPolicy::Paused,
+        )
         .unwrap();
     let snapshot = store.seat_view_snapshot(project, 10).unwrap();
     let delivery = &snapshot.seats[0].delivery;
@@ -510,23 +447,16 @@ fn policy_command_replays_after_reopen_and_keeps_runtime_effectiveness_unknown()
     drop(store);
 
     let reopened = Store::open(&database).unwrap();
+    let reopened_snapshot = reopened.seat_view_snapshot(project, 10).unwrap();
+    assert_eq!(reopened_snapshot.cursor, snapshot.cursor);
     assert_eq!(
-        reopened
-            .set_seat_delivery_policy(command, project, seat, None, 0, DeliveryPolicy::Paused)
-            .unwrap(),
-        receipt
+        reopened_snapshot.seats[0].delivery.desired_policy,
+        ViewAvailability::Available(DeliveryPolicy::Paused)
     );
-    assert!(matches!(
-        reopened.set_seat_delivery_policy(
-            command,
-            project,
-            seat,
-            None,
-            0,
-            DeliveryPolicy::Automatic
-        ),
-        Err(StoreError::CommandPayloadConflict)
-    ));
+    assert_eq!(
+        reopened_snapshot.seats[0].delivery.control_revision,
+        ViewAvailability::Available(1)
+    );
     reopened
         .set_seat_delivery_policy(
             CommandId::new(),
