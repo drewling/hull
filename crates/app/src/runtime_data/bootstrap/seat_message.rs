@@ -1,8 +1,5 @@
 use super::{RuntimeProjectData, SeatMessageResult, StartedRun, message_blocks};
-use hull_core::{
-    AttemptId, CommandId, Generation, HeldDeliveryId, Message, MessageId, Role, RunId,
-    ViewAvailability,
-};
+use hull_core::{AttemptId, CommandId, Message, MessageId, Role, RunId, ViewAvailability};
 use hull_runtime::{DeliverSeatMessageInput, SeatMessageDelivery, SeatMessageExecution};
 use tokio::sync::oneshot;
 
@@ -42,11 +39,6 @@ impl RuntimeProjectData {
         let ViewAvailability::Available(Some(task)) = seat.current_task else {
             return Err("This seat has no current task. Try again after it reloads.".to_owned());
         };
-        let generation = generation_precondition(&seat.generation)?;
-        let ViewAvailability::Available(expected_control_revision) = seat.delivery.control_revision
-        else {
-            return Err("Seat control state is unavailable. Refresh and try again.".to_owned());
-        };
         let context = self.project_runtime_context(self.project).await?;
         let route_settings = if self.project_contexts.is_startup_project(self.project) {
             self.route_settings.clone()
@@ -72,11 +64,8 @@ impl RuntimeProjectData {
         let runtime = self.runtime.clone();
         let input = DeliverSeatMessageInput {
             command_id: CommandId::new(),
-            delivery: HeldDeliveryId::new(),
             project,
             seat: seat.seat,
-            expected_generation: generation,
-            expected_control_revision,
             message: Message::new(
                 MessageId::new(),
                 Role::User,
@@ -121,11 +110,7 @@ impl RuntimeProjectData {
                 hull_runtime::QueuedSeatMessageStart::Started(admitted) => {
                     (admitted.run, admitted.attempt, completion)
                 }
-                hull_runtime::QueuedSeatMessageStart::Held { .. } => {
-                    return Ok(SeatMessageResult::Held);
-                }
             },
-            SeatMessageDelivery::Held { .. } => return Ok(SeatMessageResult::Held),
         };
         Ok(SeatMessageResult::Started(StartedRun {
             project,
@@ -137,14 +122,5 @@ impl RuntimeProjectData {
             provisional,
             completion,
         }))
-    }
-}
-
-pub(super) fn generation_precondition(
-    generation: &ViewAvailability<Option<Generation>>,
-) -> Result<Option<Generation>, String> {
-    match generation {
-        ViewAvailability::Available(generation) => Ok(*generation),
-        _ => Err("Seat generation is unavailable. Refresh and try again.".to_owned()),
     }
 }

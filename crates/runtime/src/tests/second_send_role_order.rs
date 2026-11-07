@@ -98,11 +98,8 @@ async fn second_seat_send_in_a_store_keeps_prior_turns_in_role_order() {
         let delivery = runtime
             .deliver_seat_message_with_seat_model_selection(DeliverSeatMessageInput {
                 command_id: CommandId::new(),
-                delivery: HeldDeliveryId::new(),
                 project,
                 seat,
-                expected_generation: None,
-                expected_control_revision: 1,
                 message: user_text(text),
                 execution: SeatMessageExecution {
                     run: RunId::new(),
