@@ -2,6 +2,22 @@
 
 Hull is pre-alpha software. Screens and workflows are still changing, so treat the details here as a guide to the current build rather than a promise that every path is complete.
 
+## Current V2 status
+
+Some Runtime and Store pieces are implemented, but no V2 slice has passed acceptance. These workflows remain in progress:
+
+- A provider/model change can be queued during a turn for the next turn. Restart, unavailable-route and race paths still need acceptance.
+- Agent-managed teams have early Runtime increments. End-to-end delegation and live sidebar or briefing updates remain open.
+- The planned single operator runs in the app Runtime against the same Store. That path is unfinished, and app restart and next-start settlement are unproven.
+
+## Everyday app use
+
+Open a project folder and connect a provider before sending work. Press **⌘N** to describe a task, **⌘K** to find seats and actions, and use Inbox to answer questions from seats. These shared-dev screenshots show UI states, not live model output; the Inbox uses seeded example questions.
+
+![The command palette showing the Settings action in a fresh app.](../assets/readme/palette.webp)
+
+![The Inbox with seeded example questions and answer choices.](../assets/readme/inbox.webp)
+
 ## Project and runtime configuration
 
 Hull reads user configuration from its data directory and project configuration from the active project folder. On macOS, the default data directory is `~/Library/Application Support/Hull`. The `hull` CLI accepts `HULL_DATA_DIR` to use another directory. The desktop app uses its platform default and does not currently read this override. Files below the data directory are user-wide. Project files are scoped to the project root.
