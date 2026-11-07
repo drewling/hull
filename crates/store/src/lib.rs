@@ -29,7 +29,6 @@ mod dispatch_certainty;
 mod effect_outbox;
 mod events;
 mod execution;
-mod generate_replay;
 mod generation_admission;
 mod host_conversation;
 mod human_control;
@@ -83,7 +82,7 @@ pub use decision::{
 };
 pub(crate) use events::{append_event, append_event_with_scope, current_cursor, validate_fence};
 pub use generation_admission::{
-    GenerateAdmission, GeneratePayloadHashV1, GenerateSeatModelControl, WakeGenerateAdmission,
+    GenerateAdmission, GenerateSeatModelControl, WakeGenerateAdmission,
 };
 pub use host_conversation::{
     HostConversationDraft, HostConversationTurn, HostConversationTurnRecovery,
@@ -173,7 +172,7 @@ pub use work_outcome::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 59;
+pub const CURRENT_SCHEMA_VERSION: i64 = 60;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
