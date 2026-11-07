@@ -407,15 +407,17 @@ mod tests {
             .fence;
         let run = RunId::new();
         store
-            .begin_run(
-                CommandId::new(),
-                RunContext::new(run, task, scope, fence, vec![source_revision.clone()]),
-            )
+            .begin_run(RunContext::new(
+                run,
+                task,
+                scope,
+                fence.seat,
+                vec![source_revision.clone()],
+            ))
             .unwrap();
         let attempt = AttemptId::new();
         store
             .start_attempt(
-                CommandId::new(),
                 run,
                 attempt,
                 AttemptRouteSnapshot {
@@ -425,7 +427,7 @@ mod tests {
                     source_revision,
                     credential_ref: None,
                 },
-                fence,
+                None,
             )
             .unwrap();
         let completion_command_id = CommandId::new();
