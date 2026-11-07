@@ -211,7 +211,7 @@ impl NewWorkComposer {
             cx.notify();
             return;
         }
-        if self.model_picker_seat().is_none()
+        if self.has_authoritatively_empty_roster()
             && let Some(reason) = self.data.default_route_presentation().disabled_reason
         {
             self.status.error = Some(reason);
