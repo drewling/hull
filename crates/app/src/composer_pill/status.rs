@@ -68,11 +68,7 @@ impl ComposerPill {
                         .flex_1()
                         .min_w_0()
                         .text_size(px(META_SIZE))
-                        .text_color(if warning {
-                            theme.status_waiting
-                        } else {
-                            theme.text_muted
-                        })
+                        .text_color(theme.text_muted)
                         .overflow_hidden()
                         .text_ellipsis()
                         .child(status),
