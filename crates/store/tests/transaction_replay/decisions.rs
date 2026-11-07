@@ -212,6 +212,6 @@ fn run_bound_decision_creation_serializes_with_human_control_takeover() {
     takeover.join().unwrap().unwrap();
     assert!(matches!(
         create_result,
-        Ok(_) | Err(StoreError::RevisionConflict)
+        Ok(()) | Err(StoreError::RevisionConflict)
     ));
 }
