@@ -2,8 +2,7 @@
 use super::{ProjectLoadError, ReadAdmission, RuntimeProjectData};
 use hull_core::{CommandId, DecisionId, ProjectId, RunId};
 use hull_runtime::{
-    CommitReceipt, DecisionReadContext, InterruptedRunDecisionLink, RetryStoppedDecision,
-    RuntimeCommand,
+    DecisionReadContext, InterruptedRunDecisionLink, RetryStoppedDecision, RuntimeCommand,
 };
 
 impl RuntimeProjectData {
@@ -57,11 +56,11 @@ impl RuntimeProjectData {
     }
 
     /// Preserve the full request after an uncertain outcome. Dropping the waiter does not cancel
-    /// the Runtime task, and a receipt is admission evidence, not a decision answer or success.
+    /// the Runtime task.
     pub async fn retry_loop_stop(
         &self,
         request: RetryStoppedDecision,
-    ) -> Result<CommitReceipt, ProjectLoadError> {
+    ) -> Result<(), ProjectLoadError> {
         let guard = match self.tracker.begin() {
             ReadAdmission::Acquired(guard) => guard,
             ReadAdmission::Busy => return Err(ProjectLoadError::Busy),
@@ -76,5 +75,6 @@ impl RuntimeProjectData {
             .await
             .map_err(super::map_join_error)?
             .map_err(ProjectLoadError::from)
+            .map(|_| ())
     }
 }

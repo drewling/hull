@@ -1,8 +1,8 @@
 use super::{ProjectRuntimeContexts, Runtime, RuntimeError, StoreError};
 use hull_core::{CommandId, ProjectId, Timestamp, WakeId};
 use hull_runtime::{
-    CommitReceipt, MAX_DUE_WAKE_PAGE_SIZE, WakeBackoffPolicy, WakeDispatchInput,
-    WakeDispatchOutcome, WakeFailure, WakeRetryDecision,
+    MAX_DUE_WAKE_PAGE_SIZE, WakeBackoffPolicy, WakeDispatchInput, WakeDispatchOutcome, WakeFailure,
+    WakeRetryDecision,
 };
 use std::time::Duration;
 use tokio::sync::oneshot;
@@ -16,7 +16,7 @@ const WAKE_POLL_INTERVAL: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Default)]
 struct ScanReport {
-    receipts: Vec<CommitReceipt>,
+    dispatched: usize,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -84,11 +84,11 @@ pub(super) async fn run(
             .await
             {
                 Ok((ScanOutcome::Complete, report)) => {
-                    tracing::debug!(%project, dispatched = report.receipts.len(), "completed due-wake scan");
+                    tracing::debug!(%project, dispatched = report.dispatched, "completed due-wake scan");
                 }
                 Ok((ScanOutcome::Stopping, _)) => return,
                 Ok((ScanOutcome::CursorStalled, report)) => {
-                    tracing::error!(%project, dispatched = report.receipts.len(), "wake scan cursor did not advance; remaining wakes are left pending");
+                    tracing::error!(%project, dispatched = report.dispatched, "wake scan cursor did not advance; remaining wakes are left pending");
                 }
                 Err(error) => {
                     report_runtime_error(Severity::Warning, Some(project), "wake_scan", &error);
@@ -139,9 +139,9 @@ async fn scan_due_wakes(
                 })
                 .await
             {
-                Ok(WakeDispatchOutcome::Dispatched { wake, receipt }) => {
+                Ok(WakeDispatchOutcome::Dispatched { wake, .. }) => {
                     tracing::debug!(%project, %wake, "host dispatched due wake");
-                    report.receipts.push(receipt);
+                    report.dispatched += 1;
                 }
                 Ok(WakeDispatchOutcome::Unavailable { wake, reason }) => {
                     tracing::debug!(%project, %wake, ?reason, "wake remains pending until dispatch prerequisites are available");

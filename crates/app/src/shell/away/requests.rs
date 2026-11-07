@@ -78,11 +78,10 @@ impl AppShell {
         let weak = cx.entity().downgrade();
         cx.spawn(async move |_, cx| {
             let result = data.set_away_presence(input).await;
-            let return_snapshot = result.as_ref().ok().and_then(|receipt| {
-                interval
-                    .zip(receipt.last_cursor)
-                    .filter(|_| requested_mode == PresenceMode::Present)
-            });
+            let return_snapshot = match (&result, requested_mode) {
+                (Ok(Some(cursor)), PresenceMode::Present) => interval.map(|id| (id, *cursor)),
+                _ => None,
+            };
             let succeeded = result.is_ok();
             let _ = weak.update(cx, |shell, cx| {
                 if shell.away.host_generation != host_generation || !data.is_accepting_reads() {

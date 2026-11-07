@@ -243,7 +243,6 @@ fn palette_result_row(
             .text_ellipsis()
             .child(palette_result_label(result, query, theme)),
     );
-    let detail = palette_result_detail(result);
     row = row.child(
         div()
             .flex_1()
@@ -252,17 +251,13 @@ fn palette_result_row(
             .text_size(px(META_SIZE))
             .text_color(theme.text_muted)
             .text_ellipsis()
-            .child(detail.to_owned()),
+            .child(result.detail.clone()),
     );
     if matches!(&result.id, PaletteResultId::PromptCommandRetry) {
         row = row.child(palette_retry_button(shell));
     } else if let Availability::Unavailable(reason) = &result.availability
         && result.detail.as_str() != reason.as_str()
-        && !matches!(
-            &result.id,
-            PaletteResultId::Command(PaletteCommandId::TakeControl)
-                | PaletteResultId::PromptCommandDiagnostics
-        )
+        && !matches!(&result.id, PaletteResultId::PromptCommandDiagnostics)
     {
         row = row.child(
             div()
@@ -289,16 +284,6 @@ fn palette_result_icon(result: &crate::palette::PaletteResult, theme: &Theme) ->
             .size(px(ICON_SIZE))
             .text_color(theme.text_muted)
     })
-}
-
-fn palette_result_detail(result: &crate::palette::PaletteResult) -> &str {
-    match (&result.id, &result.availability) {
-        (
-            PaletteResultId::Command(PaletteCommandId::TakeControl),
-            Availability::Unavailable(reason),
-        ) => reason,
-        _ => &result.detail,
-    }
 }
 
 fn palette_retry_button(shell: &gpui::WeakEntity<AppShell>) -> impl IntoElement {
