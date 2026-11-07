@@ -6,10 +6,9 @@ use super::{
     AttemptState, CommandId, CommitReceipt, DomainEvent, ProjectId, QueueItemId, RecoverySnapshot,
     RunContext, RunId, RunRecord, RunState, Store, StoreError, Timestamp, append_event,
     append_event_with_scope, current_cursor, load_run_context, load_unsettled_effects,
-    next_aggregate_version, parse_attempt_state, parse_id, parse_run_state, payload_hash,
-    replay_receipt, run_state_text, save_receipt, start_attempt_in_transaction,
-    validate_completed_outcome_attempt_owner, validate_run_attempt_owner,
-    validate_run_recovery_owner, validate_run_terminal_owner,
+    next_aggregate_version, parse_attempt_state, parse_id, parse_run_state, run_state_text,
+    start_attempt_in_transaction, validate_completed_outcome_attempt_owner,
+    validate_run_attempt_owner, validate_run_recovery_owner, validate_run_terminal_owner,
 };
 use hull_core::{HostRunContext, JournalScope, SeatId};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -135,8 +134,8 @@ impl Store {
 
     /// Persists an initial project-free run for the fixed Hull lead seat.
     ///
-    /// Run admission, Host event attribution, and the replay receipt commit together. This API
-    /// does not create a project or task and cannot be used by a project seat.
+    /// Run admission and Host event attribution commit together. This API does not create a
+    /// project or task and cannot be used by a project seat.
     ///
     /// # Errors
     /// Returns [`StoreError::WrongOwner`] for any non-lead owner,
@@ -148,13 +147,9 @@ impl Store {
         command_id: CommandId,
         context: HostRunContext,
     ) -> Result<CommitReceipt, StoreError> {
-        let payload_hash = payload_hash("begin_host_run", &context)?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
-                return Ok(receipt);
-            }
             if context.owner != SeatId::HULL_LEAD {
                 return Err(StoreError::WrongOwner);
             }
@@ -197,7 +192,6 @@ impl Store {
                 task: None,
                 queue_item: None,
             };
-            save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
@@ -292,7 +286,7 @@ impl Store {
     /// unknown and therefore cannot authorize same-run continuation.
     ///
     /// # Errors
-    /// Returns the same run, owner-owner, route, replay, and persistence errors as
+    /// Returns the same run, owner, route, and persistence errors as
     /// [`Self::start_attempt`].
     #[allow(clippy::needless_pass_by_value)]
     pub fn start_attempt_with_dispatch_tracking(
@@ -324,18 +318,9 @@ impl Store {
         initial_dispatch_certainty: Option<&'static str>,
     ) -> Result<CommitReceipt, StoreError> {
         self.ensure_run_exists(run)?;
-        let replay_domain = if initial_dispatch_certainty.is_some() {
-            "start_attempt.dispatch_tracked.v1"
-        } else {
-            "start_attempt"
-        };
-        let payload_hash = payload_hash(replay_domain, &(run, attempt, &route, owner))?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
-                return Ok(receipt);
-            }
             let (receipt, _) = start_attempt_in_transaction(
                 &transaction,
                 command_id,
@@ -346,7 +331,6 @@ impl Store {
                     owner,
                     initial_dispatch_certainty,
                 },
-                &payload_hash,
             )?;
             transaction.commit()?;
             Ok(receipt)
@@ -458,17 +442,8 @@ impl Store {
         if failure_detail.is_some() && state != AttemptState::Failed {
             return Err(StoreError::InvalidTransition);
         }
-        let payload_hash = match &failure_detail {
-            Some(detail) => {
-                payload_hash("fail_attempt_with_detail", &(run, attempt, detail, owner))?
-            }
-            None => payload_hash("transition_attempt", &(run, attempt, state, owner))?,
-        };
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
-                return Ok(receipt);
-            }
             if recovery_authorized {
                 let _ = validate_run_recovery_owner(&transaction, run, Some(attempt), owner)?;
             } else {
@@ -531,7 +506,6 @@ impl Store {
                 task: Some(context.task),
                 queue_item: None,
             };
-            save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
@@ -539,8 +513,7 @@ impl Store {
 
     /// Atomically cancels a running run and its active attempt.
     ///
-    /// The receipt is checked before state or owner validation so retries return the original
-    /// result. The run-owner owner and the persisted attempt-owner owner must both match. The
+    /// The run owner and the persisted attempt owner must both match. The
     /// transaction emits `RunTransitioned` before `AttemptTransitioned`; callers should signal
     /// cancellation only after this method commits. Dispatched effects are not settled here.
     ///
@@ -556,12 +529,8 @@ impl Store {
         owner: SeatId,
     ) -> Result<CommitReceipt, StoreError> {
         self.ensure_run_exists(run)?;
-        let payload_hash = payload_hash("cancel_run_attempt", &(run, attempt, owner))?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
-                return Ok(receipt);
-            }
             let closed_source = super::run_state::validate_cancel_run_attempt_owner(
                 &transaction, run, attempt, owner,
             )?;
@@ -633,7 +602,6 @@ impl Store {
                 task: Some(context.task),
                 queue_item: None,
             };
-            save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
@@ -693,13 +661,9 @@ impl Store {
         expected_project: Option<ProjectId>,
         recovery_authorized: bool,
     ) -> Result<CommitReceipt, StoreError> {
-        let payload_hash = payload_hash("transition_run", &(run, state, owner))?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
-                return Ok(receipt);
-            }
             let handed_off_source = if recovery_authorized {
                 let _ = validate_run_recovery_owner(&transaction, run, None, owner)?;
                 false
@@ -782,7 +746,6 @@ impl Store {
                 task: Some(context.task),
                 queue_item: None,
             };
-            save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
