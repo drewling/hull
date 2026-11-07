@@ -1,5 +1,5 @@
 use crate::RunId;
-use crate::{ProjectId, Scope, SourceRevision, TaskId};
+use crate::{ProjectId, Scope, SeatId, SourceRevision, TaskId};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// Scope of a persisted execution. Host is reserved for the fixed Hull lead seat.
@@ -80,7 +80,7 @@ pub struct RunContext {
     pub run: RunId,
     pub task: TaskId,
     pub scope: Scope,
-    pub owner: OwnerFence,
+    pub owner: SeatId,
     pub sources: Vec<SourceRevision>,
 }
 
@@ -90,7 +90,7 @@ impl RunContext {
         run: RunId,
         task: TaskId,
         scope: Scope,
-        owner: OwnerFence,
+        owner: SeatId,
         sources: Vec<SourceRevision>,
     ) -> Self {
         Self {
@@ -110,13 +110,13 @@ impl RunContext {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HostRunContext {
     pub run: RunId,
-    pub owner: OwnerFence,
+    pub owner: SeatId,
     pub sources: Vec<SourceRevision>,
 }
 
 impl HostRunContext {
     #[must_use]
-    pub const fn new(run: RunId, owner: OwnerFence, sources: Vec<SourceRevision>) -> Self {
+    pub const fn new(run: RunId, owner: SeatId, sources: Vec<SourceRevision>) -> Self {
         Self {
             run,
             owner,
@@ -157,7 +157,7 @@ impl<'de> Deserialize<'de> for HostRunContext {
             run: RunId,
             task: Option<TaskId>,
             scope: RunScope,
-            owner: OwnerFence,
+            owner: SeatId,
             sources: Vec<SourceRevision>,
         }
 
@@ -184,19 +184,6 @@ pub struct AttemptRouteSnapshot {
     pub model: String,
     pub source_revision: SourceRevision,
     pub credential_ref: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct OwnerFence {
-    pub seat: crate::SeatId,
-    pub generation: crate::Generation,
-}
-
-impl OwnerFence {
-    #[must_use]
-    pub const fn new(seat: crate::SeatId, generation: crate::Generation) -> Self {
-        Self { seat, generation }
-    }
 }
 
 #[cfg(test)]
