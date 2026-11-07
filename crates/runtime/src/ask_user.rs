@@ -397,7 +397,10 @@ async fn load_run_artifacts(
     _artifact_root: PathBuf,
     records: Vec<hull_core::TranscriptRecord>,
 ) -> Result<Vec<ArtifactRef>, ()> {
-    let messages = records.into_iter().map(|record| record.message).collect::<Vec<_>>();
+    let messages = records
+        .into_iter()
+        .map(|record| record.message)
+        .collect::<Vec<_>>();
     Ok(crate::transcript_artifacts::image_artifacts(&messages))
 }
 
