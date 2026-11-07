@@ -32,11 +32,11 @@ fn check_completion_cancellation(reopen: bool) {
             ToolCallId::new(),
             "project.complete_work",
             ContentHash::sha256(b"completion arguments"),
-            fence,
+            owner,
         )
         .unwrap();
     store
-        .mark_effect_dispatched(CommandId::new(), effect, fence)
+        .mark_effect_dispatched(CommandId::new(), effect, owner)
         .unwrap();
     store
         .declare_work_completed(
@@ -46,7 +46,7 @@ fn check_completion_cancellation(reopen: bool) {
             run,
             attempt,
             1,
-            fence,
+            owner,
             "Work completed before the run was cancelled".to_owned(),
             Vec::new(),
         )
@@ -104,7 +104,7 @@ fn cancellation_snapshot_reads_persisted_record_after_reopen() {
     let store = Store::open(&database).unwrap();
     let project = create_project(&store, "Cancellation reader project");
     let owner = SeatId::new();
-    let (task, item, run, attempt, fence) = start_run(&store, project, owner);
+    let (task, item, run, attempt, _fence) = start_run(&store, project, owner);
     let before = store.work_snapshot(project, task, 10).unwrap();
     drop(store);
 
@@ -138,7 +138,7 @@ fn cancellation_snapshot_reads_persisted_record_after_reopen() {
             run,
             attempt,
             before.revision,
-            fence,
+            owner,
             "Must not complete after cancellation".to_owned(),
             Vec::new(),
         ),
@@ -164,7 +164,7 @@ fn declared_work_cancellation_is_durable_and_exactly_replayable() {
     let store = Store::open(&database).unwrap();
     let project = create_project(&store, "Declared cancellation project");
     let owner = SeatId::new();
-    let (task, item, run, attempt, fence) = start_run(&store, project, owner);
+    let (task, item, run, attempt, _fence) = start_run(&store, project, owner);
     let before = store.work_snapshot(project, task, 10).unwrap();
     let command_id = CommandId::new();
     let reason = "Work is no longer needed";
@@ -177,7 +177,7 @@ fn declared_work_cancellation_is_durable_and_exactly_replayable() {
             run,
             attempt,
             before.revision,
-            fence,
+            owner,
             reason.to_owned(),
             Vec::new(),
         )
@@ -208,7 +208,7 @@ fn declared_work_cancellation_is_durable_and_exactly_replayable() {
             task,
             run,
             attempt,
-            fence,
+            owner,
             reason,
             evidence: &[],
         })
@@ -231,7 +231,7 @@ fn declared_work_cancellation_is_durable_and_exactly_replayable() {
                 run,
                 attempt,
                 before.revision,
-                fence,
+                owner,
                 reason.to_owned(),
                 Vec::new(),
             )

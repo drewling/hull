@@ -214,9 +214,9 @@ use hull_core::QueueItemId;
 use hull_core::Scope;
 use hull_core::{
     Actor, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, ContentBlock, ContentHash,
-    DecisionId, EffectId, Message, MessageId, OwnerFence, ProjectId, Role, RunContext, RunId,
-    RunState, SeatId, SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall,
-    ToolCallId, ToolOutcome, ToolResult, UsageRecord, UsageRoute, UsageStatus, WakeId,
+    DecisionId, EffectId, Message, MessageId, ProjectId, Role, RunContext, RunId, RunState, SeatId,
+    SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall, ToolCallId,
+    ToolOutcome, ToolResult, UsageRecord, UsageRoute, UsageStatus, WakeId,
 };
 use hull_mcp::{McpError, McpSession, SessionKey};
 use hull_providers::{

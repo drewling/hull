@@ -141,7 +141,7 @@ mod tests {
                 seat,
                 run,
                 actor: Actor::Seat(seat),
-                fence: OwnerFence::new(seat, fence.generation),
+                owner: seat,
                 expected_revision: 0,
                 content: TodoPlanContent {
                     items: items.clone(),

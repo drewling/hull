@@ -1,9 +1,9 @@
 use super::{
-    AggregateId, CommitReceipt, CreateWorkInput, DomainEvent, OwnerFence, ProjectId, RunId, Store,
-    StoreError, append_event, load_run_context, payload_hash, project_lead, replay_receipt,
-    save_receipt, validate_run_owner_fence, validate_scope_parents, validate_seat_membership,
+    AggregateId, CommitReceipt, CreateWorkInput, DomainEvent, ProjectId, RunId, Store, StoreError,
+    append_event, payload_hash, project_lead, replay_receipt, save_receipt, validate_run_owner,
+    validate_scope_parents, validate_seat_membership,
 };
-use hull_core::{ArtifactRef, ContentHash, WakeId};
+use hull_core::{ArtifactRef, ContentHash, SeatId, WakeId};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
@@ -13,7 +13,7 @@ pub struct CreateProjectLeadWorkInput {
     pub work: CreateWorkInput,
     pub execution_input: ArtifactRef,
     pub run: RunId,
-    pub fence: OwnerFence,
+    pub owner: SeatId,
     pub wake: WakeId,
 }
 
@@ -144,7 +144,7 @@ impl Store {
 
     /// Creates lead-delegated work and pins its authored input in one receipt-backed transaction.
     ///
-    /// The active run fence and project lead designation are checked again in the write transaction,
+    /// The active run owner and project lead designation are checked again in the write transaction,
     /// so a transfer or revocation between tool admission and this mutation cannot authorize stale work.
     ///
     /// # Errors
@@ -172,7 +172,7 @@ impl Store {
             if let Some(receipt) = replay_receipt(&transaction, work.command_id, &hash)? {
                 return Ok(receipt);
             }
-            validate_project_lead_run(&transaction, work.scope.project(), input.run, input.fence)?;
+            validate_project_lead_run(&transaction, work.scope.project(), input.run, input.owner)?;
             validate_scope_parents(&transaction, &work.scope)?;
             validate_seat_membership(&transaction, work.scope.project(), work.owner)?;
             insert_lead_work_rows(&transaction, work, artifact, input.wake)?;
@@ -180,7 +180,7 @@ impl Store {
                 &transaction,
                 work,
                 artifact,
-                hull_core::Actor::Seat(input.fence.seat),
+                hull_core::Actor::Seat(input.owner),
             )?;
             let receipt = CommitReceipt {
                 command_id: work.command_id,
@@ -289,7 +289,7 @@ fn project_lead_work_payload_hash(
             &work.source_revision,
             &input.execution_input,
             input.run,
-            input.fence,
+            input.owner,
             input.wake,
         ),
     )
@@ -415,13 +415,10 @@ fn validate_project_lead_run(
     transaction: &Transaction<'_>,
     project: ProjectId,
     run: RunId,
-    fence: OwnerFence,
+    owner: SeatId,
 ) -> Result<(), StoreError> {
-    validate_run_owner_fence(transaction, run, fence)?;
-    let context = load_run_context(transaction, run)?;
-    if context.scope.project() != project
-        || !project_lead::lead_matches(transaction, project, fence.seat)?
-    {
+    validate_run_owner(transaction, run, project, owner)?;
+    if !project_lead::lead_matches(transaction, project, owner)? {
         return Err(StoreError::ProjectLeadUnavailable);
     }
     Ok(())
@@ -464,7 +461,7 @@ mod tests {
             )
             .unwrap();
 
-        let (run, fence) = start_lead_run(&store, project, lead, lead_task);
+        let run = start_lead_run(&store, project, lead, lead_task);
 
         let task = TaskId::new();
         let first_obligation = hull_core::QueueItemId::new();
@@ -491,7 +488,7 @@ mod tests {
             },
             execution_input: artifact,
             run,
-            fence,
+            owner: lead,
             wake: hull_core::WakeId::new(),
         };
         let receipt = store.create_project_lead_work(&input).unwrap();
@@ -680,21 +677,15 @@ mod tests {
         assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
     }
 
-    fn start_lead_run(
-        store: &Store,
-        project: ProjectId,
-        lead: SeatId,
-        task: TaskId,
-    ) -> (RunId, OwnerFence) {
-        let fence = store
+    fn start_lead_run(store: &Store, project: ProjectId, lead: SeatId, task: TaskId) -> RunId {
+        let _lease = store
             .acquire_owner(
                 project,
                 lead,
                 "lead-delegation-test",
                 Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
             )
-            .unwrap()
-            .fence;
+            .unwrap();
         let run = RunId::new();
         let source_revision = SourceRevision::new(
             ProjectRelativePath::new("lead-task.md").unwrap(),
@@ -709,6 +700,6 @@ mod tests {
                 vec![source_revision],
             ))
             .unwrap();
-        (run, fence)
+        run
     }
 }
