@@ -1,8 +1,8 @@
 use super::*;
 use hull_core::{
-    ArtifactRef, AttemptId, AttemptRouteSnapshot, EffectId, Generation, Message, MessageId,
-    ProjectId, ProjectRelativePath, QueueItemId, Role, RunContext, RunId, Scope, SeatId,
-    SourceRevision, TaskId, Timestamp, ToolResult, WakeId,
+    ArtifactRef, AttemptId, AttemptRouteSnapshot, EffectId, Message, MessageId, ProjectId,
+    ProjectRelativePath, QueueItemId, Role, RunContext, RunId, Scope, SeatId, SourceRevision,
+    TaskId, ToolResult, WakeId,
 };
 use hull_store::{CreateProjectLeadWorkInput, CreateWorkInput};
 use serde_json::json;
@@ -15,7 +15,7 @@ fn context(_call_id: ToolCallId) -> ToolExecutionContext {
             RunId::new(),
             TaskId::new(),
             Scope::new(ProjectId::new(), None, None).unwrap(),
-            OwnerFence::new(seat, Generation::new(1).unwrap()),
+            seat,
             vec![SourceRevision::new(
                 ProjectRelativePath::new("instructions.md").unwrap(),
                 ContentHash::sha256(b"pinned instructions"),
@@ -55,36 +55,24 @@ fn authorized_run_fixture(directory: &TempDir) -> (Store, ProjectId, RunContext,
             lead,
         )
         .unwrap();
-    let lead_fence = store
-        .acquire_owner(
-            project,
-            lead,
-            "ask-user-replay-lead-test",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )
-        .unwrap()
-        .fence;
+    let lead_fence = lead;
     let lead_run = RunId::new();
     let lead_revision = SourceRevision::new(
         ProjectRelativePath::new("lead-instructions.md").unwrap(),
         ContentHash::sha256(b"lead instructions"),
     );
     store
-        .begin_run(
-            CommandId::new(),
-            RunContext::new(
-                lead_run,
-                lead_task,
-                Scope::new(project, None, None).unwrap(),
-                lead_fence,
-                vec![lead_revision.clone()],
-            ),
-        )
+        .begin_run(RunContext::new(
+            lead_run,
+            lead_task,
+            Scope::new(project, None, None).unwrap(),
+            lead_fence,
+            vec![lead_revision.clone()],
+        ))
         .unwrap();
     let lead_attempt = AttemptId::new();
     store
         .start_attempt(
-            CommandId::new(),
             lead_run,
             lead_attempt,
             AttemptRouteSnapshot {
@@ -94,7 +82,7 @@ fn authorized_run_fixture(directory: &TempDir) -> (Store, ProjectId, RunContext,
                 source_revision: lead_revision,
                 credential_ref: None,
             },
-            lead_fence,
+            None,
         )
         .unwrap();
 
@@ -123,7 +111,7 @@ fn authorized_run_fixture(directory: &TempDir) -> (Store, ProjectId, RunContext,
             },
             execution_input,
             run: lead_run,
-            fence: lead_fence,
+            owner: lead_fence,
             wake: WakeId::new(),
         })
         .unwrap();
@@ -145,15 +133,7 @@ fn authorized_run_fixture(directory: &TempDir) -> (Store, ProjectId, RunContext,
         )
         .unwrap();
 
-    let fence = store
-        .acquire_owner(
-            project,
-            seat,
-            "ask-user-replay-test",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )
-        .unwrap()
-        .fence;
+    let fence = seat;
     let run = RunContext::new(
         RunId::new(),
         task,
@@ -165,11 +145,10 @@ fn authorized_run_fixture(directory: &TempDir) -> (Store, ProjectId, RunContext,
         )],
     );
     let revision = run.sources[0].clone();
-    store.begin_run(CommandId::new(), run.clone()).unwrap();
+    store.begin_run(run.clone()).unwrap();
     let attempt = AttemptId::new();
     store
         .start_attempt(
-            CommandId::new(),
             run.run,
             attempt,
             AttemptRouteSnapshot {
@@ -179,7 +158,7 @@ fn authorized_run_fixture(directory: &TempDir) -> (Store, ProjectId, RunContext,
                 source_revision: revision,
                 credential_ref: None,
             },
-            fence,
+            None,
         )
         .unwrap();
     (store, project, run, attempt)
@@ -348,28 +327,7 @@ async fn ask_user_host_tool_replay_keeps_one_authorized_artifact_decision() {
             },
         ))],
     );
-    let transcript_bytes = serde_json::to_vec(&message).unwrap();
-    let transcript_path =
-        ProjectRelativePath::new(format!("{project}/transcripts/{}-seed-0.json", run.run)).unwrap();
-    std::fs::create_dir_all(directory.path().join(format!("{project}/transcripts"))).unwrap();
-    std::fs::write(
-        directory.path().join(transcript_path.as_str()),
-        &transcript_bytes,
-    )
-    .unwrap();
-    store
-        .commit_transcript(
-            CommandId::new(),
-            run.run,
-            ArtifactRef {
-                path: transcript_path,
-                content_hash: ContentHash::sha256(&transcript_bytes),
-                media_type: Some("application/json".to_owned()),
-            },
-            0,
-            run.owner,
-        )
-        .unwrap();
+    store.append_transcript(run.run, attempt, message).unwrap();
 
     let shared_store = Arc::new(Mutex::new(Some(store.clone())));
     let workers = Arc::new(crate::store_workers::StoreWorkerPool::new(1));
@@ -505,28 +463,7 @@ async fn artifact_review_activation_rejects_tampered_run_path_and_hash() {
             },
         ))],
     );
-    let transcript_bytes = serde_json::to_vec(&message).unwrap();
-    let transcript_path =
-        ProjectRelativePath::new(format!("{project}/transcripts/{}-seed-0.json", run.run)).unwrap();
-    std::fs::create_dir_all(directory.path().join(format!("{project}/transcripts"))).unwrap();
-    std::fs::write(
-        directory.path().join(transcript_path.as_str()),
-        &transcript_bytes,
-    )
-    .unwrap();
-    store
-        .commit_transcript(
-            CommandId::new(),
-            run.run,
-            ArtifactRef {
-                path: transcript_path,
-                content_hash: ContentHash::sha256(&transcript_bytes),
-                media_type: Some("application/json".to_owned()),
-            },
-            0,
-            run.owner,
-        )
-        .unwrap();
+    store.append_transcript(run.run, attempt, message).unwrap();
 
     let call_id = ToolCallId::new();
     let arguments = serde_json::from_value::<AskUserArguments>(json!({
@@ -556,11 +493,7 @@ async fn artifact_review_activation_rejects_tampered_run_path_and_hash() {
     )
     .unwrap();
     request.origin.obligation = store
-        .run_source_obligation(
-            run.run,
-            attempt,
-            OwnerFence::new(run.owner.seat, run.owner.generation),
-        )
+        .run_source_obligation(run.run, attempt, run.owner)
         .unwrap();
 
     let ReviewLink::Artifact { target, .. } = &mut request.review_links[0] else {
@@ -579,8 +512,8 @@ async fn artifact_review_activation_rejects_tampered_run_path_and_hash() {
             command_id: CommandId::from_uuid(call_id.as_uuid()),
             run: run.run,
             attempt,
-            actor: Actor::Seat(run.owner.seat),
-            fence: OwnerFence::new(run.owner.seat, run.owner.generation),
+            actor: Actor::Seat(run.owner),
+            owner: run.owner,
             request: request.clone(),
         })
         .unwrap();

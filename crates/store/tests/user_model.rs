@@ -522,7 +522,6 @@ fn record(
         .record_evidence(RecordEvidenceInput {
             command_id,
             actor: Actor::User,
-            fence: None,
             model: fixture.model,
             scope: fixture.scope.clone(),
             expected_state,

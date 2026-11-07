@@ -79,22 +79,11 @@ async fn work_commands_report_queued_creation_and_status_from_binary() {
         .await
         .unwrap();
     let now = Timestamp::from_utc(chrono::Utc::now());
-    let holder = "work-cli-binary-acceptance".to_owned();
-    let owner = runtime
-        .acquire_owner(
-            project,
-            seat,
-            holder.clone(),
-            Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(2)),
-        )
-        .await
-        .unwrap();
     runtime
         .reconcile_seat_idle(
             CommandId::new(),
             project,
             seat,
-            owner.fence,
             SourceRevision::new(
                 ProjectRelativePath::new("seats/acceptance.toml").unwrap(),
                 ContentHash::sha256(b"CLI acceptance seat configuration"),
@@ -107,10 +96,6 @@ async fn work_commands_report_queued_creation_and_status_from_binary() {
             },
             100,
         )
-        .await
-        .unwrap();
-    runtime
-        .release_owner(project, owner.fence, holder)
         .await
         .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
@@ -351,22 +336,11 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
         .await
         .unwrap();
     let now = Timestamp::from_utc(chrono::Utc::now());
-    let lifecycle_holder = "work-routing-acceptance".to_owned();
-    let owner = runtime
-        .acquire_owner(
-            project,
-            seat,
-            lifecycle_holder.clone(),
-            Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(2)),
-        )
-        .await
-        .unwrap();
     runtime
         .reconcile_seat_idle(
             CommandId::new(),
             project,
             seat,
-            owner.fence,
             SourceRevision::new(
                 ProjectRelativePath::new("seats/acceptance.toml").unwrap(),
                 ContentHash::sha256(b"acceptance seat configuration"),
@@ -379,10 +353,6 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
             },
             100,
         )
-        .await
-        .unwrap();
-    runtime
-        .release_owner(project, owner.fence, lifecycle_holder)
         .await
         .unwrap();
 
@@ -578,23 +548,13 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
         })
         .await
         .unwrap();
-    let decision_owner_name = "slice05-decision-acceptance".to_owned();
-    let decision_owner = runtime
-        .acquire_owner(
-            project,
-            seat,
-            decision_owner_name.clone(),
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(2)),
-        )
-        .await
-        .unwrap();
     runtime
         .submit(RuntimeCommand::SetObligationBlocked {
             command_id: CommandId::new(),
             task: requester_task,
             item: requester_obligation,
             expected_queue_version: 1,
-            fence: decision_owner.fence,
+            seat,
             reason: Some("Waiting for the user's answer".into()),
         })
         .await
@@ -609,7 +569,6 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
             task: Some(requester_task),
             obligation: Some(requester_obligation),
             requester: seat,
-            requester_generation: decision_owner.fence.generation,
         },
         route: vec![
             DecisionRouteHop {
@@ -658,7 +617,7 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
         .submit(RuntimeCommand::CreateDecision(CreateDecisionInput {
             command_id: CommandId::new(),
             actor: Actor::Seat(seat),
-            fence: decision_owner.fence,
+            owner: seat,
             request,
         }))
         .await
@@ -670,14 +629,10 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
                 decision: decision_id,
                 expected_revision: DecisionRevision::FIRST,
                 actor: Actor::Seat(seat),
-                fence: Some(decision_owner.fence),
+                owner: Some(seat),
                 user_override_reason: None,
             },
         ))
-        .await
-        .unwrap();
-    runtime
-        .release_owner(project, decision_owner.fence, decision_owner_name)
         .await
         .unwrap();
 

@@ -197,7 +197,7 @@ async fn ask_user_generate_replay_records_one_decision_and_dispatches_one_contin
                 proposal: None,
                 note: None,
             },
-            fence: None,
+            owner: None,
             continuation_wake: Some(WakeId::new()),
         }))
         .await
