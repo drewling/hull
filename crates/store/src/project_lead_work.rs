@@ -701,16 +701,13 @@ mod tests {
             ContentHash::sha256(b"lead task"),
         );
         store
-            .begin_run(
-                CommandId::new(),
-                RunContext::new(
-                    run,
-                    task,
-                    Scope::new(project, None, None).unwrap(),
-                    fence,
-                    vec![source_revision],
-                ),
-            )
+            .begin_run(RunContext::new(
+                run,
+                task,
+                Scope::new(project, None, None).unwrap(),
+                lead,
+                vec![source_revision],
+            ))
             .unwrap();
         (run, fence)
     }
