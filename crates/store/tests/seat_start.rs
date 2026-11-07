@@ -58,7 +58,7 @@ fn begin_test_run(store: &Store, project: ProjectId, seat: SeatId) {
             source_revision: None,
         })
         .unwrap();
-    let lease = store
+    store
         .acquire_owner(
             project,
             seat,
@@ -71,16 +71,13 @@ fn begin_test_run(store: &Store, project: ProjectId, seat: SeatId) {
         ContentHash::sha256(b"pinned instructions"),
     );
     store
-        .begin_run(
-            CommandId::new(),
-            RunContext::new(
-                RunId::new(),
-                task,
-                Scope::new(project, None, None).unwrap(),
-                lease.fence,
-                vec![source],
-            ),
-        )
+        .begin_run(RunContext::new(
+            RunId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            vec![source],
+        ))
         .unwrap();
 }
 
