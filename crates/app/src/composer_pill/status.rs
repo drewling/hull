@@ -212,7 +212,7 @@ impl ComposerPill {
                                 .child(if self.props.send_label == "Send work" {
                                     format!("{status} · Stop and insert transcript")
                                 } else {
-                                    status.to_owned()
+                                    status.clone()
                                 }),
                         )
                         .into_any_element(),
