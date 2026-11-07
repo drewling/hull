@@ -184,15 +184,13 @@ fn create_running_test_run(
     store
         .with_connection(|connection| {
             connection.execute(
-                "INSERT INTO runs(id,project_id,task_id,context_json,state,owner_seat,owner_generation,source_queue_item_id,human_control_revision)
-                 VALUES(?1,?2,?3,'{}','running',?4,?5,?6,0)",
+                "INSERT INTO runs(id,project_id,task_id,context_json,state,owner_seat,source_queue_item_id,human_control_revision)
+                 VALUES(?1,?2,?3,'{}','running',?4,?5,0)",
                 params![
                     run.to_string(),
                     project.to_string(),
                     task.to_string(),
                     seat.to_string(),
-                    i64::try_from(owner.fence.generation.get())
-                        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                     queue_item.to_string(),
                 ],
             )?;
