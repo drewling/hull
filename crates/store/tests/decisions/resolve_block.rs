@@ -206,8 +206,8 @@ fn resolve_block_rejects_changed_owner_generation_without_answer_or_wake() {
             user_override_reason: None,
         })
         .unwrap();
-    super::test_release_owner(&store, project, fence, "decision-test").unwrap();
-    let replacement = super::test_acquire_owner(
+    super::super::test_release_owner(&store, project, fence, "decision-test").unwrap();
+    let replacement = super::super::test_acquire_owner(
         &store,
         project,
         requester,
