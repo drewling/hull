@@ -1,6 +1,6 @@
 use hull_core::{
-    CommandId, ContentHash, OwnerFence, ProjectId, ProjectRelativePath, QueueItemId, RunContext,
-    RunId, Scope, SeatId, SourceRevision, TaskId, Timestamp,
+    CommandId, ContentHash, ProjectId, ProjectRelativePath, QueueItemId, RunContext, RunId, Scope,
+    SeatId, SourceRevision, TaskId, Timestamp,
 };
 use hull_store::{
     LifecyclePreconditions, SeatLifecycleState, Store, StoreError, WakeFailure, WakeState,
@@ -9,6 +9,7 @@ use hull_store::{
 use tempfile::TempDir;
 
 use super::open_store;
+use super::test_owner_fence as acquire;
 
 fn create_project(store: &Store) -> ProjectId {
     let project = ProjectId::new();
@@ -32,18 +33,6 @@ fn create_task(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, Que
         )
         .unwrap();
     (task, queue_item)
-}
-
-fn acquire(store: &Store, project: ProjectId, seat: SeatId, holder: &str) -> OwnerFence {
-    super::test_acquire_owner(
-        store,
-        project,
-        seat,
-        holder,
-        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-    )
-    .unwrap()
-    .fence
 }
 
 fn source_revision() -> SourceRevision {
