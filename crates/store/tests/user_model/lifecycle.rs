@@ -224,7 +224,6 @@ fn non_bootstrap_mutations_require_explicit_model_bootstrap() {
     let recording = fixture.store.record_evidence(RecordEvidenceInput {
         command_id: CommandId::new(),
         actor: Actor::User,
-        fence: None,
         model: fixture.model,
         scope: fixture.scope.clone(),
         expected_state,
@@ -268,7 +267,6 @@ fn replacement_requires_completed_generation_and_exact_previous_revision_lineage
         .replace_user_model(ReplaceUserModelInput {
             command_id: CommandId::new(),
             actor: Actor::User,
-            fence: None,
             revision: first,
         })
         .unwrap();
@@ -294,7 +292,6 @@ fn replacement_requires_completed_generation_and_exact_previous_revision_lineage
         fixture.store.replace_user_model(ReplaceUserModelInput {
             command_id: CommandId::new(),
             actor: Actor::User,
-            fence: None,
             revision: wrong_lineage,
         }),
         Err(StoreError::RevisionConflict)
@@ -319,7 +316,6 @@ fn replacement_requires_completed_generation_and_exact_previous_revision_lineage
         .replace_user_model(ReplaceUserModelInput {
             command_id: CommandId::new(),
             actor: Actor::User,
-            fence: None,
             revision: next,
         })
         .unwrap();
@@ -379,7 +375,6 @@ fn replacement_is_rejected_when_learning_was_disabled_after_generation_admission
         fixture.store.replace_user_model(ReplaceUserModelInput {
             command_id: CommandId::new(),
             actor: Actor::User,
-            fence: None,
             revision: late_candidate,
         }),
         Err(StoreError::RevisionConflict)

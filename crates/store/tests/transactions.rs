@@ -1,11 +1,10 @@
 use super::{ensure_test_seat, test_mark_wake_delivered};
 use hull_core::{
-    AttemptId, CommandId, ContentHash, EffectId, EventCursor, HostRunContext, OwnerFence,
-    ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext, RunId, Scope,
-    SeatId, SourceRevision, TaskId, Timestamp, ToolActivityCategory, ToolCallId,
-    ToolCallNoDispatchOutcome,
+    AttemptId, CommandId, ContentHash, EffectId, EventCursor, HostRunContext, ProjectId,
+    ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext, RunId, Scope, SeatId,
+    SourceRevision, TaskId, ToolActivityCategory, ToolCallId, ToolCallNoDispatchOutcome,
 };
-use hull_store::{OwnerLease, RecordToolCallNotDispatchedInput, Store, StoreError};
+use hull_store::{RecordToolCallNotDispatchedInput, Store, StoreError};
 use tempfile::TempDir;
 
 #[path = "transactions/host_run.rs"]
@@ -33,24 +32,7 @@ fn create_project(store: &Store) -> ProjectId {
     project
 }
 
-fn acquire_owner(
-    store: &Store,
-    project: ProjectId,
-    seat: SeatId,
-    holder: &str,
-    expires_at: Timestamp,
-) -> OwnerLease {
-    super::ensure_test_seat(store, project, seat).unwrap();
-    store
-        .acquire_owner(project, seat, holder, expires_at)
-        .unwrap()
-}
-
-fn create_run(
-    store: &Store,
-    project: ProjectId,
-    owner: SeatId,
-) -> (TaskId, OwnerFence, RunContext) {
+fn create_run(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, SeatId, RunContext) {
     let task = TaskId::new();
     super::ensure_test_seat(store, project, owner).unwrap();
     store
@@ -63,14 +45,6 @@ fn create_run(
             owner,
         )
         .unwrap();
-    let lease = store
-        .acquire_owner(
-            project,
-            owner,
-            "recovery-test",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-        )
-        .unwrap();
     let context = RunContext::new(
         RunId::new(),
         task,
@@ -81,5 +55,5 @@ fn create_run(
             ContentHash::sha256(b"pinned instructions"),
         )],
     );
-    (task, lease.fence, context)
+    (task, owner, context)
 }

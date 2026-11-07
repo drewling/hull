@@ -1,4 +1,5 @@
 use super::*;
+use hull_core::Generation;
 
 #[tokio::test]
 #[allow(

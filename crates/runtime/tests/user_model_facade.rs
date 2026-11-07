@@ -774,7 +774,6 @@ fn routed_decision_request(
     requester: SeatId,
     task: TaskId,
     item: QueueItemId,
-    generation: hull_core::Generation,
     now: Timestamp,
 ) -> DecisionRequest {
     DecisionRequest {
@@ -786,7 +785,6 @@ fn routed_decision_request(
             task: Some(task),
             obligation: Some(item),
             requester,
-            requester_generation: generation,
         },
         route: vec![
             DecisionRouteHop {
@@ -845,21 +843,12 @@ async fn create_routed_decision(
         })
         .unwrap();
     let now = Timestamp::from_utc(chrono::Utc::now());
-    let fence = store
-        .acquire_owner(
-            project,
-            requester,
-            "user-model-ingestion-test",
-            Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(5)),
-        )
-        .unwrap()
-        .fence;
-    let request = routed_decision_request(project, requester, task, item, fence.generation, now);
+    let request = routed_decision_request(project, requester, task, item, now);
     runtime
         .submit(RuntimeCommand::CreateDecision(CreateDecisionInput {
             command_id: CommandId::new(),
             actor: Actor::Seat(requester),
-            fence,
+            owner: requester,
             request: request.clone(),
         }))
         .await
@@ -871,14 +860,11 @@ async fn create_routed_decision(
                 decision: request.id,
                 expected_revision: DecisionRevision::FIRST,
                 actor: Actor::Seat(requester),
-                fence: Some(fence),
+                owner: Some(requester),
                 user_override_reason: None,
             },
         ))
         .await
-        .unwrap();
-    store
-        .release_owner(project, fence, "user-model-ingestion-test")
         .unwrap();
     request
 }
@@ -902,7 +888,7 @@ fn answer_payload(
             proposal: None,
             note: None,
         },
-        fence: None,
+        owner: None,
         continuation_wake: None,
     }
 }

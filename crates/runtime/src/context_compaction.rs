@@ -482,6 +482,4 @@ pub(super) struct SummaryFailure {
 }
 
 #[cfg(test)]
-mod checkpoint_admission;
-#[cfg(test)]
 mod tests;
