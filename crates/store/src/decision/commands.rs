@@ -49,7 +49,7 @@ impl Store {
                 || request.question_kind != DecisionQuestionKind::Choose
                 || request.origin.task.is_some()
                 || request.origin.obligation.is_some()
-                || request.origin.requester != input.fence.seat
+                || request.origin.requester != input.owner
                 || request.scope.project() != project
                 || request.blocked.count != 0
                 || !request.blocked.items.is_empty()
@@ -71,12 +71,8 @@ impl Store {
             request
                 .validate()
                 .map_err(|_| StoreError::InvalidDecision)?;
-            crate::validate_seat_membership(
-                &transaction,
-                project,
-                input.fence.seat,
-            )?;
-            crate::validate_run_owner_fence(&transaction, input.run, input.fence)?;
+            crate::validate_seat_membership(&transaction, project, input.owner)?;
+            crate::validate_run_owner(&transaction, input.run, project, input.owner)?;
 
             let attempt_row: Option<(String, String)> = transaction
                 .query_row(
@@ -88,7 +84,7 @@ impl Store {
             let Some((attempt_state, owner_seat)) = attempt_row else {
                 return Err(StoreError::AttemptNotFound);
             };
-            if crate::parse_id::<hull_core::SeatId>(&owner_seat)? != input.fence.seat
+            if crate::parse_id::<hull_core::SeatId>(&owner_seat)? != input.owner
                 || crate::parse_attempt_state(&attempt_state)? != AttemptState::Running
             {
                 return Err(StoreError::InvalidTransition);
@@ -124,7 +120,7 @@ impl Store {
                     &input.attempt.to_string(),
                 )?,
                 input.command_id,
-                Actor::Seat(input.fence.seat),
+                Actor::Seat(input.owner),
                 DomainEvent::AttemptTransitioned {
                     run: input.run,
                     attempt: input.attempt,
@@ -157,7 +153,7 @@ impl Store {
                     &input.run.to_string(),
                 )?,
                 input.command_id,
-                Actor::Seat(input.fence.seat),
+                Actor::Seat(input.owner),
                 DomainEvent::RunTransitioned {
                     run: input.run,
                     state: RunState::Interrupted,
@@ -173,7 +169,7 @@ impl Store {
                     &input.run.to_string(),
                 )?,
                 input.command_id,
-                Actor::Seat(input.fence.seat),
+                Actor::Seat(input.owner),
                 DomainEvent::RunStopRecorded {
                     run: input.run,
                     attempt: input.attempt,
@@ -191,7 +187,7 @@ impl Store {
                 AggregateId::Decision(request.id),
                 request.revision.get(),
                 input.command_id,
-                Actor::Seat(input.fence.seat),
+                Actor::Seat(input.owner),
                 DomainEvent::DecisionCreated {
                     snapshot: snapshot.clone(),
                 },

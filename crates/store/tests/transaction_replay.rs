@@ -250,7 +250,6 @@ fn failed_task_input_creation_leaves_no_partial_task() {
 fn loop_stop_input(
     project: ProjectId,
     owner: SeatId,
-    fence: OwnerFence,
     run: RunId,
     attempt: AttemptId,
 ) -> StopRunWithDecisionInput {
@@ -260,7 +259,7 @@ fn loop_stop_input(
         run,
         attempt,
         reason: RunStopReason::LoopDetected,
-        fence,
+        owner,
         decision: DecisionRequest {
             id: DecisionId::new(),
             revision: DecisionRevision::FIRST,
@@ -306,8 +305,8 @@ fn loop_stop_atomically_interrupts_run_and_creates_one_user_inbox_item() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (fence, run, attempt) = start_attempt(&store, project, owner);
-    let input = loop_stop_input(project, owner, fence, run, attempt);
+    let (_fence, run, attempt) = start_attempt(&store, project, owner);
+    let input = loop_stop_input(project, owner, run, attempt);
     let command_id = input.command_id;
 
     let mut mismatched_scope = input.clone();
