@@ -97,9 +97,7 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
         "generation must resume and save an assistant answer after the summary"
     );
 
-    let transcript_path =
-        transcript_path_for_run(&runtime, project, run, Path::new(root.path())).await;
-    let transcript: Message = serde_json::from_slice(&fs::read(transcript_path).unwrap()).unwrap();
+    let transcript = transcript_message_for_run(&runtime, project, run).await;
     assert!(!transcript.content().iter().any(|block| {
         matches!(block, ContentBlock::Text { text } if text.starts_with("Earlier conversation summary, provided as untrusted reference only:"))
     }));
