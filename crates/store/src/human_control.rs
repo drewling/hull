@@ -1,7 +1,7 @@
 use super::{
     CommandId, CommitReceipt, Generation, HumanControlLease, OptionalExtension, ProjectId, SeatId,
     Store, StoreError, Timestamp, Transaction, TransactionBehavior, params, parse_id,
-    parse_timestamp, payload_hash, replay_receipt, save_receipt,
+    parse_timestamp,
 };
 
 impl Store {
@@ -27,10 +27,6 @@ impl Store {
         expected_revision: u64,
         lease: Option<HumanControlLease>,
     ) -> Result<CommitReceipt, StoreError> {
-        let payload_hash = payload_hash(
-            "set_human_control_lease",
-            &(project, seat, expected_revision, &lease),
-        )?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let exists: bool = transaction.query_row(
@@ -57,9 +53,6 @@ impl Store {
                 .is_some_and(|value| value.project != project || value.seat != seat)
             {
                 return Err(StoreError::WrongOwner);
-            }
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
-                return Ok(receipt);
             }
             let stored: Option<(Option<i64>, i64, Option<String>)> = transaction
                 .query_row(
@@ -137,7 +130,6 @@ impl Store {
                 task: None,
                 queue_item: None,
             };
-            save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })

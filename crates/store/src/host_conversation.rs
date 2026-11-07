@@ -1,10 +1,10 @@
 use crate::{Store, StoreError};
-use hull_core::{CommandId, ContentHash};
+use hull_core::CommandId;
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 pub const MAX_HOST_CONVERSATION_TEXT_BYTES: usize = 64 * 1024;
 
-type PersistedAdmission = (String, String, Option<String>, String, Option<String>);
+type PersistedAdmission = (String, Option<String>, String, Option<String>);
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct HostConversationDraft {
@@ -116,28 +116,19 @@ impl Store {
         user_text: &str,
     ) -> Result<(HostConversationTurn, bool), StoreError> {
         let user_text = validate_text(user_text)?;
-        let payload_hash = ContentHash::sha256(user_text.as_bytes()).to_string();
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let prior: Option<PersistedAdmission> = transaction
                 .query_row(
-                    "SELECT payload_hash,user_text,assistant_text,state,failure
+                    "SELECT user_text,assistant_text,state,failure
                            FROM host_conversation_turns WHERE command_id=?1",
                     [command_id.to_string()],
-                    |row| {
-                        Ok((
-                            row.get(0)?,
-                            row.get(1)?,
-                            row.get(2)?,
-                            row.get(3)?,
-                            row.get(4)?,
-                        ))
-                    },
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
                 )
                 .optional()?;
-            if let Some((prior_hash, prior_text, assistant_text, state, failure)) = prior {
-                if prior_hash != payload_hash || prior_text != user_text {
+            if let Some((prior_text, assistant_text, state, failure)) = prior {
+                if prior_text != user_text {
                     return Err(StoreError::CommandPayloadConflict);
                 }
                 let turn = HostConversationTurn {
@@ -152,11 +143,10 @@ impl Store {
             }
             transaction.execute(
                 "INSERT INTO host_conversation_turns
-                    (command_id,payload_hash,user_text,state,created_at)
-                 VALUES (?1,?2,?3,'pending',?4)",
+                    (command_id,user_text,state,created_at)
+                 VALUES (?1,?2,'pending',?3)",
                 params![
                     command_id.to_string(),
-                    payload_hash,
                     user_text,
                     chrono::Utc::now().to_rfc3339(),
                 ],
@@ -192,28 +182,19 @@ impl Store {
         failure: &str,
     ) -> Result<HostConversationTurnRecovery, StoreError> {
         let user_text = validate_text(user_text)?;
-        let payload_hash = ContentHash::sha256(user_text.as_bytes()).to_string();
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let prior: Option<PersistedAdmission> = transaction
                 .query_row(
-                    "SELECT payload_hash,user_text,assistant_text,state,failure
+                    "SELECT user_text,assistant_text,state,failure
                            FROM host_conversation_turns WHERE command_id=?1",
                     [command_id.to_string()],
-                    |row| {
-                        Ok((
-                            row.get(0)?,
-                            row.get(1)?,
-                            row.get(2)?,
-                            row.get(3)?,
-                            row.get(4)?,
-                        ))
-                    },
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
                 )
                 .optional()?;
-            if let Some((prior_hash, prior_text, assistant_text, state, prior_failure)) = prior {
-                if prior_hash != payload_hash || prior_text != user_text {
+            if let Some((prior_text, assistant_text, state, prior_failure)) = prior {
+                if prior_text != user_text {
                     return Err(StoreError::CommandPayloadConflict);
                 }
                 let turn = HostConversationTurn {
@@ -230,11 +211,10 @@ impl Store {
             let failure = validate_text(failure)?;
             transaction.execute(
                 "INSERT INTO host_conversation_turns
-                    (command_id,payload_hash,user_text,state,failure,created_at)
-                 VALUES (?1,?2,?3,'failed',?4,?5)",
+                    (command_id,user_text,state,failure,created_at)
+                 VALUES (?1,?2,'failed',?3,?4)",
                 params![
                     command_id.to_string(),
-                    payload_hash,
                     user_text,
                     failure,
                     chrono::Utc::now().to_rfc3339(),
