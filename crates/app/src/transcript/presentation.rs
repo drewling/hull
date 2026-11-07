@@ -1,5 +1,15 @@
 use super::*;
 
+mod research;
+
+#[cfg(test)]
+pub(super) use research::research_result_from_json;
+pub(super) use research::{inbox_question_result_for_message, research_result_for_message};
+use research::{
+    inbox_question_result_for_tool_result, render_inbox_question_details,
+    render_research_result_details, research_result_from_content, result_details_button,
+};
+
 impl TranscriptView {
     fn render_content(
         &self,
@@ -1053,8 +1063,6 @@ struct TranscriptRenderContext<'a> {
     window: &'a Window,
 }
 
-const MAX_RESEARCH_RESULTS: usize = 20;
-const MAX_RESEARCH_TEXT_CHARS: usize = 480;
 pub(super) const MAX_FETCH_PREVIEW_CHARS: usize = 1_200;
 pub(super) const MAX_HOOK_TOOL_RESULT_CHARS: usize = 1_200;
 pub(super) const MAX_TOOL_CARD_PATH_CHARS: usize = 96;
@@ -1075,249 +1083,10 @@ impl ResearchTranscript {
     }
 }
 
-pub(super) fn research_result_for_message(message: &Message) -> Option<ResearchTranscript> {
-    let [ContentBlock::ToolResult(result)] = message.content() else {
-        return None;
-    };
-    let hull_core::ToolOutcome::Success { content } = result.outcome() else {
-        return None;
-    };
-    research_result_from_content(content)
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct InboxQuestionTranscript {
     pub(super) summary: &'static str,
     pub(super) details: String,
-}
-
-pub(super) fn inbox_question_result_for_message(
-    message: &Message,
-) -> Option<InboxQuestionTranscript> {
-    if message.role() != Role::Tool {
-        return None;
-    }
-    let [ContentBlock::ToolResult(result)] = message.content() else {
-        return None;
-    };
-    inbox_question_result_for_tool_result(result)
-}
-
-fn inbox_question_result_for_tool_result(result: &ToolResult) -> Option<InboxQuestionTranscript> {
-    let hull_core::ToolOutcome::Success { content } = result.outcome() else {
-        return None;
-    };
-    let [ContentBlock::Text { text }] = content.as_slice() else {
-        return None;
-    };
-    let value = serde_json::from_str::<serde_json::Value>(text).ok()?;
-    let object = value.as_object()?;
-    let decision_id = object
-        .get("decision_id")
-        .and_then(serde_json::Value::as_str)?;
-    if decision_id.is_empty()
-        || object.get("outcome").and_then(serde_json::Value::as_str) != Some("recorded")
-    {
-        return None;
-    }
-
-    let details = serde_json::to_string_pretty(&value).unwrap_or_else(|_| text.clone());
-    Some(InboxQuestionTranscript {
-        summary: "Inbox question recorded",
-        details,
-    })
-}
-
-fn research_result_from_content(content: &[ContentBlock]) -> Option<ResearchTranscript> {
-    let [ContentBlock::Text { text }] = content else {
-        return None;
-    };
-    research_result_from_json(text)
-}
-
-pub(super) fn research_result_from_json(text: &str) -> Option<ResearchTranscript> {
-    let value = serde_json::from_str::<serde_json::Value>(text).ok()?;
-    let object = value.as_object()?;
-    let status = object.get("status").and_then(serde_json::Value::as_str);
-
-    research_search_result_from_object(object, status)
-        .or_else(|| research_fetch_result_from_object(object, status))
-}
-
-fn research_search_result_from_object(
-    object: &serde_json::Map<String, serde_json::Value>,
-    status: Option<&str>,
-) -> Option<ResearchTranscript> {
-    let status = status?;
-    let is_search_result = object.contains_key("query")
-        && object
-            .get("content_notice")
-            .and_then(serde_json::Value::as_str)
-            .is_some()
-        && object
-            .get("attempts")
-            .and_then(serde_json::Value::as_array)
-            .is_some()
-        && object
-            .get("results")
-            .and_then(serde_json::Value::as_array)
-            .is_some();
-    if !is_search_result {
-        return None;
-    }
-
-    let results = object
-        .get("results")
-        .and_then(serde_json::Value::as_array)?;
-    let (mut details, result_count) = research_search_result_details(results);
-    let summary = research_search_result_summary(status, result_count, &mut details);
-    Some(ResearchTranscript { summary, details })
-}
-
-fn research_search_result_details(results: &[serde_json::Value]) -> (Vec<String>, usize) {
-    let mut details = Vec::new();
-    let mut result_count = 0;
-    for result in results.iter().take(MAX_RESEARCH_RESULTS) {
-        let Some(result) = result.as_object() else {
-            continue;
-        };
-        let title = result
-            .get("title")
-            .and_then(serde_json::Value::as_str)
-            .map(|value| bounded_text(&redact_embedded_urls(value), MAX_RESEARCH_TEXT_CHARS))
-            .unwrap_or_default();
-        let provider = result
-            .get("provider")
-            .and_then(serde_json::Value::as_str)
-            .map(|value| bounded_text(&redact_embedded_urls(value), 40))
-            .unwrap_or_default();
-        let snippet = result
-            .get("snippet")
-            .and_then(serde_json::Value::as_str)
-            .map(|value| bounded_text(&redact_embedded_urls(value), MAX_RESEARCH_TEXT_CHARS))
-            .unwrap_or_default();
-        if title.is_empty() && provider.is_empty() && snippet.is_empty() {
-            continue;
-        }
-        result_count += 1;
-        if !title.is_empty() {
-            details.push(title);
-        }
-        if !provider.is_empty() {
-            details.push(format!("Source: {provider}"));
-        }
-        if !snippet.is_empty() {
-            details.push(snippet);
-        }
-    }
-
-    (details, result_count)
-}
-
-fn research_search_result_summary(
-    status: &str,
-    result_count: usize,
-    details: &mut Vec<String>,
-) -> String {
-    let summary = match status {
-        "success" | "partial" if result_count > 0 => {
-            format!(
-                "Web search · {result_count} result{}",
-                if result_count == 1 { "" } else { "s" }
-            )
-        }
-        "empty" | "success" | "partial" => "Web search · no results".to_owned(),
-        _ => "Web search unavailable".to_owned(),
-    };
-    if details.is_empty() {
-        details.push(match status {
-            "unavailable" => "Search is unavailable. No results are available.".to_owned(),
-            "partial" => "Some sources were unavailable, and no results were returned.".to_owned(),
-            status if status != "empty" && status != "success" => {
-                "The saved search status is unavailable.".to_owned()
-            }
-            _ => "No results were found.".to_owned(),
-        });
-    } else if status == "partial" {
-        details.insert(
-            0,
-            "Partial results. Some sources were unavailable.".to_owned(),
-        );
-    } else if !matches!(status, "empty" | "success" | "unavailable") {
-        details.insert(
-            0,
-            "Search status is unavailable. Saved results follow.".to_owned(),
-        );
-    }
-    summary
-}
-
-fn research_fetch_result_from_object(
-    object: &serde_json::Map<String, serde_json::Value>,
-    status: Option<&str>,
-) -> Option<ResearchTranscript> {
-    let status = status?;
-    let is_fetch_result = [
-        "original_url",
-        "final_url",
-        "retrieved_at",
-        "content_type",
-        "markdown",
-    ]
-    .into_iter()
-    .all(|field| {
-        object
-            .get(field)
-            .and_then(serde_json::Value::as_str)
-            .is_some()
-    }) && object
-        .get("truncated")
-        .and_then(serde_json::Value::as_bool)
-        .is_some()
-        && object
-            .get("redirects")
-            .and_then(serde_json::Value::as_array)
-            .is_some();
-    if !is_fetch_result {
-        return None;
-    }
-
-    let content_type = object
-        .get("content_type")
-        .and_then(serde_json::Value::as_str)
-        .map(|value| bounded_text(&redact_embedded_urls(value), 80))
-        .unwrap_or_default();
-    let markdown = object
-        .get("markdown")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or_default();
-    if status != "ok" {
-        return Some(ResearchTranscript {
-            summary: "Web fetch unavailable".to_owned(),
-            details: vec!["The fetched page result is unavailable.".to_owned()],
-        });
-    }
-    let preview = bounded_text(&redact_embedded_urls(markdown), MAX_FETCH_PREVIEW_CHARS);
-    let mut details = Vec::new();
-    if !content_type.is_empty() {
-        details.push(format!("Content type: {content_type}"));
-    }
-    details.push(if preview.is_empty() {
-        "The fetched page had no readable text.".to_owned()
-    } else {
-        preview
-    });
-    if object
-        .get("truncated")
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false)
-    {
-        details.push("The fetched page content was truncated.".to_owned());
-    }
-    Some(ResearchTranscript {
-        summary: "Web fetch".to_owned(),
-        details,
-    })
 }
 
 fn redact_embedded_urls(text: &str) -> String {
@@ -1370,104 +1139,6 @@ fn bounded_text(text: &str, max_chars: usize) -> String {
         bounded.push('…');
     }
     bounded
-}
-
-fn result_details_button(
-    key: TranscriptMessageKey,
-    id_prefix: &str,
-    summary: &str,
-    details_label: &str,
-    expanded: bool,
-    theme: &Theme,
-    weak: &gpui::WeakEntity<TranscriptView>,
-) -> Button {
-    let id = format!("transcript-{id_prefix}-toggle-{}", key.suffix());
-    Button::new(id.clone())
-        .debug_selector(move || id.clone())
-        .label(summary.to_owned())
-        .accessibility_label(format!(
-            "{} {details_label} for {summary}",
-            if expanded { "Hide" } else { "Show" },
-        ))
-        .small()
-        .ghost()
-        .toggled(expanded)
-        .selected(expanded)
-        .when(expanded, |button| button.bg(theme.selected))
-        .font_family("monospace")
-        .on_click({
-            let weak = weak.clone();
-            move |event, _, cx| {
-                let _ = weak.update(cx, |this, cx| {
-                    if event.click_count() == 0 {
-                        return;
-                    }
-                    let was_expanded = this.expanded_message_details.contains(&key);
-                    if was_expanded {
-                        this.expanded_message_details.remove(&key);
-                    } else {
-                        this.expanded_message_details.insert(key);
-                    }
-                    cx.notify();
-                });
-            }
-        })
-}
-
-fn render_inbox_question_details(
-    result: &InboxQuestionTranscript,
-    expanded: bool,
-    theme: &Theme,
-) -> gpui::Div {
-    let mut content = div().w_full();
-    if expanded {
-        content = content.child(
-            div()
-                .w_full()
-                .rounded(px(crate::theme::CONTROL_RADIUS))
-                .bg(theme.raised)
-                .px(px(crate::theme::spacing::MD))
-                .py(px(crate::theme::spacing::SM))
-                .font_family("monospace")
-                .text_size(px(crate::theme::META_SIZE))
-                .text_color(theme.text)
-                .child(result.details.clone()),
-        );
-    }
-    content
-}
-
-fn render_research_result_details(
-    result: &ResearchTranscript,
-    expanded: bool,
-    theme: &Theme,
-) -> gpui::Div {
-    let details = &result.details;
-    let mut content = div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(crate::theme::spacing::XS));
-    if expanded {
-        for (index, line) in details.iter().enumerate() {
-            content = content.child(
-                div()
-                    .w_full()
-                    .text_size(px(if index == 0 {
-                        crate::theme::BODY_SIZE
-                    } else {
-                        crate::theme::META_SIZE
-                    }))
-                    .text_color(if index == 0 {
-                        theme.text
-                    } else {
-                        theme.text_muted
-                    })
-                    .child(line.clone()),
-            );
-        }
-    }
-    content
 }
 
 fn render_message_content(
