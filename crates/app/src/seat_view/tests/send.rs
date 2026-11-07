@@ -350,14 +350,11 @@ struct BlockingSeatProvider {
 
 struct ActiveStreamDrop {
     cancelled_streams: Arc<AtomicUsize>,
-    completed: bool,
 }
 
 impl Drop for ActiveStreamDrop {
     fn drop(&mut self) {
-        if !self.completed {
-            self.cancelled_streams.fetch_add(1, Ordering::SeqCst);
-        }
+        self.cancelled_streams.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -375,13 +372,9 @@ impl Provider for BlockingSeatProvider {
         let cancelled_streams = self.cancelled_streams.clone();
         Box::pin(async move {
             let response = stream::once(async move {
-                let mut stream_drop = ActiveStreamDrop {
-                    cancelled_streams,
-                    completed: false,
-                };
+                let _stream_drop = ActiveStreamDrop { cancelled_streams };
                 started.notify_one();
                 std::future::pending::<()>().await;
-                stream_drop.completed = true;
                 Ok(ProviderEvent::Completed)
             });
             Ok(Box::pin(response) as ProviderStream)
@@ -404,6 +397,10 @@ fn seat_stop_test_route() -> Route {
 }
 
 #[gpui::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "This verifies the Stop control cancels an in-flight provider stream and clears the active run."
+)]
 async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(gpui_kit::init);
@@ -539,12 +536,12 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
         SeatViewFocusHarness { view }
     });
     let view = window.update(|_, cx| harness.read(cx).view.clone());
-    test_cx.update(|window, cx| window.draw(cx).clear(cx));
-    let stop_bounds = test_cx
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let stop_bounds = window
         .debug_bounds("seat-view-stop-run")
         .expect("an active seat run exposes its Stop control");
-    test_cx.simulate_click(stop_bounds.center(), Modifiers::default());
-    test_cx
+    window.simulate_click(stop_bounds.center(), Modifiers::default());
+    window
         .condition(&view, |_, _| cancelled_streams.load(Ordering::SeqCst) == 1)
         .await;
 
@@ -553,7 +550,10 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
         .block_on(runtime.seat_view_snapshot(project, 10))
         .unwrap();
     assert!(matches!(
-        stopped.seats[0].current_run,
+        &stopped.seats[0].current_run,
         ViewAvailability::Available(None)
     ));
+    tokio_runtime
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
 }
