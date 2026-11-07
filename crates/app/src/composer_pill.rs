@@ -406,19 +406,20 @@ impl ComposerPill {
         label: String,
         icon: IconName,
         handler: Option<Listener>,
-        accessibility_label: Option<String>,
         focus: Option<&FocusHandle>,
         window: &Window,
         theme: &Theme,
     ) -> impl IntoElement {
         if let Some(handler) = handler {
+            let accessibility_label = label
+                .strip_prefix("Seat · ")
+                .map(|name| format!("Seat, {name}"))
+                .unwrap_or_else(|| format!("Choose {label}"));
             let visible_label = crate::format::ellipsize(&label, CHIP_LABEL_MAX_CHARS);
             let key_handler = handler.clone();
             let button = Button::new(id.clone())
                 .accessibility_id(id)
-                .accessibility_label(
-                    accessibility_label.unwrap_or_else(|| format!("Choose {label}")),
-                )
+                .accessibility_label(accessibility_label)
                 .icon(icon)
                 .label(visible_label)
                 .small()
@@ -718,22 +719,17 @@ impl ComposerPill {
                     project,
                     IconName::Folder,
                     project_handler,
-                    None,
                     project_focus,
                     window,
                     theme,
                 ))
             })
             .when_some(self.props.seat.clone(), |this, seat| {
-                let accessibility_label = seat
-                    .strip_prefix("Seat · ")
-                    .map(|name| format!("Seat, {name}"));
                 this.child(div().flex_shrink_0().child(Self::chip(
                     id("seat"),
                     seat,
                     IconName::User,
                     seat_handler,
-                    accessibility_label,
                     seat_focus,
                     window,
                     theme,
@@ -748,7 +744,6 @@ impl ComposerPill {
                     self.props.model.clone(),
                     IconName::Cpu,
                     model_handler,
-                    None,
                     None,
                     window,
                     theme,
@@ -1447,6 +1442,7 @@ impl ComposerPill {
     fn input_surface(
         &self,
         editor_height: gpui::Pixels,
+        title: Option<gpui::AnyElement>,
         voice_busy: bool,
         rendered_voice_state: VoiceControlState,
         composer_focus_active: bool,
@@ -1479,6 +1475,7 @@ impl ComposerPill {
             .bg(theme.raised)
             .shadow_lg()
             .text_color(theme.text)
+            .when_some(title, gpui::ParentElement::child)
             .child(
                 Textarea::new(&self.props.editor)
                     .appearance(false)
@@ -1497,7 +1494,6 @@ impl ComposerPill {
     fn composer_container(
         &self,
         recovery_notice: Option<gpui::AnyElement>,
-        title: Option<gpui::AnyElement>,
         pill: impl IntoElement,
         examples: Vec<gpui::AnyElement>,
         focus_order: Vec<FocusHandle>,
@@ -1510,7 +1506,6 @@ impl ComposerPill {
             .flex()
             .flex_col()
             .gap(px(spacing::XS))
-            .when_some(title, gpui::ParentElement::child)
             .when_some(recovery_notice, gpui::ParentElement::child)
             .child(pill)
             .when(!examples.is_empty(), |this| {
@@ -1593,6 +1588,7 @@ impl RenderOnce for ComposerPill {
         let examples = self.example_buttons(examples_visible, examples_interactive, window, &theme);
         let mut pill = self.input_surface(
             editor_height,
+            title,
             voice_busy,
             rendered_voice_state,
             composer_focus_active,
@@ -1617,7 +1613,7 @@ impl RenderOnce for ComposerPill {
         if let Some(handler) = self.handlers.key_down.clone() {
             pill = pill.on_key_down(move |event, window, cx| handler(event, window, cx));
         }
-        self.composer_container(recovery_notice, title, pill, examples, focus_order)
+        self.composer_container(recovery_notice, pill, examples, focus_order)
     }
 }
 
