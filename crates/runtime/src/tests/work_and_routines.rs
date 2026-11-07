@@ -296,13 +296,9 @@ async fn scheduled_routine_admission_replays_the_same_work_after_advancing_its_d
         .await
         .unwrap();
 
-    assert!(first.newly_created);
-    assert!(!replay.newly_created);
-    assert_eq!(first.command_id, replay.command_id);
-    assert_eq!(first.receipt, replay.receipt);
-    assert_eq!(first.occurrence.id, replay.occurrence.id);
-    assert!(first.occurrence.task.is_some());
-    assert!(first.occurrence.wake.is_some());
+    assert_eq!(first.id, replay.id);
+    assert!(first.task.is_some());
+    assert!(first.wake.is_some());
     assert_eq!(
         runtime
             .routine(project, routine)
