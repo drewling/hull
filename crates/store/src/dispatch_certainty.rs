@@ -1,15 +1,14 @@
 use super::{
     Actor, AggregateId, AttemptId, CommandId, CommitReceipt, DomainEvent, RunId, SeatId, Store,
     StoreError, TransactionBehavior, append_event, load_run_context, next_aggregate_version,
-    payload_hash, replay_receipt, save_receipt, validate_run_attempt_owner,
+    validate_run_attempt_owner,
 };
 use rusqlite::params;
 
 impl Store {
     /// Durably marks a provider invocation uncertain before Runtime calls the provider.
     ///
-    /// Each provider invocation uses its own command ID. An exact replay returns the prior receipt;
-    /// a distinct invocation can only preserve or increase the certainty marker.
+    /// Each invocation records the current attempt's possible dispatch.
     ///
     /// # Errors
     /// Returns an error if the owner does not match the run, the attempt is not running, or the transaction
@@ -21,14 +20,9 @@ impl Store {
         attempt: AttemptId,
         owner: SeatId,
     ) -> Result<CommitReceipt, StoreError> {
-        let input_hash = payload_hash("provider_dispatch_possible.v2", &(run, attempt, owner))?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &input_hash)? {
-                transaction.commit()?;
-                return Ok(receipt);
-            }
             validate_run_attempt_owner(&transaction, run, attempt, owner)?;
             let context = load_run_context(&transaction, run)?;
             let updated = transaction.execute(
@@ -55,7 +49,6 @@ impl Store {
                 task: Some(context.task),
                 queue_item: None,
             };
-            save_receipt(&transaction, &input_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })

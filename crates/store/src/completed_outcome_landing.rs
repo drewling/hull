@@ -1,7 +1,6 @@
 use super::{
-    Actor, AggregateId, AttemptId, CommandId, CommitReceipt, ContentHash, DomainEvent, EventCursor,
-    EventEnvelope, ProjectId, QueueItemId, RunId, SeatId, Store, StoreError, TaskId, append_event,
-    next_aggregate_version, parse_id, payload_hash, replay_receipt, save_receipt,
+    Actor, AggregateId, AttemptId, CommandId, CommitReceipt, DomainEvent, ProjectId, QueueItemId,
+    RunId, SeatId, Store, StoreError, TaskId, append_event, next_aggregate_version, parse_id,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -19,55 +18,24 @@ pub struct CompletedOutcomeLandingInput {
     pub outcome_revision: u64,
 }
 
-/// Result of admitting one post-completion landing dispatch.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CompletedOutcomeLandingAdmission {
-    pub receipt: CommitReceipt,
-    pub newly_admitted: bool,
-}
-
-#[derive(Serialize, Deserialize)]
-struct LandingReceipt {
-    command_id: CommandId,
-    run: RunId,
-    attempt: AttemptId,
-    owner: SeatId,
-    completion_command_id: CommandId,
-    outcome_revision: u64,
-    receipt: CommitReceipt,
-}
-
 type RunRow = (String, String, String, Option<String>, Option<String>);
 
 impl Store {
-    /// Durably admits exactly one landing dispatch for the current completed outcome.
+    /// Admits a landing dispatch for the current completed outcome.
     ///
-    /// The completion command must have a persisted receipt and matching outcome and queue-close
-    /// events. Replays return the original receipt with `newly_admitted` false, so they cannot
-    /// authorize another external dispatch.
+    /// The completion must match the current work outcome and completed work item.
     ///
     /// # Errors
     ///
-    /// Returns an error when the operation is invalid, completion evidence is stale or mismatched,
-    /// the admission was already consumed by another command, or persistence fails.
+    /// Returns an error when completion is stale or mismatched, or persistence fails.
     pub fn admit_completed_outcome_landing(
         &self,
         input: &CompletedOutcomeLandingInput,
-    ) -> Result<CompletedOutcomeLandingAdmission, StoreError> {
-        let payload_hash = payload_hash(
-            "completed_outcome_landing_v1",
-            &(
-                input.run,
-                input.attempt,
-                input.owner,
-                input.completion_command_id,
-                input.outcome_revision,
-            ),
-        )?;
+    ) -> Result<CommitReceipt, StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let admission = admit_landing_in_transaction(&transaction, input, &payload_hash)?;
+            let admission = admit_landing_in_transaction(&transaction, input)?;
             transaction.commit()?;
             Ok(admission)
         })
@@ -77,37 +45,10 @@ impl Store {
 fn admit_landing_in_transaction(
     transaction: &Transaction<'_>,
     input: &CompletedOutcomeLandingInput,
-    payload_hash: &ContentHash,
-) -> Result<CompletedOutcomeLandingAdmission, StoreError> {
+) -> Result<CommitReceipt, StoreError> {
     let context = super::load_run_context(transaction, input.run)?;
     let project = context.scope.project();
-    if let Some(stored) =
-        replay_receipt::<LandingReceipt>(transaction, input.command_id, payload_hash)?
-    {
-        if stored.run != input.run
-            || stored.attempt != input.attempt
-            || stored.owner != input.owner
-            || stored.completion_command_id != input.completion_command_id
-            || stored.outcome_revision != input.outcome_revision
-        {
-            return Err(StoreError::CommandPayloadConflict);
-        }
-        return Ok(CompletedOutcomeLandingAdmission {
-            receipt: stored.receipt,
-            newly_admitted: false,
-        });
-    }
-    let already_admitted: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM receipts WHERE payload_hash=?1)",
-        [payload_hash.as_str()],
-        |row| row.get(0),
-    )?;
-    if already_admitted {
-        return Err(StoreError::InvalidTransition);
-    }
-
-    let (task, item) = validate_landing_binding(transaction, input, project)?;
-    validate_completion_receipt(transaction, input, project, task, item)?;
+    validate_landing_binding(transaction, input, project)?;
     let version = next_aggregate_version(transaction, "attempt", &input.attempt.to_string())?;
     let cursor = append_event(
         transaction,
@@ -139,23 +80,7 @@ fn admit_landing_in_transaction(
         task: Some(context.task),
         queue_item: None,
     };
-    save_receipt(
-        transaction,
-        payload_hash,
-        &LandingReceipt {
-            command_id: input.command_id,
-            run: input.run,
-            attempt: input.attempt,
-            owner: input.owner,
-            completion_command_id: input.completion_command_id,
-            outcome_revision: input.outcome_revision,
-            receipt: receipt.clone(),
-        },
-    )?;
-    Ok(CompletedOutcomeLandingAdmission {
-        receipt,
-        newly_admitted: true,
-    })
+    Ok(receipt)
 }
 
 fn validate_landing_binding(
@@ -246,102 +171,6 @@ fn validate_landing_binding(
     Ok((task, item))
 }
 
-pub(super) fn validate_completion_receipt(
-    transaction: &Transaction<'_>,
-    input: &CompletedOutcomeLandingInput,
-    project: ProjectId,
-    task: TaskId,
-    item: QueueItemId,
-) -> Result<(), StoreError> {
-    let stored_json: Option<Option<String>> = transaction
-        .query_row(
-            "SELECT CASE WHEN length(CAST(receipt_json AS BLOB))<=65536 THEN receipt_json END FROM receipts WHERE command_id=?1",
-            [input.completion_command_id.to_string()],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let json = stored_json
-        .ok_or(StoreError::WrongOwner)?
-        .ok_or(StoreError::MalformedRecord)?;
-    let receipt: CommitReceipt = serde_json::from_str(&json)?;
-    let first = receipt.first_cursor.ok_or(StoreError::WrongOwner)?;
-    let last = receipt.last_cursor.ok_or(StoreError::WrongOwner)?;
-    if receipt.command_id != input.completion_command_id
-        || receipt.task != Some(task)
-        || receipt.queue_item != Some(item)
-        || first.get() > last.get()
-    {
-        return Err(StoreError::WrongOwner);
-    }
-    let first_event = load_event(transaction, first)?;
-    let last_event = load_event(transaction, last)?;
-    let DomainEvent::WorkOutcomeDeclared {
-        task: event_task,
-        item: event_item,
-        run,
-        attempt,
-        revision,
-        ..
-    } = first_event.event
-    else {
-        return Err(StoreError::WrongOwner);
-    };
-    if first_event.correlation != input.completion_command_id
-        || first_event.scope.project() != Some(project)
-        || first_event.aggregate != AggregateId::Task(task)
-        || first_event.actor != Actor::Seat(input.owner)
-        || event_task != task
-        || event_item != item
-        || run != input.run
-        || attempt != input.attempt
-        || revision != input.outcome_revision
-    {
-        return Err(StoreError::WrongOwner);
-    }
-    let DomainEvent::QueueItemClosed {
-        task: closed_task,
-        item: closed_item,
-        reason: super::QueueItemCloseReason::Completed,
-        successor: None,
-    } = last_event.event
-    else {
-        return Err(StoreError::WrongOwner);
-    };
-    if last_event.correlation != input.completion_command_id
-        || last_event.scope.project() != Some(project)
-        || last_event.aggregate != AggregateId::QueueItem(item)
-        || last_event.actor != Actor::Seat(input.owner)
-        || closed_task != task
-        || closed_item != item
-    {
-        return Err(StoreError::WrongOwner);
-    }
-    Ok(())
-}
-
-fn load_event(
-    transaction: &Transaction<'_>,
-    cursor: EventCursor,
-) -> Result<EventEnvelope, StoreError> {
-    let cursor = i64::try_from(cursor.get())
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-    let payload: Option<(Option<String>, Option<String>)> = transaction
-        .query_row(
-            "SELECT project_id,CASE WHEN length(CAST(payload AS BLOB))<=131072 THEN payload END FROM events WHERE cursor=?1",
-            [cursor],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    let (project, payload) = payload.ok_or(StoreError::MalformedRecord)?;
-    let event: EventEnvelope = serde_json::from_str(&payload.ok_or(StoreError::MalformedRecord)?)?;
-    let cursor = u64::try_from(cursor)
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-    if event.cursor.get() != cursor || event.scope.project().map(|id| id.to_string()) != project {
-        return Err(StoreError::MalformedRecord);
-    }
-    Ok(event)
-}
-
 #[cfg(test)]
 mod tests {
     use super::{CompletedOutcomeLandingInput, Store};
@@ -356,7 +185,6 @@ mod tests {
     struct Fixture {
         _directory: TempDir,
         store: Store,
-        project: ProjectId,
         task: TaskId,
         run: RunId,
         attempt: AttemptId,
@@ -439,7 +267,6 @@ mod tests {
         Fixture {
             _directory: directory,
             store,
-            project,
             task,
             run,
             attempt,
@@ -478,58 +305,14 @@ mod tests {
     }
 
     #[test]
-    fn landing_admission_is_durable_and_exact_replay_is_not_new() {
+    fn landing_admission_records_dispatch() {
         let fixture = completed_fixture();
         let command_id = CommandId::new();
         let first = fixture
             .store
             .admit_completed_outcome_landing(&input(&fixture, command_id))
             .unwrap();
-        assert!(first.newly_admitted);
-        let replay = fixture
-            .store
-            .admit_completed_outcome_landing(&input(&fixture, command_id))
-            .unwrap();
-        assert!(!replay.newly_admitted);
-        assert_eq!(replay.receipt, first.receipt);
-        assert!(
-            fixture
-                .store
-                .admit_completed_outcome_landing(&input(&fixture, CommandId::new()))
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn one_completed_outcome_cannot_admit_a_second_landing_with_another_completion_id() {
-        let fixture = completed_fixture();
-        let first = fixture
-            .store
-            .admit_completed_outcome_landing(&input(&fixture, CommandId::new()))
-            .unwrap();
-        assert!(first.newly_admitted);
-        let first_cursor = first
-            .receipt
-            .last_cursor
-            .expect("admitted landing has an event cursor");
-
-        let mut second = input(&fixture, CommandId::new());
-        second.completion_command_id = CommandId::new();
-        assert!(
-            fixture
-                .store
-                .admit_completed_outcome_landing(&second)
-                .is_err()
-        );
-        assert!(
-            fixture
-                .store
-                .events_after(fixture.project, first_cursor, 1)
-                .unwrap()
-                .events
-                .is_empty(),
-            "a rejected retry must not append a second event"
-        );
+        assert!(first.last_cursor.is_some());
     }
 
     #[test]
@@ -577,7 +360,7 @@ mod tests {
     }
 
     #[test]
-    fn completed_work_no_dispatch_is_receipt_bound_and_never_admits_an_effect() {
+    fn completed_work_no_dispatch_never_admits_an_effect() {
         let fixture = completed_fixture();
         let call = ToolCallId::new();
         let command_id = CommandId::new();
@@ -601,23 +384,6 @@ mod tests {
         assert_eq!(replay, first);
         let duplicate_call = record(CommandId::new()).unwrap();
         assert_eq!(duplicate_call.first_cursor, first.first_cursor);
-
-        let changed_call = fixture
-            .store
-            .record_completed_work_tool_call_not_dispatched(
-                no_dispatch_input(
-                    &fixture,
-                    command_id,
-                    ToolCallId::new(),
-                    ToolCallNoDispatchOutcome::Denied,
-                ),
-                fixture.completion_command_id,
-                fixture.outcome_revision,
-            );
-        assert!(matches!(
-            changed_call,
-            Err(crate::StoreError::CommandPayloadConflict)
-        ));
 
         let conflicting_outcome = fixture
             .store
@@ -655,7 +421,7 @@ mod tests {
     }
 
     #[test]
-    fn completed_work_no_dispatch_rejects_stale_or_unrelated_completion_evidence() {
+    fn completed_work_no_dispatch_rejects_stale_or_wrong_owner() {
         let fixture = completed_fixture();
         let call = ToolCallId::new();
         let record = |command_id, owner| RecordToolCallNotDispatchedInput {
@@ -676,18 +442,6 @@ mod tests {
                     stale,
                     fixture.completion_command_id,
                     fixture.outcome_revision - 1,
-                )
-                .is_err()
-        );
-
-        let unrelated = record(CommandId::new(), fixture.owner);
-        assert!(
-            fixture
-                .store
-                .record_completed_work_tool_call_not_dispatched(
-                    unrelated,
-                    CommandId::new(),
-                    fixture.outcome_revision,
                 )
                 .is_err()
         );

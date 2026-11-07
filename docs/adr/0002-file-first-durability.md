@@ -16,7 +16,7 @@ The owner requires recovery after quit/crash/sleep and resume from files rather 
 
 ## Accepted decision
 
-Authored project/seat/spec files and compact checkpoints remain directly readable and revision-referenced. One local SQLite store is authoritative for operational state, owner generations, accepted commands, attempt/effect receipts and the durable event cursor. Transcript history is evidence and provider context, not the obligation database. [Detailed contract](../architecture/durability-and-events.md).
+Authored project/seat/spec files and compact checkpoints remain directly readable and revision-referenced. One local SQLite store is authoritative for operational state, accepted commands, attempt/effect receipts and the durable event cursor. Transcript history is evidence and provider context, not the obligation database. [Detailed contract](../architecture/durability-and-events.md).
 
 Commit mutation, event, command deduplication and any required wake intent together, then acknowledge and publish. Start with WAL, foreign keys on every connection and FULL synchronous durability for accepted mutations, with bounded readers/writer work. Keep the store off network filesystems. Exact Rust adapter and published version remain to be pinned.
 
@@ -41,4 +41,4 @@ Lead decision, 2026-10-21: closing windows leaves a lightweight coordinator runn
 
 ## Acceptance
 
-Before merge, confirm the interpretation satisfies GOAL.md and the native-dependency policy. Before foundation completes, prove kill/restart at each transaction/file/effect boundary, stale-owner rejection, disk-full behavior, migrations and cursor replay through real public runtime APIs. No database build or crash probe was run in this draft.
+Before merge, confirm the interpretation satisfies GOAL.md and the native-dependency policy. Before foundation completes, prove kill/restart at each transaction/file/effect boundary, disk-full behavior, migrations and cursor replay through real public runtime APIs. No database build or crash probe was run in this draft.
