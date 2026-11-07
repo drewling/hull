@@ -4,7 +4,6 @@ use super::{
     Timestamp, append_event, current_cursor, next_aggregate_version, timestamp_text,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
-use serde::{Deserialize, Serialize};
 
 pub(super) fn initialize_seat_lifecycle(
     transaction: &Transaction<'_>,
