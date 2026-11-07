@@ -260,7 +260,7 @@ fn loop_stop_input(
         run,
         attempt,
         reason: RunStopReason::LoopDetected,
-        fence,
+        owner: fence.seat,
         decision: DecisionRequest {
             id: DecisionId::new(),
             revision: DecisionRevision::FIRST,

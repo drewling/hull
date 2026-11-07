@@ -184,7 +184,7 @@ fn seed_decision(
         .create_decision(CreateDecisionInput {
             command_id: CommandId::new(),
             actor: Actor::Seat(requester),
-            fence,
+            owner: fence.seat,
             request,
         })
         .unwrap();
@@ -194,7 +194,7 @@ fn seed_decision(
             decision,
             expected_revision: DecisionRevision::FIRST,
             actor: Actor::Seat(requester),
-            fence: Some(fence),
+            owner: Some(fence.seat),
             user_override_reason: None,
         })
         .unwrap();
@@ -226,7 +226,7 @@ fn answer_decision(
                 proposal: None,
                 note: None,
             },
-            fence: None,
+            owner: None,
             continuation_wake: None,
         })
         .unwrap();
@@ -350,11 +350,11 @@ fn interrupt_briefing_run(store: &Store, run: RunId, attempt: AttemptId, fence: 
             run,
             attempt,
             AttemptState::Interrupted,
-            fence,
+            fence.seat,
         )
         .unwrap();
     store
-        .transition_run(CommandId::new(), run, RunState::Interrupted, fence)
+        .transition_run(CommandId::new(), run, RunState::Interrupted, fence.seat)
         .unwrap();
 }
 
@@ -440,11 +440,16 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
             failed_run,
             failed_attempt,
             AttemptState::Failed,
-            failed_fence,
+            failed_fence.seat,
         )
         .unwrap();
     let failed_receipt = store
-        .transition_run(CommandId::new(), failed_run, RunState::Failed, failed_fence)
+        .transition_run(
+            CommandId::new(),
+            failed_run,
+            RunState::Failed,
+            failed_fence.seat,
+        )
         .unwrap();
     let (
         _interrupted_task,
@@ -459,7 +464,7 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
             interrupted_run,
             interrupted_attempt,
             AttemptState::Interrupted,
-            interrupted_fence,
+            interrupted_fence.seat,
         )
         .unwrap();
     let interrupted_receipt = store
@@ -467,7 +472,7 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
             CommandId::new(),
             interrupted_run,
             RunState::Interrupted,
-            interrupted_fence,
+            interrupted_fence.seat,
         )
         .unwrap();
 
@@ -663,7 +668,7 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
     );
 
     assert!(matches!(
-        store.transition_run(CommandId::new(), run, RunState::Completed, fence,),
+        store.transition_run(CommandId::new(), run, RunState::Completed, fence.seat,),
         Err(StoreError::InvalidTransition)
     ));
     store
@@ -672,11 +677,11 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
             run,
             attempt,
             AttemptState::Completed,
-            fence,
+            fence.seat,
         )
         .unwrap();
     let error = store
-        .transition_run(CommandId::new(), run, RunState::Completed, fence)
+        .transition_run(CommandId::new(), run, RunState::Completed, fence.seat)
         .expect_err("unsettled completion effect must prevent run terminalization");
     assert!(matches!(error, StoreError::InvalidTransition), "{error:?}");
     store
@@ -688,7 +693,7 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
         )
         .unwrap();
     store
-        .transition_run(CommandId::new(), run, RunState::Completed, fence)
+        .transition_run(CommandId::new(), run, RunState::Completed, fence.seat)
         .unwrap();
 
     store
