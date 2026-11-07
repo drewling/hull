@@ -62,10 +62,9 @@ fn contextual_handoff_rejects_unattached_refs_and_persists_exact_context_across_
         .unwrap();
     let (task, source) = create_work(&store, project, owner);
     let successor = QueueItemId::new();
-    let fence = owner_fence(&store, project, owner);
     let attached = artifact("evidence/result.md", b"result bytes");
     store
-        .attach_work_evidence(CommandId::new(), task, source, 1, fence, attached.clone())
+        .attach_work_evidence(CommandId::new(), task, source, 1, owner, attached.clone())
         .unwrap();
 
     let context = WorkHandoffContext {
