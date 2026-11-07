@@ -316,7 +316,7 @@ mod tests {
                 execution: ExecutionState::Active,
                 quiescence: hull_core::QuiescenceState::Quiescent,
                 control_revision: ViewAvailability::Available(0),
-                held_delivery_count: ViewAvailability::Available(0),
+                held_delivery_count: ViewAvailability::Unsupported,
                 reason: None,
             },
         }
