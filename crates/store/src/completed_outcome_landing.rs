@@ -439,7 +439,7 @@ mod tests {
                 run,
                 attempt,
                 1,
-                fence,
+                fence.seat,
                 "Done".into(),
                 Vec::new(),
             )
