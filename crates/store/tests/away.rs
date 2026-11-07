@@ -84,7 +84,7 @@ fn complete_work(
             task,
             item,
             1,
-            fence,
+            fence.seat,
             vec![evidence.clone()],
         )
         .unwrap();
@@ -617,7 +617,14 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
         media_type: Some("text/plain".to_owned()),
     };
     store
-        .attach_work_evidence(CommandId::new(), task, item, 1, fence, artifact.clone())
+        .attach_work_evidence(
+            CommandId::new(),
+            task,
+            item,
+            1,
+            fence.seat,
+            artifact.clone(),
+        )
         .unwrap();
 
     let declaration = CommandId::new();
