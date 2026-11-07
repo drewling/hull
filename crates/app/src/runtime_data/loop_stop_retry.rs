@@ -56,7 +56,7 @@ impl RuntimeProjectData {
     }
 
     /// Preserve the full request after an uncertain outcome. Dropping the waiter does not cancel
-    /// the Runtime task.
+    /// the Runtime task, and successful submission is not a decision answer or run completion.
     pub async fn retry_loop_stop(
         &self,
         request: RetryStoppedDecision,
