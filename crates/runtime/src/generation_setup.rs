@@ -2,13 +2,12 @@ use crate::{
     Capability, DEFAULT_STARTUP_RECOVERY_LIMIT, ProviderRegistration, Route, RouteId,
     RouteRegistry, Runtime, RuntimeError, ToolDispatchMode,
 };
-use hull_core::{AttemptId, RunId, Scope};
+use hull_core::{AttemptId, Scope};
 use std::collections::HashSet;
 
 type CandidateRoute = (AttemptId, Route, ProviderRegistration);
 
 pub(super) struct RoutePreparationInput<'a> {
-    pub(super) run: RunId,
     pub(super) attempt: AttemptId,
     pub(super) scope: &'a Scope,
     pub(super) route_id: &'a RouteId,

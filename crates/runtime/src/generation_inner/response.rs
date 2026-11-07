@@ -4,7 +4,7 @@ use super::{
 };
 use crate::provider_stream::ProviderTurn;
 use crate::turn_loop;
-use hull_core::{AttemptId, OwnerFence, ProjectId, RunContext, RunId, SeatId, Timestamp};
+use hull_core::{AttemptId, ProjectId, RunContext, RunId, SeatId, Timestamp};
 use tokio_util::sync::CancellationToken;
 
 pub(super) struct ProviderResponseInput<'a> {
@@ -18,8 +18,6 @@ pub(super) struct ProviderResponseInput<'a> {
     pub(super) attempt: AttemptId,
     pub(super) context: &'a RunContext,
     pub(super) owner: SeatId,
-    pub(super) fence: OwnerFence,
-    pub(super) operation_ref: ProjectId,
     pub(super) cancellation: &'a CancellationToken,
 }
 
@@ -60,8 +58,6 @@ pub(super) async fn run(
         attempt,
         context,
         owner,
-        fence,
-        operation_ref: _,
         cancellation,
     } = input;
     let ProviderResponseState {
@@ -132,13 +128,12 @@ pub(super) async fn run(
     {
         let control_project = project;
         let control_seat = owner;
-        let generation = fence.generation;
         let now = Timestamp::from_utc(chrono::Utc::now());
         let human_has_control = runtime
             .store_call(move |store| {
                 store
                     .human_control_lease(control_project, control_seat, now)
-                    .map(|lease| lease.is_some_and(|lease| lease.generation == generation))
+                    .map(|lease| lease.is_some())
             })
             .await?;
         if human_has_control {
