@@ -8,7 +8,7 @@ Hull is a highly autonomous team on the user's own machine. One app-wide autonom
 
 Seats work inside their project and on the machine without per-action approval. Reading, editing, running shell commands and using configured MCP tools are normal work. Keep the existing project-root checks for project-scoped file tools. This direction does not remove path containment or silently expand one project's file tool into another project's root.
 
-New tools reuse the one-switch contract and existing project-root, cancellation and secret-safety checks, with no per-tool approval gate.
+New tools reuse the one-switch contract and existing project-root, cancellation and secret-safety checks, and add no other gates.
 
 ## No approval gate
 
