@@ -1,4 +1,4 @@
-use super::{CommitReceipt, StoreError, current_cursor, replay_receipt, save_receipt};
+use super::{CommitReceipt, StoreError, current_cursor};
 use hull_core::{
     Actor, AggregateId, AttemptState, CommandId, DomainEvent, EventCursor, EventEnvelope,
     EvidenceCursor, EvidenceEpisode, EvidenceTrust, JournalScope, LearningControls, ModelScope,
@@ -480,36 +480,6 @@ fn empty_receipt(command_id: CommandId) -> super::CommitReceipt {
         task: None,
         queue_item: None,
     }
-}
-
-fn record_evidence_hash(
-    input: &RecordEvidenceInput,
-) -> Result<hull_core::ContentHash, super::StoreError> {
-    super::payload_hash("record_user_model_evidence", input)
-}
-
-fn correct_evidence_hash(
-    input: &CorrectUserModelEvidenceInput,
-) -> Result<hull_core::ContentHash, super::StoreError> {
-    super::payload_hash("correct_user_model_evidence", input)
-}
-
-fn controls_hash(
-    input: &SetLearningControlsInput,
-) -> Result<hull_core::ContentHash, super::StoreError> {
-    super::payload_hash("set_learning_controls", input)
-}
-
-fn replacement_hash(
-    input: &ReplaceUserModelInput,
-) -> Result<hull_core::ContentHash, super::StoreError> {
-    super::payload_hash("replace_user_model", input)
-}
-
-fn removal_hash(
-    input: &RemoveModelSourceInput,
-) -> Result<hull_core::ContentHash, super::StoreError> {
-    super::payload_hash("remove_model_source", input)
 }
 
 fn read_state_controls(
