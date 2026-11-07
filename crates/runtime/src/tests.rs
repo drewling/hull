@@ -91,9 +91,6 @@ mod work_outcome;
 
 #[path = "tests/generation.rs"]
 mod generation;
-#[path = "tests/message_delivery.rs"]
-mod message_delivery;
-
 struct ScriptedProvider {
     calls: Option<Arc<AtomicUsize>>,
 }

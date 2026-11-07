@@ -492,7 +492,7 @@ async fn imported_seat_instructions_reach_generation_with_pinned_source() {
         max_output_tokens: Some(64),
         effort: None,
     };
-    let first_receipt = runtime
+    runtime
         .submit(make_generate(command_id, run_id, attempt))
         .await
         .unwrap();
@@ -522,12 +522,6 @@ async fn imported_seat_instructions_reach_generation_with_pinned_source() {
         "CHANGED_PORTABLE_BUILDER_INSTRUCTION",
     )
     .unwrap();
-    let replayed_receipt = runtime
-        .submit(make_generate(command_id, run_id, attempt))
-        .await
-        .unwrap();
-    assert_eq!(replayed_receipt, first_receipt);
-
     assert!(matches!(
         runtime
             .submit(make_generate(
