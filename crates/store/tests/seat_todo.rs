@@ -275,7 +275,7 @@ fn store_rejects_oversized_todo_plan_without_changing_the_saved_revision() {
 }
 
 #[test]
-fn seat_todo_plan_survives_reopen_and_exact_retry_returns_current_projection() {
+fn seat_todo_plan_survives_reopen_and_rejects_a_stale_retry() {
     let fixture = fixture();
     let command = CommandId::new();
     let content = TodoPlanContent {
@@ -298,9 +298,10 @@ fn seat_todo_plan_survives_reopen_and_exact_retry_returns_current_projection() {
     .unwrap();
     assert_eq!(later.plan.revision, 2);
 
-    let replay = replace(&fixture, command, 0, content).unwrap();
-    assert_eq!(replay.receipt, first.receipt);
-    assert_eq!(replay.plan, later.plan);
+    assert!(matches!(
+        replace(&fixture, command, 0, content),
+        Err(StoreError::RevisionConflict)
+    ));
     drop(fixture.store);
 
     let reopened = Store::open(&fixture.database).unwrap();

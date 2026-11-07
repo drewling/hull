@@ -1,8 +1,7 @@
 use super::{
     Actor, AggregateId, CommandId, CommitReceipt, DomainEvent, ProjectId, Scope, SeatId,
     SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome, SeatModelTarget, SourceRevision,
-    Store, StoreError, TransactionBehavior, append_event, next_aggregate_version, payload_hash,
-    replay_receipt, save_receipt,
+    Store, StoreError, TransactionBehavior, append_event, next_aggregate_version,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -20,7 +19,7 @@ pub struct SeatModelAdmission {
     pub apply_pending: bool,
 }
 
-/// Original result of a seat model selection command, stable under command replay.
+/// Result of a seat model selection command.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SeatModelSelectionReceipt {
     pub receipt: CommitReceipt,
@@ -97,44 +96,12 @@ impl Store {
         })
     }
 
-    /// Replays an earlier seat model request without consulting current host route configuration.
-    ///
-    /// # Errors
-    /// Returns an error when the command ID was used with a different payload or the persisted
-    /// receipt cannot be decoded.
-    pub fn replay_seat_model_change(
-        &self,
-        command_id: CommandId,
-        project: ProjectId,
-        seat: SeatId,
-        expected_revision: u64,
-        target: &SeatModelTarget,
-    ) -> Result<Option<SeatModelSelectionReceipt>, StoreError> {
-        let command_hash = payload_hash(
-            "seat.model.selection.request.v1",
-            &(project, seat, expected_revision, target),
-        )?;
-        self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            let Some(receipt) =
-                replay_receipt::<CommitReceipt>(&transaction, command_id, &command_hash)?
-            else {
-                transaction.commit()?;
-                return Ok(None);
-            };
-            let selection = selection_from_command(&transaction, project, seat, command_id)?;
-            transaction.commit()?;
-            Ok(Some(SeatModelSelectionReceipt { receipt, selection }))
-        })
-    }
-
     /// Requests a route change with last-selection-wins semantics. A busy admitted turn stores
     /// the target as pending; an idle seat stores it as current for its next admission.
     ///
     /// # Errors
     /// Returns an error when the expected revision is stale, the
-    /// target is invalid, or the Store cannot persist the selection and its replay receipt.
+    /// target is invalid, or the Store cannot persist the selection.
     #[allow(clippy::too_many_lines)]
     pub fn request_seat_model_change(
         &self,
@@ -145,20 +112,9 @@ impl Store {
         target: SeatModelTarget,
     ) -> Result<SeatModelSelectionReceipt, StoreError> {
         validate_target(&target)?;
-        let command_hash = payload_hash(
-            "seat.model.selection.request.v1",
-            &(project, seat, expected_revision, &target),
-        )?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) =
-                replay_receipt::<CommitReceipt>(&transaction, command_id, &command_hash)?
-            {
-                let selection = selection_from_command(&transaction, project, seat, command_id)?;
-                transaction.commit()?;
-                return Ok(SeatModelSelectionReceipt { receipt, selection });
-            }
             validate_seat(&transaction, project, seat)?;
             let current = load_selection(&transaction, project, seat)?;
             if current.revision != expected_revision {
@@ -216,7 +172,6 @@ impl Store {
                 task: None,
                 queue_item: None,
             };
-            save_receipt(&transaction, &command_hash, &receipt)?;
             transaction.commit()?;
             Ok(SeatModelSelectionReceipt { receipt, selection })
         })
@@ -230,8 +185,7 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns an error if the target is invalid or the database transaction or receipt replay
-    /// fails.
+    /// Returns an error if the target is invalid or the database transaction fails.
     pub fn fail_pending_seat_model_change(
         &self,
         command_id: CommandId,
@@ -241,20 +195,9 @@ impl Store {
         target: &SeatModelTarget,
     ) -> Result<Option<SeatModelSelectionReceipt>, StoreError> {
         validate_target(target)?;
-        let command_hash = payload_hash(
-            "seat.model.selection.failed.v1",
-            &(project, seat, expected_revision, target),
-        )?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) =
-                replay_receipt::<CommitReceipt>(&transaction, command_id, &command_hash)?
-            {
-                let selection = selection_from_command(&transaction, project, seat, command_id)?;
-                transaction.commit()?;
-                return Ok(Some(SeatModelSelectionReceipt { receipt, selection }));
-            }
             validate_seat(&transaction, project, seat)?;
             let current = load_selection(&transaction, project, seat)?;
             if current.revision != expected_revision
@@ -296,7 +239,6 @@ impl Store {
                 task: None,
                 queue_item: None,
             };
-            save_receipt(&transaction, &command_hash, &receipt)?;
             transaction.commit()?;
             Ok(Some(SeatModelSelectionReceipt {
                 receipt,
@@ -343,55 +285,6 @@ fn load_selection(
         outcome: outcome
             .map(|text| serde_json::from_value(serde_json::Value::String(text)))
             .transpose()?,
-    })
-}
-
-fn selection_from_command(
-    transaction: &Transaction<'_>,
-    project: ProjectId,
-    seat: SeatId,
-    command_id: CommandId,
-) -> Result<SeatModelSelection, StoreError> {
-    let event_json: Option<String> = transaction
-        .query_row(
-            "SELECT payload FROM events
-             WHERE project_id=?1 AND json_extract(payload,'$.correlation')=?2
-               AND json_extract(payload,'$.aggregate.kind')='seat'
-               AND json_extract(payload,'$.aggregate.id')=?3
-               AND json_extract(payload,'$.event.kind')='seat_model_selection_changed'
-             ORDER BY cursor DESC LIMIT 1",
-            params![
-                project.to_string(),
-                command_id.to_string(),
-                seat.to_string()
-            ],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let Some(event_json) = event_json else {
-        return Err(StoreError::MalformedRecord);
-    };
-    let envelope: hull_core::EventEnvelope = serde_json::from_str(&event_json)?;
-    let DomainEvent::SeatModelSelectionChanged {
-        seat: event_seat,
-        revision,
-        current,
-        pending,
-        outcome,
-    } = envelope.event
-    else {
-        return Err(StoreError::MalformedRecord);
-    };
-    if event_seat != seat {
-        return Err(StoreError::MalformedRecord);
-    }
-    Ok(SeatModelSelection {
-        project,
-        seat,
-        revision,
-        current,
-        pending,
-        outcome: Some(outcome),
     })
 }
 

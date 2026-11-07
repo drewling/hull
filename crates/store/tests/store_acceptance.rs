@@ -45,15 +45,6 @@ fn test_owner_fence(
     .fence
 }
 
-fn test_release_owner(
-    store: &Store,
-    project: ProjectId,
-    fence: hull_core::OwnerFence,
-    holder: &str,
-) -> Result<(), StoreError> {
-    store.release_owner(project, fence, holder)
-}
-
 #[allow(clippy::too_many_arguments)]
 fn test_set_seat_lifecycle(
     store: &Store,

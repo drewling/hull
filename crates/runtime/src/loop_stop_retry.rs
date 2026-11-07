@@ -1,7 +1,7 @@
 use crate::{Runtime, RuntimeError, ToolDispatchMode, generation_payload};
-use hull_core::{AttemptId, CommandId, ContentHash, DecisionId, Message, ProjectId, RunState};
+use hull_core::{AttemptId, CommandId, DecisionId, Message, ProjectId, RunState};
 use hull_providers::{ProviderEffort, RouteId};
-use hull_store::{CommitReceipt, GeneratePayloadHashV1, StoreError};
+use hull_store::{CommitReceipt, StoreError};
 
 pub use hull_store::InterruptedRunDecisionLink;
 
@@ -33,48 +33,18 @@ impl Runtime {
             .await
     }
 
-    /// Retries the pinned stop through the ordinary fenced generation lifecycle.
+    /// Retries the pinned stop through the ordinary generation lifecycle.
     ///
-    /// An exact successful admission replays before current stop or provider configuration reads.
-    /// First admission checks the pin again atomically, so an old decision cannot retry a later stop.
+    /// Admission checks the pin atomically, so an old decision cannot retry a later stop.
     /// The returned receipt proves admission, not that work completed or the decision was resolved.
     /// # Errors
-    /// Returns a payload conflict for changed replay inputs, an invalid transition for a stale pin,
-    /// or the existing generation/admission errors. No decision is acknowledged by this method.
+    /// Returns an invalid transition for a stale pin or an existing generation/admission error.
+    /// No decision is acknowledged by this method.
     pub async fn retry_stopped_decision(
         &self,
         request: RetryStoppedDecision,
     ) -> Result<CommitReceipt, RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        let bytes = generation_payload::encode_decision_retry(
-            request.project,
-            &request.pin,
-            request.attempt,
-            &request.messages,
-            request.max_output_tokens,
-            request.effort,
-        )?;
-        let hash = GeneratePayloadHashV1(ContentHash::sha256(&bytes));
-        let command = request.command_id;
-        let replay_pin = request.pin.clone();
-        if let Some(replay) = self
-            .store_call(move |store| {
-                store.replay_generate_for_decision_with_dispatch_tracking(
-                    command,
-                    &hash,
-                    &replay_pin,
-                )
-            })
-            .await?
-        {
-            if replay.context.run != request.pin.run
-                || replay.attempt != request.attempt
-                || replay.context.scope.project() != request.project
-            {
-                return Err(StoreError::CommandPayloadConflict.into());
-            }
-            return Ok(replay.receipt);
-        }
         let input = self.prepare_decision_retry(request).await?;
         let run = input.run;
         let result = Box::pin(self.generate_inner(input)).await;
