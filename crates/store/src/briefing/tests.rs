@@ -378,7 +378,6 @@ fn decision_briefing_intersects_answer_event_pins_with_latest_metadata() {
             source_revision: None,
         })
         .unwrap();
-    let fence = acquire_test_owner(&store, project, requester, "decision-briefing-test");
     let interval = AwayIntervalId::new();
     store
         .set_presence(hull_core::SetPresenceInput {
@@ -450,7 +449,7 @@ fn decision_briefing_intersects_answer_event_pins_with_latest_metadata() {
         .create_decision(crate::CreateDecisionInput {
             command_id: CommandId::new(),
             actor: Actor::Seat(requester),
-            fence,
+            owner: requester,
             request,
         })
         .unwrap();
@@ -460,7 +459,7 @@ fn decision_briefing_intersects_answer_event_pins_with_latest_metadata() {
             decision,
             expected_revision: DecisionRevision::FIRST,
             actor: Actor::Seat(requester),
-            fence: Some(fence),
+            owner: Some(requester),
             user_override_reason: None,
         })
         .unwrap();
@@ -480,7 +479,7 @@ fn decision_briefing_intersects_answer_event_pins_with_latest_metadata() {
     store
         .answer_decision(crate::AnswerDecisionInput {
             answer,
-            fence: None,
+            owner: None,
             continuation_wake: None,
         })
         .unwrap();
