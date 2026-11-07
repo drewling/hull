@@ -1,38 +1,24 @@
 use super::{
-    EnsureNativeSeatInput, EnsureNativeSeatReceipt, SeatId, Store, StoreError,
-    StoredNativeSeatReceipt, Timestamp, TransactionBehavior, create_native_assistant,
-    ensure_project_active, params, parse_id, payload_hash, replay_receipt, save_receipt,
+    EnsureNativeSeatInput, EnsureNativeSeatReceipt, SeatId, Store, StoreError, Timestamp,
+    TransactionBehavior, create_native_assistant, ensure_project_active, params, parse_id,
 };
 use rusqlite::OptionalExtension;
 
 impl Store {
     /// Reuses the first project seat without an active run, or creates a native assistant.
-    /// Explicit selection is restricted to the requested seat. The request command ID is the
-    /// idempotency key, and the chosen seat remains in the receipt for replay.
+    /// Explicit selection is restricted to the requested seat. The request command ID identifies
+    /// the seat-created event when a native assistant is provisioned.
     ///
     /// # Errors
     /// Returns an error for an archived project, active human control, an explicit seat that is
-    /// missing or already running, a conflicting command receipt, or persistence failure.
+    /// missing or already running, or persistence failure.
     pub fn ensure_native_seat_for_start(
         &self,
         input: EnsureNativeSeatInput,
     ) -> Result<EnsureNativeSeatReceipt, StoreError> {
-        let hash = payload_hash(
-            "ensure_native_seat_for_start",
-            &(input.project, input.candidate, input.explicitly_selected),
-        )?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) =
-                replay_receipt::<StoredNativeSeatReceipt>(&transaction, input.command_id, &hash)?
-            {
-                return Ok(EnsureNativeSeatReceipt {
-                    command_id: receipt.command_id,
-                    seat: receipt.seat,
-                    created: receipt.created,
-                });
-            }
             ensure_project_active(&transaction, input.project)?;
             crate::ensure_no_project_human_control(&transaction, input.project, Timestamp::now())?;
 
@@ -59,8 +45,8 @@ impl Store {
             if input.explicitly_selected.is_some() && selected.is_none() {
                 return Err(StoreError::LifecycleBlocked);
             }
-            let (seat, created, cursor) = if let Some(seat) = selected {
-                (seat, false, None)
+            let (seat, created) = if let Some(seat) = selected {
+                (seat, false)
             } else {
                 create_native_assistant(
                     &transaction,
@@ -69,16 +55,6 @@ impl Store {
                     input.command_id,
                 )?
             };
-            let stored = StoredNativeSeatReceipt {
-                command_id: input.command_id,
-                first_cursor: cursor,
-                last_cursor: cursor,
-                task: None,
-                queue_item: None,
-                seat,
-                created,
-            };
-            save_receipt(&transaction, &hash, &stored)?;
             transaction.commit()?;
             Ok(EnsureNativeSeatReceipt {
                 command_id: input.command_id,
@@ -128,8 +104,7 @@ mod tests {
     }
 
     #[test]
-    fn start_observes_running_row_committed_while_immediate_transaction_waits_and_replays_receipt()
-    {
+    fn start_observes_running_row_committed_while_immediate_transaction_waits() {
         let directory = TempDir::new().unwrap();
         let database = directory.path().join("hull.sqlite3");
         let store = Store::open(&database).unwrap();
@@ -209,27 +184,6 @@ mod tests {
             2
         );
 
-        let changed = Connection::open(&database)
-            .unwrap()
-            .execute(
-                "UPDATE runs SET state='completed' WHERE id=?1 AND project_id=?2",
-                params![run.to_string(), project.to_string()],
-            )
-            .unwrap();
-        assert_eq!(changed, 1);
-        let replayed = store
-            .ensure_native_seat_for_start(EnsureNativeSeatInput {
-                command_id,
-                project,
-                candidate,
-                explicitly_selected: None,
-            })
-            .unwrap();
-        assert_eq!(replayed, receipt);
-        assert_eq!(
-            store.seat_view_snapshot(project, 100).unwrap().seats.len(),
-            2
-        );
         *BUSY_GATE.lock().unwrap() = None;
     }
 
