@@ -32,7 +32,7 @@ The single checklist carried forward from V1 #486. This PR only specifies the pa
 - [x] `docs/design/ia.md`: documented command discovery, oversight and the Schedule follow-up with current reference patterns, without claiming V2 acceptance.
 - [x] `docs/architecture/domain.md` and `docs/architecture/foundation-interfaces.md`: corrected stale routine/user-model, restart, and seat-view boundary wording. No sections were added.
 - [x] `docs/architecture/autonomy.md`: added the one-switch rule for new tools without adding per-tool approval gates.
-- [ ] OPEN: `README.md` and user-facing usage docs: refresh onboarding, commands and screenshots from the running polished app.
+- [x] (core-qa): `README.md` and user-facing usage docs: refresh onboarding, commands and screenshots from the running polished app.
 
 ## Acceptance gaps
 
