@@ -300,7 +300,7 @@ impl Runtime {
             .ok_or(ProviderConnectionError::ProfileUnavailable)?;
         auth::login(data_dir, profile.provider, &profile.route_id).await?;
 
-        match set_generated_default_after_connect(data_dir, &route_id, profile.provider) {
+        match set_default_after_connect(data_dir, &route_id, profile.provider, true) {
             Ok(_) => {}
             Err(ProviderConnectionError::ProfileUnavailable) => {
                 let settings = self
@@ -340,11 +340,12 @@ impl Runtime {
         }
     }
 
-    /// Runs an explicit OAuth reconnect without selecting or changing the generated default route.
+    /// Reconnects an OAuth provider, selecting it only when no default route exists.
     ///
     /// After sign-in, Runtime refreshes its in-memory route snapshot. If the model settings changed
     /// independently while login was in progress, the outcome reports that fact and the current
-    /// selected route instead of overwriting those settings.
+    /// selected route instead of overwriting those settings. An existing default route is never
+    /// changed.
     ///
     /// Reconnect commits its credential mapping only if the metadata revision and route reference
     /// still match the pre-login snapshot. Changed metadata is preserved and reported as partial
@@ -358,15 +359,16 @@ impl Runtime {
         data_dir: &Path,
         route_id: RouteId,
     ) -> Result<ProviderReconnectOutcome, ProviderConnectionError> {
-        let (profile, before) = {
+        let (profile, before, routes_file_existed) = {
             let _config_lock = lock_provider_routes(data_dir)
                 .map_err(|_| ProviderConnectionError::SafeUpdateUnavailable)?;
+            let routes_file_existed = host_provider_routes_path(data_dir).exists();
             let profile = profiles_for_connection(data_dir)?
                 .into_iter()
                 .find(|profile| profile.route_id == route_id.as_str())
                 .ok_or(ProviderConnectionError::ProfileUnavailable)?;
             let settings = settings_from_routes(&load_host_provider_routes(data_dir)?);
-            (profile, settings)
+            (profile, settings, routes_file_existed)
         };
 
         match auth::login(data_dir, profile.provider, &profile.route_id).await {
@@ -394,16 +396,55 @@ impl Runtime {
                 reason: "Sign-in completed, but model options could not be refreshed. Try again.",
             });
         };
-        let profile_still_matches = after.route_summaries.iter().any(|summary| {
-            summary.id == route_id && summary.oauth_provider == Some(profile.provider)
-        });
-        if !profile_still_matches || !same_model_settings(&before, &after) {
+        if !same_model_settings(&before, &after) {
             return Ok(
                 ProviderReconnectOutcome::SignInCompletedButSettingsChanged {
                     route_id,
                     selected_route: after.default_route,
                 },
             );
+        }
+
+        let profile_still_matches = after.route_summaries.iter().any(|summary| {
+            summary.id == route_id && summary.oauth_provider == Some(profile.provider)
+        });
+        if routes_file_existed && !profile_still_matches {
+            return Ok(
+                ProviderReconnectOutcome::SignInCompletedButSettingsChanged {
+                    route_id,
+                    selected_route: after.default_route,
+                },
+            );
+        }
+
+        if before.default_route.is_none() {
+            if set_default_after_connect(
+                data_dir,
+                &route_id,
+                profile.provider,
+                !routes_file_existed,
+            )
+            .is_err()
+            {
+                return match self.refresh_host_provider_routes(data_dir) {
+                    Ok(settings) => Ok(
+                        ProviderReconnectOutcome::SignInCompletedButSettingsChanged {
+                            route_id,
+                            selected_route: settings.default_route,
+                        },
+                    ),
+                    Err(_) => Ok(ProviderReconnectOutcome::SignInCompletedButRefreshFailed {
+                        route_id,
+                        reason: "Sign-in completed, but provider settings could not be refreshed. Review the selected route.",
+                    }),
+                };
+            }
+            if self.refresh_host_provider_routes(data_dir).is_err() {
+                return Ok(ProviderReconnectOutcome::SignInCompletedButRefreshFailed {
+                    route_id,
+                    reason: "Sign-in completed, but the selected provider route could not be refreshed. Try again.",
+                });
+            }
         }
         Ok(ProviderReconnectOutcome::SignInCompleted { route_id })
     }
@@ -562,10 +603,11 @@ fn provider_name(provider: AuthProvider) -> &'static str {
     }
 }
 
-fn set_generated_default_after_connect(
+fn set_default_after_connect(
     data_dir: &Path,
     route_id: &RouteId,
     expected_provider: AuthProvider,
+    allow_generated_change: bool,
 ) -> Result<bool, ProviderConnectionError> {
     let _lock = lock_provider_routes(data_dir)
         .map_err(HostProviderConfigError::Read)
@@ -589,13 +631,22 @@ fn set_generated_default_after_connect(
     if !profile_still_matches {
         return Err(ProviderConnectionError::ProfileUnavailable);
     }
-    if !is_generated_for(&original, data_dir) {
+    let generated_default = is_generated_for(&original, data_dir);
+    let current_default = value
+        .get("default_route")
+        .and_then(serde_json::Value::as_str);
+    if current_default.is_some() && !(allow_generated_change && generated_default) {
         return Ok(false);
     }
     set_default(&mut value, route_id).map_err(ProviderConnectionError::Configuration)?;
     let updated = serde_json::to_vec_pretty(&value)
         .map_err(|_| ProviderConnectionError::SafeUpdateUnavailable)?;
-    write_default_state(data_dir, DefaultMode::Generated, &updated)
+    let mode = if generated_default {
+        DefaultMode::Generated
+    } else {
+        DefaultMode::Explicit
+    };
+    write_default_state(data_dir, mode, &updated)
         .map_err(HostProviderConfigError::Read)
         .map_err(ProviderConnectionError::Configuration)?;
     atomic_replace_if_unchanged(&path, &original, &updated)
@@ -778,7 +829,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn generated_default_follows_connection_but_stops_after_config_changes() {
+    fn reconnect_preserves_generated_defaults_and_explicit_selection() {
         let directory = tempfile::tempdir().unwrap();
         crate::initialize_host_provider_routes(directory.path()).unwrap();
         let path = host_provider_routes_path(directory.path());
@@ -787,12 +838,22 @@ mod tests {
 
         let anthropic = RouteId::from("anthropic_subscription_oauth");
         assert!(
-            set_generated_default_after_connect(
-                directory.path(),
-                &anthropic,
-                AuthProvider::Anthropic,
-            )
-            .unwrap()
+            set_default_after_connect(directory.path(), &anthropic, AuthProvider::Anthropic, true,)
+                .unwrap()
+        );
+        assert_eq!(
+            load_host_provider_routes(directory.path())
+                .unwrap()
+                .default_route,
+            Some(anthropic.clone())
+        );
+
+        let generated = fs::read(&path).unwrap();
+        mark_generated_default_state(directory.path(), &generated).unwrap();
+        let openai = RouteId::from("openai_siwc");
+        assert!(
+            !set_default_after_connect(directory.path(), &openai, AuthProvider::OpenAi, false,)
+                .unwrap()
         );
         assert_eq!(
             load_host_provider_routes(directory.path())
@@ -804,20 +865,46 @@ mod tests {
         let mut edited: serde_json::Value =
             serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         edited["default_route"] = serde_json::Value::String("openai_siwc".to_owned());
-        let edited = serde_json::to_vec_pretty(&edited).unwrap();
-        fs::write(&path, &edited).unwrap();
-        assert!(!is_generated_for(&edited, directory.path()));
+        let edited_bytes = serde_json::to_vec_pretty(&edited).unwrap();
+        fs::write(&path, &edited_bytes).unwrap();
+        assert!(!is_generated_for(&edited_bytes, directory.path()));
 
-        let openai = RouteId::from("openai_siwc");
         assert!(
-            !set_generated_default_after_connect(directory.path(), &openai, AuthProvider::OpenAi,)
-                .unwrap()
+            !set_default_after_connect(
+                directory.path(),
+                &anthropic,
+                AuthProvider::Anthropic,
+                true,
+            )
+            .unwrap()
         );
         assert_eq!(
             load_host_provider_routes(directory.path())
                 .unwrap()
                 .default_route,
-            Some(openai)
+            Some(openai.clone())
+        );
+    }
+
+    #[test]
+    fn first_sign_in_initializes_routes_and_selects_connected_provider() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = host_provider_routes_path(directory.path());
+        assert!(!path.exists());
+
+        let anthropic = RouteId::from("anthropic_subscription_oauth");
+        assert!(
+            set_default_after_connect(directory.path(), &anthropic, AuthProvider::Anthropic, true,)
+                .unwrap()
+        );
+
+        let routes = load_host_provider_routes(directory.path()).unwrap();
+        assert_eq!(routes.default_route, Some(anthropic));
+        assert!(
+            routes
+                .routes
+                .iter()
+                .any(|route| route.id.as_str() == "anthropic_subscription_oauth")
         );
     }
 
