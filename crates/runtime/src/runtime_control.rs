@@ -1,9 +1,7 @@
 use super::lifecycle::{self, IdleBlockers, IdleDecision, IdlePolicy};
 use super::{CommandReceipt, Runtime, RuntimeError};
-use hull_core::{CommandId, OwnerFence, ProjectId, SeatId, SourceRevision, Timestamp};
-use hull_store::{
-    HumanControlLease, LifecyclePreconditions, OwnerLease, SeatLifecycleState, StoreError,
-};
+use hull_core::{CommandId, ProjectId, SeatId, SourceRevision, Timestamp};
+use hull_store::{HumanControlLease, LifecyclePreconditions, SeatLifecycleState};
 
 impl Runtime {
     /// Reads an unexpired human-control lease for display or policy calculation only.
@@ -48,15 +46,12 @@ impl Runtime {
     /// Caller-supplied activity time must come from an authoritative Runtime activity observation.
     /// If no activity timestamp exists yet, the conservative result is Awake. The write uses the
     /// snapshot cursor, lifecycle revision, and human-control revision. Store rechecks current
-    /// blockers in the same write transaction before persisting `Dormant`. When the decision is
-    /// `Dormant`, the coordinator must stop owned work and then call `release_owner` with the same
-    /// holder. These remain separate transactions, so a stale-fence failure requires reloading the
-    /// startup projection before taking further action.
+    /// blockers in the same write transaction before persisting `Dormant`.
     ///
     /// # Errors
     ///
-    /// Returns a Store or blocking-worker error if the active projection is over limit, ownership is stale,
-    /// or the lifecycle revision changed during evaluation.
+    /// Returns a Store or blocking-worker error if the active projection is over limit or the
+    /// lifecycle revision changed during evaluation.
     #[allow(
         clippy::too_many_arguments,
         reason = "All idle inputs are explicit so policy remains deterministic and restart-safe."
@@ -66,7 +61,6 @@ impl Runtime {
         command_id: CommandId,
         project: ProjectId,
         seat: SeatId,
-        fence: OwnerFence,
         source_revision: SourceRevision,
         now: Timestamp,
         last_activity_utc: Option<Timestamp>,
@@ -74,11 +68,6 @@ impl Runtime {
         max_records: usize,
     ) -> Result<IdleDecision, RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        if fence.seat != seat {
-            return Err(StoreError::WrongOwner.into());
-        }
-        self.store_call(move |store| store.validate_owner(fence, now))
-            .await?;
         let snapshot = self
             .store_call(move |store| store.seat_idle_snapshot(project, seat, now, max_records))
             .await?;
@@ -144,78 +133,6 @@ impl Runtime {
         })
         .await?;
         Ok(decision)
-    }
-
-    /// Confirms that the current lease still matches an exact owner generation before resuming.
-    ///
-    /// Store's dispatch transactions independently check their fences and human-control gates,
-    /// closing the check/use race. This method is an early, explicit resume guard only.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::StaleFence`] when ownership expired or changed.
-    pub async fn validate_owner(
-        &self,
-        fence: OwnerFence,
-        now: Timestamp,
-    ) -> Result<(), RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.validate_owner(fence, now))
-            .await
-    }
-
-    /// Acquires the durable owner generation used to fence one seat coordinator.
-    ///
-    /// The caller must retain `holder` for matching renew/release operations and validate the
-    /// returned fence after any sleep or process resume. Runtime dispatch transactions still
-    /// validate their own fences, so this read-like check is not a substitute for Store gates.
-    ///
-    /// # Errors
-    ///
-    /// Returns a Store or blocking-worker error when another live owner holds this seat.
-    pub async fn acquire_owner(
-        &self,
-        project: ProjectId,
-        seat: SeatId,
-        holder: String,
-        expires_at: Timestamp,
-    ) -> Result<OwnerLease, RuntimeError> {
-        let _public_operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.acquire_owner(project, seat, &holder, expires_at))
-            .await
-    }
-
-    /// Renews a live owner generation without changing its fence.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::StaleFence`] if this coordinator no longer owns the seat.
-    pub async fn renew_owner(
-        &self,
-        project: ProjectId,
-        fence: OwnerFence,
-        holder: String,
-        expires_at: Timestamp,
-    ) -> Result<OwnerLease, RuntimeError> {
-        let _public_operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.renew_owner(project, fence, &holder, expires_at))
-            .await
-    }
-
-    /// Releases a live owner generation after it has stopped dispatching work.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::StaleFence`] if this coordinator no longer owns the seat.
-    pub async fn release_owner(
-        &self,
-        project: ProjectId,
-        fence: OwnerFence,
-        holder: String,
-    ) -> Result<(), RuntimeError> {
-        let _public_operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.release_owner(project, fence, &holder))
-            .await
     }
 }
 
