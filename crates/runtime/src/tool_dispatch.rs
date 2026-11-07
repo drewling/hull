@@ -2,7 +2,7 @@ mod mcp;
 mod validation;
 
 use super::bounded_process::{ProcessRunConfig, run_bounded_process};
-use super::hook_runtime::PreToolUseRejection;
+use super::hook_runtime::{PreToolUseRejection, PreToolUseRetryState};
 use super::project_shell::validate_project_shell_arguments;
 use super::{
     NativeSearchContext, PreToolUseSpec, Runtime, RuntimeError, StoreError, ToolExecutionContext,
@@ -124,6 +124,7 @@ impl Runtime {
         cancellation: CancellationToken,
         operation: ProjectId,
         native_search: Option<NativeSearchContext>,
+        retry_state: &mut PreToolUseRetryState,
     ) -> Result<(ToolCall, hull_core::ToolResult), RuntimeError> {
         let project = context.scope.project();
         let pending_mutation_snapshots = self
@@ -258,6 +259,7 @@ impl Runtime {
                     sequence: transcript_sequence,
                     cancellation: cancellation.clone(),
                     operation,
+                    retry_state,
                 })
                 .await;
             let hook_result = match hook_result {
