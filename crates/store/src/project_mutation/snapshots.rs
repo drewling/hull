@@ -105,7 +105,7 @@ impl Store {
     /// Reads the captured before-images for one project turn in deterministic path order.
     ///
     /// # Errors
-    /// Returns an error if the run was not authored by the supplied fenced seat or stored rows
+    /// Returns an error if the run was not authored by the supplied seat or stored rows
     /// are malformed. The run may be terminal so a later undo command can inspect its history.
     pub fn project_mutation_snapshots(
         &self,
@@ -113,14 +113,11 @@ impl Store {
         run: RunId,
         seat: SeatId,
         tool_round: u64,
-        fence: OwnerFence,
     ) -> Result<Vec<ProjectMutationSnapshot>, StoreError> {
         let round = checked_round(tool_round)?;
-        validate_seat(seat, fence)?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            crate::validate_fence(&transaction, fence)?;
             let owner: Option<(String, String)> = transaction
                 .query_row(
                     "SELECT project_id,owner_seat FROM runs WHERE id=?1",
