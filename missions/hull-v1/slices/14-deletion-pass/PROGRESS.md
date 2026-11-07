@@ -167,3 +167,4 @@ The earlier wording proposals for GOAL.md, PRODUCT.md and DECISIONS.md are rejec
 - [ ] Hull Conversation file split, core-qa (2026-11-07).
 - File split: `decisions_view.rs` (1,631 lines) now keeps the view and key handling, with reload and history in `decisions_view/loading.rs` and answer submission and payload rules in `decisions_view/answer.rs`. Pure move, no behavior change.
 - [x] File split: `crates/app/src/transcript.rs` presentation/rendering moved to `crates/app/src/transcript/presentation.rs` (pure move; no behavior change).
+- File split: `crates/runtime/src/context_compaction.rs` now separates checkpoint admission and tests into child modules (pure move; `cargo fmt --all` and `cargo check -p hull-runtime` passed, 2026-11-07).
