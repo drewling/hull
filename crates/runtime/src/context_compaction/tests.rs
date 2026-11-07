@@ -253,55 +253,25 @@ fn pruning_changes_only_prompt_copy_and_preserves_effect_and_call_ids() {
 }
 
 #[test]
-fn admitted_legacy_checkpoint_path_remains_readable() {
+fn admitted_checkpoint_in_superseded_directory_is_not_readable() {
     let directory = tempfile::tempdir().expect("temporary artifact directory");
     let project = ProjectId::new();
     let seat = SeatId::new();
-    let history = vec![text_message("legacy durable source")];
+    let history = vec![text_message("durable source")];
     let candidate = checkpoint_candidate(project, seat, Generation::FIRST, &history, "summary");
-    let legacy_relative = ProjectRelativePath::new(format!(
+    let superseded_relative = ProjectRelativePath::new(format!(
         "context-compaction/{project}/{seat}/{}.json",
         candidate.content_hash
     ))
-    .expect("valid legacy relative path");
+    .expect("valid superseded relative path");
     let bytes = serde_json::to_vec(&candidate.checkpoint).expect("checkpoint serialization");
-    crate::write_private_artifact_beneath(directory.path(), &legacy_relative, &bytes)
-        .expect("legacy immutable checkpoint write");
+    crate::write_private_artifact_beneath(directory.path(), &superseded_relative, &bytes)
+        .expect("superseded immutable checkpoint write");
 
-    let loaded =
-        read_admitted_summary_candidates(directory.path(), &[checkpoint_admission(&candidate, 1)])
-            .expect("admitted legacy checkpoint load");
-
-    assert_eq!(loaded, vec![candidate]);
-}
-
-#[cfg(unix)]
-#[test]
-fn valid_legacy_copy_survives_unsafe_current_checkpoint_path() {
-    use std::os::unix::fs::symlink;
-
-    let directory = tempfile::tempdir().expect("temporary artifact directory");
-    let outside = tempfile::tempdir().expect("outside directory");
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let history = vec![text_message("legacy durable source")];
-    let candidate = checkpoint_candidate(project, seat, Generation::FIRST, &history, "summary");
-    let legacy_relative = ProjectRelativePath::new(format!(
-        "context-compaction/{project}/{seat}/{}.json",
-        candidate.content_hash
-    ))
-    .expect("valid legacy relative path");
-    let bytes = serde_json::to_vec(&candidate.checkpoint).expect("checkpoint serialization");
-    crate::write_private_artifact_beneath(directory.path(), &legacy_relative, &bytes)
-        .expect("legacy immutable checkpoint write");
-    symlink(outside.path(), directory.path().join("seats"))
-        .expect("unsafe current checkpoint path");
-
-    let loaded =
-        read_admitted_summary_candidates(directory.path(), &[checkpoint_admission(&candidate, 1)])
-            .expect("verified legacy copy remains usable");
-
-    assert_eq!(loaded, vec![candidate]);
+    assert!(matches!(
+        read_admitted_summary_candidates(directory.path(), &[checkpoint_admission(&candidate, 1)]),
+        Err(RuntimeError::ContextCheckpointUnavailable)
+    ));
 }
 
 #[cfg(unix)]
