@@ -237,12 +237,8 @@ fn palette_result_row(
         );
     }
 
-    if result.id == PaletteResultId::Command(PaletteCommandId::OpenProject) {
-        row = row.child(
-            Icon::new(IconName::Folder)
-                .size(px(ICON_SIZE))
-                .text_color(theme.text_muted),
-        );
+    if let Some(icon) = palette_result_icon(result, theme) {
+        row = row.child(icon);
     }
 
     row = row.child(
@@ -253,13 +249,7 @@ fn palette_result_row(
             .text_ellipsis()
             .child(palette_result_label(result, query, theme)),
     );
-    let detail = match (&result.id, &result.availability) {
-        (
-            PaletteResultId::Command(PaletteCommandId::TakeControl),
-            Availability::Unavailable(reason),
-        ) => reason,
-        _ => &result.detail,
-    };
+    let detail = palette_result_detail(result);
     row = row.child(
         div()
             .flex_1()
@@ -297,6 +287,24 @@ fn palette_result_row(
         row = row.child(Kbd::new(stroke));
     }
     row
+}
+
+fn palette_result_icon(result: &crate::palette::PaletteResult, theme: &Theme) -> Option<Icon> {
+    (result.id == PaletteResultId::Command(PaletteCommandId::OpenProject)).then(|| {
+        Icon::new(IconName::Folder)
+            .size(px(ICON_SIZE))
+            .text_color(theme.text_muted)
+    })
+}
+
+fn palette_result_detail(result: &crate::palette::PaletteResult) -> &str {
+    match (&result.id, &result.availability) {
+        (
+            PaletteResultId::Command(PaletteCommandId::TakeControl),
+            Availability::Unavailable(reason),
+        ) => reason,
+        _ => &result.detail,
+    }
 }
 
 fn palette_retry_button(shell: &gpui::WeakEntity<AppShell>) -> impl IntoElement {

@@ -553,7 +553,23 @@ fn navigation_actions(
     selected_seat: Option<&AppSeat>,
 ) -> Vec<PaletteResult> {
     let no_project = snapshot.screen == crate::fixtures::AppScreen::NoProject;
-    let mut actions = vec![
+    let mut actions = palette_navigation_actions(no_project);
+    actions.extend(palette_project_actions(
+        snapshot,
+        selected_seat_exists,
+        selected_seat,
+        no_project,
+    ));
+    actions.extend(settings_palette_actions());
+    if !selected_seat_exists && !no_project {
+        actions
+            .retain(|item| item.id != PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat));
+    }
+    actions
+}
+
+fn palette_navigation_actions(no_project: bool) -> Vec<PaletteResult> {
+    vec![
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::OpenHull),
             "Navigation",
@@ -598,6 +614,16 @@ fn navigation_actions(
             None,
             Availability::Available,
         ),
+    ]
+}
+
+fn palette_project_actions(
+    snapshot: &AppSnapshot,
+    selected_seat_exists: bool,
+    selected_seat: Option<&AppSeat>,
+    no_project: bool,
+) -> Vec<PaletteResult> {
+    vec![
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::NextSeatNeedingYou),
             "Actions",
@@ -670,13 +696,7 @@ fn navigation_actions(
                 Availability::Unavailable("Select a seat first".to_owned())
             },
         ),
-    ];
-    actions.extend(settings_palette_actions());
-    if !selected_seat_exists && !no_project {
-        actions
-            .retain(|item| item.id != PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat));
-    }
-    actions
+    ]
 }
 
 fn settings_palette_actions() -> [PaletteResult; 2] {
