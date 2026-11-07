@@ -454,8 +454,6 @@ mod tests {
                     AppLaunch {
                         data_dir: None,
                         fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
-                        capture_decision: None,
-                        capture_answered: false,
                     },
                 )
             });
@@ -535,8 +533,6 @@ mod tests {
                     AppLaunch {
                         data_dir: None,
                         fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
-                        capture_decision: None,
-                        capture_answered: false,
                     },
                 )
             });
