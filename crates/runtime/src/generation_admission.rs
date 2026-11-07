@@ -642,7 +642,7 @@ async fn prepare_first_admission(
         ),
         None => None,
     };
-    let prior_transcript_sequence = if initial_user_turn.is_some() { 1 } else { 0 };
+    let prior_transcript_sequence = u64::from(initial_user_turn.is_some());
     let admission_input = FirstAdmissionInput {
         payload_hash,
         command_id: input.command_id,
