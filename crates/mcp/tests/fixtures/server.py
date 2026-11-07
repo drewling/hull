@@ -43,10 +43,6 @@ def dispatch(message):
             "serverInfo": {"name": "hull-mcp-fixture", "version": "0.1.0"},
         }}
     if method == "tools/list":
-        cursor = params.get("cursor")
-        if cursor == "page-2":
-            tools = [{"name": "second", "description": "second page", "inputSchema": {"type": "object", "properties": {}}}]
-            return {"jsonrpc": "2.0", "id": request_id, "result": {"tools": tools}}
         properties = {"text": {"type": "string", "pattern": "^fixture.*$"}}
         if os.path.exists(os.environ.get("MCP_SCHEMA_CHANGE", "")):
             properties["changed"] = {"type": "boolean"}
@@ -54,7 +50,7 @@ def dispatch(message):
         tools = [{"name": tool_name, "description": "echo text", "inputSchema": {
             "type": "object", "properties": properties, "required": ["text"]
         }}]
-        return {"jsonrpc": "2.0", "id": request_id, "result": {"tools": tools, "nextCursor": "page-2"}}
+        return {"jsonrpc": "2.0", "id": request_id, "result": {"tools": tools}}
     if method == "tools/call":
         with open(os.environ["MCP_CALL_LOG"], "a", encoding="utf-8") as log:
             log.write(json.dumps(params) + "\n")
