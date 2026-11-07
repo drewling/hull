@@ -103,12 +103,9 @@ pub(super) async fn prepare_dispatch(
             completion_command_id: *completion_command_id,
             outcome_revision: *outcome_revision,
         };
-        let admission = runtime
+        runtime
             .store_call(move |store| store.admit_completed_outcome_landing(&input))
             .await?;
-        if !admission.newly_admitted {
-            return Err(RuntimeError::Store(hull_store::StoreError::WrongOwner));
-        }
     }
 
     Ok(messages)
