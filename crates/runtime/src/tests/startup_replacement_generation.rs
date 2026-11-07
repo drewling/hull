@@ -178,7 +178,7 @@ async fn startup_recovery_replaces_expired_owner_generation_before_interrupting_
         .unwrap();
     assert_eq!(recovered_attempt.state, AttemptState::Interrupted);
     assert_eq!(recovered_run.context.owner, owner);
-    assert_eq!(recovered_attempt.owner, owner);
+    assert_eq!(recovered_attempt.owner, owner.seat);
     let replacement_owner = snapshot
         .owners
         .iter()
@@ -344,7 +344,7 @@ async fn startup_leaves_a_running_attempt_with_a_live_owner_untouched() {
         .find(|record| record.run == run && record.attempt == attempt)
         .unwrap();
     assert_eq!(recovered_attempt.state, AttemptState::Running);
-    assert_eq!(recovered_attempt.owner, owner);
+    assert_eq!(recovered_attempt.owner, owner.seat);
     let live_owner = snapshot
         .owners
         .iter()

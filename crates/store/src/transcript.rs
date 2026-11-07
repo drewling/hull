@@ -1,7 +1,7 @@
 use super::{
     Actor, AggregateId, ArtifactRef, CommandId, CommitReceipt, DomainEvent, OwnerFence, RunContext,
     RunId, Store, StoreError, TranscriptRecord, append_event, load_run_context,
-    next_aggregate_version, payload_hash, replay_receipt, save_receipt,
+    next_aggregate_version, payload_hash, replay_receipt, save_receipt, validate_fence,
 };
 use hull_core::Timestamp;
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
@@ -23,14 +23,15 @@ impl Store {
     /// Durably records an artifact reference and its transcript event after the caller has
     /// written and verified the artifact bytes.
     ///
-    /// Commits are allowed with the immutable original run fence or a fence recorded for an
-    /// attempt. This preserves late terminal commits while allowing retries to use a fresh owner
-    /// generation. This method does not verify filesystem bytes.
+    /// Commits are allowed with the immutable original run fence or a currently active fence
+    /// recorded for an attempt. This preserves late terminal commits while allowing retries to use
+    /// a fresh owner generation. This method does not verify filesystem bytes.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::CommandPayloadConflict`] if a command or run/sequence identifies a
-    /// different artifact, [`StoreError::WrongOwner`] for a mismatched fence, or a database error.
+    /// different artifact, [`StoreError::WrongOwner`] for a mismatched fence,
+    /// [`StoreError::StaleFence`] if an attempt fence is no longer current, or a database error.
     pub fn commit_transcript(
         &self,
         command_id: CommandId,
@@ -338,8 +339,10 @@ fn validate_transcript_fence(
         params![run.to_string(), fence.seat.to_string(),],
         |row| row.get(0),
     )?;
-    if owns_run || owns_attempt {
+    if owns_run {
         Ok(())
+    } else if owns_attempt {
+        validate_fence(transaction, fence)
     } else {
         Err(StoreError::WrongOwner)
     }

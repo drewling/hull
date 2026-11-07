@@ -39,7 +39,7 @@ fn startup_and_generation_snapshots_handle_long_history_and_retry_state() {
             attempt: fixture.running_attempt,
             state: AttemptState::Running,
             route: fixture.route.clone(),
-            owner: fixture.owner,
+            owner: fixture.owner.seat,
         }]
     );
     assert!(snapshot.unsettled_effect_runs.is_empty());
