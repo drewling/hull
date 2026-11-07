@@ -60,7 +60,7 @@ Buckets are non-overlapping and sum to the total. The tests bucket includes file
 
 ## Batch 2 (est. lines)
 
-- [ ] 11. Decisions view, ui-impl-2 (3k; #1299 +35/-112, #1332 +26/-53, #1339 +17/-23. Combined +78/-188, net -110. No behavior tests were deleted; retry, draft, replay, and navigation coverage remains. The bulk/mirror tests cut remains open; pure move split of `detail.rs` in progress.
+- [ ] 11. Decisions view, ui-impl-2 (3k; #1299 +35/-112, #1332 +26/-53, #1339 +17/-23. Combined +78/-188, net -110. No behavior tests were deleted; retry, draft, replay, and navigation coverage remains. The bulk/mirror tests cut remains open; detail review-link rendering and activation are split into `detail/review_links.rs` (pure move).
 - [x] 12. User model, core-app-split (8 Runtime lines removed: impossible evidence-set membership check after bounds-checked index mapping. The UI/parser audit found no further safe mirror cuts. Kept revision history, import limits, source eligibility, stale-write checks, persistence behavior, and UI interactions. No tests deleted.)
   - Verified 2026-11-06: `cargo fmt --all -- --check`, `git diff --check origin/staging...HEAD`, strict Runtime Clippy, and `cargo test -p hull-runtime --test runtime_acceptance user_model_rewrite` (1 passed).
 - [x] 13. Briefing, away, startup snapshot: the original audit found no safe briefing/startup production cut. #1223 removed the redundant away interval pre-scan, reviewed by core-qa. Follow-up in this PR removes per-effect identity lookups from the general briefing event fold. The separate tool-activity scan still resolves effect identity for dispatch and settlement events it counts. No tests were deleted. The full Store package tests, formatting, and strict Store Clippy passed.
