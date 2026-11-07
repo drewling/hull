@@ -190,8 +190,6 @@ fn mount_runtime_startup_harness(
                 AppLaunch {
                     data_dir: Some(data_dir),
                     fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
-                    capture_decision: None,
-                    capture_answered: false,
                 },
             )
         });
@@ -233,8 +231,6 @@ fn runtime_bootstrap_retry_recovers_after_the_data_directory_is_repaired(
                 AppLaunch {
                     data_dir: Some(launch_data_dir.clone()),
                     fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
-                    capture_decision: None,
-                    capture_answered: false,
                 },
             )
         });

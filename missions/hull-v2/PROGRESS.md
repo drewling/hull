@@ -21,8 +21,7 @@ The Slice 06 CLI transcript continuation increment merged in #1108; broader batc
 5. **04 Agent-run team.** [SPEC](slices/04-agent-run-team/SPEC.md), [steps](slices/04-agent-run-team/PROGRESS.md): lead-only tools reuse existing team/work commands, default lead prompt and live sidebar/briefing changes. Team-change undo is cut for alpha; file undo stays. Depends on the Pod entity and mission/slice projection PRs. No seat-count or seat spend cap, including agent-created seats, and no separate HR agent.
 6. **05 The operator.** [SPEC](slices/05-operator/SPEC.md), [steps](slices/05-operator/PROGRESS.md): one operator handles staffing and repairs in the app Runtime and is intended to restart the app through the existing lifecycle, with one Store host at a time. Restart and next-start settlement remain unproven. After 04 and 05 are built, design-architect reports the diff against architecture docs as a review, not a gate.
 7. **06 Remove work-blocking limits.** [SPEC](slices/06-remove-work-blocking-limits/SPEC.md), [steps](slices/06-remove-work-blocking-limits/PROGRESS.md): four batches remove work ceilings and silent cutoffs while retaining disclosed protocol/resource bounds. The current authorization above permits coordinated nonoverlapping work without waiting for B11/final docs.
-8. **07 Repository and team friction.** [SPEC](slices/07-repository-and-team-friction/SPEC.md), [steps](slices/07-repository-and-team-friction/PROGRESS.md): design-architect inventories and proposes evidence-backed Markdown, navigation, naming, structure and coordination improvements. Queued after current quality/features, with genuinely non-overlapping idle inventory allowed. No active work pauses, moves or deletions now.
-9. **Documentation pass.** Complete the checklist below against shipped behavior and current captures after polish. Include pending model changes, agent-managed teams and the one same-store operator. No implementation or screenshot claim is made by this specification.
+8. **Documentation pass.** Complete the checklist below against shipped behavior and current captures after polish. Include pending model changes, agent-managed teams and the one same-store operator. No implementation or screenshot claim is made by this specification.
 
 ## Documentation pass
 
@@ -30,7 +29,7 @@ The single checklist carried forward from V1 #486. This PR only specifies the pa
 
 - [x] `GOAL-V2.md`: clarified that some implementation increments have shipped but no V2 slice has passed acceptance. The planned scope remains intact.
 - [x] `PRODUCT.md`: one short paragraph now describes the shipped V1 workflow and the partial, unaccepted V2 boundary.
-- [ ] OPEN: `docs/design/ia.md`: document the shipped command discovery, oversight and any approved composer modes, with current reference patterns.
+- [x] `docs/design/ia.md`: documented command discovery, oversight and the Schedule follow-up with current reference patterns, without claiming V2 acceptance.
 - [x] `docs/architecture/domain.md` and `docs/architecture/foundation-interfaces.md`: corrected stale routine/user-model, restart, and seat-view boundary wording. No sections were added.
 - [x] `docs/architecture/autonomy.md`: added the one-switch rule for new tools without adding per-tool approval gates.
 - [ ] OPEN: `README.md` and user-facing usage docs: refresh onboarding, commands and screenshots from the running polished app.

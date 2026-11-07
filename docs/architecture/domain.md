@@ -55,7 +55,7 @@ Run lifecycle is conceptually starting, running, stopping, suspended/recoverable
 
 There is no human control mode, lease, typing guard or held queue (Tayo, 2026-11-06). A message sent to a seat is delivered normally: while the seat is running it is queued for the seat's next turn. Automatic messages and Inbox answers deliver normally and never write into or clear a user's unsent composer draft. Stop work stays a separate operation.
 
-User and agent messages share the target `Runtime::send_message_to_seat` path described in [seat view integration](seat-view-ui.md); the current separate implementations are not yet removed.
+`Runtime::send_message_to_seat` is the target shared path, not the current implementation. Active-seat chat currently uses `Runtime::deliver_seat_message_with_seat_model_selection`, while idle-seat chat starts through App bootstrap. See [seat view integration](seat-view-ui.md) for the remaining callers and migration boundary.
 
 Decision answer, delivery and task acceptance are separate facts. The advisor-facing inbox spans projects while retaining project scope, original asker and route. An answer carries the current request revision, target generation, allowed response kind and idempotency key. Commit answer and routing event atomically. Record corrections as new history rather than rewriting executed history. Proposed Inbox answers remain deferred; manual answers remain available. There is no consequence-based approval hold. Ordinary tool use does not require action hashes or approval-revision rechecks.
 

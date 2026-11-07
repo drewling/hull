@@ -6,7 +6,7 @@ use crate::{
     load_run_context, next_aggregate_version, payload_hash, replay_receipt, save_receipt,
 };
 
-use super::{CompletedOutcomeLandingInput, validate_landing_binding};
+use super::{CompletedOutcomeLandingInput, validate_completion_receipt, validate_landing_binding};
 
 impl Store {
     /// Persists a pre-intent tool result authorized by an exact completed-work receipt.
@@ -53,7 +53,8 @@ impl Store {
                 fence: input.fence,
                 outcome_revision,
             };
-            validate_landing_binding(&transaction, &completion, project)?;
+            let (task, item) = validate_landing_binding(&transaction, &completion, project)?;
+            validate_completion_receipt(&transaction, &completion, project, task, item)?;
 
             let effect_exists: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM effects WHERE run_id=?1 AND attempt_id=?2 AND call_id=?3)",
