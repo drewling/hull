@@ -145,7 +145,7 @@ fn app_accepts_followup_and_compacts_completed_new_work() {
 }
 
 #[test]
-fn compact_rejects_unavailable_generation_snapshot() {
+fn compact_reports_checkpoint_failure_for_unavailable_generation_snapshot() {
     let fixture = ComposerStartFixture::new();
     fixture
         .executor
@@ -179,9 +179,16 @@ fn compact_rejects_unavailable_generation_snapshot() {
         .unwrap();
 
     match result {
-        Err(error) => assert_eq!(
-            error,
-            "Seat generation is unavailable. Refresh and try again."
+        Err(error) => assert!(
+            error.contains("Compaction did not return a checkpoint receipt")
+                && error.contains("run does not exist.")
+                && error.contains(
+                    "The provider may have received the request; check the conversation before retrying."
+                )
+                && error.contains(
+                    "The summary may already be saved. Check the conversation before retrying."
+                ),
+            "unexpected compaction error: {error}"
         ),
         Ok(_) => panic!("/compact should reach the local compaction handler"),
     }
