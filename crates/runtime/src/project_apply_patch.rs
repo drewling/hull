@@ -11,7 +11,8 @@ use thiserror::Error;
 use crate::{Runtime, project_mutation::ProjectMutationContext};
 use hull_core::{ContentBlock, ContentHash, ProjectId, ToolCall, ToolOutcome};
 use hull_store::{
-    ProjectMutationCapture, StagedWriteBatchMember, StagedWriteBatchOutcome, StoreError,
+    ProjectFileWriteError, ProjectMutationAfterImage, ProjectMutationCapture, StoreError,
+    atomic_replace_project_file,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -21,7 +22,6 @@ const ADD: &str = "*** Add File: ";
 const UPDATE: &str = "*** Update File: ";
 const DELETE: &str = "*** Delete File: ";
 const END_OF_FILE: &str = "*** End of File";
-const MAX_BEFORE_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Operation {
@@ -73,7 +73,6 @@ struct StreamPlannedFileChange {
 
 struct PlannedAfter<T> {
     content: T,
-    bytes: u64,
 }
 
 #[derive(Clone, Debug, Eq, Error, PartialEq)]
@@ -90,12 +89,8 @@ pub(crate) enum ApplyPatchError {
     InvalidContext,
     #[error("patch operation does not match the file state")]
     InvalidFileState,
-    #[error("an existing project file is larger than the 8 MiB undo snapshot limit")]
-    BeforeImageTooLarge,
     #[error("project files could not be staged safely")]
     FilesystemFailure,
-    #[error("patch or resulting file exceeds the 8 MiB limit")]
-    PatchTooLarge,
 }
 
 struct CapturedSnapshot {
@@ -230,117 +225,115 @@ impl Runtime {
             return patch_error("cancelled", "patch was cancelled before installation");
         }
 
-        let batch_id = hull_core::CommandId::from_uuid(call.id().as_uuid());
         let planned_count = planned.len();
-        let members = planned
-            .into_iter()
-            .zip(&captures)
-            .map(|(change, captured)| StagedWriteBatchMember {
-                path: change.path,
-                expected_hash: change.before_hash,
-                after: change.after,
-                discard_snapshot_on_rollback: captured.capture.newly_captured,
-                undo_unavailable_on_install: false,
-            })
-            .collect::<Vec<_>>();
-        let prepare_root = root.clone();
-        let run = context.run.run;
-        let tool_round = context.tool_round;
-        let fence = context.fence();
-        let prepared = self
-            .store_call(move |store| {
-                store.prepare_staged_write_batch(
-                    batch_id,
-                    prepare_root,
-                    project,
-                    run,
-                    tool_round,
-                    members,
-                    fence,
-                )
-            })
-            .await;
-        if let Err(error) = prepared {
-            self.discard_patch_captures(project, context, &captures)
-                .await;
-            return patch_error("snapshot_failed", &error.to_string());
-        }
-        if cancellation.is_cancelled() {
-            let recovery_root = root.clone();
-            let recovery = self
-                .store_call(move |store| {
-                    store.reconcile_staged_write_batches_for_project(
-                        recovery_root,
-                        project,
-                        crate::DEFAULT_STARTUP_RECOVERY_LIMIT,
-                    )
-                })
-                .await;
-            return match recovery {
-                Ok(results) => match results
-                    .into_iter()
-                    .find(|result| result.command_id == batch_id)
-                    .map(|result| result.outcome)
-                {
-                    Some(StagedWriteBatchOutcome::RolledBack) => {
-                        patch_error("cancelled", "patch was cancelled before installation")
-                    }
-                    Some(StagedWriteBatchOutcome::Installed) => ToolOutcome::Success {
-                        content: vec![ContentBlock::Text {
-                            text: format!("Applied patch to {planned_count} project files."),
-                        }],
-                    },
-                    Some(StagedWriteBatchOutcome::Conflict) | None => patch_error(
-                        "recovery_required",
-                        "patch cancellation requires project recovery before more files can change",
-                    ),
-                },
-                Err(_) => patch_error(
-                    "recovery_required",
-                    "patch cancellation requires project recovery before more files can change",
-                ),
-            };
-        }
-        let install_root = root.clone();
-        let fence = context.fence();
-        let installed = self
-            .store_call(move |store| {
-                store.install_staged_write_batch(install_root, batch_id, fence)
-            })
-            .await;
-        let result = match installed {
-            Ok(result) => result,
-            Err(error) => {
+        let mut applied = Vec::with_capacity(planned_count);
+        let mut undo_unavailable = false;
+        for (index, change) in planned.into_iter().enumerate() {
+            if cancellation.is_cancelled() {
+                self.discard_patch_captures(project, context, &captures[index..])
+                    .await;
                 return patch_error(
-                    "recovery_required",
-                    &format!("patch installation requires project recovery: {error}"),
+                    "cancelled",
+                    &partial_patch_message("patch was cancelled", &applied),
                 );
             }
-        };
-        match result.outcome {
-            StagedWriteBatchOutcome::Installed => ToolOutcome::Success {
-                content: vec![ContentBlock::Text {
-                    text: format!("Applied patch to {planned_count} project files."),
-                }],
-            },
-            StagedWriteBatchOutcome::RolledBack => patch_error(
-                "patch_rolled_back",
-                "patch installation failed and Store restored every unchanged file",
-            ),
-            StagedWriteBatchOutcome::Conflict => patch_error(
-                "recovery_required",
-                &format!(
-                    "patch could not be fully rolled back safely; resolve project recovery before continuing: {}",
-                    result
-                        .members
-                        .iter()
-                        .filter_map(|member| member
-                            .conflict_reason
-                            .map(|reason| { format!("{} ({reason:?})", member.path) }))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-            ),
+
+            let write_root = root.clone();
+            let write_path = change.path.clone();
+            let write_hash = change.before_hash.clone();
+            let after = change.after;
+            let write_path_for_error = write_path.clone();
+            let installed = tokio::task::spawn_blocking(move || {
+                atomic_replace_project_file(&write_root, &write_path, write_hash.as_ref(), after)
+            })
+            .await
+            .unwrap_or(Err(ProjectFileWriteError::Io));
+            let after_hash = match installed {
+                Ok(hash) => hash,
+                Err(ProjectFileWriteError::Conflict) => {
+                    self.discard_patch_captures(project, context, &captures[index..])
+                        .await;
+                    return patch_error(
+                        "patch_conflict",
+                        &partial_patch_message(
+                            &format!(
+                                "project file changed before {write_path_for_error} could be installed"
+                            ),
+                            &applied,
+                        ),
+                    );
+                }
+                Err(ProjectFileWriteError::InvalidPath | ProjectFileWriteError::Io) => {
+                    self.discard_patch_captures(project, context, &captures[index..])
+                        .await;
+                    return patch_error(
+                        "patch_install_failed",
+                        &partial_patch_message(
+                            &format!("installation stopped at {write_path_for_error}"),
+                            &applied,
+                        ),
+                    );
+                }
+            };
+
+            applied.push(change.path.clone());
+            let completed_image = ProjectMutationAfterImage {
+                path: change.path.clone(),
+                after_hash,
+            };
+            let run = context.run.run;
+            let seat = context.fence().seat;
+            let tool_round = context.tool_round;
+            let fence = context.fence();
+            let capture = &captures[index].capture;
+            let completion = if capture.snapshot_available && !undo_unavailable {
+                self.store_call(move |store| {
+                    store.complete_project_mutation_snapshots(
+                        project,
+                        run,
+                        seat,
+                        tool_round,
+                        std::slice::from_ref(&completed_image),
+                        fence,
+                    )
+                })
+                .await
+            } else if capture.undo_unavailable_on_install && !undo_unavailable {
+                self.store_call(move |store| {
+                    store.mark_project_mutation_undo_unavailable(
+                        project, run, seat, tool_round, fence,
+                    )
+                })
+                .await
+            } else {
+                Ok(())
+            };
+            if completion.is_err() {
+                self.discard_patch_captures(project, context, &captures[index..])
+                    .await;
+                return ToolOutcome::Unknown {
+                    reason: partial_patch_message(
+                        &format!(
+                            "{} changed, but its undo snapshot could not be completed",
+                            change.path
+                        ),
+                        &applied,
+                    ),
+                };
+            }
+            undo_unavailable |= capture.undo_unavailable_on_install || !capture.snapshot_available;
+        }
+
+        ToolOutcome::Success {
+            content: vec![ContentBlock::Text {
+                text: if undo_unavailable {
+                    format!(
+                        "Applied patch to {planned_count} project files. Undo is unavailable for this tool round because a complete before-image was not retained."
+                    )
+                } else {
+                    format!("Applied patch to {planned_count} project files.")
+                },
+            }],
         }
     }
 
@@ -380,7 +373,7 @@ impl Runtime {
                         .await;
                     return Err(match error {
                         crate::RuntimeError::Store(StoreError::ProjectMutationFileTooLarge) => {
-                            "patch refused: an existing file is larger than the 8 MiB undo snapshot limit".into()
+                            "undo snapshot could not be captured for an existing file".into()
                         }
                         error => error.to_string(),
                     });
@@ -397,15 +390,6 @@ impl Runtime {
                     "{} changed while the patch was being prepared",
                     change.path
                 ));
-            }
-            if !capture.snapshot_available {
-                captures.push(CapturedSnapshot {
-                    path: change.path.clone(),
-                    capture,
-                });
-                self.discard_patch_captures(project, context, &captures)
-                    .await;
-                return Err("patch refused because undo snapshot retention is unavailable".into());
             }
             captures.push(CapturedSnapshot {
                 path: change.path.clone(),
@@ -475,7 +459,7 @@ async fn install_patch(
 ) -> (Vec<PlannedFileChange>, Result<(), ToolOutcome>) {
     let root = root.to_path_buf();
     match tokio::task::spawn_blocking(move || {
-        let result = apply_changes(&root, &planned, || cancellation.is_cancelled());
+        let result = apply_changes(&root, &planned, || cancellation.is_cancelled()).map(|_| ());
         (planned, result)
     })
     .await
@@ -506,6 +490,17 @@ fn display_paths(paths: &[ProjectRelativePath]) -> String {
         .join(", ")
 }
 
+fn partial_patch_message(reason: &str, applied: &[ProjectRelativePath]) -> String {
+    if applied.is_empty() {
+        format!("{reason}; no files changed")
+    } else {
+        format!(
+            "{reason}; files already changed: {}",
+            display_paths(applied)
+        )
+    }
+}
+
 /// Parses V4A operations and validates every change against an immutable view of the files.
 /// Callers must not write anything until this function returns successfully.
 #[cfg(test)]
@@ -513,43 +508,26 @@ pub(crate) fn validate_patch(
     patch_text: &str,
     read_file: impl FnMut(&ProjectRelativePath) -> Result<Option<Vec<u8>>, ApplyPatchError>,
 ) -> Result<Vec<PlannedFileChange>, ApplyPatchError> {
-    plan_patch(patch_text, read_file, |path, before, after| {
-        Ok(PlannedFileChange {
-            path,
-            before,
-            after,
-        })
-    })
-}
-
-#[cfg(test)]
-fn plan_patch<T>(
-    patch_text: &str,
-    read_file: impl FnMut(&ProjectRelativePath) -> Result<Option<Vec<u8>>, ApplyPatchError>,
-    mut keep_change: impl FnMut(
-        ProjectRelativePath,
-        Option<Vec<u8>>,
-        Option<Vec<u8>>,
-    ) -> Result<T, ApplyPatchError>,
-) -> Result<Vec<T>, ApplyPatchError> {
     plan_patch_with_after(
         patch_text,
         read_file,
-        |operation, before| {
-            let after = match operation {
-                Operation::Add { lines, .. } => Some(join_added_lines(lines).into_bytes()),
-                Operation::Update { hunks, .. } => Some(
-                    apply_hunks(before.ok_or(ApplyPatchError::InvalidFileState)?, hunks)?
-                        .into_bytes(),
-                ),
-                Operation::Delete { .. } => None,
-            };
-            Ok(after.map(|content| PlannedAfter {
-                bytes: content.len() as u64,
-                content,
-            }))
+        spool_patch_after,
+        |path, before, after| {
+            let after = after
+                .map(|planned| -> Result<Vec<u8>, ApplyPatchError> {
+                    let mut content = Vec::new();
+                    let mut file = planned.content;
+                    file.read_to_end(&mut content)
+                        .map_err(|_| ApplyPatchError::FilesystemFailure)?;
+                    Ok(content)
+                })
+                .transpose()?;
+            Ok(PlannedFileChange {
+                path,
+                before,
+                after,
+            })
         },
-        |path, before, after| keep_change(path, before, after.map(|planned| planned.content)),
     )
 }
 
@@ -566,9 +544,6 @@ fn plan_patch_with_after<T, U>(
         Option<PlannedAfter<T>>,
     ) -> Result<U, ApplyPatchError>,
 ) -> Result<Vec<U>, ApplyPatchError> {
-    if patch_text.len() as u64 > MAX_BEFORE_IMAGE_BYTES {
-        return Err(ApplyPatchError::PatchTooLarge);
-    }
     let operations = parse_patch(patch_text)?;
     let mut seen = BTreeSet::new();
     let mut changes = Vec::with_capacity(operations.len());
@@ -593,12 +568,6 @@ fn plan_patch_with_after<T, U>(
             _ => {}
         }
         let after = build_after(&operation, before.as_deref())?;
-        if after
-            .as_ref()
-            .is_some_and(|planned| planned.bytes > MAX_BEFORE_IMAGE_BYTES)
-        {
-            return Err(ApplyPatchError::PatchTooLarge);
-        }
         changes.push(keep_change(path, before, after)?);
     }
     Ok(changes)
@@ -612,7 +581,7 @@ fn spool_patch_after(
         return Ok(None);
     }
     let mut spool = tempfile::tempfile().map_err(|_| ApplyPatchError::FilesystemFailure)?;
-    let bytes = match operation {
+    match operation {
         Operation::Add { lines, .. } => write_added_lines(lines, &mut spool)?,
         Operation::Update { hunks, .. } => write_hunks(
             before.ok_or(ApplyPatchError::InvalidFileState)?,
@@ -620,14 +589,11 @@ fn spool_patch_after(
             &mut spool,
         )?,
         Operation::Delete { .. } => return Ok(None),
-    };
+    }
     spool
         .seek(SeekFrom::Start(0))
         .map_err(|_| ApplyPatchError::FilesystemFailure)?;
-    Ok(Some(PlannedAfter {
-        content: spool,
-        bytes,
-    }))
+    Ok(Some(PlannedAfter { content: spool }))
 }
 
 fn parse_patch(patch_text: &str) -> Result<Vec<Operation>, ApplyPatchError> {
@@ -721,18 +687,11 @@ fn is_operation_header(line: &str) -> bool {
     line.starts_with(ADD) || line.starts_with(UPDATE) || line.starts_with(DELETE)
 }
 
-#[cfg(test)]
-fn apply_hunks(source: &[u8], hunks: &[Hunk]) -> Result<String, ApplyPatchError> {
-    let mut result = Vec::new();
-    write_hunks(source, hunks, &mut result)?;
-    String::from_utf8(result).map_err(|_| ApplyPatchError::InvalidContext)
-}
-
 fn write_hunks(
     source: &[u8],
     hunks: &[Hunk],
     writer: &mut impl Write,
-) -> Result<u64, ApplyPatchError> {
+) -> Result<(), ApplyPatchError> {
     let source = std::str::from_utf8(source).map_err(|_| ApplyPatchError::InvalidContext)?;
     let (mut lines, newline) = split_source_lines(source);
     let mut cursor = 0;
@@ -829,41 +788,30 @@ fn write_hunks(
                 .count();
     }
 
-    let mut written = 0;
     for line in lines {
-        write_patch_bytes(writer, line.text.as_bytes(), &mut written)?;
-        write_patch_bytes(writer, line.ending.as_bytes(), &mut written)?;
+        write_patch_bytes(writer, line.text.as_bytes())?;
+        write_patch_bytes(writer, line.ending.as_bytes())?;
     }
-    Ok(written)
+    Ok(())
 }
 
-fn write_added_lines(lines: &[String], writer: &mut impl Write) -> Result<u64, ApplyPatchError> {
-    let mut written = 0;
+fn write_added_lines(lines: &[String], writer: &mut impl Write) -> Result<(), ApplyPatchError> {
     for (index, line) in lines.iter().enumerate() {
         if index > 0 {
-            write_patch_bytes(writer, b"\n", &mut written)?;
+            write_patch_bytes(writer, b"\n")?;
         }
-        write_patch_bytes(writer, line.as_bytes(), &mut written)?;
+        write_patch_bytes(writer, line.as_bytes())?;
     }
     if !lines.is_empty() {
-        write_patch_bytes(writer, b"\n", &mut written)?;
+        write_patch_bytes(writer, b"\n")?;
     }
-    Ok(written)
+    Ok(())
 }
 
-fn write_patch_bytes(
-    writer: &mut impl Write,
-    bytes: &[u8],
-    written: &mut u64,
-) -> Result<(), ApplyPatchError> {
-    let next = written
-        .checked_add(bytes.len() as u64)
-        .filter(|size| *size <= MAX_BEFORE_IMAGE_BYTES)
-        .ok_or(ApplyPatchError::PatchTooLarge)?;
+fn write_patch_bytes(writer: &mut impl Write, bytes: &[u8]) -> Result<(), ApplyPatchError> {
     writer
         .write_all(bytes)
         .map_err(|_| ApplyPatchError::FilesystemFailure)?;
-    *written = next;
     Ok(())
 }
 
@@ -895,15 +843,6 @@ fn split_source_lines(source: &str) -> (Vec<SourceLine>, &'static str) {
     (lines, newline)
 }
 
-#[cfg(test)]
-fn join_added_lines(lines: &[String]) -> String {
-    if lines.is_empty() {
-        String::new()
-    } else {
-        format!("{}\n", lines.join("\n"))
-    }
-}
-
 fn read_project_file(
     root: &Path,
     path: &ProjectRelativePath,
@@ -917,19 +856,10 @@ fn read_project_file(
     if metadata.file_type().is_symlink() || !metadata.is_file() {
         return Err(ApplyPatchError::InvalidPath);
     }
-    if metadata.len() > MAX_BEFORE_IMAGE_BYTES {
-        return Err(ApplyPatchError::BeforeImageTooLarge);
-    }
     let mut bytes = Vec::new();
     File::open(target)
-        .and_then(|file| {
-            file.take(MAX_BEFORE_IMAGE_BYTES + 1)
-                .read_to_end(&mut bytes)
-        })
+        .and_then(|mut file| file.read_to_end(&mut bytes))
         .map_err(|_| ApplyPatchError::FilesystemFailure)?;
-    if bytes.len() as u64 > MAX_BEFORE_IMAGE_BYTES {
-        return Err(ApplyPatchError::BeforeImageTooLarge);
-    }
     Ok(Some(bytes))
 }
 
@@ -971,88 +901,58 @@ fn checked_target(root: &Path, path: &ProjectRelativePath) -> Result<PathBuf, Ap
     Ok(resolved)
 }
 
-/// Writes each change in order, stopping at cancellation or the first failure and
-/// restoring the before-image of everything touched.
 fn apply_changes(
     root: &Path,
     changes: &[PlannedFileChange],
     cancelled: impl Fn() -> bool,
-) -> Result<(), ToolOutcome> {
-    for (index, change) in changes.iter().enumerate() {
-        let was_cancelled = cancelled();
-        if !was_cancelled && install_one(root, change).is_ok() {
-            continue;
-        }
-        let failed = rollback(root, &changes[..=index]);
-        let reason = if was_cancelled {
-            "patch was cancelled".to_owned()
-        } else {
-            format!("install failed at {}", change.path)
-        };
-        return Err(if !failed.is_empty() {
-            patch_error(
-                "patch_rollback",
-                &format!(
-                    "{reason}; rollback could not restore: {}",
-                    display_paths(&failed)
-                ),
-            )
-        } else if was_cancelled {
-            patch_error(
+) -> Result<Vec<ProjectRelativePath>, ToolOutcome> {
+    let mut applied = Vec::with_capacity(changes.len());
+    for change in changes {
+        if cancelled() {
+            return Err(patch_error(
                 "cancelled",
-                "patch was cancelled and all changed files were restored",
-            )
-        } else {
-            patch_error(
-                "patch_install_failed",
-                &format!("{reason}; earlier files were restored"),
-            )
-        });
+                &partial_patch_message("patch was cancelled", &applied),
+            ));
+        }
+        let expected_hash = change.before.as_deref().map(ContentHash::sha256);
+        match atomic_replace_project_file(
+            root,
+            &change.path,
+            expected_hash.as_ref(),
+            change.after.as_deref().map(std::io::Cursor::new),
+        ) {
+            Ok(_) => applied.push(change.path.clone()),
+            Err(ProjectFileWriteError::Conflict) => {
+                return Err(patch_error(
+                    "patch_conflict",
+                    &partial_patch_message(
+                        &format!(
+                            "project file changed before {} could be installed",
+                            change.path
+                        ),
+                        &applied,
+                    ),
+                ));
+            }
+            Err(ProjectFileWriteError::InvalidPath | ProjectFileWriteError::Io) => {
+                return Err(patch_error(
+                    "patch_install_failed",
+                    &partial_patch_message(
+                        &format!("installation stopped at {}", change.path),
+                        &applied,
+                    ),
+                ));
+            }
+        }
     }
-    Ok(())
-}
-
-fn install_one(root: &Path, change: &PlannedFileChange) -> Result<(), ()> {
-    let target = checked_target(root, &change.path).map_err(|_| ())?;
-    if read_project_file(root, &change.path).map_err(|_| ())? != change.before {
-        return Err(());
-    }
-    write_state(&target, change.after.as_deref())
-}
-
-fn write_state(target: &Path, bytes: Option<&[u8]>) -> Result<(), ()> {
-    match bytes {
-        Some(bytes) => fs::write(target, bytes),
-        None => fs::remove_file(target),
-    }
-    .map_err(|_| ())
-}
-
-/// Restores before-images in reverse order and returns the paths that could not be restored.
-fn rollback(root: &Path, changes: &[PlannedFileChange]) -> Vec<ProjectRelativePath> {
-    changes
-        .iter()
-        .rev()
-        .filter(|change| {
-            let restored = checked_target(root, &change.path)
-                .ok()
-                .zip(read_project_file(root, &change.path).ok())
-                .is_some_and(|(target, current)| {
-                    current == change.before
-                        || (current == change.after
-                            && write_state(&target, change.before.as_deref()).is_ok())
-                });
-            !restored
-        })
-        .map(|change| change.path.clone())
-        .collect()
+    Ok(applied)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        ApplyPatchError, MAX_BEFORE_IMAGE_BYTES, PlannedFileChange, apply_changes,
-        read_project_file, restore_project_mutation_snapshots, validate_patch,
+        ApplyPatchError, PlannedFileChange, read_project_file, restore_project_mutation_snapshots,
+        validate_patch,
     };
     use hull_core::{ContentHash, ProjectId, ProjectRelativePath, RunId, SeatId};
     use hull_store::{ProjectMutationSnapshot, ProjectMutationSnapshotState};
@@ -1254,80 +1154,13 @@ mod tests {
     }
 
     #[test]
-    fn patch_size_limit_is_checked_before_reading_any_file() {
-        let patch = "x".repeat(usize::try_from(MAX_BEFORE_IMAGE_BYTES).unwrap() + 1);
-        let mut attempted_read = false;
+    fn patch_and_new_file_can_exceed_eight_mibibytes() {
+        let line = "x".repeat(8 * 1024 * 1024 + 1);
+        let patch = format!("*** Begin Patch\n*** Add File: large.txt\n+{line}\n*** End Patch");
 
-        assert_eq!(
-            validate_patch(&patch, |_| {
-                attempted_read = true;
-                Ok(None)
-            }),
-            Err(ApplyPatchError::PatchTooLarge)
-        );
-        assert!(!attempted_read);
-    }
+        let changes = validate_patch(&patch, |_| Ok(None)).unwrap();
 
-    #[test]
-    fn third_file_install_failure_restores_the_first_two_files() {
-        let directory = tempfile::tempdir().unwrap();
-        let root = directory.path();
-        std::fs::write(root.join("one.txt"), b"before one\n").unwrap();
-        std::fs::write(root.join("two.txt"), b"before two\n").unwrap();
-        std::fs::write(root.join("three.txt"), b"before three\n").unwrap();
-        let files = BTreeMap::from([
-            ("one.txt".to_owned(), b"before one\n".to_vec()),
-            ("two.txt".to_owned(), b"before two\n".to_vec()),
-            ("three.txt".to_owned(), b"before three\n".to_vec()),
-        ]);
-        let patch = "*** Begin Patch\n*** Update File: one.txt\n@@\n-before one\n+after one\n*** Update File: two.txt\n@@\n-before two\n+after two\n*** Update File: three.txt\n@@\n-before three\n+after three\n*** End Patch";
-        let changes = validate_patch(patch, |path| Ok(files.get(path.as_str()).cloned())).unwrap();
-        std::fs::write(root.join("three.txt"), b"edited elsewhere\n").unwrap();
-
-        let result = apply_changes(root, &changes, || false);
-
-        assert!(result.is_err());
-        assert_eq!(
-            std::fs::read(root.join("one.txt")).unwrap(),
-            b"before one\n"
-        );
-        assert_eq!(
-            std::fs::read(root.join("two.txt")).unwrap(),
-            b"before two\n"
-        );
-        assert_eq!(
-            std::fs::read(root.join("three.txt")).unwrap(),
-            b"edited elsewhere\n"
-        );
-    }
-
-    #[test]
-    fn cancellation_stops_before_the_next_file_and_restores_earlier_ones() {
-        let directory = tempfile::tempdir().unwrap();
-        let root = directory.path();
-        std::fs::write(root.join("one.txt"), b"before one\n").unwrap();
-        std::fs::write(root.join("two.txt"), b"before two\n").unwrap();
-        let files = BTreeMap::from([
-            ("one.txt".to_owned(), b"before one\n".to_vec()),
-            ("two.txt".to_owned(), b"before two\n".to_vec()),
-        ]);
-        let patch = "*** Begin Patch\n*** Update File: one.txt\n@@\n-before one\n+after one\n*** Update File: two.txt\n@@\n-before two\n+after two\n*** End Patch";
-        let changes = validate_patch(patch, |path| Ok(files.get(path.as_str()).cloned())).unwrap();
-        let calls = std::cell::Cell::new(0);
-
-        let result = apply_changes(root, &changes, || {
-            calls.set(calls.get() + 1);
-            calls.get() == 2
-        });
-
-        assert!(result.is_err());
-        assert_eq!(
-            std::fs::read(root.join("one.txt")).unwrap(),
-            b"before one\n"
-        );
-        assert_eq!(
-            std::fs::read(root.join("two.txt")).unwrap(),
-            b"before two\n"
-        );
+        assert_eq!(changes[0].after.as_ref().unwrap().len(), line.len() + 1);
+        assert!(patch.len() > 8 * 1024 * 1024);
     }
 }

@@ -21,7 +21,7 @@ Question, context and source, then the answer choice rows ("Choose an answer"), 
 
 ## Review links
 
-Planned, not yet shipped: an Inbox question may include an optional list of review links after its context and before the answer choices. Each clickable, keyboard-accessible row shows the asker's label and the destination for an HTTP(S) URL, project-root file or Hull-managed artifact. Hide the section when there are no links. Do not fetch, preview or open anything on render.
+Shipped: an Inbox question may include an optional list of review links after its context and before the answer choices. Each clickable, keyboard-accessible row shows the asker's label and the destination for an HTTP(S) URL, project-root file or Hull-managed artifact. Hide the section when there are no links. Do not fetch, preview or open anything on render.
 
 Open only on explicit activation. Validate local files and artifacts against their authorized project root or artifact store at open time, including symlinks. Show a clear error for missing or out-of-scope targets. Show the external URL destination and confirm before opening it. Never execute a file as a side effect.
 
@@ -29,9 +29,9 @@ Decided 2026-11-04 (designer, owner-selected Finder reveal):
 - **URL row:** shows the label and the host and path. Activating it shows a small confirm with the full destination ("Open example.com/x in your browser?", Open and Cancel). Only Open leaves the app.
 - **File and artifact rows:** show the label and a short path (relative to the project root, or the artifact's file name). Activating reveals the item in Finder. It never opens or runs it. Hull artifacts show the file name only.
 - **Never show hashes, ids or storage paths** on a row, tooltip or error. An artifact is identified by its label and file name.
-- **Missing or out of scope:** a plain inline line under that row, "File not found" or "Outside this project", muted, no dialog. The row stays and stays clickable only if it can still be revealed.
+- **Missing or out of scope:** a plain inline line under that row, "File not found." or "Outside this project.", muted, no dialog. The row stays and stays clickable only if it can still be revealed.
 - **Hover, pointer and focus fill only on rows that can act.** A row that cannot act is plain text.
-- **Refusal wording:** say what happened and nothing about internals, for example "Could not open this link".
+- **Refusal wording:** say what happened and nothing about internals, for example "Could not open this link."
 
 Links remain with the question across restart and do not change its answer, draft or continuation flow.
 
@@ -83,3 +83,13 @@ Source read at origin/main: `decisions_view/detail.rs` (`render_decision_row`, `
 - Snooze stays `Snooze · H` ghost small. The footer hint from I1 sits between them on the left, so layout is hint left, Snooze, Answer right. Footer height unchanged (`py_2`).
 
 Check list for the PR frames: wide dark and light with 7 rows, one selected, one Answered tab frame, one narrow frame. Rows must be the same height in all of them.
+
+## No default answer (product call, product-partner, 6 Nov 2026)
+
+An open question never starts with a choice selected, and never with the Answer button enabled.
+- **Nothing selected on open.** No row has a check or a selected fill until the user picks one (click, or the digit key) or types in "Or answer yourself". The Answer button is disabled until then.
+- **Recommendation.** If the agent recommends an option, mark that row with a muted "Recommended" label and a one-line reason under it, and leave it unselected.
+- **Enter on an unselected row** does nothing visible except a muted hint line "Choose an answer". It never submits.
+- **Exception.** A pure acknowledgement with one possible action (for example "Got it") may show that action as the focused primary button. It still needs an explicit click or Enter.
+- This applies to every choice, not only ones that approve, spend or change something, so the rule is one rule, not a judgement per question.
+- Frames: open question with nothing selected and Answer disabled, a recommended option unselected, light and dark.

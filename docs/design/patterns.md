@@ -42,3 +42,7 @@ Snap off-scale values to the nearest token, never add a token for one stray numb
 | a dialog with `CONTROL_RADIUS` | `SURFACE_RADIUS` |
 
 Worked example: `composer_pill.rs`, `components/status_chip.rs`, `shell/palette_rows.rs`, and the rename dialog, detail actions and disconnected banner in `shell.rs`. Remaining files, in order: `routines_view.rs`, `shell.rs`, `decisions_view.rs`, `shell/sidebar_rendering.rs`, `shell/project_home_rendering.rs`, `shell/sidebar_rows.rs`, `proposal.rs`, `seat_view.rs`, `transcript.rs`, then the rest by `rg -c 'px\([0-9]'`.
+
+## Wording
+
+UI copy uses the user's words: what is happening to their work and what they can do. Scheduler, store and runtime terms (wake, admission, recovery, lease, obligation, hash, id) stay in logs and tooltips for support, never in labels or notices. A screen that needs a new status phrase adds it to its own spec table.

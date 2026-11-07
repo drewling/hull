@@ -13,3 +13,7 @@ State: in progress. The [one-switch autonomy contract](../../../../docs/architec
 ## Next
 
 Complete the real-App journey against the existing journal and transcript, then review the visible tool-activity and briefing states before slice acceptance.
+
+## Spec sections for UI proof (design-designer, 6 Nov 2026)
+
+- Return briefing and transcript match: `docs/design/screens/away.md` "Row", "States". Tool activity rows: `docs/design/screens/seat-view.md` "Tool rows and hooks".

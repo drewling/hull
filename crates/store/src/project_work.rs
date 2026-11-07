@@ -76,6 +76,23 @@ pub struct ProjectRoster {
     pub has_more: bool,
 }
 
+/// Continuation bounded to seats whose creation events existed on the first page.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ProjectSeatCursor {
+    pub project: ProjectId,
+    /// Highest project event cursor observed on the first page.
+    pub high_water: i64,
+    pub created_at: String,
+    pub seat: SeatId,
+}
+
+/// One page from the roster frozen at the first page's project event high-water.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ProjectSeatPage {
+    pub seats: Vec<SeatRecord>,
+    pub next_cursor: Option<ProjectSeatCursor>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CreateMissionInput {
     pub command_id: CommandId,
@@ -819,6 +836,109 @@ impl Store {
                 ),
                 has_more,
             })
+        })
+    }
+
+    /// Reads a bounded page ordered by creation time and stable ID.
+    /// The first page's project event high-water freezes membership, excluding seats created during
+    /// continuation even if their timestamps sort before or within the existing roster.
+    ///
+    /// # Errors
+    /// Returns `ProjectNotFound`, `LimitExceeded`, or a cursor error when the cursor is invalid.
+    pub fn project_seat_page(
+        &self,
+        project: ProjectId,
+        after: Option<&ProjectSeatCursor>,
+        limit: usize,
+    ) -> Result<ProjectSeatPage, StoreError> {
+        if limit == 0 || limit > MAX_PROJECT_ROSTER_LIMIT {
+            return Err(StoreError::LimitExceeded);
+        }
+        if after.is_some_and(|cursor| cursor.project != project) {
+            return Err(StoreError::InvalidProjectRosterCursor);
+        }
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            validate_project_exists(&transaction, project)?;
+            let current_high_water: i64 = transaction.query_row(
+                "SELECT COALESCE(MAX(cursor),0) FROM events WHERE project_id=?1",
+                [project.to_string()],
+                |row| row.get(0),
+            )?;
+            let high_water = match after {
+                Some(cursor)
+                    if cursor.high_water > 0 && cursor.high_water <= current_high_water =>
+                {
+                    cursor.high_water
+                }
+                Some(_) => return Err(StoreError::InvalidProjectRosterCursor),
+                None => current_high_water,
+            };
+            let mut statement = transaction.prepare(
+                "SELECT id,name,role,created_at,pod_id FROM seats
+                 WHERE project_id=?1
+                 AND id IN (
+                     SELECT json_extract(payload,'$.event.data.seat') FROM events
+                     WHERE project_id=?1 AND cursor<=?2
+                     AND json_extract(payload,'$.event.kind')='seat_created'
+                 )
+                 AND (?3 IS NULL OR created_at>?3 OR (created_at=?3 AND id>?4))
+                 ORDER BY created_at,id LIMIT ?5",
+            )?;
+            let rows = statement.query_map(
+                params![
+                    project.to_string(),
+                    high_water,
+                    after.map(|cursor| cursor.created_at.as_str()),
+                    after.map(|cursor| cursor.seat.to_string()),
+                    i64::try_from(limit + 1)
+                        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
+                ],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, Option<String>>(4)?,
+                    ))
+                },
+            )?;
+            let mut seats = Vec::new();
+            let mut last_key = None;
+            let mut has_more = false;
+            for row in rows {
+                let (id, name, role, created_at, pod) = row?;
+                if seats.len() == limit {
+                    has_more = true;
+                    break;
+                }
+                let seat = parse_id(&id)?;
+                let created_at_timestamp = parse_timestamp(&created_at)?;
+                last_key = Some((created_at, seat));
+                seats.push(SeatRecord {
+                    id: seat,
+                    project,
+                    name,
+                    role,
+                    created_at: created_at_timestamp,
+                    pod: pod.as_deref().map(parse_id).transpose()?,
+                });
+            }
+            drop(statement);
+            let next_cursor = has_more
+                .then(|| {
+                    last_key.map(|(created_at, seat)| ProjectSeatCursor {
+                        project,
+                        high_water,
+                        created_at,
+                        seat,
+                    })
+                })
+                .flatten();
+            transaction.commit()?;
+            Ok(ProjectSeatPage { seats, next_cursor })
         })
     }
 }

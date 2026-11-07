@@ -19,4 +19,4 @@ Use the [project workflow](../../AGENTS.md) for local checks, review and UI evid
 
 Exercise the real public facade and persistence/transport where those boundaries matter. Synthetic fixtures help mechanics and failure injection, not credentialed provider or native app acceptance. Model-path checks use the tiny real-model call specified in AGENTS.md. Unknown usage is not zero, partial history is not complete, and a cancellation acknowledgement is not proof an external action rolled back.
 
-Dependency choices are in Cargo and ADRs, current implementation status is in slice PROGRESS, and the [quality plan](../../missions/hull-v2/QUALITY-PASS.md) records refactor order. Delete stale parallel accounts rather than adding another checklist.
+Dependency choices are in Cargo and ADRs, current implementation status is in slice PROGRESS, and refactor work is in the [v2 notes](../../missions/hull-v2/NOTES.md). Delete stale parallel accounts rather than adding another checklist.

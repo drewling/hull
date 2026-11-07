@@ -196,7 +196,6 @@ pub(super) async fn prepare(
         &mut input,
         held_submission.as_ref(),
         route_plan.as_deref(),
-        wake_admission.as_ref(),
         route_registry.as_ref(),
     )
     .await
@@ -343,7 +342,6 @@ async fn prepare_selected_first_admission_with_retry(
                 route_id: &input.route_id,
                 route_source: &input.route_source,
                 route_plan,
-                wake_admission: wake_admission.as_ref(),
                 tool_dispatch: input.tool_dispatch,
                 route_registry: Some(selected_registry),
             })
@@ -446,7 +444,6 @@ async fn prepare_routes(
     input: &mut GenerateInnerInput,
     held_submission: Option<&hull_store::HeldGenerateAdmission>,
     route_plan: Option<&[(AttemptId, hull_providers::RouteId)]>,
-    wake_admission: Option<&hull_store::WakeGenerateAdmission>,
     route_registry: Option<&crate::RouteRegistry>,
 ) -> Result<PreparedGenerationRoutes, RuntimeError> {
     load_held_submission(runtime, input, held_submission).await?;
@@ -458,7 +455,6 @@ async fn prepare_routes(
             route_id: &input.route_id,
             route_source: &input.route_source,
             route_plan,
-            wake_admission,
             tool_dispatch: input.tool_dispatch,
             route_registry,
         })
@@ -788,6 +784,7 @@ fn admit_first_generate(
                 &scope,
                 sources,
                 owner,
+                &holder,
                 expiry,
                 &wake,
             )

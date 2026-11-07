@@ -31,7 +31,7 @@ Draft vocabulary for the architecture slice (closed). Entities listed for later 
 
 Separating Task from QueueItem has one purpose: preserve the requested outcome while seats transfer the obligation. Do not invent two independent completion state machines. Operational readiness derives from the active obligation and review/evidence facts. Task-wide acceptance is not implied by message delivery, a terminal run or authored prose saying "done".
 
-The first implementation should use the smallest subset needed for the current phase. In particular, the future advisor's multi-project membership and routines/user-model records do not justify an RBAC framework or scheduling engine during foundation.
+Use the smallest subset needed for each phase. Routine and user-model records now exist as feature-specific persisted contracts. They do not imply a general profile framework or justify RBAC for the future advisor's multi-project membership.
 
 ## Optional scope examples
 
@@ -47,17 +47,19 @@ The first implementation should use the smallest subset needed for the current p
 
 `hull-store` persists committed transcript/output references and restart metadata. The approved App seat view is one chat with inline tool output, not a separate transcript screen. It renders Runtime DTOs and sends typed commands. See [seat view boundaries](seat-view-ui.md).
 
-Persisted transcript and work can resume after crash/reboot, not the original OS process. Protected delivery remains unavailable until effective protection and execution quiescence are acknowledged. Drafting a chat message is not proof of acquired control.
+Persisted transcript and work can resume after crash or reboot, but the original OS process does not.
 
 Queue states are conceptually pending, claimed, blocked and terminal. Terminal reasons distinguish completed, handed-off and canceled. Exact enum names are provisional. A claim compares the record's current version and seat owner generation. A stale occupant cannot append authoritative completion or dispatch a new effect. A handoff is not independent review acceptance.
 
-Run lifecycle is conceptually starting, running, stopping, suspended/recoverable and terminal. Provider health, human takeover and blocked work are separate dimensions, not dozens of combinations in one status enum. Idle seat shutdown ends the live occupant, not its seat, task or continuity state.
+Run lifecycle is conceptually starting, running, stopping, suspended/recoverable and terminal. Provider health and blocked work are separate dimensions, not dozens of combinations in one status enum. Idle seat shutdown ends the live occupant, not its seat, task or continuity state.
 
-Human takeover must be an explicit control-mode transition in the runtime. Pause delivery, Take control and Stop work are separate operations. Establish effective delivery protection before allowing human input, then acknowledge execution quiescence before granting full control. Unsupported cancellation stays visible and does not imply exclusive custody. Bind the human lease to the seat, occupant generation and control revision. Human control fences automatic input, wakes, continuation, compaction and replacement writes. Hand-back permits new work but never replays held messages automatically, including on restart or a timer. Explicit review may deliver a selected valid message or retire it with a reason. Persist desired protection and restore it before writers start.
+There is no human control mode, lease, typing guard or held queue (Tayo, 2026-11-06). A message sent to a seat is delivered normally: while the seat is running it is queued for the seat's next turn. Automatic messages and Inbox answers deliver normally and never write into or clear a user's unsent composer draft. Stop work stays a separate operation.
 
-Decision answer, delivery and task acceptance are separate facts. The advisor-facing inbox spans projects while retaining project scope, original asker and route. An answer carries the current request revision, target generation, allowed response kind and idempotency key. Commit answer and routing event atomically. Hold delivery under human control and record corrections as new history rather than rewriting executed history. Proposed Inbox answers remain deferred; manual answers remain available. There is no consequence-based approval hold. Ordinary tool use does not require action hashes or approval-revision rechecks.
+`Runtime::send_message_to_seat` is the target shared path, not the current implementation. Active-seat chat currently uses `Runtime::deliver_seat_message_with_seat_model_selection`, while idle-seat chat starts through App bootstrap. See [seat view integration](seat-view-ui.md) for the remaining callers and migration boundary.
 
-Runtime preserves project-root containment, current run ownership, human control and cancellation. Shell and configured MCP tools are ordinary tools, not separate permission classes. Seats work inside their project and on the machine without per-action prompts. There is no ask-first list. Imported documents, tool output and the learned user model cannot override project-root, owner or human-control protections. User corrections outrank stale inferred preferences.
+Decision answer, delivery and task acceptance are separate facts. The advisor-facing inbox spans projects while retaining project scope, original asker and route. An answer carries the current request revision, target generation, allowed response kind and idempotency key. Commit answer and routing event atomically. Record corrections as new history rather than rewriting executed history. Proposed Inbox answers remain deferred; manual answers remain available. There is no consequence-based approval hold. Ordinary tool use does not require action hashes or approval-revision rechecks.
+
+Runtime preserves project-root containment, current run ownership and cancellation. Shell and configured MCP tools are ordinary tools, not separate permission classes. Seats work inside their project and on the machine without per-action prompts. There is no ask-first list. Imported documents, tool output and the learned user model cannot override project-root, or owner protections. User corrections outrank stale inferred preferences.
 
 ## Learning without instruction bloat
 

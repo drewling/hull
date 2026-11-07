@@ -136,18 +136,6 @@ fn test_mark_wake_delivered(
     store.mark_wake_delivered(project, wake)
 }
 
-fn test_claim_wake(
-    store: &Store,
-    command_id: CommandId,
-    project: ProjectId,
-    wake: hull_core::WakeId,
-    holder: &str,
-    now: Timestamp,
-    expires_at: Timestamp,
-) -> Result<hull_store::WakeClaim, StoreError> {
-    store.claim_wake(command_id, project, wake, holder, now, expires_at)
-}
-
 fn test_set_human_control_lease(
     store: &Store,
     command_id: CommandId,

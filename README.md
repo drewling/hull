@@ -87,11 +87,12 @@ You need macOS and [rustup](https://rustup.rs). The toolchain (Rust 1.99.1) is p
 ```sh
 git clone https://github.com/tayoonabule/hull.git
 cd hull
+export CARGO_TARGET_DIR=target
 cargo run --release -p hull-app
 ```
 
 > [!IMPORTANT]
-> `.cargo/config.toml` points the build folder at the main development machine (`/Users/light/.hull-target`). On your own machine, edit `target-dir` there or run with `CARGO_TARGET_DIR=target`.
+> The checked-in `.cargo/config.toml` points to the maintainer's `/Users/light/.hull-target`. The export above uses an ignored, local `target/` directory instead, without editing the shared config. Keep using this shell for the Cargo commands below, or set `CARGO_TARGET_DIR` to another writable directory.
 
 Hull stores its data in `~/Library/Application Support/Hull`. To try it without touching that, use a scratch folder:
 

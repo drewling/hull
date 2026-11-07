@@ -989,11 +989,7 @@ async fn ask_user_generate_replay_records_one_decision_and_dispatches_one_contin
         .dispatch_wake(WakeDispatchInput {
             project,
             wake: wake.clone(),
-            claim_command_id: CommandId::new(),
             generate_command_id: CommandId::new(),
-            holder: "ask-user-generate-proof".into(),
-            now,
-            expires_at: Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(2)),
             route: Some(route_id),
             route_source: Some(route_source),
             effort: None,
@@ -1162,16 +1158,11 @@ async fn cli_answer_to_queue_less_ask_user_wakes_owner_and_continues() {
     assert_eq!(wakes[0].target, seat);
 
     let wake = wakes.into_iter().next().unwrap();
-    let now = Timestamp::now();
     let outcome = runtime
         .dispatch_wake(WakeDispatchInput {
             project,
             wake: wake.clone(),
-            claim_command_id: CommandId::new(),
             generate_command_id: CommandId::new(),
-            holder: "queue-less-ask-user-answer-proof".into(),
-            now,
-            expires_at: Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(2)),
             route: Some(route_id),
             route_source: Some(route_source),
             effort: None,

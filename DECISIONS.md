@@ -4,6 +4,7 @@ Live calls that still shape the build. Older history is in git. Add new entries 
 
 ## Product and UX
 
+- **2026-11-06 No take-control mode (Tayo).** No take-control or hand-back mode, lease, typing guard or held queue. Seat chat sends normally, a mid-run message goes in for the seat's next turn, and automatic messages never touch an unsent draft. Why: the mode added state and UI for little value. Supersedes GOAL.md's old typing-guard line and seat-view's control states.
 - **2026-10-23 Projects-first app map.** `docs/design/ia.md` is the UX authority. Inbox on top of a projects-first sidebar; pods are not a nav level; seat rows lead with the task title. Supersedes the slice 04 workbench brief.
 - **2026-10-23 Toolkit.** `gpui-pre` 0.3.9 with `gpui-kit` / `gpui-component` 0.8.0 on Rust 1.99.1 (`rust-toolchain.toml`). Commit to it and fix defects in place; no second renderer.
 - **2026-10-22 Icons.** Lucide (ISC). Status marks are Hull's own SVGs.
@@ -17,7 +18,7 @@ Live calls that still shape the build. Older history is in git. Add new entries 
 ## Runtime and store
 
 - **2026-10-29 Hull global instructions.** The new canonical file is `AGENTS.md` under the effective Hull data directory, including an explicit data-dir override. Missing is normal. Do not automatically read other tools' global configs; portable seat instructions retain their pinned source path/hash as authority.
-- **2026-10-21 One SQLite store** (bundled rusqlite, WAL, FULL sync, fs4 lock) is the operational truth; authored files stay readable. Store is synchronous; Runtime owns the async boundary. One Tokio runtime with `CancellationToken`.
+- **2026-10-21 One SQLite store** (bundled rusqlite, WAL). One Hull process per data directory, enforced by a file lock. Authored files stay readable. Store is synchronous; Runtime owns async. One Tokio runtime with CancellationToken.
 - **2026-10-21 Effects persist before they run.** Provider fallback retries generation, never replays a completed or unknown tool effect.
 - **2026-10-21 MCP** via official RMCP, stdio and Streamable HTTP.
 - **2026-10-21 Scheduling runs while Hull is running and the Mac is awake.** Launch reconciles missed runs into one catch-up (24 h window). REVISIT if unattended wake is needed.
@@ -41,6 +42,6 @@ Live calls that still shape the build. Older history is in git. Add new entries 
 
 - **2026-10-23 Reset.** Build, fmt, clippy, test, one review, merge to main. No status files, proof folders, ADRs or grade PRs. Lessons are in AGENTS.md.
 - **2026-10-22 No one-off CI checks or tests (Tayo).** CI is fmt, clippy, test and doctest. Keep tests that cover real product behaviour.
-- **2026-10-21 CI runs on the self-hosted Mac runner** (`hull-local`) because GitHub Actions billing is capped. REVISIT if billing is restored.
+- **2026-10-21 CI runs on the self-hosted Mac runner** (`hull-local`) because GitHub Actions billing is capped. The temporary runner uses GitHub's stock runner application; see [Adding self-hosted runners](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/add-runners) for its install and registration flow. REVISIT if billing is restored.
 - **2026-10-21 One GitHub account**, so the reviewer's written OK on the PR is the approval of record.
 - **2026-10-21 Licence:** none yet, repo private. Never copy Zed app code (GPL). REVISIT before any public release.

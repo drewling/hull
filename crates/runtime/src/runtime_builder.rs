@@ -254,6 +254,7 @@ impl Runtime {
                 mcp_session_ids: Mutex::new(HashMap::new()),
                 store_workers,
                 active: Mutex::new(HashMap::new()),
+                queued_seat_messages: Mutex::new(HashMap::new()),
                 runtime_epoch: super::CommandId::new(),
                 active_control: Mutex::new(HashMap::new()),
                 issued_control_leases: Mutex::new(HashMap::new()),
@@ -277,7 +278,7 @@ impl Runtime {
                 #[cfg(test)]
                 #[cfg(test)]
                 #[cfg(test)]
-                wake_after_claim_hook: Mutex::new(None),
+                wake_before_admission_hook: Mutex::new(None),
                 #[cfg(test)]
                 cli_task_created_hook: Mutex::new(None),
                 #[cfg(test)]

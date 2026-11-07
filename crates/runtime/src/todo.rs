@@ -232,17 +232,11 @@ async fn execute_todo_action(
                     "Reading a todo plan accepts only its action.",
                 ));
             }
-            run_todo_store_call(
-                store_workers,
-                store,
-                run,
-                cancellation,
-                move |store: Store| {
-                    store
-                        .get_seat_todo_plan(actor, &[], project, seat)
-                        .map_err(RuntimeError::Store)
-                },
-            )
+            run_todo_store_call(store_workers, store, cancellation, move |store: Store| {
+                store
+                    .get_seat_todo_plan(actor, &[], project, seat)
+                    .map_err(RuntimeError::Store)
+            })
             .await
         }
         "replace" => {
@@ -264,18 +258,12 @@ async fn execute_todo_action(
                 expected_revision,
                 content: TodoPlanContent { items },
             };
-            run_todo_store_call(
-                store_workers,
-                store,
-                run,
-                cancellation,
-                move |store: Store| {
-                    store
-                        .replace_seat_todo_plan(input)
-                        .map(|commit| commit.plan)
-                        .map_err(RuntimeError::Store)
-                },
-            )
+            run_todo_store_call(store_workers, store, cancellation, move |store: Store| {
+                store
+                    .replace_seat_todo_plan(input)
+                    .map(|commit| commit.plan)
+                    .map_err(RuntimeError::Store)
+            })
             .await
         }
         _ => {
@@ -326,7 +314,6 @@ enum TodoStoreCall<T> {
 async fn run_todo_store_call<T, F>(
     store_workers: Arc<crate::store_workers::StoreWorkerPool>,
     store: Arc<Mutex<Option<Store>>>,
-    run: hull_core::RunId,
     cancellation: CancellationToken,
     operation: F,
 ) -> TodoStoreCall<T>
@@ -337,7 +324,6 @@ where
     tokio::select! {
         () = cancellation.cancelled() => TodoStoreCall::Cancelled,
         result = async {
-            let _ = run;
             store_workers.call(store, operation).await
         } => TodoStoreCall::Completed(result),
     }
@@ -601,7 +587,6 @@ mod tests {
             run_todo_store_call(
                 first_workers,
                 first_store,
-                RunId::new(),
                 CancellationToken::new(),
                 move |_store| {
                     started_tx
@@ -626,7 +611,6 @@ mod tests {
         let second = tokio::spawn(run_todo_store_call(
             workers.clone(),
             store,
-            RunId::new(),
             cancellation.clone(),
             move |_store| {
                 second_started_in_worker.store(true, Ordering::Release);

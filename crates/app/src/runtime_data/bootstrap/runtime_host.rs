@@ -120,7 +120,6 @@ impl RuntimeHost {
                 };
                 let wake_consumer = tokio.spawn(super::wake_consumer::run(
                     project_contexts.clone(),
-                    format!("hull-app-{}-{}", std::process::id(), Uuid::new_v4()),
                     wake_stop_rx,
                 ));
                 if ready_tx.send(Ok((data, selected_project))).is_err() {
@@ -209,12 +208,6 @@ impl Drop for RuntimeHost {
 }
 
 fn legacy_rootless_fallback_root() -> Option<PathBuf> {
-    #[cfg(feature = "offscreen-capture")]
-    if std::env::var_os("HULL_OFFSCREEN_SCENARIO").is_some()
-        && std::env::var("HULL_CAPTURE_NO_LEGACY_ROOTLESS_FALLBACK").as_deref() == Ok("1")
-    {
-        return None;
-    }
     std::env::current_dir().ok()
 }
 

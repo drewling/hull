@@ -4,7 +4,6 @@ use hull_runtime::{CommitReceipt, DecisionReadContext};
 use std::{fmt, sync::Arc};
 
 const PROJECT_SCOPE_PAGE_SIZE: usize = 500;
-const MAX_AUTHORIZED_PROJECTS: usize = 10_000;
 const PROJECT_SCOPE_ATTEMPTS: usize = 3;
 
 #[derive(Debug)]
@@ -12,7 +11,6 @@ pub(crate) enum AwayDataError {
     ProjectData(ProjectLoadError),
     ProjectListChanged,
     NoAuthorizedProjects,
-    ProjectScopeLimit,
 }
 
 impl fmt::Display for AwayDataError {
@@ -25,9 +23,6 @@ impl fmt::Display for AwayDataError {
             Self::NoAuthorizedProjects => {
                 formatter.write_str("no authorized projects are available for the briefing")
             }
-            Self::ProjectScopeLimit => {
-                formatter.write_str("the authorized project list exceeds the briefing limit")
-            }
         }
     }
 }
@@ -36,7 +31,7 @@ impl std::error::Error for AwayDataError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::ProjectData(error) => Some(error),
-            Self::ProjectListChanged | Self::NoAuthorizedProjects | Self::ProjectScopeLimit => None,
+            Self::ProjectListChanged | Self::NoAuthorizedProjects => None,
         }
     }
 }
@@ -161,9 +156,6 @@ impl RuntimeHostData {
             }
             high_water = Some(snapshot.cursor);
             projects.extend(snapshot.page.projects.into_iter().map(|project| project.id));
-            if projects.len() > MAX_AUTHORIZED_PROJECTS {
-                return Err(AwayDataError::ProjectScopeLimit);
-            }
             let Some(next_offset) = snapshot.page.next_offset else {
                 break;
             };

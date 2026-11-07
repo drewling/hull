@@ -439,13 +439,7 @@ fn store_quiescence_blocker(
     if unsettled_effect {
         return Ok(Some(SeatControlReason::UncancellableOperation));
     }
-    let staged_write: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM staged_writes w JOIN runs r ON r.id=w.run_id
-         WHERE r.project_id=?1 AND r.owner_seat=?2 AND w.state='pending')",
-        params![project.to_string(), seat.to_string()],
-        |row| row.get(0),
-    )?;
-    Ok(staged_write.then_some(SeatControlReason::UncancellableOperation))
+    Ok(None)
 }
 
 #[allow(

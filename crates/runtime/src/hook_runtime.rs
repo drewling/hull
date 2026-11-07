@@ -112,6 +112,10 @@ impl Runtime {
         }
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Keep hook execution, cancellation checks, and pre-dispatch decisions in order."
+    )]
     pub(super) async fn run_pre_tool_use_hooks(
         &self,
         spec: PreToolUseSpec<'_>,
@@ -157,7 +161,7 @@ impl Runtime {
                 "tool_name": call.name(),
                 "tool_input": call.arguments(),
             });
-            let (messages, outcome) = self
+            let handler_result = self
                 .execute_hook_handler(
                     HookExecutionSpec {
                         paths,
@@ -170,8 +174,24 @@ impl Runtime {
                     sequence,
                     cancellation.clone(),
                 )
-                .await?;
+                .await;
+            let (messages, outcome) = match handler_result {
+                Ok(result) => result,
+                Err(RuntimeError::EffectOutcomeUncertain) if cancellation.is_cancelled() => {
+                    return Ok(Err(PreToolUseRejection {
+                        no_dispatch_outcome: hull_core::ToolCallNoDispatchOutcome::Cancelled,
+                        outcome: ToolOutcome::Cancelled,
+                    }));
+                }
+                Err(error) => return Err(error),
+            };
             let _ = messages;
+            if cancellation.is_cancelled() {
+                return Ok(Err(PreToolUseRejection {
+                    no_dispatch_outcome: hull_core::ToolCallNoDispatchOutcome::Cancelled,
+                    outcome: ToolOutcome::Cancelled,
+                }));
+            }
             match hooks::pre_tool_use_decision(&outcome) {
                 Ok(hooks::BeforeDispatchDecision::Continue { .. }) => {}
                 Ok(hooks::BeforeDispatchDecision::Veto { reason }) => {

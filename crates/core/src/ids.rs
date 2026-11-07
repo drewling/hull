@@ -66,6 +66,15 @@ opaque_id!(
     TodoItemId,
 );
 
+impl SeatId {
+    /// Stable identity reserved for the project-free Hull lead seat.
+    ///
+    /// Store authorization checks this exact ID. It is never resolved from a name, selected
+    /// project, caller-provided scope, or a list of persisted seats.
+    pub const HULL_LEAD: Self =
+        Self::from_uuid(Uuid::from_u128(0x0000_0000_0000_4000_8000_0000_0000_0001));
+}
+
 /// An opaque tool-call identifier assigned by a provider and scoped to its attempt and route.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(transparent)]

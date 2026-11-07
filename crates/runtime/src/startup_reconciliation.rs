@@ -1,10 +1,9 @@
-use super::{OWNER_LEASE_SECONDS, Runtime, RuntimeError, StartupSnapshot, ToolBackend};
+use super::{OWNER_LEASE_SECONDS, Runtime, RuntimeError, StartupSnapshot};
 use hull_core::{
     AttemptId, AttemptState, CommandId, OwnerFence, ProjectId, RunId, RunState, Timestamp,
 };
 use hull_store::StoreError;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 use std::sync::Arc;
 
 impl Runtime {
@@ -14,11 +13,14 @@ impl Runtime {
     ) -> tokio::sync::OwnedMutexGuard<()> {
         let gate = {
             let mut gates = self.inner.project_write_admission_gates.lock().await;
-            Arc::clone(
-                gates
-                    .entry(project)
-                    .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
-            )
+            gates.retain(|_, gate| gate.strong_count() > 0);
+            if let Some(gate) = gates.get(&project).and_then(std::sync::Weak::upgrade) {
+                gate
+            } else {
+                let gate = Arc::new(tokio::sync::Mutex::new(()));
+                gates.insert(project, Arc::downgrade(&gate));
+                gate
+            }
         };
         gate.lock_owned().await
     }
@@ -41,17 +43,19 @@ impl Runtime {
             .await
     }
 
-    /// Reconciles staged writes and verifies that the bounded Store snapshot has no unresolved
+    /// Verifies that the bounded Store snapshot has no unresolved
     /// state before this Runtime attempts new provider dispatch. Generate calls this check
     /// automatically; supervisors may call it explicitly to surface Store recovery blockers early.
     ///
     /// Abandoned dispatched effects are durably settled as unknown before their runs are
-    /// interrupted. They are never redispatched automatically. If durable state cannot be
-    /// reconciled safely, this returns [`RuntimeError::StartupReconciliationRequired`].
+    /// interrupted. They are never redispatched automatically. `max_records` bounds one
+    /// reconciliation pass. If more effects remain, the pass reports their exact count and can be
+    /// resumed by retrying this call for the same project.
     ///
     /// # Errors
     ///
-    /// Returns a Store/worker error, or a recovery-required error when durable state is unresolved.
+    /// Returns a Store/worker error, a recovery-required error when durable state is unresolved,
+    /// or [`RuntimeError::StartupReconciliationIncomplete`] when another bounded pass is needed.
     pub async fn reconcile_startup(
         &self,
         project: ProjectId,
@@ -63,7 +67,7 @@ impl Runtime {
 
     #[allow(
         clippy::too_many_lines,
-        reason = "Startup recovery keeps snapshot, staged-write, and owner-fenced replay ordering explicit."
+        reason = "Startup recovery keeps snapshot and owner-fenced replay ordering explicit."
     )]
     pub(super) async fn reconcile_project_startup(
         &self,
@@ -92,7 +96,7 @@ impl Runtime {
         };
 
         let snapshot = self
-            .store_call(move |store| store.startup_recovery_snapshot(project, max_records))
+            .store_call(move |store| store.startup_recovery_snapshot(project))
             .await?;
         let locally_active_runs =
             locally_active_running_runs(&snapshot, &active_runs, chrono::Utc::now());
@@ -110,28 +114,11 @@ impl Runtime {
 
         let now = chrono::Utc::now();
         ensure_no_live_owner_for_running_runs(&snapshot, now)?;
-        if !snapshot.staged_writes.is_empty() {
-            let Some(root) = self.project_write_root(project)? else {
-                return Err(RuntimeError::StartupReconciliationRequired);
-            };
-            self.store_call({
-                let root = root.clone();
-                move |store| {
-                    store.reconcile_staged_write_batches_for_project(&root, project, max_records)
-                }
-            })
-            .await?;
-            self.store_call(move |store| {
-                store.reconcile_staged_writes_for_project(root, project, max_records)
-            })
-            .await?;
-        }
-
         let snapshot = self
-            .store_call(move |store| store.startup_recovery_snapshot(project, max_records))
+            .store_call(move |store| store.startup_recovery_snapshot(project))
             .await?;
         let now = chrono::Utc::now();
-        if !snapshot.staged_writes.is_empty() || snapshot.pending_project_mutation_snapshots {
+        if snapshot.pending_project_mutation_snapshots {
             return Err(RuntimeError::StartupReconciliationRequired);
         }
         ensure_no_live_owner_for_running_runs(&snapshot, now)?;
@@ -142,7 +129,13 @@ impl Runtime {
             })
             .await;
         match effect_settlement {
-            Ok(()) => {}
+            Ok(progress) if progress.remaining == 0 => {}
+            Ok(progress) => {
+                return Err(RuntimeError::StartupReconciliationIncomplete {
+                    scanned: progress.scanned,
+                    remaining: progress.remaining,
+                });
+            }
             Err(RuntimeError::Store(StoreError::LimitExceeded)) => {
                 return Err(RuntimeError::StartupReconciliationRequired);
             }
@@ -150,9 +143,9 @@ impl Runtime {
         }
 
         let snapshot = self
-            .store_call(move |store| store.startup_recovery_snapshot(project, max_records))
+            .store_call(move |store| store.startup_recovery_snapshot(project))
             .await?;
-        if !snapshot.staged_writes.is_empty() || snapshot.pending_project_mutation_snapshots {
+        if snapshot.pending_project_mutation_snapshots {
             return Err(RuntimeError::StartupReconciliationRequired);
         }
         ensure_no_live_owner_for_running_runs(&snapshot, chrono::Utc::now())?;
@@ -217,11 +210,7 @@ impl Runtime {
                 let lease = self
                     .store_call({
                         let holder = holder.clone();
-                        move |store| {
-                            store.acquire_owner_during_recovery(
-                                project, owner_seat, &holder, expires_at,
-                            )
-                        }
+                        move |store| store.acquire_owner(project, owner_seat, &holder, expires_at)
                     })
                     .await?;
                 (lease.fence, holder)
@@ -253,13 +242,13 @@ impl Runtime {
                     RunState::Interrupted,
                     fence,
                 )?;
-                store.release_owner_during_recovery(project, fence, &holder)
+                store.release_owner(project, fence, &holder)
             })
             .await?;
         }
 
         let snapshot = self
-            .store_call(move |store| store.startup_recovery_snapshot(project, max_records))
+            .store_call(move |store| store.startup_recovery_snapshot(project))
             .await?;
         let has_running_run = snapshot
             .runs
@@ -272,37 +261,12 @@ impl Runtime {
         if has_running_run
             || has_running_attempt
             || !snapshot.unsettled_effect_runs.is_empty()
-            || !snapshot.staged_writes.is_empty()
             || snapshot.pending_project_mutation_snapshots
         {
             return Err(RuntimeError::StartupReconciliationRequired);
         }
 
         Ok(())
-    }
-
-    fn project_write_root(&self, project: ProjectId) -> Result<Option<PathBuf>, RuntimeError> {
-        let mut roots = self
-            .inner
-            .tools
-            .values()
-            .filter_map(|registration| match &registration.backend {
-                ToolBackend::ProjectFileWrite {
-                    project: tool_project,
-                    root,
-                } if *tool_project == project => Some(root.clone()),
-                _ => None,
-            })
-            .collect::<HashSet<_>>();
-        if let Ok(contexts) = self.inner.project_host_contexts.read()
-            && let Some(context) = contexts.get(&project)
-        {
-            roots.insert(context.root.clone());
-        }
-        if roots.len() > 1 {
-            return Err(RuntimeError::StartupReconciliationRequired);
-        }
-        Ok(roots.into_iter().next())
     }
 }
 
@@ -394,7 +358,6 @@ fn has_recovery_blockers_outside_local_runs(
     locally_active_runs: &HashSet<RunId>,
 ) -> bool {
     snapshot.pending_project_mutation_snapshots
-        || !snapshot.staged_writes.is_empty()
         || snapshot.runs.iter().any(|run| {
             matches!(run.state, RunState::Running | RunState::Uncertain)
                 && !locally_active_runs.contains(&run.context.run)

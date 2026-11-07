@@ -1,13 +1,14 @@
 use super::run_state::execution_source_queue_item_id;
 use super::{
     Actor, AggregateId, AttemptId, CommandId, CommitReceipt, ContentHash, DomainEvent, EffectId,
-    Generation, OwnerFence, ProjectId, RunContext, RunId, SeatId, Store, StoreError, Timestamp,
-    ToolCallId, ToolOutcome, append_event, load_run_context, next_aggregate_version, parse_id,
-    payload_hash, replay_receipt, save_receipt, validate_fence, validate_run_owner_fence,
+    EffectSettlementProgress, Generation, OwnerFence, ProjectId, RunContext, RunId, SeatId, Store,
+    StoreError, Timestamp, ToolCallId, ToolOutcome, append_event, load_run_context,
+    next_aggregate_version, parse_id, payload_hash, replay_receipt, save_receipt,
+    validate_run_owner,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
-type EffectSettlementRow = (String, Option<String>, Option<i64>, Option<String>, String);
+type EffectSettlementRow = (String, Option<String>, Option<String>, String);
 
 impl Store {
     /// Settles ambiguous effects from abandoned running runs without redispatching them.
@@ -15,20 +16,22 @@ impl Store {
     /// A definitive late receipt wins a race with this reconciliation and is never downgraded to
     /// unknown.
     ///
+    /// Settles at most `max_records` effects. Repeating the call resumes from unsettled effects
+    /// because settled rows are no longer eligible for this scan.
+    ///
     /// # Errors
     ///
-    /// Returns an error when the bounded effect set is too large, a persisted dispatch fence is
+    /// Returns an error when the per-call bound is invalid, a persisted dispatch fence is
     /// malformed, or a settlement fails.
     pub fn settle_abandoned_effects_for_project(
         &self,
         project: ProjectId,
         max_records: usize,
-    ) -> Result<(), StoreError> {
+    ) -> Result<EffectSettlementProgress, StoreError> {
         if max_records == 0 || max_records > 10_000 {
             return Err(StoreError::LimitExceeded);
         }
-        let query_limit =
-            i64::try_from(max_records.saturating_add(1)).map_err(|_| StoreError::LimitExceeded)?;
+        let query_limit = i64::try_from(max_records).map_err(|_| StoreError::LimitExceeded)?;
         let effects = self.with_connection(|connection| {
             let mut statement = connection.prepare(
                 "SELECT e.effect_id,e.dispatch_seat,e.dispatch_generation
@@ -43,16 +46,11 @@ impl Store {
                     row.get::<_, Option<i64>>(2)?,
                 ))
             })?;
-            let mut effects = Vec::new();
-            for row in rows {
-                if effects.len() == max_records {
-                    return Err(StoreError::LimitExceeded);
-                }
-                effects.push(row?);
-            }
-            Ok(effects)
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(StoreError::from)
         })?;
 
+        let scanned = effects.len();
         for (effect, seat, generation) in effects {
             let generation = u64::try_from(generation.ok_or(StoreError::MalformedRecord)?)
                 .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
@@ -74,7 +72,17 @@ impl Store {
                 Err(error) => return Err(error),
             }
         }
-        Ok(())
+        let remaining = self.with_connection(|connection| {
+            let remaining: i64 = connection.query_row(
+                "SELECT COUNT(*) FROM effects e JOIN runs r ON r.id=e.run_id
+                 WHERE r.project_id=?1 AND r.state='running' AND e.state IN ('dispatched','unknown')",
+                [project.to_string()],
+                |row| row.get(0),
+            )?;
+            usize::try_from(remaining)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
+        })?;
+        Ok(EffectSettlementProgress { scanned, remaining })
     }
 
     /// Records a tool-effect intent before any external dispatch is authorized.
@@ -170,39 +178,46 @@ impl Store {
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }
-            validate_run_owner_fence(&transaction, run, fence)?;
             let context = load_run_context(&transaction, run)?;
+            let project = context.scope.project();
+            validate_run_owner(&transaction, run, project, fence)?;
+            let task = context.task;
             if let Some(project) = required_lead_project
                 && (context.scope.project() != project
                     || !super::project_lead::lead_matches(&transaction, project, fence.seat)?)
             {
                 return Err(StoreError::ProjectLeadUnavailable);
             }
+            if context.scope.project() != project {
+                return Err(StoreError::MalformedRecord);
+            }
             super::seat_view::ensure_automatic_admission(
                 &transaction,
-                context.scope.project(),
+                project,
                 fence.seat,
                 Timestamp::now(),
             )?;
-            let _source_queue_item =
-                execution_source_queue_item_id(&transaction, context.task, fence.seat)?;
-            let attempt_state: Option<String> = transaction
+            let _source_queue_item = execution_source_queue_item_id(&transaction, task, fence.seat)?;
+            let attempt_text = attempt.to_string();
+            let attempt_state: Option<(String, Option<String>, String)> = transaction
                 .query_row(
-                    "SELECT state FROM attempts WHERE run_id=?1 AND attempt_id=?2",
-                    params![run.to_string(), attempt.to_string()],
-                    |row| row.get(0),
+                    "SELECT a.state,r.current_attempt_id,r.state FROM attempts a JOIN runs r ON r.id=a.run_id WHERE a.run_id=?1 AND a.attempt_id=?2",
+                    params![run.to_string(), attempt_text],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                 )
                 .optional()?;
-            if attempt_state.as_deref() != Some("running") {
-                return Err(if attempt_state.is_some() {
-                    StoreError::InvalidTransition
-                } else {
-                    StoreError::AttemptNotFound
-                });
+            let Some((attempt_state, current_attempt, run_state)) = attempt_state else {
+                return Err(StoreError::AttemptNotFound);
+            };
+            if attempt_state != "running"
+                || run_state != "running"
+                || current_attempt.as_deref() != Some(attempt_text.as_str())
+            {
+                return Err(StoreError::InvalidTransition);
             }
             let duplicate_no_dispatch: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM tool_call_no_dispatch WHERE project_id=?1 AND run_id=?2 AND attempt_id=?3 AND call_id=?4)",
-                params![context.scope.project().to_string(), run.to_string(), attempt.to_string(), call.to_string()],
+                params![project.to_string(), run.to_string(), attempt.to_string(), call.to_string()],
                 |row| row.get(0),
             )?;
             if duplicate_no_dispatch {
@@ -258,33 +273,35 @@ impl Store {
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }
-            validate_fence(&transaction, fence)?;
             if state != "intent" {
                 return Err(StoreError::InvalidTransition);
             }
-            let project = validate_run_owner_fence(&transaction, run, fence)?;
+            let context = load_run_context(&transaction, run)?;
+            let project = context.scope.project();
+            validate_run_owner(&transaction, run, project, fence)?;
             super::seat_view::ensure_automatic_admission(
                 &transaction,
                 project,
                 fence.seat,
                 Timestamp::now(),
             )?;
-            let context = load_run_context(&transaction, run)?;
-            let _source_queue_item =
-                execution_source_queue_item_id(&transaction, context.task, fence.seat)?;
-            let attempt_state: String = transaction.query_row(
-                "SELECT state FROM attempts WHERE run_id=?1 AND attempt_id=?2",
+            let task = context.task;
+            let _source_queue_item = execution_source_queue_item_id(&transaction, task, fence.seat)?;
+            let attempt_state: (String, Option<String>, String) = transaction.query_row(
+                "SELECT a.state,r.current_attempt_id,r.state FROM attempts a JOIN runs r ON r.id=a.run_id WHERE a.run_id=?1 AND a.attempt_id=?2",
                 params![run.to_string(), attempt],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )?;
-            if attempt_state != "running" {
+            if attempt_state.0 != "running"
+                || attempt_state.2 != "running"
+                || attempt_state.1.as_deref() != Some(attempt.as_str())
+            {
                 return Err(StoreError::InvalidTransition);
             }
             transaction.execute(
                 "UPDATE effects SET state='dispatched',dispatch_seat=?2,dispatch_generation=?3 WHERE effect_id=?1 AND state='intent'",
                 params![effect.to_string(), fence.seat.to_string(), i64::try_from(fence.generation.get()).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?],
             )?;
-            let context = load_run_context(&transaction, run)?;
             let cursor = append_event(
                 &transaction,
                 &context.scope,
@@ -330,32 +347,19 @@ impl Store {
             }
             let row: Option<EffectSettlementRow> = transaction
                 .query_row(
-                    "SELECT e.state,e.dispatch_seat,e.dispatch_generation,e.outcome_json,r.context_json FROM effects e JOIN runs r ON r.id=e.run_id WHERE e.effect_id=?1",
+                    "SELECT e.state,e.dispatch_seat,e.outcome_json,r.context_json FROM effects e JOIN runs r ON r.id=e.run_id WHERE e.effect_id=?1",
                     [effect.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
                 )
                 .optional()?;
-            let Some((state, seat, generation, prior_outcome, context_json)) = row else {
+            let Some((state, seat, prior_outcome, context_json)) = row else {
                 return Err(StoreError::EffectNotFound);
             };
             if state == "intent" {
                 return Err(StoreError::EffectNotDispatched);
             }
-            let persisted_fence = seat
-                .zip(generation)
-                .map(|(seat, generation)| -> Result<OwnerFence, StoreError> {
-                    Ok(OwnerFence::new(
-                        parse_id(&seat)?,
-                        Generation::new(
-                            u64::try_from(generation)
-                                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-                        )
-                        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-                    ))
-                })
-                .transpose()?
-                .ok_or(StoreError::MalformedRecord)?;
-            if persisted_fence != recorded_dispatch_fence {
+            let dispatch_seat = parse_id::<SeatId>(seat.as_deref().ok_or(StoreError::MalformedRecord)?)?;
+            if dispatch_seat != recorded_dispatch_fence.seat {
                 return Err(StoreError::StaleFence);
             }
             if state == "settled" {

@@ -18,6 +18,8 @@ mod project_contexts;
 mod project_home;
 #[path = "bootstrap/provider_connection.rs"]
 mod provider_connection;
+#[path = "bootstrap/read_admission.rs"]
+mod read_admission;
 #[path = "routines.rs"]
 pub(crate) mod routines;
 mod runtime_host;
@@ -61,6 +63,8 @@ use hull_runtime::{
 use hull_runtime::{CreateWorkInput, StoreError};
 pub(crate) use project_contexts::{ProjectRecoveryIssue, ProjectRootRecoveryOutcome};
 use project_contexts::{ProjectRuntimeContext, ProjectRuntimeContexts};
+use read_admission::ReadAdmission;
+pub(super) use read_admission::{ReadGuard, ReadTracker};
 use std::{
     collections::HashMap,
     future::Future,
@@ -294,215 +298,6 @@ impl std::error::Error for ProjectCommandError {
             Self::Runtime(error) => Some(error),
             Self::ExecutorStopped => None,
         }
-    }
-}
-
-struct Reads {
-    accepting: bool,
-    active: usize,
-    foreground: usize,
-    cancellable: HashMap<u64, CancellationToken>,
-    next_cancellable_id: u64,
-}
-
-enum ReadAdmission {
-    Acquired(ReadGuard),
-    Busy,
-    Closed,
-}
-
-pub(super) struct ReadTracker {
-    reads: Mutex<Reads>,
-    changed: Notify,
-}
-
-impl ReadTracker {
-    fn new() -> Self {
-        Self {
-            reads: Mutex::new(Reads {
-                accepting: true,
-                active: 0,
-                foreground: 0,
-                cancellable: HashMap::new(),
-                next_cancellable_id: 0,
-            }),
-            changed: Notify::new(),
-        }
-    }
-
-    fn begin(self: &Arc<Self>) -> ReadAdmission {
-        let mut reads = self
-            .reads
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !reads.accepting {
-            return ReadAdmission::Closed;
-        }
-        if reads.foreground >= MAX_ACTIVE_READS {
-            return ReadAdmission::Busy;
-        }
-        reads.active += 1;
-        reads.foreground += 1;
-        ReadAdmission::Acquired(ReadGuard {
-            tracker: self.clone(),
-            foreground: true,
-            cancellable_id: None,
-        })
-    }
-
-    async fn begin_when_available(self: &Arc<Self>) -> Option<ReadGuard> {
-        loop {
-            let changed = self.changed.notified();
-            tokio::pin!(changed);
-            changed.as_mut().enable();
-
-            let acquired = {
-                let mut reads = self
-                    .reads
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if !reads.accepting {
-                    return None;
-                }
-                if reads.foreground < MAX_ACTIVE_READS {
-                    reads.active += 1;
-                    reads.foreground += 1;
-                    true
-                } else {
-                    false
-                }
-            };
-            if acquired {
-                return Some(ReadGuard {
-                    tracker: self.clone(),
-                    foreground: true,
-                    cancellable_id: None,
-                });
-            }
-            changed.await;
-        }
-    }
-
-    fn is_accepting(&self) -> bool {
-        self.reads
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .accepting
-    }
-
-    pub(super) fn begin_operation(self: &Arc<Self>) -> Option<ReadGuard> {
-        let mut reads = self
-            .reads
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !reads.accepting {
-            return None;
-        }
-        reads.active += 1;
-        Some(ReadGuard {
-            tracker: self.clone(),
-            foreground: false,
-            cancellable_id: None,
-        })
-    }
-
-    pub(super) fn begin_cancellable_operation(
-        self: &Arc<Self>,
-        cancellation: CancellationToken,
-    ) -> Option<ReadGuard> {
-        let mut reads = self
-            .reads
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !reads.accepting {
-            return None;
-        }
-        let id = reads.next_cancellable_id;
-        reads.next_cancellable_id = reads.next_cancellable_id.wrapping_add(1);
-        reads.active += 1;
-        reads.cancellable.insert(id, cancellation);
-        Some(ReadGuard {
-            tracker: self.clone(),
-            foreground: false,
-            cancellable_id: Some(id),
-        })
-    }
-
-    async fn wait_for_capacity(&self) -> bool {
-        loop {
-            let changed = self.changed.notified();
-            tokio::pin!(changed);
-            changed.as_mut().enable();
-            let (accepting, has_capacity) = {
-                let reads = self
-                    .reads
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                (reads.accepting, reads.foreground < MAX_ACTIVE_READS)
-            };
-            if !accepting {
-                return false;
-            }
-            if has_capacity {
-                return true;
-            }
-            changed.await;
-        }
-    }
-
-    async fn close_and_drain(&self) {
-        let cancellations = {
-            let mut reads = self
-                .reads
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            reads.accepting = false;
-            reads.cancellable.values().cloned().collect::<Vec<_>>()
-        };
-        for cancellation in cancellations {
-            cancellation.cancel();
-        }
-        self.changed.notify_waiters();
-        loop {
-            let changed = self.changed.notified();
-            tokio::pin!(changed);
-            changed.as_mut().enable();
-            let drained = {
-                let reads = self
-                    .reads
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                reads.active == 0
-            };
-            if drained {
-                return;
-            }
-            changed.await;
-        }
-    }
-}
-
-pub(super) struct ReadGuard {
-    tracker: Arc<ReadTracker>,
-    foreground: bool,
-    cancellable_id: Option<u64>,
-}
-
-impl Drop for ReadGuard {
-    fn drop(&mut self) {
-        let mut reads = self
-            .tracker
-            .reads
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(id) = self.cancellable_id {
-            reads.cancellable.remove(&id);
-        }
-        reads.active -= 1;
-        if self.foreground {
-            reads.foreground -= 1;
-        }
-        self.tracker.changed.notify_one();
     }
 }
 
@@ -1003,10 +798,7 @@ impl RuntimeProjectData {
             None,
         )
         .await
-        .map_err(|error| {
-            error.report(self.project);
-            error.to_string()
-        })
+        .map_err(|error| error.to_string())
         .map(SeatMessageResult::Started)
     }
 
@@ -1276,8 +1068,7 @@ impl RuntimeProjectData {
     ) -> Result<StartedRun, WorkStartError> {
         match self.start_work_with_outcome(plan, seat_ready).await? {
             WorkStartOutcome::Started(run) => Ok(run),
-            WorkStartOutcome::Queued { .. } => Err(WorkStartError::safe(
-                "start_run",
+            WorkStartOutcome::Queued { .. } => Err(WorkStartError::new(
                 "The work was queued because the seat cannot receive delivery right now.",
             )),
         }
@@ -1290,21 +1081,18 @@ impl RuntimeProjectData {
     ) -> Result<WorkStartOutcome, WorkStartError> {
         if plan.create.scope.project() != self.project || plan.authored_message.content().is_empty()
         {
-            return Err(WorkStartError::safe(
-                "validate_request",
+            return Err(WorkStartError::new(
                 "The work request is invalid. Review it and try again.",
             ));
         }
         let project = self.project;
         let context = self.project_runtime_context(project).await.map_err(|_| {
-            WorkStartError::safe(
-                "resolve_project",
+            WorkStartError::new(
                 "The project runtime is unavailable. Reopen the project and try again.",
             )
         })?;
         // Reject a missing sign-in before any seat or task is created.
-        self.resolve_start_route()
-            .map_err(|message| WorkStartError::safe("resolve_route", message))?;
+        self.resolve_start_route().map_err(WorkStartError::new)?;
         let runtime = context.runtime;
         let ensure_seat = hull_runtime::EnsureNativeSeatForStart {
             request_id: plan.seat_request_id,
@@ -1313,9 +1101,8 @@ impl RuntimeProjectData {
             explicitly_selected_seat: plan.explicit_seat,
         };
         let runtime_for_seat = runtime.clone();
-        let seat = WorkStartError::execute(
+        let seat = execute_work_start_operation(
             &self.executor,
-            "prepare_seat",
             "A seat could not be prepared for this work. Retry the same request.",
             "Hull stopped before checking project seats. Retry the same request.",
             async move {
@@ -1332,10 +1119,7 @@ impl RuntimeProjectData {
         let mut dispatch_plan = plan;
         dispatch_plan.create.owner = seat;
         let guard = self.tracker.begin_operation().ok_or_else(|| {
-            WorkStartError::safe(
-                "admit_start",
-                "Hull is shutting down. Reopen the project to retry.",
-            )
+            WorkStartError::new("Hull is shutting down. Reopen the project to retry.")
         })?;
         self.persist_start_work(&runtime, &dispatch_plan).await?;
         self.dispatch_start_run(runtime, dispatch_plan, guard).await
@@ -1426,9 +1210,8 @@ impl RuntimeProjectData {
         let create = plan.create.clone();
         let task = plan.create.task;
         let runtime_for_create = runtime.clone();
-        let receipt = WorkStartError::execute(
+        let receipt = execute_work_start_operation(
             &self.executor,
-            "save_work",
             "The work could not be saved. Retry to check the same request.",
             "Hull stopped before saving this work.",
             async move {
@@ -1439,16 +1222,14 @@ impl RuntimeProjectData {
         )
         .await?;
         if receipt.task != Some(plan.create.task) {
-            return Err(WorkStartError::safe(
-                "confirm_work",
+            return Err(WorkStartError::new(
                 "The saved work could not be confirmed. Retry the same request.",
             ));
         }
 
         let runtime_for_work = runtime.clone();
-        let work = WorkStartError::execute(
+        let work = execute_work_start_operation(
             &self.executor,
-            "load_saved_work",
             "The saved work could not be prepared for a run.",
             "The saved work could not be prepared for a run.",
             async move { runtime_for_work.work_snapshot(project, task, 100).await },
@@ -1457,9 +1238,8 @@ impl RuntimeProjectData {
         if work.execution_input.is_none() {
             let runtime_for_artifact = runtime.clone();
             let authored_message = plan.authored_message.clone();
-            let artifact = WorkStartError::execute(
+            let artifact = execute_work_start_operation(
                 &self.executor,
-                "save_authored_input",
                 "The authored request could not be saved for the run.",
                 "The authored request could not be saved for the run.",
                 async move {
@@ -1471,9 +1251,8 @@ impl RuntimeProjectData {
             .await?;
             let runtime_for_pin = runtime.clone();
             let pin_command = plan.pin_command;
-            WorkStartError::execute(
+            execute_work_start_operation(
                 &self.executor,
-                "attach_authored_input",
                 "The authored request could not be attached to this work.",
                 "The authored request could not be attached to this work.",
                 async move {
@@ -1537,19 +1316,15 @@ impl RuntimeProjectData {
                         return Ok(WorkStartOutcome::Started(StartedRun { project, task, owner, run, attempt, tool_activity, provisional, completion }));
                     }
                     Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {},
-                    Err(broadcast::error::RecvError::Closed) => return Err(WorkStartError::safe(
-                        "observe_run",
+                    Err(broadcast::error::RecvError::Closed) => return Err(WorkStartError::new(
                         "The run could not be observed after dispatch.",
                     )),
                 },
                 result = &mut completion => {
-                    let result = match result {
-                        Ok(result) => result,
-                        Err(error) => return Err(WorkStartError::completion_channel(
-                            "confirm_run",
+                    let Ok(result) = result else {
+                        return Err(WorkStartError::new(
                             "Hull stopped before the run could be confirmed.",
-                            error,
-                        )),
+                        ));
                     };
                     let receipt_confirms_run = result
                         .as_ref()
@@ -1567,13 +1342,10 @@ impl RuntimeProjectData {
                                     | hull_runtime::StoreError::HumanControlActive
                             )
                         ) => return Ok(WorkStartOutcome::Queued { project, owner }),
-                        Err(error) => return Err(WorkStartError::runtime(
-                            "start_run",
+                        Err(_) => return Err(WorkStartError::new(
                             "The work was saved, but the provider run did not start. Retry the same work.",
-                            error,
                         )),
-                        Ok(_) => return Err(WorkStartError::safe(
-                            "confirm_run",
+                        Ok(_) => return Err(WorkStartError::new(
                             "The run could not be confirmed for this work. Reload the seat and check its transcript.",
                         )),
                     }
@@ -1581,6 +1353,30 @@ impl RuntimeProjectData {
             }
         }
     }
+}
+
+async fn execute_work_start_operation<T, F>(
+    executor: &Handle,
+    runtime_message: &'static str,
+    executor_message: &'static str,
+    future: F,
+) -> Result<T, WorkStartError>
+where
+    T: Send + 'static,
+    F: Future<Output = Result<T, RuntimeError>> + Send + 'static,
+{
+    executor
+        .spawn(future)
+        .await
+        .map_err(|_| WorkStartError::new(executor_message))?
+        .map_err(|error| {
+            let message = if error.is_project_archived() {
+                "This project is archived. Unarchive it before starting work."
+            } else {
+                runtime_message
+            };
+            WorkStartError::new(message)
+        })
 }
 
 impl RuntimeHostData {
