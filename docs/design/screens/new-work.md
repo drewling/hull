@@ -95,7 +95,7 @@ Frames needed (core-qa or ui-impl-2): empty with three chips, chips gone after t
 
 While the mic is recording in the New Work composer:
 - **One active control.** Stop is the single filled control: a solid `status_danger` square button, 28 px, tooltip "Stop recording (Esc)". The mic becomes a plain `text_muted` icon with no ring, and is not clickable while recording (disabled look not needed, it simply does not act).
-- **Status line.** "Recording" with an elapsed time in `m:ss`, `META_SIZE`, tabular figures so the width does not jump, and a small pulsing dot in `status_danger` before it (about 1.2 s ease, a static dot when reduced motion is on). The status line keeps its one-line height so nothing moves.
+- **Status line.** One line, `META_SIZE`: a small pulsing dot in `status_danger` (about 1.2 s ease, a static dot when reduced motion is on), then "Recording {m:ss}" with tabular figures so the width does not jump, then " · " and "Stop and insert transcript" in `text_muted`. Example: "Recording 0:07 · Stop and insert transcript". This is plain text that names what the square Stop control does, not a second button or a second target. It truncates from the right at narrow widths, so the time never clips. The status line keeps its one-line height so nothing moves.
 - **Level.** No level meter in V1. The pulsing dot and the running timer are the live feedback.
 - **Send.** The send arrow is disabled while recording (muted fill, tooltip "Stop recording first"). When recording ends, the transcribed text fills the ask and Send follows the normal enabled rule.
 - **Cancel.** Esc stops and keeps what was transcribed so far. No separate discard button.

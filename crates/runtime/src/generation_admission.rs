@@ -451,24 +451,19 @@ async fn replay_existing(
 ) -> Result<Option<CommitReceipt>, RuntimeError> {
     let command_id = input.command_id;
     let decision_retry = input.decision_retry.clone();
-    let dispatch_tracking = input.retry_interrupted || decision_retry.is_some();
+    let retry_interrupted = input.retry_interrupted;
     let admission = runtime
-        .store_call(
-            move |store| match (decision_retry.as_ref(), dispatch_tracking) {
-                (Some(pin), true) => store.replay_generate_for_decision_with_dispatch_tracking(
-                    command_id,
-                    &payload_hash,
-                    pin,
-                ),
-                (Some(pin), false) => {
-                    store.replay_generate_for_decision(command_id, &payload_hash, pin)
-                }
-                (None, true) => {
-                    store.replay_generate_with_dispatch_tracking(command_id, &payload_hash)
-                }
-                (None, false) => store.replay_generate(command_id, &payload_hash),
-            },
-        )
+        .store_call(move |store| match decision_retry.as_ref() {
+            Some(pin) => store.replay_generate_for_decision_with_dispatch_tracking(
+                command_id,
+                &payload_hash,
+                pin,
+            ),
+            None if retry_interrupted => {
+                store.replay_generate_with_dispatch_tracking(command_id, &payload_hash)
+            }
+            None => store.replay_generate(command_id, &payload_hash),
+        })
         .await?;
     let Some(admission) = admission else {
         return Ok(None);

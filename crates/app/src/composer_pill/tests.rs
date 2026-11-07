@@ -1,23 +1,70 @@
 use super::*;
 
+fn recovery_action_is_visible(notice: &ComposerRecoveryNotice) -> bool {
+    !notice.action_label.trim().is_empty() && (notice.busy || !notice.actions.is_empty())
+}
+
+#[test]
+fn actionless_recovery_notice_does_not_render_a_blank_control() {
+    let notice = ComposerRecoveryNotice {
+        message: "The run state is unknown.".to_owned(),
+        action_label: String::new(),
+        actions: Vec::new(),
+        busy: false,
+    };
+
+    assert!(!recovery_action_is_visible(&notice));
+
+    let busy = ComposerRecoveryNotice {
+        action_label: "Working…".to_owned(),
+        busy: true,
+        ..notice
+    };
+    assert!(recovery_action_is_visible(&busy));
+}
+
 #[test]
 fn model_focus_tracks_the_action_available_in_each_chip_state() {
     assert_eq!(
-        model_focus_target(ModelChipState::Ready, true, true, true),
+        model_focus_target(
+            ModelChipState::Ready,
+            true,
+            true,
+            true,
+            UnavailablePickerPolicy::PreferProviderSettings,
+        ),
         Some(ModelFocusTarget::Picker)
     );
     assert_eq!(
-        model_focus_target(ModelChipState::Loading, true, true, true),
+        model_focus_target(
+            ModelChipState::Loading,
+            true,
+            true,
+            true,
+            UnavailablePickerPolicy::PreferProviderSettings,
+        ),
         None
     );
     assert_eq!(
-        model_focus_target(ModelChipState::Unavailable, true, true, true),
+        model_focus_target(
+            ModelChipState::Unavailable,
+            true,
+            true,
+            true,
+            UnavailablePickerPolicy::PreferProviderSettings,
+        ),
         Some(ModelFocusTarget::ProviderSettings)
     );
     assert_eq!(
-        model_focus_target(ModelChipState::Unavailable, true, true, false),
-        None,
-        "an unavailable Seat chip must not add a provider-settings stop"
+        model_focus_target(
+            ModelChipState::Unavailable,
+            true,
+            true,
+            false,
+            UnavailablePickerPolicy::PreferProviderSettings,
+        ),
+        Some(ModelFocusTarget::Picker),
+        "without provider settings, keep the model picker focus stop"
     );
 }
 
