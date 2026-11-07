@@ -1,5 +1,4 @@
 use hull_core::{Actor, AwayInterval, AwayIntervalId, AwayPolicy, BriefingPage, SetPresenceInput};
-use hull_store::CommitReceipt;
 
 use crate::{DecisionReadContext, Runtime, RuntimeError};
 
@@ -38,10 +37,7 @@ impl Runtime {
     /// # Errors
     /// Returns [`RuntimeError::ShuttingDown`] if Runtime is shutting down, or [`RuntimeError::Store`]
     /// if Store rejects the command or cannot persist the presence update.
-    pub async fn set_presence(
-        &self,
-        mut input: SetPresenceInput,
-    ) -> Result<CommitReceipt, RuntimeError> {
+    pub async fn set_presence(&self, mut input: SetPresenceInput) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
         input.actor = Actor::User;
         self.store_call(move |store| store.set_presence(input))

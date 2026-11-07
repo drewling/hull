@@ -70,7 +70,7 @@ pub(crate) async fn list_own_routines(
     match page {
         Ok(page) => ToolOutcome::Success {
             content: vec![ContentBlock::Text {
-                text: format_own_routines(page, context.run.owner.seat),
+                text: format_own_routines(page, context.run.owner),
             }],
         },
         Err(_) => ToolOutcome::Unknown {
@@ -165,7 +165,7 @@ pub(crate) async fn cancel_own_routine(
         };
     };
     let project = context.run.scope.project();
-    let seat = context.run.owner.seat;
+    let seat = context.run.owner;
     let item = match runtime.routine(project, arguments.routine_id).await {
         Ok(Some(item)) if item.definition.target == seat => item,
         Ok(_) => return own_routine_not_found(),
@@ -188,7 +188,6 @@ pub(crate) async fn cancel_own_routine(
         project,
         seat,
         run: context.run.run,
-        fence: context.run.owner,
         routine: arguments.routine_id,
         expected_revision: item.definition.revision,
     };
@@ -343,7 +342,7 @@ pub(crate) async fn create_own_routine(
         return invalid_arguments();
     };
     let project = context.run.scope.project();
-    let seat = context.run.owner.seat;
+    let seat = context.run.owner;
     let Ok(scope) = Scope::new(project, None, None) else {
         return invalid_arguments();
     };

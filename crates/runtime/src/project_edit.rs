@@ -169,7 +169,7 @@ pub(super) async fn edit(
     let Some(read_hash) = take_read_hash(
         runtime,
         project,
-        run.owner.seat,
+        run.owner,
         run.run,
         mutation.tool_round,
         path.as_str(),
@@ -190,7 +190,7 @@ pub(super) async fn edit(
     };
     let current_hash = ContentHash::sha256(current.as_bytes());
     if current_hash != read_hash {
-        invalidate_read(runtime, project, run.owner.seat, run.run, path.as_str());
+        invalidate_read(runtime, project, run.owner, run.run, path.as_str());
         return error(
             "file_changed",
             "project file changed since it was read; read it again",
@@ -223,7 +223,7 @@ pub(super) async fn edit(
         .await
     {
         Ok(Some(result)) => {
-            invalidate_read(runtime, project, run.owner.seat, run.run, path.as_str());
+            invalidate_read(runtime, project, run.owner, run.run, path.as_str());
             ToolOutcome::Success {
                 content: vec![ContentBlock::Text {
                     text: if result.undo_unavailable {
@@ -241,7 +241,7 @@ pub(super) async fn edit(
             }
         }
         Ok(None) => {
-            invalidate_read(runtime, project, run.owner.seat, run.run, path.as_str());
+            invalidate_read(runtime, project, run.owner, run.run, path.as_str());
             error(
                 "edit_conflict",
                 "project file changed before the edit could be installed",
