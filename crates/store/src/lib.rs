@@ -7,8 +7,8 @@ pub use hull_core::TranscriptRecord;
 use hull_core::{
     Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId,
     ContentHash, ControlHolderId, DomainEvent, EffectId, EventCursor, EventEnvelope, Generation,
-    Message, MissionId, OwnerFence, ProjectId, ProjectRelativePath, QueueItemCloseReason,
-    QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SeatModelRoute, SeatModelSelection,
+    Message, MissionId, ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId,
+    RunContext, RunId, RunState, Scope, SeatId, SeatModelRoute, SeatModelSelection,
     SeatModelSelectionOutcome, SliceId, SourceRevision, TaskId, Timestamp, ToolCallId, ToolOutcome,
     UsageRecord, UsageStatus, WakeId,
 };
@@ -80,7 +80,7 @@ pub use decision::{
     DecisionNotificationEligibility, DecisionNotificationKind, DecisionOutboxCursor,
     DecisionOutboxPage, DecisionRecord, InterruptedRunDecisionLink, StopRunWithDecisionInput,
 };
-pub(crate) use events::{append_event, append_event_with_scope, current_cursor, validate_fence};
+pub(crate) use events::{append_event, append_event_with_scope, current_cursor};
 pub use generation_admission::{
     GenerateAdmission, GenerateSeatModelControl, WakeGenerateAdmission,
 };
@@ -89,7 +89,6 @@ pub use host_conversation::{
     HostConversationTurnState, MAX_HOST_CONVERSATION_TEXT_BYTES,
 };
 pub(crate) use human_control::{current_human_control_revision, ensure_no_project_human_control};
-pub use lifecycle::OwnerLease;
 pub(crate) use lifecycle::parse_seat_lifecycle_state;
 pub use manual_context_compaction::{ChatHistorySource, ManualCompactionSource};
 /// Complete project-scoped Active-work candidates and their durable read cursor.
@@ -610,7 +609,6 @@ pub struct StartupSnapshot {
     pub unsettled_effects: Vec<EffectRecord>,
     pub obligations: Vec<QueueItemSnapshot>,
     pub wakes: Vec<WakeIntent>,
-    pub owners: Vec<OwnerLease>,
     pub seats: Vec<SeatLifecycleRecord>,
     pub human_control_leases: Vec<HumanControlLeaseRecord>,
 }
@@ -640,16 +638,7 @@ pub struct StartupRecoverySnapshot {
     pub runs: Vec<RunRecord>,
     pub attempts: Vec<AttemptRecord>,
     pub unsettled_effect_runs: std::collections::HashSet<RunId>,
-    pub owners: Vec<StartupRecoveryOwner>,
     pub pending_project_mutation_snapshots: bool,
-}
-
-/// Owner lease identity needed to decide whether a running process still owns recovery work.
-#[derive(Clone, Debug)]
-pub struct StartupRecoveryOwner {
-    pub fence: OwnerFence,
-    pub holder: String,
-    pub expires_at: Timestamp,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -667,36 +656,6 @@ struct AttemptAdmission {
 }
 
 impl Store {
-    /// Checks that an exact owner generation remains current and unexpired at `now`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::StaleFence`] if the generation is no longer current or has expired,
-    /// or a database/record error.
-    pub fn validate_owner(&self, fence: OwnerFence, now: Timestamp) -> Result<(), StoreError> {
-        self.with_connection(|connection| {
-            let row: Option<(i64, String)> = connection
-                .query_row(
-                    "SELECT generation,expires_at FROM owner_leases WHERE seat_id=?1",
-                    [fence.seat.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()?;
-            let Some((generation, expires_at)) = row else {
-                return Err(StoreError::StaleFence);
-            };
-            let expires_at = parse_timestamp(&expires_at)?;
-            if u64::try_from(generation)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
-                != fence.generation.get()
-                || expires_at.as_utc() <= now.as_utc()
-            {
-                return Err(StoreError::StaleFence);
-            }
-            Ok(())
-        })
-    }
-
     #[track_caller]
     fn with_connection<T>(
         &self,
