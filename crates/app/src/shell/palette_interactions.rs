@@ -386,7 +386,7 @@ mod tests {
         let mut results = Vec::new();
         append_prompt_commands(&mut results, std::slice::from_ref(command));
         let mut palette = PaletteState::new(results);
-        palette.set_query("/review-diff inspect src/main.rs");
+        palette.insert_text("/review-diff inspect src/main.rs");
         palette.open();
 
         assert_eq!(

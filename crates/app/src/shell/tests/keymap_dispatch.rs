@@ -126,7 +126,7 @@ fn open_hull_palette_command_navigates_without_runtime(test_cx: &mut gpui::TestA
     window.update(|_, cx| {
         let shell = harness.read(cx).shell.clone();
         shell.update(cx, |shell, cx| {
-            shell.palette.set_query("Open Hull");
+            shell.palette.insert_text("Open Hull");
             cx.notify();
         });
     });

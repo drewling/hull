@@ -159,12 +159,6 @@ impl PaletteState {
         }
     }
 
-    pub fn set_query(&mut self, query: impl Into<String>) {
-        self.query = query.into();
-        self.cursor_char = self.query.chars().count();
-        self.refresh_results();
-    }
-
     pub fn insert_text(&mut self, text: &str) {
         let byte_index = self
             .query
@@ -505,7 +499,7 @@ mod tests {
             diagnostic_result(),
         ]);
         palette.open();
-        palette.set_query("x");
+        palette.insert_text("x");
 
         assert!(palette.results().is_empty());
         assert_eq!(palette.result_count(), 0);
@@ -581,7 +575,7 @@ mod tests {
     #[test]
     fn query_cursor_edits_unicode_without_splitting_utf8() {
         let mut state = PaletteState::new(vec![result("one", "One", "", true)]);
-        state.set_query("猫a");
+        state.insert_text("猫a");
         state.move_cursor(-1);
         state.insert_text("é");
         assert_eq!(state.query(), "猫éa");
@@ -635,7 +629,7 @@ mod tests {
     fn open_folder_palette_action_is_executable() {
         let snapshot = fixture_snapshot(AppScreen::Populated);
         let mut palette = PaletteState::new(app_palette_results(&snapshot, None, None));
-        palette.set_query("folder");
+        palette.insert_text("folder");
         palette.open();
 
         let open_project = palette
@@ -809,7 +803,7 @@ mod tests {
             Availability::Unavailable("You don't have control".to_owned())
         );
         let mut palette = PaletteState::new(observing);
-        palette.set_query("take control");
+        palette.insert_text("take control");
         palette.open();
         assert_eq!(
             palette.handle_key(PaletteKey::Enter),
@@ -848,7 +842,7 @@ mod tests {
         );
         assert_eq!(hand_back.availability, Availability::Available);
         let mut palette = PaletteState::new(held);
-        palette.set_query("hand back control");
+        palette.insert_text("hand back control");
         palette.open();
         assert_eq!(
             palette.handle_key(PaletteKey::Enter),
@@ -918,7 +912,7 @@ mod tests {
         let available = result("available", "Available", "", true);
         let unavailable = result("unavailable", "Unavailable", "", false);
         let mut state = PaletteState::new(vec![available.clone(), unavailable]);
-        state.set_query("able");
+        state.insert_text("able");
         state.open();
 
         state.handle_key(PaletteKey::Down);
@@ -951,7 +945,7 @@ mod tests {
         let available = result("seat", "Seat Alpha", "Running", true);
         let offline = result("seat", "Seat Alpha", "Stale", false);
         let mut state = PaletteState::new(vec![available.clone()]);
-        state.set_query("alpha");
+        state.insert_text("alpha");
         state.open();
         assert!(state.select_result(&available.id));
 
