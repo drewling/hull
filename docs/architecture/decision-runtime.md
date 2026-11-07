@@ -16,6 +16,8 @@ For `ResolveBlock`, answer history, obligation unblock, one normal pending wake,
 
 Runtime's `dispatch_wake` verifies the task's pinned authored execution-input artifact before claiming the wake. Missing/invalid input or unavailable routes produce explicit outcomes rather than metadata-derived prompts. Generate uses the claim's owner fence through the existing wake admission path; claiming is not provider dispatch or proof of task completion. No separate `continue_decision` facade, hold table or second queue is required by this contract.
 
+Project scope, human control, cancellation and effect uncertainty still constrain dispatch. Answer commitment is not proof that delivery or execution occurred.
+
 ## Evidence and remaining work
 
 The existing [automatic-answer continuation tests](../../crates/runtime/tests/automatic_answer_continuation.rs) exercise the actual answer/wake path. Slice 07 [PROGRESS](../../missions/hull-v1/slices/07-autonomy/PROGRESS.md) records its scoped real-model proof and the broader away-period/native-app gaps. This source map adds no test gate, claims no new execution proof and closes no acceptance box.
