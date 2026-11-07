@@ -1,6 +1,6 @@
 use super::{
-    Actor, AggregateId, ArtifactRef, CommandId, DomainEvent, EventCursor, OwnerFence, ProjectId,
-    QueueItemId, QueueItemState, Scope, SeatId, StoreError, TaskId, Timestamp, append_event,
+    Actor, AggregateId, ArtifactRef, CommandId, DomainEvent, EventCursor, ProjectId, QueueItemId,
+    QueueItemState, Scope, SeatId, StoreError, TaskId, Timestamp, append_event,
     next_aggregate_version, parse_id, timestamp_text, validate_project_exists,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
@@ -164,7 +164,7 @@ pub(super) fn validate_evidence_obligation(
     transaction: &Transaction<'_>,
     task: TaskId,
     item: QueueItemId,
-    fence: OwnerFence,
+    owner: SeatId,
 ) -> Result<(), StoreError> {
     let row: Option<(String, String, String, Option<String>)> = transaction
         .query_row(
@@ -179,7 +179,7 @@ pub(super) fn validate_evidence_obligation(
     if parse_id::<TaskId>(&task_text)? != task {
         return Err(StoreError::WorkObligationNotFound);
     }
-    if parse_id::<SeatId>(&owner_text)? != fence.seat {
+    if parse_id::<SeatId>(&owner_text)? != owner {
         return Err(StoreError::WrongOwner);
     }
     if state != "pending" {
