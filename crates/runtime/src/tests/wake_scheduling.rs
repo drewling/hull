@@ -166,10 +166,7 @@ async fn busy_wake_stays_pending_before_unavailable_route_uses_current_route() {
         .request_seat_model_change(CommandId::new(), project, seat, 0, pending_target.clone())
         .await
         .unwrap();
-    assert_eq!(
-        pending.selection.outcome,
-        Some(SeatModelSelectionOutcome::Pending)
-    );
+    assert_eq!(pending.outcome, Some(SeatModelSelectionOutcome::Pending));
     let current_source = SourceRevision::new(
         ProjectRelativePath::new("routes/test.toml").unwrap(),
         ContentHash::sha256(b"wake routes v2"),

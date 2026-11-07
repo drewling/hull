@@ -3,7 +3,6 @@ use hull_core::{
     CommandId, ProjectId, SeatId, SeatModelRoute, SeatModelSelection, SeatModelTarget,
 };
 use hull_providers::RouteId;
-use hull_store::SeatModelSelectionReceipt;
 
 /// Route facts for a saved seat selection. `Configured` describes Runtime configuration only,
 /// not credentials, authentication, provider availability, or request success.
@@ -58,7 +57,7 @@ impl Runtime {
             )
         })
         .await
-        .map(|receipt| receipt.is_some())
+        .map(|selection| selection.is_some())
     }
 
     /// Reads durable seat route intent and resolves it against one current host-registry snapshot.
@@ -101,7 +100,7 @@ impl Runtime {
         seat: SeatId,
         expected_revision: u64,
         target: SeatModelTarget,
-    ) -> Result<SeatModelSelectionReceipt, RuntimeError> {
+    ) -> Result<SeatModelSelection, RuntimeError> {
         let _public_operation = self.begin_public_operation()?;
         if matches!(target, SeatModelTarget::Explicit(_)) {
             let registry = self.route_registry_snapshot()?;

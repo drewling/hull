@@ -1,7 +1,7 @@
 use super::{
-    Actor, AggregateId, AttemptId, CommandId, CommitReceipt, DomainEvent, ProjectId,
-    ProjectRelativePath, RunId, Scope, SeatId, SeatWorkingDirectory, Store, StoreError,
-    TransactionBehavior, append_event, next_aggregate_version,
+    Actor, AggregateId, AttemptId, CommandId, DomainEvent, ProjectId, ProjectRelativePath, RunId,
+    Scope, SeatId, SeatWorkingDirectory, Store, StoreError, TransactionBehavior, append_event,
+    next_aggregate_version,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -13,13 +13,6 @@ struct WorkingDirectoryChange {
     expected_revision: u64,
     path: Option<ProjectRelativePath>,
     actor: Actor,
-}
-
-/// Result of a seat working-directory command.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SeatWorkingDirectoryReceipt {
-    pub receipt: CommitReceipt,
-    pub working_directory: SeatWorkingDirectory,
 }
 
 /// Changes a seat's working directory on behalf of one active run attempt.
@@ -69,7 +62,7 @@ impl Store {
         seat: SeatId,
         expected_revision: u64,
         path: Option<ProjectRelativePath>,
-    ) -> Result<SeatWorkingDirectoryReceipt, StoreError> {
+    ) -> Result<SeatWorkingDirectory, StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -99,7 +92,7 @@ impl Store {
     pub fn set_seat_working_directory_for_run(
         &self,
         input: SetSeatWorkingDirectoryForRunInput,
-    ) -> Result<SeatWorkingDirectoryReceipt, StoreError> {
+    ) -> Result<SeatWorkingDirectory, StoreError> {
         let project = input.project;
         let seat = input.owner;
         self.with_connection(|connection| {
@@ -140,7 +133,7 @@ fn validate_working_directory_run(
 fn set_working_directory_in_transaction(
     transaction: rusqlite::Transaction<'_>,
     change: WorkingDirectoryChange,
-) -> Result<SeatWorkingDirectoryReceipt, StoreError> {
+) -> Result<SeatWorkingDirectory, StoreError> {
     let current = load_working_directory(&transaction, change.project, change.seat)?;
     if current.revision != change.expected_revision {
         return Err(StoreError::RevisionConflict);
@@ -175,7 +168,7 @@ fn set_working_directory_in_transaction(
     let scope = Scope::new(change.project, None, None)
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
     let aggregate_version = next_aggregate_version(&transaction, "seat", &change.seat.to_string())?;
-    let cursor = append_event(
+    append_event(
         &transaction,
         &scope,
         AggregateId::Seat(change.seat),
@@ -188,18 +181,8 @@ fn set_working_directory_in_transaction(
             path: working_directory.path.clone(),
         },
     )?;
-    let receipt = CommitReceipt {
-        command_id: change.command_id,
-        first_cursor: Some(cursor),
-        last_cursor: Some(cursor),
-        task: None,
-        queue_item: None,
-    };
     transaction.commit()?;
-    Ok(SeatWorkingDirectoryReceipt {
-        receipt,
-        working_directory,
-    })
+    Ok(working_directory)
 }
 
 fn load_working_directory(
@@ -319,10 +302,10 @@ mod tests {
         let changed = store
             .set_seat_working_directory_for_run(input.clone())
             .unwrap();
-        assert_eq!(changed.working_directory.project, project);
-        assert_eq!(changed.working_directory.seat, seat);
-        assert_eq!(changed.working_directory.revision, 1);
-        assert_eq!(changed.working_directory.path, input.path);
+        assert_eq!(changed.project, project);
+        assert_eq!(changed.seat, seat);
+        assert_eq!(changed.revision, 1);
+        assert_eq!(changed.path, input.path);
 
         let wrong_project_replay = SetSeatWorkingDirectoryForRunInput {
             project: ProjectId::new(),
@@ -353,7 +336,7 @@ mod tests {
             .unwrap();
         let late_change = SetSeatWorkingDirectoryForRunInput {
             command_id: CommandId::new(),
-            expected_revision: changed.working_directory.revision,
+            expected_revision: changed.revision,
             path: Some(ProjectRelativePath::new("apps/after-handoff").unwrap()),
             ..input.clone()
         };
@@ -363,14 +346,14 @@ mod tests {
         ));
         assert_eq!(
             store.seat_working_directory(project, seat).unwrap(),
-            changed.working_directory
+            changed
         );
 
         let event_json: String = store
             .with_connection(|connection| {
                 Ok(connection.query_row(
                     "SELECT payload FROM events WHERE project_id=?1 AND json_extract(payload,'$.correlation')=?2",
-                    params![project.to_string(), changed.receipt.command_id.to_string()],
+                    params![project.to_string(), input.command_id.to_string()],
                     |row| row.get(0),
                 )?)
             })
@@ -407,36 +390,30 @@ mod tests {
                 Some(first_path.clone()),
             )
             .unwrap();
-        assert_eq!(first.working_directory.revision, 1);
-        assert_eq!(first.working_directory.path, Some(first_path));
+        assert_eq!(first.revision, 1);
+        assert_eq!(first.path, Some(first_path));
 
         let second = store
             .set_seat_working_directory(
                 CommandId::new(),
                 project,
                 seat,
-                first.working_directory.revision,
+                first.revision,
                 Some(ProjectRelativePath::new("apps/web").unwrap()),
             )
             .unwrap();
 
         let cleared = store
-            .set_seat_working_directory(
-                CommandId::new(),
-                project,
-                seat,
-                second.working_directory.revision,
-                None,
-            )
+            .set_seat_working_directory(CommandId::new(), project, seat, second.revision, None)
             .unwrap();
-        assert_eq!(cleared.working_directory.revision, 3);
-        assert_eq!(cleared.working_directory.path, None);
+        assert_eq!(cleared.revision, 3);
+        assert_eq!(cleared.path, None);
         drop(store);
 
         let reopened = Store::open(&database).unwrap();
         assert_eq!(
             reopened.seat_working_directory(project, seat).unwrap(),
-            cleared.working_directory
+            cleared
         );
     }
 
@@ -489,7 +466,7 @@ mod tests {
             store.seat_working_directory(project, seat),
             Err(StoreError::MalformedRecord)
         ));
-        assert_eq!(changed.working_directory.revision, 1);
+        assert_eq!(changed.revision, 1);
     }
 
     #[test]

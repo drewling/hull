@@ -49,23 +49,14 @@ fn idle_selection_persists_after_reopen() {
             SeatModelTarget::Explicit(target.clone()),
         )
         .unwrap();
-    assert_eq!(first.selection.revision, 1);
-    assert_eq!(
-        first.selection.current,
-        SeatModelTarget::Explicit(target.clone())
-    );
-    assert_eq!(first.selection.pending, None);
-    assert_eq!(
-        first.selection.outcome,
-        Some(SeatModelSelectionOutcome::Applied)
-    );
+    assert_eq!(first.revision, 1);
+    assert_eq!(first.current, SeatModelTarget::Explicit(target.clone()));
+    assert_eq!(first.pending, None);
+    assert_eq!(first.outcome, Some(SeatModelSelectionOutcome::Applied));
     drop(store);
 
     let reopened = Store::open(&database).unwrap();
-    assert_eq!(
-        reopened.seat_model_selection(project, seat).unwrap(),
-        first.selection
-    );
+    assert_eq!(reopened.seat_model_selection(project, seat).unwrap(), first);
 }
 
 #[test]
@@ -201,8 +192,7 @@ fn terminal_owner_release_keeps_pending_route_for_validated_admission() {
 
     let pending = store
         .request_seat_model_change(CommandId::new(), project, seat, 1, pending_target.clone())
-        .unwrap()
-        .selection;
+        .unwrap();
     store
         .with_connection(|connection| {
             connection.execute(
@@ -225,12 +215,9 @@ fn terminal_owner_release_keeps_pending_route_for_validated_admission() {
         )
         .unwrap()
         .unwrap();
-    assert_eq!(failed.selection.current, current_target);
-    assert_eq!(failed.selection.pending, Some(pending_target));
-    assert_eq!(
-        failed.selection.outcome,
-        Some(SeatModelSelectionOutcome::Failed)
-    );
+    assert_eq!(failed.current, current_target);
+    assert_eq!(failed.pending, Some(pending_target));
+    assert_eq!(failed.outcome, Some(SeatModelSelectionOutcome::Failed));
 }
 
 fn pending_failure_fixture(
@@ -277,7 +264,7 @@ fn fail_pending(
     expected_revision: u64,
     pending_target: &SeatModelTarget,
     command_id: CommandId,
-) -> Option<SeatModelSelectionReceipt> {
+) -> Option<SeatModelSelection> {
     store
         .fail_pending_seat_model_change(
             command_id,
@@ -296,19 +283,15 @@ fn unavailable_pending_route_persists_failed_outcome() {
         pending_failure_fixture(&directory);
     let failure_command = CommandId::new();
     let failed = fail_pending(&store, project, seat, 4, &pending_target, failure_command).unwrap();
-    assert_eq!(failed.selection.revision, 5);
-    assert_eq!(failed.selection.current, current_target);
-    assert_eq!(failed.selection.pending, Some(pending_target.clone()));
-    assert_eq!(
-        failed.selection.outcome,
-        Some(SeatModelSelectionOutcome::Failed)
-    );
-    assert_eq!(failed.receipt.command_id, failure_command);
+    assert_eq!(failed.revision, 5);
+    assert_eq!(failed.current, current_target);
+    assert_eq!(failed.pending, Some(pending_target.clone()));
+    assert_eq!(failed.outcome, Some(SeatModelSelectionOutcome::Failed));
     drop(store);
     let reopened = Store::open(directory.path().join("pending-failure.sqlite3")).unwrap();
     assert_eq!(
         reopened.seat_model_selection(project, seat).unwrap(),
-        failed.selection
+        failed
     );
     assert_eq!(
         fail_pending(
@@ -329,7 +312,7 @@ fn failed_pending_route_cannot_be_applied_during_admission() {
     let (store, project, seat, _, pending_target) = pending_failure_fixture(&directory);
     let failed = fail_pending(&store, project, seat, 4, &pending_target, CommandId::new()).unwrap();
     let pending_admission = SeatModelAdmission {
-        expected_revision: failed.selection.revision,
+        expected_revision: failed.revision,
         route: route("removed"),
         target: pending_target.clone(),
         apply_pending: true,
@@ -370,7 +353,7 @@ fn stale_failure_cannot_overwrite_a_newer_pending_selection() {
                 project,
                 seat,
                 6,
-                failed.selection.current.clone(),
+                failed.current.clone(),
                 Some(newer_target.clone()),
                 SeatModelSelectionOutcome::Pending,
                 CommandId::new(),
@@ -398,15 +381,12 @@ fn failed_pending_route_does_not_emit_a_second_failure_at_its_new_revision() {
             &store,
             project,
             seat,
-            failed.selection.revision,
+            failed.revision,
             &pending_target,
             CommandId::new(),
         ),
         None
     );
     assert_eq!(store.snapshot(project).unwrap().cursor, cursor);
-    assert_eq!(
-        store.seat_model_selection(project, seat).unwrap(),
-        failed.selection
-    );
+    assert_eq!(store.seat_model_selection(project, seat).unwrap(), failed);
 }
