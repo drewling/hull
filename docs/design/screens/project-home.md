@@ -10,7 +10,7 @@ Words for a person, never the scheduler's. Say what is happening to their work a
 |---|---|
 | "Wake admission paused" (status word) | "Paused" |
 | "Recorded as running" (status word) | "Running" while confirmed. While only recorded: "Running (last seen {age} ago)". When the time is unknown: "Running (last seen time unavailable)", never an invented age. |
-| "New scheduled wakes are paused while Hull retries startup recovery." | "Hull is getting this project ready. Scheduled work starts again shortly." |
+| "New scheduled wakes are paused while Hull retries startup recovery." | "Hull is getting this project ready. Scheduled work is paused while Hull retries." (no promise of when it resumes) |
 | "New scheduled wakes are paused while this project is unavailable." | "This project is unavailable. Scheduled work is on hold." |
 | "Project recovery is paused while Hull retries startup recovery." | "Hull is still getting this project ready." |
 | "Could not finish recovery. Try again." | "Couldn't get this project ready. Try again." |
@@ -25,6 +25,7 @@ Open decisions for this project, newest first, as plain one-line-plus-meta rows 
 
 - **Preview.** Show 5 rows. The heading reads "Needs you · 5 of 11" when more exist, and "Needs you · 3" when all fit. The count always matches what the list can reach.
 - **Show all.** A ghost text action ("Show all 11", `META_SIZE`, `accent` text, no fill, no border) right-aligned on the heading row, not a full-width button under the list. Enter or Space activates it. After it is used the list shows every row and the action reads "Show fewer".
+- **More pages.** When the Store has a next page, the total is unknown, so never print one. The heading counts what is loaded: "Needs you · 5 of 20+" is wrong because 20 is not known, so it counts the rows on screen: "Needs you · 5 shown" in the preview, and "Needs you · {n} shown" with the real loaded count after expanding (never "5 loaded" when more are loaded). The action reads "Show all loaded" (accent ghost text, same place). It expands to every loaded row and then reads "Show fewer". A second ghost action "See all in Inbox" sits beside it and opens Inbox, where later pages load. Once every page is loaded the normal "N of total" and "Show all N" rules apply and "See all in Inbox" goes away.
 - **Empty.** No section when there is nothing waiting. Never "Needs you · 0".
 
 ## Active work row
@@ -53,6 +54,12 @@ Two lines, `SPACING::MD` side padding, `SPACING::SM` vertical, 1 px `border` bet
 As in ia.md. Section headers are small-caps muted with a count, 32 px between sections. The page is one scroll, max width 880.
 
 **Header property line.** Folder, then the seat count, then cost, in that order, separated like today. The seat count is always "N seats" ("1 seat"), from the roster, so it never depends on live status. Live status is separate: when it is confirmed, add "{w} working, {i} idle" after the count. When it is not confirmed, add nothing to this line, and show the one note "Live status is unconfirmed." as a muted line under it, only once. Never replace the count with a status sentence, and never print two sentences about the same fact (not "Seat activity is recorded. Live status is unconfirmed." plus a second notice).
+
+**Seat counts that do not add up.** The roster count is the truth for "N seats". Working and idle are shown only for seats whose status is known. When working plus idle is less than N, add the remainder as "{k} status unknown" (muted, same line), so "5 seats · 0 working · 4 idle · 1 status unknown". Never fold the remainder into idle, and never print a count of working or idle that is not confirmed. With no status known at all, use the single "Live status is unconfirmed." note instead.
+
+**Hierarchy between sections.** Active work is the primary list: its rows sit in the one outlined, `raised` container. Needs you is a quieter list: no outer border or fill, rows separated by 1 px `border` hairlines only, heading row as today. The two sections must not read as identical boxes. A decision is shown once on screen: while Project home is open, the sidebar's Needs you row for this project stays collapsed by default (its count stays, and the user can still expand it). Project home remains the place that previews and opens the questions. This default applies only while Project home is open for that project, no other screen changes.
+
+**Fixtures and seed states.** "Pending" on every row and "Some scopes unavailable" are correct for a seed where nothing has started and scopes are unreadable, they are not a data-wide rule. The evidence fixture must show mixed statuses (running, waiting, failed) and at least one row with a scope, per Evidence, so a scorer can judge "what is stuck". Change the fixture, not the screen.
 
 ## Mobbin reference
 

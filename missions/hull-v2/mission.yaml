@@ -25,6 +25,3 @@ composition:
     - ref: slices/06-remove-work-blocking-limits/slice.yaml
       order: 60
       active: false
-    - ref: slices/07-repository-and-team-friction/slice.yaml
-      order: 70
-      active: false
