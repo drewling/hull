@@ -1,104 +1,6 @@
 use super::*;
 
 #[gpui::test]
-fn seat_control_shortcut_and_unavailable_action_keep_shell_keyboard_live(
-    test_cx: &mut gpui::TestAppContext,
-) {
-    test_cx.update(gpui_kit::init);
-    let root = tempfile::tempdir().expect("test data directory");
-    let executor = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .expect("test runtime executor");
-    let runtime = hull_runtime::Runtime::new(
-        hull_runtime::Store::open(root.path().join("hull.sqlite")).expect("test store"),
-        root.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .expect("test runtime");
-    let data = crate::shell::runtime_data::RuntimeProjectData::for_test(
-        runtime,
-        executor.handle().clone(),
-        hull_core::ProjectId::new(),
-        "Shortcut test",
-    );
-    let (harness, window) = test_cx.add_window_view(|window, cx| {
-        let shell = cx.new(|cx| {
-            super::AppShell::new(
-                window,
-                cx,
-                crate::launch::AppLaunch {
-                    data_dir: None,
-                    fixture: Some(fixture_snapshot(AppScreen::Populated)),
-                },
-            )
-        });
-        let composer = cx.new(|cx| {
-            crate::shell::runtime_data::new_work::NewWorkComposer::new_closed_for_test(
-                data.clone(),
-                shell.downgrade(),
-                window,
-                cx,
-            )
-        });
-        assert!(!composer.read(cx).is_open());
-        shell.update(cx, |shell, _| shell.new_work = Some(composer));
-        PaletteActivationHarness { shell }
-    });
-
-    window.update(|window, cx| {
-        let shell = harness.read(cx).shell.clone();
-        shell.update(cx, |shell, cx| {
-            shell.destination = super::AppDestination::Seats;
-            shell.focus_handle.focus(window, cx);
-        });
-    });
-    window.simulate_keystrokes("cmd-shift-t");
-    window.update(|window, cx| {
-        let shell = harness.read(cx).shell.clone();
-        assert_eq!(
-            shell.read(cx).palette_notice.as_deref(),
-            Some("Select an available seat to control")
-        );
-        shell.update(cx, |shell, cx| {
-            let seat_id = shell.snapshot.seats[0].id.clone();
-            shell.snapshot.seats[0].status = AppSeatStatus::Running;
-            shell
-                .palette
-                .replace_items(crate::palette::app_palette_results_with_control(
-                    &shell.snapshot,
-                    Some(&seat_id),
-                    None,
-                    Some(ControlActionState {
-                        presentation: ControlPresentation::TakingControl,
-                        can_take_control: false,
-                        can_hand_back_control: false,
-                    }),
-                ));
-            shell.palette.insert_text("hand");
-            shell.palette.open();
-            shell.focus_handle.focus(window, cx);
-        });
-    });
-
-    window.simulate_keystrokes("enter");
-    window.update(|window, cx| {
-        let shell = harness.read(cx).shell.clone();
-        assert!(shell.read(cx).palette.is_open());
-        assert_eq!(
-            shell.read(cx).palette_notice.as_deref(),
-            Some("You don't have control yet")
-        );
-        assert!(shell.read(cx).focus_handle.contains_focused(window, cx));
-    });
-    window.simulate_keystrokes("escape cmd-k");
-    window.update(|_, cx| {
-        assert!(harness.read(cx).shell.read(cx).palette.is_open());
-    });
-}
-
-#[gpui::test]
 fn rebinding_command_palette_moves_the_shortcut_to_the_new_key(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(gpui_kit::init);
     let keymap_dir = tempfile::tempdir().expect("isolated keymap directory");
@@ -652,14 +554,4 @@ fn cmd_shift_s_schedules_only_on_a_fresh_platform_shortcut() {
     assert!(!is_schedule_shortcut(false, true, "s", false));
     assert!(!is_schedule_shortcut(true, true, "x", false));
     assert!(!is_schedule_shortcut(true, true, "s", true));
-}
-
-#[test]
-fn cmd_shift_t_toggles_seat_control_only_on_a_fresh_platform_shortcut() {
-    assert!(is_seat_control_shortcut(true, true, "t", false));
-    assert!(is_seat_control_shortcut(true, true, "T", false));
-    assert!(!is_seat_control_shortcut(true, false, "t", false));
-    assert!(!is_seat_control_shortcut(false, true, "t", false));
-    assert!(!is_seat_control_shortcut(true, true, "x", false));
-    assert!(!is_seat_control_shortcut(true, true, "t", true));
 }

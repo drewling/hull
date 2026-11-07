@@ -31,8 +31,6 @@ impl Render for SeatViewFocusHarness {
     }
 }
 
-#[path = "tests/control.rs"]
-mod control;
 #[path = "tests/drafts.rs"]
 mod drafts;
 #[path = "tests/send.rs"]

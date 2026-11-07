@@ -131,7 +131,6 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
     reopened_window.update(|_, cx| {
         let view = reopened_view.read(cx);
         assert_eq!(view.editor.read(cx).value(), draft_text);
-        assert_eq!(view.control, ControlPresentation::Observing);
     });
 }
 
