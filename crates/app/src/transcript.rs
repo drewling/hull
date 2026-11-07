@@ -15,7 +15,6 @@ use gpui::{
 use gpui_component::{
     Selectable, Sizable,
     button::{Button, ButtonVariants},
-    scroll::ScrollableElement,
 };
 use hull_core::{
     AttemptId, ContentBlock, Message, Role, RunId, SeatView as RuntimeSeatView, TaskId, ToolCallId,

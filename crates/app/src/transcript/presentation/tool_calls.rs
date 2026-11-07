@@ -6,6 +6,7 @@ use super::{
     render_plain_message_row, research_result_from_content, visible_tool_error,
 };
 use gpui::prelude::*;
+use gpui_component::scroll::ScrollableElement;
 
 pub(super) fn render_tool_call_row(
     message: &Message,
@@ -216,7 +217,7 @@ fn render_tool_detail_section(label: &str, text: &str, theme: &Theme) -> gpui::D
         .child(content)
 }
 
-pub(super) fn tool_result_details_text(result: Option<&ToolResult>) -> String {
+pub(in crate::transcript) fn tool_result_details_text(result: Option<&ToolResult>) -> String {
     let Some(result) = result else {
         return "Still waiting for the tool result.".to_owned();
     };
@@ -252,7 +253,7 @@ pub(super) fn tool_result_details_text(result: Option<&ToolResult>) -> String {
     bounded_text(&redacted, MAX_HOOK_TOOL_RESULT_CHARS)
 }
 
-pub(super) fn hook_tool_result_details_text(result: Option<&ToolResult>) -> String {
+pub(in crate::transcript) fn hook_tool_result_details_text(result: Option<&ToolResult>) -> String {
     let Some(result) = result else {
         return tool_result_details_text(None);
     };
@@ -301,7 +302,7 @@ pub(super) fn hook_tool_result_details_text(result: Option<&ToolResult>) -> Stri
     bounded_text(&redact_embedded_urls(&bounded), MAX_HOOK_TOOL_RESULT_CHARS)
 }
 
-pub(super) fn tool_denial_message(result: &ToolResult) -> Option<String> {
+pub(in crate::transcript) fn tool_denial_message(result: &ToolResult) -> Option<String> {
     match result.outcome() {
         hull_core::ToolOutcome::Denied { reason } => {
             Some(format!("Tool denied: {}", redact_embedded_urls(reason)))
@@ -310,7 +311,7 @@ pub(super) fn tool_denial_message(result: &ToolResult) -> Option<String> {
     }
 }
 
-pub(super) fn decode_provider_tool_name(name: &str) -> Option<String> {
+pub(in crate::transcript) fn decode_provider_tool_name(name: &str) -> Option<String> {
     if name.starts_with("hull_hook.") {
         return Some(name.to_owned());
     }
@@ -330,7 +331,7 @@ pub(super) fn decode_provider_tool_name(name: &str) -> Option<String> {
         .filter(|decoded| !decoded.is_empty() && !decoded.chars().any(char::is_control))
 }
 
-pub(super) fn tool_call_card_name(name: &str) -> (String, Option<String>) {
+pub(in crate::transcript) fn tool_call_card_name(name: &str) -> (String, Option<String>) {
     if name.starts_with("hull_hook.") {
         ("Result".to_owned(), None)
     } else {
@@ -338,7 +339,7 @@ pub(super) fn tool_call_card_name(name: &str) -> (String, Option<String>) {
     }
 }
 
-pub(super) fn tool_file_card_details(
+pub(in crate::transcript) fn tool_file_card_details(
     call: &hull_core::ToolCall,
     result: Option<&ToolResult>,
 ) -> Option<ToolFileCardDetails> {
@@ -434,7 +435,7 @@ fn read_file_preview_line_count(text: &str) -> Option<usize> {
         .map(|page_text| page_text.lines().count())
 }
 
-pub(super) fn tool_name_display(name: &str) -> (String, Option<String>) {
+pub(in crate::transcript) fn tool_name_display(name: &str) -> (String, Option<String>) {
     let Some(decoded) = decode_provider_tool_name(name) else {
         return ("Unknown tool".to_owned(), None);
     };
