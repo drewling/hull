@@ -71,7 +71,7 @@ fn check_completion_cancellation(reopen: bool) {
             CommandId::new(),
             effect,
             hull_core::ToolOutcome::Success { content: vec![] },
-            fence,
+            fence.seat,
         )
         .unwrap();
     store
@@ -262,7 +262,7 @@ fn check_completion_settlement_after_reopen(
             CommandId::new(),
             effect,
             hull_core::ToolOutcome::Success { content: vec![] },
-            fence,
+            fence.seat,
         )
         .unwrap();
     assert_eq!(store.recovery_snapshot(project).unwrap().effects.len(), 0);

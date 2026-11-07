@@ -39,7 +39,7 @@ fn startup_and_generation_snapshots_handle_long_history_and_retry_state() {
             attempt: fixture.running_attempt,
             state: AttemptState::Running,
             route: fixture.route.clone(),
-            owner: fixture.owner,
+            owner: fixture.owner.seat,
         }]
     );
     assert!(snapshot.unsettled_effect_runs.is_empty());
@@ -127,7 +127,7 @@ fn assert_generation_retry_snapshot_selection(fixture: &RecoveryFixture) {
         attempt: fixture.running_attempt,
         state: AttemptState::Running,
         route: fixture.route.clone(),
-        owner: fixture.owner,
+        owner: fixture.owner.seat,
     };
     assert_eq!(retry_snapshot.run, Some(running_run));
     assert_eq!(
@@ -144,14 +144,13 @@ fn assert_generation_retry_snapshot_selection(fixture: &RecoveryFixture) {
         .lock()
         .unwrap()
         .execute(
-            "INSERT INTO attempts(run_id,attempt_id,state,route_json,owner_seat,owner_generation)
-             VALUES(?1,?2,'interrupted',?3,?4,?5)",
+            "INSERT INTO attempts(run_id,attempt_id,state,route_json,owner_seat)
+             VALUES(?1,?2,'interrupted',?3,?4)",
             params![
                 fixture.running_context.run.to_string(),
                 latest_attempt_id.to_string(),
                 serde_json::to_string(&fixture.route).unwrap(),
                 fixture.owner.seat.to_string(),
-                i64::try_from(fixture.owner.generation.get()).unwrap(),
             ],
         )
         .unwrap();
@@ -160,7 +159,7 @@ fn assert_generation_retry_snapshot_selection(fixture: &RecoveryFixture) {
         attempt: latest_attempt_id,
         state: AttemptState::Interrupted,
         route: fixture.route.clone(),
-        owner: fixture.owner,
+        owner: fixture.owner.seat,
     };
     let retry_snapshot = fixture
         .store
@@ -299,14 +298,13 @@ fn seed_recovery_history(
             if index == 10_000 {
                 transaction
                     .execute(
-                        "INSERT INTO attempts(run_id,attempt_id,state,route_json,owner_seat,owner_generation)
-                         VALUES(?1,?2,'running',?3,?4,?5)",
+                        "INSERT INTO attempts(run_id,attempt_id,state,route_json,owner_seat)
+                         VALUES(?1,?2,'running',?3,?4)",
                         params![
                             run.to_string(),
                             running_attempt.to_string(),
                             serde_json::to_string(&route).unwrap(),
                             owner.seat.to_string(),
-                            i64::try_from(owner.generation.get()).unwrap(),
                         ],
                     )
                     .unwrap();

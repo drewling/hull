@@ -33,8 +33,8 @@ fn seed_completed_recovery_history(
             .unwrap();
         let mut attempts = transaction
             .prepare(
-                "INSERT INTO attempts(run_id,attempt_id,state,route_json,owner_seat,owner_generation)
-                 VALUES(?1,?2,'completed',?3,?4,?5)",
+                "INSERT INTO attempts(run_id,attempt_id,state,route_json,owner_seat)
+                 VALUES(?1,?2,'completed',?3,?4)",
             )
             .unwrap();
         for _ in 0..count {
@@ -56,7 +56,6 @@ fn seed_completed_recovery_history(
                     attempt.to_string(),
                     serde_json::to_string(&route).unwrap(),
                     seat.to_string(),
-                    i64::try_from(owner.generation.get()).unwrap(),
                 ])
                 .unwrap();
         }

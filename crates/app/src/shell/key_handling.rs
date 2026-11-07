@@ -581,7 +581,9 @@ impl AppShell {
             "pageup" => self.move_palette_selection(PaletteKey::PageUp, cx),
             "pagedown" => self.move_palette_selection(PaletteKey::PageDown, cx),
             "left" => {
-                self.palette.move_cursor(-1);
+                if !self.palette.collapse_diagnostics() {
+                    self.palette.move_cursor(-1);
+                }
                 cx.notify();
             }
             "right" => {
@@ -607,16 +609,15 @@ impl AppShell {
                 cx.notify();
             }
             "enter" if !is_held => self.activate_palette_selection(window, cx, true),
-            "escape" => {
-                if matches!(
-                    self.palette.handle_key(PaletteKey::Escape),
-                    Some(PaletteEffect::Close)
-                ) {
+            "escape" => match self.palette.handle_key(PaletteKey::Escape) {
+                Some(PaletteEffect::Close) => {
                     self.restore_palette_focus(window, cx);
                     self.palette_notice = None;
                     cx.notify();
                 }
-            }
+                Some(PaletteEffect::CollapseDiagnostics) => cx.notify(),
+                _ => {}
+            },
             _ => {}
         }
     }
