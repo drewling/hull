@@ -296,7 +296,7 @@ impl AppShell {
             let _ = this.update(cx, |shell, cx| {
                 shell.project_command_task = None;
                 match result {
-                    Ok(_) => {
+                    Ok(()) => {
                         if let Some((project, name)) = select_created {
                             shell.reset_project_event_consumer();
                             if let Some(data) = shell.host_runtime_data() {
