@@ -34,7 +34,7 @@ fn decision_retry_replays_after_a_later_stop_but_cannot_retry_that_stop() {
     let payload = GeneratePayloadHashV1(ContentHash::sha256(b"explicit decision retry"));
     let receipt = store
         .admit_interrupted_generate_for_decision_with_dispatch_tracking(
-            command, &payload, &pin, attempt, &route, fence,
+            command, &payload, &pin, attempt, &route, fence.seat,
         )
         .unwrap();
     let next_stop = loop_stop_input(project, owner, fence, run, attempt);
@@ -43,7 +43,7 @@ fn decision_retry_replays_after_a_later_stop_but_cannot_retry_that_stop() {
     assert_eq!(
         store
             .admit_interrupted_generate_for_decision_with_dispatch_tracking(
-                command, &payload, &pin, attempt, &route, fence,
+                command, &payload, &pin, attempt, &route, fence.seat,
             )
             .unwrap(),
         receipt
@@ -55,7 +55,7 @@ fn decision_retry_replays_after_a_later_stop_but_cannot_retry_that_stop() {
             &pin,
             AttemptId::new(),
             &route,
-            fence,
+            fence.seat,
         ),
         Err(StoreError::InvalidTransition)
     ));
@@ -121,7 +121,7 @@ fn concurrent_decision_retries_admit_only_one_new_attempt() {
                         &pin,
                         AttemptId::new(),
                         &route,
-                        fence,
+                        fence.seat,
                     )
                 })
             })
@@ -157,7 +157,7 @@ fn cancelling_run_bound_decision_unblocks_work_with_explicit_outcome() {
             run,
             attempt,
             actor: Actor::Seat(owner),
-            fence,
+            owner,
             request,
         })
         .unwrap();
@@ -180,7 +180,7 @@ fn cancelling_run_bound_decision_unblocks_work_with_explicit_outcome() {
         decision,
         expected_revision: hull_core::DecisionRevision::FIRST,
         actor: Actor::User,
-        fence: None,
+        owner: None,
         reason: "Question withdrawn".to_owned(),
         continuation_wake: Some(WakeId::new()),
     };
@@ -240,7 +240,7 @@ fn run_bound_decision_creation_serializes_with_owner_takeover() {
         run,
         attempt,
         actor: Actor::Seat(owner),
-        fence,
+        owner: fence.seat,
         request: run_decision_request(project, owner, fence, task, source_item),
     };
     let barrier = Arc::new(Barrier::new(3));
@@ -299,7 +299,7 @@ fn run_bound_decision_rejects_an_unrelated_same_scope_work_origin() {
         run,
         attempt,
         actor: Actor::Seat(owner),
-        fence,
+        owner: fence.seat,
         request: run_decision_request(project, owner, fence, foreign_task, foreign_source),
     };
 
@@ -322,7 +322,7 @@ fn run_bound_decision_rejects_stale_control_after_takeover_and_handback() {
         run,
         attempt,
         actor: Actor::Seat(owner),
-        fence,
+        owner: fence.seat,
         request: run_decision_request(project, owner, fence, task, source_item),
     };
 
@@ -365,7 +365,7 @@ fn run_bound_decision_creation_serializes_with_human_control_takeover() {
         run,
         attempt,
         actor: Actor::Seat(owner),
-        fence,
+        owner: fence.seat,
         request: run_decision_request(project, owner, fence, task, source_item),
     };
     let barrier = Arc::new(Barrier::new(3));

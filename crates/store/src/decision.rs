@@ -1,8 +1,7 @@
 use hull_core::{
     Actor, AttemptId, DecisionAnswer, DecisionBlockerPin, DecisionId, DecisionRequest,
     DecisionRevision, DecisionSnapshot, DecisionState, DecisionUrgency, DomainEvent, EventCursor,
-    EventEnvelope, OwnerFence, ProjectId, QueueItemId, RunId, RunStopReason, SeatId, TaskId,
-    Timestamp, WakeId,
+    EventEnvelope, ProjectId, QueueItemId, RunId, RunStopReason, SeatId, TaskId, Timestamp, WakeId,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -19,7 +18,7 @@ const MAX_DECISION_PAGE: usize = 100;
 pub struct CreateDecisionInput {
     pub command_id: hull_core::CommandId,
     pub actor: Actor,
-    pub fence: OwnerFence,
+    pub owner: SeatId,
     pub request: DecisionRequest,
 }
 
@@ -30,7 +29,7 @@ pub struct CreateDecisionForRunInput {
     pub run: RunId,
     pub attempt: AttemptId,
     pub actor: Actor,
-    pub fence: OwnerFence,
+    pub owner: SeatId,
     pub request: DecisionRequest,
 }
 
@@ -51,14 +50,14 @@ pub struct AdvanceDecisionRouteInput {
     pub decision: DecisionId,
     pub expected_revision: DecisionRevision,
     pub actor: Actor,
-    pub fence: Option<OwnerFence>,
+    pub owner: Option<SeatId>,
     pub user_override_reason: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AnswerDecisionInput {
     pub answer: DecisionAnswer,
-    pub fence: Option<OwnerFence>,
+    pub owner: Option<SeatId>,
     pub continuation_wake: Option<WakeId>,
 }
 
@@ -68,7 +67,7 @@ pub struct CancelDecisionInput {
     pub decision: DecisionId,
     pub expected_revision: DecisionRevision,
     pub actor: Actor,
-    pub fence: Option<OwnerFence>,
+    pub owner: Option<SeatId>,
     pub reason: String,
     #[serde(default)]
     pub continuation_wake: Option<hull_core::WakeId>,
@@ -423,11 +422,11 @@ fn authorize_cancel(
     transaction: &Transaction<'_>,
     snapshot: &DecisionSnapshot,
     actor: Actor,
-    fence: Option<OwnerFence>,
+    owner: Option<SeatId>,
 ) -> Result<(), StoreError> {
     match actor {
         Actor::User => {
-            if fence.is_none() {
+            if owner.is_none() {
                 Ok(())
             } else {
                 Err(StoreError::DecisionNotAuthorized)
@@ -435,8 +434,8 @@ fn authorize_cancel(
         }
         Actor::System => Err(StoreError::DecisionNotAuthorized),
         Actor::Seat(seat) => {
-            let supplied = fence.ok_or(StoreError::DecisionNotAuthorized)?;
-            if supplied.seat != seat {
+            let supplied = owner.ok_or(StoreError::DecisionNotAuthorized)?;
+            if supplied != seat {
                 return Err(StoreError::DecisionNotAuthorized);
             }
             let is_requester = seat == snapshot.request.origin.requester;
@@ -444,7 +443,7 @@ fn authorize_cancel(
             if !is_requester && !is_holder {
                 return Err(StoreError::DecisionNotAuthorized);
             }
-            crate::validate_fence(transaction, supplied)
+            crate::validate_seat_membership(transaction, snapshot.request.scope.project(), seat)
         }
     }
 }

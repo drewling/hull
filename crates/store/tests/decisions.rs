@@ -158,7 +158,7 @@ fn shared_project_feed_invalidates_decisions_and_seat_name_resolution() {
         .create_decision(CreateDecisionInput {
             command_id: CommandId::new(),
             actor: Actor::Seat(requester),
-            fence,
+            owner: fence.seat,
             request,
         })
         .unwrap();
@@ -210,7 +210,7 @@ fn decision_create_route_answer_and_history_survive_reopen() {
     let create = CreateDecisionInput {
         command_id: CommandId::new(),
         actor: Actor::Seat(requester),
-        fence,
+        owner: fence.seat,
         request,
     };
     let created = store.create_decision(create.clone()).unwrap();
@@ -230,7 +230,7 @@ fn decision_create_route_answer_and_history_survive_reopen() {
         decision,
         expected_revision: DecisionRevision::FIRST,
         actor: Actor::Seat(requester),
-        fence: Some(fence),
+        owner: Some(fence.seat),
         user_override_reason: None,
     };
     let routed = store.advance_decision_route(route.clone()).unwrap();
@@ -272,7 +272,7 @@ fn decision_create_route_answer_and_history_survive_reopen() {
             proposal: None,
             note: None,
         },
-        fence: None,
+        owner: None,
         continuation_wake: None,
     };
     let answered = store.answer_decision(answer.clone()).unwrap();
@@ -310,7 +310,7 @@ fn route_advance_rejects_persisted_current_hop_outside_route() {
         .create_decision(CreateDecisionInput {
             command_id: CommandId::new(),
             actor: Actor::Seat(requester),
-            fence,
+            owner: fence.seat,
             request: decision_request,
         })
         .unwrap();
@@ -336,7 +336,7 @@ fn route_advance_rejects_persisted_current_hop_outside_route() {
         decision,
         expected_revision: DecisionRevision::FIRST,
         actor: Actor::Seat(requester),
-        fence: Some(fence),
+        owner: Some(fence.seat),
         user_override_reason: None,
     });
 
@@ -357,7 +357,7 @@ fn decision_creation_rejects_injected_terminal_state_without_writing() {
     let result = store.create_decision(CreateDecisionInput {
         command_id: CommandId::new(),
         actor: Actor::Seat(requester),
-        fence,
+        owner: fence.seat,
         request,
     });
     assert!(matches!(result, Err(StoreError::InvalidDecisionState)));
@@ -388,7 +388,7 @@ fn decision_creation_rejects_unmatched_artifact_review_link_without_writing() {
     let result = store.create_decision(CreateDecisionInput {
         command_id: CommandId::new(),
         actor: Actor::Seat(requester),
-        fence,
+        owner: fence.seat,
         request,
     });
     assert!(matches!(result, Err(StoreError::InvalidDecisionState)));
@@ -407,7 +407,7 @@ fn decision_creation_can_start_with_a_lead_as_current_holder() {
         .create_decision(CreateDecisionInput {
             command_id: CommandId::new(),
             actor: Actor::Seat(requester),
-            fence,
+            owner: fence.seat,
             request: request.clone(),
         })
         .unwrap();
@@ -439,7 +439,7 @@ fn duplicate_decision_id_cannot_reset_an_answered_decision() {
         .create_decision(CreateDecisionInput {
             command_id: CommandId::new(),
             actor: Actor::Seat(requester),
-            fence,
+            owner: fence.seat,
             request: request.clone(),
         })
         .unwrap();
@@ -449,7 +449,7 @@ fn duplicate_decision_id_cannot_reset_an_answered_decision() {
             decision,
             expected_revision: DecisionRevision::FIRST,
             actor: Actor::Seat(requester),
-            fence: Some(fence),
+            owner: Some(fence.seat),
             user_override_reason: None,
         })
         .unwrap();
@@ -468,7 +468,7 @@ fn duplicate_decision_id_cannot_reset_an_answered_decision() {
                 proposal: None,
                 note: None,
             },
-            fence: None,
+            owner: None,
             continuation_wake: None,
         })
         .unwrap();
@@ -482,7 +482,7 @@ fn duplicate_decision_id_cannot_reset_an_answered_decision() {
     let duplicate = store.create_decision(CreateDecisionInput {
         command_id: CommandId::new(),
         actor: Actor::Seat(requester),
-        fence,
+        owner: fence.seat,
         request,
     });
 
@@ -524,7 +524,7 @@ fn decision_creation_rejects_foreign_project_route_holder_without_writing() {
     let result = store.create_decision(CreateDecisionInput {
         command_id: CommandId::new(),
         actor: Actor::Seat(requester),
-        fence,
+        owner: fence.seat,
         request: request.clone(),
     });
     assert!(matches!(result, Err(StoreError::SeatNotFound)));
@@ -550,7 +550,7 @@ fn route_override_and_cancel_reasons_are_preserved_in_event_history() {
         .create_decision(CreateDecisionInput {
             command_id: CommandId::new(),
             actor: Actor::Seat(requester),
-            fence,
+            owner: fence.seat,
             request,
         })
         .unwrap();
@@ -560,7 +560,7 @@ fn route_override_and_cancel_reasons_are_preserved_in_event_history() {
             decision,
             expected_revision: DecisionRevision::FIRST,
             actor: Actor::User,
-            fence: None,
+            owner: None,
             user_override_reason: Some("Urgent owner unavailable".to_owned()),
         })
         .unwrap();
@@ -569,7 +569,7 @@ fn route_override_and_cancel_reasons_are_preserved_in_event_history() {
         decision,
         expected_revision: DecisionRevision::new(2).unwrap(),
         actor: Actor::User,
-        fence: None,
+        owner: None,
         reason: "Request withdrawn".to_owned(),
         continuation_wake: None,
     };
@@ -615,7 +615,7 @@ fn inbox_cursor_is_bound_to_actor_projects_and_filter_and_freezes_high_water() {
             .create_decision(CreateDecisionInput {
                 command_id: CommandId::new(),
                 actor: Actor::Seat(requester),
-                fence,
+                owner: fence.seat,
                 request,
             })
             .unwrap();
@@ -642,7 +642,7 @@ fn inbox_cursor_is_bound_to_actor_projects_and_filter_and_freezes_high_water() {
         .create_decision(CreateDecisionInput {
             command_id: CommandId::new(),
             actor: Actor::Seat(requester),
-            fence,
+            owner: fence.seat,
             request: after_page,
         })
         .unwrap();
@@ -730,7 +730,7 @@ fn inbox_pages_globally_order_more_than_five_hundred_authorized_projects() {
             .create_decision(CreateDecisionInput {
                 command_id: CommandId::new(),
                 actor: Actor::Seat(requester),
-                fence,
+                owner: fence.seat,
                 request: decision,
             })
             .unwrap();
