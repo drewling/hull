@@ -335,3 +335,99 @@ async fn cli_slash_send_pins_expansion_and_reuses_authored_message_once() {
     assert_eq!(history[1].user_messages, authored.messages);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+#[tokio::test]
+async fn cli_model_command_selects_only_configured_routes() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let runtime = test_runtime(root.path());
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "headless model selection".into(),
+            root: Some(root.path().to_path_buf()),
+        })
+        .await
+        .unwrap();
+    create_test_seat(&runtime, project, seat).await;
+
+    let route_source = SourceRevision::new(
+        ProjectRelativePath::new("routes/provider-routes.json").unwrap(),
+        ContentHash::sha256(b"scripted test route"),
+    );
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(RouteId::from("scripted-route")),
+            route_source: Some(route_source),
+            configured_routes: vec![RouteId::from("scripted-route")],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+
+    let selection_before = runtime.seat_model_selection(project, seat).await.unwrap();
+    let seat_id = seat.to_string();
+    let command = |text: &str| crate::cli::CliCommand::SeatSend {
+        seat: seat_id.clone(),
+        text: text.to_owned(),
+        route: None,
+        source: None,
+        effort: None,
+        max_output_tokens: None,
+    };
+    let artifact_root = root.path().join("artifacts");
+    let output = crate::cli::execute(
+        &runtime,
+        project,
+        &artifact_root,
+        &command("/model scripted-route"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(output["route_id"], "scripted-route");
+    assert_eq!(
+        output["message"],
+        "Model selection saved for the next turn."
+    );
+
+    let selection_after = runtime.seat_model_selection(project, seat).await.unwrap();
+    assert_eq!(
+        selection_after.selection.revision,
+        selection_before.selection.revision + 1
+    );
+    assert!(matches!(
+        &selection_after.selection.current,
+        SeatModelTarget::Explicit(route) if route.route_id == "scripted-route"
+    ));
+
+    for (text, expected_error) in [
+        ("/model", "/model needs one configured route ID"),
+        (
+            "/model unknown-route",
+            "configured route unknown-route was not found or is unavailable",
+        ),
+        (
+            "/model scripted-route extra",
+            "/model takes exactly one configured route ID",
+        ),
+    ] {
+        let error = crate::cli::execute(&runtime, project, &artifact_root, &command(text))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(expected_error), "unexpected error: {error}");
+        assert_eq!(
+            runtime
+                .seat_model_selection(project, seat)
+                .await
+                .unwrap()
+                .selection
+                .revision,
+            selection_after.selection.revision,
+            "invalid model requests must not change the saved selection"
+        );
+    }
+
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
