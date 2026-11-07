@@ -390,13 +390,7 @@ fn queue_lifecycle_events_round_trip_task_owner_and_lineage() {
 #[test]
 fn mcp_call_is_serializable_request_data_with_effect_and_schema_revisions() {
     let scope = Scope::new(ProjectId::new(), None, None).unwrap();
-    let context = RunContext::new(
-        RunId::new(),
-        TaskId::new(),
-        scope,
-        SeatId::new(),
-        vec![],
-    );
+    let context = RunContext::new(RunId::new(), TaskId::new(), scope, SeatId::new(), vec![]);
     let call_id = ToolCallId::new();
     let mcp_call = McpCall::new(
         context,
