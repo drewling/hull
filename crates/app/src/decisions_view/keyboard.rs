@@ -392,7 +392,9 @@ pub(super) fn inbox_choice_key(
 ) -> InboxChoiceKey {
     match (focus, key) {
         (_, "1" | "2") if has_answer_choices => InboxChoiceKey::Digit,
-        (InboxFocusStop::Choices, "j" | "k" | "up" | "down" | "enter") if has_answer_choices => {
+        (InboxFocusStop::Choices, "j" | "k" | "up" | "down" | "enter" | "space")
+            if has_answer_choices =>
+        {
             InboxChoiceKey::Local
         }
         (InboxFocusStop::Row, "j" | "down") => InboxChoiceKey::RowNext,
