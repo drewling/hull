@@ -29,7 +29,7 @@ The single checklist carried forward from V1 #486. This PR only specifies the pa
 
 - [x] `GOAL-V2.md`: clarified that some implementation increments have shipped but no V2 slice has passed acceptance. The planned scope remains intact.
 - [x] `PRODUCT.md`: one short paragraph now describes the shipped V1 workflow and the partial, unaccepted V2 boundary.
-- [ ] OPEN: `docs/design/ia.md`: document the shipped command discovery, oversight and any approved composer modes, with current reference patterns.
+- [x] `docs/design/ia.md`: documented command discovery, oversight and the Schedule follow-up with current reference patterns, without claiming V2 acceptance.
 - [x] `docs/architecture/domain.md` and `docs/architecture/foundation-interfaces.md`: corrected stale routine/user-model, restart, and seat-view boundary wording. No sections were added.
 - [x] `docs/architecture/autonomy.md`: added the one-switch rule for new tools without adding per-tool approval gates.
 - [ ] OPEN: `README.md` and user-facing usage docs: refresh onboarding, commands and screenshots from the running polished app.
