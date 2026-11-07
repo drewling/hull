@@ -91,15 +91,6 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
         assert!(error.contains("delivery is paused"));
         assert!(error.contains("no task was created"));
         assert_eq!(calls.load(Ordering::SeqCst), 0);
-        assert!(
-            runtime
-                .held_delivery_page(project, seat, None, 10)
-                .await
-                .unwrap()
-                .records
-                .is_empty(),
-            "a blocked CLI send must not create a held delivery"
-        );
     }
 
     let blocked_request = parse_args(&[
@@ -123,13 +114,6 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
     assert!(blocked_error.contains("delivery is paused"));
     assert!(blocked_error.contains("no task was created"));
     assert_eq!(calls.load(Ordering::SeqCst), 0);
-    let held_count_before_control_race = runtime
-        .held_delivery_page(project, seat, None, 10)
-        .await
-        .unwrap()
-        .records
-        .len();
-    assert_eq!(held_count_before_control_race, 0);
 
     let projection = runtime.seat_view_snapshot(project, 500).await.unwrap();
     let seat_view = projection
@@ -225,16 +209,6 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
         ))
     ));
     assert_eq!(calls.load(Ordering::SeqCst), 0);
-    assert_eq!(
-        runtime
-            .held_delivery_page(project, seat, None, 10)
-            .await
-            .unwrap()
-            .records
-            .len(),
-        held_count_before_control_race,
-        "transactional rejection after preflight must not create a held record"
-    );
 
     let paused_projection = runtime.seat_view_snapshot(project, 500).await.unwrap();
     let paused_seat = paused_projection

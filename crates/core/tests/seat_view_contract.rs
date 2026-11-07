@@ -3,53 +3,7 @@ use hull_core::seat_view::{
     DeliveryGuardState, DeliveryPolicy, ExecutionState, QuiescenceState, SeatDeliveryControl,
     SeatUsage, SeatViewSnapshot, UsageCoverage, ViewAvailability,
 };
-use hull_core::{
-    Actor, ArtifactRef, CommandId, ContentHash, CostAmount, CurrencyCode, HeldDeliveryDisposition,
-    HeldDeliveryId, HeldDeliveryReason, HeldDeliveryRecord, HeldDeliverySource, ProjectId,
-    ProjectRelativePath, SeatId, Timestamp, UsageStatus,
-};
-
-#[test]
-fn held_delivery_id_is_stable_and_opaque_in_serialized_contracts() {
-    let id = HeldDeliveryId::new();
-    let encoded = serde_json::to_string(&id).unwrap();
-    let decoded: HeldDeliveryId = serde_json::from_str(&encoded).unwrap();
-
-    assert_eq!(decoded, id);
-    assert!(!encoded.contains("held"));
-}
-
-#[test]
-fn held_delivery_record_preserves_no_occupant_and_immutable_payload_reference() {
-    let hash = ContentHash::sha256(b"held payload");
-    let record = HeldDeliveryRecord {
-        id: HeldDeliveryId::new(),
-        project: ProjectId::new(),
-        seat: SeatId::new(),
-        original_generation: None,
-        source: HeldDeliverySource {
-            actor: Actor::User,
-            command: CommandId::new(),
-        },
-        payload: ArtifactRef {
-            path: ProjectRelativePath::new("held/input.json").unwrap(),
-            content_hash: hash.clone(),
-            media_type: Some("application/json".into()),
-        },
-        reason: HeldDeliveryReason::ControlStateUnknown,
-        created_at: Timestamp::now(),
-        control_revision: 2,
-        revision: 1,
-        disposition: HeldDeliveryDisposition::Held,
-    };
-
-    let encoded = serde_json::to_value(&record).unwrap();
-    let decoded: HeldDeliveryRecord = serde_json::from_value(encoded).unwrap();
-
-    assert_eq!(decoded, record);
-    assert_eq!(decoded.original_generation, None);
-    assert_eq!(decoded.payload.content_hash, hash);
-}
+use hull_core::{CostAmount, CurrencyCode, ProjectId, Timestamp, UsageStatus};
 
 #[test]
 fn empty_roster_is_distinct_from_unavailable_roster() {

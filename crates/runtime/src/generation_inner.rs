@@ -1,5 +1,5 @@
 use super::{
-    ActiveRun, AttemptRouteSnapshot, AttemptState, CommandId, ContentBlock, GenerateOutcome,
+    ActiveRun, AttemptRouteSnapshot, AttemptState, CommandId, CommandReceipt, ContentBlock,
     Message, MessageId, NativeSearchContext, PRICE_CATALOG_REVISION, ProviderError, Role, RunState,
     Runtime, RuntimeError, SeatTurnLimit, StoreError, TerminalReason, Timestamp,
     ToolCallActivityStage, ToolDispatchMode, ToolOutcome, ToolResult, UsageRecord, UsageRoute,
@@ -36,9 +36,9 @@ impl Runtime {
     pub(super) async fn generate_inner(
         &self,
         input: generation_payload::GenerateInnerInput,
-    ) -> Result<GenerateOutcome, RuntimeError> {
+    ) -> Result<CommandReceipt, RuntimeError> {
         let mut activation = match generation_activation::activate(self, input).await? {
-            generation_activation::ActivationResult::Handled(outcome) => return Ok(outcome),
+            generation_activation::ActivationResult::Handled(receipt) => return Ok(receipt),
             generation_activation::ActivationResult::Started(activation) => *activation,
         };
         let prompt_messages =
@@ -57,7 +57,6 @@ impl Runtime {
             retry_interrupted,
             tool_dispatch,
             rewrite_pin,
-            seat_message,
             has_tools,
             candidate_routes,
             admission_receipt,
@@ -112,7 +111,7 @@ impl Runtime {
             );
             let mut transcript_sequence = prior_transcript_sequence;
             let mut compaction_hooks = hook_runtime::AutomaticCompactionHooks::default();
-            let configured_limit = if pre_dispatch_error.is_some() || seat_message.is_some() {
+            let configured_limit = if pre_dispatch_error.is_some() {
                 SeatTurnLimit::Unlimited
             } else {
                 self.store_call(move |store| store.seat_turn_limit(owner))
@@ -980,11 +979,11 @@ impl Runtime {
             if let Some(error) = provider_error {
                 return Err(error);
             }
-            return Ok(GenerateOutcome::Submitted(if retry_interrupted {
+            return Ok(if retry_interrupted {
                 start_receipt
             } else {
                 admission_receipt
-            }));
+            });
         }
         Err(RuntimeError::Provider(ProviderError::Transient))
     }

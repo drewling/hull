@@ -1,6 +1,6 @@
 # Progress: Slice 14 Deletion pass
 
-Status: active; non-split work is paused. The 50k-line reduction is a target, not permission to weaken send, persistence, secret, or recovery safety. At staging `87041b57c` on 2026-11-07, `git ls-files -z 'crates/*.rs' | xargs -0 cat | wc -l` counted 243,708 Rust lines, 43,510 fewer than the 287,218-line start at `f57d9d66`. This is a net tree comparison, not a claim that file moves deleted behavior.
+Status: active. Main-lead lifted the non-split freeze on 2026-11-07. The 50k-line reduction is a target, not permission to weaken send, persistence, secret, or recovery safety. At staging `87041b57c` on 2026-11-07, `git ls-files -z 'crates/*.rs' | xargs -0 cat | wc -l` counted 243,708 Rust lines, 43,510 fewer than the 287,218-line start at `f57d9d66`. This is a net tree comparison, not a claim that file moves deleted behavior.
 
 ## Landed
 
@@ -16,9 +16,9 @@ Status: active; non-split work is paused. The 50k-line reduction is a target, no
 
 ## Remaining
 
-- [ ] **Held send path:** #1976 is open, not merged. It proposes removing held-send machinery and delivering messages on the next turn. Existing Store held-delivery and Runtime facade paths remain on staging; do not describe this removal as shipped.
+- [x] **Held send path:** #1976 merged on 2026-11-07. It removed held-send machinery and separate message artifacts; messages to a busy seat now use the normal persisted send path and arrive on the next turn. This Core cleanup removes the public `HeldDeliveryId` and typed record contracts and their behavior tests. It keeps hidden raw decoders for old HeldDelivery journal rows while Store schema v58 remains accepted. The Store held-delivery persistence and admission paths are gone. `held_delivery_count` remains an Unsupported projection field because current App and Runtime constructors still use the control contract.
 - [ ] **Takeover:** #1875 is open, not merged. It proposes removing take-control and hand-back UI and using an in-memory FIFO for active-turn messages. Existing takeover controls and related Store machinery remain on staging. The approved product direction is not evidence of a landed cut.
 - [ ] **Owner generations, leases and fences (R3):** partial Store cuts landed in #1854 and #1864. Remaining Store and Runtime paths and cancellation/restart proof have not been closed.
 - [ ] **Receipts, admission and payload digests (R4):** reassess after takeover deletion. Keep replay and conflict protection for durable writes and uncertain effects unless a concrete failure no longer applies.
 - [ ] **Completed-outcome landing and startup snapshots (R6):** reassess after the relevant R3/R4 cuts. #1982 retained completion-receipt validation to prevent duplicate landing; startup reconciliation still uses consistent snapshots.
-- [ ] **Other deletion candidates:** review non-send receipts and remaining Project Home/events paths only when a specific safe cut is evidenced. Do not count an estimate as work done. Resume non-split work only when the freeze is lifted.
+- [ ] **Other deletion candidates:** review non-send receipts and remaining Project Home/events paths only when a specific safe cut is evidenced. The legacy rootless fallback is required for saved rootless projects: startup uses the working directory to open the selected project's tool context without writing a Store root; secondary rootless projects still fail closed. Core-app-split verified this compatibility boundary on 2026-11-07. The non-split freeze is lifted; continue with the assigned deletion order. Do not count an estimate as work done.

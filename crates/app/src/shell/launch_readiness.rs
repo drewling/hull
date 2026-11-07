@@ -155,7 +155,7 @@ mod tests {
                 execution: hull_core::ExecutionState::Unknown,
                 quiescence: hull_core::QuiescenceState::Unknown,
                 control_revision: ViewAvailability::Unknown,
-                held_delivery_count: ViewAvailability::Unknown,
+                held_delivery_count: ViewAvailability::Unsupported,
                 reason: None,
             },
         };
