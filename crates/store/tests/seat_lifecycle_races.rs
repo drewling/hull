@@ -1,7 +1,7 @@
 use hull_core::{
     AttemptId, AttemptRouteSnapshot, CommandId, ContentHash, EffectId, ProjectId,
     ProjectRelativePath, QueueItemId, RunContext, RunId, Scope, SeatId, SourceRevision, TaskId,
-    Timestamp, ToolCallId,
+    ToolCallId,
 };
 use hull_store::{Store, StoreError};
 use tempfile::TempDir;
@@ -24,14 +24,6 @@ fn startup_snapshot_rejects_effect_overflow_against_remaining_global_cap() {
         .unwrap();
     store
         .create_seat(CommandId::new(), project, seat, "Worker", "worker")
-        .unwrap();
-    store
-        .acquire_owner(
-            project,
-            seat,
-            "snapshot-test",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )
         .unwrap();
     store
         .create_task(
@@ -72,7 +64,6 @@ fn startup_snapshot_rejects_effect_overflow_against_remaining_global_cap() {
         + baseline.unsettled_effects.len()
         + baseline.obligations.len()
         + baseline.wakes.len()
-        + baseline.owners.len()
         + baseline.seats.len()
         + baseline.human_control_leases.len();
     for _ in 0..2 {
