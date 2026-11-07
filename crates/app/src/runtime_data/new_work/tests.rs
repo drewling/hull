@@ -250,17 +250,17 @@ fn tab_traverses_composer_controls_and_escape_restores_shell_focus(
     let (_root, _executor, data) = close_test_data();
     let (harness, window) = close_test_harness(test_cx, &data);
     window.update(|window, cx| window.draw(cx).clear(cx));
-    let (editor_focus, routine_focus, project_focus, seat_focus, model_focus, voice_focus) = window
+    let (routine_focus, project_focus, seat_focus, model_focus, voice_focus, send_focus) = window
         .update(|_, cx| {
             let composer = harness.read(cx).composer.clone();
             let composer = composer.read(cx);
             (
-                composer.editor.read(cx).focus_handle(cx),
                 composer.routine_focus.clone(),
                 composer.focus_handles.project.clone(),
                 composer.focus_handles.seat.clone(),
                 composer.focus_handles.model.clone(),
                 composer.focus_handles.voice.clone(),
+                composer.focus_handles.send.clone(),
             )
         });
 
@@ -292,7 +292,7 @@ fn tab_traverses_composer_controls_and_escape_restores_shell_focus(
 
     window.simulate_keystrokes("tab");
     window.update(|window, cx| {
-        assert_eq!(window.focused(cx).as_ref(), Some(&editor_focus));
+        assert_eq!(window.focused(cx).as_ref(), Some(&send_focus));
     });
 
     window.simulate_keystrokes("shift-tab");
@@ -300,7 +300,7 @@ fn tab_traverses_composer_controls_and_escape_restores_shell_focus(
         assert_eq!(
             window.focused(cx).as_ref(),
             Some(&voice_focus),
-            "Shift+Tab from the textarea wraps to the last enabled control"
+            "Shift+Tab from Send returns focus to Voice"
         );
     });
 
@@ -395,18 +395,18 @@ fn shift_tab_from_the_textarea_wraps_to_the_last_enabled_control(
     let (_root, _executor, data) = close_test_data();
     let (harness, window) = close_test_harness(test_cx, &data);
     window.update(|window, cx| window.draw(cx).clear(cx));
-    let (editor_focus, voice_focus) = window.update(|_, cx| {
+    let (editor_focus, send_focus) = window.update(|_, cx| {
         let composer = harness.read(cx).composer.clone();
         let composer = composer.read(cx);
         (
             composer.editor.read(cx).focus_handle(cx),
-            composer.focus_handles.voice.clone(),
+            composer.focus_handles.send.clone(),
         )
     });
     window.simulate_input("hi");
     window.simulate_keystrokes("shift-tab");
     window.update(|window, cx| {
-        assert_eq!(window.focused(cx).as_ref(), Some(&voice_focus));
+        assert_eq!(window.focused(cx).as_ref(), Some(&send_focus));
         assert!(!editor_focus.contains_focused(window, cx));
     });
 }
