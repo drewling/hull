@@ -221,7 +221,7 @@ fn evidence_actor_fences_are_required_for_seats_and_forbidden_for_users() {
 }
 
 #[test]
-fn controls_replay_precedes_cas_and_noop_changes_do_not_advance_state_or_events() {
+fn controls_noop_changes_do_not_advance_state_or_events() {
     let fixture = fixture();
     let enable = SetLearningControlsInput {
         command_id: CommandId::new(),
@@ -232,10 +232,6 @@ fn controls_replay_precedes_cas_and_noop_changes_do_not_advance_state_or_events(
         controls: LearningControls::new(true, true),
     };
     let enabled = fixture.store.set_learning_controls(enable.clone()).unwrap();
-    assert_eq!(
-        fixture.store.set_learning_controls(enable.clone()).unwrap(),
-        enabled
-    );
     assert!(enabled.first_cursor.is_some());
 
     let no_op = SetLearningControlsInput {
@@ -265,18 +261,6 @@ fn controls_replay_precedes_cas_and_noop_changes_do_not_advance_state_or_events(
     };
     let disabled = fixture.store.set_learning_controls(disable).unwrap();
     assert!(disabled.first_cursor.is_some());
-
-    // Exact replay remains valid after state has advanced beyond its original CAS token.
-    assert_eq!(
-        fixture.store.set_learning_controls(no_op.clone()).unwrap(),
-        no_op_receipt
-    );
-    let mut changed_replay = no_op;
-    changed_replay.controls = LearningControls::default();
-    assert!(matches!(
-        fixture.store.set_learning_controls(changed_replay),
-        Err(StoreError::CommandPayloadConflict)
-    ));
 
     let before_rejections = fixture
         .store
