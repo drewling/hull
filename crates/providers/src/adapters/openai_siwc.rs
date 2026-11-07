@@ -1,4 +1,6 @@
-use super::oauth_file_lock::{OAuthFileLock, default_lock_root};
+use super::oauth_file_lock::{
+    OAuthFileLock, ProfileLock, default_lock_root, profile_lock as shared_profile_lock,
+};
 use super::{Secret, oauth_callback::wait_for_callback, unix_now};
 use crate::CredentialRef;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -7,12 +9,7 @@ use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeSet, HashMap},
-    error::Error as StdError,
-    fmt,
-    path::PathBuf,
-    sync::{Arc, Mutex, OnceLock},
-    time::Duration,
+    collections::BTreeSet, error::Error as StdError, fmt, path::PathBuf, sync::Arc, time::Duration,
 };
 use thiserror::Error;
 use tokio::{net::TcpListener, sync::Mutex as AsyncMutex};
@@ -222,21 +219,8 @@ struct ManagerInner {
     test_lock_root: Option<Arc<tempfile::TempDir>>,
 }
 
-type ProfileLock = AsyncMutex<u64>;
-static PROFILE_LOCKS: OnceLock<Mutex<HashMap<String, Arc<ProfileLock>>>> = OnceLock::new();
-
 fn profile_lock(reference: &CredentialRef) -> Arc<ProfileLock> {
-    let registry = PROFILE_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut locks = registry
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let key = profile_account(reference);
-    if let Some(lock) = locks.get(&key) {
-        return Arc::clone(lock);
-    }
-    let lock = Arc::new(AsyncMutex::new(0));
-    locks.insert(key, Arc::clone(&lock));
-    lock
+    shared_profile_lock(&profile_account(reference))
 }
 
 #[derive(Clone)]

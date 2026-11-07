@@ -1,4 +1,6 @@
-use super::oauth_file_lock::{OAuthFileLock, default_lock_root};
+use super::oauth_file_lock::{
+    OAuthFileLock, ProfileLock, default_lock_root, profile_lock as shared_profile_lock,
+};
 use super::{Secret, oauth_callback::wait_for_callback, unix_now};
 use crate::CredentialRef;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -6,19 +8,9 @@ use keyring_core::{Entry, api::CredentialStore};
 use reqwest::{Client, Response, StatusCode};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{
-    collections::HashMap,
-    error::Error as StdError,
-    fmt,
-    path::PathBuf,
-    sync::{Arc, Mutex, OnceLock},
-    time::Duration,
-};
+use std::{error::Error as StdError, fmt, path::PathBuf, sync::Arc, time::Duration};
 use thiserror::Error;
-use tokio::{
-    net::TcpListener,
-    sync::{Mutex as AsyncMutex, OwnedMutexGuard},
-};
+use tokio::{net::TcpListener, sync::OwnedMutexGuard};
 use url::Url;
 
 const CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
@@ -223,19 +215,8 @@ impl fmt::Debug for AnthropicOAuthSessionManager {
     }
 }
 
-type ProfileLock = AsyncMutex<u64>;
-static PROFILE_LOCKS: OnceLock<Mutex<HashMap<String, Arc<ProfileLock>>>> = OnceLock::new();
-
 fn profile_lock(reference: &CredentialRef) -> Arc<ProfileLock> {
-    let locks = PROFILE_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut locks = locks
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    Arc::clone(
-        locks
-            .entry(reference.as_str().to_owned())
-            .or_insert_with(|| Arc::new(AsyncMutex::new(0))),
-    )
+    shared_profile_lock(reference.as_str())
 }
 
 impl AnthropicOAuthSessionManager {

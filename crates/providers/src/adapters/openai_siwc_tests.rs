@@ -7,6 +7,7 @@ use crate::adapters::oauth_callback::{Callback, parse_callback};
 use jsonwebtoken::{EncodingKey, Header, encode, jwk::Jwk};
 use keyring_core::{api::CredentialStore, mock};
 use serde_json::json;
+use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
