@@ -89,12 +89,12 @@ Staging `origin/staging` at 01:05Z. Pools: app prod 54.0k, inline tests 14.1k, t
 | 25 | App test files: `shell/tests.rs` 2,414, `decisions_view/tests.rs` 1,968, `runtime_data/bootstrap/tests.rs` 1,277 | ~5.7k | 2k | ui-impl-2 |
 | 26 | Runtime `lib.rs` inline tests 2,587 (shutdown, admission, mirror checks) | 2.6k | 1.5k | core-runtime-split |
 | 27 | Runtime `todo.rs` 2,155 (1,580 inline tests) and `web_fetch.rs` inline 773, `ask_user` inline 733 | ~3.1k tests | 1.5k | core-impl |
-| 28 | App `transcript.rs` 2,925: research result parsers and renderers (lines 1744 to 2130) and 425 inline test lines. Keep source links and truncation | ~0.8k | 0.5k | core-app-split |
+| 28 | App transcript research result parser/renderer (audited 2026-11-07 after the split; no safe deletion. Retain result recognition, URL redaction, statuses, and bounded previews; assistant-answer source links remain unchanged) | ~0.8k | 0 | core-app-split |
 | 29 | App scaffolding: `fixtures` 329, `capture_fixtures` 116, `offscreen_capture` 448, `bootstrap/fixtures` 240. Keep what `scripts/ui-capture` calls | ~1.1k | 0.6k | core-qa |
 | 30 | App loader animation: `loader_two` 168, `loader_motion` 154, `waiting_mark` 87. Replace with the existing gpui-component spinner | ~0.4k | 0.3k | ui-impl-2 |
 | 31 | Runtime small modules audit: `lifecycle.rs` 355 (idle and wake policy), `runtime_lifecycle` 352, `portable_instruction_update` 338, `startup_reconciliation` 320 (goes with the recovery gate), `voice_model_install` 550 and `voice.rs` 502 overlap with `crates/voice` | ~2.8k | 0.8k | core-runtime-split |
 
-Batch 4 total about 17.7k est. Production-first order still applies, so do 31 and 28 before the tests that cover them.
+Batch 4 total about 17.2k est. Production-first order still applies, so do 31 before the tests that cover it.
 
 ## Ranked areas, batch 5 (store, providers, core, mcp, voice, 01:10Z 11-04, rg and wc only)
 
