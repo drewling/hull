@@ -172,143 +172,107 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
 #[test]
 #[allow(
     clippy::too_many_lines,
-    reason = "One reopen scenario verifies transcript artifact, event, and receipt replay as one durable commit."
+    reason = "One reopen scenario verifies ordered transcript messages, events, and a completed-attempt summary."
 )]
-fn transcript_commit_persists_artifact_event_and_replays_after_reopen() {
+fn transcript_messages_persist_in_order_and_emit_events_across_reopen() {
     let directory = TempDir::new().unwrap();
-    let project_root = directory.path().join("project");
-    std::fs::create_dir_all(&project_root).unwrap();
-    let transcript_bytes = b"durable assistant output";
-    std::fs::write(project_root.join("transcript-0001.md"), transcript_bytes).unwrap();
     let database = directory.path().join("hull.sqlite3");
     let store = Store::open(&database).unwrap();
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (task, fence, context) = create_run(&store, project, owner);
+    let (_, fence, context) = create_run(&store, project, owner);
     let run = context.run;
-    store.begin_run(CommandId::new(), context).unwrap();
+    let source_revision = context.sources[0].clone();
+    store.begin_run(context).unwrap();
+    let attempt = hull_core::AttemptId::new();
+    let route = hull_core::AttemptRouteSnapshot {
+        provider: "test-provider".to_owned(),
+        route: "test-route".to_owned(),
+        model: "test-model".to_owned(),
+        source_revision,
+        credential_ref: None,
+    };
+    store.start_attempt(run, attempt, route, None).unwrap();
+    let first = hull_core::Message::new(
+        hull_core::MessageId::new(),
+        hull_core::Role::Assistant,
+        vec![hull_core::ContentBlock::Text {
+            text: "durable assistant output".to_owned(),
+        }],
+    );
+    store
+        .append_transcript(run, attempt, first.clone())
+        .unwrap();
+    store
+        .transition_attempt(
+            CommandId::new(),
+            run,
+            attempt,
+            hull_core::AttemptState::Completed,
+            fence,
+        )
+        .unwrap();
     store
         .transition_run(CommandId::new(), run, hull_core::RunState::Completed, fence)
         .unwrap();
-    let source = store.snapshot(project).unwrap().tasks[0].queue_items[0].id;
-    let successor_owner = SeatId::new();
-    super::ensure_test_seat(&store, project, successor_owner).unwrap();
+    let summary = hull_core::Message::new(
+        hull_core::MessageId::new(),
+        hull_core::Role::Assistant,
+        vec![hull_core::ContentBlock::Text {
+            text: "summary of completed output".to_owned(),
+        }],
+    )
+    .with_covered_up_to(first.id());
     store
-        .handoff(
-            CommandId::new(),
-            task,
-            source,
-            QueueItemId::new(),
-            owner,
-            successor_owner,
-            fence,
-        )
+        .append_transcript(run, attempt, summary.clone())
         .unwrap();
-    let command = CommandId::new();
-    let artifact = hull_core::ArtifactRef {
-        path: ProjectRelativePath::new("transcript-0001.md").unwrap(),
-        content_hash: ContentHash::sha256(transcript_bytes),
-        media_type: Some("text/markdown".to_owned()),
-    };
 
-    let receipt = store
-        .commit_transcript(command, run, artifact.clone(), 1, fence)
-        .unwrap();
-    assert!(receipt.first_cursor.is_some());
-    assert_eq!(
-        store.transcripts_for_run(run).unwrap(),
-        vec![hull_store::TranscriptRecord {
+    let expected = vec![
+        hull_store::TranscriptRecord {
+            run,
+            sequence: 0,
+            message: first.clone(),
+            committed_at: None,
+        },
+        hull_store::TranscriptRecord {
             run,
             sequence: 1,
-            artifact: artifact.clone(),
+            message: summary.clone(),
             committed_at: None,
-        }]
-    );
+        },
+    ];
+    assert_eq!(store.transcripts_for_run(run).unwrap(), expected);
     let events = store.events_after(project, EventCursor::ZERO, 100).unwrap();
-    assert_eq!(
-        events
-            .events
-            .iter()
-            .filter(|event| matches!(
-                &event.event,
-                hull_core::DomainEvent::TranscriptCommitted {
-                    run: event_run,
-                    artifact: event_artifact,
-                    sequence: 1,
-                } if *event_run == run && event_artifact == &artifact
-            ))
-            .count(),
-        1
-    );
-    let successor_fence = store
-        .acquire_owner(
-            project,
-            successor_owner,
-            "successor-owner",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-        )
-        .unwrap()
-        .fence;
-    assert!(matches!(
-        store.commit_transcript(
-            CommandId::new(),
-            run,
-            hull_core::ArtifactRef {
-                path: ProjectRelativePath::new("late-2.md").unwrap(),
-                content_hash: ContentHash::sha256(b"late transcript"),
-                media_type: None,
-            },
-            2,
-            successor_fence,
-        ),
-        Err(StoreError::WrongOwner)
-    ));
-
-    let replayed = store
-        .commit_transcript(command, run, artifact.clone(), 1, fence)
-        .unwrap();
-    assert_eq!(replayed, receipt);
-    assert!(matches!(
-        store.commit_transcript(
-            command,
-            run,
-            hull_core::ArtifactRef {
-                path: ProjectRelativePath::new("different.md").unwrap(),
-                content_hash: ContentHash::sha256(b"different"),
-                media_type: None,
-            },
-            1,
-            fence,
-        ),
-        Err(StoreError::CommandPayloadConflict)
-    ));
-    assert!(matches!(
-        store.commit_transcript(
-            CommandId::new(),
-            run,
-            hull_core::ArtifactRef {
-                path: ProjectRelativePath::new("different.md").unwrap(),
-                content_hash: ContentHash::sha256(b"different"),
-                media_type: None,
-            },
-            1,
-            fence,
-        ),
-        Err(StoreError::CommandPayloadConflict)
-    ));
+    let transcript_events = events
+        .events
+        .iter()
+        .filter_map(|event| match &event.event {
+            hull_core::DomainEvent::TranscriptCommitted {
+                run: event_run,
+                message,
+                sequence,
+            } if *event_run == run => Some((*sequence, message.clone())),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(transcript_events, vec![(0, first), (1, summary)]);
     drop(store);
 
     let reopened = Store::open(database).unwrap();
-    assert_eq!(reopened.transcripts_for_run(run).unwrap().len(), 1);
+    assert_eq!(reopened.transcripts_for_run(run).unwrap(), expected);
     assert_eq!(
         reopened
             .events_after(project, EventCursor::ZERO, 100)
             .unwrap()
             .events
             .iter()
-            .filter(|event| matches!(event.event, hull_core::DomainEvent::TranscriptCommitted { run: event_run, .. } if event_run == run))
+            .filter(|event| matches!(
+                event.event,
+                hull_core::DomainEvent::TranscriptCommitted { run: event_run, .. }
+                    if event_run == run
+            ))
             .count(),
-        1
+        2
     );
 }
 
