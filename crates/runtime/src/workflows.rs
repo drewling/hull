@@ -46,7 +46,7 @@ impl Runtime {
                     .await?;
                 self.store_call(move |store| {
                     store.handoff_with_context(
-                        command_id, task, source, successor, from_owner, to_owner, fence, &context,
+                        command_id, task, source, successor, from_owner, to_owner, fence.seat, &context,
                     )
                 })
                 .await

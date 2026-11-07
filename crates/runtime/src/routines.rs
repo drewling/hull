@@ -624,7 +624,7 @@ impl Runtime {
     /// Creates the task, pending obligation, pinned input, wake, and occurrence atomically.
     ///
     /// Runtime verifies the routine's authored payload before entering the Store transaction. The
-    /// Store still performs revision CAS and command replay checks inside that transaction.
+    /// Store still performs revision CAS inside that transaction.
     ///
     /// # Errors
     /// Returns an error when the routine is missing, the payload file is absent or has changed,
@@ -634,13 +634,6 @@ impl Runtime {
         input: RunRoutineNowInput,
     ) -> Result<RunRoutineNowOutcome, RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        let replay_input = input.clone();
-        if let Some(outcome) = self
-            .store_call(move |store| store.routine_run_now_replay(&replay_input))
-            .await?
-        {
-            return Ok(outcome);
-        }
         let (project, item) = self
             .store_call({
                 let routine = input.routine;

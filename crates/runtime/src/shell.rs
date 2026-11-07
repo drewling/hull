@@ -1,4 +1,4 @@
-use hull_core::{OwnerFence, ProjectId, RunId};
+use hull_core::{ProjectId, RunId, SeatId};
 use std::{
     collections::{HashMap, VecDeque},
     sync::{Arc, Mutex},
@@ -39,7 +39,7 @@ struct ShellTaskState {
 
 struct ShellTask {
     project: ProjectId,
-    owner: OwnerFence,
+    owner: SeatId,
     run: RunId,
     cancellation: CancellationToken,
     state: Mutex<ShellTaskState>,
@@ -97,7 +97,7 @@ impl ShellTasks {
     pub(super) fn start(
         &self,
         project: ProjectId,
-        owner: OwnerFence,
+        owner: SeatId,
         run: RunId,
     ) -> Result<ShellTaskHandle, ()> {
         let mut tasks = self.tasks.lock().map_err(|_| ())?;
@@ -192,7 +192,7 @@ impl ShellTasks {
         &self,
         id: &str,
         project: ProjectId,
-        owner: OwnerFence,
+        owner: SeatId,
         run: RunId,
         after_offset: u64,
         max_bytes: usize,
@@ -238,7 +238,7 @@ impl ShellTasks {
         &self,
         id: &str,
         project: ProjectId,
-        owner: OwnerFence,
+        owner: SeatId,
         run: RunId,
     ) -> Result<ShellTaskView, ShellTaskAccessError> {
         let task = self.lookup(id, project, owner, run)?;
@@ -300,7 +300,7 @@ impl ShellTasks {
         &self,
         id: &str,
         project: ProjectId,
-        owner: OwnerFence,
+        owner: SeatId,
         run: RunId,
     ) -> Result<Arc<ShellTask>, ShellTaskAccessError> {
         let tasks = self
@@ -473,16 +473,16 @@ pub(super) enum ShellTaskAccessError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_core::{Generation, OwnerFence, RunId, SeatId};
+    use hull_core::{RunId, SeatId};
 
-    fn owner() -> OwnerFence {
-        OwnerFence::new(SeatId::new(), Generation::FIRST)
+    fn owner() -> SeatId {
+        SeatId::new()
     }
 
     fn start_task(
         tasks: &ShellTasks,
         project: ProjectId,
-        owner: OwnerFence,
+        owner: SeatId,
         run: RunId,
     ) -> ShellTaskHandle {
         let handle = tasks
@@ -631,7 +631,7 @@ mod tests {
     }
 
     #[test]
-    fn task_handles_are_fenced_to_their_project_and_owner() {
+    fn task_handles_are_scoped_to_their_project_seat_and_run() {
         let tasks = ShellTasks::default();
         let project = ProjectId::new();
         let owner = owner();
@@ -646,7 +646,7 @@ mod tests {
             tasks.read(
                 &handle.id,
                 project,
-                OwnerFence::new(owner.seat, owner.generation.next().unwrap()),
+                SeatId::new(),
                 run,
                 0,
                 MAX_READ_BYTES
