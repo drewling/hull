@@ -43,6 +43,7 @@ Buckets are non-overlapping and sum to the total. The tests bucket includes file
 - Store mirror follow-up (#1878): removed `seat_view/start.rs::paused_idle_seat_can_be_selected_for_new_work`; the retained public Store test `tests/seat_start.rs::start_ignores_delivery_policy_and_explicit_paused_selection_is_allowed` covers automatic and explicit selection of a paused idle seat through the Store API. Human-control blocking, running-seat eligibility, and durable/replay safety coverage remain. Focused acceptance passed, all 147 Store tests passed, and strict Store Clippy, workspace fmt, and `git diff --check` passed.
 - Store mirror audit completion (this PR): reviewed the remaining start, away/briefing, project-definition, seat-model, project-lead, and seat-turn candidates against public Store tests; no other exact same-transition and same-failure duplicate was found. Retained coverage for concurrency, persistence/reopen, malformed journals, atomic import/replay, and failed-route behavior.
 - Store transaction-test split (this PR): moved tests into behavior-focused modules; pure move with no behavior change.
+- Project event test split (core-impl-3): moved the existing inline tests into `shell/project_events/tests.rs`; production behavior and test assertions are unchanged.
 - [ ] 3. App mirror tests, ui-impl and ui-impl-2 (8k; active, shell cuts and decisions/bootstrap cuts in progress; ui-impl-2 removed the internal seat-view refresh-backoff assertion, keeping the send-guard and held-delivery replay tests)
 - Seat view file split (core-app-split): moved send/draft lifecycle, seat-control lifecycle, and display helpers into responsibility-focused modules without behavior changes.
 - [ ] 4. Non-send receipts and payload hashes, core-store-split (6k)
@@ -145,6 +146,7 @@ Advisory only. This audit changes no code or authority document and is not autho
 - Project Home active-work seat snapshot handling is split into its own module without behavior changes.
 - Away briefing rendering is split into its own module without behavior changes.
 - Project Home tests are moved into a separate module without behavior changes.
+- Provider route tests are moved into a separate module without behavior changes.
 - Work routing ask-user acceptance tests are moved into a separate module without behavior changes.
 
 - **Owner generations and leases: approved cut (2026-11-06).** Remove execution-owner generations, leases, and transactional fences. Keep Store's OS coordinator file lock and Runtime's CancellationToken plus attempt-ID guard so cancelled work cannot land late. The earlier preservation boundary for takeover and held delivery was superseded by Tayo's 2026-11-06 send-path decision in the slice SPEC. Keep restart/lost-result and completed-outcome no-double-completion proofs; simplify completed-outcome and startup paths only after this cut and the receipt cuts. Sources: `crates/store/src/lifecycle.rs`, `run_state.rs`, `crates/runtime/src/runtime_control.rs`, and `startup_reconciliation.rs`.
