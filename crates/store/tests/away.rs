@@ -724,7 +724,7 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
             CommandId::new(),
             completion_effect,
             hull_core::ToolOutcome::Success { content: vec![] },
-            fence,
+            fence.seat,
         )
         .unwrap();
     store

@@ -4,7 +4,6 @@ CREATE TABLE attempts(
     state TEXT NOT NULL CHECK(state IN ('running','completed','failed','cancelled','interrupted')),
     route_json TEXT NOT NULL,
     owner_seat TEXT NOT NULL,
-    owner_generation INTEGER NOT NULL CHECK(owner_generation > 0),
     provider_dispatch_certainty TEXT CHECK(provider_dispatch_certainty IS NULL OR provider_dispatch_certainty IN ('not_dispatched','may_have_dispatched')),
     PRIMARY KEY(run_id,attempt_id)
 );
@@ -68,7 +67,6 @@ CREATE TABLE effects(
     state TEXT NOT NULL CHECK(state IN ('intent','dispatched','settled','unknown')),
     outcome_json TEXT,
     dispatch_seat TEXT,
-    dispatch_generation INTEGER,
     FOREIGN KEY(run_id,attempt_id) REFERENCES attempts(run_id,attempt_id)
 );
 CREATE TABLE events(

@@ -448,7 +448,7 @@ fn interrupted_retry_recovers_with_replacement_generation_and_exact_attempt_pin(
         record.run == run
             && record.attempt == retry_attempt
             && record.state == AttemptState::Interrupted
-            && record.owner == retry_fence
+            && record.owner == retry_fence.seat
     }));
 }
 

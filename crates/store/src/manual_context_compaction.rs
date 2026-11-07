@@ -299,7 +299,7 @@ impl Store {
             validate_owner_and_no_active_run(&transaction, project, seat, owner, now)?;
             let latest: Option<(String, String, i64, String)> = transaction
                 .query_row(
-                    "SELECT r.id,a.attempt_id,a.owner_generation,a.route_json
+                    "SELECT r.id,a.attempt_id,r.owner_generation,a.route_json
                        FROM runs r
                        JOIN attempts a ON a.run_id=r.id
                       WHERE r.project_id=?1 AND r.owner_seat=?2 AND a.owner_seat=?2

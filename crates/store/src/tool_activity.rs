@@ -2,11 +2,11 @@ use hull_core::{
     Actor, AggregateId, AttemptId, CommandId, DomainEvent, EventCursor, OwnerFence, RunId,
     ToolActivityCategory, ToolCallId, ToolCallNoDispatchOutcome,
 };
-use rusqlite::{params, OptionalExtension, TransactionBehavior};
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 use crate::{
-    append_event, load_run_context, next_aggregate_version, payload_hash, replay_receipt,
-    save_receipt, validate_fence, validate_run_owner_fence, CommitReceipt, Store, StoreError,
+    CommitReceipt, Store, StoreError, append_event, load_run_context, next_aggregate_version,
+    payload_hash, replay_receipt, save_receipt, validate_fence, validate_run_owner_fence,
 };
 
 /// A definitive tool-call result produced before an effect intent was admitted.
