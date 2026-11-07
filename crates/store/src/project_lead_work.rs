@@ -343,7 +343,7 @@ mod tests {
     use super::*;
     use hull_core::{
         CommandId, ContentHash, ProjectRelativePath, RunContext, Scope, SeatId, SourceRevision,
-        TaskId, Timestamp,
+        TaskId,
     };
 
     #[test]
@@ -569,14 +569,6 @@ mod tests {
     }
 
     fn start_lead_run(store: &Store, project: ProjectId, lead: SeatId, task: TaskId) -> RunId {
-        let _lease = store
-            .acquire_owner(
-                project,
-                lead,
-                "lead-delegation-test",
-                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-            )
-            .unwrap();
         let run = RunId::new();
         let source_revision = SourceRevision::new(
             ProjectRelativePath::new("lead-task.md").unwrap(),
