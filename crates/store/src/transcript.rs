@@ -1,7 +1,7 @@
 use super::{
     Actor, AggregateId, ArtifactRef, CommandId, CommitReceipt, DomainEvent, OwnerFence, RunContext,
     RunId, Store, StoreError, TranscriptRecord, append_event, load_run_context,
-    next_aggregate_version, payload_hash, replay_receipt, save_receipt,
+    next_aggregate_version, payload_hash, replay_receipt, save_receipt, validate_fence,
 };
 use hull_core::Timestamp;
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
@@ -23,14 +23,15 @@ impl Store {
     /// Durably records an artifact reference and its transcript event after the caller has
     /// written and verified the artifact bytes.
     ///
-    /// Commits are allowed with the immutable original run fence or a fence recorded for an
-    /// attempt. This preserves late terminal commits while allowing retries to use a fresh owner
-    /// generation. This method does not verify filesystem bytes.
+    /// Commits are allowed with the immutable original run fence or a currently active fence
+    /// recorded for an attempt. This preserves late terminal commits while allowing retries to use
+    /// a fresh owner generation. This method does not verify filesystem bytes.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::CommandPayloadConflict`] if a command or run/sequence identifies a
-    /// different artifact, [`StoreError::WrongOwner`] for a mismatched fence, or a database error.
+    /// different artifact, [`StoreError::WrongOwner`] for a mismatched fence,
+    /// [`StoreError::StaleFence`] if an attempt fence is no longer current, or a database error.
     pub fn commit_transcript(
         &self,
         command_id: CommandId,
@@ -274,14 +275,12 @@ fn validate_manual_compaction_source(
             SELECT 1 FROM runs r JOIN attempts a ON a.run_id=r.id
              WHERE r.id=?1 AND r.state='completed'
                AND a.attempt_id=?2 AND a.state='completed'
-               AND a.owner_seat=?3 AND a.owner_generation=?4
+               AND a.owner_seat=?3
         )",
         params![
             input.run.to_string(),
             input.attempt.to_string(),
             input.source_owner.seat.to_string(),
-            i64::try_from(input.source_owner.generation.get())
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
         ],
         |row| row.get(0),
     )?;
@@ -336,16 +335,14 @@ fn validate_transcript_fence(
 ) -> Result<(), StoreError> {
     let owns_run = context.owner == fence;
     let owns_attempt: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND owner_seat=?2 AND owner_generation=?3)",
-        params![
-            run.to_string(),
-            fence.seat.to_string(),
-            i64::try_from(fence.generation.get()).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-        ],
+        "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND owner_seat=?2)",
+        params![run.to_string(), fence.seat.to_string(),],
         |row| row.get(0),
     )?;
-    if owns_run || owns_attempt {
+    if owns_run {
         Ok(())
+    } else if owns_attempt {
+        validate_fence(transaction, fence)
     } else {
         Err(StoreError::WrongOwner)
     }

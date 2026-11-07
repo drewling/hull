@@ -9,10 +9,10 @@ use self::loaders::{
     load_unsettled_effect_runs,
 };
 use super::{
-    AttemptId, AttemptRecord, Generation, GenerationRetrySnapshot, OwnerFence, ProjectId,
-    RunContext, RunId, RunRecord, StartupRecoverySnapshot, StartupSnapshot, Store, StoreError,
-    Timestamp, WakeIntent, current_cursor, parse_attempt_state, parse_id, parse_run_state,
-    parse_timestamp, parse_wake_failure, parse_wake_state, parse_wake_stop_reason,
+    AttemptId, AttemptRecord, Generation, GenerationRetrySnapshot, ProjectId, RunContext, RunId,
+    RunRecord, StartupRecoverySnapshot, StartupSnapshot, Store, StoreError, Timestamp, WakeIntent,
+    current_cursor, parse_attempt_state, parse_id, parse_run_state, parse_timestamp,
+    parse_wake_failure, parse_wake_state, parse_wake_stop_reason,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 
@@ -289,30 +289,22 @@ fn load_generation_retry_attempt(
     attempt: Option<AttemptId>,
 ) -> Result<Option<AttemptRecord>, StoreError> {
     let attempt_text = attempt.map(|attempt| attempt.to_string());
-    let row: Option<(String, String, String, String, i64)> = transaction
+    let row: Option<(String, String, String, String)> = transaction
         .query_row(
-            "SELECT attempt_id,state,route_json,owner_seat,owner_generation FROM attempts
+            "SELECT attempt_id,state,route_json,owner_seat FROM attempts
              WHERE run_id=?1 AND (?2 IS NULL OR attempt_id=?2)
              ORDER BY rowid DESC LIMIT 1",
             params![run.to_string(), attempt_text],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
-            },
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()?;
-    row.map(|(attempt, state, route, seat, generation)| {
+    row.map(|(attempt, state, route, seat)| {
         Ok(AttemptRecord {
             run,
             attempt: parse_id(&attempt)?,
             state: parse_attempt_state(&state)?,
             route: serde_json::from_str(&route)?,
-            owner: OwnerFence::new(parse_id(&seat)?, parse_generation(generation)?),
+            owner: parse_id(&seat)?,
         })
     })
     .transpose()

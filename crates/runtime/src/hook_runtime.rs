@@ -632,7 +632,7 @@ impl Runtime {
         let effect_id = invocation.effect_id;
         let fence = context.owner;
         self.store_call(move |store| {
-            store.settle_effect(CommandId::new(), effect_id, settled, fence)
+            store.settle_effect(CommandId::new(), effect_id, settled, fence.seat)
         })
         .await
         .map_err(|_| RuntimeError::EffectOutcomeUncertain)?;

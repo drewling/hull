@@ -117,7 +117,7 @@ async fn startup_interrupts_a_turn_with_a_leftover_parallel_tool_effect() {
                             text: format!("tool {index} completed"),
                         }],
                     },
-                    fence,
+                    fence.seat,
                 )
                 .unwrap();
         }
@@ -193,7 +193,7 @@ async fn startup_interrupts_a_turn_with_a_leftover_parallel_tool_effect() {
                     text: "late result".to_owned(),
                 }],
             },
-            fence,
+            fence.seat,
         )
         .unwrap();
     let events_after_late_receipt = runtime

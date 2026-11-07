@@ -386,7 +386,7 @@ fn recovery_snapshot_retains_attempt_history_and_unsettled_effects_after_termina
     assert_eq!(active.attempts.len(), 2);
     assert_eq!(active.effects.len(), 1);
     assert_eq!(active.effects[0].state, hull_store::EffectState::Unknown);
-    assert_eq!(active.effects[0].dispatch_fence, Some(fence));
+    assert_eq!(active.effects[0].dispatch_seat, Some(fence.seat));
 
     store
         .cancel_run_attempt(CommandId::new(), run, second_attempt, fence)
@@ -401,11 +401,11 @@ fn recovery_snapshot_retains_attempt_history_and_unsettled_effects_after_termina
     };
     let settlement_command = CommandId::new();
     let settled = store
-        .settle_effect(settlement_command, effect, outcome.clone(), fence)
+        .settle_effect(settlement_command, effect, outcome.clone(), fence.seat)
         .unwrap();
     assert_eq!(
         store
-            .settle_effect(settlement_command, effect, outcome, fence)
+            .settle_effect(settlement_command, effect, outcome, fence.seat)
             .unwrap(),
         settled
     );
