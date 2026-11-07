@@ -4,11 +4,13 @@ use super::{
     Runtime, RuntimeError, SeatTurnLimit, StoreError, TerminalReason, Timestamp,
     ToolCallActivityStage, ToolDispatchMode, ToolOutcome, ToolResult, UsageRecord, UsageRoute,
     UsageStatus, calculate_usage_cost, context_compaction, generation_activation,
-    generation_finalization, generation_payload, has_hook_completion, hook_runtime, hooks,
-    is_route_fallback_error, latest_user_prompt, loop_stop, merge_usage, prompt_context,
-    tool_call_activity_outcome, tool_failure_loop, turn_loop, usage_counts_overflow,
+    generation_finalization, generation_payload, hook_runtime, hooks, is_route_fallback_error,
+    loop_stop, merge_usage, prompt_context, tool_call_activity_outcome, tool_failure_loop,
+    turn_loop, usage_counts_overflow,
 };
 use std::{collections::HashSet, sync::atomic::Ordering};
+
+mod setup;
 
 impl Runtime {
     #[allow(
@@ -37,10 +39,11 @@ impl Runtime {
         };
         let prompt_messages =
             prompt_context::prepare_generation_instructions(self, &mut activation).await?;
+        let (prompt_veto, mut pre_dispatch_error) = setup::prepare(self, &mut activation).await?;
         let generation_activation::GenerationActivation {
             _tool_activity,
             run,
-            attempt,
+            attempt: _,
             scope,
             owner,
             route_source,
@@ -56,9 +59,9 @@ impl Runtime {
             admission_receipt,
             context,
             lease,
-            mut transcript_history,
+            transcript_history,
             prior_chat_history,
-            mut prior_transcript_sequence,
+            prior_transcript_sequence,
             default_system_message,
             default_system_is_persisted,
             holder_for_lease,
@@ -70,103 +73,6 @@ impl Runtime {
             heartbeat,
         } = activation;
         let operation_ref = scope.project();
-
-        let prior_hook_calls = hook_runtime::hook_audit_call_ids(&transcript_history);
-        let hooks_already_ran = !prior_hook_calls.is_empty();
-        if let Some(paths) = self.hook_paths_for_project(scope.project())
-            && !hooks_already_ran
-        {
-            let event_matcher = if retry_interrupted {
-                "resume"
-            } else {
-                "startup"
-            };
-            let (hook_messages, next_sequence) = self
-                .run_session_start_hooks(
-                    paths,
-                    &context,
-                    attempt,
-                    event_matcher,
-                    prior_transcript_sequence,
-                    cancellation.clone(),
-                    operation_ref,
-                )
-                .await?;
-            prior_transcript_sequence = next_sequence;
-            transcript_history.extend(hook_messages);
-        } else if hooks_already_ran && !has_hook_completion(&transcript_history) {
-            let notice = Message::new(
-                MessageId::new(),
-                Role::System,
-                vec![ContentBlock::Text {
-                    text: "The SessionStart hook event was interrupted. Hull did not replay completed or remaining handlers because external outcomes may be uncertain.".to_owned(),
-                }],
-            );
-            prior_transcript_sequence = prior_transcript_sequence.saturating_add(1);
-            self.persist_transcript(
-                scope.project(),
-                run,
-                attempt,
-                prior_transcript_sequence,
-                notice.clone(),
-                lease.fence,
-                operation_ref,
-            )
-            .await?;
-            transcript_history.push(notice);
-        }
-
-        let mut prompt_veto = None;
-        let mut pre_dispatch_error = None;
-        if let Some(paths) = self.hook_paths_for_project(scope.project()) {
-            let prompt = latest_user_prompt(&messages);
-            if let Some(prompt) = prompt {
-                match self
-                    .run_user_prompt_submit_hooks(
-                        paths,
-                        &context,
-                        attempt,
-                        prior_transcript_sequence,
-                        prompt,
-                        cancellation.clone(),
-                        operation_ref,
-                    )
-                    .await
-                {
-                    Ok((hook_messages, decision, next_sequence)) => {
-                        prior_transcript_sequence = next_sequence;
-                        transcript_history.extend(hook_messages);
-                        if let Some(context_text) = decision.additional_context() {
-                            let message = Message::new(
-                                MessageId::new(),
-                                Role::System,
-                                vec![ContentBlock::Text {
-                                    text: format!(
-                                        "Context from UserPromptSubmit hooks:\n{context_text}"
-                                    ),
-                                }],
-                            );
-                            prior_transcript_sequence = prior_transcript_sequence.saturating_add(1);
-                            self.persist_transcript(
-                                scope.project(),
-                                run,
-                                attempt,
-                                prior_transcript_sequence,
-                                message.clone(),
-                                lease.fence,
-                                operation_ref,
-                            )
-                            .await?;
-                            transcript_history.push(message);
-                        }
-                        if let hooks::BeforeDispatchDecision::Veto { reason } = decision {
-                            prompt_veto = Some(reason);
-                        }
-                    }
-                    Err(error) => pre_dispatch_error = Some(error),
-                }
-            }
-        }
 
         // This guard belongs to the user message, not an individual provider route. Keep it
         // outside the candidate loop so route fallback cannot reset repeated-failure counts.
@@ -181,70 +87,15 @@ impl Runtime {
             let model_name = route.model.clone();
 
             let project = scope.project();
-            let has_project_team_tools = has_tools
-                && (self
-                    .inner
-                    .tools
-                    .iter()
-                    .any(|((tool_project, _), registration)| {
-                        (tool_project.is_none() || *tool_project == Some(project))
-                            && registration.backend.requires_project_lead().is_some()
-                    })
-                    || self
-                        .inner
-                        .project_host_contexts
-                        .read()
-                        .is_ok_and(|contexts| {
-                            contexts.get(&project).is_some_and(|context| {
-                                context.tools.values().any(|registration| {
-                                    registration.backend.requires_project_lead().is_some()
-                                })
-                            })
-                        }));
             let mut pre_dispatch_error = pre_dispatch_error.take();
-            let project_lead_matches = if has_project_team_tools && pre_dispatch_error.is_none() {
-                self.active_project_lead_matches(project, lease.fence)
-                    .await?
-            } else {
-                false
-            };
-            let mut tool_schemas = self
-                .inner
-                .tools
-                .iter()
-                .filter(|_| has_tools)
-                .filter(|((tool_project, _), _)| {
-                    tool_project.is_none() || *tool_project == Some(project)
-                })
-                .filter(|(_, registration)| {
-                    registration.backend.requires_project_lead().is_none() || project_lead_matches
-                })
-                .map(|(_, registration)| registration)
-                .map(|registration| registration.schema().clone())
-                .collect::<Vec<_>>();
-            if has_tools
-                && let Ok(contexts) = self.inner.project_host_contexts.read()
-                && let Some(context) = contexts.get(&project)
-            {
-                tool_schemas.extend(
-                    context
-                        .tools
-                        .values()
-                        .filter(|registration| {
-                            registration.backend.requires_project_lead().is_none()
-                                || project_lead_matches
-                        })
-                        .map(|registration| registration.schema().clone()),
-                );
-            }
-            if pre_dispatch_error.is_none()
-                && has_tools
-                && !tool_schemas.iter().any(|schema| schema.name == "skill")
-                && let Some(registration) = self.project_skill_registration(project).await
-            {
-                tool_schemas.push(registration.schema().clone());
-            }
-            tool_schemas.sort_by(|left, right| left.name.cmp(&right.name));
+            let tool_schemas = setup::prepare_tool_schemas(
+                self,
+                project,
+                has_tools,
+                pre_dispatch_error.is_none(),
+                lease.fence,
+            )
+            .await?;
             let prior_history = context_compaction::covered_summary_projection(&prior_chat_history);
             let prior_hook_call_ids = hook_runtime::hook_audit_call_ids(&prior_history);
             let mut conversation = prompt_messages.clone();

@@ -31,6 +31,7 @@ mod loop_stop_retry;
 pub use loop_stop_retry::{InterruptedRunDecisionLink, RetryStoppedDecision};
 mod manual_compaction;
 mod mcp_session_counts;
+mod message_helpers;
 mod portable_instruction_update;
 mod presence;
 mod project_active_work;
@@ -63,6 +64,11 @@ mod runtime_command;
 mod runtime_control;
 mod runtime_error;
 mod runtime_lifecycle;
+mod terminal_state;
+use message_helpers::{
+    close_mcp_sessions, has_hook_completion, hook_diagnostic_message, latest_user_prompt,
+    tool_call_activity_outcome, tool_outcome_class,
+};
 mod runtime_read;
 mod seat_credentials;
 pub mod seat_model;
@@ -926,63 +932,6 @@ impl Runtime {
         self.inner.store_workers.track(operation).await
     }
 
-    async fn run_terminal_state(
-        &self,
-        project: ProjectId,
-        run: RunId,
-        mut cursor: EventCursor,
-    ) -> Result<Option<RunState>, RuntimeError> {
-        let mut state = None;
-        loop {
-            let page = self
-                .store_call(move |store| store.events_after(project, cursor, 1_000))
-                .await?;
-            if page.events.is_empty() || page.next_cursor <= cursor {
-                return Ok(state);
-            }
-            for envelope in page.events {
-                if let hull_core::DomainEvent::RunTransitioned {
-                    run: event_run,
-                    state: event_state,
-                } = envelope.event
-                    && event_run == run
-                {
-                    state = Some(event_state);
-                }
-            }
-            cursor = page.next_cursor;
-        }
-    }
-
-    async fn attempt_terminal_state(
-        &self,
-        project: ProjectId,
-        attempt: AttemptId,
-        mut cursor: EventCursor,
-    ) -> Result<Option<AttemptState>, RuntimeError> {
-        let mut state = None;
-        loop {
-            let page = self
-                .store_call(move |store| store.events_after(project, cursor, 1_000))
-                .await?;
-            if page.events.is_empty() || page.next_cursor <= cursor {
-                return Ok(state);
-            }
-            for envelope in page.events {
-                if let hull_core::DomainEvent::AttemptTransitioned {
-                    attempt: event_attempt,
-                    state: event_state,
-                    ..
-                } = envelope.event
-                    && event_attempt == attempt
-                {
-                    state = Some(event_state);
-                }
-            }
-            cursor = page.next_cursor;
-        }
-    }
-
     fn start_lease_heartbeat(
         &self,
         project: ProjectId,
@@ -1029,76 +978,6 @@ pub(crate) use transcript_artifacts::write_artifact;
 pub(crate) use transcript_artifacts::{
     CheckpointArtifactReadError, read_checkpoint_artifact_beneath, write_private_artifact_beneath,
 };
-
-fn has_hook_completion(messages: &[Message]) -> bool {
-    messages.iter().any(|message| {
-        message.role() == Role::System
-            && message.content().iter().any(|block| {
-                matches!(block, ContentBlock::Text { text }
-                    if text.starts_with("hull_hook.SessionStartComplete:"))
-            })
-    })
-}
-
-fn hook_diagnostic_message(source: &str, detail: &str) -> Message {
-    Message::new(
-        MessageId::new(),
-        Role::System,
-        vec![ContentBlock::Text {
-            text: format!("Hook diagnostic from {source}: {detail}"),
-        }],
-    )
-}
-
-fn latest_user_prompt(messages: &[Message]) -> Option<String> {
-    messages.iter().rev().find_map(|message| {
-        if message.role() != Role::User {
-            return None;
-        }
-        let text = message
-            .content()
-            .iter()
-            .filter_map(|block| match block {
-                ContentBlock::Text { text } => Some(text.as_str()),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        (!text.trim().is_empty()).then_some(text)
-    })
-}
-
-const fn tool_outcome_class(outcome: &ToolOutcome) -> &'static str {
-    match outcome {
-        ToolOutcome::Success { .. } => "success",
-        ToolOutcome::Error { .. } => "error",
-        ToolOutcome::Denied { .. } => "denied",
-        ToolOutcome::Unknown { .. } => "unknown",
-        ToolOutcome::Cancelled => "cancelled",
-    }
-}
-
-const fn tool_call_activity_outcome(outcome: &ToolOutcome) -> ToolCallActivityOutcome {
-    match outcome {
-        ToolOutcome::Success { .. } => ToolCallActivityOutcome::Success,
-        ToolOutcome::Error { .. } => ToolCallActivityOutcome::Error,
-        ToolOutcome::Denied { .. } => ToolCallActivityOutcome::Denied,
-        ToolOutcome::Unknown { .. } => ToolCallActivityOutcome::Unknown,
-        ToolOutcome::Cancelled => ToolCallActivityOutcome::Cancelled,
-    }
-}
-
-async fn close_mcp_sessions(sessions: &[Arc<McpSession>]) -> Result<(), McpError> {
-    let mut first_error = None;
-    for session in sessions {
-        if let Err(error) = session.close().await
-            && first_error.is_none()
-        {
-            first_error = Some(error);
-        }
-    }
-    first_error.map_or(Ok(()), Err)
-}
 
 #[cfg(test)]
 mod tests;
