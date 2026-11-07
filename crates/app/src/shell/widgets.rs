@@ -135,30 +135,35 @@ pub(super) fn fixture_appearance(system_appearance: WindowAppearance) -> WindowA
 }
 
 pub(super) fn palette_footer(palette: &PaletteState, theme: &Theme) -> impl IntoElement {
-    let footer_status = match palette.selected_result() {
-        Some(result) if matches!(&result.id, PaletteResultId::PromptCommandDiagnostics) => {
+    let enter_action = palette.selected_result().map(|result| {
+        let status = if matches!(&result.id, PaletteResultId::PromptCommandDiagnostics) {
             if palette.diagnostics_expanded() {
-                "Hide".to_owned()
+                "Hide"
             } else {
-                "Details".to_owned()
+                "Details"
             }
-        }
-        Some(result) => match &result.availability {
-            Availability::Unavailable(_) => "Unavailable".to_owned(),
-            Availability::Available => match &result.id {
-                PaletteResultId::Seat(_)
-                | PaletteResultId::Command(PaletteCommandId::OpenProject) => "Open".to_owned(),
-                PaletteResultId::PromptCommand(_) => "Use".to_owned(),
-                PaletteResultId::PromptCommandRetry => "Retry".to_owned(),
-                PaletteResultId::PromptCommandEmpty | PaletteResultId::PromptCommandDiagnostics => {
-                    "Unavailable".to_owned()
-                }
-                PaletteResultId::Command(PaletteCommandId::ClearSearch) => "Clear".to_owned(),
-                PaletteResultId::Command(_) => "Run".to_owned(),
-            },
-        },
-        None => "Run".to_owned(),
-    };
+        } else {
+            match &result.availability {
+                Availability::Unavailable(_) => "Unavailable",
+                Availability::Available => match &result.id {
+                    PaletteResultId::Seat(_)
+                    | PaletteResultId::Command(PaletteCommandId::OpenProject) => "Open",
+                    PaletteResultId::PromptCommand(_) => "Use",
+                    PaletteResultId::PromptCommandRetry => "Retry",
+                    PaletteResultId::PromptCommandEmpty
+                    | PaletteResultId::PromptCommandDiagnostics => "Unavailable",
+                    PaletteResultId::Command(_) => "Run",
+                },
+            }
+        };
+        h_flex()
+            .items_center()
+            .gap(px(spacing::XS))
+            .child(Kbd::new(
+                Keystroke::parse("enter").expect("valid enter key"),
+            ))
+            .child(status)
+    });
     let result_count = palette.result_count();
     let count_label = if result_count == 1 {
         "1 result".to_owned()
@@ -184,10 +189,7 @@ pub(super) fn palette_footer(palette: &PaletteState, theme: &Theme) -> impl Into
                 .child(Kbd::new(Keystroke::parse("up").expect("valid up key")))
                 .child(Kbd::new(Keystroke::parse("down").expect("valid down key")))
                 .child("Navigate")
-                .child(Kbd::new(
-                    Keystroke::parse("enter").expect("valid enter key"),
-                ))
-                .child(footer_status)
+                .children(enter_action)
                 .child(Kbd::new(Keystroke::parse("esc").expect("valid escape key")))
                 .child("Close"),
         )
