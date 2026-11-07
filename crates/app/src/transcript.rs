@@ -3320,7 +3320,7 @@ fn render_message_content(
         .flex()
         .flex_col()
         .gap(px(crate::theme::spacing::SM))
-        .when(role != "You", |content| content.w_full());
+        .when(role != "You", gpui::Styled::w_full);
     let mut code_index = 0;
     let mut text_index = 0;
     let key_suffix = key.suffix();
@@ -3339,7 +3339,7 @@ fn render_message_content(
             TranscriptSegment::Text(text) if !text.is_empty() => {
                 message_content = message_content.child(
                     div()
-                        .when(role != "You", |text| text.w_full())
+                        .when(role != "You", gpui::Styled::w_full)
                         .text_size(px(crate::theme::BODY_SIZE))
                         .text_color(context.theme.text)
                         .child(text),
