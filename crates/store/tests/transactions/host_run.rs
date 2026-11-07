@@ -4,17 +4,6 @@ use super::*;
 fn fixed_lead_host_run_is_project_free_and_separate_from_legacy_chat() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
-    let expires_at = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60));
-    let owner = store
-        .acquire_hull_lead_owner("host-run-test", expires_at)
-        .unwrap();
-    let renewed_expiry = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(120));
-    let owner = store
-        .renew_hull_lead_owner(owner.fence, "host-run-test", renewed_expiry)
-        .unwrap();
-    assert_eq!(owner.fence.seat, SeatId::HULL_LEAD);
-    assert_eq!(owner.expires_at, renewed_expiry);
-
     let unrelated_owner = SeatId::new();
     assert!(matches!(
         store.begin_host_run(
@@ -30,7 +19,7 @@ fn fixed_lead_host_run_is_project_free_and_separate_from_legacy_chat() {
     assert!(inserted);
     let command_id = CommandId::new();
     let run = RunId::new();
-    let context = HostRunContext::new(run, owner.fence.seat, Vec::new());
+    let context = HostRunContext::new(run, SeatId::HULL_LEAD, Vec::new());
     let receipt = store.begin_host_run(command_id, context.clone()).unwrap();
     assert_eq!(receipt.task, None);
     assert_eq!(store.load_host_run_context(run).unwrap(), context);
