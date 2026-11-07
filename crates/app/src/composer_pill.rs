@@ -1,7 +1,11 @@
-use std::{cell::{Cell, RefCell}, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use gpui::{
-    App, ClickEvent, Entity, FocusHandle, Focusable, RenderOnce, Styled, Window, div, prelude::*, px,
+    App, ClickEvent, Entity, FocusHandle, Focusable, RenderOnce, Styled, Window, div, prelude::*,
+    px,
 };
 use gpui_component::{
     Disableable, Icon, IconName, Selectable, Sizable,
@@ -13,8 +17,8 @@ use hull_core::SeatModelTarget;
 use crate::hull_spinner::{hull_spinner, hull_spinner_inked};
 use crate::keymap::{self, ActionId, KeymapState};
 use crate::theme::{
-    COMPOSER_ACTION_SIZE, COMPOSER_INPUT_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS,
-    HULL_SPINNER_INLINE_SIZE, ICON_SIZE_SM, META_SIZE, SURFACE_RADIUS, Theme, spacing,
+    BODY_SIZE, COMPOSER_ACTION_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, HULL_SPINNER_INLINE_SIZE,
+    ICON_SIZE_SM, META_SIZE, SURFACE_RADIUS, Theme, spacing,
 };
 use crate::voice_controls::{
     RecordingCancelVisibility, VoiceControlHandlers, VoiceControlState, render_voice_controls,
@@ -93,10 +97,6 @@ pub(crate) struct ComposerRecoveryNotice {
     pub action_label: String,
     pub actions: Vec<ComposerRecoveryAction>,
     pub busy: bool,
-}
-
-fn recovery_action_is_visible(notice: &ComposerRecoveryNotice) -> bool {
-    !notice.action_label.trim().is_empty() && (notice.busy || !notice.actions.is_empty())
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -937,7 +937,6 @@ impl ComposerPill {
             }
         })
     }
-}
 
     fn title_row(&self, window: &Window, theme: &Theme) -> Option<gpui::AnyElement> {
         let title = self.props.title.clone()?;

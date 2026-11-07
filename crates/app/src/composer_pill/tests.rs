@@ -1,5 +1,9 @@
 use super::*;
 
+fn recovery_action_is_visible(notice: &ComposerRecoveryNotice) -> bool {
+    !notice.action_label.trim().is_empty() && (notice.busy || !notice.actions.is_empty())
+}
+
 #[test]
 fn actionless_recovery_notice_does_not_render_a_blank_control() {
     let notice = ComposerRecoveryNotice {
