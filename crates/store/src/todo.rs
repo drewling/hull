@@ -84,15 +84,15 @@ impl Store {
         })
     }
 
-    /// Atomically replaces one seat's todo plan, typed journal event, and replay receipt.
+    /// Atomically replaces one seat's todo plan and typed journal event.
     ///
-    /// The live run owner authorizes the seat. An exact command replay is returned before the
-    /// current plan revision is checked.
+    /// The live run owner authorizes the seat, and the expected plan revision is checked before
+    /// any mutation.
     ///
     /// # Errors
     ///
     /// Returns an error when the plan is invalid, the run owner is invalid, the expected revision does
-    /// not match, the command conflicts with a prior payload, or persistence fails.
+    /// not match, or persistence fails.
     pub fn replace_seat_todo_plan(
         &self,
         input: ReplaceSeatTodoPlanInput,
@@ -104,28 +104,9 @@ impl Store {
                 TodoPlanError::SerializedPlanTooLarge => StoreError::TodoPlanTooLarge,
                 source => StoreError::caused(StoreError::InvalidTodoPlan, source),
             })?;
-        let hash = crate::payload_hash(
-            "replace_seat_todo_plan",
-            &(
-                input.project,
-                input.seat,
-                input.run,
-                input.actor,
-                input.owner,
-                input.expected_revision,
-                &input.content,
-            ),
-        )?;
         self.with_connection(move |connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) =
-                crate::replay_receipt::<CommitReceipt>(&transaction, input.command_id, &hash)?
-            {
-                let plan = load_plan(&transaction, input.project, input.seat)?;
-                return Ok(SeatTodoPlanCommit { receipt, plan });
-            }
-
             if input.actor != Actor::Seat(input.seat) || input.owner != input.seat {
                 return Err(StoreError::TodoNotAuthorized);
             }
@@ -184,7 +165,6 @@ impl Store {
                 task: None,
                 queue_item: None,
             };
-            crate::save_receipt(&transaction, &hash, &receipt)?;
             transaction.commit()?;
             Ok(SeatTodoPlanCommit { receipt, plan })
         })

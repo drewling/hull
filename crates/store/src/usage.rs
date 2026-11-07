@@ -1,6 +1,6 @@
 use super::{
     CommitReceipt, Store, StoreError, append_event, load_run_context, next_aggregate_version,
-    parse_id, payload_hash, replay_receipt, save_receipt,
+    parse_id,
 };
 use hull_core::{
     Actor, AggregateId, AttemptRouteSnapshot, CommandId, DomainEvent, SeatId, UsageRecord,
@@ -11,7 +11,7 @@ use rusqlite::{OptionalExtension, TransactionBehavior, params};
 impl Store {
     /// Persists deduplicated usage independently of the attempt terminal outcome.
     ///
-    /// Usage reports are authorized by the exact run/attempt identity and seat. A late report can
+    /// Usage reports are deduplicated by attempt and report key. A late report can
     /// still improve usage for its original attempt, but cannot be attributed to another seat.
     ///
     /// # Errors
@@ -25,7 +25,6 @@ impl Store {
         usage: UsageRecord,
         attempt_owner: SeatId,
     ) -> Result<CommitReceipt, StoreError> {
-        let payload_hash = payload_hash("record_usage", &(&usage, attempt_owner))?;
         if usage.report_key.trim().is_empty()
             || (usage.status == UsageStatus::Unknown
                 && (usage.tokens.is_some() || usage.cost.is_some()))
@@ -56,9 +55,6 @@ impl Store {
             if usage.route.provider != route.provider || usage.route.model != route.model {
                 return Err(StoreError::InvalidTransition);
             }
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
-                return Ok(receipt);
-            }
             let prior: Option<(String, i64)> = transaction
                 .query_row(
                     "SELECT payload_json,revision FROM usage_records WHERE run_id=?1 AND attempt_id=?2 AND report_key=?3",
@@ -76,7 +72,6 @@ impl Store {
                         task: Some(context.task),
                         queue_item: None,
                     };
-                    save_receipt(&transaction, &payload_hash, &receipt)?;
                     transaction.commit()?;
                     return Ok(receipt);
                 }
@@ -140,7 +135,6 @@ impl Store {
                 task: Some(context.task),
                 queue_item: None,
             };
-            save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
