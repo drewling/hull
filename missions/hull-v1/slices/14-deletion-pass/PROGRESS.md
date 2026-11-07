@@ -90,6 +90,7 @@ Buckets are non-overlapping and sum to the total. The tests bucket includes file
 ## Batch 4 (est. lines)
 
 - [x] File split, core-impl-2: `crates/app/src/runtime_data/bootstrap/tests.rs` (pure moves, 2026-11-07).
+- File split, core-impl-3: project events, project loading, provider routes, and prompt commands moved out of `crates/app/src/runtime_data/bootstrap.rs` (pure moves with module wiring only, 2026-11-07).
 
 - [x] 27. Runtime inline tests in `todo.rs`, `web_fetch.rs`, and `ask_user.rs`, core-impl (audit complete 2026-11-06). Removed the ask-user host test's source-obligation and answer/continuation assertion block because `work_routing_acceptance::ask_user_generate_replay_records_one_decision_and_dispatches_one_continuation` proves source binding and blocking, replay idempotency, answering, and continuation dispatch; `automatic_answer_continuation` verifies the question and selected answer in provider context. Kept direct host-tool replay, canonical artifact authorization, invalid-attempt, and tamper checks. No safe duplicate was found in `todo.rs` or `web_fetch.rs`; durable todo, worker cancellation, SSRF, DNS pinning, redirect, output-bound, and fetch cancellation coverage remains. Workspace formatting, strict Runtime Clippy, all Runtime targets, and focused host-replay and public acceptance tests passed.
 
