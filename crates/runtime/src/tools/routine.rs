@@ -192,7 +192,7 @@ pub(crate) async fn cancel_own_routine(
         expected_revision: item.definition.revision,
     };
     match runtime.delete_own_routine(input).await {
-        Ok(_) => cancelled_routine(arguments.routine_id, false),
+        Ok(()) => cancelled_routine(arguments.routine_id, false),
         Err(crate::RuntimeError::Store(hull_store::StoreError::RoutineNotFound)) => {
             own_routine_not_found()
         }
@@ -293,7 +293,7 @@ pub(crate) async fn create_routine(
         .create_routine_for_lead(input, context.run.run, context.run.owner)
         .await
     {
-        Ok(_) => {
+        Ok(()) => {
             let item = runtime.routine(project, routine).await;
             let Ok(Some(item)) = item else {
                 return created_without_readback(routine, project);
@@ -388,7 +388,7 @@ pub(crate) async fn create_own_routine(
             )
             .await
         {
-            Ok(Some(_)) => {
+            Ok(Some(())) => {
                 let Ok(Some(item)) = runtime.routine(project, routine).await else {
                     return created_without_readback(routine, project);
                 };
