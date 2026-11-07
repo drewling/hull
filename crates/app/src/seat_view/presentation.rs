@@ -6,6 +6,7 @@ use gpui_component::{
     button::{Button, ButtonVariants},
     menu::{DropdownMenu, PopupMenuItem},
 };
+use hull_core::{SeatUsage, UsageCoverage, ViewAvailability};
 
 #[cfg(target_os = "macos")]
 use crate::composer_pill::Listener;
@@ -17,7 +18,7 @@ use crate::{
     theme::{CHAT_COLUMN_MAX_WIDTH, COMPOSER_INPUT_SIZE, META_SIZE, TITLE_SIZE, spacing},
 };
 
-use super::{ControlPresentation, SeatView};
+use super::{ControlPresentation, RuntimeSeatView, SeatView};
 use crate::voice_capture::VoiceHost;
 
 fn header_role(role: &str) -> String {
@@ -491,7 +492,6 @@ impl SeatView {
             editor.set_placeholder(placeholder, window, editor_cx);
         });
     }
-
     fn provider_recovery_blocks_send_now(&self, cx: &Context<Self>) -> bool {
         !self.model_picker.read(cx).is_loading()
             && self
@@ -593,4 +593,55 @@ mod tests {
         assert_eq!(header_role("operator"), "Project lead");
         assert_eq!(header_role("Project Lead"), "Project Lead");
     }
+}
+
+impl SeatView {
+    fn task_title(&self) -> &str {
+        match &self.seat.current_task {
+            ViewAvailability::Available(Some(task)) => &task.title,
+            _ => &self.seat.display_name,
+        }
+    }
+
+    fn model_label(&self) -> Option<&str> {
+        model_label(&self.seat)
+    }
+
+    fn cost_label(&self) -> Option<String> {
+        cost_label(&self.seat.usage)
+    }
+}
+
+fn model_label(seat: &RuntimeSeatView) -> Option<&str> {
+    match &seat.route_label {
+        ViewAvailability::Available(Some(label)) if !label.trim().is_empty() => Some(label),
+        _ => None,
+    }
+}
+
+fn cost_label(availability: &ViewAvailability<SeatUsage>) -> Option<String> {
+    let ViewAvailability::Available(usage) = availability else {
+        return None;
+    };
+    if usage.costs.is_empty() || usage.cost_coverage == UsageCoverage::Unknown {
+        return None;
+    }
+    let amounts = usage
+        .costs
+        .iter()
+        .map(|amount| {
+            format!(
+                "{} {}.{:06}",
+                amount.currency.as_str(),
+                amount.micros / 1_000_000,
+                amount.micros % 1_000_000
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" · ");
+    Some(match usage.cost_coverage {
+        UsageCoverage::Complete => format!("Cost {amounts}"),
+        UsageCoverage::Partial => format!("At least {amounts}"),
+        UsageCoverage::Unknown => return None,
+    })
 }
