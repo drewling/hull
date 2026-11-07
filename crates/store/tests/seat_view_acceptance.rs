@@ -5,7 +5,7 @@ use hull_core::{
     SourceRevision, TaskId, TerminalReason, TokenUsage, TranscriptCursor, UsageRecord, UsageRoute,
     UsageStatus, ViewAvailability,
 };
-use hull_store::{GeneratePayloadHashV1, Store, StoreError};
+use hull_store::{Store, StoreError};
 use tempfile::TempDir;
 
 #[path = "seat_view_acceptance/mission_usage.rs"]
@@ -160,7 +160,6 @@ fn durable_pause_blocks_generate_admission_without_partial_run_or_event() {
     let run = RunId::new();
     let result = store.admit_generate(
         CommandId::new(),
-        &GeneratePayloadHashV1(ContentHash::sha256(b"guarded Generate payload")),
         run,
         AttemptId::new(),
         task,
