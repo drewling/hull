@@ -501,7 +501,7 @@ mod tests {
         palette.open();
         palette.insert_text("x");
 
-        assert!(palette.results().is_empty());
+        assert_eq!(palette.results(), []);
         assert_eq!(palette.result_count(), 0);
         assert_eq!(palette.selected_id(), None);
         assert_eq!(palette.selected_result(), None);
