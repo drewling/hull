@@ -172,5 +172,4 @@ The earlier wording proposals for GOAL.md, PRODUCT.md and DECISIONS.md are rejec
 - [ ] Hull Conversation file split, core-qa (2026-11-07).
 - File split: `decisions_view.rs` (1,631 lines) now keeps the view and key handling, with reload and history in `decisions_view/loading.rs` and answer submission and payload rules in `decisions_view/answer.rs`. Pure move, no behavior change.
 - [x] File split: `crates/app/src/transcript.rs` presentation/rendering moved to `crates/app/src/transcript/presentation.rs` (pure move; no behavior change).
-- [x] File split, second pass: `crates/store/src/startup_snapshot.rs` (1,425 lines) now keeps the snapshot API and assembly (651), with the SQL row loaders in `startup_snapshot/loaders.rs` and tests in `startup_snapshot/tests.rs`. Pure move, visibility and imports only.
 - [x] File split, second pass: `crates/store/src/briefing.rs` (1,285 lines) now keeps the briefing queries (302), with its tests in `briefing/tests.rs`. Pure move, no other change.
