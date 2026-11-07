@@ -1,4 +1,4 @@
-use crate::{DecisionId, DecisionRevision, Generation, ProjectId, SeatId};
+use crate::{DecisionId, DecisionRevision, ProjectId, SeatId};
 use std::{
     fmt,
     future::Future,
@@ -75,14 +75,12 @@ pub enum VoiceTarget {
     Composer {
         project: ProjectId,
         seat: SeatId,
-        generation: Option<Generation>,
         target: VoiceTargetId,
         draft_revision: DraftRevision,
     },
     DecisionAnswer {
         project: ProjectId,
         seat: Option<SeatId>,
-        generation: Option<Generation>,
         target: VoiceTargetId,
         draft_revision: DraftRevision,
         decision: DecisionId,
@@ -110,14 +108,12 @@ impl VoiceTarget {
     pub const fn composer(
         project: ProjectId,
         seat: SeatId,
-        generation: Option<Generation>,
         target: VoiceTargetId,
         draft_revision: DraftRevision,
     ) -> Self {
         Self::Composer {
             project,
             seat,
-            generation,
             target,
             draft_revision,
         }
@@ -127,7 +123,6 @@ impl VoiceTarget {
     pub const fn decision_answer(
         project: ProjectId,
         seat: Option<SeatId>,
-        generation: Option<Generation>,
         target: VoiceTargetId,
         draft_revision: DraftRevision,
         decision: DecisionId,
@@ -136,7 +131,6 @@ impl VoiceTarget {
         Self::DecisionAnswer {
             project,
             seat,
-            generation,
             target,
             draft_revision,
             decision,
@@ -176,16 +170,6 @@ impl VoiceTarget {
         match self {
             Self::NewWork { seat, .. } | Self::DecisionAnswer { seat, .. } => *seat,
             Self::Composer { seat, .. } => Some(*seat),
-        }
-    }
-
-    #[must_use]
-    pub const fn generation(&self) -> Option<Generation> {
-        match self {
-            Self::Composer { generation, .. } | Self::DecisionAnswer { generation, .. } => {
-                *generation
-            }
-            Self::NewWork { .. } => None,
         }
     }
 
@@ -651,7 +635,7 @@ mod tests {
         DraftRevision, InvalidTranscriptText, TranscriptText, VoiceCancellation, VoiceSession,
         VoiceTarget,
     };
-    use crate::{DecisionId, DecisionRevision, Generation, ProjectId, SeatId};
+    use crate::{DecisionId, DecisionRevision, ProjectId, SeatId};
 
     #[test]
     fn cancellation_and_capture_admission_have_one_atomic_winner() {
@@ -682,7 +666,6 @@ mod tests {
         let target = VoiceTarget::decision_answer(
             ProjectId::new(),
             Some(SeatId::new()),
-            Some(Generation::FIRST),
             VoiceTargetId::new(),
             DraftRevision::new(4),
             decision,
@@ -693,7 +676,6 @@ mod tests {
         assert_eq!(session.target(), &target);
         assert_eq!(target.draft_revision().get(), 4);
         assert_eq!(target.decision(), Some((decision, DecisionRevision::FIRST)));
-        assert_eq!(target.generation(), Some(Generation::FIRST));
         assert_ne!(session.id(), VoiceSession::new(target).id());
         assert_eq!(session.id().as_uuid().get_version_num(), 7);
     }
@@ -703,7 +685,6 @@ mod tests {
         let target = VoiceTarget::decision_answer(
             ProjectId::new(),
             None,
-            None,
             VoiceTargetId::new(),
             DraftRevision::new(0),
             DecisionId::new(),
@@ -711,21 +692,20 @@ mod tests {
         );
 
         assert_eq!(target.seat(), None);
-        assert_eq!(target.generation(), None);
         assert!(target.decision().is_some());
     }
 
     #[test]
-    fn composer_target_preserves_explicit_unoccupied_generation() {
+    fn composer_target_keeps_seat_and_draft_identity() {
         let target = VoiceTarget::composer(
             ProjectId::new(),
             SeatId::new(),
-            None,
             VoiceTargetId::new(),
             DraftRevision::new(0),
         );
 
-        assert!(target.generation().is_none());
+        assert!(target.seat().is_some());
+        assert_eq!(target.draft_revision(), DraftRevision::new(0));
         assert!(target.decision().is_none());
     }
 
@@ -742,7 +722,6 @@ mod tests {
         assert_eq!(auto.seat(), None);
         assert_eq!(auto.target_id(), target_id);
         assert_eq!(auto.draft_revision(), revision);
-        assert_eq!(auto.generation(), None);
         assert_eq!(auto.decision(), None);
         assert_ne!(auto, assigned);
         assert_ne!(
