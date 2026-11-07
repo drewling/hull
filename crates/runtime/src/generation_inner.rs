@@ -477,7 +477,6 @@ impl Runtime {
                                 attempt,
                                 context: &context,
                                 owner,
-                                operation_ref,
                                 cancellation: &cancellation,
                             },
                             response::ProviderResponseState {
