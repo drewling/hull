@@ -603,18 +603,6 @@ impl SeatView {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::header_role;
-
-    #[test]
-    fn seat_header_capitalizes_roles_and_keeps_the_project_lead_name() {
-        assert_eq!(header_role("designer"), "Designer");
-        assert_eq!(header_role("operator"), "Project lead");
-        assert_eq!(header_role("Project Lead"), "Project Lead");
-    }
-}
-
 impl SeatView {
     fn task_title(&self) -> &str {
         match &self.seat.current_task {
@@ -664,4 +652,16 @@ fn cost_label(availability: &ViewAvailability<SeatUsage>) -> Option<String> {
         UsageCoverage::Partial => format!("At least {amounts}"),
         UsageCoverage::Unknown => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::header_role;
+
+    #[test]
+    fn seat_header_capitalizes_roles_and_keeps_the_project_lead_name() {
+        assert_eq!(header_role("designer"), "Designer");
+        assert_eq!(header_role("operator"), "Project lead");
+        assert_eq!(header_role("Project Lead"), "Project Lead");
+    }
 }
