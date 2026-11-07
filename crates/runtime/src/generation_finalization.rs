@@ -1,8 +1,8 @@
 use crate::{ActiveRun, Runtime, RuntimeError};
 use hull_core::{
-    ArtifactRef, AttemptId, AttemptState, CommandId, ContentBlock, Message, MessageId, OwnerFence,
-    ProjectId, QueueItemId, Role, RunId, RunState, Scope, SeatId, SourceRevision, TaskId,
-    ViewAvailability,
+    ArtifactRef, AttemptId, AttemptState, CommandId, ContentBlock, HeldDeliveryId, Message,
+    MessageId, OwnerFence, ProjectId, QueueItemId, Role, RunId, RunState, Scope, SeatId,
+    SourceRevision, TaskId, ViewAvailability,
 };
 use hull_providers::RouteId;
 use hull_store::QueueItemState;
@@ -218,15 +218,11 @@ pub(super) async fn queue_worker_reply_for_lead(
     let Some(lead_view) = snapshot.seats.iter().find(|seat| seat.seat == lead) else {
         return Ok(());
     };
-    if !matches!(
-        (&lead_view.generation, &lead_view.delivery.control_revision),
-        (
-            ViewAvailability::Available(_),
-            ViewAvailability::Available(_)
-        )
-    ) {
+    let (ViewAvailability::Available(generation), ViewAvailability::Available(control_revision)) =
+        (&lead_view.generation, &lead_view.delivery.control_revision)
+    else {
         return Ok(());
-    }
+    };
     let worker_name = snapshot
         .seats
         .iter()
@@ -246,8 +242,11 @@ pub(super) async fn queue_worker_reply_for_lead(
     let scope = Scope::new(project, None, None).map_err(|_| RuntimeError::InvalidSeatMessage)?;
     let input = crate::DeliverSeatMessageInput {
         command_id: CommandId::new(),
+        delivery: HeldDeliveryId::new(),
         project,
         seat: lead,
+        expected_generation: *generation,
+        expected_control_revision: *control_revision,
         message: Message::new(
             MessageId::new(),
             Role::User,
