@@ -331,7 +331,7 @@ pub struct ProvisionalOutput {
     pub text: String,
 }
 
-/// A Generate command whose running state and owner fence are durably admitted.
+/// A Generate command whose running state and owner seat are durably admitted.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RunAdmitted {
     pub project: ProjectId,
