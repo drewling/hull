@@ -62,16 +62,6 @@ pub(super) async fn send(
         .iter()
         .find(|seat| seat.seat == seat_id)
         .ok_or_else(|| CliError("seat was not found in this project".into()))?;
-    let generation = if compact.is_some() {
-        let ViewAvailability::Available(generation) = seat.generation else {
-            return Err(CliError(
-                "seat generation is unknown; refresh the seat projection".into(),
-            ));
-        };
-        generation
-    } else {
-        None
-    };
     let now = Timestamp::now();
     let human_control = runtime
         .human_control_lease(project, seat_id, now)
@@ -208,27 +198,18 @@ pub(super) async fn send(
         }
     }
     if let Some(compact) = compact {
-        let (owner, acquired_holder) = if let Some(generation) = generation {
-            (hull_core::OwnerFence::new(seat_id, generation), None)
-        } else {
-            let (owner, holder) =
-                acquire_compact_owner(runtime, project, seat_id, command, now).await?;
-            (owner, Some(holder))
-        };
         return super::compact::start(
             runtime,
             crate::CompactContextInput {
                 command_id: command,
                 project,
                 seat: seat_id,
-                owner,
                 route,
                 what_to_keep: compact.what_to_keep,
                 effort,
                 max_output_tokens,
                 cancellation: tokio_util::sync::CancellationToken::new(),
             },
-            acquired_holder,
         )
         .await;
     }
@@ -372,24 +353,6 @@ fn route_is_registered(registry: &crate::RouteRegistry, route: &hull_providers::
         .routes
         .get(route)
         .is_some_and(|configured| registry.providers.contains_key(&configured.provider))
-}
-
-pub(super) async fn acquire_compact_owner(
-    runtime: &Runtime,
-    project: ProjectId,
-    seat: SeatId,
-    command: CommandId,
-    now: Timestamp,
-) -> Result<(hull_core::OwnerFence, String), CliError> {
-    runtime
-        .reconcile_startup(project, crate::DEFAULT_STARTUP_RECOVERY_LIMIT)
-        .await?;
-    let holder = super::compact::owner_holder(command);
-    let expires_at = Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(5));
-    let lease = runtime
-        .acquire_owner(project, seat, holder.clone(), expires_at)
-        .await?;
-    Ok((lease.fence, holder))
 }
 
 fn generation_cli_error(error: crate::RuntimeError, task: TaskId, seat: SeatId) -> CliError {
