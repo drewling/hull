@@ -487,20 +487,26 @@ fn command_discovery_reads_only_bounded_description_metadata() {
 }
 
 #[test]
-fn command_with_closing_frontmatter_delimiter_but_no_opener_is_diagnosed() {
+fn command_body_horizontal_rule_is_not_malformed_frontmatter() {
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");
     let command = write(
         &project,
-        ".agents/commands/bad.md",
-        "Plain body text.\n---\ndescription: Not metadata without an opener.\n",
+        ".agents/commands/review.md",
+        "Review these notes.\n---\nThen summarize them.\n",
     );
     let registry = CommandRegistry::discover(Some(&project), None, &SkillRegistry::default());
 
-    assert!(registry.entries().iter().any(|entry| entry.name == "bad"));
-    assert!(registry.diagnostics().iter().any(|diagnostic| {
-        diagnostic.source == command
-            && diagnostic.kind == CommandDiagnosticKind::Definition
-            && diagnostic.message.contains("without an opening")
-    }));
+    assert!(
+        registry
+            .entries()
+            .iter()
+            .any(|entry| entry.name == "review")
+    );
+    assert!(
+        registry
+            .diagnostics()
+            .iter()
+            .all(|diagnostic| diagnostic.source != command)
+    );
 }
