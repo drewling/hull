@@ -21,7 +21,7 @@ One async facade and harness for the desktop app and headless `hull` CLI. Start 
 | Provider usage aggregation and observed rate-limit snapshots | [provider_usage.rs](src/provider_usage.rs), snapshot types remain re-exported at the crate root |
 | Provider stream event assembly and tool-call reconstruction | [provider_stream.rs](src/provider_stream.rs), called by Runtime generation |
 | Runtime admission, cancellation, and shutdown | [runtime_lifecycle.rs](src/runtime_lifecycle.rs), public methods remain on `Runtime` |
-| Human-control leases, owner fencing and idle reconciliation | [runtime_control.rs](src/runtime_control.rs) |
+| Idle reconciliation | [runtime_control.rs](src/runtime_control.rs) |
 | Startup snapshots and interrupted-run reconciliation | [startup_reconciliation.rs](src/startup_reconciliation.rs) |
 | Generation payload construction and replay-compatible encoding | [generation_payload.rs](src/generation_payload.rs) |
 | Generation route validation and candidate preparation | [generation_setup.rs](src/generation_setup.rs) |
@@ -35,9 +35,9 @@ One async facade and harness for the desktop app and headless `hull` CLI. Start 
 
 ## Run ordering
 
-1. Validate scope, authored input and configured route. Commit the run and owner generation before provider work.
+1. Validate scope, authored input and configured route. Commit the run before provider work.
 2. Persist each attempt and immutable route. Stream provisional output separately from committed history and assemble complete tool calls.
-3. Persist the effect intent and admit dispatch atomically against current ownership and cancellation. MCP reaches the same boundary through its broker callback.
+3. Persist the effect intent and admit dispatch atomically against cancellation. MCP reaches the same boundary through its broker callback.
 4. Record effect result or uncertainty before continuing generation. Completed or unknown effects are not automatically repeated after fallback or restart.
 5. Commit terminal state and keyed usage. A final answer is not automatic task acceptance.
 
