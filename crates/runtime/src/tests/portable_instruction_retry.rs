@@ -251,10 +251,6 @@ async fn recovery_rejects_portable_source_mutation(mutation: PortableSourceMutat
         source_revision: route_source.clone(),
         credential_ref: None,
     };
-    let now = Timestamp::from_utc(chrono::Utc::now());
-    let expiry = Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS));
-    let holder = format!("hull-runtime:{run}");
-    let holder_for_seed = holder.clone();
     let source_for_seed = original_source.clone();
     let route_for_seed = route_source.clone();
     let wake_for_seed = wake_source.clone();
@@ -262,22 +258,19 @@ async fn recovery_rejects_portable_source_mutation(mutation: PortableSourceMutat
         .store_call(move |store| {
             let admission = store.admit_generate(
                 CommandId::new(),
-                &GeneratePayloadHashV1(ContentHash::sha256(b"seed portable recovery")),
                 run,
                 attempt,
                 task,
                 &scope,
                 vec![route_for_seed, source_for_seed, wake_for_seed],
                 seat,
-                &holder_for_seed,
-                expiry,
             )?;
             store.start_attempt_with_dispatch_tracking(
                 CommandId::new(),
                 run,
                 attempt,
                 route,
-                admission.context.owner,
+                seat,
             )?;
             Ok(admission.context.owner)
         })
@@ -294,7 +287,7 @@ async fn recovery_rejects_portable_source_mutation(mutation: PortableSourceMutat
                 fence,
             )?;
             store.transition_run(CommandId::new(), run, RunState::Interrupted, fence)?;
-            store.release_owner(project, fence, &holder)
+            Ok(())
         })
         .await
         .unwrap();

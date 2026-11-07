@@ -2,15 +2,15 @@ use crate::{Runtime, RuntimeError, WorkExecutionInputV1};
 use hull_core::{
     ArtifactRef, ContentBlock, ContentHash, Message, MessageId, NextDue, NominalRange,
     NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition, OccurrenceId, OccurrenceKey,
-    OccurrenceResolution, OccurrenceTiming, OwnerFence, ProjectId, ProjectRelativePath,
-    QueueItemId, Role, RoutineDefinition, RoutineId, RoutineRevision, RunId, SkipReason,
-    SourceRevision, TaskId, Timestamp, WakeId,
+    OccurrenceResolution, OccurrenceTiming, ProjectId, ProjectRelativePath, QueueItemId, Role,
+    RoutineDefinition, RoutineId, RoutineRevision, RunId, SkipReason, SourceRevision, TaskId,
+    Timestamp, WakeId,
 };
 use hull_store::{
-    AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, CommitReceipt,
-    CreateRoutineInput, DeleteOwnRoutineInput, DeleteRoutineInput, EditRoutineInput,
-    RoutineListItem, RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput,
-    RunRoutineNowOutcome, ScheduledOccurrenceHistory, SetRoutinePausedInput,
+    AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, CreateRoutineInput,
+    DeleteOwnRoutineInput, DeleteRoutineInput, EditRoutineInput, RoutineListItem, RoutineListPage,
+    RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome, ScheduledOccurrenceHistory,
+    SetRoutinePausedInput,
 };
 use std::{
     fs,
@@ -356,7 +356,7 @@ impl Runtime {
         ))
     }
 
-    /// Atomically admits a frozen occurrence after replay lookup and payload verification.
+    /// Atomically admits a frozen occurrence after payload verification.
     ///
     /// # Errors
     /// Returns an error when Runtime is stopping, a pinned input is unavailable, the revision or
@@ -376,15 +376,6 @@ impl Runtime {
             .ok_or(RuntimeError::Store(hull_store::StoreError::RoutineNotFound))?;
         if routine_project != project {
             return Err(RuntimeError::Store(hull_store::StoreError::ProjectNotFound));
-        }
-        if let Some(replayed) = self
-            .store_call({
-                let input = input.clone();
-                move |store| store.scheduled_occurrence_replay(&input)
-            })
-            .await?
-        {
-            return Ok(replayed);
         }
         if item.definition.revision == input.expected_revision
             && matches!(input.occurrence.disposition, OccurrenceDisposition::Pending)
@@ -455,10 +446,7 @@ impl Runtime {
     /// # Errors
     /// Returns an error when the payload is outside the project's artifact namespace, its file
     /// cannot be read or hash-verified, Runtime is shutting down, or Store rejects the command.
-    pub async fn create_routine(
-        &self,
-        mut input: CreateRoutineInput,
-    ) -> Result<CommitReceipt, RuntimeError> {
+    pub async fn create_routine(&self, mut input: CreateRoutineInput) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
         input.definition.next_due =
             crate::routine_scheduler::next_due(&input.definition, input.scheduled_at);
@@ -468,19 +456,18 @@ impl Runtime {
             input.definition.work.source_revision.clone(),
         )
         .await?;
-        let receipt = self
-            .store_call(move |store| store.create_routine(input))
+        self.store_call(move |store| store.create_routine(input))
             .await?;
         self.inner.routine_scheduler_changed.notify_one();
-        Ok(receipt)
+        Ok(())
     }
 
     pub(crate) async fn create_routine_for_lead(
         &self,
         mut input: CreateRoutineInput,
         run: RunId,
-        fence: OwnerFence,
-    ) -> Result<CommitReceipt, RuntimeError> {
+        owner: hull_core::SeatId,
+    ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
         input.definition.next_due =
             crate::routine_scheduler::next_due(&input.definition, input.scheduled_at);
@@ -490,20 +477,19 @@ impl Runtime {
             input.definition.work.source_revision.clone(),
         )
         .await?;
-        let receipt = self
-            .store_call(move |store| store.create_routine_for_lead(input, run, fence))
+        self.store_call(move |store| store.create_routine_for_lead(input, run, owner))
             .await?;
         self.inner.routine_scheduler_changed.notify_one();
-        Ok(receipt)
+        Ok(())
     }
 
     pub(crate) async fn create_routine_for_seat(
         &self,
         mut input: CreateRoutineInput,
         run: RunId,
-        fence: OwnerFence,
+        owner: hull_core::SeatId,
         cancellation: &CancellationToken,
-    ) -> Result<Option<CommitReceipt>, RuntimeError> {
+    ) -> Result<Option<()>, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         input.definition.next_due =
             crate::routine_scheduler::next_due(&input.definition, input.scheduled_at);
@@ -514,14 +500,14 @@ impl Runtime {
                 input.definition.work.payload.clone(),
                 input.definition.work.source_revision.clone(),
             ),
-            || self.store_call(move |store| store.create_routine_for_seat(input, run, fence)),
+            || self.store_call(move |store| store.create_routine_for_seat(input, run, owner)),
         )
         .await?;
-        let Some(receipt) = receipt else {
+        let Some(()) = receipt else {
             return Ok(None);
         };
         self.inner.routine_scheduler_changed.notify_one();
-        Ok(Some(receipt))
+        Ok(Some(()))
     }
 
     /// Persists a new immutable routine revision after validating its pinned work payload.
@@ -529,10 +515,7 @@ impl Runtime {
     /// # Errors
     /// Returns an error when the payload is outside the project's artifact namespace, its file
     /// cannot be read or hash-verified, Runtime is shutting down, or Store rejects the revision.
-    pub async fn edit_routine(
-        &self,
-        mut input: EditRoutineInput,
-    ) -> Result<CommitReceipt, RuntimeError> {
+    pub async fn edit_routine(&self, mut input: EditRoutineInput) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
         input.definition.next_due =
             crate::routine_scheduler::next_due(&input.definition, input.scheduled_at);
@@ -542,11 +525,10 @@ impl Runtime {
             input.definition.work.source_revision.clone(),
         )
         .await?;
-        let receipt = self
-            .store_call(move |store| store.edit_routine(input))
+        self.store_call(move |store| store.edit_routine(input))
             .await?;
         self.inner.routine_scheduler_changed.notify_one();
-        Ok(receipt)
+        Ok(())
     }
 
     /// Pauses or resumes a routine using its current definition revision.
@@ -556,29 +538,24 @@ impl Runtime {
     pub async fn set_routine_paused(
         &self,
         input: SetRoutinePausedInput,
-    ) -> Result<CommitReceipt, RuntimeError> {
+    ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        let receipt = self
-            .store_call(move |store| store.set_routine_paused(input))
+        self.store_call(move |store| store.set_routine_paused(input))
             .await?;
         self.inner.routine_scheduler_changed.notify_one();
-        Ok(receipt)
+        Ok(())
     }
 
     /// Soft-deletes a routine using its current definition revision.
     ///
     /// # Errors
     /// Returns an error when Runtime is shutting down or Store rejects the revision transition.
-    pub async fn delete_routine(
-        &self,
-        input: DeleteRoutineInput,
-    ) -> Result<CommitReceipt, RuntimeError> {
+    pub async fn delete_routine(&self, input: DeleteRoutineInput) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        let receipt = self
-            .store_call(move |store| store.delete_routine(input))
+        self.store_call(move |store| store.delete_routine(input))
             .await?;
         self.inner.routine_scheduler_changed.notify_one();
-        Ok(receipt)
+        Ok(())
     }
 
     /// Soft-deletes a routine after Store atomically confirms it is targeted to this seat.
@@ -588,13 +565,12 @@ impl Runtime {
     pub(crate) async fn delete_own_routine(
         &self,
         input: DeleteOwnRoutineInput,
-    ) -> Result<CommitReceipt, RuntimeError> {
+    ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        let receipt = self
-            .store_call(move |store| store.delete_own_routine(input))
+        self.store_call(move |store| store.delete_own_routine(input))
             .await?;
         self.inner.routine_scheduler_changed.notify_one();
-        Ok(receipt)
+        Ok(())
     }
 
     /// Reads one project-scoped routine, including its soft-delete marker.
@@ -648,7 +624,7 @@ impl Runtime {
     /// Creates the task, pending obligation, pinned input, wake, and occurrence atomically.
     ///
     /// Runtime verifies the routine's authored payload before entering the Store transaction. The
-    /// Store still performs revision CAS and command replay checks inside that transaction.
+    /// Store still performs revision CAS inside that transaction.
     ///
     /// # Errors
     /// Returns an error when the routine is missing, the payload file is absent or has changed,
@@ -658,13 +634,6 @@ impl Runtime {
         input: RunRoutineNowInput,
     ) -> Result<RunRoutineNowOutcome, RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        let replay_input = input.clone();
-        if let Some(outcome) = self
-            .store_call(move |store| store.routine_run_now_replay(&replay_input))
-            .await?
-        {
-            return Ok(outcome);
-        }
         let (project, item) = self
             .store_call({
                 let routine = input.routine;

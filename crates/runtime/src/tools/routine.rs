@@ -70,7 +70,7 @@ pub(crate) async fn list_own_routines(
     match page {
         Ok(page) => ToolOutcome::Success {
             content: vec![ContentBlock::Text {
-                text: format_own_routines(page, context.run.owner.seat),
+                text: format_own_routines(page, context.run.owner),
             }],
         },
         Err(_) => ToolOutcome::Unknown {
@@ -165,7 +165,7 @@ pub(crate) async fn cancel_own_routine(
         };
     };
     let project = context.run.scope.project();
-    let seat = context.run.owner.seat;
+    let seat = context.run.owner;
     let item = match runtime.routine(project, arguments.routine_id).await {
         Ok(Some(item)) if item.definition.target == seat => item,
         Ok(_) => return own_routine_not_found(),
@@ -188,12 +188,11 @@ pub(crate) async fn cancel_own_routine(
         project,
         seat,
         run: context.run.run,
-        fence: context.run.owner,
         routine: arguments.routine_id,
         expected_revision: item.definition.revision,
     };
     match runtime.delete_own_routine(input).await {
-        Ok(_) => cancelled_routine(arguments.routine_id, false),
+        Ok(()) => cancelled_routine(arguments.routine_id, false),
         Err(crate::RuntimeError::Store(hull_store::StoreError::RoutineNotFound)) => {
             own_routine_not_found()
         }
@@ -294,7 +293,7 @@ pub(crate) async fn create_routine(
         .create_routine_for_lead(input, context.run.run, context.run.owner)
         .await
     {
-        Ok(_) => {
+        Ok(()) => {
             let item = runtime.routine(project, routine).await;
             let Ok(Some(item)) = item else {
                 return created_without_readback(routine, project);
@@ -343,7 +342,7 @@ pub(crate) async fn create_own_routine(
         return invalid_arguments();
     };
     let project = context.run.scope.project();
-    let seat = context.run.owner.seat;
+    let seat = context.run.owner;
     let Ok(scope) = Scope::new(project, None, None) else {
         return invalid_arguments();
     };
@@ -389,7 +388,7 @@ pub(crate) async fn create_own_routine(
             )
             .await
         {
-            Ok(Some(_)) => {
+            Ok(Some(())) => {
                 let Ok(Some(item)) = runtime.routine(project, routine).await else {
                     return created_without_readback(routine, project);
                 };

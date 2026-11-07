@@ -4,9 +4,8 @@ mod loaders;
 pub use idle::SeatIdleSnapshot;
 
 use self::loaders::{
-    load_attempts, load_effects, load_human_control_leases, load_obligations, load_owners,
-    load_recovery_attempts, load_recovery_owners, load_recovery_runs, load_runs, load_seats,
-    load_unsettled_effect_runs,
+    load_attempts, load_effects, load_human_control_leases, load_obligations,
+    load_recovery_attempts, load_recovery_runs, load_runs, load_seats, load_unsettled_effect_runs,
 };
 use super::{
     AttemptId, AttemptRecord, Generation, GenerationRetrySnapshot, ProjectId, RunContext, RunId,
@@ -108,7 +107,6 @@ impl Store {
             after_runs_loaded();
             let attempts = load_recovery_attempts(&transaction, &project_text)?;
             let unsettled_effect_runs = load_unsettled_effect_runs(&transaction, &project_text)?;
-            let owners = load_recovery_owners(&transaction, &project_text)?;
             let pending_project_mutation_snapshots: bool = transaction.query_row(
                 "SELECT EXISTS(
                      SELECT 1 FROM project_mutation_snapshots s
@@ -124,7 +122,6 @@ impl Store {
                 runs,
                 attempts,
                 unsettled_effect_runs,
-                owners,
                 pending_project_mutation_snapshots,
             })
         })
@@ -193,7 +190,6 @@ impl Store {
             let obligations =
                 load_obligations(&transaction, &project_text, query_limit, max_records)?;
             let wakes = load_pending_wakes(&transaction, project, None, max_records)?;
-            let owners = load_owners(&transaction, &project_text, query_limit, max_records)?;
             let seats = load_seats(
                 &transaction,
                 project,
@@ -216,7 +212,6 @@ impl Store {
                     effects.len(),
                     obligations.len(),
                     wakes.len(),
-                    owners.len(),
                     seats.len(),
                     human_control_leases.len(),
                 ],
@@ -230,7 +225,6 @@ impl Store {
                 unsettled_effects: effects,
                 obligations,
                 wakes,
-                owners,
                 seats,
                 human_control_leases,
             })

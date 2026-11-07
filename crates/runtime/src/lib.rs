@@ -64,7 +64,6 @@ mod runtime_command;
 mod runtime_control;
 mod runtime_error;
 mod runtime_lifecycle;
-mod terminal_state;
 use message_helpers::{
     close_mcp_sessions, has_hook_completion, hook_diagnostic_message, latest_user_prompt,
     tool_call_activity_outcome, tool_outcome_class,
@@ -193,10 +192,9 @@ pub use hull_store::{
     ProjectListPage, ProjectListSnapshot, ProjectMissionSnapshot, ProjectRecord, ProjectRoster,
     ProjectSeatCursor, ProjectSeatPage, QueueItemState, RemoveModelSourceInput, RenamePodInput,
     ReplaceSeatTodoPlanInput, RoutineLastRun, RoutineLastRunState, RoutineListItem,
-    RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome,
-    SeatModelSelectionReceipt, SeatRecord, SeatTurnLimit, SetRoutinePausedInput, SetSeatPodInput,
-    Store, StoreError, UserModelSnapshot, WakeFailure, WakeIntent, WorkCancellationRecord,
-    WorkSnapshot,
+    RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome, SeatRecord,
+    SeatTurnLimit, SetRoutinePausedInput, SetSeatPodInput, Store, StoreError, UserModelSnapshot,
+    WakeFailure, WakeIntent, WorkCancellationRecord, WorkSnapshot,
 };
 pub use lifecycle::{WakeBackoffPolicy, WakeRetryDecision, decide_wake_retry};
 pub use manual_compaction::CompactContextInput;
@@ -214,16 +212,14 @@ use hull_core::QueueItemId;
 use hull_core::Scope;
 use hull_core::{
     Actor, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, ContentBlock, ContentHash,
-    DecisionId, EffectId, Message, MessageId, OwnerFence, ProjectId, Role, RunContext, RunId,
-    RunState, SeatId, SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall,
-    ToolCallId, ToolOutcome, ToolResult, UsageRecord, UsageRoute, UsageStatus, WakeId,
+    DecisionId, EffectId, Message, MessageId, ProjectId, Role, RunContext, RunId, RunState, SeatId,
+    SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall, ToolCallId,
+    ToolOutcome, ToolResult, UsageRecord, UsageRoute, UsageStatus, WakeId,
 };
 use hull_mcp::{McpError, McpSession, SessionKey};
 use hull_providers::{
     PRICE_CATALOG_REVISION, ProviderEffort, ProviderRateLimitWindow, calculate_usage_cost,
 };
-#[cfg(test)]
-use hull_store::GeneratePayloadHashV1;
 #[cfg(test)]
 use hull_store::{HumanControlLease, SeatLifecycleState};
 use hull_store::{SnapshotWithCursor, StartupSnapshot, WakeState, WakeStopReason};
@@ -244,10 +240,7 @@ use std::{
 };
 #[cfg(test)]
 use std::{ffi::OsString, fs};
-use tokio::{
-    sync::{Mutex as AsyncMutex, Notify, broadcast, oneshot},
-    task::JoinHandle,
-};
+use tokio::sync::{Mutex as AsyncMutex, Notify, broadcast, oneshot};
 use tokio_util::sync::CancellationToken;
 use tools::ToolBackend;
 
@@ -255,7 +248,6 @@ const STORE_CONCURRENCY: usize = 4;
 const OWNER_LEASE_SECONDS: i64 = 300;
 /// Lease duration used by trusted hosts when dispatching due wake intents.
 pub const WAKE_OWNER_LEASE_SECONDS: i64 = OWNER_LEASE_SECONDS;
-const OWNER_RENEW_INTERVAL_SECONDS: u64 = 60;
 const PROVISIONAL_CAPACITY: usize = 128;
 const LEGACY_SEAT_SYSTEM_PROMPT: &str = "Never do any of these without asking the user first: spend money, send anything client-facing, do irreversible harm outside the project, or send data to providers or sources the user did not configure.";
 const DEFAULT_SEAT_SYSTEM_PROMPT: &str = "Avoid irreversible harm outside the project and think twice before anything that cannot be undone.";
@@ -335,7 +327,7 @@ pub struct ProvisionalOutput {
     pub text: String,
 }
 
-/// A Generate command whose running state and owner fence are durably admitted.
+/// A Generate command whose running state and owner seat are durably admitted.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RunAdmitted {
     pub project: ProjectId,
@@ -356,7 +348,7 @@ pub struct ProviderRegistration {
 #[derive(Clone)]
 struct ActiveRun {
     cancellation: CancellationToken,
-    fence: OwnerFence,
+    owner: SeatId,
     project: ProjectId,
     attempt: Option<AttemptId>,
     cancellation_committed: Arc<AtomicBool>,
@@ -410,33 +402,10 @@ struct ActiveRunGuard {
     finalization: Arc<AsyncMutex<()>>,
 }
 
-struct LeaseHeartbeat {
-    stop: CancellationToken,
-    task: Option<JoinHandle<()>>,
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ToolDispatchMode {
     Enabled,
     Disabled,
-}
-
-impl LeaseHeartbeat {
-    async fn stop(mut self) {
-        self.stop.cancel();
-        if let Some(task) = self.task.take() {
-            let _ = task.await;
-        }
-    }
-}
-
-impl Drop for LeaseHeartbeat {
-    fn drop(&mut self) {
-        self.stop.cancel();
-        if let Some(task) = self.task.take() {
-            task.abort();
-        }
-    }
 }
 
 impl Drop for ActiveRunGuard {
@@ -452,7 +421,7 @@ impl Drop for ActiveRunGuard {
                 same_run
                     .then(|| active.remove(&self.run))
                     .flatten()
-                    .map(|active| (active.project, active.fence.seat))
+                    .map(|active| (active.project, active.owner))
             })
         } else {
             None
@@ -590,9 +559,7 @@ struct PreToolUseSpec<'a> {
     attempt: AttemptId,
     schema: &'a serde_json::Value,
     call: ToolCall,
-    sequence: &'a mut u64,
     cancellation: CancellationToken,
-    operation: ProjectId,
     retry_state: &'a mut hook_runtime::PreToolUseRetryState,
 }
 
@@ -838,8 +805,7 @@ impl Runtime {
         project: ProjectId,
         run: RunId,
         attempt: AttemptId,
-        fence: OwnerFence,
-        holder: String,
+        owner: SeatId,
     ) -> Result<(), RuntimeError> {
         let mut attempt_was_persisted = false;
         let cleanup_result = async {
@@ -858,7 +824,7 @@ impl Runtime {
                             run,
                             attempt,
                             AttemptState::Failed,
-                            fence,
+                            owner,
                         )
                     })
                     .await?;
@@ -866,18 +832,14 @@ impl Runtime {
             }
             if run_record.state == RunState::Running {
                 self.store_call(move |store| {
-                    store.transition_run(CommandId::new(), run, RunState::Failed, fence)
+                    store.transition_run(CommandId::new(), run, RunState::Failed, owner)
                 })
                 .await?;
             }
             Ok::<(), RuntimeError>(())
         }
         .await;
-        let release_result = self
-            .store_call(move |store| store.release_owner(project, fence, &holder))
-            .await;
         cleanup_result?;
-        release_result?;
         if !attempt_was_persisted {
             self.store_call(move |store| {
                 store.validate_rejected_run_admission(project, run, attempt)
@@ -919,53 +881,9 @@ impl Runtime {
     {
         self.inner.store_workers.track(operation).await
     }
-
-    fn start_lease_heartbeat(
-        &self,
-        project: ProjectId,
-        fence: OwnerFence,
-        holder: String,
-        cancellation: CancellationToken,
-    ) -> LeaseHeartbeat {
-        let runtime = self.clone();
-        let stop = CancellationToken::new();
-        let stop_task = stop.clone();
-        let task = tokio::spawn(async move {
-            loop {
-                tokio::select! {
-                    () = stop_task.cancelled() => return,
-                    () = tokio::time::sleep(std::time::Duration::from_secs(OWNER_RENEW_INTERVAL_SECONDS)) => {}
-                }
-                let holder = holder.clone();
-                let renewed = runtime
-                    .store_call(move |store| {
-                        let expires_at = Timestamp::from_utc(
-                            chrono::Utc::now() + chrono::Duration::seconds(OWNER_LEASE_SECONDS),
-                        );
-                        store.renew_owner(project, fence, &holder, expires_at)
-                    })
-                    .await;
-                if renewed.is_err() {
-                    // The generation must stop if its persisted ownership can no longer be
-                    // renewed. Its fenced terminal writes will then fail rather than claim a
-                    // result after ownership moved elsewhere.
-                    cancellation.cancel();
-                    return;
-                }
-            }
-        });
-        LeaseHeartbeat {
-            stop,
-            task: Some(task),
-        }
-    }
 }
 
 pub(crate) use transcript_artifacts::write_artifact;
-#[cfg(test)]
-pub(crate) use transcript_artifacts::{
-    CheckpointArtifactReadError, read_checkpoint_artifact_beneath, write_private_artifact_beneath,
-};
 
 #[cfg(test)]
 mod tests;

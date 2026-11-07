@@ -5,12 +5,12 @@ pub use hull_core::SeatModelTarget;
 pub use hull_core::SeatWorkingDirectory;
 pub use hull_core::TranscriptRecord;
 use hull_core::{
-    Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState,
-    CheckpointInvalidationReason, CommandId, ContentHash, ControlHolderId, DomainEvent, EffectId,
-    EventCursor, EventEnvelope, Generation, MissionId, OwnerFence, ProjectId, ProjectRelativePath,
-    QueueItemCloseReason, QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SeatModelRoute,
-    SeatModelSelection, SeatModelSelectionOutcome, SliceId, SourceRevision, TaskId, Timestamp,
-    ToolCallId, ToolOutcome, UsageRecord, UsageStatus, WakeId,
+    Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId,
+    ContentHash, ControlHolderId, DomainEvent, EffectId, EventCursor, EventEnvelope, Generation,
+    Message, MissionId, ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId,
+    RunContext, RunId, RunState, Scope, SeatId, SeatModelRoute, SeatModelSelection,
+    SeatModelSelectionOutcome, SliceId, SourceRevision, TaskId, Timestamp, ToolCallId, ToolOutcome,
+    UsageRecord, UsageStatus, WakeId,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -24,13 +24,11 @@ mod away;
 use attempt_start::start_attempt_in_transaction;
 mod briefing;
 mod completed_outcome_landing;
-mod context_compaction;
 mod decision;
 mod dispatch_certainty;
 mod effect_outbox;
 mod events;
 mod execution;
-mod generate_replay;
 mod generation_admission;
 mod host_conversation;
 mod human_control;
@@ -61,7 +59,6 @@ mod team_composition;
 mod todo;
 mod tool_activity;
 mod transcript;
-pub use transcript::CommitManualCompactionSummaryInput;
 mod usage;
 mod usage_read;
 pub use usage_read::{SeatUsageCursor, SeatUsagePage};
@@ -76,10 +73,6 @@ mod work_validation;
 pub use completed_outcome_landing::{
     CompletedOutcomeLandingAdmission, CompletedOutcomeLandingInput,
 };
-pub use context_compaction::{
-    ContextCheckpointAdmission, ContextCheckpointInvalidationReceipt, ContextTranscriptSnapshot,
-    InvalidateContextCheckpointInput,
-};
 pub use decision::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionForRunInput,
     CreateDecisionInput, DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxAfter,
@@ -87,25 +80,17 @@ pub use decision::{
     DecisionNotificationEligibility, DecisionNotificationKind, DecisionOutboxCursor,
     DecisionOutboxPage, DecisionRecord, InterruptedRunDecisionLink, StopRunWithDecisionInput,
 };
-pub(crate) use events::{
-    append_event, append_event_with_scope, current_cursor, validate_fence, validate_fence_at,
-};
+pub(crate) use events::{append_event, append_event_with_scope, current_cursor};
 pub use generation_admission::{
-    GenerateAdmission, GeneratePayloadHashV1, GenerateSeatModelControl, WakeGenerateAdmission,
+    GenerateAdmission, GenerateSeatModelControl, WakeGenerateAdmission,
 };
 pub use host_conversation::{
     HostConversationDraft, HostConversationTurn, HostConversationTurnRecovery,
     HostConversationTurnState, MAX_HOST_CONVERSATION_TEXT_BYTES,
 };
 pub(crate) use human_control::{current_human_control_revision, ensure_no_project_human_control};
-pub use lifecycle::OwnerLease;
 pub(crate) use lifecycle::parse_seat_lifecycle_state;
-pub use manual_context_compaction::{
-    AdmitManualContextCheckpointInput, ChatHistorySource, ManualContextCheckpointAdmission,
-    ManualContextCheckpointIntent, ManualContextCheckpointReceipt, ManualContextCheckpointRequest,
-    ManualContextCheckpointRequestInput, ManualContextCheckpointSourceSnapshot,
-    ManualContextCheckpointTranscriptSummary,
-};
+pub use manual_context_compaction::{ChatHistorySource, ManualCompactionSource};
 /// Complete project-scoped Active-work candidates and their durable read cursor.
 pub use project_active_work::{
     PendingWorkObligations, ProjectActiveWorkCandidate, ProjectActiveWorkPage,
@@ -132,9 +117,8 @@ pub(crate) use receipts::{
 pub(crate) use run_state::{
     attempt_state_text, is_queue_less_execution_task, load_run_context, load_unsettled_effects,
     parse_attempt_state, parse_effect_state, parse_run_state, run_state_text,
-    validate_completed_outcome_attempt_fence, validate_run_attempt_fence, validate_run_owner,
-    validate_run_owner_fence, validate_run_owner_fence_for_attempt_start,
-    validate_run_recovery_fence, validate_run_terminal_fence,
+    validate_completed_outcome_attempt_owner, validate_run_attempt_owner, validate_run_owner,
+    validate_run_owner_for_attempt_start, validate_run_recovery_owner, validate_run_terminal_owner,
 };
 pub(crate) use work_validation::{
     increment_work_revision, insert_work_evidence, load_work_artifacts, parse_queue_item_state,
@@ -157,7 +141,7 @@ pub use routine::{
     RoutineLastRunState, RoutineListItem, RoutineListPage, RoutineSchedulerPage,
     RunRoutineNowInput, RunRoutineNowOutcome, ScheduledOccurrenceHistory, SetRoutinePausedInput,
 };
-pub use seat_model::{SeatModelAdmission, SeatModelSelectionReceipt};
+pub use seat_model::SeatModelAdmission;
 pub use seat_turn::SeatTurnLimit;
 pub use seat_view::{
     AcquireSeatControlInput, AcquireSeatControlResult, EnsureNativeSeatInput,
@@ -165,7 +149,7 @@ pub use seat_view::{
     SeatTranscriptRunSource,
 };
 use seat_view::{timestamp_text, validate_project_seat};
-pub use seat_working_directory::{SeatWorkingDirectoryReceipt, SetSeatWorkingDirectoryForRunInput};
+pub use seat_working_directory::SetSeatWorkingDirectoryForRunInput;
 pub use team_composition::{CreatePodInput, RenamePodInput, SetSeatPodInput};
 pub use todo::{ReplaceSeatTodoPlanInput, SeatTodoPlanCommit};
 pub use tool_activity::RecordToolCallNotDispatchedInput;
@@ -187,7 +171,7 @@ pub use work_outcome::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 59;
+pub const CURRENT_SCHEMA_VERSION: i64 = 61;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -625,7 +609,6 @@ pub struct StartupSnapshot {
     pub unsettled_effects: Vec<EffectRecord>,
     pub obligations: Vec<QueueItemSnapshot>,
     pub wakes: Vec<WakeIntent>,
-    pub owners: Vec<OwnerLease>,
     pub seats: Vec<SeatLifecycleRecord>,
     pub human_control_leases: Vec<HumanControlLeaseRecord>,
 }
@@ -655,16 +638,7 @@ pub struct StartupRecoverySnapshot {
     pub runs: Vec<RunRecord>,
     pub attempts: Vec<AttemptRecord>,
     pub unsettled_effect_runs: std::collections::HashSet<RunId>,
-    pub owners: Vec<StartupRecoveryOwner>,
     pub pending_project_mutation_snapshots: bool,
-}
-
-/// Owner lease identity needed to decide whether a running process still owns recovery work.
-#[derive(Clone, Debug)]
-pub struct StartupRecoveryOwner {
-    pub fence: OwnerFence,
-    pub holder: String,
-    pub expires_at: Timestamp,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -677,41 +651,11 @@ pub enum WakeState {
 
 #[derive(Clone, Copy)]
 struct AttemptAdmission {
-    fence: OwnerFence,
+    owner: SeatId,
     initial_dispatch_certainty: Option<&'static str>,
 }
 
 impl Store {
-    /// Checks that an exact owner generation remains current and unexpired at `now`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::StaleFence`] if the generation is no longer current or has expired,
-    /// or a database/record error.
-    pub fn validate_owner(&self, fence: OwnerFence, now: Timestamp) -> Result<(), StoreError> {
-        self.with_connection(|connection| {
-            let row: Option<(i64, String)> = connection
-                .query_row(
-                    "SELECT generation,expires_at FROM owner_leases WHERE seat_id=?1",
-                    [fence.seat.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()?;
-            let Some((generation, expires_at)) = row else {
-                return Err(StoreError::StaleFence);
-            };
-            let expires_at = parse_timestamp(&expires_at)?;
-            if u64::try_from(generation)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
-                != fence.generation.get()
-                || expires_at.as_utc() <= now.as_utc()
-            {
-                return Err(StoreError::StaleFence);
-            }
-            Ok(())
-        })
-    }
-
     #[track_caller]
     fn with_connection<T>(
         &self,

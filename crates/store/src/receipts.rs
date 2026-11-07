@@ -1,4 +1,4 @@
-use hull_core::{ArtifactRef, CommandId, ContentHash, OwnerFence, QueueItemId, TaskId};
+use hull_core::{ArtifactRef, CommandId, ContentHash, QueueItemId, SeatId, TaskId};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -23,12 +23,12 @@ pub(super) fn attach_work_evidence_payload_hash(
     task: TaskId,
     item: QueueItemId,
     expected_work_revision: u64,
-    fence: OwnerFence,
+    owner: SeatId,
     artifact: &ArtifactRef,
 ) -> Result<ContentHash, StoreError> {
     payload_hash(
         "attach_work_evidence",
-        &(task, item, expected_work_revision, fence, artifact),
+        &(task, item, expected_work_revision, owner, artifact),
     )
 }
 
@@ -36,12 +36,12 @@ pub(super) fn complete_work_with_evidence_payload_hash(
     task: TaskId,
     item: QueueItemId,
     expected_work_revision: u64,
-    fence: OwnerFence,
+    owner: SeatId,
     evidence: &[ArtifactRef],
 ) -> Result<ContentHash, StoreError> {
     payload_hash(
         "complete_work_with_evidence",
-        &(task, item, expected_work_revision, fence, evidence),
+        &(task, item, expected_work_revision, owner, evidence),
     )
 }
 

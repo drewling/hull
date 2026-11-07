@@ -9,7 +9,7 @@ use hull_store::{CommitReceipt, WakeGenerateAdmission};
 
 impl Runtime {
     /// Generates a fresh turn using the seat's saved route selection, applying any pending target
-    /// atomically with Store admission. Exact command replay is resolved before route lookup.
+    /// atomically with Store admission.
     ///
     /// # Errors
     /// Returns an error if the selected route cannot be resolved, request preparation fails, or
@@ -17,7 +17,6 @@ impl Runtime {
     #[allow(clippy::too_many_arguments)]
     pub async fn generate_with_seat_model_selection(
         &self,
-        command_id: CommandId,
         run: RunId,
         attempt: AttemptId,
         task: TaskId,
@@ -33,7 +32,7 @@ impl Runtime {
         let source_path = ProjectRelativePath::new("hull-cli/provider-routes.json")
             .map_err(|_| RuntimeError::SeatModelRouteUnavailable)?;
         self.generate(
-            command_id,
+            CommandId::new(),
             run,
             attempt,
             task,
@@ -138,7 +137,7 @@ impl Runtime {
             let prior_route = snapshot.latest_attempt.as_ref().map(|record| &record.route);
             if context.task != task
                 || context.scope != scope
-                || context.owner.seat != owner
+                || context.owner != owner
                 || prior_route.is_none_or(|prior| {
                     prior.route != route.as_str() || prior.source_revision != route_source
                 })
@@ -229,8 +228,8 @@ impl Runtime {
         messages: Vec<Message>,
         max_output_tokens: Option<u32>,
     ) -> Result<CommitReceipt, RuntimeError> {
-        // The common generation path performs durable replay before route validation. Empty
-        // route plans therefore use inert placeholders that never reach Store or provider setup.
+        // Empty route plans are rejected before Store admission or provider setup. This inert
+        // route only supplies the common generation entry point's single-route argument.
         let (attempt, route_id) = routes
             .first()
             .cloned()
@@ -297,7 +296,7 @@ impl Runtime {
             attempt,
             context.task,
             context.scope,
-            context.owner.seat,
+            context.owner,
             RouteId::from(route.route.as_str()),
             route.source_revision,
             messages,

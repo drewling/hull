@@ -1,5 +1,5 @@
 use crate::{Runtime, RuntimeError};
-use hull_core::{ContentHash, OwnerFence, ProjectId, ProjectRelativePath, RunContext};
+use hull_core::{ContentHash, ProjectId, ProjectRelativePath, RunContext};
 use hull_store::{ProjectFileWriteError, ProjectMutationAfterImage, atomic_replace_project_file};
 use std::{
     io::{Cursor, Read, Seek},
@@ -9,7 +9,7 @@ use tokio_util::sync::CancellationToken;
 
 /// Dispatch-authored identity for one tool round that may mutate project files.
 ///
-/// This stays internal so tool implementations cannot forge an owner fence or round from input.
+/// This stays internal so tool implementations cannot forge a run or round from input.
 #[derive(Clone)]
 pub(crate) struct ProjectMutationContext {
     pub(crate) run: RunContext,
@@ -45,10 +45,6 @@ impl From<RuntimeError> for ProjectMutationWriteError {
 impl ProjectMutationContext {
     pub(crate) fn new(run: RunContext, tool_round: u64, _operation: ProjectId) -> Option<Self> {
         (tool_round > 0).then_some(Self { run, tool_round })
-    }
-
-    pub(crate) fn fence(&self) -> OwnerFence {
-        self.run.owner
     }
 }
 
@@ -101,8 +97,7 @@ impl Runtime {
             )));
         }
         let run = context.run.run;
-        let fence = context.fence();
-        let seat = fence.seat;
+        let seat = context.run.owner;
         let tool_round = context.tool_round;
         let capture_root = root.clone();
         let capture_path = path.clone();
@@ -115,7 +110,6 @@ impl Runtime {
                     seat,
                     tool_round,
                     &capture_path,
-                    fence,
                 )
             })
             .await?;
@@ -183,7 +177,6 @@ impl Runtime {
                     seat,
                     tool_round,
                     std::slice::from_ref(&image),
-                    fence,
                 )
             })
             .await
@@ -192,7 +185,7 @@ impl Runtime {
             })?;
         } else if capture.undo_unavailable_on_install {
             self.store_call(move |store| {
-                store.mark_project_mutation_undo_unavailable(project, run, seat, tool_round, fence)
+                store.mark_project_mutation_undo_unavailable(project, run, seat, tool_round)
             })
             .await
             .map_err(|_| {
@@ -218,13 +211,12 @@ impl Runtime {
             return;
         }
         let run = context.run.run;
-        let seat = context.fence().seat;
+        let seat = context.run.owner;
         let tool_round = context.tool_round;
         let path = path.clone();
-        let fence = context.fence();
         let _ = self
             .store_call(move |store| {
-                store.discard_project_mutation_capture(project, run, seat, tool_round, &path, fence)
+                store.discard_project_mutation_capture(project, run, seat, tool_round, &path)
             })
             .await;
     }
