@@ -363,6 +363,113 @@ async fn cli_slash_send_uses_runtime_discovery_and_keeps_the_original_message() 
 }
 
 #[tokio::test]
+async fn cli_seat_send_reports_malformed_command_definition_before_creating_task() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let command_path = workspace.path().join(".agents/commands/broken.md");
+    fs::create_dir_all(command_path.parent().unwrap()).unwrap();
+    fs::write(
+        &command_path,
+        "Run this command.\n---\ndescription: missing opening delimiter\n",
+    )
+    .unwrap();
+    let invalid_name_path = workspace.path().join(".agents/commands/Bad.md");
+    fs::write(&invalid_name_path, "This command has an invalid filename.").unwrap();
+    let (runtime, _) = open_runtime(data_dir.path()).await.unwrap();
+    let project = ProjectId::new();
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "Malformed command fixture".to_owned(),
+            root: Some(workspace.path().to_path_buf()),
+        })
+        .await
+        .unwrap();
+    let seat = SeatId::new();
+    runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat,
+            name: "Builder".into(),
+            role: "implementer".into(),
+        })
+        .await
+        .unwrap();
+
+    let error = seat_send_error(
+        &runtime,
+        project,
+        &data_dir.path().join("artifacts"),
+        &seat.to_string(),
+        "/broken run this",
+    )
+    .await
+    .to_string();
+    assert!(error.contains("/broken"));
+    assert!(error.contains(&command_path.display().to_string()));
+    assert!(
+        error.contains("command frontmatter has a closing delimiter without an opening delimiter")
+    );
+    let invalid_name_error = seat_send_error(
+        &runtime,
+        project,
+        &data_dir.path().join("artifacts"),
+        &seat.to_string(),
+        "/bad run this",
+    )
+    .await
+    .to_string();
+    assert!(invalid_name_error.contains("/bad"));
+    assert!(invalid_name_error.contains(&invalid_name_path.display().to_string()));
+    assert!(invalid_name_error.contains("command filename must use lowercase letters"));
+    let unknown_error = seat_send_error(
+        &runtime,
+        project,
+        &data_dir.path().join("artifacts"),
+        &seat.to_string(),
+        "/unknown run this",
+    )
+    .await
+    .to_string();
+    assert_eq!(unknown_error, "command is not available");
+    let events = runtime
+        .events_after(project, EventCursor::ZERO)
+        .await
+        .unwrap();
+    assert!(
+        !events
+            .events
+            .iter()
+            .any(|event| matches!(event.event, DomainEvent::TaskCreated { .. }))
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+async fn seat_send_error(
+    runtime: &Runtime,
+    project: ProjectId,
+    artifact_root: &std::path::Path,
+    seat: &str,
+    input: &str,
+) -> CliError {
+    send(
+        runtime,
+        project,
+        artifact_root,
+        seat,
+        input,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap_err()
+}
+
+#[tokio::test]
 async fn cli_send_rejects_paused_seat_without_held_artifact() {
     let data_dir = tempfile::tempdir().unwrap();
     let (runtime, project) = open_runtime(data_dir.path()).await.unwrap();

@@ -374,10 +374,27 @@ pub(super) async fn message_for_send(
     }
     let home = env::var_os("HOME").map(PathBuf::from);
     let registry = runtime.command_registry(project, home.as_deref()).await?;
-    let invocation = registry
-        .parse(text)
-        .map_err(|error| CliError(error.to_string()))?
-        .ok_or_else(|| CliError("slash command could not be parsed".to_owned()))?;
+    let invocation = match registry.parse(text) {
+        Ok(Some(invocation)) => {
+            if let Some(source) = invocation.entry.source.as_deref()
+                && let Some(diagnostic) =
+                    matching_command_diagnostic(&registry, &invocation.entry.name, Some(source))
+            {
+                return Err(command_diagnostic_error(&invocation.entry.name, diagnostic));
+            }
+            invocation
+        }
+        Ok(None) => return Err(CliError("slash command could not be parsed".to_owned())),
+        Err(crate::commands::CommandError::NotFound) => {
+            if let Some(name) = requested_command_name(text)
+                && let Some(diagnostic) = matching_command_diagnostic(&registry, name, None)
+            {
+                return Err(command_diagnostic_error(name, diagnostic));
+            }
+            return Err(CliError("command is not available".to_owned()));
+        }
+        Err(error) => return Err(CliError(error.to_string())),
+    };
     if invocation.entry.kind == crate::commands::CommandKind::BuiltIn {
         return Err(CliError(format!(
             "built-in command /{} is not supported by seat send; use /help for available CLI operations",
@@ -398,6 +415,45 @@ pub(super) async fn message_for_send(
                 text: expanded.original_message,
             },
         ],
+    ))
+}
+
+fn requested_command_name(text: &str) -> Option<&str> {
+    text.trim_start()
+        .strip_prefix('/')?
+        .split_whitespace()
+        .next()
+}
+
+fn matching_command_diagnostic<'a>(
+    registry: &'a crate::commands::CommandRegistry,
+    name: &str,
+    source: Option<&Path>,
+) -> Option<&'a crate::commands::CommandDiagnostic> {
+    registry.diagnostics().iter().find(|diagnostic| {
+        diagnostic.kind == crate::commands::CommandDiagnosticKind::Definition
+            && diagnostic
+                .source
+                .parent()
+                .and_then(Path::file_name)
+                .is_some_and(|directory| directory == "commands")
+            && diagnostic
+                .source
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .is_some_and(|stem| stem.eq_ignore_ascii_case(name))
+            && source.is_none_or(|source| diagnostic.source.as_path() == source)
+    })
+}
+
+fn command_diagnostic_error(
+    name: &str,
+    diagnostic: &crate::commands::CommandDiagnostic,
+) -> CliError {
+    CliError(format!(
+        "command /{name} is unavailable: {}: {}",
+        diagnostic.source.display(),
+        diagnostic.message
     ))
 }
 
