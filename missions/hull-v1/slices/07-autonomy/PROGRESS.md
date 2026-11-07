@@ -20,6 +20,10 @@ This short, actively observed exercise is not the required real away period. It 
 
 A one-off routine was created before Away, then the scratch app was left unattended from 17:15 to 17:19 UTC. The stored occurrence started at 17:18:03 and completed at 17:18:09. Its Haiku 5.5 transcript records two successful shell calls writing and verifying `away-note.txt`; the file contained `Hello from the project! Greetings and welcome.` The return briefing listed `Write away-note.txt greeting` as completed with one evidence item, consistent with the occurrence and file. The assistant did not explain the wording despite the request. Provider-reported usage was 35,408 input and 674 output tokens, with no cost reported; the visible briefing did not include that usage or shell details.
 
+### Briefing reopen and empty return
+
+On 7 Nov at 17:39 UTC, restarted the shared dev app with the same scratch data. It did not automatically open the previous briefing. The Briefing control reopened the 17:15 to 17:19 interval and its completed `away-note.txt` row. After Done, switched Away on at 17:40:07 and off at 17:40:19 without starting work. The app stayed on the prior destination rather than opening a briefing. Explicitly opening Briefing showed the new interval and “Nothing to show from your time away.” The shared binary had been rebuilt at 17:36 UTC; its exact source SHA was not established. This did not test draft preservation, failed reads or concurrent activity.
+
 This proves one unattended scheduled shell task and its high-level briefing, not the entire acceptance contract. There was no blocked decision to self-answer and no configured MCP operation or broad consequence-category exercise. The box remains open.
 
 ## Next
