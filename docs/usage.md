@@ -1,6 +1,6 @@
 # Using Hull
 
-Hull is pre-alpha software. Screens and workflows are still changing, so treat the details here as a guide to the current build rather than a promise that every path is complete.
+Hull is alpha software. Screens and workflows are still changing, so treat the details here as a guide to the current build rather than a promise that every path is complete.
 
 ## Current V2 status
 
@@ -12,7 +12,7 @@ Some Runtime and Store pieces are implemented, but no V2 slice has passed accept
 
 ## Everyday app use
 
-Open a project folder and connect a provider before sending work. Press **⌘N** to describe a task, **⌘K** to find seats and actions, and use Inbox to answer questions from seats. These shared-dev screenshots show UI states, not live model output; the Inbox uses seeded example questions.
+Open a project folder and connect a provider before sending work. Press **⌘N** to describe a task, **⌘K** to find seats and actions, and use Inbox to answer questions from seats. The README images are captures from the shared dev app using demo or seeded data, not live model output or real project data. Inbox examples are seeded.
 
 ![The command palette showing the Settings action in a fresh app.](../assets/readme/palette.webp)
 
@@ -177,18 +177,18 @@ Unattended Runtime work is **unlimited by default**. To opt a seat into a cap, r
 
 ## The `hull` CLI
 
-Set `HULL_DATA_DIR` to point the CLI at another data directory. Commands:
+The CLI and desktop app use the same Hull data by default. On macOS, the default data directory is `~/Library/Application Support/Hull`. Set `HULL_DATA_DIR` to use another directory for CLI commands. The desktop app does not read that environment variable. If you launched the app with `--data-dir PATH`, set `HULL_DATA_DIR=PATH` for the CLI to use that same scratch data.
 
-- `hull run` starts the headless runtime. `hull -p [-v] PROMPT [--output-format stream-json]` runs one prompt.
-- `hull status`, `hull seats` and `hull projects` list state. Add `--json` for machine output.
-- `hull seat SEAT_ID transcript` reads seat history; `hull seat SEAT_ID send` messages a seat. `send` takes `--route`, `--source`, `--effort` and `--max-output-tokens`. Use `hull seat SEAT_ID send /undo` to roll back the seat's latest retained project-file changes.
+- `hull auth login openai` or `hull auth login anthropic` starts sign-in for a configured provider. Add `--route ID` when that provider has more than one route. `hull auth logout PROVIDER [--route ID]` signs out of a route.
+- `hull auth status` reports local credential-reference metadata. `hull auth status --check` reads the saved OAuth session from macOS Keychain and may trigger a Keychain authorization prompt. Neither command sends a model request or verifies provider connectivity.
+- `hull -p PROMPT` runs one prompt through the default provider route, prints the response, and saves the run and transcript in Hull's data. This can create a CLI seat. Add `-v` to include tool calls, or `--output-format stream-json` for structured streaming events. For example: `hull -p "hi"`.
+- `hull run` starts the headless runtime. Press Ctrl-C in that terminal to stop it. `--idle-after-seconds N` sets an optional idle stop.
+- `hull status`, `hull seats` and `hull projects` list state. Add `--json` for machine-readable output.
+- `hull seat SEAT_ID transcript` reads one page from the active run or latest run, not the seat's full history. Pass the returned `next_cursor` unchanged with `--cursor` to read the next page.
+- `hull seat SEAT_ID send TEXT` sends a message. Optional flags include `--route ID`, `--source FILE`, `--effort LEVEL` and `--max-output-tokens N`. `hull seat SEAT_ID send /undo` rolls back the seat's latest retained project-file changes. `hull seat SEAT_ID turn-limit N|unlimited|default` changes its unattended turn limit.
 - `hull work create [--seat ID] [--project ID] PROMPT`, `hull work list` and `hull work status TASK_ID` manage work.
 - `hull inbox` lists decisions. `hull inbox answer DECISION OPTION [RESPONSE]` answers one.
-- `hull voice install` downloads the Parakeet v3 int8 dictation model (CC BY 4.0).
-
-## Headless CLI stop
-
-Press Ctrl-C in the `hull run` terminal to stop the headless CLI process. There is no `hull seat SEAT_ID stop` command for controlling work in a separate Hull process.
+- `hull voice install` explicitly downloads the Parakeet v3 int8 dictation model (CC BY 4.0). Hull does not install this model automatically.
 
 ## Related
 
