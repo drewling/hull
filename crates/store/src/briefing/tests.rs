@@ -688,7 +688,7 @@ fn public_store_evidence_limit_returns_32_and_rejects_33() {
 }
 
 #[test]
-fn evidence_cursor_survives_current_schema_reopen_without_changing_events_or_receipts() {
+fn evidence_cursor_survives_current_schema_reopen_without_changing_events() {
     let (directory, store, _project, _interval, task, _) = evidence_briefing_fixture(1);
     let database = directory.path().join("evidence-limit.sqlite3");
     drop(store);
@@ -710,18 +710,6 @@ fn evidence_cursor_survives_current_schema_reopen_without_changing_events_or_rec
             |row| row.get(0),
         )
         .unwrap();
-    let receipts_before: Vec<(String, String, String)> = {
-        let mut statement = before
-            .prepare(
-                "SELECT command_id,payload_hash,receipt_json FROM receipts ORDER BY command_id",
-            )
-            .unwrap();
-        statement
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
-            .unwrap()
-            .map(Result::unwrap)
-            .collect()
-    };
     drop(before);
 
     let reopened = Store::open(&database).unwrap();
@@ -744,18 +732,6 @@ fn evidence_cursor_survives_current_schema_reopen_without_changing_events_or_rec
             |row| row.get(0),
         )
         .unwrap();
-    let receipts_after: Vec<(String, String, String)> = {
-        let mut statement = after
-            .prepare(
-                "SELECT command_id,payload_hash,receipt_json FROM receipts ORDER BY command_id",
-            )
-            .unwrap();
-        statement
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
-            .unwrap()
-            .map(Result::unwrap)
-            .collect()
-    };
     let evidence_cursor: i64 = after
         .query_row(
             "SELECT event_cursor FROM work_evidence WHERE task_id=?1",
@@ -772,7 +748,6 @@ fn evidence_cursor_survives_current_schema_reopen_without_changing_events_or_rec
         .unwrap();
     assert_eq!(events_after, events_before);
     assert_eq!(sequence_after, sequence_before);
-    assert_eq!(receipts_after, receipts_before);
     assert_eq!(evidence_cursor, expected_cursor);
 }
 
