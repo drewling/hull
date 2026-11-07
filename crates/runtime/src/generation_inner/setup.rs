@@ -4,10 +4,10 @@ use crate::{
 };
 use hull_core::{OwnerFence, ProjectId, ToolSchema};
 
-pub(super) async fn prepare(
+async fn prepare_session_start(
     runtime: &Runtime,
     activation: &mut generation_activation::GenerationActivation,
-) -> Result<(Option<String>, Option<RuntimeError>), RuntimeError> {
+) -> Result<(), RuntimeError> {
     let operation_ref = activation.scope.project();
     let prior_hook_calls = hook_runtime::hook_audit_call_ids(&activation.transcript_history);
     let hooks_already_ran = !prior_hook_calls.is_empty();
@@ -55,6 +55,16 @@ pub(super) async fn prepare(
             .await?;
         activation.transcript_history.push(notice);
     }
+
+    Ok(())
+}
+
+pub(super) async fn prepare(
+    runtime: &Runtime,
+    activation: &mut generation_activation::GenerationActivation,
+) -> Result<(Option<String>, Option<RuntimeError>), RuntimeError> {
+    let operation_ref = activation.scope.project();
+    prepare_session_start(runtime, activation).await?;
 
     let mut prompt_veto = None;
     let mut pre_dispatch_error = None;
