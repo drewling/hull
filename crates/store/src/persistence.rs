@@ -15,8 +15,8 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error if the coordinator lock remains held for 500 ms, the linked `SQLite`
-    /// version or durability settings are unsupported, the schema belongs to another Hull
-    /// version, or opening the database fails.
+    /// version or durability settings are unsupported, a mismatched database cannot be safely
+    /// identified as the Hull Store in its data directory, or opening the database fails.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, StoreError> {
         Self::open_with_lock_wait(path, COORDINATOR_LOCK_WAIT)
     }
@@ -30,8 +30,9 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::CoordinatorAlreadyRunning`] if the lock remains held for `lock_wait`,
-    /// the linked `SQLite` version or durability settings are unsupported, the schema belongs to
-    /// another Hull version, or opening the database fails.
+    /// the linked `SQLite` version or durability settings are unsupported, a mismatched database
+    /// cannot be safely identified as the Hull Store in its data directory, or opening the database
+    /// fails.
     pub fn open_with_lock_wait(
         path: impl AsRef<Path>,
         lock_wait: Duration,
@@ -59,6 +60,24 @@ impl Store {
                 found: rusqlite::version().to_owned(),
             });
         }
+        let schema_version: i64 =
+            connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if schema_version != 0 && schema_version != CURRENT_SCHEMA_VERSION {
+            if !is_hull_store(&connection, schema_version)? {
+                return Err(StoreError::SchemaVersionMismatch);
+            }
+
+            let database_path = hull_database_path_in_data_directory(&path)?;
+            connection
+                .close()
+                .map_err(|(_, error)| StoreError::Sqlite(error))?;
+            remove_if_present(&sqlite_sidecar_path(&database_path, "-wal"))?;
+            remove_if_present(&sqlite_sidecar_path(&database_path, "-shm"))?;
+            std::fs::remove_file(&database_path)?;
+
+            connection = Connection::open(&path)?;
+            connection.busy_timeout(BUSY_TIMEOUT)?;
+        }
         connection.pragma_update(None, "foreign_keys", "ON")?;
         let foreign_keys: i64 =
             connection.pragma_query_value(None, "foreign_keys", |row| row.get(0))?;
@@ -84,6 +103,71 @@ impl Store {
                 _coordinator_lock: lock,
             }),
         })
+    }
+}
+
+const HULL_LEAD_SCHEMA_VERSION: i64 = 57;
+
+fn is_hull_store(connection: &Connection, schema_version: i64) -> Result<bool, StoreError> {
+    // Schema v57 introduced Hull's stable, project-free lead row. Older databases have no
+    // persisted Hull-specific identity, so their table names and user_version are insufficient.
+    if schema_version < HULL_LEAD_SCHEMA_VERSION {
+        return Ok(false);
+    }
+
+    let required_columns: &[(&str, &[&str])] = &[
+        ("events", &["cursor", "event_id", "project_id", "payload"]),
+        ("projects", &["id", "name"]),
+        ("receipts", &["command_id", "payload_hash", "receipt_json"]),
+        ("seats", &["id", "project_id", "name", "role", "created_at"]),
+    ];
+    for &(table, required) in required_columns {
+        let mut statement = connection.prepare(&format!("PRAGMA table_info({table})"))?;
+        let columns = statement
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<Result<Vec<_>, _>>()?;
+        if !required
+            .iter()
+            .all(|required| columns.iter().any(|column| column.as_str() == *required))
+        {
+            return Ok(false);
+        }
+    }
+    let hull_lead_exists: bool = connection.query_row(
+        "SELECT EXISTS(
+            SELECT 1 FROM seats
+            WHERE id=?1 AND project_id IS NULL AND name='Hull' AND role='lead'
+        )",
+        [hull_core::SeatId::HULL_LEAD.to_string()],
+        |row| row.get(0),
+    )?;
+    Ok(hull_lead_exists)
+}
+
+fn hull_database_path_in_data_directory(path: &Path) -> Result<PathBuf, StoreError> {
+    let database_path = canonical_database_path(path, 0)?;
+    let requested_directory = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let data_directory = std::fs::canonicalize(requested_directory)?;
+    if database_path.parent() != Some(data_directory.as_path()) {
+        return Err(StoreError::SchemaVersionMismatch);
+    }
+    Ok(database_path)
+}
+
+fn sqlite_sidecar_path(database_path: &Path, suffix: &str) -> PathBuf {
+    let mut path = database_path.as_os_str().to_os_string();
+    path.push(suffix);
+    PathBuf::from(path)
+}
+
+fn remove_if_present(path: &Path) -> Result<(), StoreError> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -218,12 +302,22 @@ mod tests {
     }
 
     #[test]
-    fn open_rejects_a_store_from_another_hull_version() {
+    fn open_does_not_remove_an_unrecognized_database_with_hull_table_names() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("old-store.sqlite3");
         let connection = Connection::open(&path).unwrap();
         connection
-            .pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION + 1)
+            .execute_batch(
+                "CREATE TABLE events(cursor INTEGER, event_id TEXT, project_id TEXT, payload TEXT);
+                 CREATE TABLE projects(id TEXT, name TEXT);
+                 CREATE TABLE receipts(command_id TEXT, payload_hash TEXT, receipt_json TEXT);
+                 CREATE TABLE seats(id TEXT, project_id TEXT, name TEXT, role TEXT, created_at TEXT);
+                 CREATE TABLE preserved_data(value TEXT NOT NULL);
+                 INSERT INTO preserved_data VALUES('keep');",
+            )
+            .unwrap();
+        connection
+            .pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION - 1)
             .unwrap();
         drop(connection);
 
@@ -232,7 +326,7 @@ mod tests {
         };
         assert_eq!(
             error.to_string(),
-            "This data folder was created by a different Hull version. Use a matching version or choose another data folder."
+            "Hull could not safely open this data folder. Its contents were not changed."
         );
         assert!(matches!(error, StoreError::SchemaVersionMismatch));
 
@@ -240,7 +334,45 @@ mod tests {
         let version: i64 = connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, CURRENT_SCHEMA_VERSION + 1);
+        let marker: String = connection
+            .query_row("SELECT value FROM preserved_data", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, CURRENT_SCHEMA_VERSION - 1);
+        assert_eq!(marker, "keep");
+    }
+
+    #[test]
+    fn opening_a_mismatched_hull_store_recreates_only_the_store() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("hull.sqlite3");
+        let unrelated_path = directory.path().join("keep.txt");
+        std::fs::write(&unrelated_path, "keep").unwrap();
+        let project = hull_core::ProjectId::new();
+        let store = Store::open(&path).unwrap();
+        store
+            .create_project(hull_core::CommandId::new(), project, "Old project")
+            .unwrap();
+        drop(store);
+
+        let connection = Connection::open(&path).unwrap();
+        connection
+            .pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION - 1)
+            .unwrap();
+        drop(connection);
+
+        let store = Store::open(&path).unwrap();
+        let connection = Connection::open(&path).unwrap();
+        let version: i64 = connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        let project_count: i64 = connection
+            .query_row("SELECT COUNT(*) FROM projects", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, CURRENT_SCHEMA_VERSION);
+        assert_eq!(project_count, 0);
+        assert_eq!(std::fs::read_to_string(unrelated_path).unwrap(), "keep");
+        drop(connection);
+        drop(store);
     }
 
     #[test]
@@ -302,7 +434,7 @@ mod tests {
     }
 
     #[test]
-    fn opening_v56_store_rejects_old_schema_without_modifying_it() {
+    fn opening_unrecognized_v56_database_preserves_its_contents() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("v56.sqlite3");
         create_old_schema_fixture(&path);

@@ -145,8 +145,8 @@ pub enum SeatControlOutcome {
     Released,
 }
 
-/// Observed control state. Only desired policy, revision, and held count are Store-owned;
-/// effectiveness and execution/quiescence are Runtime observations, not authority grants.
+/// Observed control state. Desired policy and revision are Store-owned; effectiveness and
+/// execution/quiescence are Runtime observations, not authority grants.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SeatDeliveryControl {
     pub desired_policy: ViewAvailability<DeliveryPolicy>,
@@ -154,7 +154,6 @@ pub struct SeatDeliveryControl {
     pub execution: ExecutionState,
     pub quiescence: QuiescenceState,
     pub control_revision: ViewAvailability<u64>,
-    pub held_delivery_count: ViewAvailability<u64>,
     pub reason: Option<SeatControlReason>,
 }
 
