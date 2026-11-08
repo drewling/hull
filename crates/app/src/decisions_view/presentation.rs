@@ -126,7 +126,11 @@ impl DecisionsView {
                             })
                             .disabled(self.state.answer_in_flight)
                             .on_click(cx.listener(move |this, _, _, cx| {
+                                if this.state.filter == filter || this.state.answer_in_flight {
+                                    return;
+                                }
                                 this.state.change_filter(filter);
+                                this.close_detail();
                                 this.confirmation = None;
                                 this.reload(false, cx);
                             })),

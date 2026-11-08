@@ -113,6 +113,9 @@ impl Default for InboxState {
 }
 impl InboxState {
     pub fn change_filter(&mut self, filter: DecisionInboxFilter) {
+        if self.filter != filter {
+            self.select(None);
+        }
         self.filter = filter;
         self.answer_confirmation = None;
     }
