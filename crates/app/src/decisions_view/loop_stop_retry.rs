@@ -114,7 +114,7 @@ impl DecisionsView {
                 let retry = &mut this.loop_stop_retry;
                 retry.in_flight = None;
                 match result {
-                    Ok(_) => {
+                    Ok(()) => {
                         retry.admitted.insert(decision);
                         retry.links.remove(&decision);
                         retry.requests.remove(&decision);

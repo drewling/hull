@@ -433,7 +433,6 @@ async fn cli_send_rejects_paused_seat_without_held_artifact() {
                 CommandId::new(),
                 project,
                 seat,
-                None,
                 0,
                 DeliveryPolicy::Paused,
             )
