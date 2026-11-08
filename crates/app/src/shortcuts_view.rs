@@ -670,7 +670,7 @@ fn render_no_shortcut_matches(
         .child(
             div()
                 .text_color(theme.text_muted)
-                .child(format!("No shortcuts match \"{query}\".")),
+                .child(format!("No shortcuts match “{query}”.")),
         )
         .child(
             Button::new("clear-shortcut-filter")
