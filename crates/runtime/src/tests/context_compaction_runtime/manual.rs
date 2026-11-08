@@ -2,7 +2,7 @@ use super::*;
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
-async fn explicit_compaction_saves_summary_and_projects_transcript_history() {
+async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
     let root = tempfile::tempdir().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
     let observed_requests = Arc::new(Mutex::new(Vec::new()));
@@ -160,6 +160,14 @@ async fn explicit_compaction_saves_summary_and_projects_transcript_history() {
         })
         .await
         .unwrap();
+    assert_eq!(
+        runtime
+            .clear_transcript_context(project, seat, CommandId::new())
+            .await
+            .unwrap_err()
+            .to_string(),
+        "Wait for the run to finish, then clear"
+    );
     let source_history = [
         "The migration must remain reversible.",
         "The team chose a staged cutover.",
@@ -398,6 +406,88 @@ async fn explicit_compaction_saves_summary_and_projects_transcript_history() {
                 }), "tool result must follow its matching tool call");
             }
         }
+    }
+    let durable_transcript = runtime.load_transcript_history(run).await.unwrap();
+    runtime
+        .clear_transcript_context(project, seat, CommandId::new())
+        .await
+        .unwrap();
+    assert_eq!(
+        runtime
+            .load_completed_chat_history(project, seat, task)
+            .await
+            .unwrap(),
+        Vec::new()
+    );
+    assert_eq!(
+        runtime.load_transcript_history(run).await.unwrap(),
+        durable_transcript
+    );
+    let compact_after_clear = CompactContextInput {
+        command_id: CommandId::new(),
+        project,
+        seat,
+        route: RouteId::from("scripted-route"),
+        what_to_keep: None,
+        effort: None,
+        max_output_tokens: None,
+        cancellation: CancellationToken::new(),
+    };
+    assert!(matches!(
+        runtime.compact_context(compact_after_clear).await,
+        Err(RuntimeError::ContextCompactionUnavailable)
+    ));
+    let after_clear = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "A fresh request after clearing context".into(),
+        }],
+    );
+    runtime
+        .submit(RuntimeCommand::Generate {
+            command_id: CommandId::new(),
+            run: RunId::new(),
+            attempt: AttemptId::new(),
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            owner: seat,
+            route: RouteId::from("scripted-route"),
+            route_source: SourceRevision::new(
+                ProjectRelativePath::new("instructions.md").unwrap(),
+                ContentHash::sha256(b"instructions"),
+            ),
+            messages: vec![after_clear],
+            effort: None,
+            max_output_tokens: Some(32),
+        })
+        .await
+        .unwrap();
+    let requests = observed_requests.lock().unwrap().clone();
+    assert_eq!(
+        requests.len(),
+        3,
+        "compaction after clear does not call provider"
+    );
+    let after_clear_request = &requests[2];
+    assert!(after_clear_request.iter().any(|message| {
+        message.content().iter().any(|block| {
+            matches!(block, ContentBlock::Text { text } if text.contains("A fresh request after clearing context"))
+        })
+    }));
+    for old_context in [
+        "Authored compact intent",
+        "Earlier completed run transcript",
+        "Continue after the saved checkpoint",
+    ] {
+        assert!(
+            !after_clear_request.iter().any(|message| {
+                message.content().iter().any(|block| {
+                matches!(block, ContentBlock::Text { text } if text.contains(old_context))
+            })
+            }),
+            "cleared context was reintroduced by /compact: {old_context}"
+        );
     }
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

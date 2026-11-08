@@ -1,8 +1,9 @@
 use super::{
-    ArtifactRef, AttemptId, ProjectId, RunId, SeatId, Store, StoreError, Timestamp,
-    TranscriptRecord, is_queue_less_execution_task, parse_id, validate_project_seat,
+    Actor, AggregateId, ArtifactRef, AttemptId, CommandId, DomainEvent, ProjectId, RunId, SeatId,
+    Store, StoreError, Timestamp, TranscriptRecord, append_event, is_queue_less_execution_task,
+    next_aggregate_version, parse_id, validate_project_seat,
 };
-use hull_core::{AttemptRouteSnapshot, TaskId};
+use hull_core::{AttemptRouteSnapshot, Scope, TaskId};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
 #[cfg(test)]
@@ -12,6 +13,7 @@ mod tests;
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChatHistorySource {
     input: ArtifactRef,
+    input_run: RunId,
     transcripts: Vec<TranscriptRecord>,
 }
 
@@ -19,6 +21,11 @@ impl ChatHistorySource {
     #[must_use]
     pub fn input(&self) -> &ArtifactRef {
         &self.input
+    }
+
+    #[must_use]
+    pub fn input_run(&self) -> RunId {
+        self.input_run
     }
 
     #[must_use]
@@ -65,6 +72,59 @@ impl ManualCompactionSource {
 }
 
 impl Store {
+    /// Persists a clear boundary at the latest transcript message for an idle seat.
+    ///
+    /// # Errors
+    /// Returns an error when the seat is active or controlled, or persisted state is malformed.
+    pub fn clear_transcript_context(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+        command_id: CommandId,
+    ) -> Result<(), StoreError> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            validate_project_seat(&transaction, project, seat)?;
+            if seat_has_active_run(&transaction, project, seat)? {
+                return Err(StoreError::InvalidTransition);
+            }
+            let latest: Option<(String, i64)> = transaction
+                .query_row(
+                    "SELECT r.id,COALESCE(MAX(t.sequence),0)
+                       FROM runs r
+                       LEFT JOIN transcripts t ON t.run_id=r.id
+                      WHERE r.project_id=?1 AND r.owner_seat=?2
+                      GROUP BY r.id
+                      ORDER BY r.rowid DESC LIMIT 1",
+                    params![project.to_string(), seat.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            if let Some((run, sequence)) = latest {
+                append_event(
+                    &transaction,
+                    &Scope::new(project, None, None).map_err(|source| {
+                        StoreError::caused(StoreError::MalformedRecord, source)
+                    })?,
+                    AggregateId::Seat(seat),
+                    next_aggregate_version(&transaction, "seat", &seat.to_string())?,
+                    command_id,
+                    Actor::User,
+                    DomainEvent::TranscriptContextCleared {
+                        seat,
+                        run: parse_id::<RunId>(&run)?,
+                        sequence: u64::try_from(sequence).map_err(|source| {
+                            StoreError::caused(StoreError::MalformedRecord, source)
+                        })?,
+                    },
+                )?;
+            }
+            transaction.commit()?;
+            Ok(())
+        })
+    }
+
     /// Returns completed queue-less chat history sources when the current task is also queue-less.
     ///
     /// # Errors
@@ -110,16 +170,11 @@ impl Store {
         now: Timestamp,
     ) -> Result<ManualCompactionSource, StoreError> {
         self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             validate_project_seat(&transaction, project, seat)?;
             super::seat_view::ensure_automatic_admission(&transaction, project, seat, now)?;
-            let active: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM runs WHERE project_id=?1 AND owner_seat=?2 AND state IN ('running','uncertain'))
-                 OR EXISTS(SELECT 1 FROM attempts a JOIN runs r ON r.id=a.run_id WHERE r.project_id=?1 AND a.owner_seat=?2 AND a.state='running')",
-                params![project.to_string(), seat.to_string()],
-                |row| row.get(0),
-            )?;
-            if active {
+            if seat_has_active_run(&transaction, project, seat)? {
                 return Err(StoreError::InvalidTransition);
             }
             let latest: Option<(String, String, String)> = transaction
@@ -141,7 +196,8 @@ impl Store {
             let source_attempt = parse_id::<AttemptId>(&attempt_id)?;
             let source_attempt_route = serde_json::from_str(&route_json)?;
             let transcript_records = load_transcripts(&transaction, source_run)?;
-            let chat_history_sources = load_completed_chat_history_sources(&transaction, project, seat)?;
+            let chat_history_sources =
+                load_completed_chat_history_sources(&transaction, project, seat)?;
             transaction.commit()?;
             Ok(ManualCompactionSource {
                 source_run,
@@ -152,6 +208,21 @@ impl Store {
             })
         })
     }
+}
+
+fn seat_has_active_run(
+    transaction: &rusqlite::Transaction<'_>,
+    project: ProjectId,
+    seat: SeatId,
+) -> Result<bool, StoreError> {
+    transaction
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM runs WHERE project_id=?1 AND owner_seat=?2 AND state IN ('running','uncertain'))
+             OR EXISTS(SELECT 1 FROM attempts a JOIN runs r ON r.id=a.run_id WHERE r.project_id=?1 AND a.owner_seat=?2 AND a.state='running')",
+            params![project.to_string(), seat.to_string()],
+            |row| row.get(0),
+        )
+        .map_err(StoreError::from)
 }
 
 fn load_completed_chat_history_sources(
@@ -195,6 +266,7 @@ fn load_completed_chat_history_sources(
             task_sources.insert(task, source_index);
             sources.push(ChatHistorySource {
                 input: serde_json::from_str(&artifact_json).map_err(StoreError::from)?,
+                input_run: run,
                 transcripts,
             });
         }
