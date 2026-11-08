@@ -232,6 +232,9 @@ pub(crate) struct ComposerPillProps {
     pub error: Option<String>,
     pub notice: Option<String>,
     pub send_disabled_reason: Option<String>,
+    pub stop_active: bool,
+    pub stop_disabled: bool,
+    pub editor_disabled: bool,
     pub progress: Option<String>,
     pub sending: bool,
     pub model_picker_enabled: bool,
@@ -788,7 +791,9 @@ impl ComposerPill {
         let send_handler = (!presentation.send_disabled)
             .then(|| self.handlers.send.clone())
             .flatten();
-        let tooltip = if self.props.send_label == "Send work"
+        let tooltip = if self.props.stop_active {
+            "Stop (Esc)".to_owned()
+        } else if self.props.send_label == "Send work"
             && self.rendered_voice_state() == VoiceControlState::Recording
         {
             "Stop recording first".to_owned()
@@ -802,7 +807,9 @@ impl ComposerPill {
             .accessibility_id(id)
             .accessibility_label(presentation.send_accessibility_label.clone())
             .tooltip(tooltip)
-            .child(if self.props.sending {
+            .child(if self.props.stop_active {
+                Icon::new(IconName::Square).into_any_element()
+            } else if self.props.sending {
                 hull_spinner_inked(HULL_SPINNER_INLINE_SIZE, theme, send_text, send_text)
                     .into_any_element()
             } else {
@@ -839,7 +846,9 @@ impl ComposerPill {
         if self.props.send_label == "Send work" {
             return;
         }
-        presentation.send_accessibility_label = if self.props.sending {
+        presentation.send_accessibility_label = if self.props.stop_active {
+            "Stop response".to_owned()
+        } else if self.props.sending {
             format!("Sending {}", self.props.send_label.to_lowercase())
         } else if let Some(reason) = self.props.send_disabled_reason.as_deref() {
             format!("{} unavailable: {reason}", self.props.send_label)
@@ -1488,7 +1497,7 @@ impl ComposerPill {
                 Textarea::new(&self.props.editor)
                     .appearance(false)
                     .bordered(false)
-                    .disabled(self.props.sending || voice_busy)
+                    .disabled(self.props.editor_disabled || voice_busy)
                     .bg(gpui::transparent_black())
                     .h(editor_height)
                     .w_full()
@@ -1565,6 +1574,9 @@ impl RenderOnce for ComposerPill {
             self.handlers.send.is_some(),
             self.props.send_disabled_reason.as_deref(),
         );
+        if self.props.stop_active {
+            presentation.send_disabled = self.props.stop_disabled || self.handlers.send.is_none();
+        }
         self.configure_send_accessibility_label(&ask, &mut presentation);
         let editor_height =
             px(std::iter::repeat_n(LINE_HEIGHT, presentation.lines).sum::<f32>() + 12.0);
