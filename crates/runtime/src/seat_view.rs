@@ -40,8 +40,8 @@ pub struct TranscriptMessageBlock {
     pub committed_at: Option<Timestamp>,
 }
 
-/// Remove repeated hook-configuration warnings from a transcript projection while keeping the
-/// durable blocks and non-configuration hook failures intact.
+/// Filter repeated hook-configuration warnings from a transcript projection without mutating
+/// stored messages or hiding non-configuration hook failures.
 pub fn transcript_blocks_without_repeated_hook_configuration_diagnostics<'a>(
     existing_messages: impl IntoIterator<Item = &'a Message>,
     blocks: Vec<TranscriptMessageBlock>,
