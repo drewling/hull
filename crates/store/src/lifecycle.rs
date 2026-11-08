@@ -120,12 +120,12 @@ pub(super) fn has_lifecycle_blockers(
 }
 
 impl Store {
-    /// Applies lifecycle state with snapshot, control, and lifecycle revision checks in one write transaction.
+    /// Applies lifecycle state with snapshot and lifecycle revision checks in one write transaction.
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::RevisionConflict`] for stale lifecycle, event-cursor, or control
-    /// revisions; [`StoreError::LifecycleBlocked`] when dormancy has active blockers; or a
+    /// Returns [`StoreError::RevisionConflict`] for stale lifecycle or event-cursor revisions;
+    /// [`StoreError::LifecycleBlocked`] when dormancy has active blockers; or a
     /// serialization or database error.
     #[allow(clippy::needless_pass_by_value, clippy::too_many_arguments)]
     pub fn set_seat_lifecycle_checked(
@@ -203,20 +203,6 @@ impl Store {
                 return Err(StoreError::RevisionConflict);
             }
             if current_cursor(&transaction)? != preconditions.expected_snapshot_cursor {
-                return Err(StoreError::RevisionConflict);
-            }
-            let control_revision: Option<i64> = transaction
-                .query_row(
-                    "SELECT control_revision FROM human_control_state WHERE project_id=?1 AND seat_id=?2",
-                    params![project.to_string(), seat.to_string()],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            let control_revision = control_revision
-                .map(|revision| u64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source)))
-                .transpose()?
-                .unwrap_or(0);
-            if control_revision != preconditions.expected_control_revision {
                 return Err(StoreError::RevisionConflict);
             }
             if state == SeatLifecycleState::Dormant

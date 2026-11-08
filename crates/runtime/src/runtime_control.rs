@@ -104,10 +104,6 @@ impl Runtime {
             IdleDecision::Dormant => SeatLifecycleState::Dormant,
         };
         let expected_revision = snapshot.seat.as_ref().map_or(0, |record| record.revision);
-        let expected_control_revision = snapshot
-            .human_control_lease
-            .as_ref()
-            .map_or(0, |record| record.control_revision);
         if snapshot.seat.as_ref().is_some_and(|record| {
             record.state == state
                 && record.source_revision == source_revision
@@ -117,7 +113,6 @@ impl Runtime {
         }
         let preconditions = LifecyclePreconditions {
             expected_snapshot_cursor: snapshot.cursor,
-            expected_control_revision,
             now,
         };
         self.store_call(move |store| {
