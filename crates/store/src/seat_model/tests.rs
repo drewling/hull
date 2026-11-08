@@ -21,7 +21,7 @@ fn route_identifier_rejects_empty_control_and_unbounded_values() {
 }
 
 #[test]
-fn idle_selection_persists_after_reopen() {
+fn repeating_current_idle_selection_is_applied_and_persists() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let project = ProjectId::new();
@@ -53,10 +53,70 @@ fn idle_selection_persists_after_reopen() {
     assert_eq!(first.current, SeatModelTarget::Explicit(target.clone()));
     assert_eq!(first.pending, None);
     assert_eq!(first.outcome, Some(SeatModelSelectionOutcome::Applied));
+
+    let repeated = store
+        .request_seat_model_change(
+            CommandId::new(),
+            project,
+            seat,
+            first.revision,
+            SeatModelTarget::Explicit(target),
+        )
+        .unwrap();
+    assert_eq!(repeated.revision, 2);
+    assert_eq!(repeated.current, first.current);
+    assert_eq!(repeated.pending, None);
+    assert_eq!(repeated.outcome, Some(SeatModelSelectionOutcome::Applied));
     drop(store);
 
     let reopened = Store::open(&database).unwrap();
-    assert_eq!(reopened.seat_model_selection(project, seat).unwrap(), first);
+    assert_eq!(
+        reopened.seat_model_selection(project, seat).unwrap(),
+        repeated
+    );
+}
+
+#[test]
+fn selecting_current_route_clears_pending_route() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("clear-pending.sqlite3")).unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    store
+        .create_project(CommandId::new(), project, "Clear pending model")
+        .unwrap();
+    store
+        .create_seat(CommandId::new(), project, seat, "Worker", "worker")
+        .unwrap();
+
+    let current = SeatModelTarget::Explicit(route("current"));
+    let pending_target = SeatModelTarget::Explicit(route("pending"));
+    let selected = store
+        .request_seat_model_change(CommandId::new(), project, seat, 0, current.clone())
+        .unwrap();
+    create_running_test_run(&store, project, seat);
+    let pending = store
+        .request_seat_model_change(
+            CommandId::new(),
+            project,
+            seat,
+            selected.revision,
+            pending_target,
+        )
+        .unwrap();
+
+    let cleared = store
+        .request_seat_model_change(
+            CommandId::new(),
+            project,
+            seat,
+            pending.revision,
+            current.clone(),
+        )
+        .unwrap();
+    assert_eq!(cleared.current, current);
+    assert_eq!(cleared.pending, None);
+    assert_eq!(cleared.outcome, Some(SeatModelSelectionOutcome::Cleared));
 }
 
 #[test]
