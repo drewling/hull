@@ -23,7 +23,6 @@ pub(super) fn expand_registered_prompt_command(
 
     let invocation = match registry.parse(original_message) {
         Ok(Some(invocation)) => invocation,
-        Ok(None) | Err(CommandError::NotFound) => return Ok(None),
         Err(CommandError::InvalidArguments)
             if registry
                 .matching_entry(original_message)
@@ -34,7 +33,7 @@ pub(super) fn expand_registered_prompt_command(
                     .to_owned(),
             );
         }
-        Err(_) => return Ok(None),
+        Ok(None) | Err(_) => return Ok(None),
     };
     if invocation.entry.kind == CommandKind::BuiltIn {
         return Ok(None);
