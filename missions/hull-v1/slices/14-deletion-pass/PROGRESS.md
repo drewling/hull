@@ -6,4 +6,5 @@ Status: active.
   - [x] Runtime: remove the unused owner-lease duration constants; keep seat-control request/acquire/release and `ControlLease` behavior.
 - [x] Runtime command results to unit (core-impl-3, PR #2208).
 - [x] Runtime host-config startup and provider-connection paths derive route settings through one `HostProviderRoutes` conversion, removing duplicate helpers (core-runtime-split, PR #2230). [Slice 14 SPEC](SPEC.md).
+- [x] Runtime manual and automatic compaction append summaries through the shared transcript persistence helper, removing a duplicate wrapper (core-runtime-split). [Slice 14 SPEC](SPEC.md).
 - [x] Remove dead seat-generation comparisons from shell project-event and render invalidation (core-impl-3). [Slice 14 SPEC](SPEC.md).

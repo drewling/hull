@@ -379,7 +379,7 @@ impl Runtime {
                                 provider_error = Some(RuntimeError::ContextWindowExceeded);
                                 break 'generation_turns;
                             }
-                            let persist_result = self.persist_manual_compaction_summary(
+                            let persist_result = self.persist_transcript(
                                 run,
                                 attempt,
                                 summary_message.clone(),
