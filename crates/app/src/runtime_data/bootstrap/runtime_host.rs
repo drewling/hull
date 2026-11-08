@@ -397,6 +397,90 @@ mod tests {
     }
 
     #[test]
+    fn next_host_start_settles_interrupted_work_in_the_saved_project() {
+        use hull_core::{
+            AttemptId, AttemptRouteSnapshot, CommandId, ContentHash, ProjectRelativePath,
+            QueueItemId, RunContext, RunId, Scope, SourceRevision, TaskId,
+        };
+
+        let directory = tempfile::tempdir().unwrap();
+        let data_dir = directory.path().join("data");
+        fs::create_dir_all(&data_dir).unwrap();
+
+        let project = ProjectId::new();
+        let owner = hull_core::SeatId::new();
+        let task = TaskId::new();
+        let run = RunId::new();
+        let attempt = AttemptId::new();
+        let source_revision = SourceRevision::new(
+            ProjectRelativePath::new("instructions.md").unwrap(),
+            ContentHash::sha256(b"instructions"),
+        );
+
+        let store = hull_runtime::Store::open(data_dir.join("hull.sqlite")).unwrap();
+        store
+            .create_project(CommandId::new(), project, "Restart recovery project")
+            .unwrap();
+        store
+            .create_seat(CommandId::new(), project, owner, "Restart worker", "worker")
+            .unwrap();
+        store
+            .create_task(
+                CommandId::new(),
+                project,
+                task,
+                "Interrupted work",
+                QueueItemId::new(),
+                owner,
+            )
+            .unwrap();
+        store
+            .begin_run(RunContext::new(
+                run,
+                task,
+                Scope::new(project, None, None).unwrap(),
+                owner,
+                vec![source_revision.clone()],
+            ))
+            .unwrap();
+        store
+            .start_attempt(
+                run,
+                attempt,
+                AttemptRouteSnapshot {
+                    provider: "fixture".into(),
+                    route: "fixture-route".into(),
+                    model: "fixture-model".into(),
+                    source_revision,
+                    credential_ref: None,
+                },
+                None,
+            )
+            .unwrap();
+        drop(store);
+        fs::write(data_dir.join("project-id"), project.to_string()).unwrap();
+
+        let mut host = RuntimeHost::start_at(data_dir).expect("the next app host starts");
+        let snapshot = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(host.data.runtime.startup_snapshot(project, 100))
+            .unwrap();
+
+        assert!(snapshot.runs.iter().any(|record| {
+            record.context.run == run && record.state == hull_core::RunState::Interrupted
+        }));
+        assert!(snapshot.attempts.iter().any(|record| {
+            record.run == run
+                && record.attempt == attempt
+                && record.state == hull_core::AttemptState::Interrupted
+        }));
+
+        host.shutdown_and_join();
+    }
+
+    #[test]
     fn saved_rootless_project_uses_working_directory_without_rewriting_store() {
         let temp = tempfile::tempdir().unwrap();
         let data_dir = temp.path().join("data");
