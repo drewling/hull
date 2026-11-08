@@ -298,7 +298,7 @@ impl TranscriptView {
             .justify_center()
             .gap_2()
             .text_color(theme.text_muted)
-            .child(self.error.unwrap_or("No transcript entries yet."));
+            .child(self.error.unwrap_or("No messages yet."));
         if self.error.is_some() {
             empty = empty.child(
                 Button::new("transcript-retry")
