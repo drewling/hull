@@ -389,7 +389,7 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
         .iter()
         .find(|item| item.seat == seat)
         .unwrap();
-    let ViewAvailability::Available(generation) = seat_view.generation else {
+    let ViewAvailability::Available(_) = seat_view.generation else {
         panic!("new seat has a known generation");
     };
     let ViewAvailability::Available(control_revision) = seat_view.delivery.control_revision else {
@@ -400,7 +400,6 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
             CommandId::new(),
             project,
             seat,
-            generation,
             control_revision,
             DeliveryPolicy::Automatic,
         )

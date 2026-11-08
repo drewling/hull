@@ -186,19 +186,6 @@ pub struct AttemptRouteSnapshot {
     pub credential_ref: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct OwnerFence {
-    pub seat: crate::SeatId,
-    pub generation: crate::Generation,
-}
-
-impl OwnerFence {
-    #[must_use]
-    pub const fn new(seat: crate::SeatId, generation: crate::Generation) -> Self {
-        Self { seat, generation }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::RunScope;

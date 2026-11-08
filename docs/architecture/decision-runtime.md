@@ -16,7 +16,7 @@ For `ResolveBlock`, answer history, obligation unblock, one normal pending wake,
 
 Runtime's `dispatch_wake` verifies the task's pinned authored execution-input artifact before claiming the wake. Missing/invalid input or unavailable routes produce explicit outcomes rather than metadata-derived prompts. Generate uses the claim's owner fence through the existing wake admission path; claiming is not provider dispatch or proof of task completion. No separate `continue_decision` facade, hold table or second queue is required by this contract.
 
-Project scope, current owner, human control, cancellation and effect uncertainty still constrain dispatch. Answer commitment is not proof that delivery or execution occurred. Held seat messages use the existing [seat control/delivery boundary](seat-view-ui.md); they are not a replacement decision queue, and handback/restart is not permission to resend uncertain effects.
+Project scope, human control, cancellation and effect uncertainty still constrain dispatch. Answer commitment is not proof that delivery or execution occurred.
 
 ## Evidence and remaining work
 

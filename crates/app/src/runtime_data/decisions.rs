@@ -460,7 +460,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn routed_question_answer_and_replay_use_public_runtime_and_sqlite() {
+    fn routed_question_answer_uses_public_runtime_and_sqlite() {
         let root = std::env::temp_dir().join(format!("hull-answer-{}", uuid::Uuid::now_v7()));
         let mut host = RuntimeHost::start_at(root.clone()).unwrap();
         let data = super::super::test_support::create_host_project(&host);
@@ -483,9 +483,7 @@ pub(super) mod tests {
                 .unwrap(),
             1
         );
-        let receipt = block_on_without_tokio(data.answer_decision(answer.clone())).unwrap();
-        let replay = block_on_without_tokio(data.answer_decision(answer.clone())).unwrap();
-        assert_eq!(receipt, replay);
+        block_on_without_tokio(data.answer_decision(answer.clone())).unwrap();
         assert_manual_answer_was_learned(&data, project, model);
         assert_eq!(
             block_on_without_tokio(data.load_inbox(

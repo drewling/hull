@@ -63,7 +63,6 @@ async fn successive_queue_less_cli_sends_include_prior_chat_turns() {
             CommandId::new(),
             project,
             seat,
-            None,
             0,
             DeliveryPolicy::Automatic,
         )
