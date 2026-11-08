@@ -1,7 +1,7 @@
 use super::{
-    ActiveRun, AttemptRouteSnapshot, AttemptState, CommandId, CommandReceipt, ContentBlock,
-    Message, MessageId, NativeSearchContext, PRICE_CATALOG_REVISION, ProviderError, Role, RunState,
-    Runtime, RuntimeError, SeatTurnLimit, StoreError, TerminalReason, ToolCallActivityStage,
+    ActiveRun, AttemptRouteSnapshot, AttemptState, CommandId, CommitReceipt, ContentBlock, Message,
+    MessageId, NativeSearchContext, PRICE_CATALOG_REVISION, ProviderError, Role, RunState, Runtime,
+    RuntimeError, SeatTurnLimit, StoreError, TerminalReason, ToolCallActivityStage,
     ToolDispatchMode, ToolOutcome, ToolResult, UsageRecord, UsageRoute, UsageStatus,
     calculate_usage_cost, context_compaction, generation_activation, generation_finalization,
     generation_payload, hook_runtime, hooks, is_route_fallback_error, loop_stop, merge_usage,
@@ -36,7 +36,7 @@ impl Runtime {
     pub(super) async fn generate_inner(
         &self,
         input: generation_payload::GenerateInnerInput,
-    ) -> Result<CommandReceipt, RuntimeError> {
+    ) -> Result<CommitReceipt, RuntimeError> {
         let mut activation = match generation_activation::activate(self, input).await? {
             generation_activation::ActivationResult::Started(activation) => *activation,
         };
