@@ -1,18 +1,25 @@
 //! Newest-first path globbing with a caller-selected result window.
-use super::{compile_relative_glob, is_confined_file, relative_display, resolve_base, walker};
+use super::{
+    ScanFailure, compile_relative_glob, is_confined_file, relative_display, resolve_base, walker,
+};
 use std::path::Path;
+use tokio_util::sync::CancellationToken;
 
 pub(super) fn glob_sync(
     root: &Path,
     path: Option<&str>,
     pattern: &str,
     limit: usize,
-) -> Result<String, ()> {
+    cancellation: &CancellationToken,
+) -> Result<String, ScanFailure> {
     let (canonical_root, base) = resolve_base(root, path)?;
     let matcher = compile_relative_glob(pattern)?;
     let mut matched_files = Vec::new();
     let mut incomplete = false;
     for entry in walker(&base).build() {
+        if cancellation.is_cancelled() {
+            return Err(ScanFailure::Cancelled);
+        }
         let Ok(entry) = entry else {
             incomplete = true;
             continue;
@@ -35,6 +42,9 @@ pub(super) fn glob_sync(
             .and_then(|metadata| metadata.modified().ok());
         incomplete |= modified.is_none();
         matched_files.push((modified, relative));
+    }
+    if cancellation.is_cancelled() {
+        return Err(ScanFailure::Cancelled);
     }
     matched_files.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
     let omitted = matched_files.len().saturating_sub(limit);
