@@ -496,7 +496,7 @@ fn insert_definition(
         [],
         |row| row.get(0),
     )?;
-    let scope = project_scope(input.project)?;
+    let scope = super::project_lead::project_scope(input.project)?;
     let first = insert_project(transaction, input, name, root, sort_order, now, &scope)?;
     transaction.execute("INSERT INTO portable_project_definitions(project_id,source_hash,manifest_hash,manifest_version) VALUES(?1,?2,?3,1)", params![input.project.to_string(), input.source_hash.as_str(), input.manifest_hash.as_str()])?;
     for seat in &input.seats {
@@ -512,11 +512,6 @@ fn insert_definition(
     Ok((first, last))
 }
 
-fn project_scope(project: ProjectId) -> Result<Scope, StoreError> {
-    Scope::new(project, None, None)
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
-}
-
 fn insert_project(
     transaction: &Transaction<'_>,
     input: &ImportProjectDefinition,
@@ -528,7 +523,7 @@ fn insert_project(
 ) -> Result<EventCursor, StoreError> {
     transaction.execute(
         "INSERT INTO projects(id,name,created_at,root,sort_order,lead_state,lead_seat_id) VALUES(?1,?2,?3,?4,?5,'uninitialized',NULL)",
-        params![input.project.to_string(), name, timestamp_text(now), root, sort_order],
+        params![input.project.to_string(), name, super::seat_view::timestamp_text(now), root, sort_order],
     )?;
     append_event(
         transaction,
@@ -558,7 +553,7 @@ fn insert_definition_seat(
             input.project.to_string(),
             seat.name,
             seat.role,
-            timestamp_text(now)
+            super::seat_view::timestamp_text(now)
         ],
     )?;
     lifecycle::initialize_seat_lifecycle(transaction, input.project, seat.id, now)?;
@@ -602,7 +597,7 @@ fn insert_definition_pod(
             pod.id.to_string(),
             input.project.to_string(),
             pod.name,
-            timestamp_text(now)
+            super::seat_view::timestamp_text(now)
         ],
     )?;
     append_event(
@@ -769,12 +764,6 @@ fn insert_source(
         params![project.to_string(), kind, id, source.path.as_str(), source.content_hash.as_str()],
     )?;
     Ok(())
-}
-
-fn timestamp_text(timestamp: Timestamp) -> String {
-    timestamp
-        .as_utc()
-        .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)
 }
 
 #[cfg(test)]
