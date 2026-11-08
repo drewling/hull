@@ -245,9 +245,6 @@ use tokio_util::sync::CancellationToken;
 use tools::ToolBackend;
 
 const STORE_CONCURRENCY: usize = 4;
-const OWNER_LEASE_SECONDS: i64 = 300;
-/// Lease duration used by trusted hosts when dispatching due wake intents.
-pub const WAKE_OWNER_LEASE_SECONDS: i64 = OWNER_LEASE_SECONDS;
 const PROVISIONAL_CAPACITY: usize = 128;
 const LEGACY_SEAT_SYSTEM_PROMPT: &str = "Never do any of these without asking the user first: spend money, send anything client-facing, do irreversible harm outside the project, or send data to providers or sources the user did not configure.";
 const DEFAULT_SEAT_SYSTEM_PROMPT: &str = "Avoid irreversible harm outside the project and think twice before anything that cannot be undone.";
