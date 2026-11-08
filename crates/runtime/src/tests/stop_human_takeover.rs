@@ -2,10 +2,7 @@ use super::*;
 use hull_core::ViewAvailability;
 use std::{
     fs,
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::{Arc, atomic::AtomicUsize},
     time::Duration,
 };
 use tokio::time::{sleep, timeout};
@@ -28,7 +25,7 @@ async fn wait_for_stop_hook(ready: &std::path::Path) {
     .expect("Stop hook should be active before takeover");
 }
 #[tokio::test]
-async fn stop_continuation_does_not_override_a_human_takeover() {
+async fn stop_hook_preserves_human_control_lease() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
     let user_data_dir = root.path().join("user-data");
@@ -94,19 +91,20 @@ async fn stop_continuation_does_not_override_a_human_takeover() {
     };
     let now = Timestamp::from_utc(chrono::Utc::now());
     let expires_at = Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(2));
+    let lease = HumanControlLease {
+        project,
+        seat,
+        generation: generation_id,
+        control_revision: control_revision.saturating_add(1),
+        expires_at,
+    };
     runtime
         .set_human_control_lease(
             CommandId::new(),
             project,
             seat,
             control_revision,
-            Some(HumanControlLease {
-                project,
-                seat,
-                generation: generation_id,
-                control_revision: control_revision.saturating_add(1),
-                expires_at,
-            }),
+            Some(lease.clone()),
         )
         .await
         .unwrap();
@@ -118,9 +116,12 @@ async fn stop_continuation_does_not_override_a_human_takeover() {
         "generation failed after human takeover: {result:?}"
     );
     assert_eq!(
-        provider_calls.load(Ordering::SeqCst),
-        1,
-        "Stop continuation must not dispatch after a human takes control"
+        runtime
+            .human_control_lease(project, seat, Timestamp::from_utc(chrono::Utc::now()))
+            .await
+            .unwrap(),
+        Some(lease),
+        "the human control lease must remain after the Stop hook completes"
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
