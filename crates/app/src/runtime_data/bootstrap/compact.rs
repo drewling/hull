@@ -2,7 +2,7 @@
 
 use super::RuntimeProjectData;
 use hull_core::{CommandId, SeatView as RuntimeSeatView};
-use hull_runtime::{CompactContextInput, commands::CompactCommand};
+use hull_runtime::{CompactContextInput, RuntimeError, commands::CompactCommand};
 use tokio_util::sync::CancellationToken;
 
 impl RuntimeProjectData {
@@ -26,7 +26,10 @@ impl RuntimeProjectData {
                 runtime
                     .clear_transcript_context(project, seat_id, command)
                     .await
-                    .map_err(|error| format!("Context could not be cleared for {command}: {error}"))
+                    .map_err(|error| match error {
+                        RuntimeError::ContextClearWhileRunActive => error.to_string(),
+                        error => format!("Context could not be cleared for {command}: {error}"),
+                    })
             })
             .await
             .map_err(|_| format!("Hull stopped before returning the clear result for {command}."))?

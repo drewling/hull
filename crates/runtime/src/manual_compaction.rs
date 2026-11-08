@@ -114,39 +114,20 @@ impl Runtime {
         input: &CompactContextInput,
     ) -> Result<PreparedManualCompaction, RuntimeError> {
         let source = self.capture_compaction_source(input).await?;
-        let mut history = Vec::new();
-        for chat_source in source.chat_history_sources() {
-            let artifact_root = self.inner.artifact_root.clone();
-            let project = input.project;
-            let artifact = chat_source.input().clone();
-            let task_input = self
-                .blocking_call(move || {
-                    crate::workflows::read_work_execution_input(&artifact_root, project, &artifact)
-                })
-                .await?;
-            history.extend(task_input.messages);
-            history.extend(
-                chat_source
-                    .transcripts()
-                    .iter()
-                    .map(|record| record.message.clone()),
-            );
-        }
-        if history.is_empty() {
-            history.extend(
-                source
-                    .transcript_records()
-                    .iter()
-                    .map(|record| record.message.clone()),
-            );
-        }
-        let hook_calls = crate::hook_runtime::hook_audit_call_ids(&history);
-        let history = history
-            .into_iter()
-            .filter(|message| message.role() != hull_core::Role::System)
-            .filter(|message| !crate::prompt_context::is_instruction_warning(message))
-            .filter(|message| !crate::hook_runtime::is_hook_audit_message(message, &hook_calls))
-            .collect::<Vec<_>>();
+        let sources = source.chat_history_sources().to_vec();
+        let fallback_transcripts = if sources.is_empty() {
+            source.transcript_records().to_vec()
+        } else {
+            Vec::new()
+        };
+        let history = self
+            .filter_cleared_context_history(
+                input.project,
+                input.seat,
+                sources,
+                fallback_transcripts,
+            )
+            .await?;
         if history.is_empty() {
             return Err(RuntimeError::ContextCompactionUnavailable);
         }
