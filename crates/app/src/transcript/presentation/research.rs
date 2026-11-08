@@ -6,6 +6,7 @@ use super::{
 use gpui::prelude::*;
 
 const MAX_RESEARCH_RESULTS: usize = 20;
+const MAX_SEARCH_ATTEMPTS: usize = 8;
 const MAX_RESEARCH_TEXT_CHARS: usize = 480;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -120,9 +121,67 @@ fn research_search_result_from_object(
     let results = object
         .get("results")
         .and_then(serde_json::Value::as_array)?;
+    let attempts = object
+        .get("attempts")
+        .and_then(serde_json::Value::as_array)?;
     let (mut details, result_count) = research_search_result_details(results);
     let summary = research_search_result_summary(status, result_count, &mut details);
+    let attempt_details = research_search_attempt_details(attempts);
+    let state_detail_count = if result_count == 0
+        || status == "partial"
+        || !matches!(status, "empty" | "success" | "unavailable")
+    {
+        1.min(details.len())
+    } else {
+        0
+    };
+    details.splice(state_detail_count..state_detail_count, attempt_details);
     Some(ResearchTranscript { summary, details })
+}
+
+fn research_search_attempt_details(attempts: &[serde_json::Value]) -> Vec<String> {
+    attempts
+        .iter()
+        .take(MAX_SEARCH_ATTEMPTS)
+        .filter_map(|attempt| {
+            let attempt = attempt.as_object()?;
+            let provider = attempt
+                .get("provider")
+                .and_then(serde_json::Value::as_str)?;
+            let reason = attempt.get("reason").and_then(serde_json::Value::as_str)?;
+            let provider = match provider {
+                "anthropic" => "Anthropic",
+                "duckduckgo" => "DuckDuckGo",
+                "exa" => "Exa",
+                "openai" => "OpenAI",
+                "tavily" => "Tavily",
+                _ => "Search provider",
+            };
+            let detail = match reason {
+                "credential_unavailable" => {
+                    format!("{provider} could not authenticate the search request.")
+                }
+                "credential_rejected" => {
+                    format!("{provider} rejected its configured credential.")
+                }
+                "empty_results" => format!("{provider} returned no results."),
+                "invalid_results" => {
+                    format!("Some {provider} results could not be used.")
+                }
+                "native_search_unsupported" => {
+                    format!("{provider} does not support native web search.")
+                }
+                "provider_unavailable" => format!("{provider} is unavailable."),
+                "rate_limited" => format!("{provider} temporarily rate limited the search."),
+                "rate_limited_cooldown" => {
+                    format!("{provider} was skipped after a recent rate limit.")
+                }
+                "configuration_invalid" => "Search configuration is invalid.".to_owned(),
+                _ => return None,
+            };
+            Some(detail)
+        })
+        .collect()
 }
 
 fn research_search_result_details(results: &[serde_json::Value]) -> (Vec<String>, usize) {
