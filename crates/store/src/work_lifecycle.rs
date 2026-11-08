@@ -1,11 +1,10 @@
 use super::{
     Actor, AggregateId, ArtifactRef, CommandId, CommitReceipt, DomainEvent, HandoffQueueRow,
     MAX_PROJECT_ROSTER_LIMIT, ProjectId, QueueItemCloseReason, QueueItemId, Scope, SeatId, Store,
-    StoreError, TaskId, Timestamp, WakeId, WorkSnapshot, append_event,
-    increment_work_revision, insert_work_evidence, load_work_artifacts, next_aggregate_version,
-    parse_id, task_event_scope, timestamp_text,
-    validate_evidence_obligation, validate_handoff_target_membership, validate_work_not_cancelled,
-    validate_work_revision, work_scope, work_snapshot,
+    StoreError, TaskId, Timestamp, WakeId, WorkSnapshot, append_event, increment_work_revision,
+    insert_work_evidence, load_work_artifacts, next_aggregate_version, parse_id, task_event_scope,
+    timestamp_text, validate_evidence_obligation, validate_handoff_target_membership,
+    validate_work_not_cancelled, validate_work_revision, work_scope, work_snapshot,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
