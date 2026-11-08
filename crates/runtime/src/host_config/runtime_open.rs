@@ -1,8 +1,8 @@
 //! Store/provider startup, separate from opt-in project tools and MCP.
 
 use super::{
-    HostProviderRouteSettings, OpenHostRuntime, OpenHostRuntimeError, host_tool_registrations,
-    load_host_provider_routes, load_project_mcp_servers,
+    OpenHostRuntime, OpenHostRuntimeError, host_tool_registrations, load_host_provider_routes,
+    load_project_mcp_servers,
 };
 use crate::{Runtime, RuntimeError};
 use hull_core::ProjectId;
