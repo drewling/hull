@@ -937,7 +937,6 @@ mod accessibility_tests {
                 "General",
                 "Work",
                 "Composer",
-                "Seat",
                 "Inbox",
                 "Navigation",
                 "Chat",
