@@ -24,28 +24,17 @@ pub(super) struct ReadLedger {
 }
 
 #[derive(Debug, Eq, PartialEq)]
-struct ReadReceipt {
-    hash: ContentHash,
-    page_range: Option<Range<u64>>,
+pub(super) struct ReadReceipt {
+    pub(super) hash: ContentHash,
+    pub(super) page_range: Option<Range<u64>>,
 }
 
 impl ReadLedger {
-    fn record(
-        &mut self,
-        project: ProjectId,
-        seat: SeatId,
-        run: RunId,
-        tool_round: u64,
-        path: &str,
-        hash: ContentHash,
-        page_range: Option<Range<u64>>,
-    ) {
-        let key = (project, seat, run, tool_round, path.to_owned());
+    fn record(&mut self, key: ReadReceiptKey, receipt: ReadReceipt) {
         if let Some(index) = self.insertion_order.iter().position(|saved| saved == &key) {
             self.insertion_order.remove(index);
         }
-        self.receipts
-            .insert(key.clone(), ReadReceipt { hash, page_range });
+        self.receipts.insert(key.clone(), receipt);
         self.insertion_order.push_back(key);
         while self.receipts.len() > MAX_READ_LEDGER_ENTRIES {
             let Some(oldest) = self.insertion_order.pop_front() else {
@@ -93,41 +82,15 @@ pub(super) fn record_read(
     run: RunId,
     tool_round: u64,
     path: &ProjectRelativePath,
-    hash: ContentHash,
+    receipt: ReadReceipt,
 ) {
+    let key = (project, seat, run, tool_round, path.as_str().to_owned());
     runtime
         .inner
         .project_file_reads
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .record(project, seat, run, tool_round, path.as_str(), hash, None);
-}
-
-pub(super) fn record_page_read(
-    runtime: &Runtime,
-    project: ProjectId,
-    seat: SeatId,
-    run: RunId,
-    tool_round: u64,
-    path: &ProjectRelativePath,
-    hash: ContentHash,
-    offset: u64,
-    end_offset: u64,
-) {
-    runtime
-        .inner
-        .project_file_reads
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .record(
-            project,
-            seat,
-            run,
-            tool_round,
-            path.as_str(),
-            hash,
-            Some(offset..end_offset),
-        );
+        .record(key, receipt);
 }
 
 fn take_read_receipt(
@@ -276,7 +239,7 @@ pub(super) async fn edit(
         .await;
         let prepared = match prepared {
             Ok(Ok(Some(result))) => result,
-            Ok(Ok(None)) => {
+            Ok(Ok(None)) | Ok(Err(PageEditError::MatchFailed)) => {
                 return error("edit_match_failed", "old_string does not match at offset");
             }
             Ok(Err(PageEditError::Changed)) => {
@@ -285,9 +248,6 @@ pub(super) async fn edit(
                     "file_changed",
                     "project file changed since the page was read",
                 );
-            }
-            Ok(Err(PageEditError::MatchFailed)) => {
-                return error("edit_match_failed", "old_string does not match at offset");
             }
             Ok(Err(PageEditError::Cancelled)) => {
                 return ToolOutcome::Unknown {
@@ -486,7 +446,7 @@ fn replace_page_to_file(
         match source.read(&mut suffix_prefix[suffix_prefix_len..]) {
             Ok(0) => break,
             Ok(read) => suffix_prefix_len += read,
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
             Err(_) => return Err(PageEditError::Io),
         }
     }
@@ -802,7 +762,13 @@ mod tests {
         let other_run = RunId::new();
         let hash = ContentHash::sha256(b"content");
         let mut ledger = ReadLedger::default();
-        ledger.record(project, seat, run, 1, "src/lib.rs", hash.clone(), None);
+        ledger.record(
+            (project, seat, run, 1, "src/lib.rs".to_owned()),
+            ReadReceipt {
+                hash: hash.clone(),
+                page_range: None,
+            },
+        );
 
         assert!(
             ledger
@@ -830,13 +796,11 @@ mod tests {
         let run = RunId::new();
         let mut ledger = ReadLedger::default();
         ledger.record(
-            project,
-            seat,
-            run,
-            1,
-            "src/lib.rs",
-            ContentHash::sha256(b"content"),
-            None,
+            (project, seat, run, 1, "src/lib.rs".to_owned()),
+            ReadReceipt {
+                hash: ContentHash::sha256(b"content"),
+                page_range: None,
+            },
         );
 
         assert!(
@@ -851,13 +815,11 @@ mod tests {
         );
 
         ledger.record(
-            project,
-            seat,
-            run,
-            3,
-            "src/lib.rs",
-            ContentHash::sha256(b"content"),
-            None,
+            (project, seat, run, 3, "src/lib.rs".to_owned()),
+            ReadReceipt {
+                hash: ContentHash::sha256(b"content"),
+                page_range: None,
+            },
         );
         assert!(
             ledger

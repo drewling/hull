@@ -63,16 +63,17 @@ impl Runtime {
                 Ok(page) => page,
                 Err(error) => return Ok(error.outcome()),
             };
-            crate::project_edit::record_page_read(
+            crate::project_edit::record_read(
                 self,
                 project,
                 context.owner,
                 context.run,
                 tool_round,
                 &relative,
-                page.version,
-                page.offset,
-                page.end_offset,
+                crate::project_edit::ReadReceipt {
+                    hash: page.version,
+                    page_range: Some(page.offset..page.end_offset),
+                },
             );
             return Ok(page.outcome);
         }
@@ -86,16 +87,17 @@ impl Runtime {
         let text = match result {
             DefaultProjectRead::Full(text) => text,
             DefaultProjectRead::Page(page) => {
-                crate::project_edit::record_page_read(
+                crate::project_edit::record_read(
                     self,
                     project,
                     context.owner,
                     context.run,
                     tool_round,
                     &relative,
-                    page.version,
-                    page.offset,
-                    page.end_offset,
+                    crate::project_edit::ReadReceipt {
+                        hash: page.version,
+                        page_range: Some(page.offset..page.end_offset),
+                    },
                 );
                 return Ok(page.outcome);
             }
@@ -108,7 +110,10 @@ impl Runtime {
             context.run,
             tool_round,
             &relative,
-            ContentHash::sha256(text.as_bytes()),
+            crate::project_edit::ReadReceipt {
+                hash: ContentHash::sha256(text.as_bytes()),
+                page_range: None,
+            },
         );
         Ok(ToolOutcome::Success {
             content: vec![ContentBlock::Text { text }],
