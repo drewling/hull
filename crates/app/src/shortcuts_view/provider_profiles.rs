@@ -698,7 +698,7 @@ fn status_presentation(status: ProfileStatus) -> String {
             "No saved sign-in."
         }
         ProfileStatus::Observed(OAuthCredentialObservationState::SavedSession { .. }) => {
-            "Signed in"
+            "Signed in. Access is checked when a request runs."
         }
         ProfileStatus::Observed(OAuthCredentialObservationState::LookupUnavailable {
             reason: CredentialLookupUnavailable::KeychainAccessDenied,
@@ -754,7 +754,10 @@ mod tests {
                 access_token_expires_at_unix_seconds: 1_000,
                 access_token_expired,
             });
-            assert_eq!(status_presentation(status), "Signed in");
+            assert_eq!(
+                status_presentation(status),
+                "Signed in. Access is checked when a request runs."
+            );
         }
     }
 
