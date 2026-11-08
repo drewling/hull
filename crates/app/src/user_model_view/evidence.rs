@@ -72,6 +72,22 @@ struct EvidenceLine {
     exact_time: String,
 }
 
+fn evidence_age_label(
+    id: String,
+    age: String,
+    exact_time: String,
+    theme: &Theme,
+    nowrap: bool,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .when(nowrap, |this| this.flex_shrink_0().whitespace_nowrap())
+        .text_size(px(META_SIZE))
+        .text_color(theme.text_faint)
+        .tooltip(move |window, cx| Tooltip::new(exact_time.clone()).build(window, cx))
+        .child(age)
+}
+
 /// Loaded episodes for `ids`, the user's own words before Hull's inferences.
 fn evidence_lines(
     episodes: &[EvidenceEpisode],
@@ -268,16 +284,13 @@ impl UserModelView {
                                     }),
                             ),
                     )
-                    .child(
-                        div()
-                            .id(format!("episode-age-{id}"))
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_faint)
-                            .tooltip(move |window, cx| {
-                                Tooltip::new(exact_time.clone()).build(window, cx)
-                            })
-                            .child(age),
-                    )
+                    .child(evidence_age_label(
+                        format!("episode-age-{id}"),
+                        age,
+                        exact_time,
+                        theme,
+                        false,
+                    ))
                     .child(
                         Button::new(format!("correct-{id}"))
                             .label("Correct")
@@ -479,18 +492,13 @@ fn render_belief_evidence_line(line: EvidenceLine, theme: &Theme) -> AnyElement 
                         .truncate()
                         .child(line.primary),
                 )
-                .child(
-                    div()
-                        .id(format!("belief-evidence-age-{id}"))
-                        .flex_shrink_0()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_faint)
-                        .whitespace_nowrap()
-                        .tooltip(move |window, cx| {
-                            Tooltip::new(exact_time.clone()).build(window, cx)
-                        })
-                        .child(age),
-                ),
+                .child(evidence_age_label(
+                    format!("belief-evidence-age-{id}"),
+                    age,
+                    exact_time,
+                    theme,
+                    true,
+                )),
         )
         .child(
             div()
