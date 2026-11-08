@@ -8,7 +8,7 @@ impl ToolRegistration {
             "project.read_file",
             serde_json::json!({
                 "type": "object",
-                "description": "Read UTF-8 project text. Path-only returns the full read for small files and the first bounded page for oversized files. Continue a page by passing its next_offset and version, with max_bytes<=65536. Offsets are bytes at UTF-8 boundaries; page ends round down to a boundary. Paged responses include exact coverage and a full observed-content hash, not an atomic snapshot. Pages never authorize whole-file edits.",
+                "description": "Read UTF-8 project text. Path-only returns the full read for small files and the first bounded page for oversized files. Continue a page by passing its next_offset and version, with max_bytes<=65536. Offsets are bytes at UTF-8 boundaries; page ends round down to a boundary. Paged responses include exact coverage and a full observed-content hash, not an atomic snapshot. A page may authorize one exact edit wholly inside that page in the immediately following tool round by passing its version and byte offset to project.edit; replace_all is not supported for page-based edits.",
                 "properties": {
                     "path": {"type": "string"},
                     "offset": {"type": "integer", "description": "Nonnegative byte offset at a UTF-8 boundary."},
@@ -60,11 +60,14 @@ impl ToolRegistration {
             "project.edit",
             serde_json::json!({
                 "type": "object",
+                "description": "Edit a file read in the immediately preceding tool round. For a paged read, also pass that page's version and the absolute byte offset of old_string; the match must fit wholly within the page and replace_all must be false. Without offset and version, the read must be a complete file read.",
                 "properties": {
                     "path": {"type": "string"},
                     "old_string": {"type": "string"},
                     "new_string": {"type": "string"},
-                    "replace_all": {"type": "boolean"}
+                    "replace_all": {"type": "boolean"},
+                    "offset": {"type": "integer", "description": "Absolute byte offset of old_string from the immediately preceding page read."},
+                    "version": {"type": "string", "minLength": 64, "maxLength": 64, "description": "Full content version from the immediately preceding page read."}
                 },
                 "required": ["path", "old_string", "new_string"],
                 "additionalProperties": false

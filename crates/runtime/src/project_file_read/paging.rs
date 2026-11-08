@@ -110,12 +110,19 @@ struct Page {
     consistency: &'static str,
 }
 
+pub(super) struct PageRead {
+    pub(super) outcome: ToolOutcome,
+    pub(super) version: ContentHash,
+    pub(super) offset: u64,
+    pub(super) end_offset: u64,
+}
+
 pub(super) fn read(
     root: &Path,
     path: &ProjectRelativePath,
     request: &Request,
     cancellation: &CancellationToken,
-) -> Result<ToolOutcome, PageError> {
+) -> Result<PageRead, PageError> {
     if cancellation.is_cancelled() {
         return Err(PageError::Cancelled);
     }
@@ -141,6 +148,7 @@ pub(super) fn read(
     if has_more && text.is_empty() {
         return Err(PageError::InvalidPage);
     }
+    let hash = ContentHash::new(version.clone()).map_err(|_| PageError::Read)?;
     let page = Page {
         text,
         version,
@@ -150,7 +158,7 @@ pub(super) fn read(
         next_offset: has_more.then_some(end_offset),
         has_more,
         complete: request.offset == 0 && !has_more,
-        edit_receipt: false,
+        edit_receipt: true,
         consistency: "observed_content_not_atomic_snapshot",
     };
     let text = serde_json::to_string(&page).map_err(|_| PageError::Read)?;
@@ -160,8 +168,13 @@ pub(super) fn read(
     if cancellation.is_cancelled() {
         return Err(PageError::Cancelled);
     }
-    Ok(ToolOutcome::Success {
-        content: vec![ContentBlock::Text { text }],
+    Ok(PageRead {
+        outcome: ToolOutcome::Success {
+            content: vec![ContentBlock::Text { text }],
+        },
+        version: hash,
+        offset: request.offset,
+        end_offset,
     })
 }
 
