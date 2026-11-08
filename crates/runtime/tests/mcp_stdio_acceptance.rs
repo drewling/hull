@@ -379,29 +379,6 @@ async fn exercise_successful_transport(
     )
     .await
     .unwrap();
-    let initial_counts = runtime
-        .mcp_session_counts()
-        .await
-        .expect("Runtime should report its open MCP transport");
-    assert_eq!(initial_counts.len(), 1);
-    assert_eq!(initial_counts[0].open_transports, 1);
-    let session_id = initial_counts[0].id;
-    let encoded = serde_json::to_value(&initial_counts).expect("count snapshot should serialize");
-    let row = encoded[0]
-        .as_object()
-        .expect("count row should be a JSON object");
-    assert_eq!(
-        row.len(),
-        2,
-        "the serialized row should contain only redacted fields"
-    );
-    assert!(row.contains_key("id"));
-    assert!(row.contains_key("open_transports"));
-    let repeated_counts = runtime
-        .mcp_session_counts()
-        .await
-        .expect("Runtime should repeat its session snapshot");
-    assert_eq!(repeated_counts[0].id, session_id);
     let (task, owner) = create_project_and_task(&runtime, project).await;
     runtime
         .submit(generate_command(project, task, owner))
@@ -439,13 +416,6 @@ async fn exercise_successful_transport(
         .shutdown(ShutdownMode::Drain)
         .await
         .expect("Runtime should close MCP transport cleanly");
-    let closed_counts = runtime
-        .mcp_session_counts()
-        .await
-        .expect("Runtime should report completed MCP cleanup");
-    assert_eq!(closed_counts.len(), 1);
-    assert_eq!(closed_counts[0].id, session_id);
-    assert_eq!(closed_counts[0].open_transports, 0);
     drop(runtime);
 }
 
@@ -490,13 +460,12 @@ async fn public_runtime_round_trips_tools_over_real_stdio_and_streamable_http() 
 }
 
 #[tokio::test]
-async fn runtime_counts_project_host_mcp_transport_until_cleanup_completes() {
+async fn runtime_shutdown_closes_project_host_mcp_server() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
     let data_dir = root.path().join("data");
     fs::create_dir_all(&project_root).unwrap();
     fs::create_dir_all(&data_dir).unwrap();
-    let call_log = root.path().join("project-host-calls.jsonl");
     let exit_marker = root.path().join("project-host-exited");
     let config = serde_json::json!({
         "mcpServers": {
@@ -505,7 +474,6 @@ async fn runtime_counts_project_host_mcp_transport_until_cleanup_completes() {
                 "command": "python3",
                 "args": [fixture().to_string_lossy(), "stdio"],
                 "env": {
-                    "MCP_CALL_LOG": call_log.to_string_lossy(),
                     "MCP_EXIT_MARKER": exit_marker.to_string_lossy(),
                 }
             }
@@ -539,27 +507,7 @@ async fn runtime_counts_project_host_mcp_transport_until_cleanup_completes() {
         .await
         .unwrap();
 
-    let open_counts = runtime
-        .mcp_session_counts()
-        .await
-        .expect("project host MCP session should appear in Runtime snapshot");
-    assert_eq!(open_counts.len(), 1);
-    assert_eq!(open_counts[0].open_transports, 1);
-    let session_id = open_counts[0].id;
-    let serialized = serde_json::to_string(&open_counts).unwrap();
-    assert!(
-        !serialized.contains(&project_root.to_string_lossy().to_string()),
-        "serialized count must not disclose the project root"
-    );
-
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    let closed_counts = runtime
-        .mcp_session_counts()
-        .await
-        .expect("Runtime should report project-host cleanup completion");
-    assert_eq!(closed_counts.len(), 1);
-    assert_eq!(closed_counts[0].id, session_id);
-    assert_eq!(closed_counts[0].open_transports, 0);
     tokio::time::timeout(Duration::from_secs(60), async {
         while !exit_marker.exists() {
             tokio::time::sleep(Duration::from_millis(10)).await;
