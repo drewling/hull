@@ -1,27 +1,37 @@
 use super::*;
 
 #[test]
-fn transcript_pages_deduplicate_config_warnings_per_run_without_hiding_hook_events() {
+fn transcript_pages_deduplicate_config_warnings_per_seat_without_hiding_hook_events() {
     let run = RunId::new();
     let other_run = RunId::new();
     let repeated = "Hook configuration diagnostic from project hooks.json: unsupported SessionStart matcher was ignored";
     let other_diagnostic =
         "Hook configuration diagnostic from user hooks.json: invalid command was ignored";
+    let page_duplicate =
+        "Hook configuration diagnostic from user hooks.json: unsupported event was ignored";
     let hook_event = "Hook diagnostic from project hooks.json: command failed";
     let existing_rows = vec![TranscriptRow {
         run: other_run,
         kind: TranscriptRowKind::Block(transcript_block(1, repeated)),
     }];
 
+    let existing_messages = existing_rows
+        .iter()
+        .filter_map(|row| match &row.kind {
+            TranscriptRowKind::Prompt { .. } => None,
+            TranscriptRowKind::Block(block) => Some(&block.message),
+        })
+        .collect::<Vec<_>>();
     let page = transcript_blocks_without_repeated_hook_configuration_diagnostics(
-        run,
-        &existing_rows,
+        existing_messages,
         vec![
             transcript_block(2, repeated),
             transcript_block(3, repeated),
             transcript_block(4, other_diagnostic),
-            transcript_block(5, hook_event),
-            transcript_block(6, hook_event),
+            transcript_block(5, page_duplicate),
+            transcript_block(6, page_duplicate),
+            transcript_block(7, hook_event),
+            transcript_block(8, hook_event),
         ],
     );
     let visible = page
@@ -31,8 +41,8 @@ fn transcript_pages_deduplicate_config_warnings_per_run_without_hiding_hook_even
     assert_eq!(
         visible,
         vec![
-            repeated.to_owned(),
             other_diagnostic.to_owned(),
+            page_duplicate.to_owned(),
             hook_event.to_owned(),
             hook_event.to_owned(),
         ]
@@ -45,10 +55,16 @@ fn transcript_pages_deduplicate_config_warnings_per_run_without_hiding_hook_even
             kind: TranscriptRowKind::Block(block),
         }))
         .collect::<Vec<_>>();
+    let loaded_messages = loaded_rows
+        .iter()
+        .filter_map(|row| match &row.kind {
+            TranscriptRowKind::Prompt { .. } => None,
+            TranscriptRowKind::Block(block) => Some(&block.message),
+        })
+        .collect::<Vec<_>>();
     let next_page = transcript_blocks_without_repeated_hook_configuration_diagnostics(
-        run,
-        &loaded_rows,
-        vec![transcript_block(7, repeated)],
+        loaded_messages,
+        vec![transcript_block(9, repeated)],
     );
     assert_eq!(next_page, Vec::new());
 }
