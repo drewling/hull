@@ -44,7 +44,8 @@ fn prompt_command_open_keeps_project_and_caret_after_prefill(test_cx: &mut gpui:
                 composer.editor.read(cx).cursor_position(),
                 Position {
                     line: 0,
-                    character: "/review-diff check 🧪".chars().count() as u32,
+                    character: u32::try_from("/review-diff check 🧪".chars().count())
+                        .unwrap_or(u32::MAX),
                 }
             );
             assert_eq!(composer.drafts[&startup].ask, "Keep my original draft");
