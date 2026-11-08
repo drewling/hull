@@ -182,7 +182,7 @@ fn later_routine_page_loads_previews_after_the_initial_preview_task_finishes(
                 outcome: format!("Routine {index}"),
                 done_condition: "The result is recorded".to_owned(),
                 payload: authored.payload.clone(),
-                source_revision: authored.source_revision,
+                source_revision: authored.source_revision.clone(),
             },
             recurrence: Recurrence::Daily {
                 at_local: jiff::civil::time(9, 0, 0, 0),
