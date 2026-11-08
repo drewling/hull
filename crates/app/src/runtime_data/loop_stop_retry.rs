@@ -16,7 +16,6 @@ impl RuntimeProjectData {
                         run,
                     })
                     .await
-                    .map(|_| ())
             })
             .await
             .map_err(super::map_join_error)?
