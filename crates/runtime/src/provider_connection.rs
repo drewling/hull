@@ -546,7 +546,7 @@ impl Runtime {
         {
             return Err(ProviderConnectionError::ProfileUnavailable);
         }
-        set_default_after_connect(data_dir, &route_id, profile.provider, true)?;
+        set_default_after_connect(data_dir, route_id, profile.provider, true)?;
         self.refresh_host_provider_routes(data_dir)
             .map_err(ProviderConnectionError::Configuration)
     }
