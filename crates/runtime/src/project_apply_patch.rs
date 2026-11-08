@@ -451,7 +451,7 @@ fn partial_patch_message(reason: &str, applied: &[ProjectRelativePath]) -> Strin
         format!("{reason}; no files changed")
     } else {
         format!(
-            "{reason}; files already changed: {}",
+            "{reason}; files changed before stopping: {}. Files not listed here were not installed; inspect the changed files before retrying",
             display_paths(applied)
         )
     }
