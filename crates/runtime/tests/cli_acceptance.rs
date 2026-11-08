@@ -33,6 +33,33 @@ use hull_store::Store;
 use tempfile::TempDir;
 use tokio_util::sync::CancellationToken;
 
+#[test]
+fn unusable_data_directory_prints_one_plain_error_and_exits_nonzero() {
+    let root = TempDir::new().unwrap();
+    let data_dir = root.path().join("not-a-directory");
+    fs::write(&data_dir, "file").unwrap();
+
+    for args in [
+        vec!["status"],
+        vec!["-p", "/help"],
+        vec!["seat", "seat-id", "send", "/help"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_hull"))
+            .args(args)
+            .env("HULL_DATA_DIR", &data_dir)
+            .env("HULL_DISABLE_OPENAI_SIWC_KEYCHAIN", "1")
+            .output()
+            .unwrap();
+
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(output.stdout.as_slice(), b"");
+        assert_eq!(
+            String::from_utf8(output.stderr).unwrap(),
+            "hull: Hull could not create its data folder, so set HULL_DATA_DIR to a writable folder.\n"
+        );
+    }
+}
+
 struct ReplyProvider(Arc<AtomicUsize>);
 
 impl Provider for ReplyProvider {

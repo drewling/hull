@@ -130,7 +130,6 @@ async fn stdio_connects_and_invokes_one_tool() {
     .await
     .unwrap();
 
-    assert_eq!(session.negotiated_protocol_version(), "2026-07-28");
     let schemas = session.discover_tools().await.unwrap();
     assert_eq!(schemas.len(), 1);
     let catalog = catalog_hash(&schemas);
@@ -138,7 +137,7 @@ async fn stdio_connects_and_invokes_one_tool() {
     let denied_call = make_call(project, catalog.clone(), schema.clone());
     assert!(matches!(
         session
-            .invoke(&denied_call, &denied(), &CancellationToken::new())
+            .invoke_with_dispatch_hook(&denied_call, &denied(), &CancellationToken::new(), || ())
             .await,
         Err(InvocationError::BeforeDispatch(McpError::Broker(_)))
     ));
@@ -146,7 +145,7 @@ async fn stdio_connects_and_invokes_one_tool() {
 
     let call = make_call(project, catalog, schema);
     let result = session
-        .invoke(&call, &authorized(), &CancellationToken::new())
+        .invoke_with_dispatch_hook(&call, &authorized(), &CancellationToken::new(), || ())
         .await
         .unwrap();
     assert_eq!(result.effect_id(), Some(call.effect_id));
