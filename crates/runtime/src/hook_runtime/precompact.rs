@@ -2,32 +2,21 @@
 
 use super::{HookExecutionSpec, hooks};
 use crate::{Runtime, RuntimeError};
-use hull_core::{AttemptId, ContentBlock, ContentHash, Message, MessageId, Role, RunContext};
-use std::collections::HashMap;
+use hull_core::{AttemptId, ContentBlock, Message, MessageId, Role, RunContext};
 use tokio_util::sync::CancellationToken;
 
-/// A provider retry for an unchanged prefix reuses its settled hook context, not its effects.
 #[derive(Default)]
-pub(crate) struct AutomaticCompactionHooks {
-    contexts: HashMap<ContentHash, Option<String>>,
-}
+pub(crate) struct AutomaticCompactionHooks;
 
 impl AutomaticCompactionHooks {
     #[allow(clippy::too_many_lines)]
     pub(crate) async fn prepare(
-        &mut self,
+        &self,
         runtime: &Runtime,
         context: &RunContext,
         attempt: AttemptId,
-        source: &[Message],
         cancellation: CancellationToken,
     ) -> Result<Option<String>, RuntimeError> {
-        let source_hash = ContentHash::sha256(
-            &serde_json::to_vec(source).map_err(|_| RuntimeError::CommandPayloadEncoding)?,
-        );
-        if let Some(context) = self.contexts.get(&source_hash) {
-            return Ok(context.clone());
-        }
         let Some(paths) = runtime.hook_paths_for_project(context.scope.project()) else {
             return Ok(None);
         };
@@ -67,7 +56,6 @@ impl AutomaticCompactionHooks {
                         event_input: serde_json::json!({
                             "trigger": "auto",
                             "custom_instructions": null,
-                            "source_prefix_hash": source_hash.as_str(),
                         }),
                     },
                     cancellation.clone(),
@@ -107,7 +95,6 @@ impl AutomaticCompactionHooks {
         }
         let guidance = (!guidance.is_empty()).then_some(guidance);
         if !invoked {
-            self.contexts.insert(source_hash, None);
             return Ok(None);
         }
         // The marker is display-only audit. It is not an authoritative prompt on later turns.
@@ -118,7 +105,7 @@ impl AutomaticCompactionHooks {
                 text: format!(
                     "hull_hook.PreCompactContext: {}",
                     serde_json::json!({
-                        "trigger": "auto", "source_prefix_hash": source_hash.as_str(),
+                        "trigger": "auto",
                         "additional_context": guidance,
                     })
                 ),
@@ -127,7 +114,6 @@ impl AutomaticCompactionHooks {
         runtime
             .persist_transcript(context.run, attempt, marker)
             .await?;
-        self.contexts.insert(source_hash, guidance.clone());
         Ok(guidance)
     }
 }
