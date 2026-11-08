@@ -571,8 +571,6 @@ impl TranscriptView {
         self.provisional_attempt = None;
         self.provisional_sequence = 0;
         self.stream_task = None;
-        self.code_scroll_controls.clear();
-        self.summary_scroll_controls.clear();
         self.active_run_waiting = false;
         self.tool_activity = None;
         self.tool_activity_task = None;
@@ -739,8 +737,7 @@ impl TranscriptView {
                         break;
                     },
                 },
-                result = &mut completion => {
-                    let _result: Result<Result<(), RuntimeError>, _> = result;
+                _ = &mut completion => {
                     let _ = this.update(cx, |this, cx| {
                         this.finish_run_stream(target, run, cx);
                     });

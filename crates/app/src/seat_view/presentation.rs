@@ -343,6 +343,9 @@ impl SeatView {
                     .flatten(),
             ),
             send_disabled_reason,
+            stop_active: false,
+            stop_disabled: false,
+            editor_disabled: self.composer_sending,
             notice: self.composer_notice.clone().or_else(|| {
                 (!has_recovery_notice)
                     .then(|| model_picker.notice(Some(self.seat.display_name.as_str())))

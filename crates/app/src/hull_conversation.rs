@@ -25,7 +25,7 @@ use gpui::{
 use gpui_component::{
     Disableable, IconName, Sizable,
     button::{Button, ButtonVariants},
-    input::{Input, InputEvent, InputState, Textarea, TextareaState},
+    input::{Input, InputEvent, InputState, TextareaState},
     tooltip::Tooltip,
 };
 use hull_core::CommandId;
@@ -36,22 +36,21 @@ use hull_runtime::{
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::composer_pill::{ComposerRecoveryAction, ComposerRecoveryNotice};
+use crate::composer_pill::{
+    ComposerFocusMode, ComposerPill, ComposerPillFocusHandles, ComposerPillHandlers,
+    ComposerPillProps, ComposerRecoveryAction, ComposerRecoveryNotice, ModelChipState,
+};
 use crate::shell::runtime_data::RuntimeHostData;
 use crate::shell::runtime_data::RuntimeProjectData;
 use crate::{
     components::error_state,
     shell::runtime_data::HullConversationController,
     theme::{
-        BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, COMPOSER_ACTION_SIZE, COMPOSER_INPUT_SIZE,
-        CONTROL_HEIGHT, HULL_CHAT_COMPOSER_LINE_HEIGHT, META_SIZE, SURFACE_RADIUS, TITLE_SIZE,
+        BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, CONTROL_HEIGHT, META_SIZE, SURFACE_RADIUS, TITLE_SIZE,
         Theme, spacing,
     },
 };
 
-const APPROX_CHARS_PER_LINE: usize = 72;
-const MIN_COMPOSER_LINES: usize = 3;
-const MAX_COMPOSER_LINES: usize = 10;
 const DRAFT_SAVE_WARNING: &str =
     "Hull could not save this draft. Keep a copy before closing the app.";
 const UNADMITTED_SEND_NOTICE: &str =
@@ -125,6 +124,7 @@ enum CommandSuggestionState {
 pub(crate) struct HullConversationView {
     controller: HullConversationController,
     editor: Entity<TextareaState>,
+    composer_focus_handles: ComposerPillFocusHandles,
     _editor_subscription: Subscription,
     find_input: Entity<InputState>,
     _find_input_subscription: Subscription,
@@ -179,6 +179,22 @@ impl HullConversationView {
         cx: &mut Context<Self>,
     ) -> Self {
         let editor = cx.new(|cx| TextareaState::new(window, cx).placeholder("Message Hull"));
+        let editor_focus = editor.read(cx).focus_handle(cx);
+        let composer_focus_handles = ComposerPillFocusHandles {
+            close: editor_focus.clone(),
+            project: cx.focus_handle(),
+            seat: cx.focus_handle(),
+            model: cx.focus_handle(),
+            provider_settings: cx.focus_handle(),
+            model_chip_state: std::rc::Rc::new(std::cell::Cell::new(ModelChipState::Quiet)),
+            voice: cx.focus_handle(),
+            voice_cancel: cx.focus_handle(),
+            voice_stop: cx.focus_handle(),
+            voice_discard: cx.focus_handle(),
+            send: cx.focus_handle(),
+            examples: Vec::new(),
+            recovery_actions: Vec::new(),
+        };
         let find_input = cx.new(|cx| InputState::new(window, cx).placeholder("Find in chat"));
         let focus = cx.focus_handle().tab_stop(true);
         let editor_subscription = cx.subscribe(&editor, move |this, _, event, cx| match event {
@@ -209,6 +225,7 @@ impl HullConversationView {
         let mut view = Self {
             controller,
             editor,
+            composer_focus_handles,
             _editor_subscription: editor_subscription,
             find_input,
             _find_input_subscription: find_input_subscription,
