@@ -199,7 +199,6 @@ impl Runtime {
             crate::ToolDispatchMode::Disabled,
             Some(pin),
             None,
-            None,
             false,
             None,
             false,
