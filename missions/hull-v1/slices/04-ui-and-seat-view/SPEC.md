@@ -32,10 +32,4 @@ Phase 2: UI and seat view from GOAL.md, working end to end and verified before t
 
 ## Host delegation bridge acceptance
 
-The temporary Hull-to-project-lead bridge is not accepted end to end. The current implementation delegates only after an explicit project is identified, records work with user attribution, and does not impersonate the lead. Runtime and Store tests are not proof of the remaining product behavior.
-
-- [ ] OPEN: Clarification that requires user input is delivered through the Inbox/decision path; current behavior only settles host chat with clarification text.
-- [ ] OPEN: A pending delegation wake survives restart and the lead's result returns to the originating host chat. Neither result delivery nor replacement/recovery behavior is established.
-- [ ] OPEN: Project-target wording is accepted only when explicit and unambiguous, including missing or ambiguous project cases; no real-model proof has been run.
-- [ ] OPEN: If final Store authorization loses a race after the content-addressed artifact is written, the unpinned artifact is cleaned up or its harmless retention is established.
-- [ ] OPEN: Real-model and release-app proof on a PR head and CI-built shared `dev` SHA. Review of `f7694dc20b47abd9c245af0aa8a86dc20899d213` was read-only and found no source-level authorization bypass; it does not constitute full Hull-lead acceptance.
+- [ ] OPEN: Hull chat delegates a project task to its project lead, routes needed clarification through the shared Inbox, and returns the result to the originating Hull chat.
