@@ -64,16 +64,6 @@ impl Runtime {
             .await
     }
 
-    pub(super) async fn persist_manual_compaction_summary(
-        &self,
-        run: RunId,
-        attempt: hull_core::AttemptId,
-        message: Message,
-    ) -> Result<(), RuntimeError> {
-        self.store_call(move |store| store.append_transcript(run, attempt, message))
-            .await
-    }
-
     pub(super) async fn write_work_evidence_artifact(
         &self,
         project: ProjectId,
