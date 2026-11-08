@@ -30,7 +30,7 @@ use gpui::{
     Context, Entity, FocusHandle, Focusable, MouseButton, Render, Subscription, Window, div,
     prelude::*, px,
 };
-use gpui_component::input::{InputEvent, TextareaState};
+use gpui_component::input::{InputEvent, Position, TextareaState};
 #[cfg(test)]
 use hull_core::{AttemptId, ContentBlock, RunId, TaskId};
 #[cfg(target_os = "macos")]
@@ -514,8 +514,13 @@ impl NewWorkComposer {
         let command_text = format!("/{command_name} {arguments}");
         draft.ask.clone_from(&command_text);
         draft.command_instruction = None;
+        let cursor_position = Position {
+            line: 0,
+            character: u32::try_from(command_text.chars().count()).unwrap_or(u32::MAX),
+        };
         self.editor.update(cx, |editor, cx| {
             editor.set_value(command_text, window, cx);
+            editor.set_cursor_position(cursor_position, window, cx);
         });
     }
 
@@ -729,6 +734,7 @@ impl NewWorkComposer {
             (!explicit_seat_selected)
                 .then_some(preview_seat_name.as_deref())
                 .flatten(),
+            preview_seat_name.as_deref(),
         );
         let routine_selected = selected_draft.is_some_and(|draft| draft.routine_intent);
         let pill = ComposerPill::new(ComposerPillProps {
@@ -797,6 +803,7 @@ fn auto_unavailable_model_status(seat_name: &str) -> String {
 fn model_status(
     picker: &model_picker::ModelPicker,
     auto_preview_seat_name: Option<&str>,
+    seat_name: Option<&str>,
 ) -> Option<String> {
     match picker.chip_state() {
         ModelChipState::Loading => None,
@@ -804,7 +811,7 @@ fn model_status(
             || unavailable_model_status(picker),
             auto_unavailable_model_status,
         )),
-        ModelChipState::Ready | ModelChipState::Quiet => picker.notice(),
+        ModelChipState::Ready | ModelChipState::Quiet => picker.notice(seat_name),
     }
 }
 
