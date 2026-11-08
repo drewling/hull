@@ -445,13 +445,16 @@ fn rejected_conflicting_write_preserves_prior_installed_undo_snapshot() {
         .capture_project_mutation_before(&project_root, project, run.run, owner, 1, &large_path)
         .unwrap();
     assert!(large_capture.snapshot_available);
-    assert_eq!(
-        store
-            .project_mutation_snapshots(project, run.run, owner, 1)
-            .unwrap()
-            .len(),
-        1
-    );
+    let snapshots = store
+        .project_mutation_snapshots(project, run.run, owner, 1)
+        .unwrap();
+    assert_eq!(snapshots.len(), 2);
+    assert!(snapshots.iter().any(|snapshot| {
+        snapshot.path == large_path && snapshot.state == ProjectMutationSnapshotState::Pending
+    }));
+    assert!(snapshots.iter().any(|snapshot| {
+        snapshot.path == small_path && snapshot.state == ProjectMutationSnapshotState::Installed
+    }));
     std::fs::write(project_root.join("large.txt"), b"human edit").unwrap();
     assert_eq!(
         atomic_replace_project_file(

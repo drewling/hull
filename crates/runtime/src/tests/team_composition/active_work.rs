@@ -24,9 +24,6 @@ async fn project_active_work_tool_returns_current_project_tasks() {
     store
         .ensure_project_lead(CommandId::new(), project, lead)
         .unwrap();
-    store
-        .create_seat(CommandId::new(), project, lead, "Lead", "lead")
-        .unwrap();
     drop(store);
 
     let runtime = test_runtime_with_tools(
