@@ -12,6 +12,9 @@ use hull_store::{
 use crate::{Runtime, RuntimeError};
 use serde::{Deserialize, Serialize};
 
+// Allows a maximum shell result plus transcript JSON framing to fit in one page.
+const FINAL_ASSISTANT_TRANSCRIPT_PAGE_BYTES: usize = 1_048_576;
+
 mod message;
 pub use message::{DeliverSeatMessageInput, SeatMessageDelivery, SeatMessageExecution};
 
@@ -426,7 +429,13 @@ impl Runtime {
         let mut final_text = None;
         loop {
             let page = self
-                .transcript_content_page(project, run, after, 100, 64 * 1024)
+                .transcript_content_page(
+                    project,
+                    run,
+                    after,
+                    100,
+                    FINAL_ASSISTANT_TRANSCRIPT_PAGE_BYTES,
+                )
                 .await?;
             for block in page.blocks {
                 if block.message.role() != Role::Assistant {
