@@ -1,8 +1,8 @@
 //! Store/provider startup, separate from opt-in project tools and MCP.
 
 use super::{
-    HostProviderRouteSettings, HostProviderRoutes, OpenHostRuntime, OpenHostRuntimeError,
-    host_tool_registrations, load_host_provider_routes, load_project_mcp_servers,
+    OpenHostRuntime, OpenHostRuntimeError, host_tool_registrations, load_host_provider_routes,
+    load_project_mcp_servers,
 };
 use crate::{Runtime, RuntimeError};
 use hull_core::ProjectId;
@@ -32,7 +32,7 @@ pub async fn open_project_free_host_runtime(
     })
     .await
     .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))??;
-    let route_settings = route_settings(&host_routes);
+    let route_settings = host_routes.settings();
     let runtime = Runtime::new_with_mcp_servers_and_hooks(
         store,
         data_dir.join("artifacts"),
@@ -105,7 +105,7 @@ pub async fn open_host_runtime(
     })
     .await
     .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))??;
-    let route_settings = route_settings(&host_routes);
+    let route_settings = host_routes.settings();
     let tools = host_tool_registrations(project, &project_root, &runtime_data_dir);
     let mcp_project_root = project_root.clone();
     let servers =
@@ -137,16 +137,6 @@ pub async fn open_host_runtime(
         runtime,
         route_settings,
     })
-}
-
-fn route_settings(routes: &HostProviderRoutes) -> HostProviderRouteSettings {
-    HostProviderRouteSettings {
-        default_route: routes.default_route.clone(),
-        route_source: routes.route_source.clone(),
-        request_defaults: routes.request_defaults.clone(),
-        configured_routes: routes.routes.iter().map(|route| route.id.clone()).collect(),
-        route_summaries: routes.route_summaries.clone(),
-    }
 }
 
 #[cfg(test)]
