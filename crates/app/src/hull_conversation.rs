@@ -405,6 +405,7 @@ impl HullConversationView {
                 listener,
             }],
             busy: false,
+            muted: false,
         });
         cx.notify();
     }

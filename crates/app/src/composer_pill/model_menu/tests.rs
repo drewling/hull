@@ -224,6 +224,7 @@ fn model_chip_transition_keeps_layout_stable_and_sign_in_keyboard_accessible(
                     listener: Rc::new(|_, _, _| {}),
                 }],
                 busy: false,
+                muted: false,
             });
             cx.notify();
         });

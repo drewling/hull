@@ -247,7 +247,7 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
 }
 
 #[gpui::test]
-fn unknown_run_blocks_send_and_preserves_the_draft(test_cx: &mut gpui::TestAppContext) {
+fn unknown_and_active_run_block_send_and_preserve_the_draft(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(gpui_kit::init);
     let root = tempfile::tempdir().unwrap();
@@ -257,6 +257,8 @@ fn unknown_run_blocks_send_and_preserves_the_draft(test_cx: &mut gpui::TestAppCo
         .build()
         .unwrap();
     let (runtime, data, target, seat) = send_test_fixture(root.path(), &executor);
+    let active_run = RunId::new();
+    let display_name = seat.display_name.clone();
     let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
     let (harness, window) = test_cx.add_window_view(|window, cx| {
         let view = cx
@@ -277,6 +279,30 @@ fn unknown_run_blocks_send_and_preserves_the_draft(test_cx: &mut gpui::TestAppCo
             assert!(!view.composer_sending);
             assert!(view.message_task.is_none());
         });
+
+        view.update(cx, |view, cx| {
+            view.seat.current_run = ViewAvailability::Available(Some(active_run));
+            view.send_message(cx);
+
+            assert_eq!(view.editor.read(cx).value(), "keep this draft");
+            assert!(!view.composer_sending);
+            assert!(view.message_task.is_none());
+        });
+
+        window.draw(cx).clear(cx);
+        let expected_send_label =
+            format!("Send message unavailable: {display_name} is working. Send when the run ends.");
+        let expected_notice = format!("{display_name} is working. Send when the run ends.");
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let send_disabled = snapshots
+            .iter()
+            .find(|snapshot| snapshot.label() == Some(expected_send_label.as_str()))
+            .map(|snapshot| snapshot.disabled());
+        assert_eq!(send_disabled, Some(Some(true)));
+        assert!(snapshots.iter().any(|snapshot| {
+            snapshot.role() == Some(gpui::Role::Status)
+                && snapshot.label() == Some(expected_notice.as_str())
+        }));
     });
 
     executor

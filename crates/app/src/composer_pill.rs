@@ -106,6 +106,7 @@ pub(crate) struct ComposerRecoveryNotice {
     pub action_label: String,
     pub actions: Vec<ComposerRecoveryAction>,
     pub busy: bool,
+    pub muted: bool,
 }
 
 fn recovery_action_is_visible(notice: &ComposerRecoveryNotice) -> bool {
@@ -1235,6 +1236,11 @@ impl ComposerPill {
         window: &Window,
         id_prefix: &str,
     ) -> impl IntoElement {
+        let message_color = if notice.muted {
+            theme.text_muted
+        } else {
+            theme.status_waiting
+        };
         let action = if !recovery_action_is_visible(&notice) {
             None
         } else if notice.busy {
@@ -1319,7 +1325,7 @@ impl ComposerPill {
                     .text_ellipsis()
                     .id(format!("{id_prefix}.recovery-status"))
                     .role(gpui::Role::Status)
-                    .text_color(theme.status_waiting)
+                    .text_color(message_color)
                     .child(notice.message),
             )
     }
@@ -1668,6 +1674,7 @@ mod tests {
             action_label: String::new(),
             actions: Vec::new(),
             busy: false,
+            muted: false,
         };
 
         assert!(!recovery_action_is_visible(&notice));

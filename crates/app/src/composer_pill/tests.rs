@@ -11,6 +11,7 @@ fn actionless_recovery_notice_does_not_render_a_blank_control() {
         action_label: String::new(),
         actions: Vec::new(),
         busy: false,
+        muted: false,
     };
 
     assert!(!recovery_action_is_visible(&notice));

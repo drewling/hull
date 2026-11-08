@@ -27,7 +27,8 @@ Phase 2: UI and seat view from GOAL.md, working end to end and verified before t
 
 - [ ] OPEN: one pass on the final build. Screenshots of every screen and state reviewed against references, issues fixed.
 - [x] SUPERSEDED (2026-11-06): the take-control, hand-back and held-delivery proof was for a mode Tayo removed. Not a requirement.
-- [ ] OPEN: one release-app check that a message sent mid-run is accepted for the next turn and an automatic message leaves an unsent draft intact.
+- [x] SUPERSEDED (2026-11-08): the next-turn queueing proof conflicts with the approved Seat View behavior. Send and Enter pause while a run is active, and the editable draft remains unsent; a focused App regression covers the guard. This does not close release-app acceptance.
+- [ ] OPEN: one release-app check that automatic messages leave an unsent draft intact.
 - [x] KEEP (performance is GOAL 13, first-class): `crates/runtime/examples/footprint.rs` runs five samples each for the release `hull-app` with 1 and 10 durable SQLite seats. It reports launchd-submit-to-database-open startup, ten-second idle RSS, median/range, and per-added-seat RSS delta; raw observations go to the Jcode scratch directory and the method stays in `docs/qa/footprint-baseline.md`. The 2026-11-03 release measurements and raw artifact are recorded there. The Slice 13 1/5/20 evidence remains historical. The old split-path matrices, desktop script and feature-gated proof socket were removed after recording the real desktop-host measurements. No thresholds or sign-offs.
 
 ## Host delegation bridge acceptance

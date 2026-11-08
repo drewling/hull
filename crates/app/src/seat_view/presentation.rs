@@ -266,12 +266,24 @@ impl SeatView {
             .map(|(_, _, message)| message.clone())
     }
 
+    fn active_run_send_message(&self) -> Option<String> {
+        self.active_run().map(|_| {
+            format!(
+                "{} is working. Send when the run ends.",
+                self.seat.display_name
+            )
+        })
+    }
+
     fn composer_send_disabled_reason(
         &self,
         model_picker: &crate::shell::runtime_data::model_picker::ModelPicker,
     ) -> Option<String> {
         if super::unknown_run_blocks_send(&self.seat.current_run) {
             return Some(super::unknown_run_send_message(&self.seat.display_name));
+        }
+        if let Some(message) = self.active_run_send_message() {
+            return Some(message);
         }
         model_picker
             .submission_blocker()
@@ -447,6 +459,17 @@ impl SeatView {
                 },
                 actions: refresh_action.into_iter().collect(),
                 busy: false,
+                muted: false,
+            });
+        }
+
+        if let Some(message) = self.active_run_send_message() {
+            return Some(ComposerRecoveryNotice {
+                message,
+                action_label: String::new(),
+                actions: Vec::new(),
+                busy: false,
+                muted: true,
             });
         }
 
@@ -494,6 +517,7 @@ impl SeatView {
                     })
                     .collect(),
                 busy: self.provider_recovery_busy,
+                muted: false,
             })
     }
 }
