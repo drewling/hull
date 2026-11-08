@@ -53,17 +53,10 @@ fn deserialize_env<T: DeserializeOwned>(name: &str) -> T {
 
 fn lifecycle_preconditions(
     snapshot: &hull_store::StartupSnapshot,
-    seat: SeatId,
     now: Timestamp,
 ) -> hull_store::LifecyclePreconditions {
-    let expected_control_revision = snapshot
-        .human_control_leases
-        .iter()
-        .find(|lease| lease.seat == seat)
-        .map_or(0, |lease| lease.control_revision);
     hull_store::LifecyclePreconditions {
         expected_snapshot_cursor: snapshot.cursor,
-        expected_control_revision,
         now,
     }
 }
@@ -82,7 +75,7 @@ fn set_lifecycle(
         seat,
         revision,
         state,
-        lifecycle_preconditions(&snapshot, seat, Timestamp::now()),
+        lifecycle_preconditions(&snapshot, Timestamp::now()),
     )
 }
 
@@ -243,8 +236,8 @@ fn concurrent_cloned_store_lifecycle_writers_reject_a_stale_project_cursor() {
     let snapshot = store.startup_snapshot(project, 500).unwrap();
     let starting_cursor = snapshot.cursor;
     let now = Timestamp::now();
-    let first_preconditions = lifecycle_preconditions(&snapshot, first_seat, now);
-    let second_preconditions = lifecycle_preconditions(&snapshot, second_seat, now);
+    let first_preconditions = lifecycle_preconditions(&snapshot, now);
+    let second_preconditions = lifecycle_preconditions(&snapshot, now);
     let barrier = Arc::new(Barrier::new(3));
 
     let outcomes = std::thread::scope(|scope| {

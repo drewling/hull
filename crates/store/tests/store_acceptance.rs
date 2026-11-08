@@ -33,11 +33,6 @@ fn test_set_seat_lifecycle(
     source_revision: hull_core::SourceRevision,
 ) -> Result<(), StoreError> {
     let snapshot = store.startup_snapshot(project, 500)?;
-    let expected_control_revision = snapshot
-        .human_control_leases
-        .iter()
-        .find(|lease| lease.seat == seat)
-        .map_or(0, |lease| lease.control_revision);
     test_set_seat_lifecycle_checked(
         store,
         command_id,
@@ -49,7 +44,6 @@ fn test_set_seat_lifecycle(
         source_revision,
         hull_store::LifecyclePreconditions {
             expected_snapshot_cursor: snapshot.cursor,
-            expected_control_revision,
             now: Timestamp::now(),
         },
     )
