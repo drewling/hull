@@ -722,12 +722,7 @@ impl AppShell {
                     .and_then(|home| home.role_for_seat(runtime_seat.project, runtime_seat.seat))
                     .map(str::to_owned);
                 let target_changed = self.seat_view_target.is_none_or(|target| {
-                    target.project != runtime_seat.project
-                        || target.seat != runtime_seat.seat
-                        || self
-                            .seat_view_dto
-                            .as_ref()
-                            .is_none_or(|previous| previous.generation != runtime_seat.generation)
+                    target.project != runtime_seat.project || target.seat != runtime_seat.seat
                 });
                 if target_changed {
                     self.seat_view_epoch = self.seat_view_epoch.wrapping_add(1);
