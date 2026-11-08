@@ -101,7 +101,10 @@ enum MetadataReadError {
     Io(std::io::Error),
     MissingFrontmatter,
     TooLarge,
-    Invalid(Option<String>),
+    Invalid {
+        name: Option<String>,
+        line: Option<usize>,
+    },
 }
 
 #[derive(Deserialize, Default)]
@@ -411,37 +414,43 @@ fn discover_skill(
             });
         }
         Err(error) => {
-            let kind = match &error {
-                MetadataReadError::Io(_) | MetadataReadError::TooLarge => {
-                    SkillDiagnosticKind::IncompleteDiscovery
-                }
-                MetadataReadError::MissingFrontmatter | MetadataReadError::Invalid(_) => {
-                    SkillDiagnosticKind::Definition
-                }
-            };
+            let (message, kind) = metadata_read_diagnostic(error, invalid_definition_names);
             diagnostics.push(SkillDiagnostic {
                 source,
-                message: match error {
-                    MetadataReadError::Io(error) => {
-                        format!("skill metadata could not be read: {error}")
-                    }
-                    MetadataReadError::MissingFrontmatter => {
-                        "skill must start with YAML frontmatter".into()
-                    }
-                    MetadataReadError::TooLarge => {
-                        "skill frontmatter exceeds the discovery limit".into()
-                    }
-                    MetadataReadError::Invalid(name) => {
-                        if let Some(name) = name {
-                            invalid_definition_names.push(name);
-                        }
-                        "skill frontmatter is invalid YAML".into()
-                    }
-                },
+                message,
                 kind,
             });
         }
     }
+}
+
+fn metadata_read_diagnostic(
+    error: MetadataReadError,
+    invalid_definition_names: &mut Vec<String>,
+) -> (String, SkillDiagnosticKind) {
+    let kind = match &error {
+        MetadataReadError::Io(_) | MetadataReadError::TooLarge => {
+            SkillDiagnosticKind::IncompleteDiscovery
+        }
+        MetadataReadError::MissingFrontmatter | MetadataReadError::Invalid { .. } => {
+            SkillDiagnosticKind::Definition
+        }
+    };
+    let message = match error {
+        MetadataReadError::Io(error) => format!("skill metadata could not be read: {error}"),
+        MetadataReadError::MissingFrontmatter => "skill must start with YAML frontmatter".into(),
+        MetadataReadError::TooLarge => "skill frontmatter exceeds the discovery limit".into(),
+        MetadataReadError::Invalid { name, line } => {
+            if let Some(name) = name {
+                invalid_definition_names.push(name);
+            }
+            line.map_or_else(
+                || "skill frontmatter is invalid YAML".into(),
+                |line| format!("skill frontmatter is invalid YAML at line {line}"),
+            )
+        }
+    };
+    (message, kind)
 }
 
 fn read_frontmatter(path: &Path) -> Result<Frontmatter, MetadataReadError> {
@@ -451,7 +460,10 @@ fn read_frontmatter(path: &Path) -> Result<Frontmatter, MetadataReadError> {
     bounded
         .read_to_end(&mut bytes)
         .map_err(MetadataReadError::Io)?;
-    let content = std::str::from_utf8(&bytes).map_err(|_| MetadataReadError::Invalid(None))?;
+    let content = std::str::from_utf8(&bytes).map_err(|_| MetadataReadError::Invalid {
+        name: None,
+        line: None,
+    })?;
     let Some((yaml, _body)) = split_frontmatter(content) else {
         return if bytes.len() > MAX_FRONTMATTER_BYTES {
             Err(MetadataReadError::TooLarge)
@@ -459,7 +471,13 @@ fn read_frontmatter(path: &Path) -> Result<Frontmatter, MetadataReadError> {
             Err(MetadataReadError::MissingFrontmatter)
         };
     };
-    serde_yaml_ng::from_str(yaml).map_err(|_| MetadataReadError::Invalid(recover_name(yaml)))
+    serde_yaml_ng::from_str(yaml).map_err(|error| MetadataReadError::Invalid {
+        name: recover_name(yaml),
+        // The YAML starts just after the opening `---` line in the skill file.
+        line: error
+            .location()
+            .map(|location| location.line().saturating_add(1)),
+    })
 }
 
 fn recover_name(yaml: &str) -> Option<String> {
@@ -646,6 +664,28 @@ mod tests {
             Err(SkillLoadError::InvalidDefinition)
         ));
         assert_eq!(registry.load("review-diff").unwrap().body, "project body");
+    }
+
+    #[test]
+    fn malformed_skill_frontmatter_reports_file_relative_line() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        let source = project.join(".agents/skills/broken/SKILL.md");
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(
+            &source,
+            "---\nname: broken\ndescription: Invalid frontmatter.\n@invalid\n---\nbody",
+        )
+        .unwrap();
+
+        let registry = SkillRegistry::discover(Some(&project), None);
+        let diagnostic = registry
+            .diagnostics()
+            .iter()
+            .find(|diagnostic| diagnostic.source == source)
+            .expect("malformed skill has a discovery diagnostic");
+
+        assert!(diagnostic.message.contains("line 4"));
     }
 
     #[test]
