@@ -311,18 +311,20 @@ impl Runtime {
                                 cursor,
                             )
                             .await
-                            .map(|reply| {
-                                reply.map_or_else(
-                                    || HOST_DELEGATION_NO_FINAL_REPLY.to_owned(),
-                                    |text| {
-                                        format!(
-                                            "The lead of {} completed the task:\n\n{text}",
-                                            target.name,
-                                        )
-                                    },
-                                )
-                            })
-                            .unwrap_or_else(|_| HOST_DELEGATION_RESULT_UNAVAILABLE.to_owned()),
+                            .map_or_else(
+                                |_| HOST_DELEGATION_RESULT_UNAVAILABLE.to_owned(),
+                                |reply| {
+                                    reply.map_or_else(
+                                        || HOST_DELEGATION_NO_FINAL_REPLY.to_owned(),
+                                        |text| {
+                                            format!(
+                                                "The lead of {} completed the task:\n\n{text}",
+                                                target.name,
+                                            )
+                                        },
+                                    )
+                                },
+                            ),
                         Err(_) => HOST_DELEGATION_UNCERTAIN_FAILURE.to_owned(),
                     },
                     Ok(None) => HOST_DELEGATION_TARGET_FAILURE.to_owned(),
@@ -386,7 +388,7 @@ impl Runtime {
                 .iter()
                 .filter_map(|event| match &event.event {
                     DomainEvent::RunTransitioned { run, state } if *state != RunState::Running => {
-                        Some((*run, state.clone()))
+                        Some((*run, *state))
                     }
                     _ => None,
                 })

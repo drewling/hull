@@ -283,53 +283,13 @@ fn host_delegate_tool_schema_is_supported_and_rejects_extra_fields() {
     ));
 }
 
-#[tokio::test]
-async fn host_delegation_registers_one_tool_and_records_user_attributed_work() {
-    let directory = tempfile::tempdir().unwrap();
-    let project = hull_core::ProjectId::new();
-    let lead = hull_core::SeatId::new();
-    let store = hull_store::Store::open(directory.path().join("store.sqlite")).unwrap();
-    store
-        .create_project(CommandId::new(), project, "Atlas Project")
-        .unwrap();
-    store
-        .ensure_project_lead(CommandId::new(), project, lead)
-        .unwrap();
-    drop(store);
-
-    let (runtime, calls, registered_tools) = host_delegation_fixture_with_project_events(
-        &directory,
-        delegate_tool_events(false),
-        Some(vec![
-            ProviderEvent::TextDelta("Release readiness is sound.".into()),
-            ProviderEvent::Completed,
-        ]),
-    );
-    let command_id = CommandId::new();
-    runtime
-        .request_seat_model_change(
-            CommandId::new(),
-            project,
-            lead,
-            0,
-            hull_core::SeatModelTarget::HostDefault,
-        )
-        .await
-        .unwrap();
-    let send_runtime = runtime.clone();
-    let send = tokio::spawn(async move {
-        send_runtime
-            .send_host_conversation_message(
-                command_id,
-                "Could you ask the lead of Atlas Project to review release readiness?".into(),
-                CancellationToken::new(),
-            )
-            .await
-    });
-    let task = hull_core::TaskId::from_uuid(uuid::Uuid::new_v5(
-        &command_id.as_uuid(),
-        b"host-delegated-project-work",
-    ));
+async fn complete_delegated_project_run(
+    runtime: &Runtime,
+    directory: &tempfile::TempDir,
+    project: hull_core::ProjectId,
+    lead: hull_core::SeatId,
+    task: hull_core::TaskId,
+) {
     let snapshot = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
             if let Ok(snapshot) = runtime.work_snapshot(project, task, 8).await {
@@ -359,7 +319,7 @@ async fn host_delegation_registers_one_tool_and_records_user_attributed_work() {
             hull_core::RunId::new(),
             hull_core::AttemptId::new(),
             task,
-            hull_core::Scope::new(project, Some(task), None).unwrap(),
+            hull_core::Scope::new(project, None, None).unwrap(),
             lead,
             input.messages,
             Some(128),
@@ -367,6 +327,46 @@ async fn host_delegation_registers_one_tool_and_records_user_attributed_work() {
         )
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn host_delegation_returns_lead_reply_and_records_user_attributed_work() {
+    let directory = tempfile::tempdir().unwrap();
+    let project = hull_core::ProjectId::new();
+    let lead = hull_core::SeatId::new();
+    let store = hull_store::Store::open(directory.path().join("store.sqlite")).unwrap();
+    store
+        .create_project(CommandId::new(), project, "Atlas Project")
+        .unwrap();
+    store
+        .ensure_project_lead(CommandId::new(), project, lead)
+        .unwrap();
+    drop(store);
+
+    let (runtime, calls, registered_tools) = host_delegation_fixture_with_project_events(
+        &directory,
+        delegate_tool_events(false),
+        Some(vec![
+            ProviderEvent::TextDelta("Release readiness is sound.".into()),
+            ProviderEvent::Completed,
+        ]),
+    );
+    let command_id = CommandId::new();
+    let send_runtime = runtime.clone();
+    let send = tokio::spawn(async move {
+        send_runtime
+            .send_host_conversation_message(
+                command_id,
+                "Could you ask the lead of Atlas Project to review release readiness?".into(),
+                CancellationToken::new(),
+            )
+            .await
+    });
+    let task = hull_core::TaskId::from_uuid(uuid::Uuid::new_v5(
+        &command_id.as_uuid(),
+        b"host-delegated-project-work",
+    ));
+    complete_delegated_project_run(&runtime, &directory, project, lead, task).await;
     let submission = send.await.unwrap().unwrap();
 
     assert_eq!(submission.turn.state, HostConversationTurnState::Completed);
@@ -585,6 +585,7 @@ async fn no_tool_route_sanitizes_false_delegation_claim_before_streaming() {
                 ProviderEvent::TextDelta("gated the review.".into()),
                 ProviderEvent::Completed,
             ],
+            project_events: None,
         }),
     );
     let mut stream_events = runtime.subscribe_host_conversation();
