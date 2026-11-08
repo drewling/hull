@@ -177,24 +177,7 @@ pub(crate) async fn read_project_task_result(
                 message: "the task has no recorded run in the current project".into(),
             };
         }
-        Err(RuntimeError::Store(
-            StoreError::TodoNotAuthorized
-            | StoreError::WrongOwner
-            | StoreError::StaleFence
-            | StoreError::RunNotFound
-            | StoreError::InvalidTransition,
-        )) => {
-            return ToolOutcome::Error {
-                code: "not_authorized_as_lead".into(),
-                message: "not authorized as lead".into(),
-            };
-        }
-        Err(_) => {
-            return ToolOutcome::Error {
-                code: "task_result_unavailable".into(),
-                message: "the task result could not be read".into(),
-            };
-        }
+        Err(error) => return task_result_read_error(&error),
     };
     if cancellation.is_cancelled() {
         return ToolOutcome::Cancelled;
@@ -249,6 +232,25 @@ pub(crate) async fn read_project_task_result(
         Err(_) => ToolOutcome::Error {
             code: "task_result_unavailable".into(),
             message: "the task result could not be encoded".into(),
+        },
+    }
+}
+
+fn task_result_read_error(error: &RuntimeError) -> ToolOutcome {
+    match error {
+        RuntimeError::Store(
+            StoreError::TodoNotAuthorized
+            | StoreError::WrongOwner
+            | StoreError::StaleFence
+            | StoreError::RunNotFound
+            | StoreError::InvalidTransition,
+        ) => ToolOutcome::Error {
+            code: "not_authorized_as_lead".into(),
+            message: "not authorized as lead".into(),
+        },
+        _ => ToolOutcome::Error {
+            code: "task_result_unavailable".into(),
+            message: "the task result could not be read".into(),
         },
     }
 }
