@@ -181,6 +181,27 @@ impl AppShell {
         cx.notify();
     }
 
+    pub(super) fn open_settings_from_interaction(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(composer) = self
+            .new_work
+            .clone()
+            .filter(|composer| composer.read(cx).is_open())
+        else {
+            self.open_settings(window, cx);
+            return;
+        };
+
+        let shell = cx.entity().downgrade();
+        window.defer(cx, move |window, cx| {
+            let _ = shell.update(cx, |shell, cx| shell.open_settings(window, cx));
+            composer.update(cx, |composer, cx| composer.close(window, cx));
+        });
+    }
+
     pub(super) fn return_from_settings(
         &mut self,
         window: &mut Window,
