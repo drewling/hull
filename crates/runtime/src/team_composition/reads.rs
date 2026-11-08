@@ -220,9 +220,9 @@ pub(crate) async fn read_project_task_result(
     }
     let guidance = match (record.state, result.is_some()) {
         (RunState::Completed, true) => None,
-        (RunState::Running, _) => Some(
-            "The worker run is still active; read this task result again after it finishes.",
-        ),
+        (RunState::Running, _) => {
+            Some("The worker run is still active; read this task result again after it finishes.")
+        }
         (RunState::Completed, false) => Some(
             "The worker run completed without a final text reply. Check project.list_active_work before reporting a result.",
         ),

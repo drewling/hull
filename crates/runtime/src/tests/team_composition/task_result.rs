@@ -265,9 +265,10 @@ async fn failed_task_result_guides_lead_to_check_active_work_before_reassigning(
     assert_eq!(failed["run"], fixture.failed_run.to_string());
     assert_eq!(failed["run_state"], "failed");
     assert!(failed["result"].is_null());
-    assert!(failed["guidance"]
-        .as_str()
-        .unwrap()
-        .contains("Check project.list_active_work before deciding whether to retry or reassign"));
+    assert!(
+        failed["guidance"].as_str().unwrap().contains(
+            "Check project.list_active_work before deciding whether to retry or reassign"
+        )
+    );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
