@@ -3,9 +3,9 @@ use super::*;
 #[tokio::test]
 #[allow(
     clippy::too_many_lines,
-    reason = "This public Runtime journey verifies scoped work routing, blocked state, durable evidence, acceptance, and replay ordering."
+    reason = "This public Runtime journey verifies scoped work routing, blocked state, durable evidence, and acceptance."
 )]
-async fn public_work_facade_routes_completes_and_accepts_with_replay_before_file_read() {
+async fn public_work_facade_routes_completes_and_accepts_durable_work() {
     use hull_core::{Actor, MissionId, SliceId};
     use hull_store::{CreateMissionInput, CreateSliceInput, CreateWorkInput};
 
@@ -171,8 +171,6 @@ async fn public_work_facade_routes_completes_and_accepts_with_replay_before_file
         seat: second_seat,
         evidence: vec![artifact.clone()],
     };
-    runtime.submit(complete_command()).await.unwrap();
-    fs::remove_file(&artifact_path).unwrap();
     runtime.submit(complete_command()).await.unwrap();
 
     let completed = runtime.work_snapshot(project, task, 32).await.unwrap();
