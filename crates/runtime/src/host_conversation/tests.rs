@@ -267,9 +267,11 @@ fn host_delegation_fixture_with_project_events(
 fn host_project_tool_schemas_are_supported_and_reject_invalid_arguments() {
     let schemas = host_project_tool_schemas();
     assert_eq!(schemas.len(), 4);
-    assert!(schemas
-        .iter()
-        .all(|schema| crate::tool_schema::supported_host_tool_schema(&schema.schema)));
+    assert!(
+        schemas
+            .iter()
+            .all(|schema| crate::tool_schema::supported_host_tool_schema(&schema.schema))
+    );
     let schema = host_delegation_tool_schema();
     assert!(crate::tool_schema::tool_arguments_match(
         &schema.schema,

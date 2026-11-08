@@ -162,7 +162,10 @@ fn validate_unique_active_project_match(
     let mut rows = statement.query([])?;
     let use_full_name = expected_name.split_whitespace().count() > 1
         && literal_project_name_match(source_user_text, expected_name);
-    let short_name = expected_name.split_whitespace().next().unwrap_or(expected_name);
+    let short_name = expected_name
+        .split_whitespace()
+        .next()
+        .unwrap_or(expected_name);
     if !use_full_name && !literal_project_name_match(source_user_text, short_name) {
         return Err(StoreError::InvalidWorkExecutionInput);
     }
@@ -586,9 +589,11 @@ mod tests {
         .unwrap();
         full_name_input.execution_input.content_hash = ContentHash::sha256(b"full-name input");
         full_name_input.wake = hull_core::WakeId::new();
-        assert!(store
-            .create_host_project_lead_work(&full_name_input)
-            .is_ok());
+        assert!(
+            store
+                .create_host_project_lead_work(&full_name_input)
+                .is_ok()
+        );
         assert_eq!(store.pending_wakes(project).unwrap().len(), 2);
 
         store
