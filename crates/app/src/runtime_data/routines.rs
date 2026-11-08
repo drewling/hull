@@ -362,8 +362,15 @@ pub(crate) struct RoutinesViewState {
     pub loading: bool,
     pub error: bool,
     pub next_offset: Option<usize>,
-    pub loading_more: bool,
-    pub paging_error: bool,
+    pub paging_state: RoutinePagingState,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) enum RoutinePagingState {
+    #[default]
+    Idle,
+    Loading,
+    Error,
 }
 
 impl RoutinesViewState {
@@ -377,8 +384,7 @@ impl RoutinesViewState {
         self.loading = true;
         self.error = false;
         self.next_offset = None;
-        self.loading_more = false;
-        self.paging_error = false;
+        self.paging_state = RoutinePagingState::Idle;
     }
 
     pub fn apply(&mut self, outcome: RoutineListLoadOutcome) -> bool {
@@ -398,13 +404,15 @@ impl RoutinesViewState {
     }
 
     pub fn begin_more(&mut self, selection: ProjectSelection) -> Option<(CommandId, usize)> {
-        if self.selection != Some(selection) || self.loading || self.loading_more {
+        if self.selection != Some(selection)
+            || self.loading
+            || self.paging_state == RoutinePagingState::Loading
+        {
             return None;
         }
         let request = self.request?;
         let offset = self.next_offset?;
-        self.loading_more = true;
-        self.paging_error = false;
+        self.paging_state = RoutinePagingState::Loading;
         Some((request, offset))
     }
 
@@ -412,18 +420,17 @@ impl RoutinesViewState {
         if self.selection != Some(outcome.selection)
             || self.request != Some(outcome.request)
             || self.next_offset != Some(outcome.offset)
-            || !self.loading_more
+            || self.paging_state != RoutinePagingState::Loading
         {
             return false;
         }
-        self.loading_more = false;
         match outcome.result {
             Ok(page) => {
                 self.append_routines(page.routines);
                 self.next_offset = page.next_offset;
-                self.paging_error = false;
+                self.paging_state = RoutinePagingState::Idle;
             }
-            Err(_) => self.paging_error = true,
+            Err(_) => self.paging_state = RoutinePagingState::Error,
         }
         true
     }
@@ -590,7 +597,7 @@ mod tests {
         }));
         assert_eq!(state.rows.len(), 1);
         assert_eq!(state.next_offset, Some(ROUTINE_PAGE_SIZE));
-        assert!(state.paging_error);
+        assert_eq!(state.paging_state, RoutinePagingState::Error);
 
         let second = routine_item(RoutineId::new(), "Second");
         assert_eq!(
@@ -605,7 +612,7 @@ mod tests {
         }));
         assert_eq!(state.rows.len(), 2);
         assert_eq!(state.next_offset, None);
-        assert!(!state.paging_error);
+        assert_eq!(state.paging_state, RoutinePagingState::Idle);
     }
 
     fn routine_page(routines: Vec<RoutineListItem>, next_offset: Option<usize>) -> RoutineListPage {
