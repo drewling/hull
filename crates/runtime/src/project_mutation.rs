@@ -200,7 +200,7 @@ impl Runtime {
         }))
     }
 
-    async fn discard_capture_if_new(
+    pub(super) async fn discard_capture_if_new(
         &self,
         project: ProjectId,
         context: &ProjectMutationContext,
