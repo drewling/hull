@@ -204,6 +204,16 @@ impl DecisionsView {
     ) -> gpui::Div {
         let message = self.list_load_message();
         if let Some(message) = message {
+            if self.state.status == InboxStatus::Failed && !self.state.rows.is_empty() {
+                return list.child(
+                    div()
+                        .px_3()
+                        .py_2()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(message),
+                );
+            }
             list = list.child(error_state(
                 "retry-inbox-load",
                 message,
