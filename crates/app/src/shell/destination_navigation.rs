@@ -58,6 +58,10 @@ pub(super) fn initial_destination(
 }
 
 impl AppShell {
+    pub(crate) fn destination_generation(&self) -> u64 {
+        self.destination_generation
+    }
+
     pub(super) fn host_runtime_data(&self) -> Option<super::runtime_data::RuntimeHostData> {
         self.runtime_host
             .as_ref()
@@ -232,6 +236,15 @@ impl AppShell {
         }
         cx.notify();
         true
+    }
+
+    pub(crate) fn return_from_settings_if_current(
+        &mut self,
+        expected_generation: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.destination_generation == expected_generation && self.return_from_settings(window, cx)
     }
 
     pub(super) fn open_routines(&mut self, window: &mut Window, cx: &mut Context<Self>) {

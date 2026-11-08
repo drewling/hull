@@ -85,6 +85,17 @@ fn hull_navigation_retains_view_project_and_composer_focus(test_cx: &mut gpui::T
             );
 
             shell.open_settings(window, cx);
+            let stale_generation = shell.destination_generation();
+            shell.open_hull_conversation(window, cx);
+            shell.open_settings(window, cx);
+            assert!(
+                !shell.return_from_settings_if_current(stale_generation, window, cx),
+                "a completion from an earlier Settings visit must not close the reopened screen"
+            );
+            assert!(shell.destination == AppDestination::Settings);
+            assert!(shell.return_from_settings(window, cx));
+
+            shell.open_settings(window, cx);
             shell.open_hull_conversation(window, cx);
             assert_eq!(
                 shell
