@@ -1,4 +1,3 @@
-use hull_core::AttemptId;
 use std::{
     collections::BTreeSet,
     fmt,
@@ -194,7 +193,6 @@ pub enum FailureKind {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Attempt {
-    pub id: AttemptId,
     pub route: RouteId,
     pub failure: FailureKind,
 }
