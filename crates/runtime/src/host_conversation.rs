@@ -34,6 +34,8 @@ const HOST_DELEGATION_ARGUMENT_FAILURE: &str = "Hull could not record this reque
 const HOST_DELEGATION_TOOL_UNAVAILABLE_FAILURE: &str = "Hull could not record this request because the provider did not run the delegation action. No project work was submitted.";
 const HOST_DELEGATION_ACTION_UNAVAILABLE_FAILURE: &str =
     "Delegation is unavailable on this provider. No project work was submitted.";
+const HOST_DELEGATION_UNVERIFIED_TEXT_FAILURE: &str =
+    "Hull did not record project work. No work was submitted.";
 const HOST_DELEGATION_RESULT_UNAVAILABLE: &str = "The lead's work was recorded, but Hull could not load the final reply from the project transcript.";
 const HOST_DELEGATION_NO_FINAL_REPLY: &str =
     "The lead's run ended without a final text reply. Check the project work for details.";
@@ -238,24 +240,16 @@ impl Runtime {
             .store_call(|store| store.host_conversation_history())
             .await?;
         let active_projects = if supports_delegation {
-            let page = self.list_projects(0, 500).await?;
-            (
-                page.projects
-                    .into_iter()
-                    .filter(|project| project.archived_at.is_none())
-                    .collect::<Vec<_>>(),
-                page.next_offset.is_some(),
-            )
+            self.all_active_projects().await?
         } else {
-            (Vec::new(), false)
+            Vec::new()
         };
         let messages = host_messages(
             history,
             command_id,
             text.clone(),
             supports_delegation,
-            &active_projects.0,
-            active_projects.1,
+            &active_projects,
         );
 
         let tools = supports_delegation
@@ -297,16 +291,33 @@ impl Runtime {
         Ok(turn)
     }
 
+    async fn all_active_projects(&self) -> Result<Vec<ProjectListItem>, RuntimeError> {
+        let mut projects = Vec::new();
+        let mut offset = 0;
+        loop {
+            let page = self.list_projects(offset, 500).await?;
+            projects.extend(
+                page.projects
+                    .into_iter()
+                    .filter(|project| project.archived_at.is_none()),
+            );
+            let Some(next_offset) = page.next_offset else {
+                return Ok(projects);
+            };
+            offset = next_offset;
+        }
+    }
+
     async fn answer_to_host_response(
         &self,
         command_id: CommandId,
         text: String,
         response: HostProviderResponse,
-        active_projects: (Vec<ProjectListItem>, bool),
+        active_projects: Vec<ProjectListItem>,
     ) -> String {
         match response {
             HostProviderResponse::Text(response) if !response.trim().is_empty() => {
-                response.trim().to_owned()
+                safe_host_text_response(&response)
             }
             HostProviderResponse::Text(_) => EMPTY_REPLY_FAILURE.to_owned(),
             HostProviderResponse::Failure(failure) => failure.to_owned(),
@@ -316,11 +327,7 @@ impl Runtime {
             } => {
                 let title = title.trim().to_owned();
                 match self
-                    .resolve_host_delegation_target(
-                        requested_project.as_deref(),
-                        active_projects.0,
-                        active_projects.1,
-                    )
+                    .resolve_host_delegation_target(requested_project.as_deref(), active_projects)
                     .await
                 {
                     Ok(Some(target)) => match self
@@ -369,7 +376,6 @@ impl Runtime {
         &self,
         requested_name: Option<&str>,
         projects: Vec<ProjectListItem>,
-        has_more: bool,
     ) -> Result<Option<HostDelegationTarget>, RuntimeError> {
         let target = match requested_name {
             Some(name) => {
@@ -380,7 +386,7 @@ impl Runtime {
                     .collect::<Vec<_>>();
                 (matches.len() == 1).then(|| matches.pop()).flatten()
             }
-            None if !has_more && projects.len() == 1 => projects.into_iter().next(),
+            None if projects.len() == 1 => projects.into_iter().next(),
             None => None,
         };
         let Some(target) = target else {
@@ -447,16 +453,10 @@ fn host_messages(
     text: String,
     supports_delegation: bool,
     active_projects: &[ProjectListItem],
-    active_projects_truncated: bool,
 ) -> Vec<Message> {
     let system_prompt = if supports_delegation {
         format!(
-            "{HOST_DELEGATION_SYSTEM_PROMPT}\n\nActive projects{}:\n{}",
-            if active_projects_truncated {
-                " (first 500; more exist)"
-            } else {
-                ""
-            },
+            "{HOST_DELEGATION_SYSTEM_PROMPT}\n\nActive projects:\n{}",
             active_projects
                 .iter()
                 .map(|project| project.name.as_str())
@@ -596,12 +596,12 @@ fn publish_no_tool_text_response(
     let HostProviderResponse::Text(text) = response else {
         return;
     };
-    let safe_text = text.trim();
+    let safe_text = safe_host_text_response(text);
     if !safe_text.is_empty() {
         runtime.publish_host_conversation_update(
             command_id,
             sequence,
-            HostConversationStreamUpdate::TextDelta(safe_text.to_owned()),
+            HostConversationStreamUpdate::TextDelta(safe_text),
         );
     }
 }
@@ -676,6 +676,32 @@ fn host_delegation_tool_schema() -> ToolSchema {
         version: 1,
         schema_hash: ContentHash::sha256(schema.to_string().as_bytes()),
         schema,
+    }
+}
+
+fn host_text_claims_delegation(text: &str) -> bool {
+    let lowered = text.to_ascii_lowercase();
+    [
+        "i delegated ",
+        "i've delegated ",
+        "i have delegated ",
+        "we delegated ",
+        "recorded this request",
+        "submitted this request",
+        "queued this task",
+        "assigned this task",
+        "sent this task to",
+    ]
+    .iter()
+    .any(|claim| lowered.contains(claim))
+}
+
+fn safe_host_text_response(text: &str) -> String {
+    let text = text.trim();
+    if host_text_claims_delegation(text) {
+        HOST_DELEGATION_UNVERIFIED_TEXT_FAILURE.to_owned()
+    } else {
+        text.to_owned()
     }
 }
 
