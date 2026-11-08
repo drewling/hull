@@ -1,5 +1,5 @@
 use super::lifecycle::{self, IdleBlockers, IdleDecision, IdlePolicy};
-use super::{CommandReceipt, Runtime, RuntimeError};
+use super::{Runtime, RuntimeError};
 use hull_core::{CommandId, ProjectId, SeatId, SourceRevision, Timestamp};
 use hull_store::{HumanControlLease, LifecyclePreconditions, SeatLifecycleState};
 
@@ -22,7 +22,7 @@ impl Runtime {
             .await
     }
 
-    /// Sets or revokes a human-control lease using Store's durable revision and command receipt.
+    /// Sets or revokes a human-control lease using Store's durable revision.
     ///
     /// # Errors
     ///
@@ -34,11 +34,12 @@ impl Runtime {
         seat: SeatId,
         expected_revision: u64,
         lease: Option<HumanControlLease>,
-    ) -> Result<CommandReceipt, RuntimeError> {
+    ) -> Result<(), RuntimeError> {
         self.store_call(move |store| {
             store.set_human_control_lease(command_id, project, seat, expected_revision, lease)
         })
         .await
+        .map(|_| ())
     }
 
     /// Evaluates and persists one seat idle transition from a complete seat-scoped projection.

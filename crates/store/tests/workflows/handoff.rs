@@ -41,12 +41,6 @@ fn handoff_keeps_one_chain_and_writes_successor_wake_atomically() {
     drop(store);
 
     let reopened = Store::open(&path).unwrap();
-    assert_eq!(
-        reopened
-            .handoff(command, task, item, successor, owner, next_owner, owner)
-            .unwrap(),
-        receipt
-    );
     assert_eq!(reopened.work_snapshot(project, task, 10).unwrap(), snapshot);
     assert_eq!(reopened.pending_wakes(project).unwrap().len(), 1);
 }

@@ -566,7 +566,7 @@ impl Runtime {
             let mut completed =
                 provider_error.is_none() && (!loop_stop_requested || awaiting_user_answer);
             let mut finalization_error = None;
-            let mut final_assistant_artifact = None;
+            let mut final_assistant_message = None;
             let mut source_work_item = None;
             let max_tokens_text_fallback = !generation_tool_activity_started
                 && matches!(
@@ -700,7 +700,6 @@ impl Runtime {
             }
 
             if completed && !was_cancelled {
-                transcript_sequence = transcript_sequence.saturating_add(1);
                 let message = Message::new(
                     MessageId::new(),
                     Role::Assistant,
@@ -708,17 +707,8 @@ impl Runtime {
                         text: final_text.clone(),
                     }],
                 );
-                match self
-                    .write_message_artifact(project, run, transcript_sequence, &message)
-                    .await
-                {
-                    Ok(artifact) => match self.persist_transcript(run, attempt, message).await {
-                        Ok(()) => final_assistant_artifact = Some(artifact),
-                        Err(error) => {
-                            completed = false;
-                            finalization_error = Some(error);
-                        }
-                    },
+                match self.persist_transcript(run, attempt, message.clone()).await {
+                    Ok(()) => final_assistant_message = Some(message),
                     Err(error) => {
                         completed = false;
                         finalization_error = Some(error);
@@ -785,7 +775,6 @@ impl Runtime {
 
             if completed
                 && finalization_error.is_none()
-                && final_assistant_artifact.is_some()
                 && !was_cancelled
                 && !cancellation_committed
                 && !effect_uncertain
@@ -794,7 +783,7 @@ impl Runtime {
                 && !predispatch_failure
                 && !awaiting_user_answer
                 && !cancellation.is_cancelled()
-                && let Some(evidence) = final_assistant_artifact
+                && let Some(message) = final_assistant_message
             {
                 match generation_finalization::source_work_to_complete(
                     self,
@@ -806,7 +795,17 @@ impl Runtime {
                 )
                 .await
                 {
-                    Ok(item) => source_work_item = item.map(|item| (item, evidence)),
+                    Ok(Some(item)) => match self
+                        .write_work_evidence_artifact(project, run, &message)
+                        .await
+                    {
+                        Ok(evidence) => source_work_item = Some((item, evidence)),
+                        Err(error) => {
+                            completed = false;
+                            finalization_error.get_or_insert(error);
+                        }
+                    },
+                    Ok(None) => {}
                     Err(error) => {
                         completed = false;
                         finalization_error.get_or_insert(error);

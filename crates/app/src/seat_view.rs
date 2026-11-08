@@ -1,28 +1,23 @@
 //! Composed seat detail surface, independent of shell navigation.
 
-mod control;
 mod presentation;
 mod provider_recovery;
 mod send;
 mod voice;
 
-use std::{path::PathBuf, time::Duration};
+use std::path::PathBuf;
 
 use crate::voice_capture::VoiceHost;
 
 use gpui::{Context, Entity, FocusHandle, Focusable, Subscription, Task, Window, prelude::*};
 use gpui_component::input::{InputEvent, TextareaState};
 use hull_core::{CommandId, RunId, RunState, SeatView as RuntimeSeatView, ViewAvailability};
-use hull_runtime::ControlLease;
 
 use crate::{
     composer_pill::{ComposerPillFocusHandles, Listener},
     shell::runtime_data::RuntimeProjectData,
     theme::Theme,
 };
-
-const CONTROL_REFRESH_INTERVAL: Duration = Duration::from_millis(100);
-const CONTROL_REFRESH_MAX_INTERVAL: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct SeatViewTarget {
@@ -40,76 +35,12 @@ struct PendingSentDraft {
     send_generation: u64,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) enum ControlPresentation {
-    #[default]
-    Observing,
-    TakingControl,
-    ControlReady,
-    YouHaveControl,
-    HandingBack,
-    Blocked,
-}
-
-fn pending_control_send_message(seat_name: &str) -> String {
-    format!("{seat_name} is finishing its turn. Send again once you have control.")
-}
-
 fn unknown_run_send_message(seat_name: &str) -> String {
     format!("Can't tell if {seat_name} is busy right now. Sending is paused.")
 }
 
-struct ControlSendFeedback {
-    disabled_reason: Option<String>,
-    inline_notice: Option<String>,
-    notice: Option<String>,
-}
-
 fn unknown_run_blocks_send(current_run: &ViewAvailability<Option<RunId>>) -> bool {
     matches!(current_run, ViewAvailability::Unknown)
-}
-
-fn control_send_feedback(
-    control: ControlPresentation,
-    is_active_task: bool,
-    is_run_unknown: bool,
-    seat_name: &str,
-) -> ControlSendFeedback {
-    let notice = is_run_unknown.then(|| unknown_run_send_message(seat_name));
-    let inline_notice = (control == ControlPresentation::TakingControl && is_active_task)
-        .then(|| pending_control_send_message(seat_name));
-    let disabled_reason = notice.clone().or_else(|| {
-        (is_active_task && control != ControlPresentation::YouHaveControl).then(|| {
-            inline_notice.clone().unwrap_or_else(|| match control {
-                ControlPresentation::Blocked => "Control is protected".to_owned(),
-                _ => "Type a message to request control".to_owned(),
-            })
-        })
-    });
-    ControlSendFeedback {
-        disabled_reason,
-        inline_notice,
-        notice,
-    }
-}
-
-fn next_control_refresh_interval(current: Duration) -> Duration {
-    current.saturating_mul(2).min(CONTROL_REFRESH_MAX_INTERVAL)
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct ControlActionState {
-    pub presentation: ControlPresentation,
-    pub can_take_control: bool,
-    pub can_hand_back_control: bool,
-}
-
-#[derive(Clone, Copy)]
-struct PendingControlRequest {
-    command: CommandId,
-    acquire_command: CommandId,
-    request_id: Option<CommandId>,
-    input: crate::shell::runtime_data::SeatControlRequest,
 }
 
 pub(crate) struct SeatView {
@@ -119,12 +50,6 @@ pub(crate) struct SeatView {
     seat: RuntimeSeatView,
     role: Option<String>,
     overflow_focus: FocusHandle,
-    control: ControlPresentation,
-    control_error: Option<String>,
-    control_request: Option<PendingControlRequest>,
-    control_lease: Option<ControlLease>,
-    handback_command: Option<CommandId>,
-    control_task: Option<Task<()>>,
     message_task: Option<Task<()>>,
     transcript: Entity<crate::transcript::TranscriptView>,
     todo_view: Entity<crate::seat_todo_view::SeatTodoView>,
@@ -212,39 +137,6 @@ impl SeatView {
             });
         })
         .detach();
-    }
-
-    pub(crate) fn control_action_state(&self) -> ControlActionState {
-        ControlActionState {
-            presentation: self.control,
-            can_take_control: match self.control {
-                ControlPresentation::Observing => self.control_request_input().is_some(),
-                ControlPresentation::ControlReady => {
-                    self.control_request.is_some() || self.control_request_input().is_some()
-                }
-                ControlPresentation::Blocked => self.control_request.is_some(),
-                ControlPresentation::TakingControl
-                | ControlPresentation::YouHaveControl
-                | ControlPresentation::HandingBack => false,
-            },
-            can_hand_back_control: self.control == ControlPresentation::YouHaveControl
-                && self.control_lease.is_some(),
-        }
-    }
-
-    pub(crate) fn control_action_state_for(
-        &self,
-        project: hull_core::ProjectId,
-        seat: hull_core::SeatId,
-    ) -> Option<ControlActionState> {
-        (self.target.project == project && self.target.seat == seat)
-            .then(|| self.control_action_state())
-    }
-
-    pub(crate) fn control_feedback_state(
-        &self,
-    ) -> (SeatViewTarget, ControlPresentation, Option<String>) {
-        (self.target, self.control, self.control_error.clone())
     }
 
     pub(crate) fn new(
@@ -344,16 +236,6 @@ impl SeatView {
                 ) {
                     tracing::warn!(%error, project = %view.target.project, seat = %view.target.seat, "failed to save seat composer draft");
                 }
-                let text = raw_text.trim();
-                if !text.is_empty()
-                    && view.control == ControlPresentation::Observing
-                    && matches!(
-                        &view.seat.current_task,
-                        ViewAvailability::Available(Some(_))
-                    )
-                {
-                    view.take_control(cx);
-                }
                 cx.notify();
             }
             InputEvent::PressEnter {
@@ -375,12 +257,6 @@ impl SeatView {
             seat,
             role: None,
             overflow_focus,
-            control: ControlPresentation::Observing,
-            control_error: None,
-            control_request: None,
-            control_lease: None,
-            handback_command: None,
-            control_task: None,
             message_task: None,
             transcript,
             todo_view,
@@ -457,12 +333,6 @@ impl SeatView {
             self.composer_send_generation = self.composer_send_generation.wrapping_add(1);
             self.pending_sent_draft = None;
             self.target = target;
-            self.control = ControlPresentation::Observing;
-            self.control_error = None;
-            self.control_request = None;
-            self.control_lease = None;
-            self.handback_command = None;
-            self.control_task = None;
             self.message_task = None;
             self.stop_requested_for = None;
             self.stop_error = None;
@@ -510,7 +380,6 @@ impl SeatView {
         if refresh_provider_recovery && !self.provider_recovery_busy {
             self.provider_recovery = provider_recovery::load(&self.data);
         }
-        self.refresh_control_presentation();
         cx.notify();
     }
 

@@ -261,23 +261,6 @@ impl Runtime {
         owner: SeatId,
         artifact: ArtifactRef,
     ) -> Result<CommitReceipt, RuntimeError> {
-        let replay_artifact = artifact.clone();
-        if let Some(receipt) = self
-            .store_call(move |store| {
-                store.attach_work_evidence_receipt(
-                    command_id,
-                    task,
-                    item,
-                    expected_work_revision,
-                    owner,
-                    &replay_artifact,
-                )
-            })
-            .await?
-        {
-            return Ok(receipt);
-        }
-
         self.verify_work_artifacts(project_hint, task, vec![artifact.clone()])
             .await?;
         self.store_call(move |store| {
@@ -307,23 +290,6 @@ impl Runtime {
         owner: SeatId,
         evidence: Vec<ArtifactRef>,
     ) -> Result<CommitReceipt, RuntimeError> {
-        let replay_evidence = evidence.clone();
-        if let Some(receipt) = self
-            .store_call(move |store| {
-                store.work_completion_receipt(
-                    command_id,
-                    task,
-                    item,
-                    expected_work_revision,
-                    owner,
-                    &replay_evidence,
-                )
-            })
-            .await?
-        {
-            return Ok(receipt);
-        }
-
         self.verify_work_artifacts(project_hint, task, evidence.clone())
             .await?;
         self.store_call(move |store| {
