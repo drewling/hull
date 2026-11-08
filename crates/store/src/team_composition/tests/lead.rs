@@ -1,11 +1,15 @@
 use super::*;
 
-struct LeadRunAuthority {
-    run: RunId,
+pub(super) struct LeadRunAuthority {
+    pub(super) run: RunId,
     attempt: hull_core::AttemptId,
 }
 
-fn lead_run_authority(store: &Store, project: ProjectId, lead: SeatId) -> LeadRunAuthority {
+pub(super) fn lead_run_authority(
+    store: &Store,
+    project: ProjectId,
+    lead: SeatId,
+) -> LeadRunAuthority {
     let task = hull_core::TaskId::new();
     store
         .create_task(

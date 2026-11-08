@@ -44,15 +44,6 @@ pub struct SetSeatPodInput {
 }
 
 impl Store {
-    /// Renames a project seat and records its event atomically.
-    ///
-    /// # Errors
-    /// Returns an error when the seat is outside the project, the name is invalid, or persistence
-    /// fails.
-    pub fn rename_seat(&self, input: RenameSeatInput) -> Result<CommitReceipt, StoreError> {
-        self.rename_seat_inner(input, None)
-    }
-
     /// Renames a seat only while the verified run owner is the active project lead.
     ///
     /// # Errors
@@ -64,18 +55,10 @@ impl Store {
         run: RunId,
         seat: SeatId,
     ) -> Result<CommitReceipt, StoreError> {
-        self.rename_seat_inner(input, Some((run, seat)))
-    }
-
-    fn rename_seat_inner(
-        &self,
-        input: RenameSeatInput,
-        lead_run: Option<(RunId, SeatId)>,
-    ) -> Result<CommitReceipt, StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            validate_lead_mutation(&transaction, input.project, input.actor, lead_run)?;
+            validate_lead_mutation(&transaction, input.project, input.actor, Some((run, seat)))?;
             if let Actor::Seat(actor_seat) = input.actor {
                 validate_seat_membership(&transaction, input.project, actor_seat)?;
             }
@@ -216,16 +199,6 @@ impl Store {
         })
     }
 
-    /// Renames a project-local pod and records its event atomically.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the pod is outside the project, the name is invalid or already used
-    /// in the project, or persistence fails.
-    pub fn rename_pod(&self, input: RenamePodInput) -> Result<CommitReceipt, StoreError> {
-        self.rename_pod_inner(input, None)
-    }
-
     /// Renames a pod only if the verified run owner is still the active project lead.
     ///
     /// # Errors
@@ -237,18 +210,10 @@ impl Store {
         run: RunId,
         seat: SeatId,
     ) -> Result<CommitReceipt, StoreError> {
-        self.rename_pod_inner(input, Some((run, seat)))
-    }
-
-    fn rename_pod_inner(
-        &self,
-        input: RenamePodInput,
-        lead_run: Option<(RunId, SeatId)>,
-    ) -> Result<CommitReceipt, StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            validate_lead_mutation(&transaction, input.project, input.actor, lead_run)?;
+            validate_lead_mutation(&transaction, input.project, input.actor, Some((run, seat)))?;
             if let Actor::Seat(actor_seat) = input.actor {
                 validate_seat_membership(&transaction, input.project, actor_seat)?;
             }
