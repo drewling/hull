@@ -26,7 +26,6 @@ impl RuntimeProjectData {
                 runtime
                     .clear_transcript_context(project, seat_id, command)
                     .await
-                    .map(|_| ())
                     .map_err(|error| format!("Context could not be cleared for {command}: {error}"))
             })
             .await

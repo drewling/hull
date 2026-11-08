@@ -400,13 +400,10 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         }
     }
     let durable_transcript = runtime.load_transcript_history(run).await.unwrap();
-    assert!(
-        runtime
-            .clear_transcript_context(project, seat, CommandId::new())
-            .await
-            .unwrap()
-            .is_some()
-    );
+    runtime
+        .clear_transcript_context(project, seat, CommandId::new())
+        .await
+        .unwrap();
     assert_eq!(
         runtime
             .load_completed_chat_history(project, seat, task)

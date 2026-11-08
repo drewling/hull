@@ -7,7 +7,6 @@ use hull_core::{
 use hull_store::{
     AcquireSeatControlInput, EnsureNativeSeatInput as StoreEnsureNativeSeatInput,
     EnsureNativeSeatReceipt, ReleaseSeatControlInput, RequestSeatControlInput, SeatControlStatus,
-    TranscriptClearBoundary,
 };
 
 use crate::{Runtime, RuntimeError};
@@ -107,29 +106,10 @@ impl Runtime {
         project: ProjectId,
         seat: SeatId,
         command_id: CommandId,
-    ) -> Result<Option<TranscriptClearBoundary>, RuntimeError> {
+    ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        let now = Timestamp::now();
-        self.store_call(move |store| store.clear_transcript_context(project, seat, command_id, now))
+        self.store_call(move |store| store.clear_transcript_context(project, seat, command_id))
             .await
-    }
-
-    /// Reads persisted clear boundaries for rendering the seat transcript divider.
-    ///
-    /// # Errors
-    /// Returns an error for an unknown project/seat or malformed event data.
-    pub async fn transcript_clear_boundaries(
-        &self,
-        project: ProjectId,
-        seat: SeatId,
-    ) -> Result<Vec<TranscriptClearBoundary>, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| {
-            store
-                .transcript_clear_context(project, seat)
-                .map(|(_, boundaries)| boundaries)
-        })
-        .await
     }
 
     /// Lists a seat's runs newest first with each task's original user input.

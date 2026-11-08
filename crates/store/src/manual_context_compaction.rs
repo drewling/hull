@@ -1,7 +1,7 @@
 use super::{
-    Actor, AggregateId, ArtifactRef, AttemptId, CommandId, DomainEvent, EventEnvelope, ProjectId,
-    RunId, SeatId, Store, StoreError, Timestamp, TranscriptRecord, append_event,
-    is_queue_less_execution_task, next_aggregate_version, parse_id, validate_project_seat,
+    Actor, AggregateId, ArtifactRef, AttemptId, CommandId, DomainEvent, ProjectId, RunId, SeatId,
+    Store, StoreError, Timestamp, TranscriptRecord, append_event, is_queue_less_execution_task,
+    next_aggregate_version, parse_id, validate_project_seat,
 };
 use hull_core::{AttemptRouteSnapshot, Scope, TaskId};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
@@ -15,13 +15,6 @@ pub struct ChatHistorySource {
     input: ArtifactRef,
     input_run: RunId,
     transcripts: Vec<TranscriptRecord>,
-}
-
-/// A durable transcript position after which provider context remains available.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct TranscriptClearBoundary {
-    pub run: RunId,
-    pub sequence: u64,
 }
 
 impl ChatHistorySource {
@@ -88,84 +81,44 @@ impl Store {
         project: ProjectId,
         seat: SeatId,
         command_id: CommandId,
-        now: Timestamp,
-    ) -> Result<Option<TranscriptClearBoundary>, StoreError> {
+    ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             validate_project_seat(&transaction, project, seat)?;
-            super::seat_view::ensure_automatic_admission(&transaction, project, seat, now)?;
-            let active: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM runs WHERE project_id=?1 AND owner_seat=?2 AND state IN ('running','uncertain'))
-                 OR EXISTS(SELECT 1 FROM attempts a JOIN runs r ON r.id=a.run_id WHERE r.project_id=?1 AND a.owner_seat=?2 AND a.state='running')",
-                params![project.to_string(), seat.to_string()],
-                |row| row.get(0),
-            )?;
-            if active {
-                return Err(StoreError::InvalidTransition);
-            }
-
             let latest: Option<(String, i64)> = transaction
                 .query_row(
-                    "SELECT t.run_id,t.sequence
-                       FROM transcripts t
-                       JOIN runs r ON r.id=t.run_id
+                    "SELECT r.id,COALESCE(MAX(t.sequence),0)
+                       FROM runs r
+                       LEFT JOIN transcripts t ON t.run_id=r.id
                       WHERE r.project_id=?1 AND r.owner_seat=?2
-                      ORDER BY r.rowid DESC,t.sequence DESC LIMIT 1",
+                      GROUP BY r.id
+                      ORDER BY r.rowid DESC LIMIT 1",
                     params![project.to_string(), seat.to_string()],
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()?;
-            let Some((run, sequence)) = latest else {
-                transaction.commit()?;
-                return Ok(None);
-            };
-            let boundary = TranscriptClearBoundary {
-                run: parse_id::<RunId>(&run)?,
-                sequence: u64::try_from(sequence)
-                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-            };
-            let existing = load_transcript_clear_boundaries(&transaction, project, seat)?;
-            if existing.last() == Some(&boundary) {
-                transaction.commit()?;
-                return Ok(Some(boundary));
+            if let Some((run, sequence)) = latest {
+                append_event(
+                    &transaction,
+                    &Scope::new(project, None, None).map_err(|source| {
+                        StoreError::caused(StoreError::MalformedRecord, source)
+                    })?,
+                    AggregateId::Seat(seat),
+                    next_aggregate_version(&transaction, "seat", &seat.to_string())?,
+                    command_id,
+                    Actor::User,
+                    DomainEvent::TranscriptContextCleared {
+                        seat,
+                        run: parse_id::<RunId>(&run)?,
+                        sequence: u64::try_from(sequence).map_err(|source| {
+                            StoreError::caused(StoreError::MalformedRecord, source)
+                        })?,
+                    },
+                )?;
             }
-
-            let scope = Scope::new(project, None, None)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-            append_event(
-                &transaction,
-                &scope,
-                AggregateId::Seat(seat),
-                next_aggregate_version(&transaction, "seat", &seat.to_string())?,
-                command_id,
-                Actor::User,
-                DomainEvent::TranscriptContextCleared {
-                    seat,
-                    run: boundary.run,
-                    sequence: boundary.sequence,
-                },
-            )?;
             transaction.commit()?;
-            Ok(Some(boundary))
-        })
-    }
-
-    /// Returns durable seat-run order and all distinct transcript clear positions in one snapshot.
-    ///
-    /// # Errors
-    /// Returns an error for an invalid project/seat scope or malformed event data.
-    pub fn transcript_clear_context(
-        &self,
-        project: ProjectId,
-        seat: SeatId,
-    ) -> Result<(Vec<RunId>, Vec<TranscriptClearBoundary>), StoreError> {
-        self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            validate_project_seat(&transaction, project, seat)?;
-            let (runs, boundaries) = load_transcript_clear_context(&transaction, project, seat)?;
-            transaction.commit()?;
-            Ok((runs, boundaries))
+            Ok(())
         })
     }
 
@@ -256,65 +209,6 @@ impl Store {
             })
         })
     }
-}
-
-fn load_transcript_clear_boundaries(
-    transaction: &Transaction<'_>,
-    project: ProjectId,
-    seat: SeatId,
-) -> Result<Vec<TranscriptClearBoundary>, StoreError> {
-    let mut statement = transaction.prepare(
-        "SELECT e.payload
-           FROM events e
-          WHERE e.project_id=?1
-            AND json_extract(e.payload,'$.event.kind')='transcript_context_cleared'
-            AND json_extract(e.payload,'$.event.data.seat')=?2
-          ORDER BY e.cursor",
-    )?;
-    let rows = statement.query_map(params![project.to_string(), seat.to_string()], |row| {
-        row.get::<_, String>(0)
-    })?;
-    let mut boundaries = Vec::new();
-    for row in rows {
-        let envelope: EventEnvelope = serde_json::from_str(&row?).map_err(StoreError::from)?;
-        let DomainEvent::TranscriptContextCleared {
-            seat: event_seat,
-            run,
-            sequence,
-        } = envelope.event
-        else {
-            continue;
-        };
-        if event_seat != seat {
-            continue;
-        }
-        let boundary = TranscriptClearBoundary { run, sequence };
-        if !boundaries.contains(&boundary) {
-            boundaries.push(boundary);
-        }
-    }
-    Ok(boundaries)
-}
-
-fn load_transcript_clear_context(
-    transaction: &Transaction<'_>,
-    project: ProjectId,
-    seat: SeatId,
-) -> Result<(Vec<RunId>, Vec<TranscriptClearBoundary>), StoreError> {
-    let mut statement = transaction
-        .prepare("SELECT id FROM runs WHERE project_id=?1 AND owner_seat=?2 ORDER BY rowid")?;
-    let runs = statement
-        .query_map(params![project.to_string(), seat.to_string()], |row| {
-            row.get::<_, String>(0)
-        })?
-        .map(|row| {
-            let run = row?;
-            parse_id::<RunId>(&run)
-        })
-        .collect::<Result<Vec<_>, StoreError>>()?;
-    drop(statement);
-    let boundaries = load_transcript_clear_boundaries(transaction, project, seat)?;
-    Ok((runs, boundaries))
 }
 
 fn load_completed_chat_history_sources(

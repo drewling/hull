@@ -426,8 +426,9 @@ async fn prepare_retry_admission(
         return Err(RuntimeError::StartupReconciliationRequired);
     }
 
-    let (transcript_history, transcript_snapshot) =
-        runtime.load_transcript_history_for_retry(input.run).await?;
+    let (transcript_history, transcript_snapshot) = runtime
+        .load_transcript_history_with_snapshot(input.run)
+        .await?;
     let prior_transcript_sequence = transcript_snapshot;
     let admission = hull_store::GenerateAdmission {
         receipt: CommitReceipt {
