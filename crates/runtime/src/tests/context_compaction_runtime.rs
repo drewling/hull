@@ -32,6 +32,7 @@ struct CountingCompactionProvider {
 
 struct CompactionProviderOptions {
     context_window_call: Option<usize>,
+    transient_summary_call: Option<usize>,
     fixed_input_tokens: Option<u32>,
     context_window_after_tool_start: bool,
     saved_plan: Option<Vec<TodoItem>>,
@@ -147,6 +148,9 @@ impl CountingCompactionProvider {
                 matches!(block, ContentBlock::Text { text } if text.contains("Summarize the supplied conversation"))
             })
         });
+        if is_summary && self.options.transient_summary_call == Some(invocation) {
+            return Err(ProviderError::Transient);
+        }
         let answer = if is_summary {
             if self.options.saved_plan.is_some() {
                 "Objective: continue the fixture. Saved plan: every item is completed. Next steps: do not reload the plan."
@@ -370,6 +374,7 @@ fn compaction_runtime_with_tool(
         observed_requests,
         CompactionProviderOptions {
             context_window_call,
+            transient_summary_call: None,
             fixed_input_tokens,
             context_window_after_tool_start,
             saved_plan: None,
