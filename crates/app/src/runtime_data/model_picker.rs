@@ -369,34 +369,12 @@ impl ModelPicker {
         route_label(&selection.selection.current, &selection.current_route)
     }
 
-    pub fn notice(&self) -> Option<String> {
+    pub fn notice(&self, seat_name: Option<&str>) -> Option<String> {
+        let current_model = self.label();
         self.selection
             .as_ref()
             .and_then(|selection| {
-                let Some(target) = selection.selection.pending.as_ref() else {
-                    return match selection.selection.outcome {
-                        Some(SeatModelSelectionOutcome::Cleared) => {
-                            Some("Pending model change cleared.".to_owned())
-                        }
-                        Some(SeatModelSelectionOutcome::Failed) => {
-                            Some("The model change failed. Reopen the menu to retry.".to_owned())
-                        }
-                        _ => None,
-                    };
-                };
-                let replaced =
-                    if selection.selection.outcome == Some(SeatModelSelectionOutcome::Superseded) {
-                        " · Replaces the previous pending choice"
-                    } else {
-                        ""
-                    };
-                Some(format!(
-                    "Next turn: {}{replaced}",
-                    selection.pending_route.as_ref().map_or_else(
-                        || "Model unavailable".to_owned(),
-                        |route| route_label(target, route),
-                    )
-                ))
+                selection_notice(selection, seat_name.unwrap_or("This seat"), &current_model)
             })
             .or_else(|| self.status.clone())
     }
@@ -435,6 +413,43 @@ impl ModelPicker {
             });
         }
     }
+}
+
+fn selection_notice(
+    selection: &SeatModelSelectionView,
+    seat_name: &str,
+    current_model_label: &str,
+) -> Option<String> {
+    if selection.selection.outcome == Some(SeatModelSelectionOutcome::Failed) {
+        let model = match &selection.current_route {
+            SeatModelRouteStatus::Configured { model, .. } => model.as_str(),
+            SeatModelRouteStatus::Unavailable { .. } => current_model_label,
+        };
+        return Some(format!(
+            "Couldn't change the model. {seat_name} still uses {model}. Choose a model to try again."
+        ));
+    }
+
+    let Some(target) = selection.selection.pending.as_ref() else {
+        return match selection.selection.outcome {
+            Some(SeatModelSelectionOutcome::Cleared) => {
+                Some("Pending model change cleared.".to_owned())
+            }
+            _ => None,
+        };
+    };
+    let replaced = if selection.selection.outcome == Some(SeatModelSelectionOutcome::Superseded) {
+        " · Replaces the previous pending choice"
+    } else {
+        ""
+    };
+    Some(format!(
+        "Next turn: {}{replaced}",
+        selection.pending_route.as_ref().map_or_else(
+            || "Model unavailable".to_owned(),
+            |route| route_label(target, route),
+        )
+    ))
 }
 
 fn route_label(target: &SeatModelTarget, route: &SeatModelRouteStatus) -> String {
@@ -483,7 +498,10 @@ pub(crate) fn create(data: RuntimeProjectData, cx: &mut gpui::App) -> Entity<Mod
 
 #[cfg(test)]
 mod tests {
-    use super::{complete_before_timeout, has_no_configured_model, unavailable_saved_model_label};
+    use super::{
+        complete_before_timeout, has_no_configured_model, selection_notice,
+        unavailable_saved_model_label,
+    };
     use hull_core::{
         ContentHash, ProjectRelativePath, SeatModelRoute, SeatModelTarget, SourceRevision,
     };
@@ -546,6 +564,43 @@ mod tests {
             Some("Auto · gpt-test")
         );
         assert_eq!(unavailable_saved_model_label(&stale, Some(&settings)), None);
+    }
+
+    #[test]
+    fn failed_pending_model_change_is_not_presented_as_next_turn() {
+        let pending = SeatModelTarget::Explicit(SeatModelRoute {
+            route_id: "openai:removed".to_owned(),
+            source_revision: SourceRevision::new(
+                ProjectRelativePath::new("routes/test.toml").expect("valid path"),
+                ContentHash::sha256(b"config-v1"),
+            ),
+        });
+        let selection = hull_runtime::SeatModelSelectionView {
+            selection: hull_core::SeatModelSelection {
+                project: hull_core::ProjectId::new(),
+                seat: hull_core::SeatId::new(),
+                revision: 2,
+                current: SeatModelTarget::HostDefault,
+                pending: Some(pending),
+                outcome: Some(hull_core::SeatModelSelectionOutcome::Failed),
+            },
+            current_route: hull_runtime::SeatModelRouteStatus::Configured {
+                route_id: RouteId::from("openai:current"),
+                provider_id: "openai".to_owned(),
+                provider_name: "OpenAI".to_owned(),
+                model: "gpt-6-luna".to_owned(),
+            },
+            pending_route: Some(hull_runtime::SeatModelRouteStatus::Unavailable {
+                reason: hull_runtime::SeatModelUnavailableReason::RouteRemoved,
+            }),
+        };
+
+        assert_eq!(
+            selection_notice(&selection, "Builder", "No model").as_deref(),
+            Some(
+                "Couldn't change the model. Builder still uses gpt-6-luna. Choose a model to try again."
+            )
+        );
     }
 
     #[gpui::test]
