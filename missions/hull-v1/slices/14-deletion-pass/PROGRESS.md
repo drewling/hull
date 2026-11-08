@@ -2,5 +2,4 @@
 
 Status: active.
 
-- [ ] Remove protective and over-wired machinery, including leases, fences, receipts, payload digests, owner generations, queues, held-delivery, takeover, back-compat, and similar layers users would not notice missing, while preserving all product features and user-visible behavior.
-- [ ] Cut alpha.2 after the simplified flow (open project, start seat, send, reply) works in the installed app.
+- [ ] Remove protective and over-wired machinery across the product, including leases, fences, receipts, payload digests, owner generations, queues, held-delivery, takeover, back-compat, and similar layers users would not notice missing. Remaining work includes #2204's seat-control generation removal and Runtime command results to unit, the `work_lifecycle`/`work_outcome` replay cut (core-impl), converging user and agent sends on `Runtime::send_message_to_seat`, persisting busy-seat delivery, removing user-send control-revision and generation pins plus per-message transcript artifacts, and verifying the installed alpha.2 flow (open project, start seat, send, reply), while preserving send, draft, restart, and secret safety.
