@@ -373,6 +373,25 @@ async fn host_project_listing_marks_ambiguous_short_names_and_requires_a_literal
             .project,
         project
     );
+    assert_eq!(
+        runtime
+            .resolve_host_project_target(
+                "atlas project",
+                "Ask the atlas project lead to review the release"
+            )
+            .await
+            .unwrap()
+            .unwrap()
+            .project,
+        project
+    );
+    assert!(
+        runtime
+            .resolve_host_project_target("atlas", "Show me atlas seats")
+            .await
+            .unwrap()
+            .is_none()
+    );
     assert!(
         runtime
             .resolve_host_project_target("Birch", "Show me project seats")

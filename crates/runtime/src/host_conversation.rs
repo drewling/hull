@@ -484,6 +484,7 @@ impl Runtime {
             return Ok(None);
         }
         let full_name_reference = project_reference.chars().any(char::is_whitespace);
+        let project_reference_lowercase = project_reference.to_lowercase();
         let mut offset = 0;
         let mut target = None;
         loop {
@@ -493,9 +494,9 @@ impl Runtime {
                     continue;
                 }
                 let matches = if full_name_reference {
-                    project.name == project_reference
+                    project.name.to_lowercase() == project_reference_lowercase
                 } else {
-                    project_short_name(&project.name) == project_reference
+                    project_short_name(&project.name).to_lowercase() == project_reference_lowercase
                 };
                 if !matches {
                     continue;
