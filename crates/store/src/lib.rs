@@ -340,7 +340,7 @@ pub enum StoreError {
     InvalidProjectFilePath,
     #[error("project mutation snapshot context is invalid")]
     InvalidProjectMutation,
-    #[error("project file is larger than the 8 MiB undo snapshot limit")]
+    #[error("project file exceeds the Store undo retention budget")]
     ProjectMutationFileTooLarge,
     #[error("wake intent does not exist or is not eligible")]
     WakeNotEligible,
