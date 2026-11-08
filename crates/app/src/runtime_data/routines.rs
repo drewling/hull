@@ -3,7 +3,7 @@
 use super::ProjectCommandError;
 use super::{ProjectLoadError, ProjectSelection, ReadAdmission, RuntimeProjectData};
 use hull_core::{CommandId, RoutineDefinition, RoutineId};
-use hull_runtime::{AuthoredRoutineInput, RoutineNextRunPreview};
+use hull_runtime::AuthoredRoutineInput;
 use hull_runtime::{
     CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, RoutineListItem, RoutineListPage,
     RunRoutineNowInput, RunRoutineNowOutcome, SetRoutinePausedInput,
@@ -17,13 +17,6 @@ pub(crate) struct RoutineListLoadOutcome {
     pub request: CommandId,
     pub offset: usize,
     pub result: Result<RoutineListPage, ProjectLoadError>,
-}
-
-pub(crate) struct RoutinePreviewLoadOutcome {
-    pub selection: ProjectSelection,
-    pub request: CommandId,
-    pub routine: RoutineId,
-    pub result: Result<RoutineNextRunPreview, ProjectLoadError>,
 }
 
 /// A completed routine command, correlated to both the project selection and immutable command ID.
@@ -283,50 +276,6 @@ impl RuntimeProjectData {
             result,
         }
     }
-
-    /// Loads the persisted, revision-pinned next-run projection for one routine.
-    pub async fn load_routine_preview(
-        &self,
-        selection: ProjectSelection,
-        request: CommandId,
-        routine: RoutineId,
-    ) -> RoutinePreviewLoadOutcome {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => {
-                return RoutinePreviewLoadOutcome {
-                    selection,
-                    request,
-                    routine,
-                    result: Err(ProjectLoadError::Busy),
-                };
-            }
-            ReadAdmission::Closed => {
-                return RoutinePreviewLoadOutcome {
-                    selection,
-                    request,
-                    routine,
-                    result: Err(ProjectLoadError::ExecutorStopped),
-                };
-            }
-        };
-        let runtime = self.runtime.clone();
-        let project = selection.project();
-        let task = self.executor.spawn(async move {
-            let _guard = guard;
-            runtime.preview_routine_next(project, routine).await
-        });
-        let result = task
-            .await
-            .map_err(super::map_join_error)
-            .and_then(|result| result.map_err(ProjectLoadError::from));
-        RoutinePreviewLoadOutcome {
-            selection,
-            request,
-            routine,
-            result,
-        }
-    }
 }
 
 fn invalid_routine_project() -> ProjectCommandError {
@@ -357,8 +306,6 @@ pub(crate) struct RoutinesViewState {
     request: Option<CommandId>,
     pub rows: Vec<RoutineDefinition>,
     pub last_runs: HashMap<RoutineId, Option<hull_runtime::RoutineLastRun>>,
-    pub previews: HashMap<RoutineId, Result<RoutineNextRunPreview, ProjectLoadError>>,
-    preview_requests: HashMap<RoutineId, CommandId>,
     pub loading: bool,
     pub error: bool,
     pub next_offset: Option<usize>,
@@ -379,8 +326,6 @@ impl RoutinesViewState {
         self.request = Some(request);
         self.rows.clear();
         self.last_runs.clear();
-        self.previews.clear();
-        self.preview_requests.clear();
         self.loading = true;
         self.error = false;
         self.next_offset = None;
@@ -444,31 +389,6 @@ impl RoutinesViewState {
             self.last_runs.insert(item.definition.id, item.last_run);
             self.rows.push(item.definition);
         }
-    }
-
-    pub fn begin_preview(
-        &mut self,
-        selection: ProjectSelection,
-        routine: RoutineId,
-        request: CommandId,
-    ) -> bool {
-        if self.selection != Some(selection) {
-            return false;
-        }
-        self.previews.remove(&routine);
-        self.preview_requests.insert(routine, request);
-        true
-    }
-
-    pub fn apply_preview(&mut self, outcome: RoutinePreviewLoadOutcome) -> bool {
-        if self.selection != Some(outcome.selection)
-            || self.preview_requests.get(&outcome.routine) != Some(&outcome.request)
-        {
-            return false;
-        }
-        self.preview_requests.remove(&outcome.routine);
-        self.previews.insert(outcome.routine, outcome.result);
-        true
     }
 }
 

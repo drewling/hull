@@ -1,6 +1,6 @@
 use std::{collections::HashMap, fmt::Write as _};
 
-use super::bounded_process::{ProcessRunConfig, run_bounded_process};
+use super::bounded_process::{ProcessRunConfig, run_bounded_process_with_output};
 use super::{
     AttemptId, CancellationToken, CommandId, ContentBlock, ContentHash, EffectId, Message,
     MessageId, PathBuf, PreToolUseSpec, ProviderError, Role, RunContext, Runtime, RuntimeError,
@@ -584,7 +584,7 @@ impl Runtime {
         // This host-built payload is already serialized in memory. Do not add a
         // separate fixed stdin ceiling to otherwise supported hook event input.
         let max_input_bytes = invocation.stdin.len();
-        let outcome = run_bounded_process(
+        let outcome = run_bounded_process_with_output(
             ProcessRunConfig {
                 project: context.scope.project(),
                 root: paths.project_root.clone(),
@@ -599,6 +599,7 @@ impl Runtime {
             },
             context,
             cancellation,
+            None,
         )
         .await;
         let parsed_output = before_redaction(&outcome);

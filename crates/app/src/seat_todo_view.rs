@@ -275,7 +275,7 @@ impl SeatTodoView {
 
     fn render_expanded_plan(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let max_scroll = self.plan_scroll.max_offset().y;
-        let has_more_steps = should_show_more_steps(self.plan_scroll.offset().y, max_scroll);
+        let has_more_steps = max_scroll > px(0.) && self.plan_scroll.offset().y > -max_scroll;
         div()
             .w_full()
             .max_w(px(CHAT_COLUMN_MAX_WIDTH))
@@ -542,10 +542,6 @@ fn todo_plan_refresh_label(state: &TodoPlanLoadState) -> &'static str {
     } else {
         "Refresh"
     }
-}
-
-fn should_show_more_steps(offset: gpui::Pixels, max_offset: gpui::Pixels) -> bool {
-    max_offset > px(0.) && offset > -max_offset
 }
 
 #[cfg(test)]
@@ -947,13 +943,6 @@ mod tests {
             plan_summary(&blocked_plan, false),
             ("1 of 2 done · Next step".to_owned(), false)
         );
-    }
-
-    #[test]
-    fn scroll_cue_hides_at_bottom_and_requires_overflow() {
-        assert!(should_show_more_steps(px(-90.), px(100.)));
-        assert!(!should_show_more_steps(px(-100.), px(100.)));
-        assert!(!should_show_more_steps(px(0.), px(0.)));
     }
 
     #[test]

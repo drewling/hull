@@ -178,7 +178,6 @@ impl RoutinesView {
                             ..notice
                         });
                     }
-                    view.load_missing_previews(cx);
                     cx.notify();
                 }
             });
@@ -197,73 +196,12 @@ impl RoutinesView {
         cx.spawn(async move |this, cx| {
             let outcome = data.load_routines(selection, request, offset).await;
             let _ = this.update(cx, |view, cx| {
-                let page_loaded = outcome.result.is_ok();
                 if view.state.apply_more(outcome) {
-                    if page_loaded {
-                        view.load_missing_previews(cx);
-                    }
                     cx.notify();
                 }
             });
         })
         .detach();
-    }
-
-    pub(super) fn load_missing_previews(&mut self, cx: &mut Context<Self>) {
-        if self.preview_task.is_some() {
-            return;
-        }
-        let selection = self.selection;
-        let data = self.data.clone();
-        let routines = self
-            .state
-            .rows
-            .iter()
-            .filter(|routine| !self.state.previews.contains_key(&routine.id))
-            .map(|routine| routine.id)
-            .collect::<Vec<_>>();
-        if routines.is_empty() {
-            return;
-        }
-
-        self.preview_task = Some(cx.spawn(async move |this, cx| {
-            for routine in routines {
-                let request = CommandId::new();
-                let accepted = this
-                    .update(cx, |view, _| {
-                        view.state.begin_preview(selection, routine, request)
-                    })
-                    .unwrap_or(false);
-                if !accepted {
-                    continue;
-                }
-                let outcome = data.load_routine_preview(selection, request, routine).await;
-                let _ = this.update(cx, |view, cx| {
-                    if view.state.apply_preview(outcome) {
-                        cx.notify();
-                    }
-                });
-            }
-            let _ = this.update(cx, |view, cx| {
-                view.preview_task = None;
-                view.load_missing_previews(cx);
-            });
-        }));
-    }
-
-    pub(super) fn retry_preview(&mut self, routine: RoutineId, cx: &mut Context<Self>) {
-        let exists_and_enabled = self
-            .state
-            .rows
-            .iter()
-            .any(|row| row.id == routine && row.enabled);
-        if !exists_and_enabled || !matches!(self.state.previews.get(&routine), Some(Err(_))) {
-            return;
-        }
-
-        self.state.previews.remove(&routine);
-        self.load_missing_previews(cx);
-        cx.notify();
     }
 
     pub(super) fn toggle_declared_result(

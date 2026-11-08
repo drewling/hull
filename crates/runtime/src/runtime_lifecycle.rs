@@ -3,7 +3,7 @@
 #[cfg(test)]
 use super::RuntimeTestGate;
 use super::{
-    ActiveRun, CommandId, CommandReceipt, RunId, RunState, Runtime, RuntimeError, RuntimeInner,
+    ActiveRun, CommandId, CommitReceipt, RunId, RunState, Runtime, RuntimeError, RuntimeInner,
     ShutdownMode, ShutdownReport, close_mcp_sessions,
 };
 use hull_store::HostConversationTurn;
@@ -207,7 +207,7 @@ impl Runtime {
         &self,
         command_id: CommandId,
         run: RunId,
-    ) -> Result<CommandReceipt, RuntimeError> {
+    ) -> Result<CommitReceipt, RuntimeError> {
         let initial_active = {
             let active_runs = self
                 .inner
@@ -297,7 +297,7 @@ impl Runtime {
         command_id: CommandId,
         run: RunId,
         active: &ActiveRun,
-    ) -> Result<CommandReceipt, RuntimeError> {
+    ) -> Result<CommitReceipt, RuntimeError> {
         let owner = active.owner;
         let attempt = active.attempt;
         let receipt = self

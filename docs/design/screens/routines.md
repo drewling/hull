@@ -1,6 +1,6 @@
 # Routines
 
-User job: "Run this every morning, or once on Friday." A list per project of recurring or one-off work for a seat. Product shape is in [ia.md](../ia.md) (Routines row). This file is the build target for the Slice 11 Routines fixes. Keep what ships: the bordered row list, New routine, Edit, Delete with confirm, Load more, schedule preview with timezone.
+User job: "Run this every morning, or once on Friday." A list per project of recurring or one-off work for a seat. Product shape is in [ia.md](../ia.md) (Routines row). This file is the build target for the Slice 11 Routines fixes. Keep what ships: the bordered row list, New routine, Edit, Delete with confirm, Load more, and next-run schedule with timezone.
 
 ## Header
 
@@ -12,7 +12,7 @@ With `AppScreen::NoProject`, Routines shows the shared [No project state](no-pro
 
 ## Row
 
-Square full-width list rows from `Theme::list_row`, 1 px `border` between, no inner card. Line 1: name (`BODY_SIZE`, truncating) and a status word at right (Active, Paused, Failed, in a fixed-width column so edges line up). Line 2 at `META_SIZE` `text_muted`: schedule in words ("Daily 9:00"), seat name ("Seat removed" when gone), last run, next run ("Next run pending" while loading). Compact width stacks line 2 into two short lines, never clips.
+Square full-width list rows from `Theme::list_row`, 1 px `border` between, no inner card. Line 1: name (`BODY_SIZE`, truncating) and a status word at right (Active, Paused, Failed, in a fixed-width column so edges line up). Line 2 at `META_SIZE` `text_muted`: schedule in words ("Daily 9:00"), seat name ("Seat removed" when gone), last run, and next run from the row's stored schedule projection ("Next run pending" when absent, "Time unresolved" when its local time does not resolve, with the reason in its tooltip). Compact width stacks line 2 into two short lines, never clips.
 
 ## Empty state
 
@@ -22,7 +22,6 @@ Shipped and correct, keep: the shared empty state with the Calendar icon, "No ro
 
 - **Loading.** Skeleton rows, "Loading routines…" as accessible label.
 - **Error.** "Couldn't load routines." with ghost small Retry. Paging failure: "Couldn't load more routines." inline with Retry at the list end.
-- **Next-run preview failure.** Keep the routine row and show a small icon-only Retry beside the unavailable preview. Give it the accessible name and tooltip "Retry next-run preview". Keep the safe failure reason in the preview tooltip. A schedule that has no determinable future occurrence remains "Next run pending" and does not offer Retry.
 - **Form.** Editing opens the existing dialog. Name required ("Add a name for this routine."), frequency, time, timezone, seat. Primary Save, ghost Cancel, Discard draft confirm.
 - **Time field.** Labelled "Time" with a "local time" suffix beside it and a "Time zone: {zone}" line under it. When the zone is unknown, use the local offset, never a raw UTC string. A schedule whose time does not exist in its zone reads "Time unresolved" on the row, with the reason in its tooltip.
 - **One-off rows.** A one-time routine reads "One-time · {date} {time}" on line 2, not a daily schedule.

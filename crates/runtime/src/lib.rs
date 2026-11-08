@@ -263,8 +263,6 @@ mod fallback_shutdown_regression;
 
 const DEFAULT_STARTUP_RECOVERY_LIMIT: usize = 10_000;
 const MAX_PROJECT_FILE_BYTES: usize = 1_048_576;
-/// Stable public receipt returned by accepted commands.
-pub type CommandReceipt = CommitReceipt;
 
 /// Host-constructed read scope for local-user decision pages.
 ///
@@ -349,7 +347,7 @@ struct ActiveRun {
     project: ProjectId,
     attempt: Option<AttemptId>,
     cancellation_committed: Arc<AtomicBool>,
-    cancellation_receipt: Arc<Mutex<Option<CommandReceipt>>>,
+    cancellation_receipt: Arc<Mutex<Option<CommitReceipt>>>,
     terminal_persisted: Arc<AtomicBool>,
     provider_stopped: Arc<AtomicBool>,
     provider_stopped_notify: Arc<Notify>,
