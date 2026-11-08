@@ -416,17 +416,21 @@ impl Runtime {
         let mut output = String::from("Active projects:");
         for name in projects {
             let short_name = project_short_name(&name);
+            output.push_str("\n- ");
+            output.push_str(&name);
             if short_name_counts
                 .get(short_name)
                 .copied()
                 .unwrap_or_default()
                 > 1
             {
-                output.push_str(&format!(
-                    "\n- {name} (short name {short_name} is ambiguous; use the full name)"
-                ));
+                output.push_str(" (short name ");
+                output.push_str(short_name);
+                output.push_str(" is ambiguous; use the full name)");
             } else {
-                output.push_str(&format!("\n- {name} (short name: {short_name})"));
+                output.push_str(" (short name: ");
+                output.push_str(short_name);
+                output.push(')');
             }
         }
         Ok(output)
@@ -480,11 +484,10 @@ impl Runtime {
             return Ok(None);
         }
         let full_name_reference = project_reference.chars().any(char::is_whitespace);
-        const PAGE_SIZE: usize = 500;
         let mut offset = 0;
         let mut target = None;
         loop {
-            let page = self.list_projects(offset, PAGE_SIZE).await?;
+            let page = self.list_projects(offset, HOST_PROJECT_PAGE_SIZE).await?;
             for project in page.projects {
                 if project.archived_at.is_some() {
                     continue;
