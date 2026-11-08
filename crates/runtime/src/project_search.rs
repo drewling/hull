@@ -149,10 +149,15 @@ fn grep_sync(
     let mut omitted = 0usize;
     let mut oversized_file_count = 0usize;
     let mut oversized_paths = Vec::new();
+    let mut incomplete = false;
     let walker = walker(&base);
     for entry in walker.build() {
-        let Ok(entry) = entry else { continue };
+        let Ok(entry) = entry else {
+            incomplete = true;
+            continue;
+        };
         let Some(file_type) = entry.file_type() else {
+            incomplete = true;
             continue;
         };
         if !file_type.is_file()
@@ -175,7 +180,10 @@ fn grep_sync(
                 continue;
             }
             Ok(_) => {}
-            Err(_) => continue,
+            Err(_) => {
+                incomplete = true;
+                continue;
+            }
         }
         let mut line_numbers = BTreeSet::new();
         let mut sink = sinks::UTF8(|line_number, _line: &str| {
@@ -187,8 +195,11 @@ fn grep_sync(
         if searcher
             .search_path(&matcher, entry.path(), &mut sink)
             .is_err()
-            || line_numbers.is_empty()
         {
+            incomplete = true;
+            continue;
+        }
+        if line_numbers.is_empty() {
             continue;
         }
         let shown_path = relative_display(&canonical_root, entry.path());
@@ -201,6 +212,7 @@ fn grep_sync(
             ),
             "content" => {
                 let Ok(text) = fs::read_to_string(entry.path()) else {
+                    incomplete = true;
                     continue;
                 };
                 let lines: Vec<_> = text.lines().collect();
@@ -249,6 +261,12 @@ fn grep_sync(
         output.push(format!(
             "[Search incomplete: skipped {oversized_file_count} file(s) larger than 1 MiB; matches may be missing. Skipped paths: {disclosed_paths}{undisclosed}]"
         ));
+    }
+    if incomplete {
+        output.push(
+            "[Search incomplete: one or more files or directories could not be read; matches may be missing.]"
+                .into(),
+        );
     }
     Ok(if output.is_empty() {
         "No matches.".into()

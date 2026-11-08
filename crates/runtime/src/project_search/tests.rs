@@ -1,5 +1,7 @@
 use super::{MAX_FILE_BYTES, compile_relative_glob, glob_sync, grep_sync};
 use std::fs;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 
 #[test]
 fn grep_respects_ignore_files_binary_and_result_modes() {
@@ -81,6 +83,32 @@ fn grep_discloses_oversized_file_instead_of_reporting_no_matches() {
     .unwrap();
 
     assert!(output.contains("oversized.txt"), "got: {output}");
+    assert!(output.contains("matches may be missing"), "got: {output}");
+    assert_ne!(output, "No matches.");
+}
+
+#[cfg(unix)]
+#[test]
+fn grep_discloses_unreadable_files_instead_of_reporting_no_matches() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("unreadable.txt");
+    fs::write(&path, "needle\n").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0)).unwrap();
+
+    let output = grep_sync(
+        temp.path(),
+        None,
+        "needle",
+        None,
+        false,
+        0,
+        "files_with_matches",
+        250,
+    )
+    .unwrap();
+
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(output.contains("Search incomplete"), "got: {output}");
     assert!(output.contains("matches may be missing"), "got: {output}");
     assert_ne!(output, "No matches.");
 }
