@@ -25,7 +25,7 @@ impl Runtime {
         messages: Vec<Message>,
         max_output_tokens: Option<u32>,
         effort: Option<ProviderEffort>,
-    ) -> Result<CommitReceipt, RuntimeError> {
+    ) -> Result<(), RuntimeError> {
         // This inert revision gives the common payload hash a stable command identity before route
         // resolution. Admission replaces it with the exact host-local provider-routes snapshot;
         // this project-relative placeholder is never persisted as route provenance.
@@ -58,6 +58,7 @@ impl Runtime {
             false,
         )
         .await
+        .map(|_| ())
     }
 
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
@@ -375,7 +376,7 @@ impl Runtime {
         &self,
         input: crate::DeliverSeatMessageInput,
         use_seat_model_selection: bool,
-    ) -> Result<CommitReceipt, RuntimeError> {
+    ) -> Result<(), RuntimeError> {
         let execution = input.execution;
         self.generate(
             input.command_id,
@@ -401,6 +402,7 @@ impl Runtime {
             true,
         )
         .await
+        .map(|_| ())
     }
 }
 

@@ -309,11 +309,10 @@ async fn f5b_runtime_child_restart_entrypoint() {
             }
         }
         "replay-after-reopen" => {
-            let receipt = runtime
+            runtime
                 .submit(generate_command(&ids))
                 .await
-                .expect("same-command replay must return its durable admission receipt");
-            assert!(receipt.last_cursor.is_some());
+                .expect("same-command replay must return success");
             let events = runtime
                 .events_after(ids.project, EventCursor::ZERO)
                 .await
@@ -401,7 +400,7 @@ fn settled_runtime_effect_survives_child_kill_and_is_not_replayed_after_reopen()
         .expect("start a new Runtime process against the same SQLite project");
     assert!(
         output.status.success(),
-        "reopened Runtime must replay the original receipt without dispatch; stderr={}",
+        "reopened Runtime must accept the original command without dispatch; stderr={}",
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(String::from_utf8_lossy(&output.stdout).contains("F5B_REOPEN_REPLAY_NO_EFFECT_REPLAY"));

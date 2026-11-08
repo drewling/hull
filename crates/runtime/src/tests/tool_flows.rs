@@ -43,7 +43,7 @@ async fn public_tool_proposal_is_committed_executed_and_returned_before_next_gen
     let message_id = MessageId::new();
     let scope = Scope::new(project, None, None).unwrap();
     create_project_and_task(&runtime, project, seat, task).await;
-    let receipt = runtime
+    runtime
         .submit(generate_command(
             command_id,
             run,
@@ -58,7 +58,6 @@ async fn public_tool_proposal_is_committed_executed_and_returned_before_next_gen
         .await
         .unwrap();
 
-    assert!(receipt.last_cursor.is_some());
     assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
     assert_eq!(tool_calls.load(Ordering::SeqCst), 1);
     assert!(saw_tool_result.load(Ordering::SeqCst));
@@ -148,8 +147,6 @@ async fn public_tool_proposal_is_committed_executed_and_returned_before_next_gen
         })
         .unwrap();
     assert_eq!(persisted_result.call_id(), persisted_call.id());
-    assert_eq!(receipt.last_cursor, receipt.first_cursor);
-
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
     let reopened = Runtime::new(
