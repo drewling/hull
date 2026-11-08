@@ -88,7 +88,7 @@ async fn seat_message_uses_the_saved_route_instead_of_the_host_default() {
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
-async fn active_turn_messages_start_in_fifo_order_after_the_turn_finishes() {
+async fn active_turn_rejects_seat_messages_without_starting_another_run() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
@@ -168,63 +168,13 @@ async fn active_turn_messages_start_in_fifo_order_after_the_turn_finishes() {
             max_output_tokens: None,
         },
     };
-    let queued_first = runtime
-        .deliver_seat_message_with_seat_model_selection(send("queued first"))
-        .await
-        .unwrap();
-    let queued_second = runtime
-        .deliver_seat_message_with_seat_model_selection(send("queued second"))
-        .await
-        .unwrap();
-    let SeatMessageDelivery::Queued {
-        started: mut first_start,
-        completion: first_completion,
-        ..
-    } = queued_first
-    else {
-        panic!("a message sent during an active turn should queue");
-    };
-    let SeatMessageDelivery::Queued {
-        started: mut second_start,
-        completion: second_completion,
-        ..
-    } = queued_second
-    else {
-        panic!("a second message should join the existing FIFO");
-    };
-    assert!(matches!(
-        first_start.try_recv(),
-        Err(tokio::sync::oneshot::error::TryRecvError::Empty)
-    ));
+    let result = runtime
+        .deliver_seat_message_with_seat_model_selection(send("keep this draft"))
+        .await;
+    assert!(matches!(result, Err(RuntimeError::SeatAlreadyRunning)));
 
     first_release.notify_one();
     active_turn.await.unwrap().unwrap();
-    let first_admitted = tokio::time::timeout(Duration::from_secs(5), &mut first_start)
-        .await
-        .expect("first queued message should be admitted")
-        .unwrap()
-        .unwrap();
-    assert!(matches!(first_admitted, QueuedSeatMessageStart::Started(_)));
-    tokio::time::timeout(Duration::from_secs(5), first_started.notified())
-        .await
-        .expect("first queued provider turn should start");
-    first_release.notify_one();
-    first_completion.await.unwrap().unwrap();
-
-    let second_admitted = tokio::time::timeout(Duration::from_secs(5), &mut second_start)
-        .await
-        .expect("second queued message should follow the first")
-        .unwrap()
-        .unwrap();
-    assert!(matches!(
-        second_admitted,
-        QueuedSeatMessageStart::Started(_)
-    ));
-    tokio::time::timeout(Duration::from_secs(5), first_started.notified())
-        .await
-        .expect("second queued provider turn should start");
-    first_release.notify_one();
-    second_completion.await.unwrap().unwrap();
 }
 
 #[tokio::test]

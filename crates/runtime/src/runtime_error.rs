@@ -47,6 +47,8 @@ pub enum RuntimeError {
     ShuttingDown,
     #[error("run is not active in this Runtime")]
     RunNotActive,
+    #[error("this seat is working; send when the run ends")]
+    SeatAlreadyRunning,
     #[error("tool activity is already observed for this run")]
     ToolActivityAlreadyObserved,
     #[error("requested provider route is not configured")]

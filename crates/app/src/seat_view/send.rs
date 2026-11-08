@@ -1,7 +1,9 @@
 use gpui::Context;
 use hull_core::RunId;
 
-use super::{PendingSentDraft, SeatView, SeatViewTarget, unknown_run_blocks_send};
+use super::{
+    PendingSentDraft, SeatView, SeatViewTarget, active_run_blocks_send, unknown_run_blocks_send,
+};
 
 impl SeatView {
     pub(super) fn send_message(&mut self, cx: &mut Context<Self>) {
@@ -10,7 +12,9 @@ impl SeatView {
         if message.is_empty() || self.composer_sending || self.voice.state.is_active() {
             return;
         }
-        if unknown_run_blocks_send(&self.seat.current_run) {
+        if unknown_run_blocks_send(&self.seat.current_run)
+            || active_run_blocks_send(&self.seat.current_run)
+        {
             cx.notify();
             return;
         }
