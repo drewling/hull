@@ -315,14 +315,14 @@ impl ModelPicker {
     pub fn chip_state(&self) -> ModelChipState {
         if self.saving || (self.loading && !has_no_configured_model(self.settings.as_ref())) {
             ModelChipState::Loading
-        } else if has_no_configured_model(self.settings.as_ref()) {
-            ModelChipState::Unavailable
-        } else if self.selection.as_ref().is_some_and(|selection| {
-            matches!(
-                &selection.current_route,
-                SeatModelRouteStatus::Unavailable { .. }
-            )
-        }) {
+        } else if has_no_configured_model(self.settings.as_ref())
+            || self.selection.as_ref().is_some_and(|selection| {
+                matches!(
+                    &selection.current_route,
+                    SeatModelRouteStatus::Unavailable { .. }
+                )
+            })
+        {
             ModelChipState::Unavailable
         } else {
             ModelChipState::Ready
