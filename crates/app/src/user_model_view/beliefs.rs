@@ -2,11 +2,14 @@
 //! its uncertainty, choice count, actions menu, evidence expansion and an
 //! inline correction form.
 
-use gpui::{AnyElement, Context, IntoElement, SharedString, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, Context, InteractiveElement, IntoElement, SharedString, Window, div, prelude::*, px,
+};
 use gpui_component::ElementExt as _;
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::Input;
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_component::tooltip::Tooltip;
 use gpui_component::{Disableable, IconName, Sizable, h_flex};
 use hull_core::{
     ConditionalBelief, EvidenceEpisode, EvidenceEpisodeId, EvidenceTrust, ModelDimension,
@@ -131,6 +134,7 @@ impl UserModelView {
         let selected = self.selected_belief.as_ref() == Some(&row_id);
         let focused = selected && self.list_focus.is_focused(window);
         let reveal = selected && self.pending_belief_reveal.get();
+        let belief_tooltip = belief.belief().to_owned();
         let pending_reveal = self.pending_belief_reveal.clone();
         let scroll_handle = self.scroll_handle.clone();
         let evidence_context = EvidenceRenderContext {
@@ -178,7 +182,10 @@ impl UserModelView {
                                             .min_w_0()
                                             .text_size(px(BODY_SIZE))
                                             .truncate()
-                                            .tooltip(belief.belief().to_owned())
+                                            .tooltip(move |window, cx| {
+                                                Tooltip::new(belief_tooltip.clone())
+                                                    .build(window, cx)
+                                            })
                                             .child(belief.belief().to_owned()),
                                     )
                                     .child(
