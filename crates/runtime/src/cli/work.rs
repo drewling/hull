@@ -291,7 +291,7 @@ async fn start_created_work(
         })
         .await?;
     let run = RunId::new();
-    let receipt = runtime
+    runtime
         .submit(RuntimeCommand::Generate {
             command_id: hull_core::CommandId::new(),
             run,
@@ -311,15 +311,15 @@ async fn start_created_work(
                 "Could not confirm whether work {task} started (run {run}). Check `hull work status {task}` before trying again: {error}"
             ))
         })?;
-    if receipt.task != Some(task) {
-        return Err(CliError(format!(
-            "work {task} was created, but Runtime did not confirm its provider run"
-        )));
-    }
     let run_record = runtime.run_record(project, run).await?;
     let Some(run_record) = run_record else {
         return Ok((run, "unknown", "queued"));
     };
+    if run_record.context.task != task {
+        return Err(CliError(format!(
+            "work {task} was created, but Runtime did not confirm its provider run"
+        )));
+    }
     let state = run_state_name(run_record.state);
     let status = if run_record.state == RunState::Completed {
         complete_created_work(runtime, project, task, obligation, seat, run).await?

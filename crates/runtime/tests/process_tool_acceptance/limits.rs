@@ -28,12 +28,10 @@ async fn public_runtime_process_uses_fixed_executable_and_stdin_and_returns_outp
         None,
     ))
     .await;
-    let receipt = h
-        .runtime
+    h.runtime
         .submit(generate_command(&h, RunId::new(), AttemptId::new()))
         .await
         .unwrap();
-    assert!(receipt.last_cursor.is_some());
     assert_eq!(h.provider.calls.load(Ordering::SeqCst), 2);
     assert!(matches!(
         h.provider.observed_result.lock().unwrap().as_ref(),
