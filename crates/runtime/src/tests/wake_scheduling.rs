@@ -242,7 +242,6 @@ async fn busy_wake_stays_pending_before_unavailable_route_uses_current_route() {
         fallback.await.unwrap().unwrap(),
         WakeDispatchOutcome::Dispatched { .. }
     ));
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
