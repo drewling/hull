@@ -12,6 +12,8 @@ Batch 4 remains open: registered subprocess stdin honors its host-selected per-r
 
 ### Verified increment
 
+- [x] CLI transcript acceptance follows the returned `next_cursor` across the 100-record page boundary for an initial 101-message history. It appends a later record between requests and verifies the second page starts after sequence 99, returns sequence 100, preserves the run, snapshot and high-water, and excludes the late record while producing contiguous sequence 0 through 100 without duplicates. No provider is used. The broad Batch 2 SPEC proof box remains open for other scans and representative acceptance.
+
 - [x] Dictation capture and transcription share a finite 60-second bound, with the transcription frame budget derived from the captured PCM sample rate (960,000 frames at 16 kHz). Full workspace tests, formatting, and strict workspace Clippy passed on the PR branch before this latest staging merge; the integrated tree has not been retested, per handoff. Native microphone/device acceptance remains open, and this increment closes no Slice 06 SPEC proof box.
 
 - [x] Replaced Hull's aggregate 8 KiB ceiling on registered fixed arguments with host-selected per-registration byte and argument-count budgets. Registration rejects either excess, and immutable arguments are shared across calls instead of deep-cloned per invocation. The focused process integration test launches `/usr/bin/printf` with an 8 KiB+ fixed argument inside its explicit budget and verifies the execution result. OS spawn failures remain reported as `process_start_failed`.
