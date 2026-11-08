@@ -143,13 +143,7 @@ fn durable_pause_blocks_generate_admission_without_partial_run_or_event() {
         )
         .unwrap();
     store
-        .set_seat_delivery_policy(
-            CommandId::new(),
-            project,
-            seat,
-            0,
-            DeliveryPolicy::Paused,
-        )
+        .set_seat_delivery_policy(CommandId::new(), project, seat, 0, DeliveryPolicy::Paused)
         .unwrap();
     let before = store.events_after(project, EventCursor::ZERO, 100).unwrap();
     let source = SourceRevision::new(
@@ -197,13 +191,7 @@ fn durable_pause_blocks_direct_begin_run_admission() {
         )
         .unwrap();
     store
-        .set_seat_delivery_policy(
-            CommandId::new(),
-            project,
-            seat,
-            0,
-            DeliveryPolicy::Paused,
-        )
+        .set_seat_delivery_policy(CommandId::new(), project, seat, 0, DeliveryPolicy::Paused)
         .unwrap();
     let before = store.events_after(project, EventCursor::ZERO, 100).unwrap();
     let context = RunContext::new(
@@ -423,13 +411,7 @@ fn delivery_policy_persists_and_keeps_runtime_effectiveness_unknown() {
     let store = Store::open(&database).unwrap();
     create_roster(&store, project, &[seat]);
     let receipt = store
-        .set_seat_delivery_policy(
-            CommandId::new(),
-            project,
-            seat,
-            0,
-            DeliveryPolicy::Paused,
-        )
+        .set_seat_delivery_policy(CommandId::new(), project, seat, 0, DeliveryPolicy::Paused)
         .unwrap();
     let snapshot = store.seat_view_snapshot(project, 10).unwrap();
     let delivery = &snapshot.seats[0].delivery;
