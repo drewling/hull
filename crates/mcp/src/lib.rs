@@ -204,7 +204,6 @@ pub struct McpSession {
     service: Mutex<Service>,
     catalog: RwLock<Catalog>,
     cancellation: CancellationToken,
-    negotiated_protocol_version: String,
 }
 
 #[derive(Default)]
@@ -390,33 +389,23 @@ impl McpSession {
                 })
             }
         }?;
-        let negotiated_protocol_version = service
-            .peer_info()
-            .map(|info| info.protocol_version.as_str().to_owned())
-            .ok_or_else(|| {
-                McpError::Connection(format!(
-                    "{} server did not negotiate a protocol version",
-                    kind.label()
-                ))
-            })?;
+        service.peer_info().ok_or_else(|| {
+            McpError::Connection(format!(
+                "{} server did not negotiate a protocol version",
+                kind.label()
+            ))
+        })?;
         Ok(Self {
             key,
             service: Mutex::new(service),
             catalog: RwLock::new(Catalog::default()),
             cancellation,
-            negotiated_protocol_version,
         })
     }
 
     #[must_use]
     pub fn key(&self) -> &SessionKey {
         &self.key
-    }
-
-    /// The protocol version negotiated with the connected server.
-    #[must_use]
-    pub fn negotiated_protocol_version(&self) -> &str {
-        &self.negotiated_protocol_version
     }
 
     /// Reports whether the RMCP-managed local transport is still open.
@@ -474,27 +463,6 @@ impl McpSession {
             tools: tool_hashes,
         };
         Ok(schemas)
-    }
-
-    /// Dispatch exactly one approved tool request. The broker runs once for
-    /// every invocation immediately before dispatch. Its future is not dropped
-    /// on cancellation or deadline because it may have committed durable intent.
-    /// Once the broker succeeds, cancellation before transport dispatch and all
-    /// later transport failures are uncertain and must not be retried here. If
-    /// the caller drops this future while the broker is pending, it must
-    /// reconcile the effect by `EffectId` instead of assuming no dispatch intent.
-    ///
-    /// # Errors
-    /// Returns a pre-dispatch error when validation or broker approval fails,
-    /// and an uncertain error if the transport outcome is unknown after dispatch.
-    pub async fn invoke(
-        &self,
-        call: &McpCall,
-        broker: &EffectBroker,
-        cancellation: &CancellationToken,
-    ) -> Result<ToolResult, InvocationError> {
-        self.invoke_with_dispatch_hook(call, broker, cancellation, || ())
-            .await
     }
 
     /// Invokes a validated tool after the broker authorizes it, creating `dispatch_guard`
