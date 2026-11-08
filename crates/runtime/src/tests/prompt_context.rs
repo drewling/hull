@@ -73,19 +73,22 @@ async fn create_prompt_project(
     (project, seat)
 }
 
-async fn set_prompt_working_directory(
-    runtime: &Runtime,
+fn set_prompt_working_directory(
+    database: &std::path::Path,
     project: ProjectId,
     seat: SeatId,
     path: ProjectRelativePath,
 ) {
-    runtime
-        .store_call(move |store| {
-            store.set_seat_working_directory(CommandId::new(), project, seat, 0, Some(path))?;
-            Ok(())
-        })
-        .await
+    // Simulate a preference saved by an earlier run for prompt projection.
+    let connection = rusqlite::Connection::open(database).unwrap();
+    let changed = connection
+        .execute(
+            "UPDATE seats SET working_directory_path=?3,working_directory_revision=1
+             WHERE project_id=?1 AND id=?2",
+            rusqlite::params![project.to_string(), seat.to_string(), path.as_str()],
+        )
         .unwrap();
+    assert_eq!(changed, 1);
 }
 
 #[tokio::test]
@@ -267,12 +270,11 @@ async fn project_instruction_fixture() -> ProjectInstructionFixture {
     .await;
     let (project, seat) = create_prompt_project(&runtime, Some(project_root)).await;
     set_prompt_working_directory(
-        &runtime,
+        &runtime_root.path().join("store.sqlite"),
         project,
         seat,
         ProjectRelativePath::new("nested/work").unwrap(),
-    )
-    .await;
+    );
 
     ProjectInstructionFixture {
         _runtime_root: runtime_root,
