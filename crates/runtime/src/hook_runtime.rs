@@ -58,6 +58,14 @@ impl PreToolUseRetryState {
     }
 }
 
+fn is_non_replayable_timeout(outcome: &ToolOutcome) -> bool {
+    matches!(
+        outcome,
+        ToolOutcome::Unknown { reason }
+            if reason.starts_with("process timed out and its effect is not replayable")
+    )
+}
+
 fn hook_failure_detail(
     handler: &hooks::HookHandler,
     outcome: &ToolOutcome,
@@ -95,16 +103,21 @@ fn hook_failure_detail(
         })
         .take(160)
         .collect::<String>();
-    if matches!(
-        outcome,
-        ToolOutcome::Unknown { reason }
-            if reason == "process timed out and its effect is not replayable"
-    ) {
-        return format!(
-            "{} hook '{command}' timed out after {}s; provider was not dispatched",
+    if is_non_replayable_timeout(outcome) {
+        let not_dispatched = match handler.event {
+            hooks::HookEvent::UserPromptSubmit => Some("provider"),
+            hooks::HookEvent::PreToolUse => Some("tool"),
+            _ => None,
+        };
+        let detail = format!(
+            "{} hook '{command}' timed out after {}s",
             handler.event.as_str(),
             handler.timeout.as_secs(),
         );
+        return match not_dispatched {
+            Some(target) => format!("{detail}; {target} was not dispatched"),
+            None => detail,
+        };
     }
     let stderr = stderr
         .map(hooks::redact_sensitive_text)
@@ -253,11 +266,7 @@ impl Runtime {
                         .with_provider_call_id(provider_call_id);
                 }
                 Err(reason) => {
-                    let timed_out = matches!(
-                        &outcome,
-                        ToolOutcome::Unknown { reason }
-                            if reason == "process timed out and its effect is not replayable"
-                    );
+                    let timed_out = is_non_replayable_timeout(&outcome);
                     let message = if timed_out {
                         hook_failure_detail(handler, &outcome, reason)
                     } else {
@@ -660,7 +669,10 @@ impl Runtime {
             "order": handler.order, "effect_id": effect_id.to_string(),
             "arguments_hash": command_hash.as_str(),
         });
-        if handler.event != hooks::HookEvent::SessionStart {
+        if !matches!(
+            handler.event,
+            hooks::HookEvent::SessionStart | hooks::HookEvent::PreCompact
+        ) {
             arguments["source_prefix_hash"] = event_input
                 .get("source_prefix_hash")
                 .cloned()

@@ -15,6 +15,10 @@ mod paging;
 pub(crate) use open::open as open_project_file;
 pub(crate) use open::{ReviewFileOpenFailure, open_for_review as open_project_file_for_review};
 
+// JSON can expand a control byte to six bytes. Keep inline text reads small enough for that
+// expansion plus the transcript Message/ToolResult wrapper to fit Store's 1 MiB page budget.
+const MAX_INLINE_PROJECT_READ_BYTES: u64 = (MAX_PROJECT_FILE_BYTES / 8) as u64;
+
 impl Runtime {
     pub(super) async fn project_file_read(
         &self,
@@ -134,7 +138,7 @@ fn read_project_text_or_first_page(
     cancellation: &CancellationToken,
 ) -> Result<DefaultProjectRead, RuntimeError> {
     let file = open_project_file(root, relative)?;
-    if file.metadata().map_err(project_read_cause)?.len() > MAX_PROJECT_FILE_BYTES as u64 {
+    if file.metadata().map_err(project_read_cause)?.len() > MAX_INLINE_PROJECT_READ_BYTES {
         return Ok(
             match paging::read(root, relative, &paging::Request::first_page(), cancellation) {
                 Ok(page) => DefaultProjectRead::Page(page),
@@ -188,6 +192,7 @@ fn project_read_worker_failure(error: JoinError) -> RuntimeError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hull_core::{Message, MessageId, Role, ToolCallId, ToolResult};
     use std::error::Error;
 
     #[test]
@@ -220,6 +225,35 @@ mod tests {
             read_project_text(directory.path(), &path).unwrap(),
             contents
         );
+    }
+
+    #[test]
+    fn maximum_size_project_read_pages_before_tool_result_exceeds_transcript_budget() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = ProjectRelativePath::new("large.txt".to_owned()).unwrap();
+        fs::write(
+            directory.path().join(path.as_str()),
+            "\0".repeat(MAX_PROJECT_FILE_BYTES),
+        )
+        .unwrap();
+
+        let read =
+            read_project_text_or_first_page(directory.path(), &path, &CancellationToken::new())
+                .unwrap();
+        let DefaultProjectRead::Page(page) = read else {
+            panic!("the maximum-size file must use the bounded page response");
+        };
+        let message = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(
+                ToolCallId::new(),
+                None,
+                page.outcome,
+            ))],
+        );
+
+        assert!(serde_json::to_vec(&message).unwrap().len() <= 1_048_576);
     }
 
     #[tokio::test]

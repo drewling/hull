@@ -294,7 +294,13 @@ impl Runtime {
                             let mut summary_source = source_prefix.clone();
                             context_compaction::prune_old_tool_outputs(&mut summary_source);
                             let what_to_keep = compaction_hooks
-                                .prepare(self, &context, attempt, &source_prefix, cancellation.clone())
+                                .prepare(
+                                    self,
+                                    &context,
+                                    attempt,
+                                    &source_prefix,
+                                    cancellation.clone(),
+                                )
                                 .await?;
                             let summary_result = self
                                 .summarize_history_prefix(context_compaction::SummaryRequest {

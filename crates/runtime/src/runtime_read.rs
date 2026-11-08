@@ -87,6 +87,26 @@ impl Runtime {
             .await
     }
 
+    /// Reads the latest run for a task in the current project after checking the caller's live
+    /// project-lead run in the same Store snapshot.
+    ///
+    /// # Errors
+    /// Returns a Store error if the supplied run is not authorized as the designated project Lead,
+    /// or if the run projection cannot be read.
+    pub async fn latest_task_run_for_project_lead(
+        &self,
+        run: RunId,
+        owner: SeatId,
+        project: ProjectId,
+        task: TaskId,
+    ) -> Result<Option<hull_store::RunRecord>, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_call(move |store| {
+            store.latest_task_run_for_project_lead(run, owner, project, task)
+        })
+        .await
+    }
+
     /// Reads the complete bounded set of current seat lifecycle rows without materializing the
     /// project's historical startup snapshot.
     ///

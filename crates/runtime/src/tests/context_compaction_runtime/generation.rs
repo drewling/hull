@@ -230,6 +230,7 @@ async fn saved_plan_ids_and_statuses_are_reloaded_after_compaction_and_restart()
         observed_requests.clone(),
         CompactionProviderOptions {
             context_window_call: None,
+            transient_summary_call: None,
             fixed_input_tokens: None,
             context_window_after_tool_start: false,
             saved_plan: Some(items.clone()),
@@ -261,6 +262,7 @@ async fn saved_plan_ids_and_statuses_are_reloaded_after_compaction_and_restart()
         observed_requests.clone(),
         CompactionProviderOptions {
             context_window_call: None,
+            transient_summary_call: None,
             fixed_input_tokens: None,
             context_window_after_tool_start: false,
             saved_plan: Some(items.clone()),
