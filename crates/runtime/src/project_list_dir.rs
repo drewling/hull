@@ -65,7 +65,7 @@ fn list_dir_sync(
     let heading = selected
         .filter(|selected| !selected.is_empty() && *selected != ".")
         .unwrap_or(".");
-    let entries = scan_directory(&canonical_root, &base, depth)?;
+    let (entries, incomplete) = scan_directory(&canonical_root, &base, depth)?;
     let end = limit.min(entries.len());
     let truncated = entries.len() - end;
     let mut lines = entries[..end].to_vec();
@@ -73,6 +73,12 @@ fn list_dir_sync(
         lines.push(format!(
             "[{truncated} entries omitted; increase max_entries to see more]"
         ));
+    }
+    if incomplete {
+        lines.push(
+            "[Directory listing incomplete: one or more files or directories could not be read.]"
+                .into(),
+        );
     }
     Ok(if lines.is_empty() {
         format!("{heading}/ (empty)")
@@ -89,7 +95,11 @@ fn is_collapsed_name(entry: &DirEntry) -> bool {
             .is_some_and(|name| COLLAPSED_DIRS.contains(&name))
 }
 
-fn scan_directory(canonical_root: &Path, base: &Path, depth: usize) -> Result<Vec<String>, ()> {
+fn scan_directory(
+    canonical_root: &Path,
+    base: &Path,
+    depth: usize,
+) -> Result<(Vec<String>, bool), ()> {
     let mut tree = Node {
         directory: true,
         ..Node::default()
@@ -104,12 +114,17 @@ fn scan_directory(canonical_root: &Path, base: &Path, depth: usize) -> Result<Ve
         .add_custom_ignore_filename(".agentignore")
         .sort_by_file_name(std::cmp::Ord::cmp)
         .filter_entry(|entry| !is_collapsed_name(entry));
+    let mut incomplete = false;
     for entry in builder.build() {
-        let Ok(entry) = entry else { continue };
+        let Ok(entry) = entry else {
+            incomplete = true;
+            continue;
+        };
         if entry.depth() == 0 {
             continue;
         }
         let Some(kind) = entry.file_type() else {
+            incomplete = true;
             continue;
         };
         if kind.is_symlink() || !is_confined(canonical_root, entry.path()) {
@@ -125,7 +140,7 @@ fn scan_directory(canonical_root: &Path, base: &Path, depth: usize) -> Result<Ve
     }
     let mut entries = Vec::new();
     collect_children(&tree, 0, depth, &mut entries);
-    Ok(entries)
+    Ok((entries, incomplete))
 }
 
 fn insert_collapsed_children(tree: &mut Node, root: &Path, parent: &Path, relative_parent: &str) {
@@ -215,6 +230,8 @@ fn bounded_limit(value: Option<&serde_json::Value>, default: usize) -> usize {
 mod tests {
     use super::list_dir_sync as scan;
     use std::fs;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn directory_tree_is_sorted_folders_first_and_collapses_large_ignored_folders() {
@@ -253,6 +270,26 @@ mod tests {
         assert!(output.contains("a.txt"));
         assert!(output.contains("1 entries omitted; increase max_entries to see more"));
         assert!(!output.contains("b.txt"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn directory_listing_discloses_unreadable_subdirectories() {
+        let temp = tempfile::tempdir().unwrap();
+        let restricted = temp.path().join("restricted");
+        fs::create_dir(&restricted).unwrap();
+        fs::write(restricted.join("secret.txt"), "secret").unwrap();
+        fs::set_permissions(&restricted, fs::Permissions::from_mode(0o0)).unwrap();
+
+        let output = scan(temp.path(), None, 3, 500).unwrap();
+
+        fs::set_permissions(&restricted, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(output.contains("restricted/"), "got: {output}");
+        assert!(
+            output.contains("Directory listing incomplete"),
+            "got: {output}"
+        );
+        assert!(!output.contains("secret.txt"), "got: {output}");
     }
 
     #[test]

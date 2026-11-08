@@ -1,4 +1,4 @@
-use hull_core::{Actor, AggregateId, CommandId, DomainEvent, EventCursor};
+use hull_core::{Actor, AggregateId, DomainEvent, EventCursor};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 use crate::{
@@ -25,7 +25,6 @@ impl Store {
     pub fn record_completed_work_tool_call_not_dispatched(
         &self,
         input: RecordToolCallNotDispatchedInput,
-        completion_command_id: CommandId,
         outcome_revision: u64,
     ) -> Result<CommitReceipt, StoreError> {
         self.with_connection(|connection| {
@@ -34,7 +33,6 @@ impl Store {
             let project = context.scope.project();
             let completion = CompletedOutcomeLandingInput {
                 command_id: input.command_id,
-                completion_command_id,
                 run: input.run,
                 attempt: input.attempt,
                 owner: input.owner,

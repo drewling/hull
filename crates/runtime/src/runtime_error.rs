@@ -103,6 +103,8 @@ pub enum RuntimeError {
     ContextWindowExceeded,
     #[error("context compaction is unavailable for this provider request")]
     ContextCompactionUnavailable,
+    #[error("Wait for the run to finish, then clear")]
+    ContextClearWhileRunActive,
     #[error("stored conversation checkpoint could not be verified")]
     ContextCheckpointUnavailable,
     #[error("stored conversation checkpoint could not be verified")]

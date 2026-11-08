@@ -473,6 +473,24 @@ pub fn parse_compact_command(text: &str) -> Result<Option<CompactCommand>, Comma
     }))
 }
 
+/// Recognize the built-in `/clear` command, which takes no arguments.
+///
+/// # Errors
+/// Returns [`CommandError::InvalidArguments`] when `/clear` is followed by arguments.
+pub fn parse_clear_command(text: &str) -> Result<bool, CommandError> {
+    let text = text.trim();
+    if text == "/clear" {
+        return Ok(true);
+    }
+    if text
+        .strip_prefix("/clear")
+        .is_some_and(|rest| rest.starts_with(char::is_whitespace))
+    {
+        return Err(CommandError::InvalidArguments);
+    }
+    Ok(false)
+}
+
 fn skill_entry(skill: &SkillMetadata) -> CommandEntry {
     CommandEntry {
         name: skill.name.clone(),

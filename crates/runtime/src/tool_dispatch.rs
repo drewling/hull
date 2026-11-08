@@ -60,7 +60,6 @@ impl Runtime {
         context: &RunContext,
         attempt: AttemptId,
         call: &ToolCall,
-        completion_command_id: CommandId,
         outcome_revision: u64,
     ) -> Result<(), RuntimeError> {
         let input = hull_store::RecordToolCallNotDispatchedInput {
@@ -73,11 +72,7 @@ impl Runtime {
             owner: context.owner,
         };
         self.store_call(move |store| {
-            store.record_completed_work_tool_call_not_dispatched(
-                input,
-                completion_command_id,
-                outcome_revision,
-            )
+            store.record_completed_work_tool_call_not_dispatched(input, outcome_revision)
         })
         .await?;
         Ok(())
