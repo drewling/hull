@@ -101,6 +101,42 @@ fn direct_detail_stays_separate_from_inbox_rows_and_pagination() {
 }
 
 #[test]
+fn changing_inbox_filter_clears_detail_and_keeps_question_state() {
+    let (snapshot, _) = fixture();
+    let decision = snapshot.request.id;
+    let mut state = InboxState::default();
+    let load = state.begin_load(DecisionInboxFilter::WaitingOnYou);
+    assert!(state.finish_load(load, Ok(page(vec![snapshot])), false));
+    assert_eq!(state.selected, Some(decision));
+
+    state.draft = "An unsent answer".into();
+    state.answer_status = Some("Review the answer".into());
+    state.change_filter(DecisionInboxFilter::WaitingOnYou);
+    assert_eq!(
+        state.selected,
+        Some(decision),
+        "the active tab is not a switch"
+    );
+
+    state.change_filter(DecisionInboxFilter::Answered);
+    assert!(state.selected.is_none());
+    assert!(state.selected().is_none());
+    assert!(!state.can_answer());
+    assert_eq!(state.draft, "");
+
+    state.change_filter(DecisionInboxFilter::WaitingOnYou);
+    assert!(state.select(Some(decision)));
+    assert_eq!(state.draft, "An unsent answer");
+    assert_eq!(state.answer_status.as_deref(), Some("Review the answer"));
+
+    state.change_filter(DecisionInboxFilter::Answered);
+    let answered_load = state.begin_load(DecisionInboxFilter::Answered);
+    assert!(state.finish_load(answered_load, Ok(page(vec![])), false));
+    assert_eq!(state.empty_message(), "No answered decisions yet");
+    assert_eq!(state.visible_rows().count(), 0);
+}
+
+#[test]
 fn direct_waiting_decision_stays_read_only_while_reconciliation_is_unknown() {
     let (snapshot, _) = fixture();
     let decision = snapshot.request.id;
