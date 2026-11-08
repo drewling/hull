@@ -44,9 +44,9 @@ When a seat needs you, the question lands in one inbox with who is asking and wh
 
 ### Start work in a sentence
 
-After signing in, press ⌘N, describe the task, and choose a project and seat or leave the seat on Auto. Small jobs need no mission.
+After signing in, press ⌘N, describe the task, and choose a project and seat or leave the seat on Auto. Run it now or schedule it. Small jobs need no mission.
 
-<img src="assets/readme/composer.webp" width="100%" alt="The New Work composer with a typed request and a provider/model selected">
+<img src="assets/readme/composer.webp" width="100%" alt="The New work dialog with a typed request, project and seat pickers, a model picker and Run now or Schedule choices">
 
 ### A model of how you decide
 
