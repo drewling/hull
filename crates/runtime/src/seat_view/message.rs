@@ -84,18 +84,19 @@ impl Runtime {
 
         let run = input.execution.run;
         let key = (input.project, input.seat);
-        let active = self
-            .inner
-            .active
-            .lock()
-            .map_err(|_| hull_store::StoreError::Poisoned)?;
-        if active
-            .values()
-            .any(|active| active.project == key.0 && active.owner == key.1)
-        {
+        let seat_is_active = {
+            let active = self
+                .inner
+                .active
+                .lock()
+                .map_err(|_| hull_store::StoreError::Poisoned)?;
+            active
+                .values()
+                .any(|active| active.project == key.0 && active.owner == key.1)
+        };
+        if seat_is_active {
             return Err(RuntimeError::SeatAlreadyRunning);
         }
-        drop(active);
         self.generate_for_seat_message(input, use_seat_model_selection)
             .await?;
         Ok(SeatMessageDelivery::Submitted { run })
