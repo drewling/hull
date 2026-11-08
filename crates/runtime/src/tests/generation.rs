@@ -14,7 +14,7 @@ async fn public_facade_persists_generation_usage_and_transcript_and_replays_curs
         ProjectRelativePath::new("route.toml").unwrap(),
         ContentHash::sha256(b"route"),
     );
-    let first = runtime
+    runtime
         .submit(RuntimeCommand::Generate {
             command_id: CommandId::new(),
             run: RunId::new(),
@@ -36,7 +36,6 @@ async fn public_facade_persists_generation_usage_and_transcript_and_replays_curs
         })
         .await
         .unwrap();
-    assert!(first.last_cursor.is_some());
     let mut provisional = Vec::new();
     while let Ok(item) = output.try_recv() {
         provisional.push(item);
@@ -67,8 +66,6 @@ async fn public_facade_persists_generation_usage_and_transcript_and_replays_curs
             .iter()
             .any(|event| matches!(event.event, hull_core::DomainEvent::UsageRecorded { .. }))
     );
-    assert_eq!(first.first_cursor, first.last_cursor);
-    assert!(first.last_cursor.unwrap() < events.next_cursor);
     let after_last = runtime
         .events_after(project, events.next_cursor)
         .await

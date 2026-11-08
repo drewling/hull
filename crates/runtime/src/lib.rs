@@ -365,7 +365,7 @@ struct QueuedSeatMessage {
     input: DeliverSeatMessageInput,
     use_seat_model_selection: bool,
     started: oneshot::Sender<Result<QueuedSeatMessageStart, RuntimeError>>,
-    completion: oneshot::Sender<Result<CommandReceipt, RuntimeError>>,
+    completion: oneshot::Sender<Result<(), RuntimeError>>,
 }
 
 pub enum QueuedSeatMessageStart {
@@ -683,7 +683,7 @@ impl Runtime {
     ///
     /// Returns a Store, provider, routing, shutdown, or artifact error when the command cannot be
     /// safely accepted or finalized.
-    pub async fn submit(&self, command: RuntimeCommand) -> Result<CommandReceipt, RuntimeError> {
+    pub async fn submit(&self, command: RuntimeCommand) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let result = match command {
             command @ (RuntimeCommand::CreateProject { .. }
@@ -699,11 +699,12 @@ impl Runtime {
             | RuntimeCommand::SetWorkExecutionInput { .. }
             | RuntimeCommand::CreateDecision(_)
             | RuntimeCommand::AdvanceDecisionRoute(_)
-            | RuntimeCommand::CancelDecision(_)) => self.submit_store_command(command).await,
-            RuntimeCommand::AnswerDecision(input) => self
-                .submit_answer_decision_inner(input)
-                .await
-                .map(|submission| submission.receipt),
+            | RuntimeCommand::CancelDecision(_)) => {
+                self.submit_store_command(command).await.map(|_| ())
+            }
+            RuntimeCommand::AnswerDecision(input) => {
+                self.submit_answer_decision_inner(input).await.map(|_| ())
+            }
             command @ (RuntimeCommand::CreateMission { .. }
             | RuntimeCommand::CreateSlice { .. }
             | RuntimeCommand::CreateWork { .. }
@@ -711,7 +712,9 @@ impl Runtime {
             | RuntimeCommand::SetObligationBlocked { .. }
             | RuntimeCommand::AttachWorkEvidence { .. }
             | RuntimeCommand::CompleteWorkWithEvidence { .. }
-            | RuntimeCommand::AcceptWork { .. }) => self.submit_workflow_command(command).await,
+            | RuntimeCommand::AcceptWork { .. }) => {
+                self.submit_workflow_command(command).await.map(|_| ())
+            }
             RuntimeCommand::Generate {
                 command_id,
                 run,
@@ -724,8 +727,8 @@ impl Runtime {
                 messages,
                 max_output_tokens,
                 effort,
-            } => {
-                self.generate_or_retry_interrupted(
+            } => self
+                .generate_or_retry_interrupted(
                     command_id,
                     run,
                     attempt,
@@ -740,9 +743,9 @@ impl Runtime {
                     ToolDispatchMode::Enabled,
                 )
                 .await
-            }
+                .map(|_| ()),
             command @ RuntimeCommand::GenerateRoutes { .. } => {
-                self.submit_generate_routes(command).await
+                self.submit_generate_routes(command).await.map(|_| ())
             }
             RuntimeCommand::RetryInterrupted {
                 command_id,
@@ -751,8 +754,8 @@ impl Runtime {
                 attempt,
                 messages,
                 max_output_tokens,
-            } => {
-                self.retry_interrupted(
+            } => self
+                .retry_interrupted(
                     command_id,
                     project,
                     run,
@@ -762,8 +765,10 @@ impl Runtime {
                     None,
                 )
                 .await
+                .map(|_| ()),
+            RuntimeCommand::Cancel { command_id, run } => {
+                self.cancel(command_id, run).await.map(|_| ())
             }
-            RuntimeCommand::Cancel { command_id, run } => self.cancel(command_id, run).await,
         };
         if result.is_ok() {
             self.inner.routine_scheduler_changed.notify_one();

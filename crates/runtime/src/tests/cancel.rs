@@ -1,13 +1,13 @@
 use super::*;
 
-async fn cancel_test_run(runtime: &Runtime, run: RunId) -> CommandReceipt {
+async fn cancel_test_run(runtime: &Runtime, run: RunId) {
     runtime
         .submit(RuntimeCommand::Cancel {
             command_id: CommandId::new(),
             run,
         })
         .await
-        .unwrap()
+        .unwrap();
 }
 
 #[tokio::test]
@@ -78,7 +78,7 @@ async fn public_cancel_persists_cancelled_run_and_unknown_usage() {
         runtime.inner.active.lock().unwrap().contains_key(&run),
         "the active snapshot must remain available while a Stop caller is still returning"
     );
-    let second_receipt = cancel_test_run(&runtime, run).await;
+    cancel_test_run(&runtime, run).await;
     assert!(
         !first_cancel.is_finished(),
         "the first Stop should still be held at the controlled post-provider gate"
@@ -101,8 +101,7 @@ async fn public_cancel_persists_cancelled_run_and_unknown_usage() {
     release_tx
         .send(())
         .expect("first Stop should still own its release gate");
-    let first_receipt = first_cancel.await.unwrap();
-    assert_eq!(first_receipt, second_receipt);
+    first_cancel.await.unwrap();
     assert!(stream_dropped.load(Ordering::SeqCst));
     assert!(
         !runtime.inner.active.lock().unwrap().contains_key(&run),
