@@ -231,13 +231,11 @@ async fn create_seat_first_instructions_are_durable_and_dispatchable() {
         .unwrap();
     let WakeDispatchOutcome::Dispatched {
         wake: dispatched_wake,
-        receipt,
     } = outcome
     else {
         panic!("created seat's first-work wake was not dispatched: {outcome:?}");
     };
     assert_eq!(dispatched_wake, wake_id);
-    assert_eq!(receipt.task, Some(task.id));
     let startup = runtime.startup_snapshot(project, 20).await.unwrap();
     assert!(
         startup

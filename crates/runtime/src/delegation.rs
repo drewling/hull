@@ -6,7 +6,7 @@ use hull_core::{
     Role, Scope, SeatId, TaskId, WakeId,
 };
 use hull_store::{
-    CommitReceipt, CreateHostDelegatedProjectLeadWorkInput, CreateProjectLeadWorkInput,
+    CreateHostDelegatedProjectLeadWorkInput, CreateProjectLeadWorkInput,
     MAX_HOST_CONVERSATION_TEXT_BYTES,
 };
 
@@ -23,7 +23,7 @@ impl Runtime {
         project_name: String,
         owner: hull_core::SeatId,
         title: String,
-    ) -> Result<CommitReceipt, RuntimeError> {
+    ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
         if source_user_text.is_empty()
             || source_user_text.len() > MAX_HOST_CONVERSATION_TEXT_BYTES
@@ -112,6 +112,7 @@ impl Runtime {
 
         self.store_call(move |store| store.create_host_project_lead_work(&input))
             .await
+            .map(|_| ())
     }
 
     /// Creates a lead-owned delegation with its authored execution input pinned before admission.
@@ -129,7 +130,7 @@ impl Runtime {
         run: RunId,
         owner: SeatId,
         wake: WakeId,
-    ) -> Result<CommitReceipt, RuntimeError> {
+    ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let project = work.scope.project();
         if messages.is_empty()
@@ -182,5 +183,6 @@ impl Runtime {
 
         self.store_call(move |store| store.create_project_lead_work(&store_input))
             .await
+            .map(|_| ())
     }
 }
