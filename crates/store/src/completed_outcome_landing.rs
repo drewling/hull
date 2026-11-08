@@ -11,7 +11,6 @@ mod no_dispatch;
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CompletedOutcomeLandingInput {
     pub command_id: CommandId,
-    pub completion_command_id: CommandId,
     pub run: RunId,
     pub attempt: AttemptId,
     pub owner: SeatId,
@@ -183,7 +182,6 @@ mod tests {
         attempt: AttemptId,
         owner: SeatId,
         outcome_revision: u64,
-        completion_command_id: CommandId,
     }
 
     fn completed_fixture() -> Fixture {
@@ -242,10 +240,9 @@ mod tests {
                 None,
             )
             .unwrap();
-        let completion_command_id = CommandId::new();
-        let completion = store
+        store
             .declare_work_completed(
-                completion_command_id,
+                CommandId::new(),
                 task,
                 item,
                 run,
@@ -256,7 +253,6 @@ mod tests {
                 Vec::new(),
             )
             .unwrap();
-        assert_eq!(completion.command_id, completion_command_id);
         Fixture {
             _directory: directory,
             store,
@@ -265,14 +261,12 @@ mod tests {
             attempt,
             owner: seat,
             outcome_revision: 2,
-            completion_command_id,
         }
     }
 
     fn input(fixture: &Fixture, command_id: CommandId) -> CompletedOutcomeLandingInput {
         CompletedOutcomeLandingInput {
             command_id,
-            completion_command_id: fixture.completion_command_id,
             run: fixture.run,
             attempt: fixture.attempt,
             owner: fixture.owner,
@@ -375,7 +369,6 @@ mod tests {
                         call,
                         ToolCallNoDispatchOutcome::Denied,
                     ),
-                    fixture.completion_command_id,
                     fixture.outcome_revision,
                 )
         };
@@ -395,7 +388,6 @@ mod tests {
                     call,
                     ToolCallNoDispatchOutcome::Error,
                 ),
-                fixture.completion_command_id,
                 fixture.outcome_revision,
             );
         assert!(conflicting_outcome.is_err());
@@ -441,7 +433,6 @@ mod tests {
                 .store
                 .record_completed_work_tool_call_not_dispatched(
                     stale,
-                    fixture.completion_command_id,
                     fixture.outcome_revision - 1,
                 )
                 .is_err()
@@ -453,7 +444,6 @@ mod tests {
                 .store
                 .record_completed_work_tool_call_not_dispatched(
                     wrong_owner,
-                    fixture.completion_command_id,
                     fixture.outcome_revision,
                 )
                 .is_err()
