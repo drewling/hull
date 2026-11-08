@@ -97,7 +97,7 @@ pub(in crate::routines_view) fn next_run_label(
     preview: Option<&Result<RoutineNextRunPreview, crate::shell::runtime_data::ProjectLoadError>>,
 ) -> String {
     let Some(preview) = preview else {
-        return "Loading next run…".to_owned();
+        return "Next run pending".to_owned();
     };
     let Ok(RoutineNextRunPreview::Stored {
         routine: preview_id,
@@ -312,4 +312,43 @@ pub(in crate::routines_view) fn weekday_label(monday_one_offset: i8) -> &'static
         .get(usize::try_from(monday_one_offset - 1).unwrap_or_default())
         .copied()
         .unwrap_or("Day")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hull_core::{
+        ArtifactRef, ContentHash, MissedRunPolicy, PinnedRoutineWork, ProjectRelativePath,
+        Recurrence, RoutineId, RoutineRevision, Scope, SeatId, SourceRevision,
+    };
+
+    #[test]
+    fn missing_preview_uses_pending_label() {
+        let path = ProjectRelativePath::new("project/routine.json").expect("routine path");
+        let routine = RoutineDefinition {
+            id: RoutineId::new(),
+            revision: RoutineRevision::FIRST,
+            scope: Scope::new(ProjectId::new(), None, None).expect("routine scope"),
+            target: SeatId::new(),
+            work: PinnedRoutineWork {
+                outcome: "Routine".to_owned(),
+                done_condition: "Verified".to_owned(),
+                payload: ArtifactRef {
+                    path: path.clone(),
+                    content_hash: ContentHash::sha256(b"routine"),
+                    media_type: Some("application/json".to_owned()),
+                },
+                source_revision: SourceRevision::new(path, ContentHash::sha256(b"routine")),
+            },
+            recurrence: Recurrence::OneOff {
+                at: Timestamp::now(),
+            },
+            enabled: true,
+            missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+            paused_ranges: Vec::new(),
+            next_due: None,
+        };
+
+        assert_eq!(next_run_label(&routine, None), "Next run pending");
+    }
 }

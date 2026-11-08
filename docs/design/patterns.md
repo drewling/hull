@@ -47,6 +47,8 @@ Worked example: `composer_pill.rs`, `components/status_chip.rs`, `shell/palette_
 
 Shown above the main content of any screen after a portable project folder import succeeds or fails. Wording and actions are unchanged: the message, "Choose another folder" (primary, only when the import can be retried with another folder) and "Dismiss".
 
+If a selected folder is rejected while another project change is still running, use this notice with the message "A project change is still in progress. Try opening this folder again when it finishes." and show only "Dismiss".
+
 - **Alignment.** One notice at a time. It sits in the same centred content column as the screen below it, at `CHAT_COLUMN_MAX_WIDTH` (720 px) at most, with the same side padding, so its edges line up with the page title and sections. It is not inset by a separate margin that differs from the page.
 - **Surface.** Bordered `raised` group with `SURFACE_RADIUS`, `spacing::MD` padding, body text in `text`. No status colour for a success.
 - **Actions.** One row under the message, right-aligned. "Dismiss" is a compact ghost small button. When "Choose another folder" is shown it is the primary button, left of Dismiss, and also compact. Both are Tab stops with the normal focus ring, and Esc dismisses the notice when focus is inside it.
