@@ -200,7 +200,9 @@ pub fn literal_project_name_match(text: &str, name: &str) -> bool {
     if name.is_empty() {
         return false;
     }
-    text.match_indices(name).any(|(start, matched)| {
+    let text = text.to_lowercase();
+    let name = name.to_lowercase();
+    text.match_indices(&name).any(|(start, matched)| {
         let end = start + matched.len();
         let left_is_boundary = text[..start]
             .chars()
@@ -571,7 +573,7 @@ mod tests {
         ));
         assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
 
-        let full_name_source = "Please delegate a release review to Atlas Project.";
+        let full_name_source = "Please delegate a release review to atlas project.";
         let full_name_command = CommandId::new();
         store
             .begin_host_conversation_turn(full_name_command, full_name_source)
