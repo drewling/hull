@@ -86,6 +86,9 @@ impl Store {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             validate_project_seat(&transaction, project, seat)?;
+            if seat_has_active_run(&transaction, project, seat)? {
+                return Err(StoreError::InvalidTransition);
+            }
             let latest: Option<(String, i64)> = transaction
                 .query_row(
                     "SELECT r.id,COALESCE(MAX(t.sequence),0)
@@ -167,16 +170,11 @@ impl Store {
         now: Timestamp,
     ) -> Result<ManualCompactionSource, StoreError> {
         self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             validate_project_seat(&transaction, project, seat)?;
             super::seat_view::ensure_automatic_admission(&transaction, project, seat, now)?;
-            let active: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM runs WHERE project_id=?1 AND owner_seat=?2 AND state IN ('running','uncertain'))
-                 OR EXISTS(SELECT 1 FROM attempts a JOIN runs r ON r.id=a.run_id WHERE r.project_id=?1 AND a.owner_seat=?2 AND a.state='running')",
-                params![project.to_string(), seat.to_string()],
-                |row| row.get(0),
-            )?;
-            if active {
+            if seat_has_active_run(&transaction, project, seat)? {
                 return Err(StoreError::InvalidTransition);
             }
             let latest: Option<(String, String, String)> = transaction
@@ -198,7 +196,8 @@ impl Store {
             let source_attempt = parse_id::<AttemptId>(&attempt_id)?;
             let source_attempt_route = serde_json::from_str(&route_json)?;
             let transcript_records = load_transcripts(&transaction, source_run)?;
-            let chat_history_sources = load_completed_chat_history_sources(&transaction, project, seat)?;
+            let chat_history_sources =
+                load_completed_chat_history_sources(&transaction, project, seat)?;
             transaction.commit()?;
             Ok(ManualCompactionSource {
                 source_run,
@@ -209,6 +208,21 @@ impl Store {
             })
         })
     }
+}
+
+fn seat_has_active_run(
+    transaction: &rusqlite::Transaction<'_>,
+    project: ProjectId,
+    seat: SeatId,
+) -> Result<bool, StoreError> {
+    transaction
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM runs WHERE project_id=?1 AND owner_seat=?2 AND state IN ('running','uncertain'))
+             OR EXISTS(SELECT 1 FROM attempts a JOIN runs r ON r.id=a.run_id WHERE r.project_id=?1 AND a.owner_seat=?2 AND a.state='running')",
+            params![project.to_string(), seat.to_string()],
+            |row| row.get(0),
+        )
+        .map_err(StoreError::from)
 }
 
 fn load_completed_chat_history_sources(

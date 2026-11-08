@@ -5,6 +5,7 @@ use hull_core::{
     ArtifactRef, ContentBlock, ContentHash, DomainEvent, EventCursor, Message, ProjectId,
     ProjectRelativePath, Role, RunId, ToolOutcome, TranscriptRecord,
 };
+use hull_store::ChatHistorySource;
 use std::{
     collections::HashSet,
     fs::{self, File, OpenOptions},
@@ -19,9 +20,24 @@ impl Runtime {
         seat: hull_core::SeatId,
         current_task: hull_core::TaskId,
     ) -> Result<Vec<Message>, RuntimeError> {
-        let (sources, (runs, boundary)) = self
+        let sources = self
             .store_call(move |store| {
-                let sources = store.completed_chat_history_sources(project, seat, current_task)?;
+                store.completed_chat_history_sources(project, seat, current_task)
+            })
+            .await?;
+        self.filter_cleared_context_history(project, seat, sources, Vec::new())
+            .await
+    }
+
+    pub(super) async fn filter_cleared_context_history(
+        &self,
+        project: ProjectId,
+        seat: hull_core::SeatId,
+        sources: Vec<ChatHistorySource>,
+        fallback_transcripts: Vec<TranscriptRecord>,
+    ) -> Result<Vec<Message>, RuntimeError> {
+        let (runs, boundary) = self
+            .store_call(move |store| {
                 let runs = store
                     .seat_transcript_run_sources(project, seat)?
                     .into_iter()
@@ -50,7 +66,7 @@ impl Runtime {
                         break;
                     }
                 }
-                Ok((sources, (runs, boundary)))
+                Ok((runs, boundary))
             })
             .await?;
         let boundary = boundary
@@ -63,13 +79,21 @@ impl Runtime {
             .transpose()?;
         let artifact_root = self.inner.artifact_root.clone();
         self.blocking_call(move || {
+            let is_after_boundary = |run_index: usize, sequence: Option<u64>| {
+                boundary.is_none_or(|((_, boundary_sequence), boundary_index)| {
+                    run_index > boundary_index
+                        || sequence.is_some_and(|sequence| {
+                            run_index == boundary_index && sequence > boundary_sequence
+                        })
+                })
+            };
             let mut history = Vec::new();
             for source in sources {
                 let input_run_index = runs
                     .iter()
                     .position(|run| *run == source.input_run())
                     .ok_or(hull_store::StoreError::MalformedRecord)?;
-                if boundary.is_none_or(|(_, boundary_index)| input_run_index > boundary_index) {
+                if is_after_boundary(input_run_index, None) {
                     let input = crate::workflows::read_work_execution_input(
                         &artifact_root,
                         project,
@@ -82,13 +106,18 @@ impl Runtime {
                         .iter()
                         .position(|run| *run == transcript.run)
                         .ok_or(hull_store::StoreError::MalformedRecord)?;
-                    if boundary.is_none_or(|(boundary, boundary_index)| {
-                        transcript_run_index > boundary_index
-                            || (transcript_run_index == boundary_index
-                                && transcript.sequence > boundary.1)
-                    }) {
+                    if is_after_boundary(transcript_run_index, Some(transcript.sequence)) {
                         history.push(transcript.message.clone());
                     }
+                }
+            }
+            for transcript in fallback_transcripts {
+                let transcript_run_index = runs
+                    .iter()
+                    .position(|run| *run == transcript.run)
+                    .ok_or(hull_store::StoreError::MalformedRecord)?;
+                if is_after_boundary(transcript_run_index, Some(transcript.sequence)) {
+                    history.push(transcript.message);
                 }
             }
             let hook_call_ids = crate::hook_runtime::hook_audit_call_ids(&history);
