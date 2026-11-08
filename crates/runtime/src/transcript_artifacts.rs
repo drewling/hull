@@ -5,7 +5,6 @@ use hull_core::{
     ArtifactRef, ContentBlock, ContentHash, Message, ProjectId, ProjectRelativePath, Role, RunId,
     ToolOutcome, TranscriptRecord,
 };
-use hull_store::TranscriptClearBoundary;
 use std::{
     collections::HashSet,
     fs::{self, File, OpenOptions},
@@ -20,16 +19,33 @@ impl Runtime {
         seat: hull_core::SeatId,
         current_task: hull_core::TaskId,
     ) -> Result<Vec<Message>, RuntimeError> {
-        let sources = self
+        let (sources, (runs, boundaries)) = self
             .store_call(move |store| {
-                store.completed_chat_history_sources(project, seat, current_task)
+                Ok((
+                    store.completed_chat_history_sources(project, seat, current_task)?,
+                    store.transcript_clear_context(project, seat)?,
+                ))
             })
             .await?;
+        let boundary = boundaries
+            .last()
+            .copied()
+            .map(|boundary| {
+                runs.iter()
+                    .position(|run| *run == boundary.run)
+                    .map(|index| (boundary, index))
+                    .ok_or(hull_store::StoreError::MalformedRecord)
+            })
+            .transpose()?;
         let artifact_root = self.inner.artifact_root.clone();
         self.blocking_call(move || {
             let mut history = Vec::new();
             for source in sources {
-                if source.include_input() {
+                let input_run_index = runs
+                    .iter()
+                    .position(|run| *run == source.input_run())
+                    .ok_or(hull_store::StoreError::MalformedRecord)?;
+                if boundary.is_none_or(|(_, boundary_index)| input_run_index > boundary_index) {
                     let input = crate::workflows::read_work_execution_input(
                         &artifact_root,
                         project,
@@ -38,7 +54,17 @@ impl Runtime {
                     history.extend(input.messages);
                 }
                 for transcript in source.transcripts() {
-                    history.push(transcript.message.clone());
+                    let transcript_run_index = runs
+                        .iter()
+                        .position(|run| *run == transcript.run)
+                        .ok_or(hull_store::StoreError::MalformedRecord)?;
+                    if boundary.is_none_or(|(boundary, boundary_index)| {
+                        transcript_run_index > boundary_index
+                            || (transcript_run_index == boundary_index
+                                && transcript.sequence > boundary.sequence)
+                    }) {
+                        history.push(transcript.message.clone());
+                    }
                 }
             }
             let hook_call_ids = crate::hook_runtime::hook_audit_call_ids(&history);
@@ -118,20 +144,12 @@ impl Runtime {
 
     pub(super) async fn load_transcript_history_for_retry(
         &self,
-        project: ProjectId,
-        seat: hull_core::SeatId,
         run: RunId,
     ) -> Result<(Vec<Message>, u64), RuntimeError> {
-        let (mut records, (runs, boundaries)) = self
-            .store_call(move |store| {
-                Ok((
-                    store.transcripts_for_run(run)?,
-                    store.transcript_clear_context(project, seat)?,
-                ))
-            })
+        let records = self
+            .store_call(move |store| store.transcripts_for_run(run))
             .await?;
         let high_water = records.last().map_or(0, |record| record.sequence);
-        records = retain_transcript_records_after_clear_boundary(records, &runs, boundaries.last());
         Ok((
             records.into_iter().map(|record| record.message).collect(),
             high_water,
@@ -141,31 +159,6 @@ impl Runtime {
     pub(super) fn load_transcript_records(records: Vec<TranscriptRecord>) -> Vec<Message> {
         records.into_iter().map(|record| record.message).collect()
     }
-}
-
-fn retain_transcript_records_after_clear_boundary(
-    records: Vec<TranscriptRecord>,
-    runs: &[RunId],
-    boundary: Option<&TranscriptClearBoundary>,
-) -> Vec<TranscriptRecord> {
-    let Some(boundary) = boundary else {
-        return records;
-    };
-    let Some(boundary_index) = runs.iter().position(|candidate| *candidate == boundary.run) else {
-        return records;
-    };
-
-    records
-        .into_iter()
-        .filter(|record| {
-            runs.iter()
-                .position(|candidate| *candidate == record.run)
-                .is_some_and(|record_index| {
-                    record_index > boundary_index
-                        || (record_index == boundary_index && record.sequence > boundary.sequence)
-                })
-        })
-        .collect()
 }
 
 pub(super) fn unique_messages_by_id(messages: Vec<Message>) -> Vec<Message> {

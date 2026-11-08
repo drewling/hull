@@ -1,15 +1,13 @@
 use super::{
-    image_artifacts, read_private_artifact_beneath_with,
-    retain_transcript_records_after_clear_boundary, write_artifact,
+    image_artifacts, read_private_artifact_beneath_with, write_artifact,
     write_private_artifact_beneath_after_publish, write_private_artifact_beneath_before_publish,
     write_private_artifact_beneath_with,
 };
 use crate::RuntimeError;
 use hull_core::{
-    ArtifactRef, ContentBlock, ContentHash, Message, MessageId, ProjectRelativePath, Role, RunId,
-    ToolCallId, ToolOutcome, ToolResult, TranscriptRecord,
+    ArtifactRef, ContentBlock, ContentHash, Message, MessageId, ProjectRelativePath, Role,
+    ToolCallId, ToolOutcome, ToolResult,
 };
-use hull_store::TranscriptClearBoundary;
 use std::{error::Error, fs};
 
 #[test]
@@ -42,48 +40,6 @@ fn image_artifact_evidence_ignores_assistant_authored_refs() {
         ))],
     );
     assert_eq!(image_artifacts(&[tool]), vec![artifact]);
-}
-
-#[test]
-fn retry_history_keeps_only_messages_after_the_latest_clear_boundary() {
-    let earlier_run = RunId::new();
-    let boundary_run = RunId::new();
-    let later_run = RunId::new();
-    let record = |run, sequence| TranscriptRecord {
-        run,
-        sequence,
-        message: Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: format!("run {run}, sequence {sequence}"),
-            }],
-        ),
-        committed_at: None,
-    };
-
-    let records = retain_transcript_records_after_clear_boundary(
-        vec![
-            record(earlier_run, 1),
-            record(boundary_run, 1),
-            record(boundary_run, 2),
-            record(boundary_run, 3),
-            record(later_run, 1),
-        ],
-        &[earlier_run, boundary_run, later_run],
-        Some(&TranscriptClearBoundary {
-            run: boundary_run,
-            sequence: 2,
-        }),
-    );
-
-    assert_eq!(
-        records
-            .iter()
-            .map(|record| (record.run, record.sequence))
-            .collect::<Vec<_>>(),
-        vec![(boundary_run, 3), (later_run, 1)]
-    );
 }
 
 #[test]
