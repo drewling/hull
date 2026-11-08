@@ -247,7 +247,7 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
 }
 
 #[gpui::test]
-fn unknown_or_active_run_blocks_send_and_preserves_the_draft(test_cx: &mut gpui::TestAppContext) {
+fn unknown_run_blocks_send_and_preserves_the_draft(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(gpui_kit::init);
     let root = tempfile::tempdir().unwrap();
@@ -271,13 +271,6 @@ fn unknown_or_active_run_blocks_send_and_preserves_the_draft(test_cx: &mut gpui:
             view.editor.update(cx, |editor, editor_cx| {
                 editor.set_value("keep this draft", window, editor_cx);
             });
-            view.send_message(cx);
-
-            assert_eq!(view.editor.read(cx).value(), "keep this draft");
-            assert!(!view.composer_sending);
-            assert!(view.message_task.is_none());
-
-            view.seat.current_run = ViewAvailability::Available(Some(RunId::new()));
             view.send_message(cx);
 
             assert_eq!(view.editor.read(cx).value(), "keep this draft");

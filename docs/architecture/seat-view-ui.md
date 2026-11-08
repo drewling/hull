@@ -11,11 +11,11 @@ Job: watch a seat and talk to it. The approved [seat screen](../design/screens/s
 
 ## Seat messages
 
-Seat chat is ordinary conversation. There is no takeover, hand-back, control lease or separate held-delivery path. While a seat is working, the composer disables sending, keeps the draft editable, and shows that the user can send when the run ends. No message is queued. Automatic messages update the transcript without replacing the user's unsent draft.
+Seat chat is ordinary conversation. There is no takeover, hand-back, control lease or separate held-delivery path. The composer remains available while a seat is working; a message sent mid-run is delivered on the next turn in the running process. Automatic messages update the transcript without replacing the user's unsent draft.
 
 Keep the existing Runtime and Store seams for the persisted-send goal. App chat on an active task calls `Runtime::deliver_seat_message_with_seat_model_selection` from `crates/app/src/runtime_data/bootstrap/seat_message.rs`; an idle seat starts caller-created work through `bootstrap.rs`. Agent delegation and first instructions create work through `crates/runtime/src/tools/delegation.rs` and `team_composition.rs`; CLI sends use `crates/runtime/src/cli/seat_send.rs`. These paths use existing Generate and Store admission, with work execution inputs remaining the task's restart source. Do not add a public `Runtime::send_message_to_seat` API or new persistence machinery in Slice 14.
 
-Store admission persists an initial user turn directly as a transcript message, not as a per-message transcript artifact. While the seat is busy, the unsent draft remains in the app's existing persisted draft path and is not admitted until the user retries after the run ends. Runtime does not hold a busy-seat message in memory. The user-send control-revision and generation pins are already absent; preserve human `ControlLease` semantics and policy CAS. The separate CLI held path is removed.
+Store admission persists an initial user turn directly as a transcript message, not as a per-message transcript artifact. A busy-seat chat message remains in Runtime memory until its next Generate admission and is not Store-durable while queued; restart safety for that interval is not established. The user-send control-revision and generation pins are already absent; preserve human `ControlLease` semantics and policy CAS. The separate CLI held path is removed.
 
 Changing seats cancels view tasks and rejects stale results. Viewing a seat does not start work; sending a message follows the ordinary seat-chat path.
 

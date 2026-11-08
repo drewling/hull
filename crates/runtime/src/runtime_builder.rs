@@ -253,6 +253,7 @@ impl Runtime {
                 mcp_session_ids: Mutex::new(HashMap::new()),
                 store_workers,
                 active: Mutex::new(HashMap::new()),
+                queued_seat_messages: Mutex::new(HashMap::new()),
                 runtime_epoch: super::CommandId::new(),
                 issued_control_leases: Mutex::new(HashMap::new()),
                 seat_control_observations: Mutex::new(HashMap::new()),

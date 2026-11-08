@@ -43,14 +43,6 @@ fn unknown_run_blocks_send(current_run: &ViewAvailability<Option<RunId>>) -> boo
     matches!(current_run, ViewAvailability::Unknown)
 }
 
-fn active_run_blocks_send(current_run: &ViewAvailability<Option<RunId>>) -> bool {
-    matches!(current_run, ViewAvailability::Available(Some(_)))
-}
-
-fn active_run_send_message(seat_name: &str) -> String {
-    format!("{seat_name} is working. Send when the run ends.")
-}
-
 pub(crate) struct SeatView {
     data: RuntimeProjectData,
     refresh_project_home: Option<Listener>,
