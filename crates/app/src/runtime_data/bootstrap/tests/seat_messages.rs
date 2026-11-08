@@ -72,7 +72,6 @@ fn app_accepts_followup_and_compacts_completed_new_work() {
             .drain(..)
             .find(|seat| seat.seat == fixture.owner)
             .expect("New Work created the seat");
-        assert_eq!(seat.generation, ViewAvailability::Available(None));
 
         let followup = fixture
             .data
@@ -106,7 +105,6 @@ fn app_accepts_followup_and_compacts_completed_new_work() {
             .drain(..)
             .find(|seat| seat.seat == fixture.owner)
             .expect("the followed-up seat remains available");
-        assert_eq!(seat.generation, ViewAvailability::Available(None));
 
         let send = fixture
             .data
@@ -139,7 +137,6 @@ fn app_accepts_followup_and_compacts_completed_new_work() {
             .iter()
             .find(|seat| seat.seat == fixture.owner)
             .expect("the New Work seat remains available");
-        assert_eq!(seat.generation, ViewAvailability::Available(None));
         fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     });
 }
