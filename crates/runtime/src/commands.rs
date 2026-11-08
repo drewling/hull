@@ -65,7 +65,7 @@ impl CommandDiscoveryLimits {
 const BUILT_INS: &[(&str, &str)] = &[
     (
         "clear",
-        "Clear the current view while keeping durable history",
+        "Clear the current conversation context without deleting saved history",
     ),
     ("compact", "Compact the current conversation"),
     ("help", "Show available commands and shortcuts"),
