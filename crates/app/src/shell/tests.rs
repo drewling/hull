@@ -2,7 +2,7 @@ use super::helpers::{
     detail_focus_is_visible, sidebar_shows_needs_you_rows, wide_focus_target_is_visible,
 };
 use super::sidebar_rendering::sidebar_seats_for_unconfirmed_status;
-use super::widgets::{disconnected_banner_visible, inbox_count_is_unknown, visible_inbox_count};
+use super::widgets::{inbox_count_is_unknown, visible_inbox_count};
 use super::{
     AppDestination, AppShell, PaletteFocusTarget, PortableImportNotice, RosterUiState,
     WideFocusTarget, WideSidebarVisibility, consume_palette_enter_key_up, focus_narrow_detail,

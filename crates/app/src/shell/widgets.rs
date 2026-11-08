@@ -6,10 +6,6 @@ use gpui::StatefulInteractiveElement;
 mod sidebar;
 pub(super) use sidebar::*;
 
-pub(super) fn disconnected_banner_visible(snapshot: &AppSnapshot) -> bool {
-    matches!(snapshot.screen, AppScreen::Disconnected)
-}
-
 pub(super) fn titlebar_leading_inset(pane_start: f32, fullscreen: bool) -> f32 {
     if fullscreen {
         if pane_start > 0.0 {
@@ -443,11 +439,6 @@ pub(super) fn main_region(
             "Seats appear here after they join this project.",
             theme,
         ),
-        AppScreen::Disconnected => div().size_full().flex().flex_col().child(empty_state(
-            "Select a seat",
-            "Choose a seat from the sidebar.",
-            theme,
-        )),
         AppScreen::Populated => empty_state(
             "Select a seat",
             "Choose a seat from the sidebar to view its activity.",
@@ -676,20 +667,4 @@ pub(super) fn action_button(
         .bg(theme.accent)
         .text_color(theme.on_accent)
         .child(label)
-}
-
-pub(super) fn disconnected_banner(theme: &Theme) -> impl IntoElement {
-    div()
-        .h(px(CONTROL_HEIGHT))
-        .w_full()
-        .pl(px(10.))
-        .pr(px(spacing::SM))
-        .border_l_2()
-        .border_color(theme.status_waiting)
-        .flex()
-        .items_center()
-        .bg(theme.surface)
-        .text_size(px(META_SIZE))
-        .text_color(theme.status_waiting)
-        .child("Lost connection to Hull · showing the last known state · Reconnecting…")
 }
