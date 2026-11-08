@@ -125,7 +125,7 @@ impl TranscriptView {
         }
         if self.rows.is_empty() {
             if self.initial_load_is_active() {
-                return self.render_initial_loading_content(theme, cx);
+                return Self::render_initial_loading_content(theme);
             }
             if self.run_waiting() {
                 return Self::render_run_waiting(theme);
@@ -149,7 +149,7 @@ impl TranscriptView {
 
     fn render_no_run_content(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         if self.history_load_state == TranscriptHistoryLoadState::Loading {
-            return self.render_initial_loading_content(theme, cx);
+            return Self::render_initial_loading_content(theme);
         }
         if self.run.is_none() {
             if self.error.is_none() {
@@ -220,7 +220,7 @@ impl TranscriptView {
             )
     }
 
-    fn render_initial_loading_content(&self, theme: &Theme, _cx: &mut Context<Self>) -> gpui::Div {
+    fn render_initial_loading_content(theme: &Theme) -> gpui::Div {
         let mut content = div()
             .flex_1()
             .w_full()
