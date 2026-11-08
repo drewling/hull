@@ -67,8 +67,6 @@ pub(crate) struct TranscriptView {
     history_reload_pending: bool,
     list: ListState,
     load_task: Option<Task<()>>,
-    slow_load_task: Option<Task<()>>,
-    slow_load_state: SlowLoadState,
     request_generation: u64,
     error: Option<&'static str>,
     copied_target: Option<TranscriptCopyTarget>,
@@ -112,13 +110,6 @@ enum OlderRunLoadState {
     Loading(RunId),
     Pending,
     Retry,
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-enum SlowLoadState {
-    #[default]
-    Hidden,
-    Visible,
 }
 
 #[derive(Clone)]
@@ -480,8 +471,6 @@ impl TranscriptView {
             history_reload_pending: false,
             list: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW)),
             load_task: None,
-            slow_load_task: None,
-            slow_load_state: SlowLoadState::Hidden,
             request_generation: 0,
             error: (!selection_matches)
                 .then_some("Selected seat data does not match this transcript."),
