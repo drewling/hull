@@ -39,4 +39,6 @@ The pending-snapshot preservation cut fails startup closed before run interrupti
 
 ## Open gaps
 
+The immediate public existing-file edit workflow across bounded read pages is claimed by `core-lint-and-panics`; this product work does not close any Batch 1 acceptance claim.
+
 All four SPEC proof boxes remain open. Finish each batch's representative acceptance and integrated review without weakening identity, cancellation, paging, replay or persistence safeguards. A package test or Runtime-only result is not slice-wide acceptance.
