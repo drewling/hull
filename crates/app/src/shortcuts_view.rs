@@ -563,7 +563,7 @@ fn render_shortcut_groups(
                         conflict: matching_conflict,
                         recording: view.recording == Some(binding.id),
                         selected: view.selected == Some(binding.id),
-                        keyboard_focused: focus_target == Some(binding.id),
+                        keyboard_focus: focus_target,
                         notice: view
                             .notice
                             .as_ref()
@@ -726,7 +726,7 @@ struct ShortcutRow<'a> {
     conflict: Option<(ActionId, ActionId)>,
     recording: bool,
     selected: bool,
-    keyboard_focused: bool,
+    keyboard_focus: Option<ActionId>,
     notice: Option<&'a str>,
     separator_before: bool,
 }
@@ -745,7 +745,7 @@ fn render_row(
         conflict,
         recording,
         selected,
-        keyboard_focused,
+        keyboard_focus,
         notice,
         separator_before,
     } = row;
@@ -771,7 +771,7 @@ fn render_row(
             }),
         selected,
     );
-    if keyboard_focused {
+    if keyboard_focus == Some(id) {
         row = row.shadow(vec![crate::hull_row::keyboard_focus_ring(theme)]);
     }
     let row = if let Some((first, second)) = conflict {
