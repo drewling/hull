@@ -6,8 +6,8 @@
 use crate::{ProviderEvent, ProviderRequest, Runtime, RuntimeError};
 use futures_util::StreamExt;
 use hull_core::{
-    CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProviderCallId, Role,
-    SeatId, ToolSchema,
+    CommandId, ContentBlock, ContentHash, DomainEvent, EventCursor, Message, MessageId, ProjectId,
+    ProviderCallId, Role, RunState, SeatId, TaskId, ToolSchema, TranscriptCursor,
 };
 use hull_store::{
     HostConversationDraft, HostConversationTurn, HostConversationTurnRecovery,
@@ -36,6 +36,9 @@ const HOST_DELEGATION_ACTION_UNAVAILABLE_FAILURE: &str =
     "Delegation is unavailable on this provider. No project work was submitted.";
 const HOST_DELEGATION_UNVERIFIED_TEXT_FAILURE: &str =
     "Hull did not record project work. No work was submitted.";
+const HOST_DELEGATION_RESULT_UNAVAILABLE: &str = "The lead's work was recorded, but Hull could not load the final reply from the project transcript.";
+const HOST_DELEGATION_NO_FINAL_REPLY: &str =
+    "The lead's run ended without a final text reply. Check the project work for details.";
 
 enum HostProviderResponse {
     Text(String),
@@ -264,9 +267,10 @@ impl Runtime {
         if cancellation.is_cancelled() {
             return mark_uncertain_and_load(self, command_id).await;
         }
-        let answer = self
-            .answer_to_host_response(command_id, text, response)
-            .await;
+        let answer = tokio::select! {
+            () = cancellation.cancelled() => return mark_uncertain_and_load(self, command_id).await,
+            answer = self.answer_to_host_response(command_id, text, response) => answer,
+        };
         let turn = self
             .store_call(move |store| store.complete_host_conversation_turn(command_id, &answer))
             .await?;
@@ -299,10 +303,28 @@ impl Runtime {
                         )
                         .await
                     {
-                        Ok(()) => format!(
-                            "Recorded task \"{title}\" for the lead of {}. Hull cannot return the lead's result to this chat yet.",
-                            target.name,
-                        ),
+                        Ok((task, cursor)) => self
+                            .wait_for_host_delegated_result(
+                                target.project,
+                                target.lead,
+                                task,
+                                cursor,
+                            )
+                            .await
+                            .map_or_else(
+                                |_| HOST_DELEGATION_RESULT_UNAVAILABLE.to_owned(),
+                                |reply| {
+                                    reply.map_or_else(
+                                        || HOST_DELEGATION_NO_FINAL_REPLY.to_owned(),
+                                        |text| {
+                                            format!(
+                                                "The lead of {} completed the task:\n\n{text}",
+                                                target.name,
+                                            )
+                                        },
+                                    )
+                                },
+                            ),
                         Err(_) => HOST_DELEGATION_UNCERTAIN_FAILURE.to_owned(),
                     },
                     Ok(None) => HOST_DELEGATION_TARGET_FAILURE.to_owned(),
@@ -349,6 +371,84 @@ impl Runtime {
             name,
             lead,
         }))
+    }
+
+    async fn wait_for_host_delegated_result(
+        &self,
+        project: ProjectId,
+        lead: SeatId,
+        task: TaskId,
+        cursor: EventCursor,
+    ) -> Result<Option<String>, RuntimeError> {
+        let mut events = self.subscribe_project_events(project, cursor)?;
+        loop {
+            let page = events.next_page().await?;
+            let terminal_runs = page
+                .events
+                .iter()
+                .filter_map(|event| match &event.event {
+                    DomainEvent::RunTransitioned { run, state } if *state != RunState::Running => {
+                        Some((*run, *state))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+
+            if !terminal_runs.is_empty() {
+                let delegated_run = self
+                    .store_call(move |store| store.latest_run_for_task(project, task))
+                    .await?;
+                if let Some(record) = delegated_run.filter(|record| record.context.owner == lead)
+                    && let Some((run, state)) = terminal_runs
+                        .into_iter()
+                        .find(|(run, state)| *run == record.context.run && *state == record.state)
+                {
+                    if state != RunState::Completed {
+                        return Ok(None);
+                    }
+                    return self.final_assistant_text(project, run).await;
+                }
+            }
+
+            let _ = events.acknowledge(page.next_cursor);
+        }
+    }
+
+    async fn final_assistant_text(
+        &self,
+        project: ProjectId,
+        run: hull_core::RunId,
+    ) -> Result<Option<String>, RuntimeError> {
+        let mut after: Option<TranscriptCursor> = None;
+        let mut final_text = None;
+        loop {
+            let page = self
+                .transcript_content_page(project, run, after, 100, 64 * 1024)
+                .await?;
+            for block in page.blocks {
+                if block.message.role() != Role::Assistant {
+                    continue;
+                }
+                let text = block
+                    .message
+                    .content()
+                    .iter()
+                    .filter_map(|content| match content {
+                        ContentBlock::Text { text } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("");
+                if !text.trim().is_empty() {
+                    final_text = Some(text);
+                }
+            }
+            match page.next_cursor {
+                Some(next) => after = Some(next),
+                None => break,
+            }
+        }
+        Ok(final_text.filter(|text: &String| !text.trim().is_empty()))
     }
 }
 

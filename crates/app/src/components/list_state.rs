@@ -42,23 +42,43 @@ pub(crate) fn empty_state(
     body: &'static str,
     theme: &Theme,
 ) -> impl IntoElement {
+    empty_state_inner(Some(icon), title, body, theme)
+}
+
+/// A short title and one sentence for empty states that should not use an icon.
+pub(crate) fn empty_state_without_icon(
+    title: &'static str,
+    body: &'static str,
+    theme: &Theme,
+) -> impl IntoElement {
+    empty_state_inner(None, title, body, theme)
+}
+
+fn empty_state_inner(
+    icon: Option<IconName>,
+    title: &'static str,
+    body: &'static str,
+    theme: &Theme,
+) -> impl IntoElement {
+    let title_element = div().font_weight(gpui::FontWeight::MEDIUM).child(title);
+    let title_element = if icon.is_some() {
+        title_element.mt(px(spacing::SM))
+    } else {
+        title_element
+    };
+
     div()
         .flex()
         .flex_col()
         .items_start()
         .gap(px(spacing::XS))
         .py(px(spacing::XS))
-        .child(
+        .children(icon.map(|icon| {
             Icon::new(icon)
                 .size(px(ICON_SIZE))
-                .text_color(theme.text_faint),
-        )
-        .child(
-            div()
-                .mt(px(spacing::SM))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .child(title),
-        )
+                .text_color(theme.text_faint)
+        }))
+        .child(title_element)
         .child(
             div()
                 .text_size(px(META_SIZE))

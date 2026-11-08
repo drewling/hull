@@ -153,6 +153,8 @@ pub enum CommandError {
     BuiltIn,
     #[error("command arguments are malformed")]
     InvalidArguments,
+    #[error("command arguments are malformed")]
+    MissingArgument(usize),
     #[error("command content is missing or changed")]
     Changed,
     #[error("command content could not be read")]
@@ -520,7 +522,7 @@ fn expand_arguments(body: &str, arguments: &[String]) -> Result<String, CommandE
             } else {
                 let argument = arguments
                     .get(index - 1)
-                    .ok_or(CommandError::InvalidArguments)?;
+                    .ok_or(CommandError::MissingArgument(index))?;
                 expanded.push_str(argument);
             }
         } else {
