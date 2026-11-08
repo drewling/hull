@@ -92,6 +92,7 @@ pub(super) fn validate_tool_backend(
     | ToolBackend::ProjectCancelWork { project }
     | ToolBackend::ProjectListSeats { project }
     | ToolBackend::ProjectListActiveWork { project }
+    | ToolBackend::ProjectReadTaskResult { project }
     | ToolBackend::ProjectListMissions { project }
     | ToolBackend::ProjectCreateMission { project }
     | ToolBackend::ProjectCreateSlice { project }
@@ -256,6 +257,39 @@ mod validation_tests {
         let call = ToolCall::new(ToolCallId::new(), "project.create_own_routine", json!({}))
             .expect("valid own-routine tool call");
         let backend = ToolBackend::ProjectCreateOwnRoutine { project };
+
+        assert!(validate_tool_backend(&backend, &context, &call).is_ok());
+
+        let foreign_context = RunContext::new(
+            RunId::new(),
+            TaskId::new(),
+            Scope::new(ProjectId::new(), None, None).expect("valid foreign project scope"),
+            SeatId::new(),
+            Vec::new(),
+        );
+        assert!(matches!(
+            validate_tool_backend(&backend, &foreign_context, &call),
+            Err(RuntimeError::InvalidToolArguments)
+        ));
+    }
+
+    #[test]
+    fn task_result_backend_is_scoped_to_its_project() {
+        let project = ProjectId::new();
+        let context = RunContext::new(
+            RunId::new(),
+            TaskId::new(),
+            Scope::new(project, None, None).expect("valid project scope"),
+            SeatId::new(),
+            Vec::new(),
+        );
+        let call = ToolCall::new(
+            ToolCallId::new(),
+            "project.read_task_result",
+            json!({"task_id": TaskId::new().to_string()}),
+        )
+        .expect("valid task-result tool call");
+        let backend = ToolBackend::ProjectReadTaskResult { project };
 
         assert!(validate_tool_backend(&backend, &context, &call).is_ok());
 
