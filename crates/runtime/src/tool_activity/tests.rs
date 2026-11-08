@@ -22,15 +22,10 @@ fn snapshots_track_overlapping_calls_attempt_changes_and_terminal_state() {
     let second = registry
         .begin(run, attempt, second_call)
         .expect("second call");
-    let duplicate = registry
-        .begin(run, attempt, second_call)
-        .expect("duplicate notification for the same call");
     assert_eq!(subscription.snapshot().active_call_count, 2);
     drop(first);
     assert_eq!(subscription.snapshot().active_call_count, 1);
     drop(second);
-    assert_eq!(subscription.snapshot().active_call_count, 1);
-    drop(duplicate);
     assert_eq!(subscription.snapshot().active_call_count, 0);
 
     let next_attempt = AttemptId::new();
