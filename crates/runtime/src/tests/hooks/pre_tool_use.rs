@@ -199,7 +199,7 @@ async fn run_hooked_project_write(
     ProjectId,
     RunId,
     std::path::PathBuf,
-    Result<CommandReceipt, RuntimeError>,
+    Result<(), RuntimeError>,
 ) {
     let project_root = root.join("project");
     let user_data_dir = root.join("user-data");

@@ -133,8 +133,7 @@ impl Provider for FileToolProvider {
 async fn public_runtime_file_tool_persists_effect_and_restart_does_not_repeat_it() {
     let acceptance = setup_file_acceptance().await;
     let command = file_generate_command(&acceptance);
-    let receipt = acceptance.runtime.submit(command).await.unwrap();
-    assert!(receipt.last_cursor.is_some());
+    acceptance.runtime.submit(command).await.unwrap();
 
     assert_first_file_tool_effect(&acceptance);
     assert_file_effect_event_order(&acceptance.runtime, acceptance.project, acceptance.run).await;
