@@ -132,11 +132,13 @@ fn app_accepts_followup_and_compacts_completed_new_work() {
             .seat_view_snapshot(fixture.project, 10)
             .await
             .expect("the seat view reloads after compaction");
-        let seat = after_compaction
-            .seats
-            .iter()
-            .find(|seat| seat.seat == fixture.owner)
-            .expect("the New Work seat remains available");
+        assert!(
+            after_compaction
+                .seats
+                .iter()
+                .any(|seat| seat.seat == fixture.owner),
+            "the New Work seat remains available"
+        );
         fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     });
 }
