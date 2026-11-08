@@ -352,7 +352,7 @@ async fn read_body(
         let remaining = MAX_BODY_BYTES.saturating_sub(body.len());
         let take = remaining.min(chunk.len());
         body.extend_from_slice(&chunk[..take]);
-        if take < chunk.len() || body.len() >= MAX_BODY_BYTES {
+        if take < chunk.len() {
             truncated = true;
             break;
         }
