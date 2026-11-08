@@ -379,7 +379,7 @@ fn build_default_input_stream(
         SampleFormat::U64 => build!(u64),
         SampleFormat::F32 => build!(f32),
         SampleFormat::F64 => build!(f64),
-        format => Err(CaptureError::unsupported_sample_format(format)),
+        _ => Err(CaptureError::UnsupportedFormat),
     }
 }
 
@@ -518,10 +518,6 @@ impl CaptureError {
             }
             _ => Self::Failed,
         }
-    }
-
-    fn unsupported_sample_format(_format: SampleFormat) -> Self {
-        Self::UnsupportedFormat
     }
 }
 
