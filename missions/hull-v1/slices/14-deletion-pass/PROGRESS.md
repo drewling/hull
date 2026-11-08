@@ -12,6 +12,7 @@ Status: active.
   - [x] Runtime: remove the unused owner-lease duration constants; keep seat-control request/acquire/release and `ControlLease` behavior.
 - [x] Runtime command results to unit (core-impl-3, PR #2208).
 - [x] Provider fallback history no longer carries the unused `AttemptId`; route selection consumes only route and failure, while Runtime keeps its exact attempt-ID guards. Core generation names were audited and retained where they represent human-control leases or run provenance (core-impl-2).
+- [x] Provider crate: removed the unused standalone retry/fallback decision API and cache-read savings helper/tests; Runtime fallback, route types, capability checks, Retry-After parsing and cost estimates remain (core-impl-3, 2026-11-08). [SPEC](SPEC.md).
 - [x] Runtime host-config startup and provider-connection paths derive route settings through one `HostProviderRoutes` conversion, removing duplicate helpers (core-runtime-split, PR #2230). [Slice 14 SPEC](SPEC.md).
 - [x] Runtime manual and automatic compaction append summaries through the shared transcript persistence helper, removing a duplicate wrapper (core-runtime-split). [Slice 14 SPEC](SPEC.md).
 - [x] Remove dead seat-generation comparisons from shell project-event and render invalidation (core-impl-3). [Slice 14 SPEC](SPEC.md).

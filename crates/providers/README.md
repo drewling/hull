@@ -1,11 +1,11 @@
 # hull-providers
 
-Provider transport, credentials, normalized streaming, fallback policy and pricing. Start at [src/lib.rs](src/lib.rs) for exports, [provider.rs](src/provider.rs) for the Provider seam, and [adapters](src/adapters) for OpenAI and Anthropic implementations.
+Provider transport, credentials, normalized streaming, provider routing types and pricing. Start at [src/lib.rs](src/lib.rs) for exports, [provider.rs](src/provider.rs) for the Provider seam, and [adapters](src/adapters) for OpenAI and Anthropic implementations.
 
 - Requests own immutable run, attempt, route, messages and tools. Shared adapters do not mutate a global current model.
 - Streams distinguish text fragments, incomplete tool arguments, complete proposals, usage and termination. Runtime alone admits effects after complete proposals.
 - OpenAI and Anthropic share cancellation-aware HTTP sends and bounded, cancellation-aware error-body reads, transport error mapping, SSE framing and rate-limit window extraction. Their request/response schemas, event validation and provider-specific error envelopes remain in their adapters. Anthropic extracts system messages before mapping conversation roles; a defensive protocol error remains if a system role ever reaches that later mapping branch.
-- [fallback.rs](src/fallback.rs) selects among configured routes using failure classification and retry policy. It does not dispatch or persist an attempt. Runtime persists the selected route before calling it.
+- [fallback.rs](src/fallback.rs) defines the route, capability, credential-reference and failure-classification types used by Runtime. Runtime selects and persists fallback routes before dispatch.
 - A provider timeout does not prove a tool failed to run. Retry generation, never replay a completed or uncertain effect as a transport retry.
 - [pricing.rs](src/pricing.rs) pins catalog revisions and exact cost units. Missing usage or price remains unknown, not zero. Failed and cancelled attempts may still cost money.
 
