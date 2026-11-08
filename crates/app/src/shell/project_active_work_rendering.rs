@@ -187,6 +187,7 @@ fn project_home_active_work_row(
                                 .min_w_0()
                                 .truncate()
                                 .text_size(px(BODY_SIZE))
+                                .tooltip(title.clone())
                                 .child(title),
                         )
                         .child(
