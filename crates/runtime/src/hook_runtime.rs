@@ -104,11 +104,20 @@ fn hook_failure_detail(
         .take(160)
         .collect::<String>();
     if is_non_replayable_timeout(outcome) {
-        return format!(
-            "{} hook '{command}' timed out after {}s; provider was not dispatched",
+        let not_dispatched = match handler.event {
+            hooks::HookEvent::UserPromptSubmit => Some("provider"),
+            hooks::HookEvent::PreToolUse => Some("tool"),
+            _ => None,
+        };
+        let detail = format!(
+            "{} hook '{command}' timed out after {}s",
             handler.event.as_str(),
             handler.timeout.as_secs(),
         );
+        return match not_dispatched {
+            Some(target) => format!("{detail}; {target} was not dispatched"),
+            None => detail,
+        };
     }
     let stderr = stderr
         .map(hooks::redact_sensitive_text)
