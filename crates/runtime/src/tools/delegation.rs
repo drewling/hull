@@ -74,7 +74,7 @@ pub(crate) async fn delegate_work(
         )
         .await
     {
-        Ok(_) => ToolOutcome::Success {
+        Ok(()) => ToolOutcome::Success {
             content: vec![ContentBlock::Text {
                 text: format!("Delegated work {task} to seat {}.", arguments.owner),
             }],

@@ -75,6 +75,5 @@ impl RuntimeProjectData {
             .await
             .map_err(super::map_join_error)?
             .map_err(ProjectLoadError::from)
-            .map(|_| ())
     }
 }
