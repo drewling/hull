@@ -5,11 +5,13 @@
 use std::collections::HashSet;
 use std::fmt::Write as _;
 
-use gpui::{AnyElement, Context, FontWeight, IntoElement, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, Window, div, prelude::*, px,
+};
+use gpui_component::ElementExt as _;
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{Disableable, Sizable, h_flex};
-use gpui_component::{ElementExt as _, StyledExt as _};
 use hull_core::{
     ConditionalBelief, EvidenceEpisode, EvidenceEpisodeId, EvidenceTrust, ModelSourceId,
 };
