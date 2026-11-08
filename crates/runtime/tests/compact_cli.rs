@@ -125,7 +125,6 @@ async fn cli_compact_runs_the_normal_compaction_command() {
             CommandId::new(),
             project,
             seat,
-            None,
             0,
             DeliveryPolicy::Automatic,
         )

@@ -1,7 +1,7 @@
 use super::{
     Actor, AggregateId, ArtifactRef, AttemptRouteSnapshot, CommandId, CommitReceipt, ContentHash,
-    ControlHolderId, Deserialize, DomainEvent, EventCursor, Generation, OptionalExtension,
-    ProjectId, RunId, Scope, SeatId, Serialize, Store, StoreError, TaskId, Timestamp, Transaction,
+    ControlHolderId, Deserialize, DomainEvent, EventCursor, OptionalExtension, ProjectId, RunId,
+    Scope, SeatId, Serialize, Store, StoreError, TaskId, Timestamp, Transaction,
     TransactionBehavior, append_event, lifecycle, params, parse_id, parse_seat_lifecycle_state,
     parse_timestamp, payload_hash, replay_receipt, save_receipt,
 };
@@ -38,7 +38,6 @@ const MAX_TRANSCRIPT_PAGE_BYTES: usize = 1_048_576;
 /// Result of ensuring an eligible native seat for a Start request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct EnsureNativeSeatReceipt {
-    pub command_id: CommandId,
     pub seat: SeatId,
     pub created: bool,
 }
@@ -54,21 +53,12 @@ pub struct EnsureNativeSeatInput {
     pub explicitly_selected: Option<SeatId>,
 }
 
-type SeatControlSessionRow = (
-    String,
-    Option<i64>,
-    i64,
-    String,
-    String,
-    String,
-    Option<String>,
-);
+type SeatControlSessionRow = (String, i64, String, String, String, Option<String>);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RequestSeatControlInput {
     pub project: ProjectId,
     pub seat: SeatId,
-    pub expected_generation: Option<Generation>,
     pub expected_control_revision: u64,
     pub actor: Actor,
     pub holder: ControlHolderId,
@@ -80,7 +70,6 @@ pub struct AcquireSeatControlInput {
     pub project: ProjectId,
     pub seat: SeatId,
     pub request: CommandId,
-    pub expected_generation: Option<Generation>,
     pub expected_control_revision: u64,
     pub actor: Actor,
     pub holder: ControlHolderId,
@@ -97,7 +86,6 @@ pub struct ReleaseSeatControlInput {
     pub project: ProjectId,
     pub seat: SeatId,
     pub request: CommandId,
-    pub expected_generation: Option<Generation>,
     pub expected_control_revision: u64,
     pub actor: Actor,
     pub holder: ControlHolderId,
@@ -107,17 +95,23 @@ pub struct ReleaseSeatControlInput {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SeatControlStatus {
-    pub command_id: CommandId,
-    pub receipt: super::CommitReceipt,
     pub request: CommandId,
     pub outcome: SeatControlOutcome,
     pub control_revision: u64,
     pub reason: Option<SeatControlReason>,
 }
 
-/// Store result for takeover acquisition. `lease_valid` is true only when the caller's supplied
-/// digest matches the currently acquired lease, so a replay after Runtime restart returns its
-/// receipt without resurrecting the process-local capability.
+/// Keeps the command identity required by the generic receipt table out of the public status.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(super) struct SeatControlStatusReceipt {
+    pub command_id: CommandId,
+    #[serde(flatten)]
+    pub status: SeatControlStatus,
+}
+
+/// Result for takeover acquisition. `lease_valid` is true only when the caller's supplied digest
+/// matches the currently acquired lease, so replay after Runtime restart returns the recorded
+/// status without resurrecting the process-local capability.
 pub struct AcquireSeatControlResult {
     pub status: SeatControlStatus,
     pub lease_valid: bool,
@@ -145,31 +139,6 @@ pub(super) fn validate_project_seat(
         return Err(StoreError::SeatNotFound);
     }
     Ok(())
-}
-
-pub(super) fn current_occupant_generation(
-    transaction: &Transaction<'_>,
-    seat: SeatId,
-    _now: Timestamp,
-) -> Result<Option<Generation>, StoreError> {
-    // Temporary active-run token until the generation projection is removed in PR1b.
-    let generation: Option<i64> = transaction
-        .query_row(
-            "SELECT rowid FROM runs WHERE owner_seat=?1 AND state='running' ORDER BY rowid DESC LIMIT 1",
-            [seat.to_string()],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let Some(generation) = generation else {
-        return Ok(None);
-    };
-    Ok(Some(
-        Generation::new(
-            u64::try_from(generation)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-        )
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-    ))
 }
 
 pub(super) fn current_control_revision(
@@ -307,7 +276,6 @@ fn append_control_event(
     project: ProjectId,
     seat: SeatId,
     request: CommandId,
-    expected_generation: Option<Generation>,
     control_revision: u64,
     holder: Option<ControlHolderId>,
     outcome: SeatControlOutcome,
@@ -326,7 +294,7 @@ fn append_control_event(
         DomainEvent::SeatControlChanged {
             seat,
             request,
-            expected_generation,
+            expected_generation: None,
             control_revision,
             holder,
             outcome,
@@ -382,7 +350,6 @@ fn project_seat_view(
     project: ProjectId,
     seat: SeatId,
     display_name: String,
-    observed_at: Timestamp,
 ) -> Result<SeatView, StoreError> {
     let lifecycle: Option<(String, String)> = transaction
         .query_row(
@@ -411,7 +378,6 @@ fn project_seat_view(
             },
         )
     };
-    let generation = current_occupant_generation(transaction, seat, observed_at)?;
     let (attention, current_run, current_task, route_label) =
         run_projection(transaction, project, seat)?;
     let (usage, _) = aggregate_usage(transaction, project, seat, false)?;
@@ -428,7 +394,7 @@ fn project_seat_view(
         project,
         seat,
         pod: ViewAvailability::Unsupported,
-        generation: ViewAvailability::Available(generation),
+        generation: ViewAvailability::Unsupported,
         display_name,
         lifecycle,
         attention,
@@ -488,13 +454,7 @@ fn seat_view_snapshot_in_transaction(
     for row in rows {
         let (seat_text, name) = row?;
         let seat = parse_id::<SeatId>(&seat_text)?;
-        seats.push(project_seat_view(
-            transaction,
-            project,
-            seat,
-            name,
-            observed_at,
-        )?);
+        seats.push(project_seat_view(transaction, project, seat, name)?);
     }
     Ok(SeatViewSnapshot {
         project,

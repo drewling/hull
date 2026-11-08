@@ -35,7 +35,6 @@ fn set_automatic_policy(store: &Store, project: ProjectId, seat: SeatId) {
             CommandId::new(),
             project,
             seat,
-            None,
             0,
             DeliveryPolicy::Automatic,
         )
@@ -282,14 +281,7 @@ fn start_ignores_delivery_policy_and_explicit_paused_selection_is_allowed() {
         second
     };
     store
-        .set_seat_delivery_policy(
-            CommandId::new(),
-            project,
-            paused,
-            None,
-            0,
-            DeliveryPolicy::Paused,
-        )
+        .set_seat_delivery_policy(CommandId::new(), project, paused, 0, DeliveryPolicy::Paused)
         .unwrap();
     let selected = store
         .ensure_native_seat_for_start(EnsureNativeSeatInput {
@@ -416,14 +408,7 @@ fn unknown_delivery_policies_and_paused_policy_survive_reopen() {
             .unwrap();
     }
     store
-        .set_seat_delivery_policy(
-            CommandId::new(),
-            project,
-            paused,
-            None,
-            0,
-            DeliveryPolicy::Paused,
-        )
+        .set_seat_delivery_policy(CommandId::new(), project, paused, 0, DeliveryPolicy::Paused)
         .unwrap();
     make_policy_unknown(&database, project, missing, false);
     make_policy_unknown(&database, project, null_policy, true);
