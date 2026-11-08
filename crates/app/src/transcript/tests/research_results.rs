@@ -147,7 +147,7 @@ fn search_copy_explains_partial_fallback_and_unavailable_providers() {
         serde_json::json!({"provider": "private-search", "reason": "raw failure secret"}),
     ];
     attempts.extend(
-        (attempts.len()..MAX_SEARCH_ATTEMPTS)
+        (attempts.len()..8)
             .map(|_| serde_json::json!({"provider": "exa", "reason": "rate_limited"})),
     );
     attempts.push(serde_json::json!({
