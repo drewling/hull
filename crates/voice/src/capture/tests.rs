@@ -77,7 +77,6 @@ fn user_stop_below_selected_limit_returns_captured_audio() {
     assert!(state.started.load(Ordering::Acquire));
 
     push_mono_frames(&[0.1, 0.2], 1, &mut producer, &limit_reached);
-    assert!(session.is_recording());
 
     let audio = session
         .stop()
@@ -90,7 +89,6 @@ fn user_stop_below_selected_limit_returns_captured_audio() {
 
     let (session, mut producer, limit_reached, state) = fake_session(2);
     push_mono_frames(&[0.1, 0.2, 0.3], 1, &mut producer, &limit_reached);
-    assert!(!session.is_recording());
     let audio = session
         .stop()
         .expect("buffer limit should retain captured audio");

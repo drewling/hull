@@ -152,7 +152,7 @@ impl PipeRunLock {
     /// Returns a friendly contention error when another `hull -p` process owns the lock.
     pub fn acquire(data_dir: &Path) -> Result<Self, CliError> {
         fs::create_dir_all(data_dir)
-            .map_err(|error| CliError(format!("create data directory: {error}")))?;
+            .map_err(|_| super::runtime_setup::data_directory_creation_error())?;
         let path = data_dir.join("pipe-run.lock");
         let file = fs::OpenOptions::new()
             .write(true)

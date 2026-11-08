@@ -22,7 +22,7 @@ pub async fn open_help_runtime(data_dir: &Path) -> Result<(Runtime, ProjectId), 
     let data_dir = data_dir.to_path_buf();
     let (store, project, root, artifacts) = tokio::task::spawn_blocking(move || {
         fs::create_dir_all(&data_dir)
-            .map_err(|error| CliError(format!("create data directory: {error}")))?;
+            .map_err(|_| super::runtime_setup::data_directory_creation_error())?;
         let project = super::load_or_create_project_id(&data_dir)?;
         let root = env::current_dir()
             .map_err(|error| CliError(format!("read current directory: {error}")))?;
