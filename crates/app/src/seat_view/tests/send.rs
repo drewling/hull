@@ -297,7 +297,7 @@ fn unknown_and_active_run_block_send_and_preserve_the_draft(test_cx: &mut gpui::
         let send_disabled = snapshots
             .iter()
             .find(|snapshot| snapshot.label() == Some(expected_send_label.as_str()))
-            .map(|snapshot| snapshot.disabled());
+            .map(gpui_kit::gpui_base::test_support::ElementSnapshot::disabled);
         assert_eq!(send_disabled, Some(Some(true)));
         assert!(snapshots.iter().any(|snapshot| {
             snapshot.role() == Some(gpui::Role::Status)
