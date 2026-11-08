@@ -41,7 +41,7 @@ impl Runtime {
             .iter()
             .any(|field| call.arguments().get(field).is_some())
         {
-            // Partial reads never establish whole-file edit authority, even after prior pages.
+            // A continuation replaces the prior receipt with authority for only this page.
             crate::project_edit::invalidate_read(
                 self,
                 project,
@@ -53,12 +53,28 @@ impl Runtime {
                 Ok(request) => request,
                 Err(error) => return Ok(error.outcome()),
             };
-            return tokio::task::spawn_blocking(move || {
-                paging::read(&root, &relative, &request, &cancellation)
-                    .unwrap_or_else(|error| error.outcome())
+            let page_path = relative.clone();
+            let page = tokio::task::spawn_blocking(move || {
+                paging::read(&root, &page_path, &request, &cancellation)
             })
             .await
-            .map_err(project_read_worker_failure);
+            .map_err(project_read_worker_failure)?;
+            let page = match page {
+                Ok(page) => page,
+                Err(error) => return Ok(error.outcome()),
+            };
+            crate::project_edit::record_page_read(
+                self,
+                project,
+                context.owner,
+                context.run,
+                tool_round,
+                &relative,
+                page.version,
+                page.offset,
+                page.end_offset,
+            );
+            return Ok(page.outcome);
         }
         let read_path = relative.clone();
         let read_cancellation = cancellation.clone();
@@ -69,17 +85,21 @@ impl Runtime {
         .map_err(project_read_worker_failure)??;
         let text = match result {
             DefaultProjectRead::Full(text) => text,
-            DefaultProjectRead::Page(outcome) => {
-                // A paged read never establishes or retains whole-file edit authority.
-                crate::project_edit::invalidate_read(
+            DefaultProjectRead::Page(page) => {
+                crate::project_edit::record_page_read(
                     self,
                     project,
                     context.owner,
                     context.run,
-                    relative.as_str(),
+                    tool_round,
+                    &relative,
+                    page.version,
+                    page.offset,
+                    page.end_offset,
                 );
-                return Ok(outcome);
+                return Ok(page.outcome);
             }
+            DefaultProjectRead::Failed(outcome) => return Ok(outcome),
         };
         crate::project_edit::record_read(
             self,
@@ -98,7 +118,8 @@ impl Runtime {
 
 enum DefaultProjectRead {
     Full(String),
-    Page(ToolOutcome),
+    Page(paging::PageRead),
+    Failed(ToolOutcome),
 }
 
 /// Files over the size cap return their first bounded page and support versioned continuation.
@@ -109,9 +130,12 @@ fn read_project_text_or_first_page(
 ) -> Result<DefaultProjectRead, RuntimeError> {
     let file = open_project_file(root, relative)?;
     if file.metadata().map_err(project_read_cause)?.len() > MAX_PROJECT_FILE_BYTES as u64 {
-        let outcome = paging::read(root, relative, &paging::Request::first_page(), cancellation)
-            .unwrap_or_else(|error| error.outcome());
-        return Ok(DefaultProjectRead::Page(outcome));
+        return Ok(
+            match paging::read(root, relative, &paging::Request::first_page(), cancellation) {
+                Ok(page) => DefaultProjectRead::Page(page),
+                Err(error) => DefaultProjectRead::Failed(error.outcome()),
+            },
+        );
     }
     read_project_text(root, relative).map(DefaultProjectRead::Full)
 }
