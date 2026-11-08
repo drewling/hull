@@ -88,7 +88,9 @@ pub use host_conversation::{
 };
 pub(crate) use human_control::{current_human_control_revision, ensure_no_project_human_control};
 pub(crate) use lifecycle::parse_seat_lifecycle_state;
-pub use manual_context_compaction::{ChatHistorySource, ManualCompactionSource};
+pub use manual_context_compaction::{
+    ChatHistorySource, ManualCompactionSource, TranscriptClearBoundary,
+};
 /// Complete project-scoped Active-work candidates and their durable read cursor.
 pub use project_active_work::{
     PendingWorkObligations, ProjectActiveWorkCandidate, ProjectActiveWorkPage,

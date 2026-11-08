@@ -57,6 +57,7 @@ pub(crate) struct TranscriptView {
     run: Option<RunId>,
     history_lookup_allowed: bool,
     run_descriptors: Vec<SeatTranscriptRun>,
+    clear_boundaries: Vec<hull_runtime::TranscriptClearBoundary>,
     loaded_runs: Vec<LoadedTranscriptRun>,
     rows: Vec<TranscriptRow>,
     next_older_run_index: usize,
@@ -503,6 +504,7 @@ impl TranscriptView {
             run,
             history_lookup_allowed,
             run_descriptors: Vec::new(),
+            clear_boundaries: Vec::new(),
             loaded_runs: Vec::new(),
             rows: Vec::new(),
             next_older_run_index: 0,
@@ -582,6 +584,7 @@ impl TranscriptView {
         self.summary_scroll_controls.clear();
         self.expanded_message_details.clear();
         self.expanded_tool_calls.clear();
+        self.clear_boundaries.clear();
         self.data = data;
         self.target = target;
         self.seat_name = seat.display_name;

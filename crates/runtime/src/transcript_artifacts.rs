@@ -28,12 +28,14 @@ impl Runtime {
         self.blocking_call(move || {
             let mut history = Vec::new();
             for source in sources {
-                let input = crate::workflows::read_work_execution_input(
-                    &artifact_root,
-                    project,
-                    source.input(),
-                )?;
-                history.extend(input.messages);
+                if source.include_input() {
+                    let input = crate::workflows::read_work_execution_input(
+                        &artifact_root,
+                        project,
+                        source.input(),
+                    )?;
+                    history.extend(input.messages);
+                }
                 for transcript in source.transcripts() {
                     history.push(transcript.message.clone());
                 }
@@ -106,6 +108,37 @@ impl Runtime {
             .store_call(move |store| store.transcripts_for_run(run))
             .await?;
         let high_water = records.last().map_or(0, |record| record.sequence);
+        Ok((records.into_iter().map(|record| record.message).collect(), high_water))
+    }
+
+    pub(super) async fn load_transcript_history_for_retry(
+        &self,
+        project: ProjectId,
+        seat: hull_core::SeatId,
+        run: RunId,
+    ) -> Result<(Vec<Message>, u64), RuntimeError> {
+        let (mut records, (runs, boundaries)) = self
+            .store_call(move |store| {
+                Ok((
+                    store.transcripts_for_run(run)?,
+                    store.transcript_clear_context(project, seat)?,
+                ))
+            })
+            .await?;
+        let high_water = records.last().map_or(0, |record| record.sequence);
+        if let Some(boundary) = boundaries.last()
+            && let Some(boundary_index) = runs.iter().position(|candidate| *candidate == boundary.run)
+        {
+            records.retain(|record| {
+                runs.iter()
+                    .position(|candidate| *candidate == record.run)
+                    .is_some_and(|record_index| {
+                        record_index > boundary_index
+                            || (record_index == boundary_index
+                                && record.sequence > boundary.sequence)
+                    })
+            });
+        }
         Ok((
             records.into_iter().map(|record| record.message).collect(),
             high_water,
