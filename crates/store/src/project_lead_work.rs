@@ -217,7 +217,7 @@ pub fn literal_project_name_match(text: &str, name: &str) -> bool {
 }
 
 fn is_name_character(character: char) -> bool {
-    character.is_alphanumeric() || character == '_'
+    character.is_alphanumeric() || matches!(character, '_' | '-')
 }
 
 fn insert_lead_work_rows(
@@ -356,6 +356,18 @@ mod tests {
         CommandId, ContentHash, ProjectRelativePath, RunContext, Scope, SeatId, SourceRevision,
         TaskId,
     };
+
+    #[test]
+    fn literal_project_name_match_keeps_hyphenated_names_together() {
+        assert!(!literal_project_name_match(
+            "Ask the Atlas-Other project lead to review the release",
+            "Atlas"
+        ));
+        assert!(literal_project_name_match(
+            "Ask the Atlas-Other project lead to review the release",
+            "atlas-other"
+        ));
+    }
 
     #[test]
     fn lead_delegation_pins_authored_input_and_rechecks_revocation_at_mutation() {

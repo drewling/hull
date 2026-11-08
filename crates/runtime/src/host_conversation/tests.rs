@@ -403,6 +403,41 @@ async fn host_project_listing_marks_ambiguous_short_names_and_requires_a_literal
 }
 
 #[tokio::test]
+async fn host_project_resolution_does_not_match_short_names_inside_hyphenated_names() {
+    let directory = tempfile::tempdir().unwrap();
+    let atlas_project = hull_core::ProjectId::new();
+    let atlas_other_project = hull_core::ProjectId::new();
+    let store = hull_store::Store::open(directory.path().join("store.sqlite")).unwrap();
+    store
+        .create_project(CommandId::new(), atlas_project, "Atlas Project")
+        .unwrap();
+    store
+        .create_project(CommandId::new(), atlas_other_project, "Atlas-Other Project")
+        .unwrap();
+    drop(store);
+
+    let (runtime, _, _) = host_delegation_fixture(&directory, Vec::new());
+    let user_text = "Ask the Atlas-Other project lead to review the release";
+    assert!(
+        runtime
+            .resolve_host_project_target("Atlas", user_text)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        runtime
+            .resolve_host_project_target("Atlas-Other Project", user_text)
+            .await
+            .unwrap()
+            .unwrap()
+            .project,
+        atlas_other_project
+    );
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn host_project_read_tools_return_live_seats_and_active_work() {
     let directory = tempfile::tempdir().unwrap();
     let project = hull_core::ProjectId::new();
