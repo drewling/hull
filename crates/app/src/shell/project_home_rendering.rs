@@ -201,14 +201,7 @@ fn project_scope_waiting_summary(
                 .visible_needs_you_rows_in_scope(Some(scope))
                 .map(|rows| (model.needs_you_expanded, rows.len()))
         }) {
-        Some((expanded, count)) => {
-            let count = if expanded {
-                count
-            } else {
-                count.min(NEEDS_YOU_PREVIEW_COUNT)
-            };
-            format!("{count} waiting on you")
-        }
+        Some((_, count)) => format!("{count} waiting on you"),
         None => match model.map(|model| &model.needs_you) {
             Some(ProjectHomeSection::Failed(_)) => "Decisions unavailable".to_owned(),
             Some(ProjectHomeSection::Loading) | None => "Loading decisions…".to_owned(),
@@ -289,7 +282,7 @@ fn project_home_needs_you_in_scope(
     let all_rows = model
         .visible_needs_you_rows_in_scope(Some(scope))
         .unwrap_or_default();
-    if all_rows.is_empty() {
+    if all_rows.is_empty() && needs_you.next.is_none() {
         return None;
     }
     let visible_rows: Vec<_> = all_rows
@@ -1011,31 +1004,41 @@ fn project_home_needs_you_row(
                     });
                 }),
         )
-        .child(
-            Button::new(format!("project-home-snooze-{decision_id}"))
-                .label("Snooze")
-                .ghost()
-                .h(px(CONTROL_HEIGHT_SM))
-                .opacity(0.)
-                .group_hover(group_id, |style| style.opacity(1.))
-                .focus(|style| style.opacity(1.))
-                .on_click(move |_, _, cx| {
-                    let _ = weak_snooze.update(cx, |shell, cx| {
-                        shell.session_snoozed_decisions.insert(decision_id);
-                        shell.session_snooze_undo = Some(decision_id);
-                        if let Some(home) = shell.project_home.as_mut() {
-                            home.snoozed.clone_from(&shell.session_snoozed_decisions);
-                        }
-                        shell.refresh_inbox_count(cx);
-                        if let Some(inbox) = shell.inbox.clone() {
-                            inbox.update(cx, |inbox, cx| {
-                                inbox.snooze_from_project_home(decision_id, cx);
-                            });
-                        }
-                        cx.notify();
+        .child(project_home_needs_you_snooze_button(
+            decision_id,
+            group_id,
+            weak_snooze,
+        ))
+}
+
+fn project_home_needs_you_snooze_button(
+    decision_id: hull_core::DecisionId,
+    group_id: String,
+    shell: gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
+    Button::new(format!("project-home-snooze-{decision_id}"))
+        .label("Snooze")
+        .ghost()
+        .h(px(CONTROL_HEIGHT_SM))
+        .opacity(0.)
+        .group_hover(group_id, |style| style.opacity(1.))
+        .focus(|style| style.opacity(1.))
+        .on_click(move |_, _, cx| {
+            let _ = shell.update(cx, |shell, cx| {
+                shell.session_snoozed_decisions.insert(decision_id);
+                shell.session_snooze_undo = Some(decision_id);
+                if let Some(home) = shell.project_home.as_mut() {
+                    home.snoozed.clone_from(&shell.session_snoozed_decisions);
+                }
+                shell.refresh_inbox_count(cx);
+                if let Some(inbox) = shell.inbox.clone() {
+                    inbox.update(cx, |inbox, cx| {
+                        inbox.snooze_from_project_home(decision_id, cx);
                     });
-                }),
-        )
+                }
+                cx.notify();
+            });
+        })
 }
 
 #[cfg(feature = "offscreen-capture")]
