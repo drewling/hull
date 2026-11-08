@@ -204,8 +204,7 @@ impl RuntimeProjectData {
                 .and_then(|result| result)
         } else {
             Err(RuntimeError::InvalidUserModelInput)
-        })
-        .map(|_| ());
+        });
         UserModelCommandOutcome { result }
     }
 
@@ -222,8 +221,7 @@ impl RuntimeProjectData {
                 .and_then(|result| result)
         } else {
             Err(RuntimeError::InvalidUserModelInput)
-        })
-        .map(|_| ());
+        });
         UserModelCommandOutcome { result }
     }
 
@@ -256,8 +254,7 @@ impl RuntimeProjectData {
                 .and_then(|result| result)
         } else {
             Err(RuntimeError::InvalidUserModelInput)
-        })
-        .map(|_| ());
+        });
         UserModelCommandOutcome { result }
     }
 }
