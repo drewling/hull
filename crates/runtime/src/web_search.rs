@@ -158,7 +158,6 @@ struct SearchOutput {
 struct SearchState {
     results: Vec<SearchResult>,
     attempts: Vec<SearchAttempt>,
-    usable: usize,
 }
 
 impl SearchState {
@@ -169,23 +168,13 @@ impl SearchState {
             } else {
                 "partial"
             }
-        } else if self.usable == 0 && self.attempts.is_empty() {
-            "unavailable"
-        } else if self.usable == 0
-            || self
+        } else if !self.attempts.is_empty()
+            && self
                 .attempts
                 .iter()
                 .all(|attempt| attempt.reason == "empty_results")
         {
-            if self
-                .attempts
-                .iter()
-                .any(|attempt| attempt.reason == "empty_results")
-            {
-                "empty"
-            } else {
-                "unavailable"
-            }
+            "empty"
         } else {
             "unavailable"
         };
@@ -254,7 +243,6 @@ impl WebSearchTool {
                 });
                 continue;
             }
-            state.usable += 1;
             match self
                 .search_provider(provider, key, query, max_results, cancellation)
                 .await
@@ -315,7 +303,6 @@ impl WebSearchTool {
             });
             return Ok(());
         }
-        state.usable += 1;
         match native_search
             .search(query, max_results, cancellation.clone())
             .await
@@ -382,7 +369,6 @@ impl WebSearchTool {
             });
             return Ok(());
         }
-        state.usable += 1;
         match self
             .search_duckduckgo(query, max_results, cancellation)
             .await
