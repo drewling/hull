@@ -1,8 +1,8 @@
 use super::{
-    AttemptId, Capability, CommandId, CommitReceipt, DueWakePage, HostProviderRouteSettings,
-    ProjectId, ProviderEffort, RouteId, RunId, Runtime, RuntimeError, SourceRevision, StoreError,
-    Timestamp, ToolDispatchMode, WakeBackoffPolicy, WakeFailure, WakeId, WakeIntent,
-    WakeRetryDecision, WakeState, WakeStopReason, lifecycle, workflows,
+    AttemptId, Capability, CommandId, DueWakePage, HostProviderRouteSettings, ProjectId,
+    ProviderEffort, RouteId, RunId, Runtime, RuntimeError, SourceRevision, StoreError, Timestamp,
+    ToolDispatchMode, WakeBackoffPolicy, WakeFailure, WakeId, WakeIntent, WakeRetryDecision,
+    WakeState, WakeStopReason, lifecycle, workflows,
 };
 use hull_core::{ContentBlock, Message, MessageId, Role};
 use hull_store::QueueItemState;
@@ -210,7 +210,6 @@ pub enum WakeUnavailableReason {
 pub enum WakeDispatchOutcome {
     Dispatched {
         wake: WakeId,
-        receipt: CommitReceipt,
     },
     Unavailable {
         wake: WakeId,
@@ -553,40 +552,36 @@ impl Runtime {
             input: pin.artifact,
             expected_source_queue_item,
         };
-        let receipt = self
-            .generate(
-                input.generate_command_id,
-                RunId::new(),
-                AttemptId::new(),
-                task,
-                scope,
-                input.wake.target,
-                selected_route_id,
-                selected_route.source_revision.clone(),
-                messages,
-                input.max_output_tokens,
-                input.effort,
-                false,
-                None,
-                Some(wake_admission),
-                ToolDispatchMode::Enabled,
-                None,
-                Some(project),
-                Some(route_registry),
-                true,
-                Some(hull_store::SeatModelAdmission {
-                    expected_revision: selection.revision,
-                    route: selected_route,
-                    target,
-                    apply_pending,
-                }),
-                false,
-            )
-            .await?;
-        Ok(WakeDispatchOutcome::Dispatched {
-            wake: wake_id,
-            receipt,
-        })
+        self.generate(
+            input.generate_command_id,
+            RunId::new(),
+            AttemptId::new(),
+            task,
+            scope,
+            input.wake.target,
+            selected_route_id,
+            selected_route.source_revision.clone(),
+            messages,
+            input.max_output_tokens,
+            input.effort,
+            false,
+            None,
+            Some(wake_admission),
+            ToolDispatchMode::Enabled,
+            None,
+            Some(project),
+            Some(route_registry),
+            true,
+            Some(hull_store::SeatModelAdmission {
+                expected_revision: selection.revision,
+                route: selected_route,
+                target,
+                apply_pending,
+            }),
+            false,
+        )
+        .await?;
+        Ok(WakeDispatchOutcome::Dispatched { wake: wake_id })
     }
 
     fn wake_route_ready(

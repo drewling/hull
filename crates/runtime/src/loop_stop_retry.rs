@@ -1,7 +1,7 @@
 use crate::{Runtime, RuntimeError, ToolDispatchMode, generation_payload};
 use hull_core::{AttemptId, CommandId, DecisionId, Message, ProjectId, RunState};
 use hull_providers::{ProviderEffort, RouteId};
-use hull_store::{CommitReceipt, StoreError};
+use hull_store::StoreError;
 
 pub use hull_store::InterruptedRunDecisionLink;
 
@@ -36,20 +36,19 @@ impl Runtime {
     /// Retries the pinned stop through the ordinary generation lifecycle.
     ///
     /// Admission checks the pin atomically, so an old decision cannot retry a later stop.
-    /// The returned receipt proves admission, not that work completed or the decision was resolved.
     /// # Errors
     /// Returns an invalid transition for a stale pin or an existing generation/admission error.
     /// No decision is acknowledged by this method.
     pub async fn retry_stopped_decision(
         &self,
         request: RetryStoppedDecision,
-    ) -> Result<CommitReceipt, RuntimeError> {
+    ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let input = self.prepare_decision_retry(request).await?;
         let run = input.run;
         let result = Box::pin(self.generate_inner(input)).await;
         self.inner.shell_tasks.finish_run(run).await;
-        result
+        result.map(|_| ())
     }
 
     async fn prepare_decision_retry(

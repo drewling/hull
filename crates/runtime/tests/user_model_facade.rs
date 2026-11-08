@@ -279,8 +279,7 @@ async fn owner_correction_appends_explicit_evidence_without_rewriting_the_observ
         episode: correction,
     };
 
-    let receipt = fixture.runtime.correct_user_model(input).await.unwrap();
-    assert_eq!(receipt.command_id, command_id);
+    fixture.runtime.correct_user_model(input).await.unwrap();
     assert_stale_correction_revision_conflicts(
         &fixture,
         &original,
@@ -428,7 +427,7 @@ async fn runtime_forget_source_purges_model_content_and_survives_restart() {
         1
     );
 
-    let receipt = fixture
+    fixture
         .runtime
         .remove_user_model_source(hull_runtime::RemoveModelSourceInput {
             command_id: CommandId::new(),
@@ -440,7 +439,6 @@ async fn runtime_forget_source_purges_model_content_and_survives_restart() {
         })
         .await
         .unwrap();
-    assert!(receipt.first_cursor.is_some());
     let after = fixture
         .runtime
         .user_model_snapshot(fixture.model, fixture.scope.clone())

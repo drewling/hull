@@ -64,12 +64,13 @@ impl Runtime {
         project: ProjectId,
         expected_current: SeatId,
         next_lead: SeatId,
-    ) -> Result<hull_store::CommitReceipt, RuntimeError> {
+    ) -> Result<(), RuntimeError> {
         let command = CommandId::new();
         self.store_call(move |store| {
             store.transfer_project_lead(command, project, expected_current, next_lead)
         })
         .await
+        .map(|_| ())
     }
 
     /// Revokes lead authority through a trusted host lifecycle path.
@@ -81,10 +82,11 @@ impl Runtime {
         &self,
         project: ProjectId,
         expected_current: SeatId,
-    ) -> Result<hull_store::CommitReceipt, RuntimeError> {
+    ) -> Result<(), RuntimeError> {
         let command = CommandId::new();
         self.store_call(move |store| store.revoke_project_lead(command, project, expected_current))
             .await
+            .map(|_| ())
     }
 
     pub(super) async fn active_project_lead_matches(
