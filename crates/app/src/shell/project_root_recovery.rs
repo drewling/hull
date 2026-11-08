@@ -289,7 +289,7 @@ fn project_root_recovery_result(feedback: ProjectRootRecoveryFeedback) -> Option
             Some("Could not check the folder. Try again.")
         }
         ProjectRootRecoveryFeedback::CouldNotFinishRecovery => {
-            Some("Could not finish recovery. Try again.")
+            Some("Couldn't get this project ready. Try again.")
         }
     }
 }
@@ -420,7 +420,7 @@ mod tests {
         );
         assert_eq!(
             project_root_recovery_result(ProjectRootRecoveryFeedback::CouldNotFinishRecovery),
-            Some("Could not finish recovery. Try again.")
+            Some("Couldn't get this project ready. Try again.")
         );
     }
 }
