@@ -63,9 +63,11 @@ struct TaskResultFixture {
     worker: SeatId,
     completed_task: TaskId,
     running_task: TaskId,
+    failed_task: TaskId,
     lead_run: RunId,
     completed_run: RunId,
     running_run: RunId,
+    failed_run: RunId,
 }
 
 fn seed_completed_result(store: &Store, project: ProjectId, task: TaskId, worker: SeatId) -> RunId {
@@ -135,6 +137,7 @@ fn seed_task_result_fixture(root: &std::path::Path) -> TaskResultFixture {
     let worker = SeatId::new();
     let completed_task = TaskId::new();
     let running_task = TaskId::new();
+    let failed_task = TaskId::new();
     let lead_task = TaskId::new();
     store
         .create_project(CommandId::new(), project, "Task result visibility")
@@ -148,6 +151,7 @@ fn seed_task_result_fixture(root: &std::path::Path) -> TaskResultFixture {
     for (task, title, owner) in [
         (completed_task, "Completed worker task", worker),
         (running_task, "Running worker task", worker),
+        (failed_task, "Failed worker task", worker),
         (lead_task, "Lead lookup task", lead),
     ] {
         store
@@ -165,6 +169,19 @@ fn seed_task_result_fixture(root: &std::path::Path) -> TaskResultFixture {
     let (lead_run, _) = start_test_run(&store, project, lead_task, lead);
     let completed_run = seed_completed_result(&store, project, completed_task, worker);
     let (running_run, _) = start_test_run(&store, project, running_task, worker);
+    let (failed_run, failed_attempt) = start_test_run(&store, project, failed_task, worker);
+    store
+        .transition_attempt(
+            CommandId::new(),
+            failed_run,
+            failed_attempt,
+            AttemptState::Failed,
+            worker,
+        )
+        .unwrap();
+    store
+        .transition_run(CommandId::new(), failed_run, RunState::Failed, worker)
+        .unwrap();
     drop(store);
     TaskResultFixture {
         project,
@@ -172,9 +189,11 @@ fn seed_task_result_fixture(root: &std::path::Path) -> TaskResultFixture {
         worker,
         completed_task,
         running_task,
+        failed_task,
         lead_run,
         completed_run,
         running_run,
+        failed_run,
     }
 }
 
@@ -223,5 +242,33 @@ async fn lead_reads_completed_result_after_large_tool_message_and_sees_running_s
         .await,
         ToolOutcome::Error { code, .. } if code == "not_authorized_as_lead"
     ));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn failed_task_result_guides_lead_to_check_active_work_before_reassigning() {
+    let root = tempfile::tempdir().unwrap();
+    let fixture = seed_task_result_fixture(root.path());
+    let runtime = test_runtime(root.path());
+    let failed = result_json(
+        crate::team_composition::read_project_task_result(
+            &runtime,
+            fixture.project,
+            fixture.lead,
+            fixture.lead_run,
+            &result_call(fixture.failed_task),
+            CancellationToken::new(),
+        )
+        .await,
+    );
+
+    assert_eq!(failed["run"], fixture.failed_run.to_string());
+    assert_eq!(failed["run_state"], "failed");
+    assert!(failed["result"].is_null());
+    assert!(
+        failed["guidance"].as_str().unwrap().contains(
+            "Check project.list_active_work before deciding whether to retry or reassign"
+        )
+    );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

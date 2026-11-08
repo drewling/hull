@@ -177,24 +177,7 @@ pub(crate) async fn read_project_task_result(
                 message: "the task has no recorded run in the current project".into(),
             };
         }
-        Err(RuntimeError::Store(
-            StoreError::TodoNotAuthorized
-            | StoreError::WrongOwner
-            | StoreError::StaleFence
-            | StoreError::RunNotFound
-            | StoreError::InvalidTransition,
-        )) => {
-            return ToolOutcome::Error {
-                code: "not_authorized_as_lead".into(),
-                message: "not authorized as lead".into(),
-            };
-        }
-        Err(_) => {
-            return ToolOutcome::Error {
-                code: "task_result_unavailable".into(),
-                message: "the task result could not be read".into(),
-            };
-        }
+        Err(error) => return task_result_read_error(&error),
     };
     if cancellation.is_cancelled() {
         return ToolOutcome::Cancelled;
@@ -218,13 +201,29 @@ pub(crate) async fn read_project_task_result(
     if cancellation.is_cancelled() {
         return ToolOutcome::Cancelled;
     }
+    let guidance = match (record.state, result.is_some()) {
+        (RunState::Completed, true) => None,
+        (RunState::Running, _) => {
+            Some("The worker run is still active; read this task result again after it finishes.")
+        }
+        (RunState::Completed, false) => Some(
+            "The worker run completed without a final text reply. Check project.list_active_work before reporting a result.",
+        ),
+        (
+            RunState::Interrupted | RunState::Failed | RunState::Cancelled | RunState::Uncertain,
+            _,
+        ) => Some(
+            "No completed worker result is available. Check project.list_active_work before deciding whether to retry or reassign the work.",
+        ),
+    };
     let response = serde_json::json!({
         "project": project,
         "task": arguments.task_id,
         "run": record.context.run,
         "owner": record.context.owner,
         "run_state": record.state,
-        "result": result
+        "result": result,
+        "guidance": guidance
     });
     match serde_json::to_string(&response) {
         Ok(text) => ToolOutcome::Success {
@@ -233,6 +232,25 @@ pub(crate) async fn read_project_task_result(
         Err(_) => ToolOutcome::Error {
             code: "task_result_unavailable".into(),
             message: "the task result could not be encoded".into(),
+        },
+    }
+}
+
+fn task_result_read_error(error: &RuntimeError) -> ToolOutcome {
+    match error {
+        RuntimeError::Store(
+            StoreError::TodoNotAuthorized
+            | StoreError::WrongOwner
+            | StoreError::StaleFence
+            | StoreError::RunNotFound
+            | StoreError::InvalidTransition,
+        ) => ToolOutcome::Error {
+            code: "not_authorized_as_lead".into(),
+            message: "not authorized as lead".into(),
+        },
+        _ => ToolOutcome::Error {
+            code: "task_result_unavailable".into(),
+            message: "the task result could not be read".into(),
         },
     }
 }
