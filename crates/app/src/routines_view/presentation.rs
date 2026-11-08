@@ -449,17 +449,7 @@ impl RoutinesView {
                         "No routines yet",
                         "Schedule work to run on its own, like a daily review.",
                         theme,
-                    ))
-                    .child(
-                        Button::new("routines-new-empty")
-                            .label("New routine")
-                            .primary()
-                            .disabled(self.commands_blocked())
-                            .debug_selector(|| "routines-new-empty".to_owned())
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_editor(None, window, cx);
-                            })),
-                    ),
+                    )),
             );
         } else {
             content = content.child(self.render_rows(compact, theme, cx));
@@ -559,8 +549,6 @@ impl RoutinesView {
     }
 
     fn render_page_header(&mut self, theme: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let show_header_action =
-            self.state.loading || self.state.error || !self.state.rows.is_empty();
         let weak_shell = self.shell.clone();
         div()
             .w_full()
@@ -615,18 +603,16 @@ impl RoutinesView {
                             .truncate()
                             .whitespace_nowrap(),
                     )
-                    .when(show_header_action, |header| {
-                        header.child(
-                            Button::new("routines-new")
-                                .label("New routine")
-                                .primary()
-                                .flex_shrink_0()
-                                .disabled(self.commands_blocked())
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.open_editor(None, window, cx);
-                                })),
-                        )
-                    }),
+                    .child(
+                        Button::new("routines-new")
+                            .label("New routine")
+                            .primary()
+                            .flex_shrink_0()
+                            .disabled(self.commands_blocked())
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_editor(None, window, cx);
+                            })),
+                    ),
             )
             .child(
                 div()
