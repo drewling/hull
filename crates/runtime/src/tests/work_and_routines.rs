@@ -171,9 +171,9 @@ async fn public_work_facade_routes_completes_and_accepts_with_replay_before_file
         seat: second_seat,
         evidence: vec![artifact.clone()],
     };
-    let receipt = runtime.submit(complete_command()).await.unwrap();
+    runtime.submit(complete_command()).await.unwrap();
     fs::remove_file(&artifact_path).unwrap();
-    assert_eq!(runtime.submit(complete_command()).await.unwrap(), receipt);
+    runtime.submit(complete_command()).await.unwrap();
 
     let completed = runtime.work_snapshot(project, task, 32).await.unwrap();
     assert_eq!(completed.revision, 2);

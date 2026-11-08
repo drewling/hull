@@ -32,7 +32,6 @@ pub struct DeliverSeatMessageInput {
 pub enum SeatMessageDelivery {
     Submitted {
         run: RunId,
-        receipt: crate::CommandReceipt,
     },
     Queued {
         run: RunId,
@@ -40,7 +39,7 @@ pub enum SeatMessageDelivery {
         task: TaskId,
         started:
             tokio::sync::oneshot::Receiver<Result<crate::QueuedSeatMessageStart, RuntimeError>>,
-        completion: tokio::sync::oneshot::Receiver<Result<crate::CommandReceipt, RuntimeError>>,
+        completion: tokio::sync::oneshot::Receiver<Result<(), RuntimeError>>,
     },
 }
 
@@ -148,10 +147,9 @@ impl Runtime {
                 });
             }
         }
-        let receipt = self
-            .generate_for_seat_message(input, use_seat_model_selection)
+        self.generate_for_seat_message(input, use_seat_model_selection)
             .await?;
-        Ok(SeatMessageDelivery::Submitted { run, receipt })
+        Ok(SeatMessageDelivery::Submitted { run })
     }
 
     pub(super) async fn drain_queued_seat_messages(&self, key: crate::SeatControlKey) {
@@ -255,11 +253,11 @@ impl Runtime {
             }
         }
         match result {
-            Ok(receipt) => {
+            Ok(()) => {
                 if !start_notified && let Some(started) = started.take() {
                     let _ = started.send(Err(RuntimeError::RunNotActive));
                 }
-                let _ = completion.send(Ok(receipt));
+                let _ = completion.send(Ok(()));
             }
             Err(error) => {
                 if start_notified {
