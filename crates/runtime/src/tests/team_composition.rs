@@ -9,6 +9,8 @@ mod create_seat_instructions;
 mod lead_capabilities;
 #[path = "team_composition/roster_cursor.rs"]
 mod roster_cursor;
+#[path = "team_composition/task_result.rs"]
+mod task_result;
 
 type TeamSnapshot = (Vec<SeatId>, Vec<hull_store::SeatLifecycleRecord>);
 
@@ -47,6 +49,7 @@ fn contains_operator_instructions(request: &ProviderRequest) -> bool {
                     if text.contains("project operator and staffing agent")
                         && text.contains("project.list_seats")
                         && text.contains("project.list_active_work")
+                        && text.contains("project.read_task_result")
                         && text.contains("not worker output"))
             })
     })
@@ -63,6 +66,7 @@ fn has_team_schema(request: &ProviderRequest) -> bool {
                 | "project.delegate_work"
                 | "project.list_seats"
                 | "project.list_active_work"
+                | "project.read_task_result"
                 | "project.list_missions"
                 | "project.create_mission"
                 | "project.create_seat"
@@ -421,6 +425,7 @@ fn team_tools(project: ProjectId) -> Vec<ToolRegistration> {
         ToolRegistration::project_delegate_work(project),
         ToolRegistration::project_list_seats(project),
         ToolRegistration::project_list_active_work(project),
+        ToolRegistration::project_read_task_result(project),
         ToolRegistration::project_list_missions(project),
         ToolRegistration::project_create_mission(project),
         ToolRegistration::project_create_slice(project),

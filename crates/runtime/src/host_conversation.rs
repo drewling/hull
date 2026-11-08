@@ -7,7 +7,7 @@ use crate::{ProviderEvent, ProviderRequest, Runtime, RuntimeError};
 use futures_util::StreamExt;
 use hull_core::{
     CommandId, ContentBlock, ContentHash, DomainEvent, EventCursor, Message, MessageId, ProjectId,
-    ProviderCallId, Role, RunState, SeatId, TaskId, ToolSchema, TranscriptCursor,
+    ProviderCallId, Role, RunState, SeatId, TaskId, ToolSchema,
 };
 use hull_store::{
     HostConversationDraft, HostConversationTurn, HostConversationTurnRecovery,
@@ -412,43 +412,6 @@ impl Runtime {
 
             let _ = events.acknowledge(page.next_cursor);
         }
-    }
-
-    async fn final_assistant_text(
-        &self,
-        project: ProjectId,
-        run: hull_core::RunId,
-    ) -> Result<Option<String>, RuntimeError> {
-        let mut after: Option<TranscriptCursor> = None;
-        let mut final_text = None;
-        loop {
-            let page = self
-                .transcript_content_page(project, run, after, 100, 64 * 1024)
-                .await?;
-            for block in page.blocks {
-                if block.message.role() != Role::Assistant {
-                    continue;
-                }
-                let text = block
-                    .message
-                    .content()
-                    .iter()
-                    .filter_map(|content| match content {
-                        ContentBlock::Text { text } => Some(text.as_str()),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join("");
-                if !text.trim().is_empty() {
-                    final_text = Some(text);
-                }
-            }
-            match page.next_cursor {
-                Some(next) => after = Some(next),
-                None => break,
-            }
-        }
-        Ok(final_text.filter(|text: &String| !text.trim().is_empty()))
     }
 }
 

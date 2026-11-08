@@ -154,6 +154,7 @@ pub(super) fn validate_tool_backend(
         | ToolBackend::ProjectCancelWork { .. }
         | ToolBackend::ProjectListSeats { .. }
         | ToolBackend::ProjectListActiveWork { .. }
+        | ToolBackend::ProjectReadTaskResult { .. }
         | ToolBackend::ProjectListMissions { .. }
         | ToolBackend::ProjectCreateMission { .. }
         | ToolBackend::ProjectCreateSlice { .. }
