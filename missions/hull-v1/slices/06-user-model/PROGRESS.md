@@ -7,7 +7,7 @@ External import is out of scope. Learned has no import UI. The separate Runtime/
 ## Acceptance gaps
 
 - D7 is parked until Hull's own journal contains at least 50 eligible, scorable decision lineages. No mixed sources or generated labels. Core QA must verify provenance, select whole-session lineages chronologically, freeze the split and score; current data is insufficient and no accuracy result is claimed.
-- Regrade the current Learned and manual Inbox answer states in light/dark, including long questions, keyboard selection, answer editing and digit typing.
+- Regrade the current Learned and manual Inbox answer states in light/dark, including long questions, keyboard selection, answer editing and digit typing. Specs: [Inbox](../../../../docs/design/screens/inbox.md#long-text-and-typing-slice-06-regrade), [Learned](../../../../docs/design/screens/learned.md#long-text-and-keyboard-slice-06-regrade).
 - Complete independent review and DECISIONS.md acceptance proof. Per-source permission changes on an already-active source remain unsupported and deferred.
 
 ## Next
