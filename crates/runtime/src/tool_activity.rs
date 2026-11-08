@@ -4,7 +4,7 @@ pub use call_events::{ToolCallActivityEvent, ToolCallActivityOutcome, ToolCallAc
 
 use hull_core::{AttemptId, EffectId, RunId, ToolCallId};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex, Weak},
 };
 use tokio::sync::{broadcast, watch};
@@ -33,7 +33,7 @@ pub struct ToolActivitySnapshot {
 
 struct ActivityState {
     snapshot: ToolActivitySnapshot,
-    active_calls: HashMap<ToolCallId, usize>,
+    active_calls: HashSet<ToolCallId>,
 }
 
 struct ActivitySession {
@@ -57,7 +57,7 @@ impl ActivitySession {
             call_events: call_events::CallEventFeed::new(run),
             state: Mutex::new(ActivityState {
                 snapshot,
-                active_calls: HashMap::new(),
+                active_calls: HashSet::new(),
             }),
         }
     }
@@ -75,9 +75,7 @@ impl ActivitySession {
             state.snapshot.phase = ToolActivityPhase::Pending;
             publish(&self.sender, &mut state.snapshot);
         }
-        let owners = state.active_calls.entry(call).or_default();
-        *owners += 1;
-        if *owners > 1 {
+        if !state.active_calls.insert(call) {
             return;
         }
         state.snapshot.active_call_count = state.active_calls.len();
@@ -105,14 +103,9 @@ impl ActivitySession {
         {
             return;
         }
-        let Some(owners) = state.active_calls.get_mut(&call) else {
-            return;
-        };
-        if *owners > 1 {
-            *owners -= 1;
+        if !state.active_calls.remove(&call) {
             return;
         }
-        state.active_calls.remove(&call);
         state.snapshot.active_call_count = state.active_calls.len();
         state.snapshot.phase = if state.active_calls.is_empty() {
             ToolActivityPhase::Pending
@@ -213,6 +206,14 @@ pub(crate) struct ToolActivityRegistry {
 }
 
 impl ToolActivityRegistry {
+    fn session(&self, run: RunId) -> Option<Arc<ActivitySession>> {
+        self.sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&run)
+            .cloned()
+    }
+
     pub(crate) fn prepare(
         self: &Arc<Self>,
         run: RunId,
@@ -246,13 +247,7 @@ impl ToolActivityRegistry {
         effect: Option<EffectId>,
         stage: ToolCallActivityStage,
     ) {
-        let session = self
-            .sessions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&run)
-            .cloned();
-        if let Some(session) = session {
+        if let Some(session) = self.session(run) {
             session.publish_call_event(attempt, call, effect, stage);
         }
     }
@@ -263,13 +258,7 @@ impl ToolActivityRegistry {
         attempt: AttemptId,
         call: ToolCallId,
     ) {
-        let session = self
-            .sessions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&run)
-            .cloned();
-        if let Some(session) = session {
+        if let Some(session) = self.session(run) {
             session.publish_reconcile_required(attempt, call);
         }
     }
@@ -280,12 +269,7 @@ impl ToolActivityRegistry {
         attempt: AttemptId,
         call: ToolCallId,
     ) -> Option<ToolActivityGuard> {
-        let session = self
-            .sessions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&run)
-            .cloned()?;
+        let session = self.session(run)?;
         session.begin(attempt, call);
         Some(ToolActivityGuard {
             session,
@@ -295,13 +279,7 @@ impl ToolActivityRegistry {
     }
 
     pub(crate) fn set_attempt(&self, run: RunId, attempt: AttemptId) {
-        let session = self
-            .sessions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&run)
-            .cloned();
-        if let Some(session) = session {
+        if let Some(session) = self.session(run) {
             session.set_attempt(attempt);
         }
     }
