@@ -32,9 +32,9 @@ Hull is for people who already hand real work to AI agents and want to run sever
 
 ### Seats you can watch
 
-Every agent in a project is a seat. Open its chat to follow the conversation and status. After connecting a provider, use the composer to request control and send messages.
+Every agent in a project is a seat. Open its chat to follow the conversation and status. After connecting a provider, use the composer to message the seat.
 
-<img src="assets/readme/seat.webp" width="100%" alt="The dark-mode Designer seat at rest, with no current task and provider sign-in needed to start work">
+<img src="assets/readme/seat.webp" width="100%" alt="The dark-mode Designer seat at rest, with no current task and a prompt to configure a provider before starting work">
 
 ### One inbox for every question
 
