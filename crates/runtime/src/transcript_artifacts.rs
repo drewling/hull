@@ -171,23 +171,6 @@ fn artifact_write_cause(error: impl std::error::Error + Send + Sync + 'static) -
     RuntimeError::ArtifactWriteCause(Box::new(error))
 }
 
-#[cfg(test)]
-fn transcript_read_cause(error: impl std::error::Error + Send + Sync + 'static) -> RuntimeError {
-    RuntimeError::TranscriptReadCause(Box::new(error))
-}
-
-#[cfg(test)]
-pub(super) fn read_transcript(
-    path: &Path,
-    expected_hash: &ContentHash,
-) -> Result<Message, RuntimeError> {
-    let bytes = fs::read(path).map_err(transcript_read_cause)?;
-    if &ContentHash::sha256(&bytes) != expected_hash {
-        return Err(RuntimeError::TranscriptRead);
-    }
-    serde_json::from_slice(&bytes).map_err(transcript_read_cause)
-}
-
 /// Publish an immutable private artifact below an artifact root without resolving any
 /// user-replaceable path component after it has been opened.
 #[cfg(test)]
