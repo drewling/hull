@@ -53,3 +53,9 @@ No scored labels exist yet. Manual Inbox answers and corrections feed the model 
 - **Evidence rows.** Each carries its origin chip (Corrected by you, Hull inferred) and a date. Preview three, "Show all N" and "Show fewer" keep their focus ring. Empty evidence reads "No evidence recorded" with no Show all.
 - **Evidence frames.** SIMULATED annotated mock at `~/.jcode/scratch/learned2/learned-empty-evidence-annotated.png`, drawn over QA's learned frame header, not a running screen. Real frames from the shared dev build are needed.
 - **Reference.** zedis `src/views/account.rs` (`render_token_rows`): an empty list is one muted small line, no illustration, rows are name, muted meta, inline ghost action. Same restraint here: one muted title and line, one ghost button. Learn pattern only, no code copied.
+
+## Long text and keyboard (Slice 06 regrade)
+
+- **Long belief.** List rows truncate to one line with the full text as the tooltip. The detail wraps the belief, never truncates it, and the page scrolls as one column.
+- **Keyboard.** Up and Down move between belief rows, Enter opens detail, Esc returns to the list with the same row focused. Correct opens the editor with the text selected, Esc cancels without changes.
+- **Frames.** Light and dark: a long belief in list and detail, and the Correct editor open.
