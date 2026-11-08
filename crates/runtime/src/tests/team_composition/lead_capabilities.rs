@@ -2,7 +2,7 @@ use super::*;
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
-async fn designated_lead_can_create_seat_and_manage_project_pods() {
+async fn designated_lead_can_create_and_rename_seats_and_manage_project_pods() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
@@ -25,7 +25,7 @@ async fn designated_lead_can_create_seat_and_manage_project_pods() {
         saw_denied_result,
         saw_team_schema: saw_team_schema.clone(),
         saw_project_roster: saw_project_roster.clone(),
-        finish_after: 11,
+        finish_after: 12,
         runtime: observed_runtime.clone(),
         observations: observations.clone(),
         project,
@@ -34,7 +34,7 @@ async fn designated_lead_can_create_seat_and_manage_project_pods() {
         worker_lookup: WorkerLookup::None,
         worker_create_mission: false,
         worker_create_seat: false,
-        create_seat_on_invocation: Some(10),
+        create_seat_on_invocation: Some(11),
         saw_plan_data: saw_plan_data.clone(),
         saw_operator_prompt: saw_operator_prompt.clone(),
     });
@@ -82,7 +82,7 @@ async fn designated_lead_can_create_seat_and_manage_project_pods() {
             Scope::new(project, None, None).unwrap(),
             seat,
             MessageId::new(),
-            "Create two pods, rename the first, move me between them, then unassign me",
+            "Rename my seat, create two pods, rename the first, move me between them, then unassign me",
             Some(64),
         ))
         .await

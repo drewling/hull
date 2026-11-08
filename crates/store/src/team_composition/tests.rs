@@ -346,4 +346,100 @@ fn pod_rename_is_project_scoped_and_domain_noop_safe() {
     );
 }
 
+#[test]
+fn seat_rename_is_project_scoped_and_domain_noop_safe() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path().join("team-composition.sqlite3")).unwrap();
+    let (project, lead) = create_project_with_seat(&store, "Team project", "Lead", "lead");
+    let (other_project, other_seat) =
+        create_project_with_seat(&store, "Other project", "Other", "worker");
+    let command_id = CommandId::new();
+    let rename = RenameSeatInput {
+        command_id,
+        project,
+        seat: lead,
+        name: "Team Lead".to_owned(),
+        actor: Actor::Seat(lead),
+    };
+
+    let receipt = store.rename_seat(rename.clone()).unwrap();
+    assert!(receipt.first_cursor.is_some());
+    let no_op = store
+        .rename_seat(RenameSeatInput {
+            command_id: CommandId::new(),
+            ..rename.clone()
+        })
+        .unwrap();
+    assert!(no_op.first_cursor.is_none());
+    assert!(matches!(
+        store.rename_seat(RenameSeatInput {
+            command_id: CommandId::new(),
+            name: " \n".to_owned(),
+            ..rename.clone()
+        }),
+        Err(StoreError::InvalidSeatName)
+    ));
+    assert!(matches!(
+        store.rename_seat(RenameSeatInput {
+            command_id: CommandId::new(),
+            seat: other_seat,
+            ..rename.clone()
+        }),
+        Err(StoreError::SeatNotFound)
+    ));
+    assert!(matches!(
+        store.rename_seat(RenameSeatInput {
+            command_id: CommandId::new(),
+            actor: Actor::Seat(other_seat),
+            ..rename.clone()
+        }),
+        Err(StoreError::SeatNotFound)
+    ));
+
+    let record = store
+        .project_roster(project, 10)
+        .unwrap()
+        .seats
+        .into_iter()
+        .find(|seat| seat.id == lead)
+        .unwrap();
+    assert_eq!(record.name, "Team Lead");
+
+    let events = store
+        .events_after(project, hull_core::EventCursor::ZERO, 20)
+        .unwrap();
+    let renamed = events
+        .events
+        .iter()
+        .find(|event| matches!(&event.event, DomainEvent::SeatRenamed { seat, name } if *seat == lead && name == "Team Lead"))
+        .unwrap();
+    assert_eq!(renamed.aggregate, AggregateId::Seat(lead));
+    assert_eq!(renamed.aggregate_version, 2);
+    assert_eq!(renamed.correlation, command_id);
+    assert_eq!(renamed.actor, Actor::Seat(lead));
+
+    drop(store);
+    let reopened = Store::open(directory.path().join("team-composition.sqlite3")).unwrap();
+    let reopened_roster = reopened.project_roster(project, 10).unwrap();
+    assert_eq!(
+        reopened_roster
+            .seats
+            .iter()
+            .find(|record| record.id == lead)
+            .unwrap()
+            .name,
+        "Team Lead"
+    );
+    let other_roster = reopened.project_roster(other_project, 10).unwrap();
+    assert_eq!(
+        other_roster
+            .seats
+            .iter()
+            .find(|record| record.id == other_seat)
+            .unwrap()
+            .name,
+        "Other"
+    );
+}
+
 mod lead;

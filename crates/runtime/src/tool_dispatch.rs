@@ -653,6 +653,17 @@ impl Runtime {
                 cancellation.clone(),
             )
             .await
+        } else if let ToolBackend::ProjectRenameSeat { project } = &registration.backend {
+            team_composition::rename_seat(
+                self,
+                *project,
+                context.owner,
+                context.run,
+                context.owner,
+                &call,
+                cancellation.clone(),
+            )
+            .await
         } else if let ToolBackend::ProjectDelegateWork { .. } = &registration.backend {
             crate::tools::delegation::delegate_work(
                 self,

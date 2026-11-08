@@ -311,6 +311,27 @@ impl ToolRegistration {
         }
     }
 
+    /// Registers the project-scoped team command for renaming a seat.
+    #[must_use]
+    pub fn project_rename_seat(project: ProjectId) -> Self {
+        let schema = schema(
+            "project.rename_seat",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "seat": {"type": "string"},
+                    "name": {"type": "string"}
+                },
+                "required": ["seat", "name"],
+                "additionalProperties": false
+            }),
+        );
+        Self {
+            backend: ToolBackend::ProjectRenameSeat { project },
+            schema,
+        }
+    }
+
     /// Registers project work delegation, available only to the designated project lead.
     #[must_use]
     pub fn project_delegate_work(project: ProjectId) -> Self {
