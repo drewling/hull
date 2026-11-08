@@ -10,6 +10,10 @@ External import is out of scope. Learned has no import UI. The separate Runtime/
 - Regrade the current Learned and manual Inbox answer states in light/dark, including long questions, keyboard selection, answer editing and digit typing. Specs: [Inbox](../../../../docs/design/screens/inbox.md#long-text-and-typing-slice-06-regrade), [Learned](../../../../docs/design/screens/learned.md#long-text-and-keyboard-slice-06-regrade).
 - Complete independent review and DECISIONS.md acceptance proof. Per-source permission changes on an already-active source remain unsupported and deferred.
 
+## Verified proof
+
+- [x] #635 Implemented in PR #2264. Formatting, strict Clippy and tests passed. A shared `dev` capture on November 8, 2026 reached the Learned empty state. The safe fixture had no Learned evidence, so compact ages and exact-time hover remain visually unverified.
+
 ## Next
 
 1. Wait for ordinary Inbox use to produce sufficient authentic decisions, then run D7 under the approved rubric.
