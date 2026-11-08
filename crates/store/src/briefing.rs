@@ -74,14 +74,7 @@ impl Store {
             let committed = current_cursor(&transaction)?;
             let start = interval.start_cursor;
             let high_water = interval.ended.as_ref().map_or(committed, |end| end.end_cursor);
-            let after = EventCursor::ZERO;
-
-            let mut projection = BriefingProjection::new(
-                start,
-                high_water,
-                after,
-                usize::MAX,
-            );
+            let mut projection = BriefingProjection::new(start);
             let mut fully_scanned_projects = Vec::new();
             let mut incomplete = None;
             'project_scan: for (project_index, project) in projects.iter().enumerate() {
@@ -139,14 +132,7 @@ impl Store {
                 }
                 fully_scanned_projects.push(*project);
             }
-            let mut candidates: Vec<_> = projection.finish().into_iter()
-                .filter(|candidate| {
-                    (candidate.kind == BriefingKind::Waiting
-                        || candidate.envelope.cursor > start)
-                        && candidate.envelope.cursor > after
-                        && candidate.envelope.cursor <= high_water
-                })
-                .collect();
+            let mut candidates = projection.finish();
             projection::attach_tool_activity(
                 &transaction,
                 &projects,
@@ -155,11 +141,6 @@ impl Store {
                 &mut candidates,
                 incomplete.as_ref(),
             )?;
-            for candidate in &candidates {
-                if candidate.evidence.len() > MAX_BRIEFING_EVIDENCE {
-                    return Err(StoreError::LimitExceeded);
-                }
-            }
             let items = candidates.into_iter().map(|candidate| {
                 let project = candidate.envelope.scope.project().ok_or(StoreError::MalformedRecord)?;
                 Ok(BriefingItem {
