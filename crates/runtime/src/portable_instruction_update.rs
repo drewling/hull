@@ -15,27 +15,6 @@ struct ValidatedInstructionUpdate {
     expected_source: PortableSourceReference,
 }
 
-async fn discard_capture_if_new(
-    runtime: &Runtime,
-    project: ProjectId,
-    mutation: &ProjectMutationContext,
-    path: &hull_core::ProjectRelativePath,
-    newly_captured: bool,
-) {
-    if !newly_captured {
-        return;
-    }
-    let run = mutation.run.run;
-    let seat = mutation.run.owner;
-    let tool_round = mutation.tool_round;
-    let path = path.clone();
-    let _ = runtime
-        .store_call(move |store| {
-            store.discard_project_mutation_capture(project, run, seat, tool_round, &path)
-        })
-        .await;
-}
-
 pub(super) async fn update(
     runtime: &Runtime,
     project: ProjectId,
@@ -67,14 +46,9 @@ pub(super) async fn update(
         Err(outcome) => return outcome,
     };
     if cancellation.is_cancelled() {
-        discard_capture_if_new(
-            runtime,
-            project,
-            mutation,
-            &source_path,
-            capture.newly_captured,
-        )
-        .await;
+        runtime
+            .discard_capture_if_new(project, mutation, &source_path, capture.newly_captured)
+            .await;
         return ToolOutcome::Unknown {
             reason: "seat instruction update was admitted but did not start".into(),
         };
@@ -108,14 +82,9 @@ pub(super) async fn update(
             }
         }
         Err(RuntimeError::Store(hull_store::StoreError::SourceRevisionChanged)) => {
-            discard_capture_if_new(
-                runtime,
-                project,
-                mutation,
-                &source_path,
-                capture.newly_captured,
-            )
-            .await;
+            runtime
+                .discard_capture_if_new(project, mutation, &source_path, capture.newly_captured)
+                .await;
             project_edit::invalidate_read(runtime, project, seat, run.run, source_path.as_str());
             project_edit::error(
                 "source_revision_changed",
@@ -267,14 +236,9 @@ async fn capture_instruction_before(
             Ok(capture)
         }
         Ok(capture) => {
-            discard_capture_if_new(
-                runtime,
-                project,
-                mutation,
-                source_path,
-                capture.newly_captured,
-            )
-            .await;
+            runtime
+                .discard_capture_if_new(project, mutation, source_path, capture.newly_captured)
+                .await;
             Err(project_edit::error(
                 "source_revision_changed",
                 "seat instructions changed before the update could start; read them again",
