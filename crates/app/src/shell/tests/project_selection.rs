@@ -318,9 +318,13 @@ fn add_project_picker_selection_handles_the_selected_folder_without_a_runtime(
         assert!(shell.project_picker_task.is_none());
         assert!(shell.project_command_task.is_none());
         assert_eq!(
-            shell.project_notice.as_deref(),
+            shell
+                .portable_import_notice
+                .as_ref()
+                .map(|notice| notice.message.as_str()),
             Some("Hull is not connected")
         );
+        assert!(shell.project_notice.is_none());
     });
 }
 
