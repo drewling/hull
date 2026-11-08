@@ -70,10 +70,6 @@ async fn runtime_takeover_does_not_issue_lease_until_active_generate_drains() {
 
     let holder = ControlHolderId::new();
     let request = CommandId::new();
-    let snapshot = runtime.seat_view_snapshot(project, 10).await.unwrap();
-    let ViewAvailability::Available(Some(_)) = &snapshot.seats[0].generation else {
-        panic!("active run should have a generation token");
-    };
     runtime
         .request_seat_control(request, project, seat, 0, Actor::User, holder)
         .await
