@@ -310,7 +310,7 @@ fn parse_size(value: &str) -> Result<Size<Pixels>, String> {
     let (width, height) = value
         .split_once('x')
         .and_then(|(w, h)| Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?)))
-        .filter(|(w, h)| *w > 0.0 && *h > 0.0)
+        .filter(|(w, h)| w.is_finite() && h.is_finite() && *w > 0.0 && *h > 0.0)
         .ok_or_else(|| format!("HULL_OFFSCREEN_SIZE must be WxH, got {value:?}"))?;
     Ok(size(px(width), px(height)))
 }
@@ -413,6 +413,14 @@ fn parse_token(token: &str) -> Result<Step, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn offscreen_size_rejects_non_finite_dimensions() {
+        for size in ["infx800", "1280xinf", "NaNx800", "1280xNaN"] {
+            assert!(parse_size(size).is_err(), "accepted size {size:?}");
+        }
+        assert!(parse_size("1280x800").is_ok());
+    }
 
     #[test]
     fn scenario_grammar_matches_the_keys_tool() {
