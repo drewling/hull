@@ -182,15 +182,7 @@ impl Render for AppShell {
         )
         .on_action(
             cx.listener(|this, _: &crate::keymap::OpenSettings, window, cx| {
-                if let Some(composer) = this.new_work.clone() {
-                    let shell = cx.entity().downgrade();
-                    window.defer(cx, move |window, cx| {
-                        composer.update(cx, |composer, cx| composer.close(window, cx));
-                        let _ = shell.update(cx, |shell, cx| shell.open_settings(window, cx));
-                    });
-                } else {
-                    this.open_settings(window, cx);
-                }
+                this.open_settings_from_interaction(window, cx);
             }),
         )
         .track_focus(&self.focus_handle)
@@ -663,7 +655,7 @@ impl AppShell {
                         .small()
                         .outline()
                         .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_settings(window, cx);
+                            this.open_settings_from_interaction(window, cx);
                         })),
                 ),
             )

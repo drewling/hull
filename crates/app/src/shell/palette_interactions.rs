@@ -134,7 +134,7 @@ impl AppShell {
 
     fn open_settings_from_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_palette(window, cx);
-        self.open_settings(window, cx);
+        self.open_settings_from_interaction(window, cx);
     }
 
     fn open_navigation_destination(

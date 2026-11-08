@@ -235,7 +235,9 @@ pub(in crate::shell) fn settings_sidebar_row(
         .text_size(px(BODY_SIZE))
         .accessibility_label("Settings and shortcuts")
         .on_click(move |_, window, cx| {
-            let _ = shell.update(cx, |shell, cx| shell.open_settings(window, cx));
+            let _ = shell.update(cx, |shell, cx| {
+                shell.open_settings_from_interaction(window, cx);
+            });
         })
         .child(
             h_flex()
@@ -568,7 +570,9 @@ pub(in crate::shell) fn narrow_sidebar(
                 .tooltip("Settings and shortcuts")
                 .child(settings_sidebar_icon(&theme, crate::theme::ICON_SIZE))
                 .on_click(move |_, window, cx| {
-                    let _ = settings_shell.update(cx, |shell, cx| shell.open_settings(window, cx));
+                    let _ = settings_shell.update(cx, |shell, cx| {
+                        shell.open_settings_from_interaction(window, cx);
+                    });
                 }),
         ))
 }

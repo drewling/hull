@@ -174,6 +174,8 @@ pub enum AuthError {
     UnsupportedProvider(String),
     #[error("provider authentication failed; check Keychain access and try again")]
     Provider,
+    #[error("provider sign-in was cancelled")]
+    SignInCancelled,
     #[error("could not confirm provider sign-out; the route remains saved for retry")]
     LogoutIncomplete,
     #[error("OpenAI local sign-out completed, but remote revocation could not be confirmed")]
@@ -545,10 +547,13 @@ pub async fn login(
                 .await
                 .map_err(|_| AuthError::Provider)?;
             open_browser(attempt.authorization_url().as_str()).await?;
-            sessions
-                .complete_sign_in(attempt)
-                .await
-                .map_err(|_| AuthError::Provider)?
+            sessions.complete_sign_in(attempt).await.map_err(|error| {
+                if error.is_user_cancelled() {
+                    AuthError::SignInCancelled
+                } else {
+                    AuthError::Provider
+                }
+            })?
         }
         AuthProvider::Anthropic => {
             let sessions = Arc::new(
@@ -565,10 +570,13 @@ pub async fn login(
                 .await
                 .map_err(|_| AuthError::Provider)?;
             open_browser(attempt.authorization_url().as_str()).await?;
-            sessions
-                .complete_sign_in(attempt)
-                .await
-                .map_err(|_| AuthError::Provider)?;
+            sessions.complete_sign_in(attempt).await.map_err(|error| {
+                if error.is_user_cancelled() {
+                    AuthError::SignInCancelled
+                } else {
+                    AuthError::Provider
+                }
+            })?;
             reference
         }
     };

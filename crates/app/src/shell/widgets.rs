@@ -517,7 +517,9 @@ pub(super) fn no_project_empty_state(
             .ghost()
             .text_color(theme.accent)
             .on_click(move |_, window, cx| {
-                let _ = settings.update(cx, |shell, cx| shell.open_settings(window, cx));
+                let _ = settings.update(cx, |shell, cx| {
+                    shell.open_settings_from_interaction(window, cx);
+                });
             })
     })
 }

@@ -151,6 +151,26 @@ impl RuntimeHostData {
             .map_err(|_| ProviderConnectionError::RuntimeUnavailable)??)
     }
 
+    /// Retries setup for a route whose credentials were saved before refresh failed.
+    pub(crate) async fn retry_provider_routes(
+        &self,
+        route_id: RouteId,
+    ) -> Result<hull_runtime::HostProviderRouteSettings, ProviderConnectionError> {
+        let data_dir = self.provider_data_dir()?;
+        let guard = self
+            .tracker
+            .begin_operation()
+            .ok_or(ProviderConnectionError::RuntimeUnavailable)?;
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                runtime.retry_provider_routes(&data_dir, &route_id)
+            })
+            .await
+            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?
+    }
+
     fn provider_data_dir(&self) -> Result<PathBuf, ProviderConnectionError> {
         self.project_contexts
             .data_dir()
