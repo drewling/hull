@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use gpui::prelude::FluentBuilder;
 use gpui::{Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Styled, div, px};
 use gpui_component::button::Button;
 use gpui_component::{Disableable, Sizable, h_flex};
@@ -411,7 +412,7 @@ impl ProviderProfiles {
                     observe_status: true,
                 },
                 ProfileAction::RetryRoutes => match data.refresh_provider_routes().await {
-                    Ok(()) => ActionCompletion {
+                    Ok(_) => ActionCompletion {
                         feedback: Some(ProfileFeedback {
                             message: "Provider routes refreshed.",
                             is_error: false,

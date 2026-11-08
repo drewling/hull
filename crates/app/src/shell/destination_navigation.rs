@@ -202,7 +202,7 @@ impl AppShell {
         });
     }
 
-    pub(super) fn return_from_settings(
+    pub(crate) fn return_from_settings(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
