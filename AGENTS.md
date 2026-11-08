@@ -34,7 +34,7 @@ The queue is only for hand-offs: `rig queue handoff` transfers work to a success
 ### Stacked PRs
 
 - Use `gh stack` and `~/.jcode/skills/gh-stack` for dependent work. One slice is one stack; its PROGRESS links the stack, not a PR list.
-- Split mixed logic and screen changes into a logic layer and a UI layer. Logic merges on green CI and code review. UI layers need 9+ on their owned gaps, with the whole-screen 9+ required only on the final UI layer. Once a layer is up, run `gh stack add <branch>` and start the next. Fix lower-layer review findings, then run `gh stack rebase --upstack`.
+- Split mixed logic and screen changes into a logic layer and a UI layer. Once a layer is up, run `gh stack add <branch>` and start the next. Fix lower-layer review findings, then run `gh stack rebase --upstack`.
 - The reviewer merges bottom-up with `gh stack merge` or auto-merge. Seats then run `gh stack sync --prune`.
 - Force-push is allowed on any branch (Tayo, 2026-11-06). On `staging` and `main`, prefer a revert, since `main` promotes from green `staging`.
 - Push each layer as soon as it builds, at least hourly.
