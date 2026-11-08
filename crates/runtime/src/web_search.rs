@@ -586,6 +586,10 @@ impl WebSearchTool {
                     "deadline_exceeded",
                     "Web search exceeded its time limit.",
                 )),
+                Err(SearchFailure::CredentialRejected) => Ok(tool_error(
+                    "credential_rejected",
+                    "A configured web search provider rejected its credentials. Check the provider key configuration.",
+                )),
                 Err(SearchFailure::RateLimited(_)) => Err(ToolFailure),
                 Err(SearchFailure::Unavailable) => Ok(tool_error(
                     "provider_unavailable",
