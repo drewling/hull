@@ -240,6 +240,28 @@ fn delegate_tool_events(include_clarification: bool) -> Vec<ProviderEvent> {
     events
 }
 
+fn host_tool_events(name: &str, arguments: serde_json::Value) -> Vec<ProviderEvent> {
+    let call_id = "host-project-read-call";
+    vec![
+        ProviderEvent::ToolCallStarted {
+            index: 0,
+            provider_call_id: ProviderCallId::new(call_id).unwrap(),
+            name: name.into(),
+        },
+        ProviderEvent::ToolCallArgumentsDelta {
+            index: 0,
+            fragment: arguments.to_string(),
+        },
+        ProviderEvent::ToolCallComplete {
+            index: 0,
+            provider_call_id: ProviderCallId::new(call_id).unwrap(),
+            name: name.into(),
+            arguments,
+        },
+        ProviderEvent::Completed,
+    ]
+}
+
 fn host_delegation_fixture(
     directory: &tempfile::TempDir,
     events: Vec<ProviderEvent>,
@@ -292,6 +314,154 @@ fn host_project_tool_schemas_are_supported_and_reject_invalid_arguments() {
         &schema.schema,
         &serde_json::json!({ "project": "Atlas", "title": "" })
     ));
+}
+
+#[tokio::test]
+async fn host_project_listing_marks_ambiguous_short_names_and_requires_a_literal_match() {
+    let directory = tempfile::tempdir().unwrap();
+    let project = hull_core::ProjectId::new();
+    let store = hull_store::Store::open(directory.path().join("store.sqlite")).unwrap();
+    store
+        .create_project(CommandId::new(), project, "Atlas Project")
+        .unwrap();
+    store
+        .create_project(
+            CommandId::new(),
+            hull_core::ProjectId::new(),
+            "Atlas Workspace",
+        )
+        .unwrap();
+    store
+        .create_project(
+            CommandId::new(),
+            hull_core::ProjectId::new(),
+            "Birch Project",
+        )
+        .unwrap();
+    drop(store);
+
+    let runtime = Runtime::new(
+        hull_store::Store::open(directory.path().join("store.sqlite")).unwrap(),
+        directory.path().join("artifacts"),
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    let listing = runtime.list_active_host_projects().await.unwrap();
+    assert!(listing.contains("Atlas Project (short name Atlas is ambiguous; use the full name)"));
+    assert!(listing.contains("Atlas Workspace (short name Atlas is ambiguous; use the full name)"));
+    assert!(listing.contains("Birch Project (short name: Birch)"));
+    assert!(
+        runtime
+            .resolve_host_project_target("Atlas", "Show me Atlas seats")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        runtime
+            .resolve_host_project_target("Atlas Project", "Show me Atlas Project seats")
+            .await
+            .unwrap()
+            .unwrap()
+            .project,
+        project
+    );
+    assert!(
+        runtime
+            .resolve_host_project_target("Birch", "Show me project seats")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn host_project_read_tools_return_live_seats_and_active_work() {
+    let directory = tempfile::tempdir().unwrap();
+    let project = hull_core::ProjectId::new();
+    let seat = hull_core::SeatId::new();
+    let task = hull_core::TaskId::new();
+    let store = hull_store::Store::open(directory.path().join("store.sqlite")).unwrap();
+    store
+        .create_project(CommandId::new(), project, "Birch Project")
+        .unwrap();
+    store
+        .create_seat(CommandId::new(), project, seat, "Builder", "worker")
+        .unwrap();
+    drop(store);
+
+    let (runtime, calls, _) = host_delegation_fixture_with_project_events(
+        &directory,
+        host_tool_events(
+            HOST_PROJECT_SEATS_TOOL_NAME,
+            serde_json::json!({ "project": "Birch" }),
+        ),
+        Some(host_tool_events(
+            HOST_PROJECT_ACTIVE_WORK_TOOL_NAME,
+            serde_json::json!({ "project": "Birch" }),
+        )),
+    );
+    runtime
+        .submit(crate::RuntimeCommand::CreateWork {
+            input: crate::CreateWorkInput {
+                command_id: CommandId::new(),
+                task,
+                scope: hull_core::Scope::new(project, None, None).unwrap(),
+                title: "Review release readiness".into(),
+                outcome: "A reviewed release plan".into(),
+                done_condition: "The release plan is reviewed".into(),
+                first_obligation: hull_core::QueueItemId::new(),
+                owner: seat,
+                source_revision: None,
+            },
+        })
+        .await
+        .unwrap();
+
+    let seats = runtime
+        .send_host_conversation_message(
+            CommandId::new(),
+            "List seats in Birch".into(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        seats
+            .turn
+            .assistant_text
+            .as_deref()
+            .unwrap()
+            .contains("Builder")
+    );
+    assert!(
+        seats
+            .turn
+            .assistant_text
+            .as_deref()
+            .unwrap()
+            .contains("Birch Project")
+    );
+
+    let work = runtime
+        .send_host_conversation_message(
+            CommandId::new(),
+            "Show active work in Birch".into(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        work.turn
+            .assistant_text
+            .as_deref()
+            .unwrap()
+            .contains("Review release readiness")
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
 
 async fn leave_missing_lead_history_input(
