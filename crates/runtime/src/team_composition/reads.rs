@@ -112,6 +112,37 @@ pub(crate) async fn list_project_missions(
     }
 }
 
+pub(crate) async fn list_project_active_work(
+    runtime: &Runtime,
+    project: ProjectId,
+    cancellation: CancellationToken,
+) -> ToolOutcome {
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Cancelled;
+    }
+    let snapshot = match runtime.project_active_work_snapshot(project).await {
+        Ok(snapshot) if snapshot.project == project => snapshot,
+        Ok(_) | Err(_) => {
+            return ToolOutcome::Error {
+                code: "project_active_work_unavailable".into(),
+                message: "the current project's active work is unavailable".into(),
+            };
+        }
+    };
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Cancelled;
+    }
+    match serde_json::to_string(&snapshot) {
+        Ok(text) => ToolOutcome::Success {
+            content: vec![ContentBlock::Text { text }],
+        },
+        Err(_) => ToolOutcome::Error {
+            code: "project_active_work_unavailable".into(),
+            message: "the current project's active work could not be encoded".into(),
+        },
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ReadSeatPlanArguments {
