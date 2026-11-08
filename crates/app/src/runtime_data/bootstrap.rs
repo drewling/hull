@@ -669,7 +669,7 @@ impl RuntimeHostData {
         }
         let runtime = self.runtime.clone();
         self.executor
-            .spawn(async move { runtime.submit(command).await.map(|_| ()) })
+            .spawn(async move { runtime.submit(command).await })
             .await
             .map_err(|_| ProjectCommandError::ExecutorStopped)?
             .map_err(ProjectCommandError::Runtime)
@@ -755,7 +755,7 @@ impl RuntimeProjectData {
         let create = plan.create.clone();
         let task = plan.create.task;
         let runtime_for_create = runtime.clone();
-        let receipt = execute_work_start_operation(
+        execute_work_start_operation(
             &self.executor,
             "The work could not be saved. Retry to check the same request.",
             "Hull stopped before saving this work.",
@@ -766,17 +766,13 @@ impl RuntimeProjectData {
             },
         )
         .await?;
-        if receipt.task != Some(plan.create.task) {
-            return Err(WorkStartError::new(
-                "The saved work could not be confirmed. Retry the same request.",
-            ));
-        }
 
+        // The snapshot confirms the requested task was persisted now that submit returns no receipt.
         let runtime_for_work = runtime.clone();
         let work = execute_work_start_operation(
             &self.executor,
-            "The saved work could not be prepared for a run.",
-            "The saved work could not be prepared for a run.",
+            "The saved work could not be confirmed. Retry the same request.",
+            "Hull stopped before confirming the saved work.",
             async move { runtime_for_work.work_snapshot(project, task, 100).await },
         )
         .await?;
@@ -851,7 +847,7 @@ impl RuntimeProjectData {
                 .await;
             // The run may have created due seat work. Recheck it before the polling interval ends.
             project_contexts.changed().notify_one();
-            let _ = completion_tx.send(result.map(|_| ()));
+            let _ = completion_tx.send(result);
         });
         loop {
             tokio::select! {
