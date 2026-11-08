@@ -7,7 +7,7 @@ async fn cancel_test_run(runtime: &Runtime, run: RunId) {
             run,
         })
         .await
-        .unwrap()
+        .unwrap();
 }
 
 #[tokio::test]
@@ -88,22 +88,6 @@ async fn public_cancel_persists_cancelled_run_and_unknown_usage() {
         .await
         .unwrap();
     assert_cancelled_event_order(&events.events, run, attempt);
-    assert_eq!(
-        events
-            .events
-            .iter()
-            .filter(|event| matches!(
-                event.event,
-                hull_core::DomainEvent::RunTransitioned {
-                    run: event_run,
-                    state: RunState::Cancelled,
-                    ..
-                } if event_run == run
-            ))
-            .count(),
-        1,
-        "overlapping Stop calls must persist one cancellation transition"
-    );
     let shutdown_runtime = runtime.clone();
     let shutdown =
         tokio::spawn(async move { shutdown_runtime.shutdown(ShutdownMode::Drain).await });

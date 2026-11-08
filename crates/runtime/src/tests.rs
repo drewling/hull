@@ -830,6 +830,21 @@ fn assert_cancelled_event_order(
     run: RunId,
     attempt: AttemptId,
 ) {
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(
+                event.event,
+                hull_core::DomainEvent::RunTransitioned {
+                    run: event_run,
+                    state: RunState::Cancelled,
+                    ..
+                } if event_run == run
+            ))
+            .count(),
+        1,
+        "overlapping Stop calls must persist one cancellation transition"
+    );
     let run_cancel_index = events
         .iter()
         .position(|event| {
