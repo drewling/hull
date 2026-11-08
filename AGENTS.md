@@ -66,7 +66,7 @@ The queue is only for hand-offs: `rig queue handoff` transfers work to a success
 ### Pull requests
 
 - Keep each layer to one behavior change. For new behavior aim for about 300 changed lines. Deletion and simplification PRs have no size cap: one PR can remove a whole area, as large as it needs to be, so long as it keeps GOAL capabilities and send/persist/secret safety.
-- **Merge rule:** each layer merges when CI is green, it leaks no secret and it passes the reviewer's code review. A visual layer also needs a cold rubric score of 9+ on only the gaps it owns. The final UI layer of a stack needs the one whole-screen score of 9+. A showable bug blocks; speculative crash, race or data-loss worries are notes. Nothing else blocks.
+- **Merge rule:** each layer merges when CI is green, it leaks no secret and it passes the reviewer's code review. A showable bug blocks; speculative crash, race or data-loss worries are notes. Nothing else blocks.
 - The bottom layer targets `staging`; upper layers target the layer below (`gh stack submit` sets this). Standalone PRs target `staging`. For any layer that changes visuals, attach one full-screen after frame from the shared `dev` build (add a before frame only when it replaces visible UI), and state honestly what still looks rough.
 - Label every PR with its conventional-commit type (`fix`, `feat`, `docs`, `refactor`, `test`, `perf`) and, when one applies, its area (`app`, `runtime`, `store`, `providers`, `voice`, `mcp`). The type and area come from the PR title prefix. Add the labels when you open the PR.
 - Include code, tests, and docs together when they deliver the same change. Owner-directed project or workflow guidance updates may be docs-only.
@@ -81,7 +81,6 @@ The queue is only for hand-offs: `rig queue handoff` transfers work to a success
   - **Quality:** code a competent reader would have to untangle (unclear names, needless indirection, copy-pasted blocks, dead code or an old path left behind).
   - **Bugs:** a defect the reviewer can show.
 - Review findings go in one PR comment, not in review files.
-- On UI PRs, design-researcher cold-scores from the running dev build and reference only, never PR text, self-score or earlier reviews. Score only the gaps this layer owns. If design-researcher is busy, any seat untouched by the PR may score, never the author or guiding designer. design-designer guides fixes but does not score. List all owned gaps below 9; re-review only after a new commit. The final UI layer of a stack also gets the one whole-screen score. A slice-named test file is a note, not a block.
 - Write new PR and review comments in concise plain English: lead with the finding or decision and its impact, include essential evidence and the next step, and link details when useful.
 - Replacement designs delete the old code, UI, tests and docs in the same PR.
 
@@ -105,7 +104,6 @@ UI building rules:
 - Every interactive row and button has hover (spanning the full row), selected, pressed and focus states, short transitions, a tooltip on icon-only buttons, and a keyboard path. Put new state styling in `theme.rs` so every screen gets it.
 - Prefer shared components for repeated UI. Check awkward states and alignment across window sizes where relevant.
 
-Before opening a UI PR, score your own screen with the rubric and fix what you find. Try to break it with awkward data, sizes, states and themes. Shared pieces touch many screens: check them and report what you actually saw.
 
 ## Research before building
 
@@ -117,7 +115,7 @@ For code, not screen design, ten reference apps are cloned in `~/.openrig/worksp
 - Fix the cause, not the symptom. Reproduce a problem with the one obvious command before investigating, and remove whatever caused it rather than adding a workaround. A workaround names the cause it could not remove. Verify the real outcome, preserve owner data, remove temporary scaffolding. Avoid duplicate processes, ledgers, gates or seats.
 - Never wait or end a turn waiting. If blocked, unblock it yourself (merge into `dev`, rebase, fix the conflict) or take other work. A red `dev` never stops pushes to PR branches. Report only a blocker nobody in the rig can clear.
 - The lead sets priorities. A seat with nothing assigned takes the top open box in its slice PROGRESS (or the nearest open slice), puts its name on that line in the same PR and starts, without asking. One message, one owner, one outcome.
-- Process is build, check, one code review, plus owned-gap cold scores on UI layers and one whole-screen score on the final UI layer of a stack, then merge. Adding a gate needs Tayo's say-so. No other gates, status PRs or proof files.
+- Process is build, check, one code review, then merge. Adding a gate needs Tayo's say-so. No other gates, status PRs or proof files.
 - Perform routine reversible reloads and restarts with a simple recovery path, without permission loops or elaborate proofs. Slow down for irreversible actions, customer impact, secrets or real risk of unrecoverable work.
 
 ## Rules
