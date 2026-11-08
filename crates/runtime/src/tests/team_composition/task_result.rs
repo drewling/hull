@@ -64,6 +64,7 @@ struct TaskResultFixture {
     completed_task: TaskId,
     running_task: TaskId,
     failed_task: TaskId,
+    queued_task: TaskId,
     lead_run: RunId,
     completed_run: RunId,
     running_run: RunId,
@@ -138,6 +139,7 @@ fn seed_task_result_fixture(root: &std::path::Path) -> TaskResultFixture {
     let completed_task = TaskId::new();
     let running_task = TaskId::new();
     let failed_task = TaskId::new();
+    let queued_task = TaskId::new();
     let lead_task = TaskId::new();
     store
         .create_project(CommandId::new(), project, "Task result visibility")
@@ -152,6 +154,7 @@ fn seed_task_result_fixture(root: &std::path::Path) -> TaskResultFixture {
         (completed_task, "Completed worker task", worker),
         (running_task, "Running worker task", worker),
         (failed_task, "Failed worker task", worker),
+        (queued_task, "Queued worker task", worker),
         (lead_task, "Lead lookup task", lead),
     ] {
         store
@@ -190,6 +193,7 @@ fn seed_task_result_fixture(root: &std::path::Path) -> TaskResultFixture {
         completed_task,
         running_task,
         failed_task,
+        queued_task,
         lead_run,
         completed_run,
         running_run,
@@ -270,5 +274,44 @@ async fn failed_task_result_guides_lead_to_check_active_work_before_reassigning(
             "Check project.list_active_work before deciding whether to retry or reassign"
         )
     );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn queued_task_result_guides_lead_without_mislabeling_unknown_tasks() {
+    let root = tempfile::tempdir().unwrap();
+    let fixture = seed_task_result_fixture(root.path());
+    let runtime = test_runtime(root.path());
+    let queued = result_json(
+        crate::team_composition::read_project_task_result(
+            &runtime,
+            fixture.project,
+            fixture.lead,
+            fixture.lead_run,
+            &result_call(fixture.queued_task),
+            CancellationToken::new(),
+        )
+        .await,
+    );
+
+    assert_eq!(queued["task"], fixture.queued_task.to_string());
+    assert!(queued["run"].is_null());
+    assert_eq!(queued["run_state"], "queued");
+    assert!(queued["result"].is_null());
+    assert!(queued["guidance"].as_str().unwrap().contains(
+        "Check project.list_active_work, then read this task result again after the work starts"
+    ));
+    assert!(matches!(
+        crate::team_composition::read_project_task_result(
+            &runtime,
+            fixture.project,
+            fixture.lead,
+            fixture.lead_run,
+            &result_call(TaskId::new()),
+            CancellationToken::new(),
+        )
+        .await,
+        ToolOutcome::Error { code, .. } if code == "task_result_unavailable"
+    ));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

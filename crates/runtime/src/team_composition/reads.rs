@@ -172,10 +172,41 @@ pub(crate) async fn read_project_task_result(
     {
         Ok(Some(record)) => record,
         Ok(None) => {
-            return ToolOutcome::Error {
-                code: "task_result_unavailable".into(),
-                message: "the task has no recorded run in the current project".into(),
+            let active_work = match runtime.project_active_work_snapshot(project).await {
+                Ok(snapshot) if snapshot.project == project => snapshot,
+                Ok(_) | Err(_) => {
+                    return ToolOutcome::Error {
+                        code: "task_result_unavailable".into(),
+                        message: "the task has no recorded run in the current project".into(),
+                    };
+                }
             };
+            if cancellation.is_cancelled() {
+                return ToolOutcome::Cancelled;
+            }
+            let is_queued = active_work.items.iter().any(|item| {
+                item.task == arguments.task_id
+                    && matches!(
+                        &item.pending_obligations,
+                        hull_core::ViewAvailability::Available(obligations)
+                            if obligations.count > 0
+                    )
+            });
+            if !is_queued {
+                return ToolOutcome::Error {
+                    code: "task_result_unavailable".into(),
+                    message: "the task has no recorded run in the current project".into(),
+                };
+            }
+            return task_result_response(serde_json::json!({
+                "project": project,
+                "task": arguments.task_id,
+                "run": null,
+                "owner": null,
+                "run_state": "queued",
+                "result": null,
+                "guidance": "The task is queued and has no recorded worker run yet. Check project.list_active_work, then read this task result again after the work starts."
+            }));
         }
         Err(error) => return task_result_read_error(&error),
     };
@@ -225,6 +256,10 @@ pub(crate) async fn read_project_task_result(
         "result": result,
         "guidance": guidance
     });
+    task_result_response(response)
+}
+
+fn task_result_response(response: serde_json::Value) -> ToolOutcome {
     match serde_json::to_string(&response) {
         Ok(text) => ToolOutcome::Success {
             content: vec![ContentBlock::Text { text }],
