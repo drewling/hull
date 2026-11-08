@@ -73,10 +73,9 @@ pub(super) fn inbox_question_result_for_tool_result(
         return None;
     }
 
-    let details = serde_json::to_string_pretty(&value).unwrap_or_else(|_| text.clone());
     Some(InboxQuestionTranscript {
         summary: "Inbox question recorded",
-        details,
+        details: "Ready for review in Inbox.".to_owned(),
     })
 }
 
@@ -324,13 +323,8 @@ pub(super) fn render_inbox_question_details(
         content = content.child(
             div()
                 .w_full()
-                .rounded(px(crate::theme::CONTROL_RADIUS))
-                .bg(theme.raised)
-                .px(px(crate::theme::spacing::MD))
-                .py(px(crate::theme::spacing::SM))
-                .font_family("monospace")
-                .text_size(px(crate::theme::META_SIZE))
-                .text_color(theme.text)
+                .text_size(px(crate::theme::BODY_SIZE))
+                .text_color(theme.text_muted)
                 .child(result.details.clone()),
         );
     }
