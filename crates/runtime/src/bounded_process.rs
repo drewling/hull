@@ -200,10 +200,31 @@ pub(super) async fn run_bounded_process_with_output(
                     output.set_cleanup_complete(cleanup_complete);
                 }
                 stdin_task.abort();
-                stdout_task.abort();
-                stderr_task.abort();
+                let drained = tokio::time::timeout(std::time::Duration::from_secs(1), async {
+                    tokio::join!(&mut stdout_task, &mut stderr_task)
+                })
+                .await;
+                let partial_output = match drained {
+                    Ok((
+                        Ok(Ok((stdout, stdout_truncated))),
+                        Ok(Ok((stderr, stderr_truncated))),
+                    )) if task_output.is_none() => Some(format!(
+                        "\nPartial output before timeout (stdout truncated: {stdout_truncated}; stderr truncated: {stderr_truncated}):\nstdout:\n{}\nstderr:\n{}",
+                        String::from_utf8_lossy(&stdout),
+                        String::from_utf8_lossy(&stderr)
+                    )),
+                    Ok(_) => None,
+                    Err(_) => {
+                        stdout_task.abort();
+                        stderr_task.abort();
+                        None
+                    }
+                };
                 return ToolOutcome::Unknown {
-                    reason: "process timed out and its effect is not replayable".into(),
+                    reason: format!(
+                        "process timed out and its effect is not replayable{}",
+                        partial_output.unwrap_or_default()
+                    ),
                 };
             }
         };
@@ -280,7 +301,11 @@ pub(super) async fn run_bounded_process_with_output(
         if stdout_overflow || stderr_overflow {
             return ToolOutcome::Error {
                 code: "process_output_limit".into(),
-                message: "process output exceeded the configured limit".into(),
+                message: format!(
+                    "process output exceeded the configured limit; captured output is partial (stdout truncated: {stdout_overflow}; stderr truncated: {stderr_overflow})\nstdout:\n{}\nstderr:\n{}",
+                    String::from_utf8_lossy(&stdout),
+                    String::from_utf8_lossy(&stderr)
+                ),
             };
         }
         match status {
@@ -377,6 +402,58 @@ async fn terminate_process_group(child: &mut tokio::process::Child, process_grou
 fn signal_process_group(process_group: u32, signal: i32) -> bool {
     // SAFETY: negative pid addresses only the process group created for this child.
     unsafe { libc::kill(-process_group.cast_signed(), signal) == 0 }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::{ProcessRunConfig, run_bounded_process};
+    use hull_core::{ProjectId, RunContext, RunId, Scope, SeatId, TaskId, ToolOutcome};
+    use std::{ffi::OsString, path::PathBuf, time::Duration};
+    use tokio_util::sync::CancellationToken;
+
+    #[tokio::test]
+    async fn timeout_result_keeps_captured_stdout_and_stderr() {
+        let project = ProjectId::new();
+        let root = tempfile::tempdir().unwrap();
+        let context = RunContext::new(
+            RunId::new(),
+            TaskId::new(),
+            Scope::new(project, None, None).unwrap(),
+            SeatId::new(),
+            Vec::new(),
+        );
+        let outcome = run_bounded_process(
+            ProcessRunConfig {
+                project,
+                root: root.path().to_path_buf(),
+                executable: PathBuf::from("/bin/sh"),
+                fixed_args: vec![
+                    "-c".to_owned(),
+                    "printf 'before-timeout'; printf 'stderr-before-timeout' >&2; sleep 30"
+                        .to_owned(),
+                ]
+                .into(),
+                stdin_data: None,
+                timeout: Some(Duration::from_millis(100)),
+                environment: vec![(OsString::from("PATH"), OsString::from("/bin:/usr/bin"))],
+                max_input_bytes: 0,
+                max_output_bytes: 64 * 1024,
+                capture_error_output: false,
+            },
+            &context,
+            CancellationToken::new(),
+        )
+        .await;
+
+        let ToolOutcome::Unknown { reason } = outcome else {
+            panic!("timed-out process should have an uncertain result");
+        };
+        assert!(reason.contains("process timed out"));
+        assert!(reason.contains("before-timeout"));
+        assert!(reason.contains("stderr-before-timeout"));
+        assert!(reason.contains("stdout truncated: false"));
+        assert!(reason.contains("stderr truncated: false"));
+    }
 }
 
 #[cfg(unix)]
