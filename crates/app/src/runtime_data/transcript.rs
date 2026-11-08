@@ -1,7 +1,9 @@
 //! Runtime-owned transcript reads, using the same bounded executor as other app reads.
 use super::{ProjectLoadError, ReadAdmission, RuntimeProjectData, map_join_error};
 use hull_core::{RunId, SeatId, TranscriptCursor};
-use hull_runtime::{RuntimeError, SeatTranscriptRun, TranscriptContentPage, TranscriptClearBoundary};
+use hull_runtime::{
+    RuntimeError, SeatTranscriptRun, TranscriptClearBoundary, TranscriptContentPage,
+};
 
 const TRANSCRIPT_PAGE_LIMIT: usize = 50;
 const TRANSCRIPT_PAGE_MAX_BYTES: usize = 1_048_576;

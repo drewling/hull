@@ -43,8 +43,8 @@ pub(super) async fn send(
     if super::is_model_request(text) {
         return select_model(runtime, project, seat_id, text).await;
     }
-    let clear = crate::commands::parse_clear_command(text)
-        .map_err(|error| CliError(error.to_string()))?;
+    let clear =
+        crate::commands::parse_clear_command(text).map_err(|error| CliError(error.to_string()))?;
     let compact = crate::commands::parse_compact_command(text)
         .map_err(|error| CliError(error.to_string()))?;
     let message = if compact.is_none() && !clear {

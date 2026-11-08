@@ -110,10 +110,8 @@ impl Runtime {
     ) -> Result<Option<TranscriptClearBoundary>, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let now = Timestamp::now();
-        self.store_call(move |store| {
-            store.clear_transcript_context(project, seat, command_id, now)
-        })
-        .await
+        self.store_call(move |store| store.clear_transcript_context(project, seat, command_id, now))
+            .await
     }
 
     /// Reads persisted clear boundaries for rendering the seat transcript divider.

@@ -100,6 +100,7 @@ impl Runtime {
             .map(|(history, _)| history)
     }
 
+    #[cfg(test)]
     pub(super) async fn load_transcript_history_with_snapshot(
         &self,
         run: RunId,
@@ -108,7 +109,10 @@ impl Runtime {
             .store_call(move |store| store.transcripts_for_run(run))
             .await?;
         let high_water = records.last().map_or(0, |record| record.sequence);
-        Ok((records.into_iter().map(|record| record.message).collect(), high_water))
+        Ok((
+            records.into_iter().map(|record| record.message).collect(),
+            high_water,
+        ))
     }
 
     pub(super) async fn load_transcript_history_for_retry(
@@ -127,7 +131,8 @@ impl Runtime {
             .await?;
         let high_water = records.last().map_or(0, |record| record.sequence);
         if let Some(boundary) = boundaries.last()
-            && let Some(boundary_index) = runs.iter().position(|candidate| *candidate == boundary.run)
+            && let Some(boundary_index) =
+                runs.iter().position(|candidate| *candidate == boundary.run)
         {
             records.retain(|record| {
                 runs.iter()

@@ -161,7 +161,8 @@ impl Store {
         seat: SeatId,
     ) -> Result<(Vec<RunId>, Vec<TranscriptClearBoundary>), StoreError> {
         self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             validate_project_seat(&transaction, project, seat)?;
             let (runs, boundaries) = load_transcript_clear_context(&transaction, project, seat)?;
             transaction.commit()?;
@@ -315,9 +316,8 @@ fn load_transcript_clear_context(
     project: ProjectId,
     seat: SeatId,
 ) -> Result<(Vec<RunId>, Vec<TranscriptClearBoundary>), StoreError> {
-    let mut statement = transaction.prepare(
-        "SELECT id FROM runs WHERE project_id=?1 AND owner_seat=?2 ORDER BY rowid",
-    )?;
+    let mut statement = transaction
+        .prepare("SELECT id FROM runs WHERE project_id=?1 AND owner_seat=?2 ORDER BY rowid")?;
     let runs = statement
         .query_map(params![project.to_string(), seat.to_string()], |row| {
             row.get::<_, String>(0)
