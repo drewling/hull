@@ -56,7 +56,7 @@ impl Store {
             if current.revision != expected_revision
                 || current.pending.as_ref() != Some(expected_target)
                 || current.outcome == Some(SeatModelSelectionOutcome::Failed)
-                || seat_has_active_generation(&transaction, project, seat)?
+                || seat_has_active_work(&transaction, project, seat)?
             {
                 transaction.commit()?;
                 return Ok(None);
@@ -113,7 +113,7 @@ impl Store {
             if current.revision != expected_revision {
                 return Err(StoreError::RevisionConflict);
             }
-            let busy = seat_has_active_generation(&transaction, project, seat)?;
+            let busy = seat_has_active_work(&transaction, project, seat)?;
             let same_as_current = current.current == target;
             let (next_current, next_pending, outcome) = if same_as_current {
                 (
@@ -188,7 +188,7 @@ impl Store {
             if current.revision != expected_revision
                 || current.pending.as_ref() != Some(target)
                 || current.outcome == Some(SeatModelSelectionOutcome::Failed)
-                || seat_has_active_generation(&transaction, project, seat)?
+                || seat_has_active_work(&transaction, project, seat)?
             {
                 transaction.commit()?;
                 return Ok(None);
@@ -351,7 +351,7 @@ pub(super) fn apply_pending_for_admission(
     Ok(())
 }
 
-fn seat_has_active_generation(
+fn seat_has_active_work(
     transaction: &Transaction<'_>,
     project: ProjectId,
     seat: SeatId,
