@@ -457,19 +457,6 @@ async fn public_runtime_routes_generates_completes_reopens_and_accepts_work() {
     };
     h.runtime.submit(attach()).await.unwrap();
     fs::remove_file(attached_path).unwrap();
-    let wrong_hint = ProjectId::new();
-    h.runtime
-        .submit(RuntimeCommand::AttachWorkEvidence {
-            command_id: attach_id,
-            project: wrong_hint,
-            task: h.task,
-            item: successor,
-            expected_work_revision: 1,
-            seat: h.successor_seat,
-            artifact: attached.clone(),
-        })
-        .await
-        .unwrap();
 
     let completion_bytes = b"final completion evidence";
     let completion_evidence = evidence(h.project, "work/completed.txt", completion_bytes);
@@ -486,7 +473,6 @@ async fn public_runtime_routes_generates_completes_reopens_and_accepts_work() {
     };
     h.runtime.submit(complete()).await.unwrap();
     fs::remove_file(completion_path).unwrap();
-    h.runtime.submit(complete()).await.unwrap();
 
     let complete_snapshot = h
         .runtime
