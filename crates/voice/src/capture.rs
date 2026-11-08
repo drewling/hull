@@ -120,17 +120,6 @@ impl fmt::Debug for CaptureSession {
 }
 
 impl CaptureSession {
-    /// Opens and starts the default input device. Call only after an explicit user action.
-    ///
-    /// # Errors
-    ///
-    /// Returns a typed error when no input device exists, permission is denied, the device
-    /// format is unsupported, the selected limit is invalid or too large, or the stream cannot
-    /// be started.
-    pub fn start(options: CaptureOptions) -> Result<Self, CaptureError> {
-        Self::start_with_admission(options, || Ok(()))
-    }
-
     /// Opens and starts the default input device only if this operation wins the cancellation
     /// token's startup-admission race immediately before the stream starts.
     ///
@@ -262,18 +251,6 @@ impl CaptureSession {
                 Err(CaptureError::Failed)
             }
         }
-    }
-
-    /// Returns whether the session is actively capturing audio.
-    #[must_use]
-    pub fn is_recording(&self) -> bool {
-        !self.stop_requested.load(Ordering::Acquire)
-            && !self.limit_reached.load(Ordering::Acquire)
-            && !self.failed.load(Ordering::Acquire)
-            && self
-                .supervisor
-                .as_ref()
-                .is_some_and(|supervisor| !supervisor.is_finished())
     }
 
     /// Stops capture, drains the bounded in-memory buffer, and resamples it to 16 kHz mono.

@@ -66,7 +66,6 @@ fn gated_session() -> (McpSession, Arc<Notify>, Arc<Notify>) {
         service: tokio::sync::Mutex::new(service),
         catalog: tokio::sync::RwLock::new(Catalog::default()),
         cancellation,
-        negotiated_protocol_version: "test".to_owned(),
     };
     (session, close_started, release_close)
 }
