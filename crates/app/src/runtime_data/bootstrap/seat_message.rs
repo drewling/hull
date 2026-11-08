@@ -106,7 +106,7 @@ impl RuntimeProjectData {
                 let (completion_tx, completion) = oneshot::channel();
                 tokio::spawn(async move {
                     if let Ok(result) = queued_completion.await {
-                        let _ = completion_tx.send(result.map(|_| ()));
+                        let _ = completion_tx.send(result);
                     }
                 });
                 let (run, attempt) = match started
