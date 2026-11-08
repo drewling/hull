@@ -6,6 +6,33 @@ use hull_runtime::{CompactContextInput, commands::CompactCommand};
 use tokio_util::sync::CancellationToken;
 
 impl RuntimeProjectData {
+    pub(super) async fn clear_seat_transcript_context(
+        &self,
+        seat: RuntimeSeatView,
+    ) -> Result<(), String> {
+        if seat.project != self.project {
+            return Err("Select a seat in this project before clearing context.".to_owned());
+        }
+        let command = CommandId::new();
+        let project = self.project;
+        let seat_id = seat.seat;
+        let guard = self.tracker.begin_operation().ok_or_else(|| {
+            "Hull is shutting down. Reopen the project to clear context.".to_owned()
+        })?;
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                runtime
+                    .clear_transcript_context(project, seat_id, command)
+                    .await
+                    .map(|_| ())
+                    .map_err(|error| format!("Context could not be cleared for {command}: {error}"))
+            })
+            .await
+            .map_err(|_| format!("Hull stopped before returning the clear result for {command}."))?
+    }
+
     pub(super) async fn compact_seat_context(
         &self,
         seat: RuntimeSeatView,

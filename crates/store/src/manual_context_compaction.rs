@@ -1,8 +1,9 @@
 use super::{
-    ArtifactRef, AttemptId, ProjectId, RunId, SeatId, Store, StoreError, Timestamp,
-    TranscriptRecord, is_queue_less_execution_task, parse_id, validate_project_seat,
+    Actor, AggregateId, ArtifactRef, AttemptId, CommandId, DomainEvent, EventEnvelope, ProjectId,
+    RunId, SeatId, Store, StoreError, Timestamp, TranscriptRecord, append_event,
+    is_queue_less_execution_task, next_aggregate_version, parse_id, validate_project_seat,
 };
-use hull_core::{AttemptRouteSnapshot, TaskId};
+use hull_core::{AttemptRouteSnapshot, Scope, TaskId};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
 #[cfg(test)]
@@ -12,13 +13,27 @@ mod tests;
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChatHistorySource {
     input: ArtifactRef,
+    input_run: RunId,
+    include_input: bool,
     transcripts: Vec<TranscriptRecord>,
+}
+
+/// A durable transcript position after which provider context remains available.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TranscriptClearBoundary {
+    pub run: RunId,
+    pub sequence: u64,
 }
 
 impl ChatHistorySource {
     #[must_use]
     pub fn input(&self) -> &ArtifactRef {
         &self.input
+    }
+
+    #[must_use]
+    pub fn include_input(&self) -> bool {
+        self.include_input
     }
 
     #[must_use]
@@ -65,6 +80,95 @@ impl ManualCompactionSource {
 }
 
 impl Store {
+    /// Persists a clear boundary at the latest transcript message for an idle seat.
+    ///
+    /// # Errors
+    /// Returns an error when the seat is active or controlled, or persisted state is malformed.
+    pub fn clear_transcript_context(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+        command_id: CommandId,
+        now: Timestamp,
+    ) -> Result<Option<TranscriptClearBoundary>, StoreError> {
+        self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            validate_project_seat(&transaction, project, seat)?;
+            super::seat_view::ensure_automatic_admission(&transaction, project, seat, now)?;
+            let active: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM runs WHERE project_id=?1 AND owner_seat=?2 AND state IN ('running','uncertain'))
+                 OR EXISTS(SELECT 1 FROM attempts a JOIN runs r ON r.id=a.run_id WHERE r.project_id=?1 AND a.owner_seat=?2 AND a.state='running')",
+                params![project.to_string(), seat.to_string()],
+                |row| row.get(0),
+            )?;
+            if active {
+                return Err(StoreError::InvalidTransition);
+            }
+
+            let latest: Option<(String, i64)> = transaction
+                .query_row(
+                    "SELECT t.run_id,t.sequence
+                       FROM transcripts t
+                       JOIN runs r ON r.id=t.run_id
+                      WHERE r.project_id=?1 AND r.owner_seat=?2
+                      ORDER BY r.rowid DESC,t.sequence DESC LIMIT 1",
+                    params![project.to_string(), seat.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let Some((run, sequence)) = latest else {
+                transaction.commit()?;
+                return Ok(None);
+            };
+            let boundary = TranscriptClearBoundary {
+                run: parse_id::<RunId>(&run)?,
+                sequence: u64::try_from(sequence)
+                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+            };
+            let existing = load_transcript_clear_boundaries(&transaction, project, seat)?;
+            if existing.last() == Some(&boundary) {
+                transaction.commit()?;
+                return Ok(Some(boundary));
+            }
+
+            let scope = Scope::new(project, None, None)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+            append_event(
+                &transaction,
+                &scope,
+                AggregateId::Seat(seat),
+                next_aggregate_version(&transaction, "seat", &seat.to_string())?,
+                command_id,
+                Actor::User,
+                DomainEvent::TranscriptContextCleared {
+                    seat,
+                    run: boundary.run,
+                    sequence: boundary.sequence,
+                },
+            )?;
+            transaction.commit()?;
+            Ok(Some(boundary))
+        })
+    }
+
+    /// Returns durable seat-run order and all distinct transcript clear positions in one snapshot.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid project/seat scope or malformed event data.
+    pub fn transcript_clear_context(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+    ) -> Result<(Vec<RunId>, Vec<TranscriptClearBoundary>), StoreError> {
+        self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            validate_project_seat(&transaction, project, seat)?;
+            let (runs, boundaries) = load_transcript_clear_context(&transaction, project, seat)?;
+            transaction.commit()?;
+            Ok((runs, boundaries))
+        })
+    }
+
     /// Returns completed queue-less chat history sources when the current task is also queue-less.
     ///
     /// # Errors
@@ -140,7 +244,23 @@ impl Store {
             let source_run = parse_id::<RunId>(&run_id)?;
             let source_attempt = parse_id::<AttemptId>(&attempt_id)?;
             let source_attempt_route = serde_json::from_str(&route_json)?;
-            let transcript_records = load_transcripts(&transaction, source_run)?;
+            let mut transcript_records = load_transcripts(&transaction, source_run)?;
+            let (runs, boundaries) = load_transcript_clear_context(&transaction, project, seat)?;
+            if let Some(boundary) = boundaries.last() {
+                let Some(boundary_run_index) = runs.iter().position(|run| *run == boundary.run)
+                else {
+                    return Err(StoreError::MalformedRecord);
+                };
+                transcript_records.retain(|record| {
+                    runs.iter()
+                        .position(|run| *run == record.run)
+                        .is_some_and(|run_index| {
+                            run_index > boundary_run_index
+                                || (run_index == boundary_run_index
+                                    && record.sequence > boundary.sequence)
+                        })
+                });
+            }
             let chat_history_sources = load_completed_chat_history_sources(&transaction, project, seat)?;
             transaction.commit()?;
             Ok(ManualCompactionSource {
@@ -152,6 +272,64 @@ impl Store {
             })
         })
     }
+}
+
+fn load_transcript_clear_boundaries(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    seat: SeatId,
+) -> Result<Vec<TranscriptClearBoundary>, StoreError> {
+    let mut statement = transaction.prepare(
+        "SELECT e.payload
+           FROM events e
+          WHERE e.project_id=?1
+            AND json_extract(e.payload,'$.event.kind')='transcript_context_cleared'
+            AND json_extract(e.payload,'$.event.data.seat')=?2
+          ORDER BY e.cursor",
+    )?;
+    let rows = statement.query_map(params![project.to_string(), seat.to_string()], |row| {
+        row.get::<_, String>(0)
+    })?;
+    let mut boundaries = Vec::new();
+    for row in rows {
+        let envelope: EventEnvelope = serde_json::from_str(&row?).map_err(StoreError::from)?;
+        if let DomainEvent::TranscriptContextCleared {
+            seat: event_seat,
+            run,
+            sequence,
+        } = envelope.event
+        {
+            if event_seat == seat {
+                let boundary = TranscriptClearBoundary { run, sequence };
+                if !boundaries.contains(&boundary) {
+                    boundaries.push(boundary);
+                }
+            }
+        }
+    }
+    Ok(boundaries)
+}
+
+fn load_transcript_clear_context(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    seat: SeatId,
+) -> Result<(Vec<RunId>, Vec<TranscriptClearBoundary>), StoreError> {
+    let mut statement = transaction.prepare(
+        "SELECT id FROM runs WHERE project_id=?1 AND owner_seat=?2 ORDER BY rowid",
+    )?;
+    let runs = statement
+        .query_map(params![project.to_string(), seat.to_string()], |row| {
+            row.get::<_, String>(0)
+        })?
+        .map(|row| {
+            let run = row?;
+            parse_id::<RunId>(&run)
+        })
+        .collect::<Result<Vec<_>, StoreError>>()?;
+    drop(statement);
+    let boundaries = load_transcript_clear_boundaries(transaction, project, seat)?;
+    Ok((runs, boundaries))
 }
 
 fn load_completed_chat_history_sources(
@@ -195,7 +373,30 @@ fn load_completed_chat_history_sources(
             task_sources.insert(task, source_index);
             sources.push(ChatHistorySource {
                 input: serde_json::from_str(&artifact_json).map_err(StoreError::from)?,
+                input_run: run,
+                include_input: true,
                 transcripts,
+            });
+        }
+    }
+    let (runs, boundaries) = load_transcript_clear_context(transaction, project, seat)?;
+    if let Some(boundary) = boundaries.last() {
+        let Some(boundary_run_index) = runs.iter().position(|run| *run == boundary.run) else {
+            return Err(StoreError::MalformedRecord);
+        };
+        for source in &mut sources {
+            source.include_input = runs
+                .iter()
+                .position(|run| *run == source.input_run)
+                .is_some_and(|run_index| run_index > boundary_run_index);
+            source.transcripts.retain(|record| {
+                runs.iter()
+                    .position(|run| *run == record.run)
+                    .is_some_and(|run_index| {
+                        run_index > boundary_run_index
+                            || (run_index == boundary_run_index
+                                && record.sequence > boundary.sequence)
+                    })
             });
         }
     }

@@ -116,15 +116,21 @@ impl Runtime {
         let source = self.capture_compaction_source(input).await?;
         let mut history = Vec::new();
         for chat_source in source.chat_history_sources() {
-            let artifact_root = self.inner.artifact_root.clone();
-            let project = input.project;
-            let artifact = chat_source.input().clone();
-            let task_input = self
-                .blocking_call(move || {
-                    crate::workflows::read_work_execution_input(&artifact_root, project, &artifact)
-                })
-                .await?;
-            history.extend(task_input.messages);
+            if chat_source.include_input() {
+                let artifact_root = self.inner.artifact_root.clone();
+                let project = input.project;
+                let artifact = chat_source.input().clone();
+                let task_input = self
+                    .blocking_call(move || {
+                        crate::workflows::read_work_execution_input(
+                            &artifact_root,
+                            project,
+                            &artifact,
+                        )
+                    })
+                    .await?;
+                history.extend(task_input.messages);
+            }
             history.extend(
                 chat_source
                     .transcripts()
