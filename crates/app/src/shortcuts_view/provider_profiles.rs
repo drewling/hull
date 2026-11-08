@@ -12,9 +12,9 @@ use crate::{
     theme::{BODY_SIZE, LABEL_SIZE, META_SIZE, SHORTCUT_ROW_HEIGHT, Theme, spacing},
 };
 use hull_runtime::{
-    ProviderConnectionOption, ProviderReconnectOutcome,
+    ProviderConnectionError, ProviderConnectionOption, ProviderReconnectOutcome,
     auth::{
-        AuthProvider, CredentialLookupUnavailable, CredentialUninspectable,
+        AuthError, AuthProvider, CredentialLookupUnavailable, CredentialUninspectable,
         OAuthCredentialObservationState, OAuthProfileCredentialObservation,
     },
 };
@@ -462,7 +462,7 @@ async fn complete_profile_action(
     match action {
         ProfileAction::SignIn => match data.reconnect_provider(route_id.clone()).await {
             Ok(outcome) => reconnect_completion(&outcome),
-            Err(error) => sign_in_error_completion(error.is_user_cancelled()),
+            Err(error) => sign_in_error_completion(&error),
         },
         ProfileAction::SignOut => ActionCompletion {
             feedback: Some(match data.logout_provider(route_id.clone()).await {
@@ -801,17 +801,54 @@ fn reconnect_message(outcome: &ProviderReconnectOutcome) -> &'static str {
     }
 }
 
-fn sign_in_error_completion(user_cancelled: bool) -> ActionCompletion {
-    if user_cancelled {
+fn sign_in_error_completion(error: &ProviderConnectionError) -> ActionCompletion {
+    if error.is_user_cancelled() {
         ActionCompletion {
             feedback: None,
             return_to_context: false,
             observe_status: false,
         }
     } else {
+        let message = match error {
+            ProviderConnectionError::Authentication(
+                AuthError::Browser | AuthError::BrowserWorker(_),
+            ) => "Hull couldn't open the system browser. Try again.",
+            ProviderConnectionError::Authentication(AuthError::Provider) => {
+                "Provider sign-in couldn't be completed. Check your provider account and try again."
+            }
+            ProviderConnectionError::Authentication(
+                AuthError::InvalidMetadata
+                | AuthError::InvalidMetadataJson(_)
+                | AuthError::SerializeMetadata(_),
+            ) => "Provider sign-in metadata is invalid. Review provider settings and try again.",
+            ProviderConnectionError::Authentication(
+                AuthError::MetadataIo
+                | AuthError::MetadataIoCause(_)
+                | AuthError::MetadataWorker(_),
+            ) => "Hull couldn't update provider sign-in metadata. Try again.",
+            ProviderConnectionError::Authentication(AuthError::CredentialChanged) => {
+                "Provider settings changed during sign-in. Review the selected route and try again."
+            }
+            ProviderConnectionError::Authentication(AuthError::ProfileNotConfigured)
+            | ProviderConnectionError::ProfileUnavailable => {
+                "The selected provider profile is no longer configured. Refresh provider settings and try again."
+            }
+            ProviderConnectionError::Configuration(_) => {
+                "Provider settings are invalid or unavailable. Review the configuration and try again."
+            }
+            ProviderConnectionError::SafeUpdateUnavailable => {
+                "Provider route settings could not be updated safely. Refresh and try again."
+            }
+            ProviderConnectionError::RuntimeUnavailable => {
+                "Hull is unavailable. Reopen the project and try again."
+            }
+            ProviderConnectionError::Authentication(_) => {
+                "Provider sign-in could not be completed. Review the provider settings and try again."
+            }
+        };
         ActionCompletion {
             feedback: Some(ProfileFeedback {
-                message: "Sign in failed. Try again.",
+                message,
                 is_error: true,
                 retry_sign_in: true,
                 retry_route_refresh: false,
@@ -997,11 +1034,40 @@ mod tests {
 
     #[test]
     fn explicit_sign_in_cancellation_keeps_profile_state_untouched() {
-        let completion = sign_in_error_completion(true);
+        let error = ProviderConnectionError::Authentication(AuthError::SignInCancelled);
+        let completion = sign_in_error_completion(&error);
 
         assert!(completion.feedback.is_none());
         assert!(!completion.observe_status);
         assert!(!completion.return_to_context);
+    }
+
+    #[test]
+    fn browser_sign_in_failure_explains_the_problem_and_keeps_retry_available() {
+        let error = ProviderConnectionError::Authentication(AuthError::Browser);
+        let completion = sign_in_error_completion(&error);
+        let feedback = completion.feedback.expect("failure should be visible");
+
+        assert_eq!(
+            feedback.message,
+            "Hull couldn't open the system browser. Try again."
+        );
+        assert!(feedback.is_error);
+        assert!(feedback.retry_sign_in);
+        assert!(!feedback.retry_route_refresh);
+        assert!(completion.observe_status);
+    }
+
+    #[test]
+    fn provider_sign_in_failure_does_not_assume_a_keychain_problem() {
+        let error = ProviderConnectionError::Authentication(AuthError::Provider);
+        let completion = sign_in_error_completion(&error);
+        let feedback = completion.feedback.expect("failure should be visible");
+
+        assert_eq!(
+            feedback.message,
+            "Provider sign-in couldn't be completed. Check your provider account and try again."
+        );
     }
 
     #[test]
