@@ -487,9 +487,6 @@ async fn background_handle_after_runtime_restart_is_uncertain_and_not_relaunched
         reason.contains("uncertain") && reason.contains("not restarted")
     }));
     assert_eq!(restart_calls.load(Ordering::SeqCst), 1);
-    assert_eq!(
-        std::fs::read_to_string(launch_log).unwrap(),
-        "x"
-    );
+    assert_eq!(std::fs::read_to_string(launch_log).unwrap(), "x");
     restarted.shutdown(ShutdownMode::Drain).await.unwrap();
 }
