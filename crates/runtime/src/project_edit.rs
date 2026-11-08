@@ -437,34 +437,15 @@ fn replace_page_to_file(
     }
 
     let suffix_len = source_len - replace_end;
-    let mut suffix_prefix = [0; 2];
-    let mut suffix_prefix_len = 0;
-    while suffix_prefix_len < suffix_prefix.len() {
-        if cancellation.is_cancelled() {
-            return Err(PageEditError::Cancelled);
-        }
-        match source.read(&mut suffix_prefix[suffix_prefix_len..]) {
-            Ok(0) => break,
-            Ok(read) => suffix_prefix_len += read,
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(_) => return Err(PageEditError::Io),
-        }
-    }
     source
         .seek(SeekFrom::Start(replace_end))
         .map_err(|_| PageEditError::Io)?;
     let normalized = new.replace("\r\n", "\n").replace('\r', "\n");
-    let mut replacement = adapt_line_endings_to_counts(
+    let replacement = adapt_line_endings_to_counts(
         &normalized,
         count_line_endings(old.as_bytes()),
         source_endings,
     );
-    let suffix = &suffix_prefix[..suffix_prefix_len];
-    if replacement.ends_with("\r\n") && suffix.starts_with(b"\r\n") {
-        replacement.truncate(replacement.len() - 2);
-    } else if replacement.ends_with('\n') && suffix.starts_with(b"\n") {
-        replacement.pop();
-    }
     output
         .write_all(replacement.as_bytes())
         .map_err(|_| PageEditError::Io)?;
@@ -738,8 +719,8 @@ fn adapt_line_endings(replacement: &str, matched: &str, source: &str) -> String 
 
 #[cfg(test)]
 mod tests {
-    use super::{ReadLedger, ReadReceipt, replace_text_to_file};
-    use hull_core::{ContentHash, ProjectId, RunId, SeatId};
+    use super::{ReadLedger, ReadReceipt, replace_page_to_file, replace_text_to_file};
+    use hull_core::{ContentHash, ProjectId, ProjectRelativePath, RunId, SeatId};
     use std::io::Read;
 
     fn replace_text(
@@ -905,5 +886,29 @@ mod tests {
         assert_eq!(count, 1);
         assert_eq!(edited.len(), replacement.len());
         assert!(edited.bytes().all(|byte| byte == b'y'));
+    }
+
+    #[test]
+    fn page_edit_preserves_replacement_newline_before_untouched_suffix_newline() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = b"x\nrest";
+        std::fs::write(directory.path().join("notes.txt"), source).unwrap();
+        let path = ProjectRelativePath::new("notes.txt").unwrap();
+        let (mut edited, count) = replace_page_to_file(
+            directory.path(),
+            &path,
+            0,
+            "x",
+            "y\n",
+            &ContentHash::sha256(source),
+            &CancellationToken::new(),
+        )
+        .unwrap()
+        .unwrap();
+        let mut result = String::new();
+        edited.read_to_string(&mut result).unwrap();
+
+        assert_eq!(count, 1);
+        assert_eq!(result, "y\n\nrest");
     }
 }
