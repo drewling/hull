@@ -1,4 +1,4 @@
-//! "Answers and sources": every loaded evidence episode with its date, a
+//! "Answers and sources": every loaded evidence episode with its age, a
 //! Correct and a Forget source action, an expandable detail and the inline
 //! correction form.
 
@@ -8,6 +8,7 @@ use std::fmt::Write as _;
 use gpui::{AnyElement, Context, FontWeight, IntoElement, Window, div, prelude::*, px};
 use gpui_component::ElementExt as _;
 use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::tooltip::Tooltip;
 use gpui_component::{Disableable, Sizable, h_flex};
 use hull_core::{
     ConditionalBelief, EvidenceEpisode, EvidenceEpisodeId, EvidenceTrust, ModelSourceId,
@@ -64,7 +65,8 @@ struct EvidenceLine {
     origin: String,
     primary: String,
     secondary: String,
-    date: String,
+    age: String,
+    exact_time: String,
 }
 
 /// Loaded episodes for `ids`, the user's own words before Hull's inferences.
@@ -95,7 +97,8 @@ fn evidence_lines(
                 },
                 primary: format!("{direction}{}", episode.selection_or_correction()),
                 secondary,
-                date: crate::format::local_month_day(episode.recorded_at()),
+                age: crate::format::relative_age_since(episode.recorded_at()),
+                exact_time: crate::format::local_month_day_time(episode.recorded_at()),
             }
         })
         .collect()
@@ -222,6 +225,8 @@ impl UserModelView {
             .correcting
             .as_ref()
             .is_some_and(|target| target.episode == id && target.belief_row.is_none());
+        let age = crate::format::relative_age_since(episode.recorded_at());
+        let exact_time = crate::format::local_month_day_time(episode.recorded_at());
         let expand_weak = cx.entity().downgrade();
         let correct_weak = expand_weak.clone();
         let forget_weak = expand_weak.clone();
@@ -263,7 +268,10 @@ impl UserModelView {
                         div()
                             .text_size(px(META_SIZE))
                             .text_color(theme.text_faint)
-                            .child(crate::format::local_month_day(episode.recorded_at())),
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(exact_time.clone()).build(window, cx)
+                            })
+                            .child(age),
                     )
                     .child(
                         Button::new(format!("correct-{id}"))
@@ -432,6 +440,8 @@ impl UserModelView {
 }
 
 fn render_belief_evidence_line(line: EvidenceLine, theme: &Theme) -> AnyElement {
+    let age = line.age;
+    let exact_time = line.exact_time;
     div()
         .flex()
         .flex_col()
@@ -469,7 +479,10 @@ fn render_belief_evidence_line(line: EvidenceLine, theme: &Theme) -> AnyElement 
                         .text_size(px(META_SIZE))
                         .text_color(theme.text_faint)
                         .whitespace_nowrap()
-                        .child(line.date),
+                        .tooltip(move |window, cx| {
+                            Tooltip::new(exact_time.clone()).build(window, cx)
+                        })
+                        .child(age),
                 ),
         )
         .child(

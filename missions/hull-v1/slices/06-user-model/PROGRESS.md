@@ -12,6 +12,7 @@ External import is out of scope. Learned has no import UI. The separate Runtime/
 
 ## Next
 
-1. Wait for ordinary Inbox use to produce sufficient authentic decisions, then run D7 under the approved rubric.
-2. [ui.impl] Complete the visual regrade of the current Learned and manual Inbox answer states in light/dark. The current patch handles long belief list/detail text, correction prefill and selection, and top-aligned long choice labels; shared proof of the full keyboard/editing/digit paths remains.
-3. Obtain independent review and close the SPEC proof only when all gaps have evidence.
+1. [ui-impl] #635 Update Learned evidence rows to use the shared compact relative age and show the exact local date and time in the row tooltip. Belief rows already use `Theme::list_row` and shared `list_nav` stepping; evidence rows keep their current Tab stops and expand control. [Spec: Learned evidence rows](../../../../docs/design/screens/learned.md#empty-and-evidence-wording-slice-06-honesty-rule).
+2. Wait for ordinary Inbox use to produce sufficient authentic decisions, then run D7 under the approved rubric.
+3. [ui.impl] Complete the visual regrade of the current Learned and manual Inbox answer states in light/dark. The current patch handles long belief list/detail text, correction prefill and selection, and top-aligned long choice labels; shared proof of the full keyboard/editing/digit paths remains.
+4. Obtain independent review and close the SPEC proof only when all gaps have evidence.
