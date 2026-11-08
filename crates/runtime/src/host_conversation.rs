@@ -592,7 +592,7 @@ fn publish_no_tool_text_response(
         runtime.publish_host_conversation_update(
             command_id,
             sequence,
-            HostConversationStreamUpdate::TextDelta(safe_text),
+            HostConversationStreamUpdate::TextDelta(safe_text.to_owned()),
         );
     }
 }
