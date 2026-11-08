@@ -1,33 +1,17 @@
 mod cancellation;
-mod replay;
-pub use cancellation::WorkCancellationReplayInput;
-pub use replay::WorkOutcomeReplayInput;
 
 use super::{
     Actor, AggregateId, ArtifactRef, AttemptId, CommandId, CommitReceipt, DomainEvent, ProjectId,
     QueueItemId, RunId, SeatId, Store, StoreError, TaskId, Timestamp, append_event,
-    increment_work_revision, next_aggregate_version, parse_id, payload_hash, replay_receipt,
-    save_receipt, timestamp_text, validate_evidence_obligation, validate_run_attempt_owner,
+    increment_work_revision, next_aggregate_version, parse_id, timestamp_text,
+    validate_evidence_obligation, validate_run_attempt_owner,
     validate_work_not_cancelled, validate_work_revision, work_scope,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
-use serde::Serialize;
 
 pub const MAX_WORK_OUTCOME_BYTES: usize = 8 * 1024;
 pub const MAX_WORK_OUTCOME_EVIDENCE_REFS: usize = 32;
 const MAX_WORK_OUTCOME_PAYLOAD_BYTES: usize = 64 * 1024;
-
-#[derive(Serialize)]
-struct WorkOutcomePayload<'a> {
-    task: TaskId,
-    item: QueueItemId,
-    run: RunId,
-    attempt: AttemptId,
-    expected_work_revision: u64,
-    owner: SeatId,
-    result: &'a str,
-    evidence: &'a [ArtifactRef],
-}
 
 struct WorkOutcomeDeclaration {
     command_id: CommandId,
@@ -95,31 +79,13 @@ impl Store {
             result,
             evidence,
         };
-        let payload_hash = payload_hash(
-            "declare_work_completed_v1",
-            &WorkOutcomePayload {
-                task: declaration.task,
-                item: declaration.item,
-                run: declaration.run,
-                attempt: declaration.attempt,
-                expected_work_revision: declaration.expected_work_revision,
-                owner: declaration.owner,
-                result: &declaration.result,
-                evidence: &declaration.evidence,
-            },
-        )?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let scope = work_scope(&transaction, declaration.task)?;
             let project = scope.project();
-            if let Some(receipt) =
-                replay_receipt(&transaction, declaration.command_id, &payload_hash)?
-            {
-                return Ok(receipt);
-            }
             validate_declaration(&transaction, &declaration, project)?;
-            let receipt = persist_declaration(&transaction, declaration, &scope, &payload_hash)?;
+            let receipt = persist_declaration(&transaction, declaration, &scope)?;
             transaction.commit()?;
             Ok(receipt)
         })
@@ -206,7 +172,6 @@ fn persist_declaration(
     transaction: &rusqlite::Transaction<'_>,
     declaration: WorkOutcomeDeclaration,
     scope: &hull_core::Scope,
-    payload_hash: &hull_core::ContentHash,
 ) -> Result<CommitReceipt, StoreError> {
     let revision = increment_work_revision(
         transaction,
@@ -277,6 +242,5 @@ fn persist_declaration(
         task: Some(declaration.task),
         queue_item: Some(declaration.item),
     };
-    save_receipt(transaction, payload_hash, &receipt)?;
     Ok(receipt)
 }
