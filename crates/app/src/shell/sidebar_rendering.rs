@@ -37,7 +37,7 @@ pub(super) fn project_list_rows(
             .flex()
             .items_center()
             .justify_between()
-            .text_size(px(11.))
+            .text_size(px(LABEL_SIZE))
             .font_weight(FontWeight::MEDIUM)
             .text_color(theme.text_faint)
             .child("PROJECTS")

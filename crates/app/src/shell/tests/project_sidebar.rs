@@ -143,6 +143,14 @@ fn uncertain_project_sidebar_keeps_task_title_without_live_status_claim() {
 }
 
 #[test]
+fn needs_you_rows_follow_visible_sidebar_mode_not_saved_expansion() {
+    assert!(sidebar_shows_needs_you_rows(false, true, false));
+    assert!(!sidebar_shows_needs_you_rows(false, false, false));
+    assert!(!sidebar_shows_needs_you_rows(true, true, false));
+    assert!(sidebar_shows_needs_you_rows(true, false, true));
+}
+
+#[test]
 fn inbox_count_badge_is_hidden_until_a_nonzero_count_is_ready() {
     use crate::decisions::InboxCountState;
 
