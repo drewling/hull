@@ -6,6 +6,7 @@ Status: active.
   - CLI result cleanup (core-impl): successful seat sends no longer report the obsolete `held: false` field. Paused sends still create no task; ControlLease and the Runtime busy-seat message queue are unchanged. The broader deletion item remains open.
   - [x] Runtime queued sends return `RunAdmitted` directly instead of a one-variant `QueuedSeatMessageStart` wrapper (core-runtime-split).
   - [x] Removed the unused public `CommandReceipt` alias: no app or integration caller named it, `Runtime::submit` returns `()`, and internal paths use the existing `CommitReceipt` (core-runtime-split).
+  - [x] Removed five unconstructed `RuntimeError` variants; repository-wide Rust and Markdown searches found no callers or documented use, and the active payload-encoding error remains (core-runtime-split).
   - [x] Core tests (SPEC #38): removed test-only rejection coverage for obsolete held-delivery tags, which have no production variant or decoder, and retained serialization and redaction contract tests. [Owner: core-lint-and-panics].
 - [x] Slice 14 SPEC #41: compaction stores one summary transcript message with a covered-up-to marker; removed private checkpoint-artifact recovery and the PreCompact source-hash retry identity. `/compact`, automatic compaction, and hook guidance remain. [Owner: core-runtime-split] ([SPEC](SPEC.md)).
   - [x] Area 29: offscreen capture size parsing rejects non-finite dimensions (core-qa, 2026-11-08).
