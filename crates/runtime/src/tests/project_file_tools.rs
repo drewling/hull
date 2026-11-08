@@ -215,7 +215,6 @@ async fn plain_seat_send_can_write_a_project_file_on_a_fresh_store() {
                 CommandId::new(),
                 project,
                 seat,
-                None,
                 0,
                 DeliveryPolicy::Automatic,
             )

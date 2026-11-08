@@ -1,7 +1,7 @@
 use super::{
-    Actor, AggregateId, CommandId, CommitReceipt, DeliveryPolicy, DomainEvent, Generation,
-    OptionalExtension, ProjectId, Scope, SeatId, Store, StoreError, TransactionBehavior,
-    append_event, current_control_revision, empty_receipt, policy_text, validate_project_seat,
+    Actor, AggregateId, CommandId, CommitReceipt, DeliveryPolicy, DomainEvent, OptionalExtension,
+    ProjectId, Scope, SeatId, Store, StoreError, TransactionBehavior, append_event,
+    current_control_revision, empty_receipt, policy_text, validate_project_seat,
 };
 use rusqlite::params;
 
@@ -19,7 +19,6 @@ impl Store {
         command_id: CommandId,
         project: ProjectId,
         seat: SeatId,
-        _expected_generation: Option<Generation>,
         expected_control_revision: u64,
         policy: DeliveryPolicy,
     ) -> Result<CommitReceipt, StoreError> {

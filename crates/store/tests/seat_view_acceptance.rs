@@ -92,7 +92,7 @@ fn seat_view_snapshot_is_complete_coherent_and_read_only_across_reopen() {
             .all(|seat| matches!(seat.last_activity, hull_core::LastActivity::At(_)))
     );
     for seat in &snapshot.seats {
-        assert_eq!(seat.generation, ViewAvailability::Available(None));
+        assert_eq!(seat.generation, ViewAvailability::Unsupported);
         assert_eq!(seat.pod, ViewAvailability::Unsupported);
         assert_eq!(seat.delivery.effective_guard, DeliveryGuardState::Unknown);
         assert_eq!(
@@ -143,14 +143,7 @@ fn durable_pause_blocks_generate_admission_without_partial_run_or_event() {
         )
         .unwrap();
     store
-        .set_seat_delivery_policy(
-            CommandId::new(),
-            project,
-            seat,
-            None,
-            0,
-            DeliveryPolicy::Paused,
-        )
+        .set_seat_delivery_policy(CommandId::new(), project, seat, 0, DeliveryPolicy::Paused)
         .unwrap();
     let before = store.events_after(project, EventCursor::ZERO, 100).unwrap();
     let source = SourceRevision::new(
@@ -198,14 +191,7 @@ fn durable_pause_blocks_direct_begin_run_admission() {
         )
         .unwrap();
     store
-        .set_seat_delivery_policy(
-            CommandId::new(),
-            project,
-            seat,
-            None,
-            0,
-            DeliveryPolicy::Paused,
-        )
+        .set_seat_delivery_policy(CommandId::new(), project, seat, 0, DeliveryPolicy::Paused)
         .unwrap();
     let before = store.events_after(project, EventCursor::ZERO, 100).unwrap();
     let context = RunContext::new(
@@ -425,14 +411,7 @@ fn delivery_policy_persists_and_keeps_runtime_effectiveness_unknown() {
     let store = Store::open(&database).unwrap();
     create_roster(&store, project, &[seat]);
     let receipt = store
-        .set_seat_delivery_policy(
-            CommandId::new(),
-            project,
-            seat,
-            None,
-            0,
-            DeliveryPolicy::Paused,
-        )
+        .set_seat_delivery_policy(CommandId::new(), project, seat, 0, DeliveryPolicy::Paused)
         .unwrap();
     let snapshot = store.seat_view_snapshot(project, 10).unwrap();
     let delivery = &snapshot.seats[0].delivery;
@@ -462,7 +441,6 @@ fn delivery_policy_persists_and_keeps_runtime_effectiveness_unknown() {
             CommandId::new(),
             project,
             seat,
-            None,
             1,
             DeliveryPolicy::Automatic,
         )

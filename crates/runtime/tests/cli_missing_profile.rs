@@ -87,9 +87,7 @@ async fn create_fixture(
         .unwrap();
     let snapshot = runtime.seat_view_snapshot(project, 10).await.unwrap();
     let row = &snapshot.seats[0];
-    let ViewAvailability::Available(generation) = row.generation else {
-        panic!("seat generation unavailable")
-    };
+    assert!(matches!(&row.generation, ViewAvailability::Unsupported));
     let ViewAvailability::Available(revision) = row.delivery.control_revision else {
         panic!("seat revision unavailable")
     };
@@ -98,7 +96,6 @@ async fn create_fixture(
             CommandId::new(),
             project,
             seat,
-            generation,
             revision,
             DeliveryPolicy::Automatic,
         )

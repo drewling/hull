@@ -105,7 +105,6 @@ fn paused_new_work_returns_queued_without_dispatching_provider() {
             CommandId::new(),
             fixture.project,
             fixture.owner,
-            None,
             0,
             DeliveryPolicy::Paused,
         )
