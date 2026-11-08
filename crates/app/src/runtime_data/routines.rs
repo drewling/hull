@@ -291,13 +291,24 @@ impl RuntimeProjectData {
         request: CommandId,
         routine: RoutineId,
     ) -> RoutinePreviewLoadOutcome {
-        let Some(guard) = self.tracker.begin_when_available().await else {
-            return RoutinePreviewLoadOutcome {
-                selection,
-                request,
-                routine,
-                result: Err(ProjectLoadError::ExecutorStopped),
-            };
+        let guard = match self.tracker.begin() {
+            ReadAdmission::Acquired(guard) => guard,
+            ReadAdmission::Busy => {
+                return RoutinePreviewLoadOutcome {
+                    selection,
+                    request,
+                    routine,
+                    result: Err(ProjectLoadError::Busy),
+                };
+            }
+            ReadAdmission::Closed => {
+                return RoutinePreviewLoadOutcome {
+                    selection,
+                    request,
+                    routine,
+                    result: Err(ProjectLoadError::ExecutorStopped),
+                };
+            }
         };
         let runtime = self.runtime.clone();
         let project = selection.project();
