@@ -70,6 +70,28 @@ pub(super) fn succeeded(output: &Output) -> &str {
     std::str::from_utf8(&output.stdout).unwrap()
 }
 
+fn assert_seat_clear_help(value: &Value) {
+    let clear = value["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["name"] == "clear")
+        .unwrap();
+    assert_eq!(clear["availability"], "operation");
+    assert!(
+        clear["note"]
+            .as_str()
+            .unwrap()
+            .contains("without deleting saved history")
+    );
+    assert!(
+        value["answer"]
+            .as_str()
+            .unwrap()
+            .contains("/clear [operation]")
+    );
+}
+
 pub(super) fn durable_counts(root: &Path) -> (i64, i64, i64, i64) {
     let connection = rusqlite::Connection::open(root.join("data/hull.sqlite")).unwrap();
     connection.query_row(
@@ -272,6 +294,7 @@ async fn slash_help_seat_requires_project_ownership_but_not_model_or_delivery() 
     let value: Value = serde_json::from_str(succeeded(&output)).unwrap();
     assert_eq!(value["operation"], "help");
     assert_eq!(value["seat"], seat);
+    assert_seat_clear_help(&value);
     assert!(value.get("run").is_none());
     let preview = command(root.path())
         .args(["seat", &seat, "send", "/init", "--json"])
