@@ -22,7 +22,7 @@ fn page_json(outcome: ToolOutcome) -> Value {
 }
 
 #[tokio::test]
-async fn oversized_path_only_reads_continue_without_edit_authority() {
+async fn oversized_path_only_reads_authorize_the_next_edit_round() {
     let directory = tempfile::tempdir().unwrap();
     let contents = "read me\n".repeat((1024 * 1024 / 8) + 1);
     std::fs::write(directory.path().join("large.txt"), "small").unwrap();
@@ -76,7 +76,7 @@ async fn oversized_path_only_reads_continue_without_edit_authority() {
     );
     assert_eq!(response["offset"], 0);
     assert_eq!(response["has_more"], true);
-    assert_eq!(response["edit_receipt"], false);
+    assert_eq!(response["edit_receipt"], true);
     assert_eq!(
         response["consistency"],
         "observed_content_not_atomic_snapshot"
@@ -87,7 +87,7 @@ async fn oversized_path_only_reads_continue_without_edit_authority() {
         assert_eq!(response["offset"], reconstructed.len() as u64);
         reconstructed.push_str(response["text"].as_str().unwrap());
         assert_eq!(response["end_offset"], reconstructed.len() as u64);
-        assert_eq!(response["edit_receipt"], false);
+        assert_eq!(response["edit_receipt"], true);
         if !response["has_more"].as_bool().unwrap() {
             break;
         }
@@ -113,7 +113,9 @@ async fn oversized_path_only_reads_continue_without_edit_authority() {
     assert_eq!(reconstructed, contents);
     assert_eq!(
         take_read_hash(&runtime, project, seat, run, 2, "large.txt"),
-        None
+        Some(
+            hull_core::ContentHash::new(response["version"].as_str().unwrap().to_owned()).unwrap()
+        )
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

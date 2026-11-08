@@ -8,7 +8,7 @@ impl ToolRegistration {
             "project.read_file",
             serde_json::json!({
                 "type": "object",
-                "description": "Read UTF-8 project text. Path-only returns the full read for small files and the first bounded page for oversized files. Continue a page by passing its next_offset and version, with max_bytes<=65536. Offsets are bytes at UTF-8 boundaries; page ends round down to a boundary. Paged responses include exact coverage and a full observed-content hash, not an atomic snapshot. Pages never authorize whole-file edits.",
+                "description": "Read UTF-8 project text. Path-only returns the full read for small files and the first bounded page for oversized files. Continue a page by passing its next_offset and version, with max_bytes<=65536. Offsets are bytes at UTF-8 boundaries; page ends round down to a boundary. A successful page includes a full observed-content hash and grants one-shot authority to edit that observed file version in the next tool round; it is not an atomic snapshot.",
                 "properties": {
                     "path": {"type": "string"},
                     "offset": {"type": "integer", "description": "Nonnegative byte offset at a UTF-8 boundary."},
@@ -60,6 +60,7 @@ impl ToolRegistration {
             "project.edit",
             serde_json::json!({
                 "type": "object",
+                "description": "Edit a previously read file only if its full content still matches the observed version. Files above 1 MiB use exact old_string matching; smaller files retain whitespace and line-ending normalization.",
                 "properties": {
                     "path": {"type": "string"},
                     "old_string": {"type": "string"},

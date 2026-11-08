@@ -4,7 +4,7 @@ use std::fs;
 
 fn page(root: &Path, path: &str, arguments: &Value) -> Result<Value, PageError> {
     let request = Request::parse(arguments)?;
-    let outcome = read(
+    let (outcome, hash) = read(
         root,
         &ProjectRelativePath::new(path.to_owned()).unwrap(),
         &request,
@@ -17,7 +17,9 @@ fn page(root: &Path, path: &str, arguments: &Value) -> Result<Value, PageError> 
         panic!("expected page JSON")
     };
     assert!(text.len() <= MAX_RESPONSE_BYTES);
-    Ok(serde_json::from_str(text).unwrap())
+    let page: Value = serde_json::from_str(text).unwrap();
+    assert_eq!(hash.as_str(), page["version"]);
+    Ok(page)
 }
 
 #[test]
@@ -37,7 +39,7 @@ fn large_utf8_pages_reconstruct_content_and_reject_a_stale_version() {
         );
         assert_eq!(result["offset"], reconstructed.len() as u64);
         assert_eq!(result["total_bytes"], original.len() as u64);
-        assert_eq!(result["edit_receipt"], false);
+        assert_eq!(result["edit_receipt"], true);
         reconstructed.push_str(result["text"].as_str().unwrap());
         assert_eq!(result["end_offset"], reconstructed.len() as u64);
         if !result["has_more"].as_bool().unwrap() {
@@ -100,7 +102,7 @@ fn pages_reject_invalid_utf8_offsets_and_malformed_file_content() {
     fs::write(&path, "").unwrap();
     let empty = page(root.path(), "text.txt", &json!({"offset":0})).unwrap();
     assert_eq!(empty["complete"], true);
-    assert_eq!(empty["edit_receipt"], false);
+    assert_eq!(empty["edit_receipt"], true);
     assert_eq!(empty["has_more"], false);
 }
 

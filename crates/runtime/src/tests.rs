@@ -118,6 +118,7 @@ struct ConfigurableToolProvider {
 struct ProjectReadThenEditProvider {
     calls: Arc<AtomicUsize>,
     saw_read_result: Arc<AtomicBool>,
+    saw_undo_unavailable: Arc<AtomicBool>,
     change_file_before_edit: Option<std::path::PathBuf>,
     saw_changed_file_error: Arc<AtomicBool>,
 }
@@ -201,6 +202,7 @@ impl Provider for ProjectReadThenEditProvider {
     ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
         let invocation = self.calls.fetch_add(1, Ordering::SeqCst);
         let saw_read_result = self.saw_read_result.clone();
+        let saw_undo_unavailable = self.saw_undo_unavailable.clone();
         let change_file_before_edit = self.change_file_before_edit.clone();
         let saw_changed_file_error = self.saw_changed_file_error.clone();
         Box::pin(async move {
@@ -209,7 +211,7 @@ impl Provider for ProjectReadThenEditProvider {
                     |block| match block {
                         ContentBlock::ToolResult(result) => match result.outcome() {
                             hull_core::ToolOutcome::Success { content } => content.iter().any(
-                                |block| matches!(block, ContentBlock::Text { text } if text == "before"),
+                                |block| matches!(block, ContentBlock::Text { text } if text.contains("before")),
                             ),
                             _ => false,
                         },
@@ -223,19 +225,31 @@ impl Provider for ProjectReadThenEditProvider {
                 }
             }
             if invocation == 2 {
-                let changed_error =
-                    request
-                        .messages()
-                        .iter()
-                        .flat_map(Message::content)
-                        .any(|block| match block {
-                            ContentBlock::ToolResult(result) => matches!(
-                                result.outcome(),
-                                hull_core::ToolOutcome::Error { code, .. } if code == "file_changed"
+                let tool_results: Vec<_> = request
+                    .messages()
+                    .iter()
+                    .flat_map(Message::content)
+                    .collect();
+                let changed_error = tool_results.iter().any(|block| match block {
+                    ContentBlock::ToolResult(result) => matches!(
+                        result.outcome(),
+                        hull_core::ToolOutcome::Error { code, .. } if code == "file_changed"
+                    ),
+                    _ => false,
+                });
+                saw_changed_file_error.store(changed_error, Ordering::SeqCst);
+                saw_undo_unavailable.store(
+                    tool_results.iter().any(|block| match block {
+                        ContentBlock::ToolResult(result) => match result.outcome() {
+                            hull_core::ToolOutcome::Success { content } => content.iter().any(
+                                |block| matches!(block, ContentBlock::Text { text } if text.contains("undo is unavailable")),
                             ),
                             _ => false,
-                        });
-                saw_changed_file_error.store(changed_error, Ordering::SeqCst);
+                        },
+                        _ => false,
+                    }),
+                    Ordering::SeqCst,
+                );
             }
             if invocation >= 2 {
                 return Ok(Box::pin(stream::iter(vec![

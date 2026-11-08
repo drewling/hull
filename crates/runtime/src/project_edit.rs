@@ -4,11 +4,12 @@ use hull_core::{
     ContentBlock, ContentHash, ProjectId, ProjectRelativePath, RunContext, RunId, SeatId, ToolCall,
     ToolOutcome,
 };
+use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, VecDeque},
     fs::File,
-    io::{Seek, SeekFrom, Write},
-    path::PathBuf,
+    io::{Read, Seek, SeekFrom, Write},
+    path::{Path, PathBuf},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -178,17 +179,34 @@ pub(super) async fn edit(
     };
     let root_for_read = root.clone();
     let path_for_read = path.clone();
-    let Ok(Ok(current)) = tokio::task::spawn_blocking(move || {
-        crate::project_file_read::read_project_text(&root_for_read, &path_for_read)
+    let old_for_read = old_string.to_owned();
+    let new_for_read = new_string.to_owned();
+    let cancellation_for_read = cancellation.clone();
+    let prepared = tokio::task::spawn_blocking(move || {
+        prepare_edit(
+            &root_for_read,
+            &path_for_read,
+            &old_for_read,
+            &new_for_read,
+            replace_all,
+            &cancellation_for_read,
+        )
     })
-    .await
-    else {
-        return error(
-            "edit_read_failed",
-            "project file could not be read for editing",
-        );
+    .await;
+    let (current_hash, edit_result) = match prepared {
+        Ok(Ok(result)) => result,
+        Ok(Err(PrepareEditError::Cancelled)) => {
+            return ToolOutcome::Unknown {
+                reason: "project edit was cancelled before installation".into(),
+            };
+        }
+        Ok(Err(_)) | Err(_) => {
+            return error(
+                "edit_read_failed",
+                "project file could not be read for editing",
+            );
+        }
     };
-    let current_hash = ContentHash::sha256(current.as_bytes());
     if current_hash != read_hash {
         invalidate_read(runtime, project, run.owner, run.run, path.as_str());
         return error(
@@ -196,20 +214,12 @@ pub(super) async fn edit(
             "project file changed since it was read; read it again",
         );
     }
-    let (updated, count) = match replace_text_to_file(&current, old_string, new_string, replace_all)
-    {
-        Ok(Some(result)) => result,
-        Ok(None) => {
-            return error(
-                "edit_match_failed",
-                "old_string must match the file exactly once unless replace_all is true",
-            );
-        }
-        Err(ReplaceOutputError::Io) => {
-            return error("edit_failed", "edited project file could not be prepared");
-        }
+    let Some((updated, count)) = edit_result else {
+        return error(
+            "edit_match_failed",
+            "old_string must match the file exactly once unless replace_all is true",
+        );
     };
-
     match runtime
         .write_project_file_from_reader_for_turn(
             project,
@@ -274,6 +284,171 @@ pub(super) use crate::tools::tool_error as error;
 
 enum ReplaceOutputError {
     Io,
+}
+
+enum PrepareEditError {
+    Io,
+    Cancelled,
+}
+
+fn prepare_edit(
+    root: &Path,
+    path: &hull_core::ProjectRelativePath,
+    old: &str,
+    new: &str,
+    replace_all: bool,
+    cancellation: &CancellationToken,
+) -> Result<(ContentHash, Option<(File, usize)>), PrepareEditError> {
+    if cancellation.is_cancelled() {
+        return Err(PrepareEditError::Cancelled);
+    }
+    let file = crate::project_file_read::open_project_file(root, path)
+        .map_err(|_| PrepareEditError::Io)?;
+    let length = file.metadata().map_err(|_| PrepareEditError::Io)?.len();
+    if length <= crate::MAX_PROJECT_FILE_BYTES as u64 {
+        let current = crate::project_file_read::read_project_text(root, path)
+            .map_err(|_| PrepareEditError::Io)?;
+        let hash = ContentHash::sha256(current.as_bytes());
+        let edited = replace_text_to_file(&current, old, new, replace_all)
+            .map_err(|_| PrepareEditError::Io)?;
+        return Ok((hash, edited));
+    }
+    stream_replace_to_file(file, old, new, replace_all, cancellation)
+}
+
+const EDIT_SCAN_CHUNK_BYTES: usize = 32 * 1024;
+
+fn stream_replace_to_file(
+    mut source: File,
+    old: &str,
+    new: &str,
+    replace_all: bool,
+    cancellation: &CancellationToken,
+) -> Result<(ContentHash, Option<(File, usize)>), PrepareEditError> {
+    let needle = old.as_bytes();
+    let mut output = tempfile::tempfile().map_err(|_| PrepareEditError::Io)?;
+    let mut output_len = 0;
+    let mut digest = Sha256::new();
+    let mut carry = Vec::new();
+    let mut utf8_carry = Vec::new();
+    let mut position = 0_u64;
+    let mut emitted = 0_u64;
+    let mut count = 0;
+    let mut chunk = vec![0_u8; EDIT_SCAN_CHUNK_BYTES];
+
+    loop {
+        if cancellation.is_cancelled() {
+            return Err(PrepareEditError::Cancelled);
+        }
+        let read = source.read(&mut chunk).map_err(|_| PrepareEditError::Io)?;
+        let end_of_file = read == 0;
+        let fresh = &chunk[..read];
+        digest.update(fresh);
+        validate_utf8_chunk(&mut utf8_carry, fresh)?;
+
+        let base = position.saturating_sub(carry.len() as u64);
+        carry.extend_from_slice(fresh);
+        let stable_end = if end_of_file {
+            carry.len()
+        } else {
+            carry.len().saturating_sub(needle.len().saturating_sub(1))
+        };
+        let mut search_from = 0;
+        while needle.len() <= carry.len() {
+            let Some(relative) = carry[search_from..]
+                .windows(needle.len())
+                .position(|window| window == needle)
+            else {
+                break;
+            };
+            let start = search_from + relative;
+            if start >= stable_end {
+                break;
+            }
+            let absolute_start = base + start as u64;
+            if absolute_start < emitted {
+                search_from = start.saturating_add(needle.len());
+                continue;
+            }
+            write_source_range(
+                &mut output,
+                &mut output_len,
+                &carry,
+                base,
+                emitted,
+                absolute_start,
+            )?;
+            write_edit_part(&mut output, &mut output_len, new.as_bytes())
+                .map_err(|_| PrepareEditError::Io)?;
+            count += 1;
+            emitted = absolute_start + needle.len() as u64;
+            search_from = start.saturating_add(needle.len());
+        }
+
+        let stable_absolute = base + stable_end as u64;
+        if stable_absolute > emitted {
+            write_source_range(
+                &mut output,
+                &mut output_len,
+                &carry,
+                base,
+                emitted,
+                stable_absolute,
+            )?;
+            emitted = stable_absolute;
+        }
+        position += read as u64;
+        if end_of_file {
+            if !utf8_carry.is_empty() {
+                return Err(PrepareEditError::Io);
+            }
+            break;
+        }
+        carry.drain(..stable_end);
+    }
+
+    let mut hash = String::with_capacity(64);
+    for byte in digest.finalize() {
+        hash.push(char::from(b"0123456789abcdef"[usize::from(byte >> 4)]));
+        hash.push(char::from(b"0123456789abcdef"[usize::from(byte & 15)]));
+    }
+    let hash = ContentHash::new(hash).map_err(|_| PrepareEditError::Io)?;
+    let edited = if count == 0 || (!replace_all && count != 1) {
+        None
+    } else {
+        output
+            .seek(SeekFrom::Start(0))
+            .map_err(|_| PrepareEditError::Io)?;
+        Some((output, count))
+    };
+    Ok((hash, edited))
+}
+
+fn validate_utf8_chunk(carry: &mut Vec<u8>, fresh: &[u8]) -> Result<(), PrepareEditError> {
+    carry.extend_from_slice(fresh);
+    match std::str::from_utf8(carry) {
+        Ok(_) => carry.clear(),
+        Err(error) if error.error_len().is_none() => {
+            carry.drain(..error.valid_up_to());
+        }
+        Err(_) => return Err(PrepareEditError::Io),
+    }
+    Ok(())
+}
+
+fn write_source_range(
+    output: &mut File,
+    output_len: &mut usize,
+    source: &[u8],
+    base: u64,
+    start: u64,
+    end: u64,
+) -> Result<(), PrepareEditError> {
+    let start = usize::try_from(start.checked_sub(base).ok_or(PrepareEditError::Io)?)
+        .map_err(|_| PrepareEditError::Io)?;
+    let end = usize::try_from(end.checked_sub(base).ok_or(PrepareEditError::Io)?)
+        .map_err(|_| PrepareEditError::Io)?;
+    write_edit_part(output, output_len, &source[start..end]).map_err(|_| PrepareEditError::Io)
 }
 
 fn replace_text_to_file(

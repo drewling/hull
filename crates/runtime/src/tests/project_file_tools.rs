@@ -528,12 +528,14 @@ async fn project_edit_accepts_a_read_from_the_same_run_in_the_previous_tool_roun
     let run = RunId::new();
     let calls = Arc::new(AtomicUsize::new(0));
     let saw_read_result = Arc::new(AtomicBool::new(false));
+    let saw_undo_unavailable = Arc::new(AtomicBool::new(false));
     let saw_changed_file_error = Arc::new(AtomicBool::new(false));
     let runtime = test_runtime_with_tools(
         root.path(),
         Arc::new(ProjectReadThenEditProvider {
             calls: calls.clone(),
             saw_read_result: saw_read_result.clone(),
+            saw_undo_unavailable: saw_undo_unavailable.clone(),
             change_file_before_edit: None,
             saw_changed_file_error: saw_changed_file_error.clone(),
         }),
@@ -561,6 +563,7 @@ async fn project_edit_accepts_a_read_from_the_same_run_in_the_previous_tool_roun
 
     assert_eq!(calls.load(Ordering::SeqCst), 3);
     assert!(saw_read_result.load(Ordering::SeqCst));
+    assert!(!saw_undo_unavailable.load(Ordering::SeqCst));
     assert!(!saw_changed_file_error.load(Ordering::SeqCst));
     assert_eq!(
         fs::read_to_string(project_root.join("notes.txt")).unwrap(),
@@ -569,23 +572,86 @@ async fn project_edit_accepts_a_read_from_the_same_run_in_the_previous_tool_roun
 }
 
 #[tokio::test]
-async fn project_edit_rejects_a_file_changed_after_the_authorized_read() {
+async fn project_edit_streams_a_large_file_across_a_scan_chunk_boundary() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
-    let file_path = project_root.join("notes.txt");
-    fs::write(&file_path, "before").unwrap();
+    let marker_start = 32 * 1024 - 3;
+    let mut original = vec![b'x'; 2 * 1024 * 1024];
+    original[marker_start..marker_start + b"before".len()].copy_from_slice(b"before");
+    fs::write(project_root.join("notes.txt"), &original).unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
+    let run = RunId::new();
     let calls = Arc::new(AtomicUsize::new(0));
     let saw_read_result = Arc::new(AtomicBool::new(false));
+    let saw_undo_unavailable = Arc::new(AtomicBool::new(false));
     let saw_changed_file_error = Arc::new(AtomicBool::new(false));
     let runtime = test_runtime_with_tools(
         root.path(),
         Arc::new(ProjectReadThenEditProvider {
             calls: calls.clone(),
             saw_read_result: saw_read_result.clone(),
+            saw_undo_unavailable: saw_undo_unavailable.clone(),
+            change_file_before_edit: None,
+            saw_changed_file_error: saw_changed_file_error.clone(),
+        }),
+        vec![
+            ToolRegistration::project_file_read(project, project_root.clone()),
+            ToolRegistration::project_edit(project, project_root.clone()),
+        ],
+    );
+    create_project_and_task(&runtime, project, seat, task).await;
+
+    runtime
+        .submit(generate_command(
+            CommandId::new(),
+            run,
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "Replace before with after",
+            Some(32),
+        ))
+        .await
+        .unwrap();
+
+    let mut expected = original;
+    expected[marker_start..marker_start + b"after".len()].copy_from_slice(b"after");
+    expected.drain(marker_start + b"after".len()..marker_start + b"before".len());
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    assert!(saw_read_result.load(Ordering::SeqCst));
+    assert!(!saw_changed_file_error.load(Ordering::SeqCst));
+    assert!(!saw_undo_unavailable.load(Ordering::SeqCst));
+    assert_eq!(fs::read(project_root.join("notes.txt")).unwrap(), expected);
+}
+
+#[tokio::test]
+async fn project_edit_rejects_a_file_changed_after_the_authorized_read() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let file_path = project_root.join("notes.txt");
+    let marker_start = 32 * 1024 - 3;
+    let mut original = vec![b'x'; 2 * 1024 * 1024];
+    original[marker_start..marker_start + b"before".len()].copy_from_slice(b"before");
+    fs::write(&file_path, original).unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let saw_read_result = Arc::new(AtomicBool::new(false));
+    let saw_undo_unavailable = Arc::new(AtomicBool::new(false));
+    let saw_changed_file_error = Arc::new(AtomicBool::new(false));
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(ProjectReadThenEditProvider {
+            calls: calls.clone(),
+            saw_read_result: saw_read_result.clone(),
+            saw_undo_unavailable,
             change_file_before_edit: Some(file_path.clone()),
             saw_changed_file_error: saw_changed_file_error.clone(),
         }),
