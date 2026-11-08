@@ -83,7 +83,6 @@ async fn second_seat_send_in_a_store_keeps_prior_turns_in_role_order() {
                 CommandId::new(),
                 project,
                 seat,
-                None,
                 0,
                 DeliveryPolicy::Automatic,
             )

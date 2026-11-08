@@ -50,7 +50,6 @@ async fn runtime_seat_view_and_control_facade_reopen_without_waking() {
             policy_command,
             project,
             seat,
-            None,
             0,
             DeliveryPolicy::Paused,
         )
@@ -82,7 +81,6 @@ async fn runtime_seat_view_and_control_facade_reopen_without_waking() {
                 CommandId::new(),
                 project,
                 seat,
-                None,
                 0,
                 DeliveryPolicy::Automatic,
             )

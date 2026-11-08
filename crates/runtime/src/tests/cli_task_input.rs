@@ -72,7 +72,6 @@ async fn cli_send_pins_full_input_before_route_race_and_persists_it_after_reopen
                 CommandId::new(),
                 project,
                 seat,
-                None,
                 0,
                 DeliveryPolicy::Automatic,
             )
@@ -197,7 +196,6 @@ async fn cli_slash_send_pins_expansion_and_reuses_authored_message_once() {
                 CommandId::new(),
                 project,
                 seat,
-                None,
                 0,
                 DeliveryPolicy::Automatic,
             )

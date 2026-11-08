@@ -144,7 +144,6 @@ async fn plain_seat_send_completes_a_project_tool_call() {
             CommandId::new(),
             project,
             seat,
-            None,
             0,
             DeliveryPolicy::Automatic,
         )
