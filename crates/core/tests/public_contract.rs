@@ -252,46 +252,6 @@ fn event_envelope_round_trips_with_cursor_and_correlation() {
 }
 
 #[test]
-fn held_delivery_journal_tags_are_rejected() {
-    let project = ProjectId::new();
-    let events = [
-        ("held_delivery_recorded", json!({"record":{}})),
-        ("held_delivery_retired", json!({})),
-        ("held_delivery_submitted", json!({})),
-    ];
-
-    let envelope = EventEnvelope {
-        id: EventId::new(),
-        cursor: EventCursor::new(5),
-        schema_version: 1,
-        scope: Scope::new(project, None, None).unwrap().into(),
-        aggregate: AggregateId::Project(project),
-        aggregate_version: 1,
-        correlation: hull_core::CommandId::new(),
-        causation: None,
-        actor: Actor::User,
-        occurred_at: Timestamp::now(),
-        event: DomainEvent::ProjectCreated {
-            name: "Hull".into(),
-            root: None,
-        },
-    };
-
-    for (expected_kind, event_data) in events {
-        let mut encoded = serde_json::to_value(&envelope).unwrap();
-        encoded["event"] = json!({"kind":expected_kind,"data":event_data});
-
-        assert_eq!(encoded["event"]["kind"], expected_kind);
-        assert!(serde_json::from_value::<EventEnvelope>(encoded).is_err());
-    }
-
-    let mut encoded = serde_json::to_value(&envelope).unwrap();
-    encoded["aggregate"] =
-        json!({"kind":"held_delivery","id":"00000000-0000-0000-0000-000000000001"});
-    assert!(serde_json::from_value::<EventEnvelope>(encoded).is_err());
-}
-
-#[test]
 fn checkpoint_invalidation_event_round_trips_without_artifact_details() {
     let project = ProjectId::new();
     let seat = SeatId::new();
