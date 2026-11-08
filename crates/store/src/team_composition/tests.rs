@@ -359,6 +359,7 @@ fn seat_rename_is_project_scoped_and_domain_noop_safe() {
         project,
         seat: lead,
         name: "Team Lead".to_owned(),
+        purpose: Some("Own the team queue.".to_owned()),
         actor: Actor::Seat(lead),
     };
 
@@ -371,6 +372,25 @@ fn seat_rename_is_project_scoped_and_domain_noop_safe() {
         })
         .unwrap();
     assert!(no_op.first_cursor.is_none());
+    let replacement_command = CommandId::new();
+    let replacement = store
+        .rename_seat(RenameSeatInput {
+            command_id: replacement_command,
+            purpose: Some("Keep the team roster current.".to_owned()),
+            ..rename.clone()
+        })
+        .unwrap();
+    assert!(replacement.first_cursor.is_some());
+    let rename_only_command = CommandId::new();
+    let rename_only = store
+        .rename_seat(RenameSeatInput {
+            command_id: rename_only_command,
+            name: "Team Captain".to_owned(),
+            purpose: None,
+            ..rename.clone()
+        })
+        .unwrap();
+    assert!(rename_only.first_cursor.is_some());
     assert!(matches!(
         store.rename_seat(RenameSeatInput {
             command_id: CommandId::new(),
@@ -378,6 +398,14 @@ fn seat_rename_is_project_scoped_and_domain_noop_safe() {
             ..rename.clone()
         }),
         Err(StoreError::InvalidSeatName)
+    ));
+    assert!(matches!(
+        store.rename_seat(RenameSeatInput {
+            command_id: CommandId::new(),
+            purpose: Some(" \n".to_owned()),
+            ..rename.clone()
+        }),
+        Err(StoreError::InvalidSeatPurpose)
     ));
     assert!(matches!(
         store.rename_seat(RenameSeatInput {
@@ -396,30 +424,80 @@ fn seat_rename_is_project_scoped_and_domain_noop_safe() {
         Err(StoreError::SeatNotFound)
     ));
 
-    let record = store
-        .project_roster(project, 10)
-        .unwrap()
-        .seats
-        .into_iter()
-        .find(|seat| seat.id == lead)
-        .unwrap();
-    assert_eq!(record.name, "Team Lead");
+    let record = store.project_seat(project, lead).unwrap();
+    assert_eq!(record.name, "Team Captain");
+    assert_eq!(
+        record.purpose.as_deref(),
+        Some("Keep the team roster current.")
+    );
 
+    assert_seat_update_events(
+        &store,
+        project,
+        lead,
+        command_id,
+        replacement_command,
+        rename_only_command,
+    );
+
+    drop(store);
+    assert_reopened_seat_state(directory.path(), project, other_project, lead, other_seat);
+}
+
+fn assert_seat_update_events(
+    store: &Store,
+    project: ProjectId,
+    lead: SeatId,
+    command_id: CommandId,
+    replacement_command: CommandId,
+    rename_only_command: CommandId,
+) {
     let events = store
         .events_after(project, hull_core::EventCursor::ZERO, 20)
         .unwrap();
     let renamed = events
         .events
         .iter()
-        .find(|event| matches!(&event.event, DomainEvent::SeatRenamed { seat, name } if *seat == lead && name == "Team Lead"))
+        .find(|event| matches!(&event.event, DomainEvent::SeatUpdated { seat, name, purpose } if *seat == lead && name == "Team Lead" && purpose == "Own the team queue."))
         .unwrap();
     assert_eq!(renamed.aggregate, AggregateId::Seat(lead));
     assert_eq!(renamed.aggregate_version, 2);
     assert_eq!(renamed.correlation, command_id);
     assert_eq!(renamed.actor, Actor::Seat(lead));
+    let replacement_event = events
+        .events
+        .iter()
+        .find(|event| {
+            event.correlation == replacement_command
+                && matches!(&event.event, DomainEvent::SeatUpdated { seat, name, purpose } if *seat == lead && name == "Team Lead" && purpose == "Keep the team roster current.")
+        })
+        .unwrap();
+    assert_eq!(replacement_event.aggregate_version, 3);
+    let rename_only_event = events
+        .events
+        .iter()
+        .find(|event| {
+            event.correlation == rename_only_command
+                && matches!(&event.event, DomainEvent::SeatRenamed { seat, name } if *seat == lead && name == "Team Captain")
+        })
+        .unwrap();
+    assert_eq!(rename_only_event.aggregate_version, 4);
+}
 
-    drop(store);
-    let reopened = Store::open(directory.path().join("team-composition.sqlite3")).unwrap();
+fn assert_reopened_seat_state(
+    database_path: &std::path::Path,
+    project: ProjectId,
+    other_project: ProjectId,
+    lead: SeatId,
+    other_seat: SeatId,
+) {
+    let reopened = Store::open(database_path.join("team-composition.sqlite3")).unwrap();
+    let reopened_seat = reopened.project_seat(project, lead).unwrap();
+    assert_eq!(reopened_seat.name, "Team Captain");
+    assert_eq!(
+        reopened_seat.purpose.as_deref(),
+        Some("Keep the team roster current.")
+    );
     let reopened_roster = reopened.project_roster(project, 10).unwrap();
     assert_eq!(
         reopened_roster
@@ -428,7 +506,7 @@ fn seat_rename_is_project_scoped_and_domain_noop_safe() {
             .find(|record| record.id == lead)
             .unwrap()
             .name,
-        "Team Lead"
+        "Team Captain"
     );
     let other_roster = reopened.project_roster(other_project, 10).unwrap();
     assert_eq!(

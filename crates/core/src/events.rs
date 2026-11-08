@@ -254,6 +254,11 @@ pub enum DomainEvent {
         seat: crate::SeatId,
         name: String,
     },
+    SeatUpdated {
+        seat: crate::SeatId,
+        name: String,
+        purpose: String,
+    },
     PodCreated {
         pod: crate::PodId,
         name: String,

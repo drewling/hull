@@ -32,7 +32,8 @@ impl Provider for PurposeObservingProvider {
                     message.role() == Role::System
                         && message.content().iter().any(|block| {
                             matches!(block, ContentBlock::Text { text }
-                                if text.contains("Reusable seat purpose:\nReview Rust diffs, reproduce concrete failures, and report evidence."))
+                                if text.contains("Reusable seat purpose:\nKeep the seat focused on reliable Rust releases.")
+                                    && !text.contains("Review Rust diffs, reproduce concrete failures, and report evidence."))
                         })
                 }),
                 Ordering::SeqCst,
@@ -346,6 +347,21 @@ async fn assert_reopened_worker_reuses_purpose(
         .seats
         .iter()
         .find(|seat| seat.name == "Path worker")
+        .unwrap();
+    let worker_id = worker.id;
+    let worker_name = worker.name.clone();
+    reopened
+        .store_call(move |store| {
+            store.rename_seat(hull_store::RenameSeatInput {
+                command_id: CommandId::new(),
+                project,
+                seat: worker_id,
+                name: worker_name,
+                purpose: Some("Keep the seat focused on reliable Rust releases.".into()),
+                actor: Actor::User,
+            })
+        })
+        .await
         .unwrap();
     let later_task = TaskId::new();
     reopened

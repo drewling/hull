@@ -31,6 +31,7 @@ pub struct RenameSeatInput {
     pub project: ProjectId,
     pub seat: SeatId,
     pub name: String,
+    pub purpose: Option<String>,
     pub actor: Actor,
 }
 
@@ -44,20 +45,22 @@ pub struct SetSeatPodInput {
 }
 
 impl Store {
-    /// Renames a project seat and records its event atomically.
+    /// Updates a project seat's name and optional replacement purpose atomically. `None` leaves
+    /// the current purpose unchanged.
     ///
     /// # Errors
-    /// Returns an error when the seat is outside the project, the name is invalid, or persistence
-    /// fails.
+    /// Returns an error when the seat is outside the project, the name or purpose is invalid, or
+    /// persistence fails.
     pub fn rename_seat(&self, input: RenameSeatInput) -> Result<CommitReceipt, StoreError> {
         self.rename_seat_inner(input, None)
     }
 
-    /// Renames a seat only while the verified run owner is the active project lead.
+    /// Updates a seat's name and optional replacement purpose only while the verified run owner is
+    /// the active project lead. `None` leaves the current purpose unchanged.
     ///
     /// # Errors
     /// Returns an error if the run is not owned by the active project lead, the requested seat is
-    /// outside the project, the name is invalid, or persistence fails.
+    /// outside the project, the name or purpose is invalid, or persistence fails.
     pub fn rename_seat_for_lead(
         &self,
         input: RenameSeatInput,
@@ -82,6 +85,13 @@ impl Store {
             if !valid_team_name(&input.name) {
                 return Err(StoreError::InvalidSeatName);
             }
+            if input.purpose.as_deref().is_some_and(|text| {
+                text.trim().is_empty()
+                    || text.len() > super::MAX_SEAT_PURPOSE_BYTES
+                    || text.contains('\0')
+            }) {
+                return Err(StoreError::InvalidSeatPurpose);
+            }
             let project_id = input.project.to_string();
             let seat_id = input.seat.to_string();
             let current_name: Option<String> = transaction
@@ -94,17 +104,50 @@ impl Store {
             let Some(current_name) = current_name else {
                 return Err(StoreError::SeatNotFound);
             };
-            if current_name == input.name {
+            let current_purpose: Option<String> = if input.purpose.is_some() {
+                transaction
+                    .query_row(
+                        "SELECT json_extract(payload,'$.event.data.purpose') FROM events
+                         WHERE project_id=?1 AND json_extract(payload,'$.event.data.seat')=?2
+                         AND json_extract(payload,'$.event.kind') IN ('seat_created','seat_updated')
+                         AND json_extract(payload,'$.event.data.purpose') IS NOT NULL
+                         ORDER BY cursor DESC LIMIT 1",
+                        params![project_id, seat_id],
+                        |row| row.get(0),
+                    )
+                    .optional()?
+            } else {
+                None
+            };
+            let name_changed = current_name != input.name;
+            let purpose_changed = input
+                .purpose
+                .as_deref()
+                .is_some_and(|purpose| current_purpose.as_deref() != Some(purpose));
+            if !name_changed && !purpose_changed {
                 let receipt = project_receipt(input.command_id, None);
                 transaction.commit()?;
                 return Ok(receipt);
             }
-            transaction.execute(
-                "UPDATE seats SET name=?1 WHERE id=?2 AND project_id=?3",
-                params![input.name, seat_id, project_id],
-            )?;
+            if name_changed {
+                transaction.execute(
+                    "UPDATE seats SET name=?1 WHERE id=?2 AND project_id=?3",
+                    params![input.name, seat_id, project_id],
+                )?;
+            }
             let scope = Scope::new(input.project, None, None)
                 .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+            let event = match input.purpose {
+                Some(purpose) if purpose_changed => DomainEvent::SeatUpdated {
+                    seat: input.seat,
+                    name: input.name,
+                    purpose,
+                },
+                _ => DomainEvent::SeatRenamed {
+                    seat: input.seat,
+                    name: input.name,
+                },
+            };
             let cursor = append_event(
                 &transaction,
                 &scope,
@@ -112,10 +155,7 @@ impl Store {
                 next_aggregate_version(&transaction, "seat", &input.seat.to_string())?,
                 input.command_id,
                 input.actor,
-                DomainEvent::SeatRenamed {
-                    seat: input.seat,
-                    name: input.name,
-                },
+                event,
             )?;
             let receipt = project_receipt(input.command_id, Some(cursor));
             transaction.commit()?;

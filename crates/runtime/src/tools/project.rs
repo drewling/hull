@@ -324,7 +324,8 @@ impl ToolRegistration {
                 "type": "object",
                 "properties": {
                     "seat": {"type": "string"},
-                    "name": {"type": "string"}
+                    "name": {"type": "string"},
+                    "purpose": {"type": "string", "description": "Optional reusable plain-text purpose. When provided, it replaces the current purpose; omit it to leave the current purpose unchanged."}
                 },
                 "required": ["seat", "name"],
                 "additionalProperties": false

@@ -424,6 +424,7 @@ struct RenamePodArguments {
 struct RenameSeatArguments {
     seat: SeatId,
     name: String,
+    purpose: Option<String>,
 }
 
 pub(super) async fn create_pod(
@@ -575,6 +576,7 @@ pub(super) async fn rename_seat(
                 project,
                 seat,
                 name: arguments.name,
+                purpose: arguments.purpose,
                 actor: Actor::Seat(actor),
             },
             run,
@@ -582,7 +584,7 @@ pub(super) async fn rename_seat(
         )
         .await
     {
-        Ok(_) => success(format!("Renamed seat {seat}.")),
+        Ok(_) => success(format!("Updated seat {seat}.")),
         Err(error) => command_failure(error),
     }
 }

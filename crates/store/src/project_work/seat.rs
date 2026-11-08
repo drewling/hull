@@ -18,8 +18,10 @@ impl Store {
                 .query_row(
                     "SELECT name,role,created_at,pod_id,
                         (SELECT json_extract(payload,'$.event.data.purpose') FROM events
-                         WHERE project_id=?1 AND json_extract(payload,'$.event.kind')='seat_created'
-                         AND json_extract(payload,'$.event.data.seat')=?2 ORDER BY cursor LIMIT 1)
+                         WHERE project_id=?1 AND json_extract(payload,'$.event.data.seat')=?2
+                         AND json_extract(payload,'$.event.kind') IN ('seat_created','seat_updated')
+                         AND json_extract(payload,'$.event.data.purpose') IS NOT NULL
+                         ORDER BY cursor DESC LIMIT 1)
                      FROM seats WHERE project_id=?1 AND id=?2",
                     params![project.to_string(), seat.to_string()],
                     |row| {
