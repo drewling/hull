@@ -517,38 +517,20 @@ fn admit_first_generate(
             wake.input.content_hash.clone(),
         ));
     }
-    if let Some(selection) = seat_model_admission {
-        return store.admit_generate_with_seat_model(
-            command_id,
-            run,
-            attempt,
-            task,
-            &scope,
-            sources,
-            owner,
-            hull_store::GenerateSeatModelControl {
-                selection: &selection,
-                wake: wake_admission.as_ref(),
-                initial_user_turn: initial_user_turn.as_ref(),
-            },
-        );
-    }
-
-    if wake_admission.is_some() && initial_user_turn.is_some() {
-        return Err(hull_store::StoreError::InvalidTransition);
-    }
-
-    if let Some(wake) = wake_admission {
-        store.admit_wake_generate(
-            command_id, run, attempt, task, &scope, sources, owner, &wake,
-        )
-    } else if let Some(message) = initial_user_turn {
-        store.admit_seat_message_generate(
-            command_id, run, attempt, task, &scope, sources, owner, &message,
-        )
-    } else {
-        store.admit_generate(command_id, run, attempt, task, &scope, sources, owner)
-    }
+    store.admit_generate(
+        command_id,
+        run,
+        attempt,
+        task,
+        &scope,
+        sources,
+        owner,
+        hull_store::GenerateAdmissionOptions {
+            selection: seat_model_admission.as_ref(),
+            wake: wake_admission.as_ref(),
+            initial_user_turn: initial_user_turn.as_ref(),
+        },
+    )
 }
 
 #[cfg(test)]
