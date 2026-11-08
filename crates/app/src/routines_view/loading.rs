@@ -114,7 +114,7 @@ impl RoutinesView {
         self.state.begin(selection, request);
         let data = self.data.clone();
         self.load_task = Some(cx.spawn(async move |this, cx| {
-            let outcome = data.load_routines(selection, request).await;
+            let outcome = data.load_routines(selection, request, 0).await;
             #[cfg(test)]
             if let Some(gate) = routine_load_gate {
                 gate.0.store(true, std::sync::atomic::Ordering::Release);
@@ -184,6 +184,25 @@ impl RoutinesView {
             });
         }));
         cx.notify();
+    }
+
+    pub(super) fn load_more_routines(&mut self, cx: &mut Context<Self>) {
+        let Some((request, offset)) = self.state.begin_more(self.selection) else {
+            return;
+        };
+        let selection = self.selection;
+        let data = self.data.clone();
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let outcome = data.load_routines(selection, request, offset).await;
+            let _ = this.update(cx, |view, cx| {
+                if view.state.apply_more(outcome) {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub(super) fn load_missing_previews(&mut self, cx: &mut Context<Self>) {
