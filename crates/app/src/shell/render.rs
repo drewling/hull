@@ -727,7 +727,7 @@ impl AppShell {
                         || self
                             .seat_view_dto
                             .as_ref()
-                            .is_none_or(|previous| previous.generation != runtime_seat.generation)
+                            .is_none_or(|previous| previous.current_run != runtime_seat.current_run)
                 });
                 if target_changed {
                     self.seat_view_epoch = self.seat_view_epoch.wrapping_add(1);
