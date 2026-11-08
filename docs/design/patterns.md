@@ -43,6 +43,15 @@ Snap off-scale values to the nearest token, never add a token for one stray numb
 
 Worked example: `composer_pill.rs`, `components/status_chip.rs`, `shell/palette_rows.rs`, and the rename dialog, detail actions and disconnected banner in `shell.rs`. Remaining files, in order: `routines_view.rs`, `shell.rs`, `decisions_view.rs`, `shell/sidebar_rendering.rs`, `shell/project_home_rendering.rs`, `shell/sidebar_rows.rs`, `proposal.rs`, `seat_view.rs`, `transcript.rs`, then the rest by `rg -c 'px\([0-9]'`.
 
+## Portable import notice
+
+Shown above the main content of any screen after a portable project folder import succeeds or fails. Wording and actions are unchanged: the message, "Choose another folder" (primary, only when the import can be retried with another folder) and "Dismiss".
+
+- **Alignment.** One notice at a time. It sits in the same centred content column as the screen below it, at `CHAT_COLUMN_MAX_WIDTH` (720 px) at most, with the same side padding, so its edges line up with the page title and sections. It is not inset by a separate margin that differs from the page.
+- **Surface.** Bordered `raised` group with `SURFACE_RADIUS`, `spacing::MD` padding, body text in `text`. No status colour for a success.
+- **Actions.** One row under the message, right-aligned. "Dismiss" is a compact ghost small button. When "Choose another folder" is shown it is the primary button, left of Dismiss, and also compact. Both are Tab stops with the normal focus ring, and Esc dismisses the notice when focus is inside it.
+- **Layout check.** Light and dark, at 900 and 1600 wide, with a one-line and a three-line message.
+
 ## Wording
 
 UI copy uses the user's words: what is happening to their work and what they can do. Scheduler, store and runtime terms (wake, admission, recovery, lease, obligation, hash, id) stay in logs and tooltips for support, never in labels or notices. A screen that needs a new status phrase adds it to its own spec table.
