@@ -351,7 +351,7 @@ impl ModelPicker {
     pub fn label(&self) -> String {
         if self.loading && self.selection.is_none() {
             if has_no_configured_model(self.settings.as_ref()) {
-                return "Model unknown".to_owned();
+                return "No model".to_owned();
             }
             return "Loading model…".to_owned();
         }
