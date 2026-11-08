@@ -395,12 +395,14 @@ impl Runtime {
                 .collect::<Vec<_>>();
 
             if !terminal_runs.is_empty() {
-                let lead_runs = self.seat_transcript_runs(project, lead).await?;
-                if let Some((run, state)) = terminal_runs.into_iter().find(|(run, _)| {
-                    lead_runs
-                        .iter()
-                        .any(|candidate| candidate.run == *run && candidate.task == task)
-                }) {
+                let delegated_run = self
+                    .store_call(move |store| store.latest_run_for_task(project, task))
+                    .await?;
+                if let Some(record) = delegated_run.filter(|record| record.context.owner == lead)
+                    && let Some((run, state)) = terminal_runs
+                        .into_iter()
+                        .find(|(run, state)| *run == record.context.run && *state == record.state)
+                {
                     if state != RunState::Completed {
                         return Ok(None);
                     }

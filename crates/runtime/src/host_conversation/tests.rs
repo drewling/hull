@@ -283,6 +283,79 @@ fn host_delegate_tool_schema_is_supported_and_rejects_extra_fields() {
     ));
 }
 
+async fn leave_missing_lead_history_input(
+    runtime: &Runtime,
+    directory: &tempfile::TempDir,
+    project: hull_core::ProjectId,
+    lead: hull_core::SeatId,
+) {
+    let task = hull_core::TaskId::new();
+    runtime
+        .submit(crate::RuntimeCommand::CreateWork {
+            input: crate::CreateWorkInput {
+                command_id: CommandId::new(),
+                task,
+                scope: hull_core::Scope::new(project, None, None).unwrap(),
+                title: "Unrelated historical work".into(),
+                outcome: "A separate result".into(),
+                done_condition: "This work has run".into(),
+                first_obligation: hull_core::QueueItemId::new(),
+                owner: lead,
+                source_revision: None,
+            },
+        })
+        .await
+        .unwrap();
+    let artifact = runtime
+        .write_work_execution_input_artifact(
+            project,
+            task,
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Historical input".into(),
+                }],
+            )],
+        )
+        .await
+        .unwrap();
+    let artifact_path = artifact.path.clone();
+    runtime
+        .submit(crate::RuntimeCommand::SetWorkExecutionInput {
+            command_id: CommandId::new(),
+            project,
+            task,
+            actor: hull_core::Actor::User,
+            expected_revision: 0,
+            input: artifact,
+        })
+        .await
+        .unwrap();
+    let run = hull_core::RunId::new();
+    let scope = hull_core::Scope::new(project, None, None).unwrap();
+    runtime
+        .store_call(move |store| {
+            store.begin_run(hull_core::RunContext::new(
+                run,
+                task,
+                scope,
+                lead,
+                Vec::new(),
+            ))?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    std::fs::remove_file(
+        directory
+            .path()
+            .join("artifacts")
+            .join(artifact_path.as_str()),
+    )
+    .unwrap();
+}
+
 async fn complete_delegated_project_run(
     runtime: &Runtime,
     directory: &tempfile::TempDir,
@@ -330,7 +403,7 @@ async fn complete_delegated_project_run(
 }
 
 #[tokio::test]
-async fn host_delegation_returns_lead_reply_and_records_user_attributed_work() {
+async fn host_delegation_returns_lead_reply_despite_unrelated_missing_input() {
     let directory = tempfile::tempdir().unwrap();
     let project = hull_core::ProjectId::new();
     let lead = hull_core::SeatId::new();
@@ -351,6 +424,7 @@ async fn host_delegation_returns_lead_reply_and_records_user_attributed_work() {
             ProviderEvent::Completed,
         ]),
     );
+    leave_missing_lead_history_input(&runtime, &directory, project, lead).await;
     let command_id = CommandId::new();
     let send_runtime = runtime.clone();
     let send = tokio::spawn(async move {
