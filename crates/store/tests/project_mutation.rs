@@ -393,11 +393,11 @@ fn over_budget_before_image_does_not_block_staged_sibling_write() {
         b"large after"
     );
     assert_no_round_snapshots(&store, project, run.run, owner, 1);
-    assert!(
+    assert_eq!(
         store
             .project_mutation_rounds_for_undo(project, owner)
-            .unwrap()
-            .is_empty()
+            .unwrap(),
+        Vec::new()
     );
     finish_run_without_attempt(&store, run.run, owner);
 }
