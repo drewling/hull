@@ -1,8 +1,8 @@
 use super::{
     Actor, AnswerDecisionInput, AnswerDecisionSubmission, ArtifactRef, CommandId, CommandReceipt,
     CommitReceipt, CreateMissionInput, CreatePodInput, CreateSliceInput,
-    ManualAnswerLearningStatus, ModelScope, ProjectId, RenamePodInput, RunId, Runtime,
-    RuntimeCommand, RuntimeError, SetSeatPodInput, StoreError, TaskId, workflows,
+    ManualAnswerLearningStatus, ModelScope, ProjectId, RenamePodInput, RenameSeatInput, RunId,
+    Runtime, RuntimeCommand, RuntimeError, SetSeatPodInput, StoreError, TaskId, workflows,
 };
 use hull_core::{AnswerOrigin, DecisionResponsePayload, DecisionValue, SeatId};
 use std::{fs, path::PathBuf};
@@ -364,6 +364,7 @@ impl Runtime {
             }
             RuntimeCommand::CreatePod(_)
             | RuntimeCommand::RenamePod(_)
+            | RuntimeCommand::RenameSeat(_)
             | RuntimeCommand::SetSeatPod(_) => {
                 Err(RuntimeError::Store(StoreError::ProjectLeadUnavailable))
             }
@@ -476,6 +477,16 @@ impl Runtime {
         owner: SeatId,
     ) -> Result<CommitReceipt, RuntimeError> {
         self.store_call(move |store| store.rename_pod_for_lead(input, run, owner))
+            .await
+    }
+
+    pub(super) async fn rename_seat_for_lead(
+        &self,
+        input: RenameSeatInput,
+        run: RunId,
+        owner: SeatId,
+    ) -> Result<CommitReceipt, RuntimeError> {
+        self.store_call(move |store| store.rename_seat_for_lead(input, run, owner))
             .await
     }
 

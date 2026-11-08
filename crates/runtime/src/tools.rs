@@ -69,6 +69,7 @@ pub(crate) fn host_tool_registrations_with_user_root(
     tools.push(ToolRegistration::project_create_pod(project));
     tools.push(ToolRegistration::project_create_seat(project));
     tools.push(ToolRegistration::project_rename_pod(project));
+    tools.push(ToolRegistration::project_rename_seat(project));
     tools.push(ToolRegistration::project_set_seat_pod(project));
     tools.push(ToolRegistration::project_delegate_work(project));
     tools.push(ToolRegistration::project_handoff_work(project));
@@ -248,6 +249,9 @@ pub(crate) enum ToolBackend {
     ProjectRenamePod {
         project: ProjectId,
     },
+    ProjectRenameSeat {
+        project: ProjectId,
+    },
     ProjectSetSeatPod {
         project: ProjectId,
     },
@@ -327,6 +331,7 @@ impl ToolBackend {
             Self::ProjectCreatePod { project }
             | Self::ProjectCreateSeat { project }
             | Self::ProjectRenamePod { project }
+            | Self::ProjectRenameSeat { project }
             | Self::ProjectSetSeatPod { project }
             | Self::ProjectUpdateLeadSeatInstructions { project, .. }
             | Self::ProjectDelegateWork { project }
@@ -373,6 +378,7 @@ impl ToolRegistration {
             | ToolBackend::ProjectCreatePod { project }
             | ToolBackend::ProjectCreateSeat { project }
             | ToolBackend::ProjectRenamePod { project }
+            | ToolBackend::ProjectRenameSeat { project }
             | ToolBackend::ProjectSetSeatPod { project }
             | ToolBackend::ProjectUpdateLeadSeatInstructions { project, .. }
             | ToolBackend::ProjectSetWorkingDirectory { project, .. }

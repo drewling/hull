@@ -345,7 +345,7 @@ impl SeatView {
             send_disabled_reason,
             notice: self.composer_notice.clone().or_else(|| {
                 (!has_recovery_notice)
-                    .then(|| model_picker.notice())
+                    .then(|| model_picker.notice(Some(self.seat.display_name.as_str())))
                     .flatten()
             }),
             progress: None,
