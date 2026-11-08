@@ -603,6 +603,15 @@ impl DecisionsView {
                     .child(event.clone()),
             );
         }
+        if let Some(error) = self.history_error.as_ref() {
+            content = content.child(
+                div()
+                    .w_full()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.status_error)
+                    .child(error.clone()),
+            );
+        }
         if let Some(error) = self.notices.error.as_ref() {
             content = content.child(
                 div()
@@ -614,6 +623,7 @@ impl DecisionsView {
         }
         if self.state.error.is_some()
             || self.notices.error.is_some()
+            || self.history_error.is_some()
             || (self.can_retry_selected() && !self.state.can_retry_answer())
         {
             content = content.child(
