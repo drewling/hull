@@ -617,7 +617,7 @@ fn project_home_sections(
                 project_home_raised_group(empty, theme),
                 theme,
             ));
-        } else if !visible_rows.is_empty() {
+        } else if !visible_rows.is_empty() && !model.sidebar_needs_you_expanded {
             let mut rows = div().flex().flex_col().w_full();
             for (index, row) in visible_rows.iter().enumerate() {
                 let title = row.decision.request.question.clone();
