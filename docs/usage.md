@@ -9,7 +9,7 @@ Hull is alpha software. Screens and workflows are still changing, so treat the d
 3. Choose **New work** or press **⌘N**. Describe the task, choose a project and either a seat or **Auto**, then select **Run now** or **Schedule**. Auto picks a seat when the work is accepted. If the composer reports that the model route is unavailable, check the seat's provider and model before sending.
 4. Use **Answer** beside a question when a seat needs your input. Select a seat in the sidebar to inspect its work.
 
-Press **⌘K** to find seats and actions. The README images are captures from the shared dev app using demo or seeded data, not live model output or real project data. Inbox examples are seeded.
+Press **⌘K** to find seats and actions. Sending, scheduling and answering questions have not yet been verified end to end in this build. The README images are captures from the shared dev app using demo or seeded data, not live model output or real project data. Inbox examples are seeded.
 
 ![The command palette showing the Settings action in a fresh app.](../assets/readme/palette.webp)
 
