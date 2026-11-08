@@ -24,6 +24,7 @@ struct ScriptedToolProvider {
     calls: Arc<AtomicUsize>,
     tools: Arc<Mutex<Vec<ToolSchema>>>,
     events: Vec<ProviderEvent>,
+    project_events: Option<Vec<ProviderEvent>>,
 }
 
 fn configured_runtime(directory: &tempfile::TempDir, provider: Arc<dyn Provider>) -> Runtime {
@@ -86,6 +87,10 @@ fn tool_capable_runtime(directory: &tempfile::TempDir, provider: Arc<dyn Provide
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
             default_route: Some(route_id),
+            route_source: Some(hull_core::SourceRevision::new(
+                hull_core::ProjectRelativePath::new("routes/host.toml").unwrap(),
+                hull_core::ContentHash::sha256(b"host route"),
+            )),
             ..HostProviderRouteSettings::default()
         })
         .unwrap();
@@ -185,9 +190,20 @@ impl Provider for ScriptedToolProvider {
         request: ProviderRequest,
         _cancellation: CancellationToken,
     ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
-        *self.tools.lock().unwrap() = request.tools().to_vec();
-        let events = self.events.clone().into_iter().map(Ok).collect::<Vec<_>>();
+        let call = self.calls.fetch_add(1, Ordering::SeqCst);
+        if call == 0 {
+            *self.tools.lock().unwrap() = request.tools().to_vec();
+        }
+        let events = if call == 0 {
+            self.events.clone()
+        } else {
+            self.project_events
+                .clone()
+                .unwrap_or_else(|| self.events.clone())
+        }
+        .into_iter()
+        .map(Ok)
+        .collect::<Vec<_>>();
         Box::pin(async move { Ok(Box::pin(stream::iter(events)) as ProviderStream) })
     }
 }
@@ -225,12 +241,21 @@ fn host_delegation_fixture(
     directory: &tempfile::TempDir,
     events: Vec<ProviderEvent>,
 ) -> (Runtime, Arc<AtomicUsize>, Arc<Mutex<Vec<ToolSchema>>>) {
+    host_delegation_fixture_with_project_events(directory, events, None)
+}
+
+fn host_delegation_fixture_with_project_events(
+    directory: &tempfile::TempDir,
+    events: Vec<ProviderEvent>,
+    project_events: Option<Vec<ProviderEvent>>,
+) -> (Runtime, Arc<AtomicUsize>, Arc<Mutex<Vec<ToolSchema>>>) {
     let calls = Arc::new(AtomicUsize::new(0));
     let tools = Arc::new(Mutex::new(Vec::new()));
     let provider = Arc::new(ScriptedToolProvider {
         calls: calls.clone(),
         tools: tools.clone(),
         events,
+        project_events,
     });
     (tool_capable_runtime(directory, provider), calls, tools)
 }
@@ -258,8 +283,127 @@ fn host_delegate_tool_schema_is_supported_and_rejects_extra_fields() {
     ));
 }
 
+async fn leave_missing_lead_history_input(
+    runtime: &Runtime,
+    directory: &tempfile::TempDir,
+    project: hull_core::ProjectId,
+    lead: hull_core::SeatId,
+) {
+    let task = hull_core::TaskId::new();
+    runtime
+        .submit(crate::RuntimeCommand::CreateWork {
+            input: crate::CreateWorkInput {
+                command_id: CommandId::new(),
+                task,
+                scope: hull_core::Scope::new(project, None, None).unwrap(),
+                title: "Unrelated historical work".into(),
+                outcome: "A separate result".into(),
+                done_condition: "This work has run".into(),
+                first_obligation: hull_core::QueueItemId::new(),
+                owner: lead,
+                source_revision: None,
+            },
+        })
+        .await
+        .unwrap();
+    let artifact = runtime
+        .write_work_execution_input_artifact(
+            project,
+            task,
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Historical input".into(),
+                }],
+            )],
+        )
+        .await
+        .unwrap();
+    let artifact_path = artifact.path.clone();
+    runtime
+        .submit(crate::RuntimeCommand::SetWorkExecutionInput {
+            command_id: CommandId::new(),
+            project,
+            task,
+            actor: hull_core::Actor::User,
+            expected_revision: 0,
+            input: artifact,
+        })
+        .await
+        .unwrap();
+    let run = hull_core::RunId::new();
+    let scope = hull_core::Scope::new(project, None, None).unwrap();
+    runtime
+        .store_call(move |store| {
+            store.begin_run(hull_core::RunContext::new(
+                run,
+                task,
+                scope,
+                lead,
+                Vec::new(),
+            ))?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    std::fs::remove_file(
+        directory
+            .path()
+            .join("artifacts")
+            .join(artifact_path.as_str()),
+    )
+    .unwrap();
+}
+
+async fn complete_delegated_project_run(
+    runtime: &Runtime,
+    directory: &tempfile::TempDir,
+    project: hull_core::ProjectId,
+    lead: hull_core::SeatId,
+    task: hull_core::TaskId,
+) {
+    let snapshot = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if let Ok(snapshot) = runtime.work_snapshot(project, task, 8).await {
+                break snapshot;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("host delegation should create project work");
+    let artifact = snapshot
+        .execution_input
+        .as_ref()
+        .expect("delegated work should pin its execution input")
+        .artifact
+        .clone();
+    let bytes = std::fs::read(
+        directory
+            .path()
+            .join("artifacts")
+            .join(artifact.path.as_str()),
+    )
+    .unwrap();
+    let input: crate::WorkExecutionInputV1 = serde_json::from_slice(&bytes).unwrap();
+    runtime
+        .generate_with_seat_model_selection(
+            hull_core::RunId::new(),
+            hull_core::AttemptId::new(),
+            task,
+            hull_core::Scope::new(project, None, None).unwrap(),
+            lead,
+            input.messages,
+            Some(128),
+            None,
+        )
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
-async fn host_delegation_registers_one_tool_and_records_user_attributed_work() {
+async fn host_delegation_returns_lead_reply_despite_unrelated_missing_input() {
     let directory = tempfile::tempdir().unwrap();
     let project = hull_core::ProjectId::new();
     let lead = hull_core::SeatId::new();
@@ -272,17 +416,32 @@ async fn host_delegation_registers_one_tool_and_records_user_attributed_work() {
         .unwrap();
     drop(store);
 
-    let (runtime, calls, registered_tools) =
-        host_delegation_fixture(&directory, delegate_tool_events(false));
+    let (runtime, calls, registered_tools) = host_delegation_fixture_with_project_events(
+        &directory,
+        delegate_tool_events(false),
+        Some(vec![
+            ProviderEvent::TextDelta("Release readiness is sound.".into()),
+            ProviderEvent::Completed,
+        ]),
+    );
+    leave_missing_lead_history_input(&runtime, &directory, project, lead).await;
     let command_id = CommandId::new();
-    let submission = runtime
-        .send_host_conversation_message(
-            command_id,
-            "Could you ask the lead of Atlas Project to review release readiness?".into(),
-            CancellationToken::new(),
-        )
-        .await
-        .unwrap();
+    let send_runtime = runtime.clone();
+    let send = tokio::spawn(async move {
+        send_runtime
+            .send_host_conversation_message(
+                command_id,
+                "Could you ask the lead of Atlas Project to review release readiness?".into(),
+                CancellationToken::new(),
+            )
+            .await
+    });
+    let task = hull_core::TaskId::from_uuid(uuid::Uuid::new_v5(
+        &command_id.as_uuid(),
+        b"host-delegated-project-work",
+    ));
+    complete_delegated_project_run(&runtime, &directory, project, lead, task).await;
+    let submission = send.await.unwrap().unwrap();
 
     assert_eq!(submission.turn.state, HostConversationTurnState::Completed);
     assert!(
@@ -291,9 +450,9 @@ async fn host_delegation_registers_one_tool_and_records_user_attributed_work() {
             .assistant_text
             .as_deref()
             .unwrap()
-            .contains("Recorded task \"Review release readiness\" for the lead of Atlas Project")
+            .contains("Release readiness is sound.")
     );
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
     {
         let tools = registered_tools.lock().unwrap();
         assert_eq!(tools.len(), 1);
@@ -500,6 +659,7 @@ async fn no_tool_route_sanitizes_false_delegation_claim_before_streaming() {
                 ProviderEvent::TextDelta("gated the review.".into()),
                 ProviderEvent::Completed,
             ],
+            project_events: None,
         }),
     );
     let mut stream_events = runtime.subscribe_host_conversation();
