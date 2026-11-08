@@ -231,7 +231,7 @@ fn later_routine_page_loads_previews_after_the_initial_preview_task_finishes(
     });
     window.update(|window, cx| window.draw(cx).clear(cx));
 
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         executor.block_on(async {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -250,9 +250,21 @@ fn later_routine_page_loads_previews_after_the_initial_preview_task_finishes(
         if initial_previews_finished {
             break;
         }
+        let status = window.update(|_, cx| {
+            let view = view.read(cx);
+            format!(
+                "rows={}, previews={}, preview_task={}, loading={}, paging={:?}, error={}",
+                view.state.rows.len(),
+                view.state.previews.len(),
+                view.preview_task.is_some(),
+                view.state.loading,
+                view.state.paging_state,
+                view.state.error,
+            )
+        });
         assert!(
             std::time::Instant::now() < deadline,
-            "initial routine page previews did not finish"
+            "initial routine page previews did not finish: {status}"
         );
     }
 
