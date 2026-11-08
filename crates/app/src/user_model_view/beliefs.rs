@@ -224,19 +224,31 @@ impl UserModelView {
             .when(focused, |this| {
                 this.shadow(vec![keyboard_focus_ring(theme)])
             });
-        if let Some(episode) = row_id
+        if let Some(correction_form) = self.render_belief_correction_form(&row_id, theme, cx) {
+            row = row.child(correction_form);
+        }
+        row.into_any_element()
+    }
+
+    fn render_belief_correction_form(
+        &self,
+        row_id: &BeliefRowId,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let episode = row_id
             .primary_evidence()
-            .filter(|_| correction_form_belongs_to_belief(self.correcting.as_ref(), &row_id))
-        {
-            row = row.child(self.render_correction_form(
+            .filter(|_| correction_form_belongs_to_belief(self.correcting.as_ref(), row_id))?;
+        Some(
+            self.render_correction_form(
                 "cancel-belief-correction",
                 "save-belief-correction",
                 episode,
                 theme,
                 cx,
-            ));
-        }
-        row.into_any_element()
+            )
+            .into_any_element(),
+        )
     }
 
     fn render_belief_menu(
