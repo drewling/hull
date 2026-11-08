@@ -1,10 +1,8 @@
 use crate::{Store, StoreError};
 use hull_core::CommandId;
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
 pub const MAX_HOST_CONVERSATION_TEXT_BYTES: usize = 64 * 1024;
-
-type PersistedAdmission = (String, Option<String>, String, Option<String>);
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct HostConversationDraft {
@@ -119,25 +117,10 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let prior: Option<PersistedAdmission> = transaction
-                .query_row(
-                    "SELECT user_text,assistant_text,state,failure
-                           FROM host_conversation_turns WHERE command_id=?1",
-                    [command_id.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-                )
-                .optional()?;
-            if let Some((prior_text, assistant_text, state, failure)) = prior {
-                if prior_text != user_text {
+            if let Some(turn) = load_turn(&transaction, command_id)? {
+                if turn.user_text != user_text {
                     return Err(StoreError::CommandPayloadConflict);
                 }
-                let turn = HostConversationTurn {
-                    command_id,
-                    user_text: prior_text,
-                    assistant_text,
-                    state: parse_state(&state)?,
-                    failure,
-                };
                 transaction.commit()?;
                 return Ok((turn, false));
             }
@@ -185,25 +168,10 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let prior: Option<PersistedAdmission> = transaction
-                .query_row(
-                    "SELECT user_text,assistant_text,state,failure
-                           FROM host_conversation_turns WHERE command_id=?1",
-                    [command_id.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-                )
-                .optional()?;
-            if let Some((prior_text, assistant_text, state, prior_failure)) = prior {
-                if prior_text != user_text {
+            if let Some(turn) = load_turn(&transaction, command_id)? {
+                if turn.user_text != user_text {
                     return Err(StoreError::CommandPayloadConflict);
                 }
-                let turn = HostConversationTurn {
-                    command_id,
-                    user_text: prior_text,
-                    assistant_text,
-                    state: parse_state(&state)?,
-                    failure: prior_failure,
-                };
                 transaction.commit()?;
                 return Ok(HostConversationTurnRecovery::Existing(turn));
             }
@@ -379,6 +347,32 @@ impl Store {
             .collect()
         })
     }
+}
+
+fn load_turn(
+    transaction: &Transaction<'_>,
+    command_id: CommandId,
+) -> Result<Option<HostConversationTurn>, StoreError> {
+    let prior: Option<(String, Option<String>, String, Option<String>)> = transaction
+        .query_row(
+            "SELECT user_text,assistant_text,state,failure
+                   FROM host_conversation_turns WHERE command_id=?1",
+            [command_id.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()?;
+
+    prior
+        .map(|(user_text, assistant_text, state, failure)| {
+            Ok(HostConversationTurn {
+                command_id,
+                user_text,
+                assistant_text,
+                state: parse_state(&state)?,
+                failure,
+            })
+        })
+        .transpose()
 }
 
 fn validate_text(value: &str) -> Result<String, StoreError> {
