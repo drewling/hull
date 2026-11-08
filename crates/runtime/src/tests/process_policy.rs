@@ -228,19 +228,20 @@ async fn project_shell_runs_pwd_and_relative_paths_from_saved_seat_directory() {
         .unwrap();
     create_test_seat(&runtime, project, seat).await;
     let working_directory = ProjectRelativePath::new("nested").unwrap();
-    runtime
-        .store_call(move |store| {
-            store.set_seat_working_directory(
-                CommandId::new(),
-                project,
-                seat,
-                0,
-                Some(working_directory),
-            )?;
-            Ok(())
-        })
-        .await
+    // Seed a saved preference without introducing a user-scoped Store write path.
+    let connection = rusqlite::Connection::open(data_dir.path().join("store.sqlite")).unwrap();
+    let changed = connection
+        .execute(
+            "UPDATE seats SET working_directory_path=?3,working_directory_revision=1
+             WHERE project_id=?1 AND id=?2",
+            rusqlite::params![
+                project.to_string(),
+                seat.to_string(),
+                working_directory.as_str()
+            ],
+        )
         .unwrap();
+    assert_eq!(changed, 1);
     runtime
         .submit(RuntimeCommand::CreateTask {
             command_id: CommandId::new(),
