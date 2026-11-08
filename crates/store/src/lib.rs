@@ -514,7 +514,6 @@ pub struct WakeIntent {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct LifecyclePreconditions {
     pub expected_snapshot_cursor: EventCursor,
-    pub expected_control_revision: u64,
     pub now: Timestamp,
 }
 

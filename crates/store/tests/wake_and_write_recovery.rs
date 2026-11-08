@@ -163,7 +163,6 @@ fn checked_dormancy_rechecks_snapshot_cursor_and_live_blockers() {
     let snapshot = store.startup_snapshot(project, 100).unwrap();
     let guard = LifecyclePreconditions {
         expected_snapshot_cursor: snapshot.cursor,
-        expected_control_revision: 0,
         now: Timestamp::now(),
     };
     assert!(matches!(
@@ -205,7 +204,6 @@ fn checked_dormancy_rechecks_snapshot_cursor_and_live_blockers() {
             source_revision(),
             LifecyclePreconditions {
                 expected_snapshot_cursor: snapshot.cursor,
-                expected_control_revision: 0,
                 now: Timestamp::now(),
             },
         ),
@@ -239,25 +237,6 @@ fn checked_dormancy_rechecks_snapshot_cursor_and_live_blockers() {
             source_revision(),
             LifecyclePreconditions {
                 expected_snapshot_cursor: control_snapshot.cursor,
-                expected_control_revision: 0,
-                now: Timestamp::now(),
-            },
-        ),
-        Err(StoreError::RevisionConflict)
-    ));
-    assert!(matches!(
-        super::test_set_seat_lifecycle_checked(
-            &store,
-            CommandId::new(),
-            project,
-            seat,
-            1,
-            SeatLifecycleState::Dormant,
-            Timestamp::now(),
-            source_revision(),
-            LifecyclePreconditions {
-                expected_snapshot_cursor: control_snapshot.cursor,
-                expected_control_revision: 1,
                 now: Timestamp::now(),
             },
         ),
@@ -277,7 +256,6 @@ fn checked_dormancy_rechecks_snapshot_cursor_and_live_blockers() {
         source_revision(),
         LifecyclePreconditions {
             expected_snapshot_cursor: current.cursor,
-            expected_control_revision: 2,
             now: Timestamp::now(),
         },
     )
@@ -353,7 +331,6 @@ fn only_due_retry_wakes_block_dormancy() {
         source_revision(),
         LifecyclePreconditions {
             expected_snapshot_cursor: snapshot.cursor,
-            expected_control_revision: 0,
             now: Timestamp::now(),
         },
     )
@@ -371,7 +348,6 @@ fn only_due_retry_wakes_block_dormancy() {
         source_revision(),
         LifecyclePreconditions {
             expected_snapshot_cursor: snapshot.cursor,
-            expected_control_revision: 0,
             now: Timestamp::now(),
         },
     )
@@ -399,7 +375,6 @@ fn only_due_retry_wakes_block_dormancy() {
             source_revision(),
             LifecyclePreconditions {
                 expected_snapshot_cursor: snapshot.cursor,
-                expected_control_revision: 0,
                 now: Timestamp::now(),
             },
         ),
