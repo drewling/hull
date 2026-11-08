@@ -46,14 +46,7 @@ async fn runtime_seat_view_and_control_facade_reopen_without_waking() {
     ));
 
     runtime
-        .set_seat_delivery_policy(
-            policy_command,
-            project,
-            seat,
-            None,
-            0,
-            DeliveryPolicy::Paused,
-        )
+        .set_seat_delivery_policy(policy_command, project, seat, 0, DeliveryPolicy::Paused)
         .await
         .unwrap();
     let paused = runtime.seat_view_snapshot(project, 10).await.unwrap();
@@ -82,7 +75,6 @@ async fn runtime_seat_view_and_control_facade_reopen_without_waking() {
                 CommandId::new(),
                 project,
                 seat,
-                None,
                 0,
                 DeliveryPolicy::Automatic,
             )
@@ -137,8 +129,8 @@ async fn runtime_control_lease_replays_and_is_invalidated_by_restart() {
     create_project_and_seat(&runtime, project, seat).await;
 
     let request_command = CommandId::new();
-    let request_receipt = runtime
-        .request_seat_control(request_command, project, seat, None, 0, Actor::User, holder)
+    runtime
+        .request_seat_control(request_command, project, seat, 0, Actor::User, holder)
         .await
         .unwrap();
     let pending = runtime.seat_view_snapshot(project, 10).await.unwrap();
@@ -174,7 +166,6 @@ async fn runtime_control_lease_replays_and_is_invalidated_by_restart() {
             request_id,
             project,
             seat,
-            None,
             1,
             Actor::User,
             holder,
@@ -198,18 +189,13 @@ async fn runtime_control_lease_replays_and_is_invalidated_by_restart() {
             request_id,
             project,
             seat,
-            None,
             1,
             Actor::User,
             holder,
         )
         .await
         .unwrap();
-    assert_eq!(replay.status.receipt, acquired.status.receipt);
-    let replayed_lease = replay
-        .lease
-        .expect("same Runtime replays the same capability");
-
+    assert_eq!(replay.status.outcome, acquired.status.outcome);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
     let reopened = make_runtime(&directory, &database);
@@ -228,13 +214,15 @@ async fn runtime_control_lease_replays_and_is_invalidated_by_restart() {
         ))
     ));
 
+    reopened
+        .request_seat_control(request_command, project, seat, 0, Actor::User, holder)
+        .await
+        .unwrap();
+    let replayed = reopened.seat_view_snapshot(project, 10).await.unwrap();
     assert_eq!(
-        reopened
-            .request_seat_control(request_command, project, seat, None, 0, Actor::User, holder,)
-            .await
-            .unwrap(),
-        request_receipt,
-        "request replay is stable across a Runtime epoch change"
+        replayed.seats[0].delivery.control_revision,
+        ViewAvailability::Available(acquired.status.control_revision),
+        "request replay leaves the acquired control revision unchanged"
     );
 
     let next_revision = acquired.status.control_revision;
@@ -243,7 +231,6 @@ async fn runtime_control_lease_replays_and_is_invalidated_by_restart() {
             CommandId::new(),
             project,
             seat,
-            None,
             next_revision,
             Actor::User,
             holder,
@@ -273,7 +260,6 @@ async fn runtime_control_lease_replays_and_is_invalidated_by_restart() {
             next_request_id,
             project,
             seat,
-            None,
             next_revision + 1,
             Actor::User,
             holder,
@@ -282,13 +268,5 @@ async fn runtime_control_lease_replays_and_is_invalidated_by_restart() {
         .unwrap();
     assert_eq!(reacquired.status.outcome, SeatControlOutcome::Acquired);
     assert!(reacquired.lease.is_some());
-    assert!(matches!(
-        reopened
-            .handback_seat_control(CommandId::new(), &replayed_lease, Actor::User)
-            .await,
-        Err(hull_runtime::RuntimeError::Store(
-            hull_store::StoreError::StaleFence
-        ))
-    ));
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }

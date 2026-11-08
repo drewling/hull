@@ -56,11 +56,7 @@ impl Store {
                 )?
             };
             transaction.commit()?;
-            Ok(EnsureNativeSeatReceipt {
-                command_id: input.command_id,
-                seat,
-                created,
-            })
+            Ok(EnsureNativeSeatReceipt { seat, created })
         })
     }
 }
@@ -181,7 +177,6 @@ mod tests {
             "Store did not reach SQLite writer contention"
         );
 
-        assert_eq!(receipt.command_id, command_id);
         assert_eq!(receipt.seat, candidate);
         assert!(receipt.created);
         assert_eq!(

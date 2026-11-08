@@ -230,9 +230,6 @@ async fn cli_source_answer_keeps_search_and_fetch_links_after_runtime_restart() 
         .into_iter()
         .find(|view| view.seat == seat)
         .unwrap();
-    let ViewAvailability::Available(generation) = seat_view.generation else {
-        panic!("new seat has a known generation");
-    };
     let ViewAvailability::Available(control_revision) = seat_view.delivery.control_revision else {
         panic!("new seat has a known delivery revision");
     };
@@ -241,7 +238,6 @@ async fn cli_source_answer_keeps_search_and_fetch_links_after_runtime_restart() 
             CommandId::new(),
             project,
             seat,
-            generation,
             control_revision,
             DeliveryPolicy::Automatic,
         )

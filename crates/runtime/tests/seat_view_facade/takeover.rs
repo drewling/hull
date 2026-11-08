@@ -71,19 +71,11 @@ async fn runtime_takeover_does_not_issue_lease_until_active_generate_drains() {
     let holder = ControlHolderId::new();
     let request = CommandId::new();
     let snapshot = runtime.seat_view_snapshot(project, 10).await.unwrap();
-    let ViewAvailability::Available(Some(active_generation)) = snapshot.seats[0].generation else {
+    let ViewAvailability::Available(Some(_)) = &snapshot.seats[0].generation else {
         panic!("active run should have a generation token");
     };
     runtime
-        .request_seat_control(
-            request,
-            project,
-            seat,
-            Some(active_generation),
-            0,
-            Actor::User,
-            holder,
-        )
+        .request_seat_control(request, project, seat, 0, Actor::User, holder)
         .await
         .unwrap();
     let blocked = runtime
@@ -92,7 +84,6 @@ async fn runtime_takeover_does_not_issue_lease_until_active_generate_drains() {
             request,
             project,
             seat,
-            Some(active_generation),
             1,
             Actor::User,
             holder,
@@ -129,7 +120,6 @@ async fn runtime_takeover_does_not_issue_lease_until_active_generate_drains() {
             next_request,
             project,
             seat,
-            None,
             blocked.status.control_revision,
             Actor::User,
             holder,
@@ -159,7 +149,6 @@ async fn runtime_takeover_does_not_issue_lease_until_active_generate_drains() {
             request_id,
             project,
             seat,
-            None,
             blocked.status.control_revision + 1,
             Actor::User,
             holder,
