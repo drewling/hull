@@ -155,7 +155,7 @@ pub use seat_model::{SeatModelRouteStatus, SeatModelSelectionView, SeatModelUnav
 pub use seat_view::{
     ControlLease, DeliverSeatMessageInput, EnsureNativeSeatForStart, SeatControlAcquisition,
     SeatMessageDelivery, SeatMessageExecution, SeatTranscriptRun, TranscriptContentPage,
-    TranscriptMessageBlock,
+    TranscriptMessageBlock, transcript_blocks_without_repeated_hook_configuration_diagnostics,
 };
 pub use tool_activity::{
     ToolActivityPhase, ToolActivitySnapshot, ToolActivitySubscription, ToolCallActivityEvent,
