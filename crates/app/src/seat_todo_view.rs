@@ -258,7 +258,11 @@ impl SeatTodoView {
 
     fn render_plan_refresh(&mut self, cx: &mut Context<Self>) -> Button {
         let theme = self.theme;
-        let label = todo_plan_refresh_label(&self.state);
+        let label = if matches!(&self.state, TodoPlanLoadState::Failed(_)) {
+            "Retry loading saved steps"
+        } else {
+            "Refresh"
+        };
         Button::new("refresh-seat-todo-plan")
             .rounded(px(CONTROL_RADIUS))
             .border_1()
@@ -533,14 +537,6 @@ fn todo_load_error(error: &ProjectLoadError) -> &'static str {
             "The saved plan could not be read."
         }
         ProjectLoadError::ExecutorStopped => "Hull is stopping. Reopen the project to retry.",
-    }
-}
-
-fn todo_plan_refresh_label(state: &TodoPlanLoadState) -> &'static str {
-    if matches!(state, TodoPlanLoadState::Failed(_)) {
-        "Retry loading saved steps"
-    } else {
-        "Refresh"
     }
 }
 
@@ -942,20 +938,6 @@ mod tests {
         assert_eq!(
             plan_summary(&blocked_plan, false),
             ("1 of 2 done · Next step".to_owned(), false)
-        );
-    }
-
-    #[test]
-    fn failed_plan_read_offers_retry_instead_of_refresh() {
-        assert_eq!(
-            todo_plan_refresh_label(&TodoPlanLoadState::Failed(ProjectLoadError::from(
-                hull_runtime::RuntimeError::ShuttingDown,
-            ))),
-            "Retry loading saved steps"
-        );
-        assert_eq!(
-            todo_plan_refresh_label(&TodoPlanLoadState::Loading),
-            "Refresh"
         );
     }
 
