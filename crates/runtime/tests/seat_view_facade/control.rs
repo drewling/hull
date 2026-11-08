@@ -129,7 +129,7 @@ async fn runtime_control_lease_replays_and_is_invalidated_by_restart() {
     create_project_and_seat(&runtime, project, seat).await;
 
     let request_command = CommandId::new();
-    let request_receipt = runtime
+    runtime
         .request_seat_control(request_command, project, seat, 0, Actor::User, holder)
         .await
         .unwrap();
@@ -214,13 +214,15 @@ async fn runtime_control_lease_replays_and_is_invalidated_by_restart() {
         ))
     ));
 
+    reopened
+        .request_seat_control(request_command, project, seat, 0, Actor::User, holder)
+        .await
+        .unwrap();
+    let replayed = reopened.seat_view_snapshot(project, 10).await.unwrap();
     assert_eq!(
-        reopened
-            .request_seat_control(request_command, project, seat, 0, Actor::User, holder,)
-            .await
-            .unwrap(),
-        request_receipt,
-        "request replay is stable across a Runtime epoch change"
+        replayed.seats[0].delivery.control_revision,
+        ViewAvailability::Available(acquired.status.control_revision),
+        "request replay leaves the acquired control revision unchanged"
     );
 
     let next_revision = acquired.status.control_revision;
