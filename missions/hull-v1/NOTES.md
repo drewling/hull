@@ -12,7 +12,6 @@ Follow [mission PROGRESS](PROGRESS.md): Slice 14 is first, then open V1 acceptan
 
 - Hull mark is still missing from some empty states, splash and sign-in callback; add it when those surfaces are next touched, with a screenshot. Owner: ui-impl, UI.
 - Remove the empty top gutter from captured Hull windows. Follow-up to `77c972fd2`. Owner: ui-impl, UI.
-- Portable import notice #838: align the notice with the content column or use a flush banner; make Dismiss a compact right-aligned ghost button. Only light mode was reviewed. UI.
 - Hull chat: align example chevrons, capture hover/focus, and add inline Settings recovery for no-provider errors. Existing empty/failed-state review is not proof of a real reply. Owner: core-impl-3, UI.
 - Shortcuts #672: native-window confirmation of click-away cancellation remains pending; the rendered GPUI regression covers the pointer path. Owner: ui-impl-2, UI.
 - Consider an optional chevron on the Learned evidence Show all control (#846). Owner: ui-impl-2, UI.
