@@ -484,6 +484,23 @@ impl ToolRegistration {
         }
     }
 
+    /// Registers the current project's active-work projection for its designated lead.
+    #[must_use]
+    pub fn project_list_active_work(project: ProjectId) -> Self {
+        Self {
+            backend: ToolBackend::ProjectListActiveWork { project },
+            schema: schema(
+                "project.list_active_work",
+                serde_json::json!({
+                    "type": "object",
+                    "properties": {},
+                    "required": [],
+                    "additionalProperties": false
+                }),
+            ),
+        }
+    }
+
     /// Registers the current project's mission and slice tree for its lead.
     #[must_use]
     pub fn project_list_missions(project: ProjectId) -> Self {
