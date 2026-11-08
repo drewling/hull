@@ -2,21 +2,33 @@
 
 use super::{HookExecutionSpec, hooks};
 use crate::{Runtime, RuntimeError};
-use hull_core::{AttemptId, ContentBlock, Message, MessageId, Role, RunContext};
+use hull_core::{AttemptId, ContentBlock, ContentHash, Message, MessageId, Role, RunContext};
+use std::collections::HashMap;
 use tokio_util::sync::CancellationToken;
 
+/// A transient summary failure can fall back to the unchanged request, which may then retry
+/// compaction for the same prefix. Reuse settled hook context so user side effects run once.
 #[derive(Default)]
-pub(crate) struct AutomaticCompactionHooks;
+pub(crate) struct AutomaticCompactionHooks {
+    contexts: HashMap<ContentHash, Option<String>>,
+}
 
 impl AutomaticCompactionHooks {
     #[allow(clippy::too_many_lines)]
     pub(crate) async fn prepare(
-        &self,
+        &mut self,
         runtime: &Runtime,
         context: &RunContext,
         attempt: AttemptId,
+        source: &[Message],
         cancellation: CancellationToken,
     ) -> Result<Option<String>, RuntimeError> {
+        let source_hash = ContentHash::sha256(
+            &serde_json::to_vec(source).map_err(|_| RuntimeError::CommandPayloadEncoding)?,
+        );
+        if let Some(context) = self.contexts.get(&source_hash) {
+            return Ok(context.clone());
+        }
         let Some(paths) = runtime.hook_paths_for_project(context.scope.project()) else {
             return Ok(None);
         };
@@ -95,6 +107,7 @@ impl AutomaticCompactionHooks {
         }
         let guidance = (!guidance.is_empty()).then_some(guidance);
         if !invoked {
+            self.contexts.insert(source_hash, None);
             return Ok(None);
         }
         // The marker is display-only audit. It is not an authoritative prompt on later turns.
@@ -114,6 +127,7 @@ impl AutomaticCompactionHooks {
         runtime
             .persist_transcript(context.run, attempt, marker)
             .await?;
+        self.contexts.insert(source_hash, guidance.clone());
         Ok(guidance)
     }
 }
