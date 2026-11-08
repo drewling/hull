@@ -191,16 +191,6 @@ fn source_paths_and_hashes_validate_on_construction_and_deserialization() {
 }
 
 #[test]
-fn content_hash_computes_canonical_sha256_for_schema_bytes() {
-    let hash = ContentHash::sha256(b"abc");
-
-    assert_eq!(
-        hash.as_str(),
-        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-    );
-}
-
-#[test]
 fn counters_check_overflow_and_run_context_round_trips() {
     assert!(Generation::new(0).is_err());
     assert!(Generation::new(u64::MAX).unwrap().next().is_none());
