@@ -52,6 +52,26 @@ fn contains_operator_instructions(request: &ProviderRequest) -> bool {
     })
 }
 
+fn has_team_schema(request: &ProviderRequest) -> bool {
+    request.tools().iter().any(|tool| {
+        matches!(
+            tool.name.as_str(),
+            "project.create_pod"
+                | "project.rename_pod"
+                | "project.rename_seat"
+                | "project.set_seat_pod"
+                | "project.delegate_work"
+                | "project.list_seats"
+                | "project.list_active_work"
+                | "project.list_missions"
+                | "project.create_mission"
+                | "project.create_seat"
+                | "project.create_slice"
+                | "project.read_seat_plan"
+        )
+    })
+}
+
 impl Provider for TeamCompositionProvider {
     fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
         [Capability::Streaming, Capability::ToolCalls]
@@ -104,23 +124,7 @@ impl Provider for TeamCompositionProvider {
                 .map_err(|_| ProviderError::Transient)?
                 .push((run_owners, snapshot.seats));
 
-            if request.tools().iter().any(|tool| {
-                matches!(
-                    tool.name.as_str(),
-                    "project.create_pod"
-                        | "project.rename_pod"
-                        | "project.rename_seat"
-                        | "project.set_seat_pod"
-                        | "project.delegate_work"
-                        | "project.list_seats"
-                        | "project.list_active_work"
-                        | "project.list_missions"
-                        | "project.create_mission"
-                        | "project.create_seat"
-                        | "project.create_slice"
-                        | "project.read_seat_plan"
-                )
-            }) {
+            if has_team_schema(&request) {
                 saw_team_schema.store(true, Ordering::SeqCst);
             }
             if request.messages().iter().any(|message| {
@@ -329,10 +333,6 @@ fn tool_response(
         )
     } else {
         match invocation {
-            1 => (
-                "project.read_seat_plan",
-                serde_json::json!({"seat_id": seat.to_string()}),
-            ),
             2 => (
                 "project.create_mission",
                 serde_json::json!({
