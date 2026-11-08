@@ -1,6 +1,8 @@
 use super::*;
 use hull_core::{MissionId, SliceId};
 
+#[path = "team_composition/active_work.rs"]
+mod active_work;
 #[path = "team_composition/create_seat_instructions.rs"]
 mod create_seat_instructions;
 #[path = "team_composition/lead_capabilities.rs"]
@@ -25,6 +27,7 @@ struct TeamCompositionProvider {
     seat: SeatId,
     other_project_seat: Option<SeatId>,
     worker_lookup_missions: bool,
+    worker_lookup_active_work: bool,
     worker_create_mission: bool,
     worker_create_seat: bool,
     create_seat_on_invocation: Option<usize>,
@@ -35,7 +38,10 @@ fn contains_operator_instructions(request: &ProviderRequest) -> bool {
         message.role() == hull_core::Role::System
             && message.content().iter().any(|block| {
                 matches!(block, ContentBlock::Text { text }
-                    if text.contains("project operator and staffing agent"))
+                    if text.contains("project operator and staffing agent")
+                        && text.contains("project.list_seats")
+                        && text.contains("project.list_active_work")
+                        && text.contains("not worker output"))
             })
     })
 }
@@ -65,6 +71,7 @@ impl Provider for TeamCompositionProvider {
         let saw_operator_prompt = self.saw_operator_prompt.clone();
         let other_project_seat = self.other_project_seat;
         let worker_lookup_missions = self.worker_lookup_missions;
+        let worker_lookup_active_work = self.worker_lookup_active_work;
         let worker_create_mission = self.worker_create_mission;
         let worker_create_seat = self.worker_create_seat;
         let create_seat_on_invocation = self.create_seat_on_invocation;
@@ -100,6 +107,7 @@ impl Provider for TeamCompositionProvider {
                         | "project.set_seat_pod"
                         | "project.delegate_work"
                         | "project.list_seats"
+                        | "project.list_active_work"
                         | "project.list_missions"
                         | "project.create_mission"
                         | "project.create_seat"
@@ -149,6 +157,7 @@ impl Provider for TeamCompositionProvider {
                 seat,
                 &request,
                 worker_lookup_missions,
+                worker_lookup_active_work,
                 worker_create_mission,
                 worker_create_seat,
                 create_seat_on_invocation,
@@ -263,6 +272,7 @@ fn tool_response(
     seat: SeatId,
     request: &ProviderRequest,
     worker_lookup_missions: bool,
+    worker_lookup_active_work: bool,
     worker_create_mission: bool,
     worker_create_seat: bool,
     create_seat_on_invocation: Option<usize>,
@@ -306,6 +316,8 @@ fn tool_response(
         )
     } else if worker_turn && worker_lookup_missions {
         ("project.list_missions", serde_json::json!({}))
+    } else if worker_turn && worker_lookup_active_work {
+        ("project.list_active_work", serde_json::json!({}))
     } else if worker_turn {
         (
             "project.read_seat_plan",
@@ -395,6 +407,7 @@ fn team_tools(project: ProjectId) -> Vec<ToolRegistration> {
         ToolRegistration::project_set_seat_pod(project),
         ToolRegistration::project_delegate_work(project),
         ToolRegistration::project_list_seats(project),
+        ToolRegistration::project_list_active_work(project),
         ToolRegistration::project_list_missions(project),
         ToolRegistration::project_create_mission(project),
         ToolRegistration::project_create_slice(project),
