@@ -349,8 +349,9 @@ impl DecisionsView {
                     .accessibility_label(label.clone())
                     .min_h(px(CONTROL_HEIGHT))
                     .px_3()
+                    .py(px(spacing::XS))
                     .flex()
-                    .items_center()
+                    .items_start()
                     .gap(px(spacing::SM))
                     .when(index + 1 < choice_count, |row| {
                         row.border_b_1().border_color(theme.border)
