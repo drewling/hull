@@ -97,7 +97,6 @@ pub enum OccurrenceDisposition {
         covered: NominalRange,
         count: u64,
     },
-    Enqueued,
     Delivered,
     Running,
     Interrupted,
@@ -282,8 +281,7 @@ impl Occurrence {
             OccurrenceDisposition::Pending
             | OccurrenceDisposition::Held { .. }
             | OccurrenceDisposition::Skipped { .. }
-            | OccurrenceDisposition::Coalesced { .. }
-            | OccurrenceDisposition::Enqueued => {
+            | OccurrenceDisposition::Coalesced { .. } => {
                 self.delivered_at.is_none()
                     && self.started_at.is_none()
                     && self.finished_at.is_none()
@@ -571,7 +569,7 @@ mod tests {
                 zone_name: "America/New_York".to_owned(),
                 tzdata_revision: "2026e".to_owned(),
             },
-            OccurrenceDisposition::Enqueued,
+            OccurrenceDisposition::Pending,
         );
         invalid.task = Some(crate::TaskId::new());
         assert_eq!(invalid.validate(), Err(OccurrenceError::ResolutionBlocked));
