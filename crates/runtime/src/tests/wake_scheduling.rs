@@ -189,13 +189,10 @@ async fn busy_wake_stays_pending_before_unavailable_route_uses_current_route() {
         effort: None,
         max_output_tokens: Some(32),
     };
-    let busy_wake = runtime.dispatch_wake(dispatch(wake.clone())).await.unwrap();
+    let busy_wake = runtime.dispatch_wake(dispatch(wake.clone())).await;
     assert!(matches!(
         busy_wake,
-        WakeDispatchOutcome::Unavailable {
-            reason: WakeUnavailableReason::RouteUnavailable,
-            ..
-        }
+        Err(RuntimeError::Store(StoreError::OwnerBusy))
     ));
     assert_eq!(
         runtime
@@ -209,6 +206,7 @@ async fn busy_wake_stays_pending_before_unavailable_route_uses_current_route() {
 
     release.notify_one();
     blocker.await.unwrap().unwrap();
+
     let unavailable_wake = runtime.dispatch_wake(dispatch(wake.clone())).await.unwrap();
     assert!(matches!(
         unavailable_wake,
