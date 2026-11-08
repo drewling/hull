@@ -197,7 +197,11 @@ impl RoutinesView {
         cx.spawn(async move |this, cx| {
             let outcome = data.load_routines(selection, request, offset).await;
             let _ = this.update(cx, |view, cx| {
+                let page_loaded = outcome.result.is_ok();
                 if view.state.apply_more(outcome) {
+                    if page_loaded {
+                        view.load_missing_previews(cx);
+                    }
                     cx.notify();
                 }
             });

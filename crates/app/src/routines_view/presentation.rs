@@ -451,19 +451,17 @@ impl RoutinesView {
                         theme,
                     )),
             );
-        } else {
-            if !self.state.rows.is_empty() {
-                content = content.child(self.render_rows(compact, theme, cx));
-            }
+        } else if !self.state.rows.is_empty() {
+            content = content.child(self.render_rows(compact, theme, cx));
         }
         if self.state.next_offset.is_some() {
-            let control = if self.state.loading_more {
+            let control = if self.state.paging_state == super::RoutinePagingState::Loading {
                 loading_state("Loading more routines…", theme).into_any_element()
-            } else if self.state.paging_error {
+            } else if self.state.paging_state == super::RoutinePagingState::Error {
                 error_state(
                     "routines-page-retry",
                     "Couldn't load more routines.",
-                    self.state.loading_more,
+                    false,
                     cx.listener(|this, _, _, cx| this.load_more_routines(cx)),
                     theme,
                 )

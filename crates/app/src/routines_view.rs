@@ -40,7 +40,7 @@ use hull_runtime::{RoutineNextRunPreview, WorkSnapshot};
 
 use crate::components::{empty_state, error_state, loading_state};
 use crate::shell::runtime_data::ProjectLoadError;
-use crate::shell::runtime_data::routines::RoutinesViewState;
+use crate::shell::runtime_data::routines::{RoutinePagingState, RoutinesViewState};
 use crate::shell::runtime_data::{ProjectCommandError, ProjectSelection, RuntimeProjectData};
 use crate::{
     shell::AppShell,
