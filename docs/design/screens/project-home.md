@@ -61,6 +61,17 @@ As in ia.md. Section headers are small-caps muted with a count, 32 px between se
 
 **Fixtures and seed states.** "Pending" on every row and "Some scopes unavailable" are correct for a seed where nothing has started and scopes are unreadable, they are not a data-wide rule. The evidence fixture must show mixed statuses (running, waiting, failed) and at least one row with a scope, per Evidence, so a scorer can judge "what is stuck". Change the fixture, not the screen.
 
+## Mission and slice view
+
+Opened from a mission or slice row. It replaces the line "Scoped work items and decision details are not available yet." and keeps what is above it: Back to project, the title, "{n} waiting on you", the mission usage line, and for a mission its slices.
+
+- **Order.** Needs you first, then Active work, the same order as the project page. Both are filtered to this scope from the reads Project Home already loads. A mission includes its slices' work and decisions, and a slice only its own.
+- **Rows.** The same Needs you row (question, asking seat and wait time, ghost "Answer") and the same Active work row as above. No new row type. A Needs you row opens its decision. Active work rows stay inert until work detail ships, like the project page.
+- **Headings.** "Needs you · {n}" and "Active work · {n}", counts that match the rows. Each section uses the same preview and "Show all" rule as the project page. The count in the title line and the Needs you heading must agree.
+- **Empty.** Skip a section with nothing in it. When both are empty, one muted line: "Nothing running here yet." Never "Needs you · 0".
+- **Loading.** The title and Back stay, with skeleton rows in each section. **Failure.** "Couldn't load this mission" with a ghost small Retry, the same line inside a section if only that section failed. Keep the existing "This mission or slice is no longer available." when it was removed.
+- **Keyboard.** Back to project is the first Tab stop. J and K, Enter and Esc work as on the project page.
+
 ## Mobbin reference
 
 [Asana Web Screen](https://mobbin.com/screens/408774eb-3721-4758-8ae6-43add0febad9) shows a project overview with persistent project navigation, a title and status, project tabs, resource and milestone areas, and a separate activity timeline. Study how project identity and supporting context are grouped. Hull should keep its one-scroll, 880 px layout centered on active work and what is stuck. Do not copy Asana's portfolio and resource density or its activity-feed emphasis.
