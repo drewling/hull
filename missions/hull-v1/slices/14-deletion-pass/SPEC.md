@@ -14,7 +14,7 @@ Tayo's direction (2026-11-03): 50 to 100k lines can go without changing function
 
 ## Keep
 
-GOAL and GOAL-V2 capabilities. Basic send, save-draft, persist-across-restart and secret redaction, each with one test. Everything else is a candidate.
+GOAL and GOAL-V2 capabilities. Preserve send, draft, persistence and data-loss safety, and secret redaction with only the tests needed to protect them. Everything else is a candidate.
 
 Tayo's 6 Nov send-path goal remains: keep caller-created work and seat messages on the existing Runtime/Store Generate admission seams without adding a public API or persistence machinery. App seat chat uses `Runtime::deliver_seat_message`; work generation uses the existing Generate path. Store admission persists an admitted initial user turn directly as a transcript message; the obsolete test-only transcript-file reader and its error variants are removed. Messages sent while a seat is running wait in Runtime memory and are delivered on the next turn while the process remains running. This in-memory queue is accepted alpha behavior, not a deletion target or a promise of restart durability. Preserve human `ControlLease` semantics, policy CAS, send, draft, restart, and secret safety. See [seat view integration](../../../../docs/architecture/seat-view-ui.md).
 
@@ -133,21 +133,3 @@ Test for each module: what does the user lose if it goes, or is there a plain ve
 | 51 | Routine send: no `routine_send.rs`. `store/routine.rs` 1,137, `occurrence_admission` 658, `occurrence_input` 415, `routine/tests.rs` 1,305, app `send_routine_intent_to_lead` | Routines stay | Same as item 37. Run now and a scheduled run share one admit | ~2.2k | M | core-store-split |
 
 Item 43 is approved to remove execution-owner and persistent wake-claim machinery. Runtime owns the in-memory awake-seat set and starts empty after restart. Defer completed-outcome and startup simplification until after this and the receipt cuts. Item 41 still needs before/after `wc` and the kept send, restart-replay, and redaction tests named in its PR.
-
-### Keeping speculative machinery out
-
-Add one line under Rules in AGENTS.md. No gate, no review step, no polish reduction:
-
-> Write the plain version first. Add a lease, fence, journal, replay, cursor, hash, retry identity or second variant of an existing function only in the PR that fixes a failure you saw, and name that failure in the PR.
-
-Reviewers already read the diff, so they apply it by asking "what failed?" when they see such a name.
-
-## Test-cut guard (items 1 to 3 and any test removal)
-
-Delete a test only when its code is deleted or it asserts internal structure (ranking, stages, hashes, private helpers). Keep any test that sends a message, saves or loads a draft, replays after restart, or checks secret redaction. For each file you cut, list the kept tests of those kinds in the PR. Name-based cuts lost about 50 such tests before.
-
-Pruning rule for the big test files: tests assert behaviour and data, not markup, classes, layout or snapshots. Cut the ones that do.
-
-## Proof
-
-Each PR states lines removed (`git diff --shortstat`) and what it deleted. Merge bar is fmt, strict Clippy and existing tests on the PR head. Each owner keeps one test each for send, save-draft, restart persistence and redaction in the area it touches.
