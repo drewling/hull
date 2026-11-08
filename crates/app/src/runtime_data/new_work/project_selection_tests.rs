@@ -31,7 +31,7 @@ fn prompt_command_open_keeps_project_and_caret_after_prefill(test_cx: &mut gpui:
                 selected,
                 "Added project",
                 "review-diff",
-                "check scope",
+                "check 🧪",
                 window,
                 cx,
             );
@@ -39,12 +39,12 @@ fn prompt_command_open_keeps_project_and_caret_after_prefill(test_cx: &mut gpui:
             assert_eq!(composer.status.seat_selection.unwrap().project(), selected);
             let draft = composer.drafts.get(&selected).expect("selected draft exists");
             assert_eq!(draft.project, Some(selected));
-            assert_eq!(draft.ask, "/review-diff check scope");
+            assert_eq!(draft.ask, "/review-diff check 🧪");
             assert_eq!(
                 composer.editor.read(cx).cursor_position(),
                 Position {
                     line: 0,
-                    character: "/review-diff check scope".encode_utf16().count() as u32,
+                    character: "/review-diff check 🧪".chars().count() as u32,
                 }
             );
             assert_eq!(composer.drafts[&startup].ask, "Keep my original draft");
@@ -56,7 +56,7 @@ fn prompt_command_open_keeps_project_and_caret_after_prefill(test_cx: &mut gpui:
             assert_eq!(composer.status.selected_project, Some(startup));
             assert_eq!(composer.data.project(), startup);
             assert_eq!(composer.editor.read(cx).value().as_str(), "Keep my original draft");
-            assert_eq!(composer.drafts[&selected].ask, "/review-diff check scope");
+            assert_eq!(composer.drafts[&selected].ask, "/review-diff check 🧪");
         });
     });
 }
