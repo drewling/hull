@@ -306,7 +306,7 @@ async fn cli_slash_send_uses_runtime_discovery_and_keeps_the_original_message() 
 }
 
 #[tokio::test]
-async fn cli_seat_send_reports_malformed_command_definition_before_creating_task() {
+async fn cli_seat_send_reports_command_errors_before_creating_task() {
     let data_dir = tempfile::tempdir().unwrap();
     let workspace = tempfile::tempdir().unwrap();
     let command_path = workspace.path().join(".agents/commands/broken.md");
@@ -318,6 +318,7 @@ async fn cli_seat_send_reports_malformed_command_definition_before_creating_task
     .unwrap();
     let invalid_name_path = workspace.path().join(".agents/commands/Bad.md");
     fs::write(&invalid_name_path, "This command has an invalid filename.").unwrap();
+    fs::write(workspace.path().join(".agents/commands/say.md"), "Say $1.").unwrap();
     let (runtime, _) = open_runtime(data_dir.path()).await.unwrap();
     let project = ProjectId::new();
     runtime
@@ -367,6 +368,19 @@ async fn cli_seat_send_reports_malformed_command_definition_before_creating_task
     assert!(invalid_name_error.contains("/bad"));
     assert!(invalid_name_error.contains(&invalid_name_path.display().to_string()));
     assert!(invalid_name_error.contains("command filename must use lowercase letters"));
+    let missing_argument_error = seat_send_error(
+        &runtime,
+        project,
+        &data_dir.path().join("artifacts"),
+        &seat.to_string(),
+        "/say",
+    )
+    .await
+    .to_string();
+    assert_eq!(
+        missing_argument_error,
+        "command /say is missing required positional argument $1; supply values through $1 after the command"
+    );
     let unknown_error = seat_send_error(
         &runtime,
         project,
