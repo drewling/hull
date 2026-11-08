@@ -1123,6 +1123,54 @@ mod tests {
     }
 
     #[gpui::test]
+    fn returning_from_settings_restores_the_open_new_work_draft(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.executor().allow_parking();
+        test_cx.update(gpui_kit::init);
+        test_cx.update(|cx| cx.set_global(KeymapState::default()));
+        let (_root, _executor, data) = close_test_data();
+        let project = data.project();
+        let (harness, window) = close_test_harness(test_cx, &data);
+
+        window.update(|window, cx| {
+            let harness = harness.read(cx);
+            let shell = harness.shell.clone();
+            let composer = harness.composer.clone();
+            shell.update(cx, |shell, _| shell.new_work = Some(composer.clone()));
+            composer.update(cx, |composer, cx| {
+                composer.status.selected_project = Some(project);
+                composer.fill_example("Keep this draft", window, cx);
+            });
+            shell.update(cx, |shell, cx| {
+                shell.open_settings_from_interaction(window, cx);
+            });
+        });
+        window.run_until_parked();
+
+        window.update(|window, cx| {
+            let harness = harness.read(cx);
+            let shell = harness.shell.clone();
+            let composer = harness.composer.clone();
+            assert!(!composer.read(cx).is_open());
+            shell.update(cx, |shell, cx| {
+                assert!(shell.return_from_settings(window, cx));
+            });
+            composer.update(cx, |composer, cx| {
+                assert!(composer.is_open());
+                assert_eq!(composer.editor.read(cx).value(), "Keep this draft");
+                assert_eq!(
+                    composer
+                        .drafts
+                        .get(&project)
+                        .map(|draft| draft.ask.as_str()),
+                    Some("Keep this draft")
+                );
+            });
+        });
+    }
+
+    #[gpui::test]
     fn escape_closes_composer_and_restores_shell_focus(test_cx: &mut gpui::TestAppContext) {
         test_cx.update(gpui_kit::init);
         test_cx.update(|cx| cx.set_global(KeymapState::default()));
