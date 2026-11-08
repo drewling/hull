@@ -54,6 +54,10 @@ impl Store {
     }
 
     /// Renames a seat only while the verified run owner is the active project lead.
+    ///
+    /// # Errors
+    /// Returns an error if the run is not owned by the active project lead, the requested seat is
+    /// outside the project, the name is invalid, or persistence fails.
     pub fn rename_seat_for_lead(
         &self,
         input: RenameSeatInput,
