@@ -18,7 +18,7 @@ Status: active.
   - [x] Runtime: remove the unused owner-lease duration constants; keep seat-control request/acquire/release and `ControlLease` behavior.
 - [x] Runtime command results to unit (core-impl-3, PR #2208).
 - [x] Runtime routine creation confirmations reuse the persisted next run, skip a redundant second Store read, and preserve unavailable handling for disabled or missing schedules (core-impl, 2026-11-08). [SPEC](SPEC.md).
-- [x] Runtime web-search status derives `empty` versus `unavailable` from recorded route outcomes; removed the redundant route-usability counter without changing fallback behavior (core-impl, 2026-11-08). [SPEC](SPEC.md).
+- [x] Runtime web-search status derives `empty` versus `unavailable` from recorded route outcomes; removed the redundant route-usability counter and the provider-result normalization wrappers, with the shared normalizer preserving attribution and validation (core-impl, 2026-11-08). [SPEC](SPEC.md).
 - [x] Provider fallback history no longer carries the unused `AttemptId`; route selection consumes only route and failure, while Runtime keeps its exact attempt-ID guards. Core generation names were audited and retained where they represent human-control leases or run provenance (core-impl-2).
 - [x] Provider crate: removed the unused standalone retry/fallback decision API and cache-read savings helper/tests; Runtime fallback, route types, capability checks, Retry-After parsing and cost estimates remain (core-impl-3, 2026-11-08). [SPEC](SPEC.md).
 - [x] Runtime host-config startup and provider-connection paths derive route settings through one `HostProviderRoutes` conversion, removing duplicate helpers (core-runtime-split, PR #2230). [Slice 14 SPEC](SPEC.md).
