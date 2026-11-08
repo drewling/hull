@@ -6,7 +6,8 @@ use hull_core::{AttemptId, ContentBlock, ContentHash, Message, MessageId, Role, 
 use std::collections::HashMap;
 use tokio_util::sync::CancellationToken;
 
-/// A provider retry for an unchanged prefix reuses its settled hook context, not its effects.
+/// A transient summary failure can fall back to the unchanged request, which may then retry
+/// compaction for the same prefix. Reuse settled hook context so user side effects run once.
 #[derive(Default)]
 pub(crate) struct AutomaticCompactionHooks {
     contexts: HashMap<ContentHash, Option<String>>,
@@ -67,7 +68,6 @@ impl AutomaticCompactionHooks {
                         event_input: serde_json::json!({
                             "trigger": "auto",
                             "custom_instructions": null,
-                            "source_prefix_hash": source_hash.as_str(),
                         }),
                     },
                     cancellation.clone(),
@@ -118,7 +118,7 @@ impl AutomaticCompactionHooks {
                 text: format!(
                     "hull_hook.PreCompactContext: {}",
                     serde_json::json!({
-                        "trigger": "auto", "source_prefix_hash": source_hash.as_str(),
+                        "trigger": "auto",
                         "additional_context": guidance,
                     })
                 ),

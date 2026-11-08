@@ -105,14 +105,6 @@ pub enum RuntimeError {
     ContextCompactionUnavailable,
     #[error("Wait for the run to finish, then clear")]
     ContextClearWhileRunActive,
-    #[error("stored conversation checkpoint could not be verified")]
-    ContextCheckpointUnavailable,
-    #[error("stored conversation checkpoint could not be verified")]
-    ContextCheckpointUnavailableCause(#[source] Box<dyn std::error::Error + Send + Sync>),
-    #[error(
-        "stored conversation checkpoint lineage requires recovery; generation was not dispatched"
-    )]
-    ContextCheckpointRecoveryRequired,
     #[error("project instructions could not be read from the registered project root")]
     ContextSourceUnavailable,
     #[error("project instructions could not be read from the registered project root")]
