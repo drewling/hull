@@ -75,6 +75,7 @@ pub(crate) fn host_tool_registrations_with_user_root(
     tools.push(ToolRegistration::project_complete_work(project));
     tools.push(ToolRegistration::project_cancel_work(project));
     tools.push(ToolRegistration::project_list_seats(project));
+    tools.push(ToolRegistration::project_list_active_work(project));
     tools.push(ToolRegistration::project_list_missions(project));
     tools.push(ToolRegistration::project_create_mission(project));
     tools.push(ToolRegistration::project_create_slice(project));
@@ -273,6 +274,9 @@ pub(crate) enum ToolBackend {
     ProjectListSeats {
         project: ProjectId,
     },
+    ProjectListActiveWork {
+        project: ProjectId,
+    },
     ProjectListMissions {
         project: ProjectId,
     },
@@ -327,6 +331,7 @@ impl ToolBackend {
             | Self::ProjectUpdateLeadSeatInstructions { project, .. }
             | Self::ProjectDelegateWork { project }
             | Self::ProjectListSeats { project }
+            | Self::ProjectListActiveWork { project }
             | Self::ProjectListMissions { project }
             | Self::ProjectCreateMission { project }
             | Self::ProjectCreateSlice { project }
@@ -376,6 +381,7 @@ impl ToolRegistration {
             | ToolBackend::ProjectCompleteWork { project }
             | ToolBackend::ProjectCancelWork { project }
             | ToolBackend::ProjectListSeats { project }
+            | ToolBackend::ProjectListActiveWork { project }
             | ToolBackend::ProjectListMissions { project }
             | ToolBackend::ProjectCreateMission { project }
             | ToolBackend::ProjectCreateSlice { project }

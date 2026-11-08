@@ -2,26 +2,32 @@ use super::*;
 
 #[tokio::test]
 async fn worker_cannot_dispatch_project_seat_lookup() {
-    assert_worker_lookup_denied(false, false, false).await;
+    assert_worker_lookup_denied(false, false, false, false).await;
 }
 
 #[tokio::test]
 async fn worker_cannot_dispatch_project_mission_lookup() {
-    assert_worker_lookup_denied(true, false, false).await;
+    assert_worker_lookup_denied(true, false, false, false).await;
+}
+
+#[tokio::test]
+async fn worker_cannot_dispatch_project_active_work_lookup() {
+    assert_worker_lookup_denied(false, true, false, false).await;
 }
 
 #[tokio::test]
 async fn worker_cannot_dispatch_project_mission_creation() {
-    assert_worker_lookup_denied(false, true, false).await;
+    assert_worker_lookup_denied(false, false, true, false).await;
 }
 
 #[tokio::test]
 async fn worker_cannot_claim_lead_authority_in_prompt_or_arguments() {
-    assert_worker_lookup_denied(false, false, true).await;
+    assert_worker_lookup_denied(false, false, false, true).await;
 }
 
 async fn assert_worker_lookup_denied(
     worker_lookup_missions: bool,
+    worker_lookup_active_work: bool,
     worker_create_mission: bool,
     worker_create_seat: bool,
 ) {
@@ -64,6 +70,7 @@ async fn assert_worker_lookup_denied(
         seat: worker,
         other_project_seat: None,
         worker_lookup_missions,
+        worker_lookup_active_work,
         worker_create_mission,
         worker_create_seat,
         create_seat_on_invocation: None,

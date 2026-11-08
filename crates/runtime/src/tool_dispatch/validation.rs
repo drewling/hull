@@ -90,6 +90,7 @@ pub(super) fn validate_tool_backend(
     | ToolBackend::ProjectCompleteWork { project }
     | ToolBackend::ProjectCancelWork { project }
     | ToolBackend::ProjectListSeats { project }
+    | ToolBackend::ProjectListActiveWork { project }
     | ToolBackend::ProjectListMissions { project }
     | ToolBackend::ProjectCreateMission { project }
     | ToolBackend::ProjectCreateSlice { project }
@@ -150,6 +151,7 @@ pub(super) fn validate_tool_backend(
         | ToolBackend::ProjectCompleteWork { .. }
         | ToolBackend::ProjectCancelWork { .. }
         | ToolBackend::ProjectListSeats { .. }
+        | ToolBackend::ProjectListActiveWork { .. }
         | ToolBackend::ProjectListMissions { .. }
         | ToolBackend::ProjectCreateMission { .. }
         | ToolBackend::ProjectCreateSlice { .. }
