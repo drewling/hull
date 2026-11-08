@@ -283,7 +283,7 @@ async fn owner_correction_appends_explicit_evidence_without_rewriting_the_observ
     assert_stale_correction_revision_conflicts(
         &fixture,
         &original,
-        command_id,
+        CommandId::new(),
         ingested.state_revision,
     )
     .await;
