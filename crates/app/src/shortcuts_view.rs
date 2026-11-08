@@ -360,6 +360,7 @@ fn normalize_query(value: &str) -> String {
         .to_ascii_lowercase()
         .replace("command", "cmd")
         .replace(' ', "")
+        .replace('+', "")
 }
 
 pub(crate) fn reveal_file_in_file_manager(path: &std::path::Path) -> Result<(), String> {
@@ -937,6 +938,13 @@ fn render_shortcut_chip(
 #[cfg(test)]
 mod accessibility_tests {
     use super::*;
+
+    #[test]
+    fn shortcut_filter_matches_space_separated_command_keys() {
+        let shortcut = normalize_query("cmd+k");
+        let query = normalize_query("cmd k");
+        assert!(shortcut.contains(&query));
+    }
 
     #[test]
     fn interleaved_shortcut_bindings_share_one_ordered_section() {
