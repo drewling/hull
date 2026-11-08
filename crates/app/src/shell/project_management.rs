@@ -87,6 +87,11 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         if self.project_command_task.is_some() {
+            self.portable_import_notice = Some(PortableImportNotice {
+                message: "A project change is still in progress. Try opening this folder again when it finishes.".to_owned(),
+                choose_folder: false,
+            });
+            cx.notify();
             return;
         }
         let Some(data) = self.host_runtime_data() else {
