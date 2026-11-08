@@ -13,7 +13,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error if the project does not exist, the seat ID is already registered, the
-    /// role or optional purpose is invalid, or persistence fails.
+    /// role is invalid, or persistence fails.
     pub fn create_seat(
         &self,
         command_id: CommandId,
@@ -21,23 +21,6 @@ impl Store {
         seat: SeatId,
         name: &str,
         role: &str,
-    ) -> Result<CommitReceipt, StoreError> {
-        self.create_seat_with_purpose(command_id, project, seat, name, role, None)
-    }
-
-    /// Creates a durable project member with an optional reusable plain-text purpose.
-    ///
-    /// # Errors
-    /// Returns `ProjectNotFound`, `SeatAlreadyExists`, `InvalidSeatRole`,
-    /// `InvalidSeatPurpose`, or a storage error.
-    pub fn create_seat_with_purpose(
-        &self,
-        command_id: CommandId,
-        project: ProjectId,
-        seat: SeatId,
-        name: &str,
-        role: &str,
-        purpose: Option<&str>,
     ) -> Result<CommitReceipt, StoreError> {
         let created_at = Timestamp::now();
         self.with_connection(|connection| {
@@ -48,13 +31,6 @@ impl Store {
                 || role.chars().any(char::is_control)
             {
                 return Err(StoreError::InvalidSeatRole);
-            }
-            if purpose.is_some_and(|text| {
-                text.trim().is_empty()
-                    || text.len() > super::MAX_SEAT_PURPOSE_BYTES
-                    || text.contains('\0')
-            }) {
-                return Err(StoreError::InvalidSeatPurpose);
             }
             let project_exists: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
@@ -102,7 +78,6 @@ impl Store {
                     seat,
                     name: name.to_owned(),
                     role: role.to_owned(),
-                    purpose: purpose.map(str::to_owned),
                 },
             )?;
             let receipt = CommitReceipt {

@@ -247,17 +247,10 @@ pub enum DomainEvent {
         name: String,
         #[serde(default)]
         role: String,
-        #[serde(default)]
-        purpose: Option<String>,
     },
     SeatRenamed {
         seat: crate::SeatId,
         name: String,
-    },
-    SeatUpdated {
-        seat: crate::SeatId,
-        name: String,
-        purpose: String,
     },
     PodCreated {
         pod: crate::PodId,

@@ -351,17 +351,6 @@ impl Runtime {
                 self.create_seat(command_id, project, seat, name, role)
                     .await
             }
-            RuntimeCommand::CreateSeatWithPurpose {
-                command_id,
-                project,
-                seat,
-                name,
-                role,
-                purpose,
-            } => {
-                self.create_seat_with_purpose(command_id, project, seat, name, role, purpose)
-                    .await
-            }
             RuntimeCommand::CreatePod(_)
             | RuntimeCommand::RenamePod(_)
             | RuntimeCommand::RenameSeat(_)
@@ -525,21 +514,6 @@ impl Runtime {
     ) -> Result<CommitReceipt, RuntimeError> {
         self.store_call(move |store| store.create_seat(command_id, project, seat, &name, &role))
             .await
-    }
-
-    async fn create_seat_with_purpose(
-        &self,
-        command_id: CommandId,
-        project: ProjectId,
-        seat: hull_core::SeatId,
-        name: String,
-        role: String,
-        purpose: String,
-    ) -> Result<CommitReceipt, RuntimeError> {
-        self.store_call(move |store| {
-            store.create_seat_with_purpose(command_id, project, seat, &name, &role, Some(&purpose))
-        })
-        .await
     }
 
     async fn set_work_execution_input(

@@ -208,10 +208,9 @@ impl ToolRegistration {
                 "type": "object",
                 "properties": {
                     "name": {"type": "string"},
-                    "instructions": {"type": "string", "description": "Instructions sent as the new seat's first delegated message. They are separate from reusable seat purpose. Provide this or instructions_path, but not both."},
+                    "instructions": {"type": "string", "description": "Instructions sent as the new seat's first delegated message. They are not stored as a reusable prompt. Provide this or instructions_path, but not both."},
                     "instructions_path": {"type": "string", "description": "Project-relative file whose contents are sent as the new seat's first delegated message. Provide this or instructions, but not both."},
-                    "pod": {"type": ["string", "null"], "description": "Optional project pod for the new seat."},
-                    "purpose": {"type": "string", "description": "Optional reusable plain-text purpose stored on the seat and included in its generation prompts. It is separate from first-work instructions."}
+                    "pod": {"type": ["string", "null"], "description": "Optional project pod for the new seat."}
                 },
                 "required": ["name"],
                 "additionalProperties": false
@@ -324,8 +323,7 @@ impl ToolRegistration {
                 "type": "object",
                 "properties": {
                     "seat": {"type": "string"},
-                    "name": {"type": "string"},
-                    "purpose": {"type": "string", "description": "Optional reusable plain-text purpose. When provided, it replaces the current purpose; omit it to leave the current purpose unchanged."}
+                    "name": {"type": "string"}
                 },
                 "required": ["seat", "name"],
                 "additionalProperties": false

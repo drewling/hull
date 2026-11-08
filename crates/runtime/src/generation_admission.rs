@@ -60,33 +60,6 @@ async fn add_operator_instructions(
     Ok(())
 }
 
-async fn add_seat_purpose(
-    runtime: &Runtime,
-    input: &mut GenerateInnerInput,
-) -> Result<(), RuntimeError> {
-    let project = input.scope.project();
-    let seat = input.owner;
-    let record = runtime
-        .store_call(move |store| store.project_seat(project, seat))
-        .await?;
-    let Some(purpose) = record.purpose else {
-        return Ok(());
-    };
-
-    let identity = format!("{project}:{}:{}", input.owner, input.run);
-    input.messages.insert(
-        0,
-        Message::new(
-            stable_synthetic_message_id("seat-purpose", &identity),
-            Role::System,
-            vec![ContentBlock::Text {
-                text: format!("Reusable seat purpose:\n{purpose}"),
-            }],
-        ),
-    );
-    Ok(())
-}
-
 struct AdmissionState {
     admission: hull_store::GenerateAdmission,
     transcript_history: Vec<hull_core::Message>,
@@ -155,7 +128,6 @@ pub(super) async fn prepare(
     let authored_effort = input.effort;
     let authored_max_output_tokens = input.max_output_tokens;
     add_operator_instructions(runtime, &mut input).await?;
-    add_seat_purpose(runtime, &mut input).await?;
     let route_plan = input.route_plan.take();
     let wake_admission = input.wake_admission.take();
     let mut route_registry = input.route_registry.take();

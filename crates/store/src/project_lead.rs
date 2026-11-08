@@ -233,7 +233,6 @@ fn provision_lead(
                 seat: new_seat,
                 name: LEAD_NAME.to_owned(),
                 role: OPERATOR_ROLE.to_owned(),
-                purpose: None,
             },
         )?;
         transaction.execute(

@@ -39,7 +39,6 @@ struct CreateSeatArguments {
     instructions: Option<String>,
     instructions_path: Option<String>,
     pod: Option<PodId>,
-    purpose: Option<String>,
 }
 
 pub(super) async fn create_mission(
@@ -164,13 +163,6 @@ pub(super) async fn create_seat(
     if arguments.name.trim().is_empty() {
         return invalid_seat_arguments();
     }
-    if arguments.purpose.as_deref().is_some_and(|purpose| {
-        purpose.trim().is_empty()
-            || purpose.len() > hull_store::MAX_SEAT_PURPOSE_BYTES
-            || purpose.contains('\0')
-    }) {
-        return invalid_seat_arguments();
-    }
 
     let roster = match seat_creation_roster(
         runtime,
@@ -212,10 +204,15 @@ pub(super) async fn create_seat(
 
     let call_uuid = call.id().as_uuid();
     let seat = SeatId::from_uuid(call_uuid);
-    let purpose = arguments.purpose;
-    let create_seat_command =
-        seat_creation_command(call_uuid, project, seat, arguments.name, purpose.as_deref());
-    let created = runtime.submit_store_command(create_seat_command).await;
+    let created = runtime
+        .submit_store_command(RuntimeCommand::CreateSeat {
+            command_id: CommandId::from_uuid(call_uuid),
+            project,
+            seat,
+            name: arguments.name,
+            role: "worker".into(),
+        })
+        .await;
     if let Err(error) = created {
         return seat_command_failure(error);
     }
@@ -254,44 +251,9 @@ pub(super) async fn create_seat(
         Err(outcome) => return outcome,
     };
 
-    success(seat_creation_message(seat, task, purpose.is_some()))
-}
-
-fn seat_creation_command(
-    call_uuid: uuid::Uuid,
-    project: ProjectId,
-    seat: SeatId,
-    name: String,
-    purpose: Option<&str>,
-) -> RuntimeCommand {
-    match purpose {
-        Some(purpose) => RuntimeCommand::CreateSeatWithPurpose {
-            command_id: CommandId::from_uuid(call_uuid),
-            project,
-            seat,
-            name,
-            role: "worker".into(),
-            purpose: purpose.to_owned(),
-        },
-        None => RuntimeCommand::CreateSeat {
-            command_id: CommandId::from_uuid(call_uuid),
-            project,
-            seat,
-            name,
-            role: "worker".into(),
-        },
-    }
-}
-
-fn seat_creation_message(seat: SeatId, task: TaskId, has_purpose: bool) -> String {
-    let purpose_note = if has_purpose {
-        " Its reusable purpose will be included in future generation prompts."
-    } else {
-        ""
-    };
-    format!(
-        "Created seat {seat} and sent its instructions as the first message in work {task}.{purpose_note} The first-work instructions are separate from reusable seat purpose."
-    )
+    success(format!(
+        "Created seat {seat} and sent its instructions as the first message in work {task}. The instructions are not stored as a reusable prompt."
+    ))
 }
 
 async fn seat_creation_roster(
@@ -424,7 +386,6 @@ struct RenamePodArguments {
 struct RenameSeatArguments {
     seat: SeatId,
     name: String,
-    purpose: Option<String>,
 }
 
 pub(super) async fn create_pod(
@@ -576,7 +537,6 @@ pub(super) async fn rename_seat(
                 project,
                 seat,
                 name: arguments.name,
-                purpose: arguments.purpose,
                 actor: Actor::Seat(actor),
             },
             run,
@@ -584,7 +544,7 @@ pub(super) async fn rename_seat(
         )
         .await
     {
-        Ok(_) => success(format!("Updated seat {seat}.")),
+        Ok(_) => success(format!("Renamed seat {seat}.")),
         Err(error) => command_failure(error),
     }
 }

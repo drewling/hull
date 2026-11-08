@@ -360,11 +360,7 @@ fn tool_response(
             ),
             6 => (
                 "project.rename_seat",
-                serde_json::json!({
-                    "seat": seat.to_string(),
-                    "name": "Team Lead",
-                    "purpose": "Keep the team roster current."
-                }),
+                serde_json::json!({"seat": seat.to_string(), "name": "Team Lead"}),
             ),
             7 => (
                 "project.create_pod",
@@ -585,20 +581,6 @@ async fn assert_team_composition_outputs(
     assert_eq!(roster.seats[0].pod, None);
     assert_eq!(roster.seats.len(), 2);
     assert!(roster.seats.iter().any(|seat| seat.name == "Team Lead"));
-    let team_lead = roster
-        .seats
-        .iter()
-        .find(|seat| seat.name == "Team Lead")
-        .unwrap()
-        .id;
-    let team_lead_record = runtime
-        .store_call(move |store| store.project_seat(project, team_lead))
-        .await
-        .unwrap();
-    assert_eq!(
-        team_lead_record.purpose.as_deref(),
-        Some("Keep the team roster current.")
-    );
     let analyst = roster
         .seats
         .iter()
