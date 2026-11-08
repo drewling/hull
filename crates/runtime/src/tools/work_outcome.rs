@@ -1,6 +1,6 @@
 use super::{ToolBackend, ToolRegistration, schema};
 use crate::{CommandId, ContentBlock, Runtime, RuntimeError, ToolExecutionContext};
-use hull_core::{ArtifactRef, ProjectId, TaskId, ToolCall, ToolOutcome};
+use hull_core::{Actor, ArtifactRef, ProjectId, TaskId, ToolCall, ToolOutcome};
 use hull_store::QueueItemState;
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
@@ -247,11 +247,6 @@ async fn record_work_outcome(
     let task = context.run.task;
     let project = context.run.scope.project();
     let command_id = CommandId::from_uuid(call.id().as_uuid());
-    match replay_work_outcome(runtime, &context, command_id, &declaration).await {
-        Ok(true) => return kind.success(task),
-        Ok(false) => {}
-        Err(error) => return work_command_failure(error, kind),
-    }
     let snapshot = match runtime
         .work_snapshot(project, task, crate::workflows::WORK_SNAPSHOT_LIMIT)
         .await
@@ -260,10 +255,10 @@ async fn record_work_outcome(
         Ok(_) => return kind.rejected(),
         Err(error) => return work_command_failure(error, kind),
     };
-    if snapshot.completion.is_some()
-        || (matches!(&declaration, WorkOutcomeDeclaration::Cancellation { .. })
-            && snapshot.cancellation.is_some())
-    {
+    if existing_declaration_matches(&snapshot, &context, &declaration) {
+        return kind.success(task);
+    }
+    if snapshot.completion.is_some() || snapshot.cancellation.is_some() {
         return kind.rejected();
     }
     let mut active = snapshot.obligations.iter().filter(|obligation| {
@@ -330,52 +325,34 @@ async fn record_work_outcome(
     }
 }
 
-async fn replay_work_outcome(
-    runtime: &Runtime,
+fn existing_declaration_matches(
+    snapshot: &hull_store::WorkSnapshot,
     context: &ToolExecutionContext,
-    command_id: CommandId,
     declaration: &WorkOutcomeDeclaration,
-) -> Result<bool, RuntimeError> {
-    let context = context.clone();
-    let receipt = match declaration {
+) -> bool {
+    let owner = Actor::Seat(context.run.owner);
+    match declaration {
         WorkOutcomeDeclaration::Completion { result, evidence } => {
-            let result = result.clone();
-            let evidence = evidence.clone();
-            runtime
-                .store_call(move |store| {
-                    store.replay_work_outcome(hull_store::WorkOutcomeReplayInput {
-                        command_id,
-                        scope: &context.run.scope,
-                        task: context.run.task,
-                        run: context.run.run,
-                        attempt: context.attempt,
-                        owner: context.run.owner,
-                        result: &result,
-                        evidence: &evidence,
-                    })
-                })
-                .await?
+            snapshot.completion.as_ref().is_some_and(|record| {
+                record.current
+                    && record.actor == owner
+                    && record.source_run == context.run.run
+                    && record.source_attempt == context.attempt
+                    && record.result == *result
+                    && record.evidence == *evidence
+            })
         }
         WorkOutcomeDeclaration::Cancellation { reason, evidence } => {
-            let reason = reason.clone();
-            let evidence = evidence.clone();
-            runtime
-                .store_call(move |store| {
-                    store.replay_work_cancellation(hull_store::WorkCancellationReplayInput {
-                        command_id,
-                        scope: &context.run.scope,
-                        task: context.run.task,
-                        run: context.run.run,
-                        attempt: context.attempt,
-                        owner: context.run.owner,
-                        reason: &reason,
-                        evidence: &evidence,
-                    })
-                })
-                .await?
+            snapshot.cancellation.as_ref().is_some_and(|record| {
+                record.current
+                    && record.actor == owner
+                    && record.source_run == context.run.run
+                    && record.source_attempt == context.attempt
+                    && record.reason == *reason
+                    && record.evidence == *evidence
+            })
         }
-    };
-    Ok(receipt.is_some())
+    }
 }
 
 fn valid_arguments(arguments: &CompleteWorkArguments) -> bool {
