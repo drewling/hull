@@ -290,7 +290,11 @@ async fn rejected_credentials_are_distinct_from_provider_outages() {
     ));
     let tool = loopback_search_tool(vec![
         search_provider(ProviderKind::Exa, "exa-fixture-secret", exa_endpoint),
-        search_provider(ProviderKind::Tavily, "tavily-fixture-secret", tavily_endpoint),
+        search_provider(
+            ProviderKind::Tavily,
+            "tavily-fixture-secret",
+            tavily_endpoint,
+        ),
     ]);
 
     let output = tool
