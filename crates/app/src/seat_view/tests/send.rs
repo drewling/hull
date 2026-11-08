@@ -464,7 +464,6 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
             CommandId::new(),
             project,
             seat_id,
-            None,
             0,
             DeliveryPolicy::Paused,
         ))
@@ -474,7 +473,6 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
             CommandId::new(),
             project,
             seat_id,
-            None,
             1,
             DeliveryPolicy::Automatic,
         ))
