@@ -130,7 +130,7 @@ async fn runtime_control_lease_replays_and_is_invalidated_by_restart() {
 
     let request_command = CommandId::new();
     let request_receipt = runtime
-        .request_seat_control(request_command, project, seat, None, 0, Actor::User, holder)
+        .request_seat_control(request_command, project, seat, 0, Actor::User, holder)
         .await
         .unwrap();
     let pending = runtime.seat_view_snapshot(project, 10).await.unwrap();
@@ -166,7 +166,6 @@ async fn runtime_control_lease_replays_and_is_invalidated_by_restart() {
             request_id,
             project,
             seat,
-            None,
             1,
             Actor::User,
             holder,
@@ -190,7 +189,6 @@ async fn runtime_control_lease_replays_and_is_invalidated_by_restart() {
             request_id,
             project,
             seat,
-            None,
             1,
             Actor::User,
             holder,
@@ -218,7 +216,7 @@ async fn runtime_control_lease_replays_and_is_invalidated_by_restart() {
 
     assert_eq!(
         reopened
-            .request_seat_control(request_command, project, seat, None, 0, Actor::User, holder,)
+            .request_seat_control(request_command, project, seat, 0, Actor::User, holder,)
             .await
             .unwrap(),
         request_receipt,
@@ -231,7 +229,6 @@ async fn runtime_control_lease_replays_and_is_invalidated_by_restart() {
             CommandId::new(),
             project,
             seat,
-            None,
             next_revision,
             Actor::User,
             holder,
@@ -261,7 +258,6 @@ async fn runtime_control_lease_replays_and_is_invalidated_by_restart() {
             next_request_id,
             project,
             seat,
-            None,
             next_revision + 1,
             Actor::User,
             holder,
