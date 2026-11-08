@@ -814,7 +814,7 @@ fn sign_in_error_completion(error: &ProviderConnectionError) -> ActionCompletion
                 AuthError::Browser | AuthError::BrowserWorker(_),
             ) => "Hull couldn't open the system browser. Try again.",
             ProviderConnectionError::Authentication(AuthError::Provider) => {
-                "Provider authentication failed. Check Keychain access and try again."
+                "Provider sign-in couldn't be completed. Check your provider account and try again."
             }
             ProviderConnectionError::Authentication(
                 AuthError::InvalidMetadata
@@ -842,7 +842,7 @@ fn sign_in_error_completion(error: &ProviderConnectionError) -> ActionCompletion
             ProviderConnectionError::RuntimeUnavailable => {
                 "Hull is unavailable. Reopen the project and try again."
             }
-            _ => {
+            ProviderConnectionError::Authentication(_) => {
                 "Provider sign-in could not be completed. Review the provider settings and try again."
             }
         };
@@ -1059,14 +1059,14 @@ mod tests {
     }
 
     #[test]
-    fn provider_authentication_failure_points_to_keychain_without_exposing_details() {
+    fn provider_sign_in_failure_does_not_assume_a_keychain_problem() {
         let error = ProviderConnectionError::Authentication(AuthError::Provider);
         let completion = sign_in_error_completion(&error);
         let feedback = completion.feedback.expect("failure should be visible");
 
         assert_eq!(
             feedback.message,
-            "Provider authentication failed. Check Keychain access and try again."
+            "Provider sign-in couldn't be completed. Check your provider account and try again."
         );
     }
 
