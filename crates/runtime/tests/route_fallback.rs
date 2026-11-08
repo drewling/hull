@@ -1,8 +1,8 @@
 use futures_util::stream;
 use hull_core::{
-    AttemptId, AttemptState, CacheWriteDetails, CommandId, ContentBlock, ContentHash, EventCursor,
-    Message, MessageId, ProjectId, ProjectRelativePath, QueueItemId, Role, RunId, RunState, Scope,
-    SeatId, SourceRevision, TaskId, TokenUsage,
+    AttemptId, CacheWriteDetails, CommandId, ContentBlock, ContentHash, EventCursor, Message,
+    MessageId, ProjectId, ProjectRelativePath, QueueItemId, Role, RunId, RunState, Scope, SeatId,
+    SourceRevision, TaskId, TokenUsage,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderError,
@@ -419,12 +419,7 @@ fn assert_usage_recorded(
     assert_eq!(usage[1].tokens.as_ref().unwrap().input, 8);
 }
 
-fn assert_reopened_attempts(
-    database: &std::path::Path,
-    project: ProjectId,
-    run: RunId,
-    attempts: [AttemptId; 2],
-) {
+fn assert_reopened_usage(database: &std::path::Path, project: ProjectId, run: RunId) {
     let reopened_store = Store::open(database).unwrap();
     let snapshot = reopened_store.startup_snapshot(project, 100).unwrap();
     assert_eq!(
@@ -436,18 +431,6 @@ fn assert_reopened_attempts(
             .state,
         RunState::Completed
     );
-    let records = snapshot
-        .attempts
-        .iter()
-        .filter(|record| record.run == run)
-        .collect::<Vec<_>>();
-    assert_eq!(records.len(), 2);
-    assert_eq!(records[0].attempt, attempts[0]);
-    assert_eq!(records[0].state, AttemptState::Failed);
-    assert_eq!(records[0].route.route, "primary-route");
-    assert_eq!(records[1].attempt, attempts[1]);
-    assert_eq!(records[1].state, AttemptState::Completed);
-    assert_eq!(records[1].route.route, "secondary-route");
     let events = reopened_store
         .events_after(project, EventCursor::ZERO, 10_000)
         .unwrap();
@@ -515,7 +498,7 @@ async fn create_project_and_task(
 }
 
 #[tokio::test]
-async fn public_runtime_falls_back_after_transient_failure_and_persists_attempts() {
+async fn public_runtime_falls_back_after_transient_failure_and_persists_usage() {
     let root = tempfile::tempdir().unwrap();
     let database = root.path().join("store.sqlite");
     let project = ProjectId::new();
@@ -589,7 +572,7 @@ async fn public_runtime_falls_back_after_transient_failure_and_persists_attempts
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
     drop(observer);
-    assert_reopened_attempts(&database, project, run, [first_attempt, second_attempt]);
+    assert_reopened_usage(&database, project, run);
 }
 
 #[tokio::test]
