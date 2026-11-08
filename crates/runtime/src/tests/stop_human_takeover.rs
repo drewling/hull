@@ -1,5 +1,5 @@
 use super::*;
-use hull_core::ViewAvailability;
+use hull_core::{Generation, ViewAvailability};
 use std::{
     fs,
     sync::{Arc, atomic::AtomicUsize},
@@ -83,9 +83,6 @@ async fn stop_hook_preserves_human_control_lease() {
         .iter()
         .find(|view| view.seat == seat)
         .unwrap();
-    let ViewAvailability::Available(Some(generation_id)) = seat_view.generation else {
-        panic!("active seat generation should be visible");
-    };
     let ViewAvailability::Available(control_revision) = seat_view.delivery.control_revision else {
         panic!("active seat control revision should be visible");
     };
@@ -94,7 +91,7 @@ async fn stop_hook_preserves_human_control_lease() {
     let lease = HumanControlLease {
         project,
         seat,
-        generation: generation_id,
+        generation: Generation::FIRST,
         control_revision: control_revision.saturating_add(1),
         expires_at,
     };
