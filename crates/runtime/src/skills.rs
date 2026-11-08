@@ -345,7 +345,19 @@ fn discover_skill(
     let source = directory.join("SKILL.md");
     match fs::symlink_metadata(&source) {
         Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {}
-        Ok(_) => return,
+        Ok(metadata) => {
+            let message = if metadata.file_type().is_symlink() {
+                "skill metadata file is a symlink and was ignored"
+            } else {
+                "skill metadata path is not a regular file"
+            };
+            diagnostics.push(SkillDiagnostic {
+                source,
+                message: message.into(),
+                kind: SkillDiagnosticKind::Definition,
+            });
+            return;
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
         Err(error) => {
             diagnostics.push(SkillDiagnostic {
@@ -820,6 +832,47 @@ mod tests {
             registry.load("inspect"),
             Err(SkillLoadError::Changed)
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_skill_metadata_is_reported_and_not_discovered() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        let outside = temp.path().join("outside/SKILL.md");
+        fs::create_dir_all(outside.parent().unwrap()).unwrap();
+        fs::write(
+            &outside,
+            "---\nname: linked\ndescription: A linked skill.\n---\nbody",
+        )
+        .unwrap();
+        let source = project.join(".agents/skills/linked/SKILL.md");
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&outside, &source).unwrap();
+
+        let registry = SkillRegistry::discover(Some(&project), None);
+
+        assert_eq!(registry.entries().len(), 0);
+        assert_eq!(registry.diagnostics().len(), 1);
+        let diagnostic = &registry.diagnostics()[0];
+        assert_eq!(diagnostic.source, source);
+        assert_eq!(diagnostic.kind, SkillDiagnosticKind::Definition);
+        assert_eq!(
+            diagnostic.message,
+            "skill metadata file is a symlink and was ignored"
+        );
+        assert!(
+            registry
+                .model_index()
+                .contains("skill metadata file is a symlink and was ignored")
+        );
+        let commands = crate::commands::CommandRegistry::discover(Some(&project), None, &registry);
+        assert_eq!(commands.diagnostics().len(), 1);
+        assert!(
+            commands.diagnostics()[0]
+                .message
+                .contains("skill metadata file is a symlink and was ignored")
+        );
     }
 
     #[test]
