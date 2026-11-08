@@ -40,9 +40,7 @@ async fn route_retry_selects_saved_profile_without_repeating_sign_in() {
     )
     .unwrap();
 
-    let settings = runtime
-        .retry_provider_routes(&data_dir, route_id.clone())
-        .unwrap();
+    let settings = runtime.retry_provider_routes(&data_dir, &route_id).unwrap();
     assert_eq!(settings.default_route, Some(route_id));
 
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();

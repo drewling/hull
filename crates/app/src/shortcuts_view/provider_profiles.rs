@@ -376,6 +376,10 @@ impl ProviderProfiles {
         }
         let route_id = row.option.route_id.clone();
         let route_retry_focus = row.route_retry_focus.clone();
+        let Ok(settings_generation) = shell.update(cx, |shell, _| shell.destination_generation())
+        else {
+            return;
+        };
         let Some(action_id) = self.begin_action(route_id.as_str()) else {
             return;
         };
@@ -467,7 +471,13 @@ impl ProviderProfiles {
                 let _ = window_handle.update(cx, |_, window, cx| {
                     let did_return = return_to_context
                         && shell
-                            .update(cx, |shell, cx| shell.return_from_settings(window, cx))
+                            .update(cx, |shell, cx| {
+                                shell.return_from_settings_if_current(
+                                    settings_generation,
+                                    window,
+                                    cx,
+                                )
+                            })
                             .unwrap_or(false);
                     if !did_return && parent_focus.contains_focused(window, cx) {
                         window.focus(focus, cx);

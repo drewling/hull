@@ -528,10 +528,14 @@ impl Runtime {
     ///
     /// This never starts OAuth again. It applies the same guarded default selection as sign-in,
     /// updating only generated defaults and preserving explicit user choices.
+    ///
+    /// # Errors
+    /// Returns an error if the saved profile or credential reference is unavailable, updating the
+    /// default route fails, or the host route configuration cannot be refreshed.
     pub fn retry_provider_routes(
         &self,
         data_dir: &Path,
-        route_id: RouteId,
+        route_id: &RouteId,
     ) -> Result<HostProviderRouteSettings, ProviderConnectionError> {
         let profile = profiles_for_connection(data_dir)?
             .into_iter()
