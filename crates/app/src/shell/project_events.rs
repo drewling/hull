@@ -590,14 +590,9 @@ impl AppShell {
                 .cloned()
         });
         if let (Some(data), Some(seat)) = (self.runtime_data.clone(), selected_seat) {
-            let target_changed = self.seat_view_target.is_none_or(|target| {
-                target.project != seat.project
-                    || target.seat != seat.seat
-                    || self
-                        .seat_view_dto
-                        .as_ref()
-                        .is_none_or(|previous| previous.generation != seat.generation)
-            });
+            let target_changed = self
+                .seat_view_target
+                .is_none_or(|target| target.project != seat.project || target.seat != seat.seat);
             if target_changed {
                 self.seat_view_epoch = self.seat_view_epoch.wrapping_add(1);
             }
