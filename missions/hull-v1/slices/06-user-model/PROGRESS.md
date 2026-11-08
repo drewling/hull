@@ -12,7 +12,7 @@ External import is out of scope. Learned has no import UI. The separate Runtime/
 
 ## Verified proof
 
-- [x] #635 Implemented in PR #2264. Formatting, strict Clippy and tests passed. A shared `dev` capture on November 8, 2026 reached the Learned empty state. The safe fixture had no Learned evidence, so compact ages and exact-time hover remain visually unverified.
+- [x] #635 Implemented in PR #2264. Formatting, strict Clippy and tests passed. Shared-dev light/dark captures on November 8, 2026 (PR #2279) show the Learned empty state without its BookOpen illustration and with the existing copy intact. The scratch fixture had no Learned evidence, so compact ages and exact-time hover remain visually unverified.
 - November 8, 2026: scratch-backed shared-dev Inbox regrade. Light and dark captures show the seeded open question and its `1` shortcut selecting option 1 without submission. Light captures show the manual editor accepting `1` and then `x`. The seeded question and options fit on one line, so wrapping stress and Learned answer/evidence states remain unverified. No answer or Learned evidence was created. Frames: `~/.jcode/scratch/hull-inbox-regrade-frames.QbwNdp/`.
 
 ## Next
