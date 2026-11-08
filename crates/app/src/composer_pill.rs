@@ -1028,6 +1028,7 @@ impl ComposerPill {
         let retry_id = format!("{id_prefix}.retry");
         Some(
             div()
+                .id(format!("{id_prefix}.error"))
                 .role(gpui::Role::Status)
                 .flex()
                 .items_center()
