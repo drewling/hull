@@ -1,5 +1,5 @@
 use super::{
-    ContentHash, MAX_BEFORE_IMAGE_BYTES_PER_FILE, MAX_ROUNDS_PER_SEAT, OptionalExtension,
+    ContentHash, MAX_BEFORE_IMAGE_BYTES_PER_SEAT, MAX_ROUNDS_PER_SEAT, OptionalExtension,
     ProjectId, ProjectMutationAfterImage, ProjectMutationCapture, ProjectMutationRound,
     ProjectMutationSnapshot, ProjectRelativePath, RunId, SeatId, Store, StoreError,
     TransactionBehavior, checked_round, fs, hash_file, params, project_paths,
@@ -180,7 +180,7 @@ impl Store {
                 Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
                     return Err(StoreError::InvalidProjectFilePath);
                 }
-                Ok(metadata) if metadata.len() > MAX_BEFORE_IMAGE_BYTES_PER_FILE => {
+                Ok(metadata) if metadata.len() > MAX_BEFORE_IMAGE_BYTES_PER_SEAT as u64 => {
                     (true, None, Some(hash_file(&target)?), true)
                 }
                 Ok(_) => match read_before_image(&target) {
