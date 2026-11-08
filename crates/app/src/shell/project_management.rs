@@ -63,12 +63,17 @@ impl AppShell {
                     }
                     Ok(Ok(None)) => {}
                     Ok(Err(error)) => {
-                        shell.project_notice =
-                            Some(format!("Could not open folder picker: {error}"));
+                        shell.portable_import_notice = Some(PortableImportNotice {
+                            message: format!("Could not open folder picker: {error}"),
+                            choose_folder: true,
+                        });
                     }
                     Err(_) => {
-                        shell.project_notice =
-                            Some("Folder picker stopped before returning a selection".to_owned());
+                        shell.portable_import_notice = Some(PortableImportNotice {
+                            message: "Folder picker stopped before returning a selection"
+                                .to_owned(),
+                            choose_folder: true,
+                        });
                     }
                 }
                 cx.notify();
@@ -85,7 +90,10 @@ impl AppShell {
             return;
         }
         let Some(data) = self.host_runtime_data() else {
-            self.project_notice = Some("Hull is not connected".to_owned());
+            self.portable_import_notice = Some(PortableImportNotice {
+                message: "Hull is not connected".to_owned(),
+                choose_folder: false,
+            });
             cx.notify();
             return;
         };
