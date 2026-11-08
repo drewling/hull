@@ -178,8 +178,7 @@ impl Runtime {
             holder,
             runtime_epoch: self.inner.runtime_epoch,
         };
-        self
-            .store_call(move |store| store.request_seat_control(command_id, input))
+        self.store_call(move |store| store.request_seat_control(command_id, input))
             .await?;
         self.observe_control(
             project,
