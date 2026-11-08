@@ -206,13 +206,6 @@ impl NewWorkComposer {
             cx.notify();
             return;
         }
-        if self.has_authoritatively_empty_roster()
-            && let Some(reason) = self.data.default_route_presentation().disabled_reason
-        {
-            self.status.error = Some(reason);
-            cx.notify();
-            return;
-        }
         if draft.ask.trim_start().starts_with('/') && draft.command_instruction.is_none() {
             self.load_prompt_command(project, draft.ask, cx);
             return;
