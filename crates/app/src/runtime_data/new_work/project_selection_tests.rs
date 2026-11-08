@@ -2,9 +2,7 @@ use super::tests::{close_test_data, close_test_harness};
 use super::*;
 
 #[gpui::test]
-fn command_open_keeps_selected_project_identity_and_name_before_list_refresh(
-    test_cx: &mut gpui::TestAppContext,
-) {
+fn prompt_command_open_keeps_project_and_caret_after_prefill(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(gpui_kit::init);
     test_cx.update(|cx| cx.set_global(KeymapState::default()));
     let (_root, _executor, data) = close_test_data();
@@ -42,6 +40,13 @@ fn command_open_keeps_selected_project_identity_and_name_before_list_refresh(
             let draft = composer.drafts.get(&selected).expect("selected draft exists");
             assert_eq!(draft.project, Some(selected));
             assert_eq!(draft.ask, "/review-diff check scope");
+            assert_eq!(
+                composer.editor.read(cx).cursor_position(),
+                Position {
+                    line: 0,
+                    character: "/review-diff check scope".encode_utf16().count() as u32,
+                }
+            );
             assert_eq!(composer.drafts[&startup].ask, "Keep my original draft");
             eprintln!("selected project {selected}; startup {startup}; draft and roster IDs match selected");
             assert_eq!(composer.data.project(), selected);

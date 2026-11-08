@@ -30,7 +30,7 @@ use gpui::{
     Context, Entity, FocusHandle, Focusable, MouseButton, Render, Subscription, Window, div,
     prelude::*, px,
 };
-use gpui_component::input::{InputEvent, TextareaState};
+use gpui_component::input::{InputEvent, Position, TextareaState};
 #[cfg(test)]
 use hull_core::{AttemptId, ContentBlock, RunId, TaskId};
 #[cfg(target_os = "macos")]
@@ -514,8 +514,13 @@ impl NewWorkComposer {
         let command_text = format!("/{command_name} {arguments}");
         draft.ask.clone_from(&command_text);
         draft.command_instruction = None;
+        let cursor_position = Position {
+            line: 0,
+            character: command_text.encode_utf16().count() as u32,
+        };
         self.editor.update(cx, |editor, cx| {
             editor.set_value(command_text, window, cx);
+            editor.set_cursor_position(cursor_position, window, cx);
         });
     }
 
