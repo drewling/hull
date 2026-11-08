@@ -4,6 +4,7 @@ Status: active.
 
 - [ ] Remove protective and over-wired machinery across the product, including leases, fences, receipts, payload digests, owner generations, queues other than the accepted Runtime busy-seat message queue, held-delivery, takeover, back-compat, and similar layers users would not notice missing. Remaining work includes verifying the installed alpha.2 flow (open project, start seat, send, reply); PR #2204's seat-control generation removal is now merged.
   - CLI result cleanup (core-impl): successful seat sends no longer report the obsolete `held: false` field. Paused sends still create no task; ControlLease and the Runtime busy-seat message queue are unchanged. The broader deletion item remains open.
+  - [x] Runtime queued sends return `RunAdmitted` directly instead of a one-variant `QueuedSeatMessageStart` wrapper (core-runtime-split).
   - [x] Core tests (SPEC #38): removed test-only rejection coverage for obsolete held-delivery tags, which have no production variant or decoder, and retained serialization and redaction contract tests. [Owner: core-lint-and-panics].
 - [x] Slice 14 SPEC #41: compaction stores one summary transcript message with a covered-up-to marker; removed private checkpoint-artifact recovery and the PreCompact source-hash retry identity. `/compact`, automatic compaction, and hook guidance remain. [Owner: core-runtime-split] ([SPEC](SPEC.md)).
   - [x] Area 29: offscreen capture size parsing rejects non-finite dimensions (core-qa, 2026-11-08).
