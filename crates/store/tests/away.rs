@@ -578,7 +578,7 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
 #[test]
 #[allow(
     clippy::too_many_lines,
-    reason = "One durable workflow test protects the atomic outcome, terminalization, replay, and acceptance linkage across reopen."
+    reason = "One durable workflow test protects the atomic outcome, terminalization, and acceptance linkage across reopen."
 )]
 fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen() {
     let directory = TempDir::new().unwrap();
