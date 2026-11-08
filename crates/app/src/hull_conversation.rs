@@ -5,13 +5,7 @@ mod find;
 mod render;
 #[cfg(test)]
 mod send_tests;
-mod stream;
 mod turns;
-
-use stream::{
-    HistoryAction, StreamAction, StreamSnapshot, reduce_event, reduce_history, reduce_lag,
-    submission_error_needs_reconciliation,
-};
 
 use std::{
     collections::{HashMap, HashSet},
@@ -30,8 +24,8 @@ use gpui_component::{
 };
 use hull_core::CommandId;
 use hull_runtime::{
-    HostConversationStreamEvent, HostConversationSubmission, HostConversationTurn,
-    HostConversationTurnRecovery, HostConversationTurnState,
+    HostConversationStreamEvent, HostConversationStreamUpdate, HostConversationSubmission,
+    HostConversationTurn, HostConversationTurnRecovery, HostConversationTurnState,
     commands::{CommandDiagnostic, CommandEntry, CommandKind},
 };
 use tokio_util::sync::CancellationToken;
@@ -109,6 +103,13 @@ enum StreamDisposition {
     Timer,
 }
 
+enum HistoryAction {
+    Poll(HostConversationTurn),
+    Replace(HostConversationTurn),
+    Missing,
+    ShowUnavailable,
+}
+
 enum CommandSuggestionState {
     Idle,
     Loading,
@@ -161,7 +162,7 @@ pub(crate) struct HullConversationView {
     local_errors: HashMap<CommandId, String>,
     stream_unavailable: HashSet<CommandId>,
     stream_generation: u64,
-    stream_reconciling: HashSet<CommandId>,
+    stream_reconciling: Option<CommandId>,
     stream_task: Option<Task<()>>,
     reconcile_task: Option<Task<()>>,
     copied_command: Option<CommandId>,
@@ -262,7 +263,7 @@ impl HullConversationView {
             local_errors: HashMap::new(),
             stream_unavailable: HashSet::new(),
             stream_generation: 0,
-            stream_reconciling: HashSet::new(),
+            stream_reconciling: None,
             stream_task: None,
             reconcile_task: None,
             copied_command: None,
@@ -637,7 +638,7 @@ impl HullConversationView {
         self.stream_sequence = 0;
         self.stream_generation = self.stream_generation.wrapping_add(1);
         let generation = self.stream_generation;
-        self.stream_reconciling.remove(&command);
+        self.stream_reconciling = None;
         self.stream_unavailable.remove(&command);
         self.local_errors.remove(&command);
         self.start_stream(command, events, generation, cx);
@@ -720,7 +721,7 @@ impl HullConversationView {
     fn response_text(&self, turn: &HostConversationTurn) -> Option<(String, bool)> {
         (turn.state == HostConversationTurnState::Pending
             && self.streaming_command == Some(turn.command_id)
-            && !self.stream_reconciling.contains(&turn.command_id)
+            && self.stream_reconciling != Some(turn.command_id)
             && !self.streaming_text.is_empty())
         .then(|| (self.streaming_text.clone(), false))
         .or_else(|| {
@@ -770,7 +771,7 @@ fn stream_needs_reconciliation(
     view.update(cx, |view, _| {
         view.streaming_command == Some(command)
             && view.stream_generation == generation
-            && view.stream_reconciling.contains(&command)
+            && view.stream_reconciling == Some(command)
     })
     .unwrap_or(false)
 }
@@ -783,15 +784,7 @@ fn mark_stream_reconciling(
 ) {
     let _ = view.update(cx, |view, cx| {
         if view.streaming_command == Some(command) && view.stream_generation == generation {
-            let snapshot = StreamSnapshot {
-                command,
-                generation,
-                last_sequence: view.stream_sequence,
-                reconciling: view.stream_reconciling.contains(&command),
-            };
-            let (snapshot, _) = reduce_lag(snapshot);
-            view.stream_reconciling = HashSet::from([command]);
-            view.stream_sequence = snapshot.last_sequence;
+            view.stream_reconciling = Some(command);
             view.streaming_text.clear();
             view.refresh_turn_row(command);
             cx.notify();
@@ -824,7 +817,12 @@ async fn reconcile_stream(
     match controller.load_turn_after_store_idle(command).await {
         Ok(Some(turn)) => view
             .update(cx, |view, cx| {
-                view.apply_history_action(command, generation, reduce_history(Ok(Some(turn))), cx)
+                let action = if turn.state == HostConversationTurnState::Pending {
+                    HistoryAction::Poll(turn)
+                } else {
+                    HistoryAction::Replace(turn)
+                };
+                view.apply_history_action(command, generation, action, cx)
             })
             .unwrap_or(ReconcileResult::Unavailable),
         Ok(None) => {
