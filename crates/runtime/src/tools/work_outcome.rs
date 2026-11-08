@@ -332,28 +332,26 @@ fn existing_declaration_matches(
 ) -> bool {
     let owner = Actor::Seat(context.run.owner);
     match declaration {
-        WorkOutcomeDeclaration::Completion { result, evidence } => snapshot
-            .completion
-            .as_ref()
-            .is_some_and(|record| {
+        WorkOutcomeDeclaration::Completion { result, evidence } => {
+            snapshot.completion.as_ref().is_some_and(|record| {
                 record.current
                     && record.actor == owner
                     && record.source_run == context.run.run
                     && record.source_attempt == context.attempt
                     && record.result == *result
                     && record.evidence == *evidence
-            }),
-        WorkOutcomeDeclaration::Cancellation { reason, evidence } => snapshot
-            .cancellation
-            .as_ref()
-            .is_some_and(|record| {
+            })
+        }
+        WorkOutcomeDeclaration::Cancellation { reason, evidence } => {
+            snapshot.cancellation.as_ref().is_some_and(|record| {
                 record.current
                     && record.actor == owner
                     && record.source_run == context.run.run
                     && record.source_attempt == context.attempt
                     && record.reason == *reason
                     && record.evidence == *evidence
-            }),
+            })
+        }
     }
 }
 

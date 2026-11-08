@@ -4,8 +4,8 @@ use super::{
     Actor, AggregateId, ArtifactRef, AttemptId, CommandId, CommitReceipt, DomainEvent, ProjectId,
     QueueItemId, RunId, SeatId, Store, StoreError, TaskId, Timestamp, append_event,
     increment_work_revision, next_aggregate_version, parse_id, timestamp_text,
-    validate_evidence_obligation, validate_run_attempt_owner,
-    validate_work_not_cancelled, validate_work_revision, work_scope,
+    validate_evidence_obligation, validate_run_attempt_owner, validate_work_not_cancelled,
+    validate_work_revision, work_scope,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
