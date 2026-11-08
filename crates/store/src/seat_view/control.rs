@@ -1,10 +1,11 @@
 use super::{
     AcquireSeatControlInput, AcquireSeatControlResult, CommandId, OptionalExtension,
     ReleaseSeatControlInput, RequestSeatControlInput, SeatControlOutcome, SeatControlReason,
-    SeatControlSessionRow, SeatControlStatus, Store, StoreError, Timestamp, Transaction,
+    SeatControlSessionRow, SeatControlStatus, SeatControlStatusReceipt, Store, StoreError,
+    Transaction,
     TransactionBehavior, append_control_event, control_outcome_text, control_reason_text,
     current_control_revision, ensure_delivery_paused, parse_id, payload_hash, replay_receipt,
-    save_receipt, store_quiescence_blocker, timestamp_text, validate_project_seat,
+    save_receipt, store_quiescence_blocker, validate_project_seat,
 };
 use rusqlite::params;
 
@@ -16,7 +17,7 @@ impl Store {
     /// drained.
     ///
     /// # Errors
-    /// Returns an error if the command conflicts with a prior receipt, the seat/generation or
+    /// Returns an error if the command conflicts with a prior receipt, the seat or
     /// control revision is stale, or the database cannot persist the policy and event atomically.
     pub fn request_seat_control(
         &self,
@@ -30,7 +31,6 @@ impl Store {
             &(
                 input.project,
                 input.seat,
-                input.expected_generation,
                 input.expected_control_revision,
                 input.actor,
                 input.holder,
@@ -71,14 +71,13 @@ impl Store {
                 ],
             )?;
             transaction.execute(
-                "INSERT INTO seat_control_sessions(project_id,seat_id,request_id,expected_generation,control_revision,holder,runtime_epoch,actor_json,outcome,reason,lease_hash)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,'pending',NULL,NULL)
-                 ON CONFLICT(project_id,seat_id) DO UPDATE SET request_id=excluded.request_id,expected_generation=excluded.expected_generation,control_revision=excluded.control_revision,holder=excluded.holder,runtime_epoch=excluded.runtime_epoch,actor_json=excluded.actor_json,outcome='pending',reason=NULL,lease_hash=NULL",
+                "INSERT INTO seat_control_sessions(project_id,seat_id,request_id,control_revision,holder,runtime_epoch,actor_json,outcome,reason,lease_hash)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,'pending',NULL,NULL)
+                 ON CONFLICT(project_id,seat_id) DO UPDATE SET request_id=excluded.request_id,control_revision=excluded.control_revision,holder=excluded.holder,runtime_epoch=excluded.runtime_epoch,actor_json=excluded.actor_json,outcome='pending',reason=NULL,lease_hash=NULL",
                 params![
                     input.project.to_string(),
                     input.seat.to_string(),
                     command_id.to_string(),
-                    input.expected_generation.map(|generation| i64::try_from(generation.get()).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))).transpose()?,
                     i64::try_from(next_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                     input.holder.to_string(),
                     input.runtime_epoch.to_string(),
@@ -91,7 +90,6 @@ impl Store {
                 input.project,
                 input.seat,
                 command_id,
-                input.expected_generation,
                 next_revision,
                 Some(input.holder),
                 SeatControlOutcome::Pending,
@@ -109,7 +107,7 @@ impl Store {
     /// A blocked attempt is itself recorded and leaves the paused guard in place.
     ///
     /// # Errors
-    /// Returns an error if the request, generation, control revision, or lease transition is
+    /// Returns an error if the request, control revision, or lease transition is
     /// stale, durable project work blocks the requested quiescent acquisition, or the database
     /// cannot persist the outcome and receipt atomically.
     // Keep the established owned command-input API.
@@ -130,7 +128,6 @@ impl Store {
                 input.project,
                 input.seat,
                 input.request,
-                input.expected_generation,
                 input.expected_control_revision,
                 input.actor,
                 input.holder,
@@ -236,13 +233,12 @@ impl Store {
             if changed != 1 {
                 return Err(StoreError::RevisionConflict);
             }
-            let receipt = append_control_event(
+            append_control_event(
                 &transaction,
                 command_id,
                 input.project,
                 input.seat,
                 input.request,
-                input.expected_generation,
                 next_revision,
                 Some(input.holder),
                 outcome,
@@ -250,14 +246,19 @@ impl Store {
                 input.actor,
             )?;
             let status = SeatControlStatus {
-                command_id,
-                receipt: receipt.clone(),
                 request: input.request,
                 outcome,
                 control_revision: next_revision,
                 reason,
             };
-            save_receipt(&transaction, &payload_hash, &status)?;
+            save_receipt(
+                &transaction,
+                &payload_hash,
+                &SeatControlStatusReceipt {
+                    command_id,
+                    status: status.clone(),
+                },
+            )?;
             transaction.commit()?;
             Ok(AcquireSeatControlResult {
                 lease_valid: outcome == SeatControlOutcome::Acquired,
@@ -270,7 +271,7 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if the command conflicts with a prior receipt, durable project work blocks
-    /// handback, the seat/generation, request, lease, or control revision is stale, or persistence
+    /// handback, the seat, request, lease, or control revision is stale, or persistence
     /// fails.
     // Keep the established owned command-input API.
     // Lease revocation, admission reopening, event, and receipt form one atomic transition.
@@ -288,8 +289,10 @@ impl Store {
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             validate_project_seat(&transaction, input.project, input.seat)?;
-            if let Some(status) = replay_receipt(&transaction, command_id, &payload_hash)? {
-                return Ok(status);
+            if let Some(receipt) =
+                replay_receipt::<SeatControlStatusReceipt>(&transaction, command_id, &payload_hash)?
+            {
+                return Ok(receipt.status);
             }
             if crate::startup_snapshot::project_has_recovery_blockers(
                 &transaction,
@@ -299,12 +302,12 @@ impl Store {
             }
             let row: Option<SeatControlSessionRow> = transaction
                 .query_row(
-                    "SELECT request_id,expected_generation,control_revision,holder,runtime_epoch,outcome,lease_hash FROM seat_control_sessions WHERE project_id=?1 AND seat_id=?2",
+                    "SELECT request_id,control_revision,holder,runtime_epoch,outcome,lease_hash FROM seat_control_sessions WHERE project_id=?1 AND seat_id=?2",
                     params![input.project.to_string(), input.seat.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?)),
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
                 )
                 .optional()?;
-            let Some((request, _expected_generation, revision, holder, epoch, outcome, lease_hash)) = row else {
+            let Some((request, revision, holder, epoch, outcome, lease_hash)) = row else {
                 return Err(StoreError::StaleFence);
             };
             if parse_id::<CommandId>(&request)? != input.request
@@ -342,23 +345,12 @@ impl Store {
             if changed != 1 {
                 return Err(StoreError::RevisionConflict);
             }
-            if let Some(generation) = input.expected_generation {
-                transaction.execute(
-                    "UPDATE owner_leases SET expires_at=?3 WHERE seat_id=?1 AND generation=?2",
-                    params![
-                        input.seat.to_string(),
-                        i64::try_from(generation.get()).map_err(|source| StoreError::caused(StoreError::StaleFence, source))?,
-                        timestamp_text(Timestamp::now()),
-                    ],
-                )?;
-            }
-            let receipt = append_control_event(
+            append_control_event(
                 &transaction,
                 command_id,
                 input.project,
                 input.seat,
                 input.request,
-                input.expected_generation,
                 next_revision,
                 Some(input.holder),
                 SeatControlOutcome::Released,
@@ -366,14 +358,19 @@ impl Store {
                 input.actor,
             )?;
             let status = SeatControlStatus {
-                command_id,
-                receipt: receipt.clone(),
                 request: input.request,
                 outcome: SeatControlOutcome::Released,
                 control_revision: next_revision,
                 reason: None,
             };
-            save_receipt(&transaction, &payload_hash, &status)?;
+            save_receipt(
+                &transaction,
+                &payload_hash,
+                &SeatControlStatusReceipt {
+                    command_id,
+                    status: status.clone(),
+                },
+            )?;
             transaction.commit()?;
             Ok(status)
         })
@@ -386,10 +383,11 @@ fn replay_acquire_seat_control(
     payload_hash: &hull_core::ContentHash,
     input: &AcquireSeatControlInput,
 ) -> Result<Option<AcquireSeatControlResult>, StoreError> {
-    let Some(status) = replay_receipt::<SeatControlStatus>(transaction, command_id, payload_hash)?
+    let Some(receipt) = replay_receipt::<SeatControlStatusReceipt>(transaction, command_id, payload_hash)?
     else {
         return Ok(None);
     };
+    let status = receipt.status;
     let lease_valid = transaction.query_row(
         "SELECT EXISTS(SELECT 1 FROM seat_control_sessions
          WHERE project_id=?1 AND seat_id=?2 AND request_id=?3
