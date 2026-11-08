@@ -434,7 +434,6 @@ impl Drop for ActiveRunGuard {
 }
 
 type SeatControlKey = (ProjectId, SeatId);
-type ActiveControlState = (Option<hull_core::Generation>, u64);
 type SeatControlObservation = (
     u64,
     hull_core::DeliveryGuardState,
@@ -463,7 +462,6 @@ struct RuntimeInner {
     active: Mutex<HashMap<RunId, ActiveRun>>,
     queued_seat_messages: Mutex<HashMap<SeatControlKey, QueuedSeatMessages>>,
     runtime_epoch: CommandId,
-    active_control: Mutex<HashMap<SeatControlKey, ActiveControlState>>,
     issued_control_leases: Mutex<HashMap<CommandId, crate::seat_view::ControlLease>>,
     seat_control_observations: Mutex<HashMap<SeatControlKey, SeatControlObservation>>,
     reservations: Mutex<HashSet<RunId>>,

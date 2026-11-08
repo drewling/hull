@@ -255,7 +255,6 @@ impl Runtime {
                 active: Mutex::new(HashMap::new()),
                 queued_seat_messages: Mutex::new(HashMap::new()),
                 runtime_epoch: super::CommandId::new(),
-                active_control: Mutex::new(HashMap::new()),
                 issued_control_leases: Mutex::new(HashMap::new()),
                 seat_control_observations: Mutex::new(HashMap::new()),
                 reservations: Mutex::new(HashSet::new()),
