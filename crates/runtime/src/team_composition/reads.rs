@@ -218,13 +218,29 @@ pub(crate) async fn read_project_task_result(
     if cancellation.is_cancelled() {
         return ToolOutcome::Cancelled;
     }
+    let guidance = match (record.state, result.is_some()) {
+        (RunState::Completed, true) => None,
+        (RunState::Running, _) => Some(
+            "The worker run is still active; read this task result again after it finishes.",
+        ),
+        (RunState::Completed, false) => Some(
+            "The worker run completed without a final text reply. Check project.list_active_work before reporting a result.",
+        ),
+        (
+            RunState::Interrupted | RunState::Failed | RunState::Cancelled | RunState::Uncertain,
+            _,
+        ) => Some(
+            "No completed worker result is available. Check project.list_active_work before deciding whether to retry or reassign the work.",
+        ),
+    };
     let response = serde_json::json!({
         "project": project,
         "task": arguments.task_id,
         "run": record.context.run,
         "owner": record.context.owner,
         "run_state": record.state,
-        "result": result
+        "result": result,
+        "guidance": guidance
     });
     match serde_json::to_string(&response) {
         Ok(text) => ToolOutcome::Success {
