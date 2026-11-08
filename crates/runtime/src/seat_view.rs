@@ -97,6 +97,27 @@ pub struct SeatControlAcquisition {
 }
 
 impl Runtime {
+    /// Persists a seat's current transcript position as the beginning of fresh provider context.
+    ///
+    /// # Errors
+    /// Returns an error when the seat cannot accept user operations or persisted state is invalid.
+    pub async fn clear_transcript_context(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+        command_id: CommandId,
+    ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_call(move |store| store.clear_transcript_context(project, seat, command_id))
+            .await
+            .map_err(|error| match error {
+                RuntimeError::Store(hull_store::StoreError::InvalidTransition) => {
+                    RuntimeError::ContextClearWhileRunActive
+                }
+                error => error,
+            })
+    }
+
     /// Lists a seat's runs newest first with each task's original user input.
     ///
     /// Each task input is attached only to its oldest run, so retries do not duplicate the prompt

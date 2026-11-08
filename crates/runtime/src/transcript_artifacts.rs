@@ -2,9 +2,10 @@
 
 use crate::{Runtime, RuntimeError};
 use hull_core::{
-    ArtifactRef, ContentBlock, ContentHash, Message, ProjectId, ProjectRelativePath, Role, RunId,
-    ToolOutcome, TranscriptRecord,
+    ArtifactRef, ContentBlock, ContentHash, DomainEvent, EventCursor, Message, ProjectId,
+    ProjectRelativePath, Role, RunId, ToolOutcome, TranscriptRecord,
 };
+use hull_store::ChatHistorySource;
 use std::{
     collections::HashSet,
     fs::{self, File, OpenOptions},
@@ -24,18 +25,99 @@ impl Runtime {
                 store.completed_chat_history_sources(project, seat, current_task)
             })
             .await?;
+        self.filter_cleared_context_history(project, seat, sources, Vec::new())
+            .await
+    }
+
+    pub(super) async fn filter_cleared_context_history(
+        &self,
+        project: ProjectId,
+        seat: hull_core::SeatId,
+        sources: Vec<ChatHistorySource>,
+        fallback_transcripts: Vec<TranscriptRecord>,
+    ) -> Result<Vec<Message>, RuntimeError> {
+        let (runs, boundary) = self
+            .store_call(move |store| {
+                let runs = store
+                    .seat_transcript_run_sources(project, seat)?
+                    .into_iter()
+                    .map(|source| source.run)
+                    .collect::<Vec<_>>();
+                let mut cursor = EventCursor::ZERO;
+                let mut boundary = None;
+                loop {
+                    let page = store.events_after(project, cursor, 10_000)?;
+                    let full_page = page.events.len() == 10_000;
+                    cursor = page.next_cursor;
+                    boundary = page
+                        .events
+                        .into_iter()
+                        .rev()
+                        .find_map(|envelope| match envelope.event {
+                            DomainEvent::TranscriptContextCleared {
+                                seat: event_seat,
+                                run,
+                                sequence,
+                            } if event_seat == seat => Some((run, sequence)),
+                            _ => None,
+                        })
+                        .or(boundary);
+                    if !full_page {
+                        break;
+                    }
+                }
+                Ok((runs, boundary))
+            })
+            .await?;
+        let boundary = boundary
+            .map(|boundary| {
+                runs.iter()
+                    .position(|run| *run == boundary.0)
+                    .map(|index| (boundary, index))
+                    .ok_or(hull_store::StoreError::MalformedRecord)
+            })
+            .transpose()?;
         let artifact_root = self.inner.artifact_root.clone();
         self.blocking_call(move || {
+            let is_after_boundary = |run_index: usize, sequence: Option<u64>| {
+                boundary.is_none_or(|((_, boundary_sequence), boundary_index)| {
+                    run_index > boundary_index
+                        || sequence.is_some_and(|sequence| {
+                            run_index == boundary_index && sequence > boundary_sequence
+                        })
+                })
+            };
             let mut history = Vec::new();
             for source in sources {
-                let input = crate::workflows::read_work_execution_input(
-                    &artifact_root,
-                    project,
-                    source.input(),
-                )?;
-                history.extend(input.messages);
+                let input_run_index = runs
+                    .iter()
+                    .position(|run| *run == source.input_run())
+                    .ok_or(hull_store::StoreError::MalformedRecord)?;
+                if is_after_boundary(input_run_index, None) {
+                    let input = crate::workflows::read_work_execution_input(
+                        &artifact_root,
+                        project,
+                        source.input(),
+                    )?;
+                    history.extend(input.messages);
+                }
                 for transcript in source.transcripts() {
-                    history.push(transcript.message.clone());
+                    let transcript_run_index = runs
+                        .iter()
+                        .position(|run| *run == transcript.run)
+                        .ok_or(hull_store::StoreError::MalformedRecord)?;
+                    if is_after_boundary(transcript_run_index, Some(transcript.sequence)) {
+                        history.push(transcript.message.clone());
+                    }
+                }
+            }
+            for transcript in fallback_transcripts {
+                let transcript_run_index = runs
+                    .iter()
+                    .position(|run| *run == transcript.run)
+                    .ok_or(hull_store::StoreError::MalformedRecord)?;
+                if is_after_boundary(transcript_run_index, Some(transcript.sequence)) {
+                    history.push(transcript.message);
                 }
             }
             let hook_call_ids = crate::hook_runtime::hook_audit_call_ids(&history);
