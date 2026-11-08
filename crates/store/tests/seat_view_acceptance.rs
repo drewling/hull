@@ -92,7 +92,7 @@ fn seat_view_snapshot_is_complete_coherent_and_read_only_across_reopen() {
             .all(|seat| matches!(seat.last_activity, hull_core::LastActivity::At(_)))
     );
     for seat in &snapshot.seats {
-        assert_eq!(seat.generation, ViewAvailability::Available(None));
+        assert_eq!(seat.generation, ViewAvailability::Unsupported);
         assert_eq!(seat.pod, ViewAvailability::Unsupported);
         assert_eq!(seat.delivery.effective_guard, DeliveryGuardState::Unknown);
         assert_eq!(
