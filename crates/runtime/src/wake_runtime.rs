@@ -267,6 +267,16 @@ impl Runtime {
         input: WakeDispatchInput,
     ) -> Result<WakeDispatchOutcome, RuntimeError> {
         let _operation = self.begin_public_operation()?;
+        if self
+            .inner
+            .active
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
+            .values()
+            .any(|active| active.project == input.project && active.owner == input.wake.target)
+        {
+            return Err(RuntimeError::Store(StoreError::OwnerBusy));
+        }
         let wake_id = input.wake.id;
         if input.project != input.wake.project || input.wake.state != WakeState::Pending {
             return Ok(WakeDispatchOutcome::Unavailable {
