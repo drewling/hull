@@ -696,7 +696,7 @@ async fn completed_host_response(
             }
             Ok(ProviderEvent::Completed) => {
                 let completed = completed_host_provider_response(response, tool_call)?;
-                if !supports_delegation {
+                if !supports_host_tools {
                     publish_no_tool_text_response(runtime, command_id, sequence, &completed);
                 }
                 return Some(completed);
