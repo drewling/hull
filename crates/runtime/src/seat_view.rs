@@ -1,6 +1,6 @@
 use hull_core::{
     Actor, CommandId, ContentHash, ControlHolderId, DeliveryGuardState, DeliveryPolicy,
-    EventCursor, ExecutionState, Generation, Message, ProjectId, QuiescenceState, Role, RunId,
+    EventCursor, ExecutionState, Message, ProjectId, QuiescenceState, Role, RunId,
     SeatControlOutcome, SeatId, SeatViewSnapshot, TaskId, Timestamp, TranscriptCursor,
     TranscriptPage, ViewAvailability,
 };
@@ -9,7 +9,7 @@ use hull_store::{
     EnsureNativeSeatReceipt, ReleaseSeatControlInput, RequestSeatControlInput, SeatControlStatus,
 };
 
-use crate::{CommandReceipt, Runtime, RuntimeError};
+use crate::{Runtime, RuntimeError};
 use serde::{Deserialize, Serialize};
 
 mod message;
@@ -63,7 +63,6 @@ pub struct SeatTranscriptRun {
 pub struct ControlLease {
     project: ProjectId,
     seat: SeatId,
-    generation: Option<Generation>,
     control_revision: u64,
     holder: ControlHolderId,
     request: CommandId,
@@ -79,10 +78,6 @@ impl ControlLease {
     #[must_use]
     pub const fn seat(&self) -> SeatId {
         self.seat
-    }
-    #[must_use]
-    pub const fn generation(&self) -> Option<Generation> {
-        self.generation
     }
     #[must_use]
     pub const fn control_revision(&self) -> u64 {
@@ -162,30 +157,28 @@ impl Runtime {
     /// human control; callers must explicitly call `acquire_seat_control` after drain.
     ///
     /// # Errors
-    /// Returns an error if the operation cannot start or Store rejects the seat, generation, or
-    /// control revision.
+    /// Returns an error if the operation cannot start or Store rejects the seat or control
+    /// revision.
     #[allow(clippy::too_many_arguments)]
     pub async fn request_seat_control(
         &self,
         command_id: CommandId,
         project: ProjectId,
         seat: SeatId,
-        expected_generation: Option<Generation>,
         expected_control_revision: u64,
         actor: Actor,
         holder: ControlHolderId,
-    ) -> Result<CommandReceipt, RuntimeError> {
+    ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let input = RequestSeatControlInput {
             project,
             seat,
-            expected_generation,
             expected_control_revision,
             actor,
             holder,
             runtime_epoch: self.inner.runtime_epoch,
         };
-        let receipt = self
+        self
             .store_call(move |store| store.request_seat_control(command_id, input))
             .await?;
         self.observe_control(
@@ -197,7 +190,7 @@ impl Runtime {
             QuiescenceState::Pending,
             None,
         )?;
-        Ok(receipt)
+        Ok(())
     }
 
     /// Performs the explicit takeover acknowledgement. Store rechecks durable quiescence in the
@@ -205,7 +198,7 @@ impl Runtime {
     ///
     /// # Errors
     /// Returns an error if the operation cannot start, the local runtime has not drained, or Store
-    /// rejects the request, generation, control revision, or durable quiescence.
+    /// rejects the request, control revision, or durable quiescence.
     #[allow(clippy::too_many_arguments)]
     pub async fn acquire_seat_control(
         &self,
@@ -213,7 +206,6 @@ impl Runtime {
         request: CommandId,
         project: ProjectId,
         seat: SeatId,
-        expected_generation: Option<Generation>,
         expected_control_revision: u64,
         actor: Actor,
         holder: ControlHolderId,
@@ -251,7 +243,6 @@ impl Runtime {
             project,
             seat,
             request,
-            expected_generation,
             expected_control_revision,
             actor,
             holder,
@@ -267,21 +258,12 @@ impl Runtime {
             let lease = cached_lease.unwrap_or_else(|| ControlLease {
                 project,
                 seat,
-                generation: expected_generation,
                 control_revision: status.control_revision,
                 holder,
                 request,
                 runtime_epoch: self.inner.runtime_epoch,
                 token,
             });
-            self.inner
-                .active_control
-                .lock()
-                .map_err(|_| hull_store::StoreError::Poisoned)?
-                .insert(
-                    (project, seat),
-                    (expected_generation, status.control_revision),
-                );
             self.inner
                 .issued_control_leases
                 .lock()
@@ -343,7 +325,6 @@ impl Runtime {
             project: lease.project,
             seat: lease.seat,
             request: lease.request,
-            expected_generation: lease.generation,
             expected_control_revision: lease.control_revision,
             actor,
             holder: lease.holder,
@@ -353,11 +334,6 @@ impl Runtime {
         let status = self
             .store_call(move |store| store.release_seat_control(command_id, input))
             .await?;
-        self.inner
-            .active_control
-            .lock()
-            .map_err(|_| hull_store::StoreError::Poisoned)?
-            .remove(&(lease.project, lease.seat));
         self.observe_control(
             lease.project,
             lease.seat,
@@ -375,9 +351,8 @@ impl Runtime {
     /// Reuses an eligible seat or ensures one native assistant for a Start request.
     ///
     /// Callers must preflight the configured route and sign-in state before invoking this method.
-    /// The Store records the chosen seat in the request receipt, so replay with the same request
-    /// ID returns the same seat. Seat eligibility and project state are read atomically by Store
-    /// in the same transaction that selects or provisions the seat.
+    /// Store returns the chosen seat and whether it was created. Seat eligibility and project
+    /// state are read atomically in the same transaction that selects or provisions the seat.
     ///
     /// # Errors
     /// Returns an error when the authoritative roster is unavailable, no seat is safely eligible,
@@ -505,34 +480,30 @@ impl Runtime {
         Ok(snapshot)
     }
 
-    /// Changes the desired delivery policy using the caller's expected generation and control
-    /// revision. This is a durable preference, not proof that the effective runtime guard changed.
+    /// Changes the desired delivery policy using the caller's control revision. This is a durable
+    /// preference, not proof that the effective runtime guard changed.
     ///
     /// # Errors
-    /// Returns a Store error if membership, generation, revision, or command replay validation
-    /// fails.
+    /// Returns a Store error if membership, revision, or command validation fails.
     pub async fn set_seat_delivery_policy(
         &self,
         command_id: CommandId,
         project: ProjectId,
         seat: SeatId,
-        expected_generation: Option<hull_core::Generation>,
         expected_control_revision: u64,
         policy: DeliveryPolicy,
-    ) -> Result<CommandReceipt, RuntimeError> {
+    ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        let receipt = self
-            .store_call(move |store| {
-                store.set_seat_delivery_policy(
-                    command_id,
-                    project,
-                    seat,
-                    expected_generation,
-                    expected_control_revision,
-                    policy,
-                )
-            })
-            .await?;
+        self.store_call(move |store| {
+            store.set_seat_delivery_policy(
+                command_id,
+                project,
+                seat,
+                expected_control_revision,
+                policy,
+            )
+        })
+        .await?;
         self.observe_control(
             project,
             seat,
@@ -545,7 +516,7 @@ impl Runtime {
             QuiescenceState::Unknown,
             None,
         )?;
-        Ok(receipt)
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
