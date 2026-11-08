@@ -120,6 +120,7 @@ struct ProjectReadThenEditProvider {
     saw_read_result: Arc<AtomicBool>,
     change_file_before_edit: Option<std::path::PathBuf>,
     saw_changed_file_error: Arc<AtomicBool>,
+    large_page_edit: bool,
 }
 
 struct SkillToolProvider {
@@ -187,6 +188,69 @@ impl Provider for DuplicateNativeIdProvider {
     }
 }
 
+fn project_read_page_version(request: &ProviderRequest) -> Option<String> {
+    request
+        .messages()
+        .iter()
+        .flat_map(Message::content)
+        .filter_map(|block| match block {
+            ContentBlock::ToolResult(result) => match result.outcome() {
+                hull_core::ToolOutcome::Success { content } => Some(content),
+                _ => None,
+            },
+            _ => None,
+        })
+        .flat_map(|content| content.iter())
+        .filter_map(|block| match block {
+            ContentBlock::Text { text } => serde_json::from_str::<serde_json::Value>(text).ok(),
+            _ => None,
+        })
+        .find_map(|page| {
+            page.get("version")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        })
+}
+
+fn project_read_result_matches(request: &ProviderRequest, expected: &str) -> bool {
+    request
+        .messages()
+        .iter()
+        .flat_map(Message::content)
+        .filter_map(|block| match block {
+            ContentBlock::ToolResult(result) => match result.outcome() {
+                hull_core::ToolOutcome::Success { content } => Some(content),
+                _ => None,
+            },
+            _ => None,
+        })
+        .flat_map(|content| content.iter())
+        .any(|block| match block {
+            ContentBlock::Text { text } if expected == "page" => {
+                serde_json::from_str::<serde_json::Value>(text)
+                    .ok()
+                    .and_then(|page| page.get("text")?.as_str().map(str::to_owned))
+                    .is_some_and(|text| text.starts_with("needle\n"))
+            }
+            ContentBlock::Text { text } => text == expected,
+            _ => false,
+        })
+}
+
+fn project_tool_error_matches(request: &ProviderRequest, expected: &str) -> bool {
+    request
+        .messages()
+        .iter()
+        .flat_map(Message::content)
+        .any(|block| match block {
+            ContentBlock::ToolResult(result) => matches!(
+                result.outcome(),
+                hull_core::ToolOutcome::Error { code, .. } if code == expected
+            ),
+            _ => false,
+        })
+}
+
 impl Provider for ProjectReadThenEditProvider {
     fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
         [Capability::Streaming, Capability::ToolCalls]
@@ -203,19 +267,16 @@ impl Provider for ProjectReadThenEditProvider {
         let saw_read_result = self.saw_read_result.clone();
         let change_file_before_edit = self.change_file_before_edit.clone();
         let saw_changed_file_error = self.saw_changed_file_error.clone();
+        let large_page_edit = self.large_page_edit;
         Box::pin(async move {
+            let page_version = if invocation == 1 && large_page_edit {
+                project_read_page_version(&request).ok_or(ProviderError::Transient)?
+            } else {
+                String::new()
+            };
             if invocation == 1 {
-                let read_was_returned = request.messages().iter().flat_map(Message::content).any(
-                    |block| match block {
-                        ContentBlock::ToolResult(result) => match result.outcome() {
-                            hull_core::ToolOutcome::Success { content } => content.iter().any(
-                                |block| matches!(block, ContentBlock::Text { text } if text == "before"),
-                            ),
-                            _ => false,
-                        },
-                        _ => false,
-                    },
-                );
+                let expected = if large_page_edit { "page" } else { "before" };
+                let read_was_returned = project_read_result_matches(&request, expected);
                 saw_read_result.store(read_was_returned, Ordering::SeqCst);
                 if let Some(path) = change_file_before_edit {
                     std::fs::write(path, "external change")
@@ -223,18 +284,7 @@ impl Provider for ProjectReadThenEditProvider {
                 }
             }
             if invocation == 2 {
-                let changed_error =
-                    request
-                        .messages()
-                        .iter()
-                        .flat_map(Message::content)
-                        .any(|block| match block {
-                            ContentBlock::ToolResult(result) => matches!(
-                                result.outcome(),
-                                hull_core::ToolOutcome::Error { code, .. } if code == "file_changed"
-                            ),
-                            _ => false,
-                        });
+                let changed_error = project_tool_error_matches(&request, "file_changed");
                 saw_changed_file_error.store(changed_error, Ordering::SeqCst);
             }
             if invocation >= 2 {
@@ -245,6 +295,17 @@ impl Provider for ProjectReadThenEditProvider {
             }
             let (name, arguments) = if invocation == 0 {
                 ("project.read_file", serde_json::json!({"path":"notes.txt"}))
+            } else if large_page_edit {
+                (
+                    "project.edit",
+                    serde_json::json!({
+                        "path":"notes.txt",
+                        "old_string":"needle",
+                        "new_string":"changed",
+                        "offset":0,
+                        "version":page_version,
+                    }),
+                )
             } else {
                 (
                     "project.edit",

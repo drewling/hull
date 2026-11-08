@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn recorded_inbox_question_has_a_readable_summary_and_keeps_the_full_payload() {
+fn recorded_inbox_question_keeps_raw_payload_only_for_copy() {
     let decision_id = "5f6f1114-5773-49c8-9b35-0a6e3a17d821";
     let payload = format!(r#"{{"decision_id":"{decision_id}","outcome":"recorded"}}"#);
     let message = Message::new(
@@ -21,8 +21,9 @@ fn recorded_inbox_question_has_a_readable_summary_and_keeps_the_full_payload() {
     let result = inbox_question_result_for_message(&message)
         .expect("recorded Inbox question result should be recognized");
     assert_eq!(result.summary, "Inbox question recorded");
-    assert!(!result.summary.contains(decision_id));
-    assert!(result.details.contains(decision_id));
+    assert_eq!(result.details, "Ready for review in Inbox.");
+    assert!(!result.details.contains(decision_id));
+    assert!(!result.details.contains("decision_id"));
     assert!(message_text(&message).contains(&payload));
 
     let unrelated = Message::new(
@@ -42,7 +43,7 @@ fn recorded_inbox_question_has_a_readable_summary_and_keeps_the_full_payload() {
 }
 
 #[test]
-fn inbox_question_details_keep_summary_and_bound_long_payload() {
+fn recorded_inbox_question_details_hide_raw_json_and_unrelated_fields() {
     let decision_id = "5f6f1114-5773-49c8-9b35-0a6e3a17d821";
     let payload = format!(
         r#"{{"decision_id":"{decision_id}","outcome":"recorded","details":"https://private.example/status?token=secret {}"}}"#,
@@ -58,13 +59,14 @@ fn inbox_question_details_keep_summary_and_bound_long_payload() {
 
     let details = tool_result_details_text(Some(&result));
 
-    assert!(details.starts_with("Inbox question recorded\n{"));
-    assert!(details.contains(decision_id));
-    assert!(details.contains("[URL redacted]"));
+    assert_eq!(
+        details,
+        "Inbox question recorded\nReady for review in Inbox."
+    );
+    assert!(!details.contains(decision_id));
+    assert!(!details.contains("decision_id"));
     assert!(!details.contains("private.example"));
     assert!(!details.contains("token=secret"));
-    assert!(details.chars().count() <= MAX_HOOK_TOOL_RESULT_CHARS + 1);
-    assert!(details.ends_with('…'));
 }
 
 #[test]
