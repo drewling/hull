@@ -178,6 +178,11 @@ impl UserModelView {
                                     .gap(px(spacing::XS))
                                     .child(
                                         div()
+                                            .id(belief_element_id(
+                                                "belief-text",
+                                                row_id.dimension,
+                                                index,
+                                            ))
                                             .w_full()
                                             .min_w_0()
                                             .text_size(px(BODY_SIZE))
