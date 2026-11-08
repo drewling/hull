@@ -164,22 +164,32 @@ fn parse_work_create(args: &[&str]) -> Result<CliCommand, CliError> {
     while index < args.len() {
         let option = args[index];
         if option.starts_with("--") {
-            let value = args
-                .get(index + 1)
-                .ok_or_else(|| CliError(usage().to_owned()))?;
+            let value = args.get(index + 1).ok_or_else(|| {
+                CliError(format!(
+                    "missing value for '{option}' in 'hull work create'. Run 'hull --help' for usage."
+                ))
+            })?;
             let target = match option {
                 "--seat" => &mut seat,
                 "--project" => &mut project,
-                _ => return Err(CliError(usage().to_owned())),
+                _ => {
+                    return Err(CliError(format!(
+                        "unexpected argument '{option}' for 'hull work create'. Run 'hull --help' for usage."
+                    )));
+                }
             };
             if target.replace((*value).to_owned()).is_some() {
-                return Err(CliError(usage().to_owned()));
+                return Err(CliError(format!(
+                    "duplicate argument '{option}' for 'hull work create'. Run 'hull --help' for usage."
+                )));
             }
             index += 2;
         } else if prompt.replace(option.to_owned()).is_none() {
             index += 1;
         } else {
-            return Err(CliError(usage().to_owned()));
+            return Err(CliError(format!(
+                "unexpected argument '{option}' for 'hull work create'. Run 'hull --help' for usage."
+            )));
         }
     }
     let prompt = prompt
@@ -316,7 +326,8 @@ pub fn is_usage_error(message: &str) -> bool {
         || message.starts_with("missing seat ID")
         || message.starts_with("missing command for seat '")
         || message.starts_with("unexpected argument '")
-        || message.starts_with("missing value for '--idle-after-seconds'")
+        || message.starts_with("duplicate argument '")
+        || message.starts_with("missing value for '")
         || message.starts_with("invalid value '") && message.contains("for '--idle-after-seconds'")
         || message.starts_with("turn-limit must be a positive integer")
         || message.starts_with("Usage: hull auth ")
