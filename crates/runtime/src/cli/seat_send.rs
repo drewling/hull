@@ -446,7 +446,13 @@ pub(super) async fn message_for_send(
     }
     let expanded = registry
         .expand(&invocation, registry.project_root())
-        .map_err(|error| CliError(error.to_string()))?;
+        .map_err(|error| match error {
+            crate::commands::CommandError::MissingArgument(index) => CliError(format!(
+                "command /{} is missing required positional argument ${index}; supply values through ${index} after the command",
+                invocation.entry.name
+            )),
+            error => CliError(error.to_string()),
+        })?;
     Ok(Message::new(
         MessageId::new(),
         Role::User,
