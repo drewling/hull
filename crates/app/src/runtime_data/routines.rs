@@ -291,24 +291,13 @@ impl RuntimeProjectData {
         request: CommandId,
         routine: RoutineId,
     ) -> RoutinePreviewLoadOutcome {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => {
-                return RoutinePreviewLoadOutcome {
-                    selection,
-                    request,
-                    routine,
-                    result: Err(ProjectLoadError::Busy),
-                };
-            }
-            ReadAdmission::Closed => {
-                return RoutinePreviewLoadOutcome {
-                    selection,
-                    request,
-                    routine,
-                    result: Err(ProjectLoadError::ExecutorStopped),
-                };
-            }
+        let Some(guard) = self.tracker.begin_when_available().await else {
+            return RoutinePreviewLoadOutcome {
+                selection,
+                request,
+                routine,
+                result: Err(ProjectLoadError::ExecutorStopped),
+            };
         };
         let runtime = self.runtime.clone();
         let project = selection.project();
@@ -650,9 +639,12 @@ mod tests {
             selection,
             request: preview_request,
             routine: later_id,
-            result: Err(ProjectLoadError::Busy),
+            result: Ok(hull_runtime::RoutineNextRunPreview::Unavailable),
         }));
-        assert!(state.previews.contains_key(&later_id));
+        assert!(matches!(
+            state.previews.get(&later_id),
+            Some(Ok(hull_runtime::RoutineNextRunPreview::Unavailable))
+        ));
     }
 
     fn routine_page(routines: Vec<RoutineListItem>, next_offset: Option<usize>) -> RoutineListPage {
