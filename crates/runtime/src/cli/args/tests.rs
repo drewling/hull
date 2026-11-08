@@ -38,7 +38,8 @@ fn parser_accepts_seat_turn_limit_modes_and_rejects_zero() {
         .into_iter()
         .map(str::to_owned)
         .collect::<Vec<_>>();
-    assert!(parse_args(&zero).is_err());
+    let error = parse_args(&zero).unwrap_err();
+    assert!(is_usage_error(&error.0));
 }
 
 #[test]
