@@ -15,9 +15,7 @@ impl RuntimeProjectData {
         if text.is_empty() || seat.project != self.project {
             return Err("Write a message for the selected seat.".to_owned());
         }
-        if hull_runtime::commands::parse_clear_command(&text)
-            .map_err(|error| error.to_string())?
-        {
+        if hull_runtime::commands::parse_clear_command(&text).map_err(|error| error.to_string())? {
             self.clear_seat_transcript_context(seat).await?;
             return Ok(SeatMessageResult::Cleared);
         }
