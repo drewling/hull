@@ -112,7 +112,7 @@ async fn pre_tool_timeout_retry_suppresses_only_identical_request_and_config() {
                     "hooks": [{
                         "type": "command",
                         "command": format!(
-                            "cat >/dev/null; printf {label} >> '{escaped_marker}'; sleep 3"
+                            "cat >/dev/null; printf {label} >> '{escaped_marker}'; printf 'partial output'; sleep 3"
                         ),
                         "timeout": 1
                     }]
