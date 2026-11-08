@@ -328,7 +328,7 @@ fn validate_member(
     }
 }
 
-fn project_scope(project: ProjectId) -> Result<Scope, StoreError> {
+pub(super) fn project_scope(project: ProjectId) -> Result<Scope, StoreError> {
     Scope::new(project, None, None)
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
 }
