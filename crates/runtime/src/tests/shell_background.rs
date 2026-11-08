@@ -391,15 +391,16 @@ async fn foreground_shell_output_limit_reports_captured_partial_streams() {
         .unwrap();
 
     assert_eq!(calls.load(Ordering::SeqCst), 2);
-    let observed = observed.lock().unwrap();
-    let Some(ToolOutcome::Error { code, message }) = observed.first() else {
-        panic!("oversized foreground shell output should return an error");
-    };
-    assert_eq!(code, "process_output_limit");
-    assert!(message.contains("captured output is partial"));
-    assert!(message.contains("stdout truncated: true"));
-    assert!(message.contains("stderr-tail"));
-    drop(observed);
+    {
+        let observed = observed.lock().unwrap();
+        let Some(ToolOutcome::Error { code, message }) = observed.first() else {
+            panic!("oversized foreground shell output should return an error");
+        };
+        assert_eq!(code, "process_output_limit");
+        assert!(message.contains("captured output is partial"));
+        assert!(message.contains("stdout truncated: true"));
+        assert!(message.contains("stderr-tail"));
+    }
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
