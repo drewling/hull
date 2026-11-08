@@ -669,7 +669,10 @@ impl Runtime {
             "order": handler.order, "effect_id": effect_id.to_string(),
             "arguments_hash": command_hash.as_str(),
         });
-        if handler.event != hooks::HookEvent::SessionStart {
+        if !matches!(
+            handler.event,
+            hooks::HookEvent::SessionStart | hooks::HookEvent::PreCompact
+        ) {
             arguments["source_prefix_hash"] = event_input
                 .get("source_prefix_hash")
                 .cloned()
