@@ -92,6 +92,13 @@ pub(in crate::routines_view) fn recognized_short_zone_label(zone: &str) -> Optio
     })
 }
 
+pub(in crate::routines_view) fn weekday_label(monday_one_offset: i8) -> &'static str {
+    ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+        .get(usize::try_from(monday_one_offset - 1).unwrap_or_default())
+        .copied()
+        .unwrap_or("Day")
+}
+
 pub(in crate::routines_view) fn next_run_label(routine: &RoutineDefinition) -> String {
     let Some(due) = routine.next_due.as_ref() else {
         return "Next run pending".to_owned();
