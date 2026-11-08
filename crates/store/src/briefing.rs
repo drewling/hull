@@ -155,11 +155,6 @@ impl Store {
                 &mut candidates,
                 incomplete.as_ref(),
             )?;
-            for candidate in &candidates {
-                if candidate.evidence.len() > MAX_BRIEFING_EVIDENCE {
-                    return Err(StoreError::LimitExceeded);
-                }
-            }
             let items = candidates.into_iter().map(|candidate| {
                 let project = candidate.envelope.scope.project().ok_or(StoreError::MalformedRecord)?;
                 Ok(BriefingItem {
