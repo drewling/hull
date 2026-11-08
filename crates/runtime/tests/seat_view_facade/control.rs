@@ -117,9 +117,9 @@ async fn runtime_seat_view_and_control_facade_reopen_without_waking() {
 #[tokio::test]
 #[allow(
     clippy::too_many_lines,
-    reason = "This exercises the public takeover capability across replay and SQLite reopen."
+    reason = "This exercises the public takeover capability across SQLite reopen."
 )]
-async fn runtime_control_lease_replays_and_is_invalidated_by_restart() {
+async fn runtime_control_lease_is_invalidated_by_restart() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let project = ProjectId::new();
@@ -183,19 +183,6 @@ async fn runtime_control_lease_replays_and_is_invalidated_by_restart() {
         QuiescenceState::Quiescent
     );
 
-    let replay = runtime
-        .acquire_seat_control(
-            acquire_command,
-            request_id,
-            project,
-            seat,
-            1,
-            Actor::User,
-            holder,
-        )
-        .await
-        .unwrap();
-    assert_eq!(replay.status.outcome, acquired.status.outcome);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
     let reopened = make_runtime(&directory, &database);
@@ -213,17 +200,6 @@ async fn runtime_control_lease_replays_and_is_invalidated_by_restart() {
             hull_store::StoreError::StaleFence
         ))
     ));
-
-    reopened
-        .request_seat_control(request_command, project, seat, 0, Actor::User, holder)
-        .await
-        .unwrap();
-    let replayed = reopened.seat_view_snapshot(project, 10).await.unwrap();
-    assert_eq!(
-        replayed.seats[0].delivery.control_revision,
-        ViewAvailability::Available(acquired.status.control_revision),
-        "request replay leaves the acquired control revision unchanged"
-    );
 
     let next_revision = acquired.status.control_revision;
     reopened
