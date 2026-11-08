@@ -313,7 +313,6 @@ impl TranscriptView {
 
     fn render_transcript_rows(&self, theme: &Theme, weak: &gpui::WeakEntity<Self>) -> gpui::Div {
         let rows = self.rows.clone();
-        let clear_boundaries = self.clear_boundaries.clone();
         let hook_call_ids = transcript_hook_call_ids(&rows);
         let provisional_text = self.provisional_text.clone();
         let row_theme = *theme;
@@ -371,29 +370,18 @@ impl TranscriptView {
                                         )
                                         .into_any()
                                     }
-                                    TranscriptRowKind::Block(block) => {
-                                        let mut rendered = render_message_row(
-                                            display_message,
-                                            TranscriptMessageKey::Block {
-                                                run: row.run,
-                                                sequence: block.sequence,
-                                            },
-                                            block.sequence,
-                                            block.committed_at,
-                                            compaction_divider(&rows, index),
-                                            &render_context,
-                                        );
-                                        if clear_boundaries.iter().any(|boundary| {
-                                            boundary.run == row.run
-                                                && boundary.sequence == block.sequence
-                                        }) {
-                                            rendered = rendered.child(render_compaction_divider(
-                                                "Context cleared".to_owned(),
-                                                &row_theme,
-                                            ));
-                                        }
-                                        rendered.into_any()
-                                    }
+                                    TranscriptRowKind::Block(block) => render_message_row(
+                                        display_message,
+                                        TranscriptMessageKey::Block {
+                                            run: row.run,
+                                            sequence: block.sequence,
+                                        },
+                                        block.sequence,
+                                        block.committed_at,
+                                        compaction_divider(&rows, index),
+                                        &render_context,
+                                    )
+                                    .into_any(),
                                 }
                             },
                         )

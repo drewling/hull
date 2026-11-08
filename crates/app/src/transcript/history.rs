@@ -1,14 +1,6 @@
 use super::*;
 
 impl TranscriptView {
-    pub(crate) fn reload_history(&mut self, cx: &mut Context<Self>) {
-        if self.history_load_state == TranscriptHistoryLoadState::Loading {
-            self.history_reload_pending = true;
-            return;
-        }
-        self.load_history(cx);
-    }
-
     pub(super) fn load_history(&mut self, cx: &mut Context<Self>) {
         if !self.history_lookup_allowed
             || self.history_load_state == TranscriptHistoryLoadState::Loading
@@ -22,22 +14,14 @@ impl TranscriptView {
         self.error = None;
         self.start_slow_load_timer(cx);
         self.load_task = Some(cx.spawn(async move |this, cx| {
-            let result = async {
-                let (descriptors, clear_boundaries) = tokio::try_join!(
-                    data.load_seat_transcript_runs(target.seat),
-                    data.load_seat_transcript_clear_boundaries(target.seat),
-                )?;
-                Ok((descriptors, clear_boundaries))
-            }
-            .await;
+            let result = data.load_seat_transcript_runs(target.seat).await;
             let _ = this.update(cx, |this, cx| {
                 if this.target != target || this.request_generation != request_generation {
                     return;
                 }
                 this.load_task = None;
                 match result {
-                    Ok((descriptors, clear_boundaries)) => {
-                        this.clear_boundaries = clear_boundaries;
+                    Ok(descriptors) => {
                         this.apply_run_descriptors(descriptors, cx);
                         let selected = this
                             .run

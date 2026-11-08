@@ -2,8 +2,8 @@
 
 use crate::{Runtime, RuntimeError};
 use hull_core::{
-    ArtifactRef, ContentBlock, ContentHash, Message, ProjectId, ProjectRelativePath, Role, RunId,
-    ToolOutcome, TranscriptRecord,
+    ArtifactRef, ContentBlock, ContentHash, DomainEvent, EventCursor, Message, ProjectId,
+    ProjectRelativePath, Role, RunId, ToolOutcome, TranscriptRecord,
 };
 use std::{
     collections::HashSet,
@@ -19,20 +19,44 @@ impl Runtime {
         seat: hull_core::SeatId,
         current_task: hull_core::TaskId,
     ) -> Result<Vec<Message>, RuntimeError> {
-        let (sources, (runs, boundaries)) = self
+        let (sources, (runs, boundary)) = self
             .store_call(move |store| {
-                Ok((
-                    store.completed_chat_history_sources(project, seat, current_task)?,
-                    store.transcript_clear_context(project, seat)?,
-                ))
+                let sources = store.completed_chat_history_sources(project, seat, current_task)?;
+                let runs = store
+                    .seat_transcript_run_sources(project, seat)?
+                    .into_iter()
+                    .map(|source| source.run)
+                    .collect::<Vec<_>>();
+                let mut cursor = EventCursor::ZERO;
+                let mut boundary = None;
+                loop {
+                    let page = store.events_after(project, cursor, 10_000)?;
+                    let full_page = page.events.len() == 10_000;
+                    cursor = page.next_cursor;
+                    boundary = page
+                        .events
+                        .into_iter()
+                        .rev()
+                        .find_map(|envelope| match envelope.event {
+                            DomainEvent::TranscriptContextCleared {
+                                seat: event_seat,
+                                run,
+                                sequence,
+                            } if event_seat == seat => Some((run, sequence)),
+                            _ => None,
+                        })
+                        .or(boundary);
+                    if !full_page {
+                        break;
+                    }
+                }
+                Ok((sources, (runs, boundary)))
             })
             .await?;
-        let boundary = boundaries
-            .last()
-            .copied()
+        let boundary = boundary
             .map(|boundary| {
                 runs.iter()
-                    .position(|run| *run == boundary.run)
+                    .position(|run| *run == boundary.0)
                     .map(|index| (boundary, index))
                     .ok_or(hull_store::StoreError::MalformedRecord)
             })
@@ -61,7 +85,7 @@ impl Runtime {
                     if boundary.is_none_or(|(boundary, boundary_index)| {
                         transcript_run_index > boundary_index
                             || (transcript_run_index == boundary_index
-                                && transcript.sequence > boundary.sequence)
+                                && transcript.sequence > boundary.1)
                     }) {
                         history.push(transcript.message.clone());
                     }
@@ -127,22 +151,7 @@ impl Runtime {
             .map(|(history, _)| history)
     }
 
-    #[cfg(test)]
     pub(super) async fn load_transcript_history_with_snapshot(
-        &self,
-        run: RunId,
-    ) -> Result<(Vec<Message>, u64), RuntimeError> {
-        let records = self
-            .store_call(move |store| store.transcripts_for_run(run))
-            .await?;
-        let high_water = records.last().map_or(0, |record| record.sequence);
-        Ok((
-            records.into_iter().map(|record| record.message).collect(),
-            high_water,
-        ))
-    }
-
-    pub(super) async fn load_transcript_history_for_retry(
         &self,
         run: RunId,
     ) -> Result<(Vec<Message>, u64), RuntimeError> {
