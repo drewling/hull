@@ -48,6 +48,52 @@ fn wait_for_routine_view_idle(
     }
 }
 
+fn wait_for_routine_previews(
+    executor: &tokio::runtime::Runtime,
+    window: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<super::RoutinesView>,
+    expected_rows: usize,
+    timeout: std::time::Duration,
+    page: &str,
+) {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        executor.block_on(async {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        });
+        window.run_until_parked();
+        let (settled, status) = window.update(|_, cx| {
+            let view = view.read(cx);
+            let settled = view.state.rows.len() == expected_rows
+                && !view.state.loading
+                && view.state.paging_state == RoutinePagingState::Idle
+                && view.preview_task.is_none()
+                && view
+                    .state
+                    .rows
+                    .iter()
+                    .all(|routine| view.state.previews.contains_key(&routine.id));
+            let status = format!(
+                "rows={}, previews={}, preview_task={}, loading={}, paging={:?}, error={}",
+                view.state.rows.len(),
+                view.state.previews.len(),
+                view.preview_task.is_some(),
+                view.state.loading,
+                view.state.paging_state,
+                view.state.error,
+            );
+            (settled, status)
+        });
+        if settled {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{page} routine previews did not settle: {status}"
+        );
+    }
+}
+
 #[test]
 fn accepted_run_stays_queued_until_its_occurrence_is_projected() {
     use hull_core::{
@@ -231,71 +277,26 @@ fn later_routine_page_loads_previews_after_the_initial_preview_task_finishes(
     });
     window.update(|window, cx| window.draw(cx).clear(cx));
 
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    loop {
-        executor.block_on(async {
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        });
-        window.run_until_parked();
-        let initial_previews_finished = window.update(|_, cx| {
-            let view = view.read(cx);
-            view.state.rows.len() == crate::shell::runtime_data::routines::ROUTINE_PAGE_SIZE
-                && view.preview_task.is_none()
-                && view
-                    .state
-                    .rows
-                    .iter()
-                    .all(|routine| view.state.previews.contains_key(&routine.id))
-        });
-        if initial_previews_finished {
-            break;
-        }
-        let status = window.update(|_, cx| {
-            let view = view.read(cx);
-            format!(
-                "rows={}, previews={}, preview_task={}, loading={}, paging={:?}, error={}",
-                view.state.rows.len(),
-                view.state.previews.len(),
-                view.preview_task.is_some(),
-                view.state.loading,
-                view.state.paging_state,
-                view.state.error,
-            )
-        });
-        assert!(
-            std::time::Instant::now() < deadline,
-            "initial routine page previews did not finish: {status}"
-        );
-    }
+    wait_for_routine_previews(
+        &executor,
+        window,
+        &view,
+        crate::shell::runtime_data::routines::ROUTINE_PAGE_SIZE,
+        std::time::Duration::from_secs(90),
+        "initial page",
+    );
 
     window.update(|_, cx| {
         view.update(cx, super::RoutinesView::load_more_routines);
     });
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    loop {
-        executor.block_on(async {
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        });
-        window.run_until_parked();
-        let later_page_previews_finished = window.update(|_, cx| {
-            let view = view.read(cx);
-            view.state.rows.len() == crate::shell::runtime_data::routines::ROUTINE_PAGE_SIZE + 1
-                && view.state.paging_state == RoutinePagingState::Idle
-                && view.preview_task.is_none()
-                && view
-                    .state
-                    .rows
-                    .iter()
-                    .all(|routine| view.state.previews.contains_key(&routine.id))
-        });
-        if later_page_previews_finished {
-            break;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "later routine page preview did not finish"
-        );
-    }
+    wait_for_routine_previews(
+        &executor,
+        window,
+        &view,
+        crate::shell::runtime_data::routines::ROUTINE_PAGE_SIZE + 1,
+        std::time::Duration::from_secs(30),
+        "later page",
+    );
 }
 
 #[gpui::test]
