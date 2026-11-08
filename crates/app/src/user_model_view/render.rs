@@ -20,7 +20,7 @@ use super::interaction::{
 };
 use crate::components::{empty_state_without_icon, error_state, loading_state, page_title};
 use crate::theme::{
-    BODY_SIZE, CONTROL_RADIUS, META_SIZE, PROJECT_HOME_MAX_WIDTH, SURFACE_RADIUS, Theme, spacing,
+    BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, CONTROL_RADIUS, META_SIZE, SURFACE_RADIUS, Theme, spacing,
 };
 
 pub(super) fn setting_row(
@@ -77,7 +77,7 @@ impl Render for UserModelView {
         });
         let content = div()
             .w_full()
-            .max_w(px(PROJECT_HOME_MAX_WIDTH))
+            .max_w(px(CHAT_COLUMN_MAX_WIDTH))
             .mx_auto()
             .p(px(spacing::XL))
             .flex()
