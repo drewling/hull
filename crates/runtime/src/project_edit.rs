@@ -239,7 +239,7 @@ pub(super) async fn edit(
         .await;
         let prepared = match prepared {
             Ok(Ok(Some(result))) => result,
-            Ok(Ok(None)) | Ok(Err(PageEditError::MatchFailed)) => {
+            Ok(Ok(None) | Err(PageEditError::MatchFailed)) => {
                 return error("edit_match_failed", "old_string does not match at offset");
             }
             Ok(Err(PageEditError::Changed)) => {
