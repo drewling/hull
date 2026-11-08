@@ -99,9 +99,7 @@ pub use project_definition::{
     PortableProjectDefinitionSources, PortableSourceReference, ProjectDefinitionImportOutcome,
 };
 pub use project_lead::{ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState};
-pub use project_lead_work::{
-    CreateHostDelegatedProjectLeadWorkInput, CreateProjectLeadWorkInput, literal_project_name_match,
-};
+pub use project_lead_work::{CreateHostDelegatedProjectLeadWorkInput, CreateProjectLeadWorkInput};
 pub use project_list_events::{MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, ProjectListChangePage};
 pub use project_mutation::{
     ProjectFileWriteError, ProjectMutationAfterImage, ProjectMutationCapture, ProjectMutationRound,

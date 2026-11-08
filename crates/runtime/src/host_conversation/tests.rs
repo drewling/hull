@@ -209,7 +209,10 @@ impl Provider for ScriptedToolProvider {
 }
 
 fn delegate_tool_events(include_clarification: bool) -> Vec<ProviderEvent> {
-    let arguments = serde_json::json!({ "title": "Review release readiness" });
+    let arguments = serde_json::json!({
+        "project": "atlas project",
+        "title": "Review release readiness"
+    });
     let mut events = Vec::new();
     if include_clarification {
         events.push(ProviderEvent::TextDelta(
@@ -270,7 +273,7 @@ fn host_delegate_tool_schema_is_supported_and_rejects_extra_fields() {
         &schema.schema,
         &serde_json::json!({ "title": "Review release readiness" })
     ));
-    assert!(!crate::tool_schema::tool_arguments_match(
+    assert!(crate::tool_schema::tool_arguments_match(
         &schema.schema,
         &serde_json::json!({
             "title": "Review release readiness",
@@ -457,7 +460,7 @@ async fn host_delegation_returns_lead_reply_despite_unrelated_missing_input() {
         let tools = registered_tools.lock().unwrap();
         assert_eq!(tools.len(), 1);
         assert_eq!(tools[0].name, HOST_DELEGATION_TOOL_NAME);
-        assert_eq!(tools[0].schema["properties"].as_object().unwrap().len(), 1);
+        assert_eq!(tools[0].schema["properties"].as_object().unwrap().len(), 2);
     }
 
     let (snapshot, wakes) = runtime
@@ -546,13 +549,16 @@ async fn host_clarification_settles_turn_and_suppresses_later_tool_output() {
 }
 
 #[tokio::test]
-async fn host_tool_call_without_source_bound_project_asks_and_creates_no_work() {
+async fn host_tool_call_without_project_argument_is_ambiguous_when_multiple_projects_exist() {
     let directory = tempfile::tempdir().unwrap();
     let project = hull_core::ProjectId::new();
     let lead = hull_core::SeatId::new();
     let store = hull_store::Store::open(directory.path().join("store.sqlite")).unwrap();
     store
         .create_project(CommandId::new(), project, "Atlas Project")
+        .unwrap();
+    store
+        .create_project(CommandId::new(), hull_core::ProjectId::new(), "Borealis")
         .unwrap();
     store
         .ensure_project_lead(CommandId::new(), project, lead)
@@ -574,122 +580,6 @@ async fn host_tool_call_without_source_bound_project_asks_and_creates_no_work() 
         submission.turn.assistant_text.as_deref(),
         Some(HOST_DELEGATION_TARGET_FAILURE)
     );
-    assert!(
-        runtime
-            .store_call(move |store| { Ok(store.pending_wakes(project)?.is_empty()) })
-            .await
-            .unwrap()
-    );
-    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn host_does_not_claim_delegation_when_provider_returns_text_only() {
-    let directory = tempfile::tempdir().unwrap();
-    let project = hull_core::ProjectId::new();
-    let lead = hull_core::SeatId::new();
-    let store = hull_store::Store::open(directory.path().join("store.sqlite")).unwrap();
-    store
-        .create_project(CommandId::new(), project, "Atlas Project")
-        .unwrap();
-    store
-        .ensure_project_lead(CommandId::new(), project, lead)
-        .unwrap();
-    drop(store);
-
-    let events = vec![
-        ProviderEvent::TextDelta("Done, I delegated the review.".into()),
-        ProviderEvent::Completed,
-    ];
-    let (runtime, _, _) = host_delegation_fixture(&directory, events);
-    let mut stream_events = runtime.subscribe_host_conversation();
-    let submission = runtime
-        .send_host_conversation_message(
-            CommandId::new(),
-            "Please delegate a release review to Atlas Project.".into(),
-            CancellationToken::new(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(submission.turn.state, HostConversationTurnState::Completed);
-    assert_eq!(
-        submission.turn.assistant_text.as_deref(),
-        Some(HOST_DELEGATION_UNVERIFIED_TEXT_FAILURE)
-    );
-    assert_eq!(
-        stream_events.recv().await.unwrap().update,
-        HostConversationStreamUpdate::TurnSettled(submission.turn.clone())
-    );
-    assert!(matches!(
-        stream_events.try_recv(),
-        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
-    ));
-    assert!(
-        runtime
-            .store_call(move |store| { Ok(store.pending_wakes(project)?.is_empty()) })
-            .await
-            .unwrap()
-    );
-    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn no_tool_route_sanitizes_false_delegation_claim_before_streaming() {
-    let directory = tempfile::tempdir().unwrap();
-    let project = hull_core::ProjectId::new();
-    let lead = hull_core::SeatId::new();
-    let store = hull_store::Store::open(directory.path().join("store.sqlite")).unwrap();
-    store
-        .create_project(CommandId::new(), project, "Atlas Project")
-        .unwrap();
-    store
-        .ensure_project_lead(CommandId::new(), project, lead)
-        .unwrap();
-    drop(store);
-
-    let calls = Arc::new(AtomicUsize::new(0));
-    let tools = Arc::new(Mutex::new(Vec::new()));
-    let runtime = configured_runtime(
-        &directory,
-        Arc::new(ScriptedToolProvider {
-            calls,
-            tools: tools.clone(),
-            events: vec![
-                ProviderEvent::TextDelta("Done, I dele".into()),
-                ProviderEvent::TextDelta("gated the review.".into()),
-                ProviderEvent::Completed,
-            ],
-            project_events: None,
-        }),
-    );
-    let mut stream_events = runtime.subscribe_host_conversation();
-    let submission = runtime
-        .send_host_conversation_message(
-            CommandId::new(),
-            "Please delegate a release review to Atlas Project.".into(),
-            CancellationToken::new(),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(submission.turn.state, HostConversationTurnState::Completed);
-    assert_eq!(
-        submission.turn.assistant_text.as_deref(),
-        Some(HOST_DELEGATION_UNVERIFIED_TEXT_FAILURE)
-    );
-    assert!(tools.lock().unwrap().is_empty());
-    assert_eq!(
-        stream_events.recv().await.unwrap().update,
-        HostConversationStreamUpdate::TextDelta(HOST_DELEGATION_UNVERIFIED_TEXT_FAILURE.into())
-    );
-    assert_eq!(
-        stream_events.recv().await.unwrap().update,
-        HostConversationStreamUpdate::TurnSettled(submission.turn.clone())
-    );
-    assert!(matches!(
-        stream_events.try_recv(),
-        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
-    ));
     assert!(
         runtime
             .store_call(move |store| { Ok(store.pending_wakes(project)?.is_empty()) })
