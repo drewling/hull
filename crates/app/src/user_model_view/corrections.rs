@@ -158,8 +158,23 @@ impl UserModelView {
         if let Some(row) = belief_row {
             self.selected_belief = Some(row);
         }
-        self.correction_input
-            .update(cx, |input, cx| input.set_value(String::new(), window, cx));
+        let correction = self
+            .bundle
+            .as_ref()
+            .and_then(|bundle| {
+                bundle
+                    .evidence
+                    .episodes
+                    .iter()
+                    .find(|candidate| candidate.id() == episode)
+            })
+            .map_or_else(String::new, |episode| {
+                episode.selection_or_correction().to_owned()
+            });
+        self.correction_input.update(cx, |input, cx| {
+            input.set_value(correction, window, cx);
+            input.select_all(window, cx);
+        });
         self.why_input
             .update(cx, |input, cx| input.set_value(String::new(), window, cx));
         self.correction_input

@@ -19,7 +19,9 @@ use super::interaction::{belief_element_id, toggle_belief_evidence_visibility};
 use super::{EvidencePageState, EvidenceRenderContext, UserModelView};
 use crate::components::{empty_state_note, error_state, loading_state};
 use crate::shell::runtime_data::user_model::UserModelBundle;
-use crate::theme::{CONTROL_HEIGHT_SM, CONTROL_RADIUS, LABEL_SIZE, META_SIZE, Theme, spacing};
+use crate::theme::{
+    BODY_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, LABEL_SIZE, META_SIZE, Theme, spacing,
+};
 
 /// Evidence lines shown before "Show all".
 const EVIDENCE_PREVIEW: usize = 3;
@@ -324,10 +326,22 @@ impl UserModelView {
         let episodes = &bundle.evidence.episodes;
         let mut lines = evidence_lines(episodes, belief.supporting(), false);
         lines.extend(evidence_lines(episodes, belief.counterexamples(), true));
-        if lines.is_empty() {
-            return container.child(
+        let mut expansion = container
+            .pl(px(spacing::SM))
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XS))
+            .child(
                 div()
-                    .pl(px(spacing::LG))
+                    .w_full()
+                    .min_w_0()
+                    .text_size(px(BODY_SIZE))
+                    .text_color(context.theme.text)
+                    .child(belief.belief().to_owned()),
+            );
+        if lines.is_empty() {
+            return expansion.child(
+                div()
                     .text_size(px(META_SIZE))
                     .text_color(context.theme.text_muted)
                     .child(if episodes.is_empty() && bundle.evidence.next.is_none() {
@@ -345,11 +359,6 @@ impl UserModelView {
         } else {
             total.min(EVIDENCE_PREVIEW)
         };
-        let mut expansion = container
-            .pl(px(spacing::SM))
-            .flex()
-            .flex_col()
-            .gap(px(spacing::XS));
         for line in lines.into_iter().take(visible) {
             expansion = expansion.child(render_belief_evidence_line(line, context.theme));
         }

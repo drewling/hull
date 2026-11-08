@@ -174,7 +174,11 @@ impl UserModelView {
                                     .gap(px(spacing::XS))
                                     .child(
                                         div()
+                                            .w_full()
+                                            .min_w_0()
                                             .text_size(px(BODY_SIZE))
+                                            .truncate()
+                                            .tooltip(belief.belief().to_owned())
                                             .child(belief.belief().to_owned()),
                                     )
                                     .child(
