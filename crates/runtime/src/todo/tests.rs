@@ -521,7 +521,6 @@ async fn generate_todo_run_with_message(
             max_output_tokens: Some(32),
         })
         .await
-        .map(|_| ())
 }
 
 async fn assert_host_read_is_project_scoped(

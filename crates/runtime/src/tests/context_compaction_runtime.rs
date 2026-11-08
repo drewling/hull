@@ -418,7 +418,7 @@ async fn generate_with_compaction_fixture(
     project: ProjectId,
     seat: SeatId,
     task: TaskId,
-) -> Result<CommandReceipt, RuntimeError> {
+) -> Result<(), RuntimeError> {
     generate_with_compaction_fixture_for_run(runtime, project, seat, task, RunId::new()).await
 }
 
@@ -428,7 +428,7 @@ async fn generate_with_compaction_fixture_for_run(
     seat: SeatId,
     task: TaskId,
     run: RunId,
-) -> Result<CommandReceipt, RuntimeError> {
+) -> Result<(), RuntimeError> {
     runtime
         .submit(RuntimeCommand::Generate {
             command_id: CommandId::new(),
