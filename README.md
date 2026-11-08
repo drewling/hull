@@ -32,9 +32,9 @@ Hull is for people who already hand real work to AI agents and want to run sever
 
 ### Seats you can watch
 
-Every agent in a project is a seat. Open its chat to follow the conversation and status. After connecting a provider, use the composer to request control and send messages.
+Every agent in a project is a seat. Open its chat to follow the conversation and status. After connecting a provider, use the composer to message the seat.
 
-<img src="assets/readme/seat.webp" width="100%" alt="The dark-mode Designer seat at rest, with no current task and provider sign-in needed to start work">
+<img src="assets/readme/seat.webp" width="100%" alt="The dark-mode Designer seat at rest, with no current task and a prompt to configure a provider before starting work">
 
 ### One inbox for every question
 
@@ -44,9 +44,9 @@ When a seat needs you, the question lands in one inbox with who is asking and wh
 
 ### Start work in a sentence
 
-After signing in, press ⌘N, describe the task, and choose a project and seat or leave the seat on Auto. Small jobs need no mission.
+After signing in, press ⌘N, describe the task, and choose a project and seat or leave the seat on Auto. Run it now or schedule it. Small jobs need no mission.
 
-<img src="assets/readme/composer.webp" width="100%" alt="The New Work composer with a typed request and a provider/model selected">
+<img src="assets/readme/composer.webp" width="100%" alt="The New work dialog with a typed request, project and seat pickers, a model picker and Run now or Schedule choices">
 
 ### A model of how you decide
 
