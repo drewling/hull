@@ -1,5 +1,18 @@
 use crate::{keymap::ActionId, list_nav::step_clamped};
 
+pub(super) fn keyboard_action_target(
+    selected: Option<ActionId>,
+    visible: &[ActionId],
+    list_focused: bool,
+) -> Option<ActionId> {
+    let selected = selected.filter(|selected| visible.contains(selected));
+    if list_focused {
+        selected.or_else(|| visible.first().copied())
+    } else {
+        None
+    }
+}
+
 pub(super) fn select_visible_action(
     selected: Option<ActionId>,
     visible: &[ActionId],
@@ -18,7 +31,7 @@ pub(super) fn select_visible_action(
 
 #[cfg(test)]
 mod tests {
-    use super::select_visible_action;
+    use super::{keyboard_action_target, select_visible_action};
     use crate::keymap::ActionId;
 
     #[test]
@@ -54,5 +67,33 @@ mod tests {
             Some(ActionId::ToggleSidebar)
         );
         assert_eq!(select_visible_action(None, &[], "down"), None);
+    }
+
+    #[test]
+    fn keyboard_action_target_respects_list_focus_and_visible_rows() {
+        let visible = [ActionId::ToggleSidebar, ActionId::OpenSettings];
+
+        assert_eq!(
+            keyboard_action_target(Some(ActionId::OpenSettings), &visible, true),
+            Some(ActionId::OpenSettings)
+        );
+        assert_eq!(
+            keyboard_action_target(Some(ActionId::OpenCommandPalette), &visible, true),
+            Some(ActionId::ToggleSidebar)
+        );
+        assert_eq!(
+            keyboard_action_target(None, &visible, true),
+            Some(ActionId::ToggleSidebar)
+        );
+        assert_eq!(
+            keyboard_action_target(Some(ActionId::OpenSettings), &visible, false),
+            None
+        );
+        assert_eq!(
+            keyboard_action_target(Some(ActionId::OpenCommandPalette), &visible, false),
+            None
+        );
+        assert_eq!(keyboard_action_target(None, &visible, false), None);
+        assert_eq!(keyboard_action_target(None, &[], true), None);
     }
 }

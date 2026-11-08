@@ -274,6 +274,11 @@ impl ShortcutsView {
             return;
         }
         let visible = self.visible_actions(cx);
+        let focus_target = navigation::keyboard_action_target(
+            self.selected,
+            &visible,
+            self.list_focus.is_focused(window),
+        );
         if let Some(selected) = navigation::select_visible_action(self.selected, &visible, &key) {
             self.selected = Some(selected);
             cx.notify();
@@ -282,10 +287,7 @@ impl ShortcutsView {
             return;
         }
         if matches!(key.as_str(), "enter" | "space")
-            && let Some(id) = self
-                .focused_chip(window)
-                .or(self.selected)
-                .or_else(|| visible.first().copied())
+            && let Some(id) = self.focused_chip(window).or(focus_target)
         {
             self.start_recording(id, window, cx);
             window.prevent_default();
@@ -293,7 +295,7 @@ impl ShortcutsView {
             return;
         }
         if matches!(key.as_str(), "backspace" | "delete")
-            && let Some(id) = self.focused_chip(window).or(self.selected)
+            && let Some(id) = self.focused_chip(window).or(focus_target)
         {
             self.set_shortcut(id, None, cx);
             window.prevent_default();
@@ -519,6 +521,12 @@ fn render_shortcut_groups(
     conflicts: &[(ActionId, ActionId)],
 ) -> Vec<gpui::Div> {
     let query = normalize_query(&view.filter.read(cx).value());
+    let list_focused = view.list_focus.is_focused(window);
+    let focus_target = if list_focused {
+        navigation::keyboard_action_target(view.selected, &view.visible_actions(cx), list_focused)
+    } else {
+        None
+    };
     let mut groups = Vec::new();
     for (section, bindings) in ordered_shortcut_sections() {
         let mut rows: Vec<gpui::AnyElement> = Vec::new();
@@ -555,6 +563,7 @@ fn render_shortcut_groups(
                         conflict: matching_conflict,
                         recording: view.recording == Some(binding.id),
                         selected: view.selected == Some(binding.id),
+                        keyboard_focus: focus_target,
                         notice: view
                             .notice
                             .as_ref()
@@ -717,6 +726,7 @@ struct ShortcutRow<'a> {
     conflict: Option<(ActionId, ActionId)>,
     recording: bool,
     selected: bool,
+    keyboard_focus: Option<ActionId>,
     notice: Option<&'a str>,
     separator_before: bool,
 }
@@ -735,12 +745,13 @@ fn render_row(
         conflict,
         recording,
         selected,
+        keyboard_focus,
         notice,
         separator_before,
     } = row;
     let id = binding.id;
     let customized = state.is_customized(id);
-    let row = theme.list_row(
+    let mut row = theme.list_row(
         div()
             .id(format!("shortcut-row-{}", binding.id.key()))
             .min_h(px(SHORTCUT_ROW_HEIGHT))
@@ -760,6 +771,9 @@ fn render_row(
             }),
         selected,
     );
+    if keyboard_focus == Some(id) {
+        row = row.shadow(vec![crate::hull_row::keyboard_focus_ring(theme)]);
+    }
     let row = if let Some((first, second)) = conflict {
         let other = if id == first { second } else { first };
         let other_label = keymap::binding(other).map_or("Unknown action", |binding| binding.label);
