@@ -324,6 +324,14 @@ impl CommandRegistry {
         &self.entries
     }
 
+    /// Return the registered command matched by a slash-prefixed message, even if its arguments
+    /// are malformed.
+    #[must_use]
+    pub fn matching_entry(&self, original_message: &str) -> Option<&CommandEntry> {
+        self.matching_entry_and_rest(original_message.trim_start())
+            .map(|(entry, _)| entry)
+    }
+
     #[must_use]
     pub fn diagnostics(&self) -> &[CommandDiagnostic] {
         &self.diagnostics
@@ -355,8 +363,21 @@ impl CommandRegistry {
         if !text.starts_with('/') {
             return Ok(None);
         }
-        let Some((entry, rest)) = self
-            .entries
+        let Some((entry, rest)) = self.matching_entry_and_rest(text) else {
+            return Err(CommandError::NotFound);
+        };
+        Ok(Some(CommandInvocation {
+            entry: entry.clone(),
+            arguments: parse_arguments(rest).ok_or(CommandError::InvalidArguments)?,
+            original_message: original_message.to_owned(),
+        }))
+    }
+
+    fn matching_entry_and_rest<'registry, 'text>(
+        &'registry self,
+        text: &'text str,
+    ) -> Option<(&'registry CommandEntry, &'text str)> {
+        self.entries
             .iter()
             .filter_map(|entry| {
                 let rest = text.strip_prefix('/')?.strip_prefix(&entry.name)?;
@@ -366,14 +387,6 @@ impl CommandRegistry {
                 Some((entry, rest.trim_start()))
             })
             .max_by_key(|(entry, _)| entry.name.len())
-        else {
-            return Err(CommandError::NotFound);
-        };
-        Ok(Some(CommandInvocation {
-            entry: entry.clone(),
-            arguments: parse_arguments(rest).ok_or(CommandError::InvalidArguments)?,
-            original_message: original_message.to_owned(),
-        }))
     }
 
     /// Expand a command or skill shortcut into a labeled instruction layer.
