@@ -1,6 +1,6 @@
 use super::{ToolBackend, ToolRegistration, schema};
 use crate::{CommandId, ContentBlock, Runtime, RuntimeError, ToolExecutionContext};
-use hull_core::{Actor, ArtifactRef, ProjectId, TaskId, ToolCall, ToolOutcome};
+use hull_core::{ArtifactRef, ProjectId, TaskId, ToolCall, ToolOutcome};
 use hull_store::QueueItemState;
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
@@ -255,9 +255,6 @@ async fn record_work_outcome(
         Ok(_) => return kind.rejected(),
         Err(error) => return work_command_failure(error, kind),
     };
-    if existing_declaration_matches(&snapshot, &context, &declaration) {
-        return kind.success(task);
-    }
     if snapshot.completion.is_some() || snapshot.cancellation.is_some() {
         return kind.rejected();
     }
@@ -322,36 +319,6 @@ async fn record_work_outcome(
     match result {
         Ok(_) => kind.success(task),
         Err(error) => work_command_failure(error, kind),
-    }
-}
-
-fn existing_declaration_matches(
-    snapshot: &hull_store::WorkSnapshot,
-    context: &ToolExecutionContext,
-    declaration: &WorkOutcomeDeclaration,
-) -> bool {
-    let owner = Actor::Seat(context.run.owner);
-    match declaration {
-        WorkOutcomeDeclaration::Completion { result, evidence } => {
-            snapshot.completion.as_ref().is_some_and(|record| {
-                record.current
-                    && record.actor == owner
-                    && record.source_run == context.run.run
-                    && record.source_attempt == context.attempt
-                    && record.result == *result
-                    && record.evidence == *evidence
-            })
-        }
-        WorkOutcomeDeclaration::Cancellation { reason, evidence } => {
-            snapshot.cancellation.as_ref().is_some_and(|record| {
-                record.current
-                    && record.actor == owner
-                    && record.source_run == context.run.run
-                    && record.source_attempt == context.attempt
-                    && record.reason == *reason
-                    && record.evidence == *evidence
-            })
-        }
     }
 }
 
