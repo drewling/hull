@@ -51,8 +51,7 @@ const HOST_PROJECT_TARGET_FAILURE: &str =
 const HOST_PROJECT_READ_FAILURE: &str =
     "Hull could not read that project's information. Please try again.";
 const HOST_PROJECT_LIST_FAILURE: &str = "Hull could not list active projects. Please try again.";
-const HOST_PROJECT_ARGUMENT_FAILURE: &str =
-    "Hull could not use the project action because the provider returned invalid arguments. Please retry.";
+const HOST_PROJECT_ARGUMENT_FAILURE: &str = "Hull could not use the project action because the provider returned invalid arguments. Please retry.";
 
 enum HostProviderResponse {
     Text(String),
@@ -417,7 +416,12 @@ impl Runtime {
         let mut output = String::from("Active projects:");
         for name in projects {
             let short_name = project_short_name(&name);
-            if short_name_counts.get(short_name).copied().unwrap_or_default() > 1 {
+            if short_name_counts
+                .get(short_name)
+                .copied()
+                .unwrap_or_default()
+                > 1
+            {
                 output.push_str(&format!(
                     "\n- {name} (short name {short_name} is ambiguous; use the full name)"
                 ));
@@ -754,10 +758,7 @@ fn completed_host_provider_response(
         HOST_PROJECT_SEATS_TOOL_NAME => {
             let project = arguments.get("project")?.as_str()?.to_owned();
             let cursor = serde_json::from_value::<Option<ProjectSeatCursor>>(
-                arguments
-                    .get("cursor")
-                    .cloned()
-                    .unwrap_or(Value::Null),
+                arguments.get("cursor").cloned().unwrap_or(Value::Null),
             )
             .ok()?;
             Some(HostProviderResponse::ListSeats { project, cursor })
@@ -796,7 +797,9 @@ fn host_project_tool_schemas() -> Vec<ToolSchema> {
     vec![
         make_tool_schema(HOST_PROJECT_LIST_TOOL_NAME, project_list_schema),
         add_project_argument(
-            ToolRegistration::project_list_seats(ProjectId::new()).schema().clone(),
+            ToolRegistration::project_list_seats(ProjectId::new())
+                .schema()
+                .clone(),
         ),
         add_project_argument(
             ToolRegistration::project_list_active_work(ProjectId::new())
@@ -841,7 +844,9 @@ fn add_project_argument(mut tool: ToolSchema) -> ToolSchema {
             .entry("required")
             .or_insert_with(|| serde_json::json!([]));
         if let Some(required) = required.as_array_mut()
-            && !required.iter().any(|value| value.as_str() == Some("project"))
+            && !required
+                .iter()
+                .any(|value| value.as_str() == Some("project"))
         {
             required.push(Value::String("project".to_owned()));
         }
