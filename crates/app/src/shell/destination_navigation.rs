@@ -223,7 +223,7 @@ impl AppShell {
         let resumed_new_work = return_state.reopen_new_work
             && self.new_work.as_ref().is_some_and(|composer| {
                 composer.update(cx, |composer, cx| {
-                    composer.resume_after_settings(window, cx)
+                    composer.resume_after_settings(window, cx);
                 });
                 true
             });

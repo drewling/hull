@@ -6,6 +6,10 @@ use hull_core::{CommandId, ProjectId};
 use hull_runtime::{Runtime, Store};
 
 #[gpui::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "This test verifies multi-step shell navigation and focus restoration in one window."
+)]
 fn hull_navigation_retains_view_project_and_composer_focus(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(gpui_kit::init);
     let root = tempfile::tempdir().expect("isolated data directory");
