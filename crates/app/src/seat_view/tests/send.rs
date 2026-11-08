@@ -343,6 +343,67 @@ fn seat_send_waits_for_initial_model_selection(test_cx: &mut gpui::TestAppContex
         .unwrap();
 }
 
+#[gpui::test]
+fn provider_recovery_blocks_send_and_preserves_the_draft(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(gpui_kit::init);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let (runtime, data, target, seat) = send_test_fixture(root.path(), &executor);
+    let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let view = cx
+            .new(|cx| SeatView::new(data.clone(), None, target, seat.clone(), &theme, window, cx));
+        SeatViewFocusHarness { view }
+    });
+    let view = window.update(|_, cx| harness.read(cx).view.clone());
+
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let data = view.data.clone();
+            let seat_id = view.target.seat;
+            view.model_picker.update(cx, |picker, cx| {
+                picker.set_target(data, Some(seat_id), cx);
+            });
+        });
+    });
+    window.run_until_parked();
+
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let picker = view.model_picker.read(cx);
+            assert!(!picker.is_loading());
+            assert_eq!(picker.submission_blocker(), None);
+            assert_eq!(picker.first_load_blocker(), None);
+
+            view.provider_recovery = Some(super::super::provider_recovery::Feedback {
+                message: "Add a provider in Settings to start work.".to_owned(),
+                action_label: "Refresh settings".to_owned(),
+                actions: vec![],
+                blocks_send: true,
+            });
+            view.editor.update(cx, |editor, editor_cx| {
+                editor.set_value("keep this draft", window, editor_cx);
+            });
+            view.send_message(cx);
+
+            assert_eq!(view.editor.read(cx).value(), "keep this draft");
+            assert!(!view.composer_sending);
+            assert!(view.message_task.is_none());
+        });
+    });
+
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
 struct BlockingSeatProvider {
     started: Arc<Notify>,
     cancelled_streams: Arc<AtomicUsize>,

@@ -422,7 +422,7 @@ impl SeatView {
             editor.set_placeholder(placeholder, window, editor_cx);
         });
     }
-    fn provider_recovery_blocks_send_now(&self, cx: &Context<Self>) -> bool {
+    pub(super) fn provider_recovery_blocks_send_now(&self, cx: &Context<Self>) -> bool {
         !self.model_picker.read(cx).is_loading()
             && self
                 .provider_recovery

@@ -14,6 +14,10 @@ impl SeatView {
             cx.notify();
             return;
         }
+        if self.provider_recovery_blocks_send_now(cx) {
+            cx.notify();
+            return;
+        }
         let model_picker = self.model_picker.read(cx);
         let model_blocker = model_picker
             .submission_blocker()
