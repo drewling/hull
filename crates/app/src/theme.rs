@@ -346,6 +346,7 @@ pub const DIALOG_WIDTH: f32 = 420.0;
 /// The spacing scale. Any raw padding, margin or gap snaps to one of these
 /// (see `docs/design/patterns.md`, Token scale).
 pub mod spacing {
+    pub const NONE: f32 = 0.0;
     pub const XXXS: f32 = 2.0;
     pub const XXS: f32 = 4.0;
     /// Between an icon and its label, and the inner padding of compact chips.

@@ -222,8 +222,7 @@ impl HullConversationView {
                 .flex()
                 .flex_wrap()
                 .justify_start()
-                .gap(px(spacing::SM))
-                .pt(px(spacing::XXS)),
+                .gap(px(spacing::SM)),
             |row, (id, prompt)| {
                 let value = prompt.to_owned();
                 row.child(
@@ -231,7 +230,7 @@ impl HullConversationView {
                         .accessibility_label(prompt)
                         .outline()
                         .small()
-                        .h(px(28.))
+                        .h(px(CONTROL_HEIGHT))
                         .flex_shrink_0()
                         .child(prompt)
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -249,19 +248,20 @@ impl HullConversationView {
             .max_w(px(CHAT_COLUMN_MAX_WIDTH))
             .flex()
             .flex_col()
-            .items_start()
+            .items_center()
             .justify_center()
             .gap(px(spacing::SM))
             .child(
                 div()
+                    .w_full()
                     .flex()
                     .flex_col()
-                    .items_start()
+                    .items_center()
                     .gap(px(spacing::XS))
                     .child(
                         div()
                             .w_full()
-                            .text_left()
+                            .text_center()
                             .text_size(px(TITLE_SIZE))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(theme.text)
@@ -269,8 +269,9 @@ impl HullConversationView {
                     )
                     .child(
                         div()
+                            .w_full()
                             .max_w(px(CHAT_COLUMN_MAX_WIDTH * 0.7))
-                            .text_left()
+                            .text_center()
                             .text_size(px(BODY_SIZE))
                             .text_color(theme.text_muted)
                             .child("Ask Hull to coordinate work across your projects."),
@@ -278,8 +279,9 @@ impl HullConversationView {
             )
             .child(
                 self.render_composer(window, theme, cx)
-                    .pl(px(0.))
-                    .pr(px(spacing::MD)),
+                    .pl(px(spacing::NONE))
+                    .pr(px(spacing::NONE))
+                    .pb(px(spacing::NONE)),
             )
             .child(chips)
     }
