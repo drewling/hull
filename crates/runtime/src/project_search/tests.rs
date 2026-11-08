@@ -153,6 +153,28 @@ fn project_search_and_glob_finish_after_the_former_scan_ceiling() {
     assert_eq!(glob.lines().count(), entries);
 }
 
+#[cfg(unix)]
+#[test]
+fn glob_discloses_unreadable_subdirectories_instead_of_appearing_complete() {
+    let temp = tempfile::tempdir().unwrap();
+    let blocked = temp.path().join("blocked");
+    fs::create_dir(&blocked).unwrap();
+    fs::write(temp.path().join("visible.txt"), "visible").unwrap();
+    fs::write(blocked.join("hidden.txt"), "hidden").unwrap();
+    fs::set_permissions(&blocked, fs::Permissions::from_mode(0o000)).unwrap();
+
+    let output = glob_sync(temp.path(), None, "*.txt", 250).unwrap();
+
+    fs::set_permissions(&blocked, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(output.contains("visible.txt"), "got: {output}");
+    assert!(!output.contains("hidden.txt"), "got: {output}");
+    assert!(output.contains("Glob incomplete"), "got: {output}");
+    assert!(
+        output.contains("matches or ordering may be incomplete"),
+        "got: {output}"
+    );
+}
+
 #[test]
 fn glob_is_confined_and_orders_newest_files_first() {
     let temp = tempfile::tempdir().unwrap();

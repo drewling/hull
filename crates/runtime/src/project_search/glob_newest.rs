@@ -11,9 +11,14 @@ pub(super) fn glob_sync(
     let (canonical_root, base) = resolve_base(root, path)?;
     let matcher = compile_relative_glob(pattern)?;
     let mut matched_files = Vec::new();
+    let mut incomplete = false;
     for entry in walker(&base).build() {
-        let Ok(entry) = entry else { continue };
+        let Ok(entry) = entry else {
+            incomplete = true;
+            continue;
+        };
         let Some(kind) = entry.file_type() else {
+            incomplete = true;
             continue;
         };
         if !kind.is_file() || kind.is_symlink() || !is_confined_file(&canonical_root, entry.path())
@@ -28,6 +33,7 @@ pub(super) fn glob_sync(
             .metadata()
             .ok()
             .and_then(|metadata| metadata.modified().ok());
+        incomplete |= modified.is_none();
         matched_files.push((modified, relative));
     }
     matched_files.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
@@ -41,6 +47,12 @@ pub(super) fn glob_sync(
         output.push(format!(
             "[{omitted} results omitted; narrow the pattern or path]"
         ));
+    }
+    if incomplete {
+        output.push(
+            "[Glob incomplete: one or more paths or modification times could not be read; matches or ordering may be incomplete.]"
+                .into(),
+        );
     }
     Ok(if output.is_empty() {
         "No files matched.".into()
