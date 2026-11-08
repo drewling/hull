@@ -215,18 +215,10 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let prior: Option<(String, Option<String>, String, Option<String>)> = transaction
-                .query_row(
-                    "SELECT user_text,assistant_text,state,failure
-                       FROM host_conversation_turns WHERE command_id=?1",
-                    [command_id.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-                )
-                .optional()?;
-            let Some((user_text, prior_assistant, state, failure)) = prior else {
+            let Some(prior) = load_turn(&transaction, command_id)? else {
                 return Err(StoreError::InvalidTransition);
             };
-            match parse_state(&state)? {
+            match prior.state {
                 HostConversationTurnState::Pending => {
                     transaction.execute(
                         "UPDATE host_conversation_turns
@@ -236,16 +228,16 @@ impl Store {
                     )?;
                 }
                 HostConversationTurnState::Completed
-                    if prior_assistant.as_deref() == Some(assistant_text.as_str()) => {}
+                    if prior.assistant_text.as_deref() == Some(assistant_text.as_str()) => {}
                 _ => return Err(StoreError::InvalidTransition),
             }
             transaction.commit()?;
             Ok(HostConversationTurn {
                 command_id,
-                user_text,
+                user_text: prior.user_text,
                 assistant_text: Some(assistant_text),
                 state: HostConversationTurnState::Completed,
-                failure,
+                failure: prior.failure,
             })
         })
     }
@@ -263,18 +255,10 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let prior: Option<(String, Option<String>, String, Option<String>)> = transaction
-                .query_row(
-                    "SELECT user_text,assistant_text,state,failure
-                       FROM host_conversation_turns WHERE command_id=?1",
-                    [command_id.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-                )
-                .optional()?;
-            let Some((user_text, assistant_text, state, prior_failure)) = prior else {
+            let Some(prior) = load_turn(&transaction, command_id)? else {
                 return Err(StoreError::InvalidTransition);
             };
-            match parse_state(&state)? {
+            match prior.state {
                 HostConversationTurnState::Pending => {
                     transaction.execute(
                         "UPDATE host_conversation_turns SET state='failed',failure=?2
@@ -283,14 +267,14 @@ impl Store {
                     )?;
                 }
                 HostConversationTurnState::Failed
-                    if prior_failure.as_deref() == Some(failure.as_str()) => {}
+                    if prior.failure.as_deref() == Some(failure.as_str()) => {}
                 _ => return Err(StoreError::InvalidTransition),
             }
             transaction.commit()?;
             Ok(HostConversationTurn {
                 command_id,
-                user_text,
-                assistant_text,
+                user_text: prior.user_text,
+                assistant_text: prior.assistant_text,
                 state: HostConversationTurnState::Failed,
                 failure: Some(failure),
             })
