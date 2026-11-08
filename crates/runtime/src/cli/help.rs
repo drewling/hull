@@ -98,6 +98,10 @@ fn availability(kind: CommandKind, name: &str, has_seat: bool) -> (&'static str,
             "operation",
             "Restores the latest retained project-file changes for the selected seat; conflicts are left untouched and shell effects are not undoable",
         ),
+        (CommandKind::BuiltIn, "clear", true) => (
+            "operation",
+            "Marks this seat's transcript context as cleared without deleting saved history. No provider request is made",
+        ),
         (CommandKind::BuiltIn, "model", true) => (
             "operation",
             "Changes this seat's model using one configured route ID",
@@ -177,7 +181,7 @@ mod tests {
     use crate::commands::CommandKind;
 
     #[test]
-    fn model_help_is_seat_only_and_clear_remains_unavailable() {
+    fn model_and_clear_help_reflect_seat_requirements() {
         assert_eq!(
             availability(CommandKind::BuiltIn, "model", true).0,
             "operation"
@@ -188,7 +192,16 @@ mod tests {
         );
         assert_eq!(
             availability(CommandKind::BuiltIn, "clear", true).0,
+            "operation"
+        );
+        assert_eq!(
+            availability(CommandKind::BuiltIn, "clear", false).0,
             "unavailable"
+        );
+        assert!(
+            availability(CommandKind::BuiltIn, "clear", true)
+                .1
+                .contains("without deleting saved history")
         );
     }
 }
