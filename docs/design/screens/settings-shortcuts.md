@@ -75,3 +75,16 @@ Offscreen captures, light and dark, at 900 and 1600: default, recording with its
 - **S1 title.** Page title "Settings", `PAGE_TITLE_SIZE`, `PAGE_TITLE_LINE`, semibold, `text`. Under it the first section heading "Shortcuts" `TITLE_SIZE` semibold `text`, `mt(spacing::LG)`, with the muted instruction line under it (`BODY_SIZE`, `spacing::XXS`). The header button "Open keymap file" is on the section heading line, right aligned. The window or tab title also reads "Settings". If a direct Shortcuts destination is added later, only then is the page title "Shortcuts".
 - **S5 group labels.** General, Work, Seat, Inbox, Navigation: `META_SIZE`, `text_muted`, semibold, not uppercase, `mt(spacing::LG)` above the first group-after-the-first and `mb(spacing::XS)` below. The first group sits `spacing::MD` under the section heading. Rows keep `BODY_SIZE` `text`, so the label is quieter than its rows.
 - **Check.** Light and dark, one frame each, at 900 and 1600 wide, group labels visibly lighter than row text.
+
+## Providers: sign-in, status and retry
+
+Settings > Providers is the only place that signs in, reconnects, signs out or retries a provider profile. The seat composer and New work model picker only route here and never run sign-in themselves.
+
+- **Coming from a seat or New work.** The entry opens Providers and, after sign-in or Back, returns to the same seat or dialog with the unsent draft and the chosen model and route unchanged. Coming here never resets the draft or the selection.
+- **Cancel.** Cancelling sign-in changes nothing: saved config and credentials stay as they were and the row returns to its prior status. Cancel is not an error and shows no failure line.
+- **Existing profile.** Reconnect reuses the profile. It never adds a duplicate.
+- **Honest status.** Each profile row shows what is saved now, in two parts: sign-in ("Signed in", "No saved sign-in", "Checking saved credentials…") and routes ("Routes up to date", "Couldn't refresh routes"). Never say provider access is verified. A signed-in row reads "Signed in. Access is checked when a request runs."
+- **Partial success.** Sign-in saved but route refresh failed: show "Signed in, but Hull couldn't refresh its model routes." with a **Retry** ghost action on that row that re-runs only the route refresh. Sign out stays available but is not the only action. Do not change the selected route or default model on failure or on retry.
+- **Sign-in failure.** A real failure says what failed when known (for example "Sign-in was not completed") with **Try again**. Use the generic "Sign in failed. Try again." only when the cause is unknown.
+- **Sending.** A seat or New work can send only when the selected route is usable. Until then the composer keeps its existing unavailable state and sign-in action. A route is never swapped silently to make sending possible.
+- **Frames.** Light and dark: signed in with routes current, partial success with Retry, cancelled sign-in, and sign-in failed.
