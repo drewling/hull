@@ -85,6 +85,10 @@ impl Runtime {
                     tracing::warn!(
                         failure_class = provider_error_class(&error),
                         provider_error = %error,
+                        protocol_diagnostic = ?match &error {
+                            ProviderError::ProtocolDiagnostic { diagnostic, .. } => Some(diagnostic),
+                            _ => None,
+                        },
                         "provider call failed to start"
                     );
                     return Err((RuntimeError::Provider(error), Box::new(empty_turn())));
@@ -250,6 +254,10 @@ impl Runtime {
                     tracing::warn!(
                         failure_class = provider_error_class(&error),
                         provider_error = %error,
+                        protocol_diagnostic = ?match &error {
+                            ProviderError::ProtocolDiagnostic { diagnostic, .. } => Some(diagnostic),
+                            _ => None,
+                        },
                         "provider stream failed"
                     );
                     return Err((RuntimeError::Provider(error), Box::new(turn)));
