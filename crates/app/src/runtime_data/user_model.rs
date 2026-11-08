@@ -186,7 +186,7 @@ impl RuntimeProjectData {
         controls: LearningControls,
     ) -> Result<(), RuntimeError> {
         let command_id = CommandId::new();
-        let result = if scope_matches(&scope, self.project) {
+        if scope_matches(&scope, self.project) {
             let runtime = self.runtime.clone();
             self.executor
                 .spawn(async move {
@@ -199,15 +199,14 @@ impl RuntimeProjectData {
                 .and_then(|result| result)
         } else {
             Err(RuntimeError::InvalidUserModelInput)
-        };
-        result
+        }
     }
 
     pub async fn correct_user_model(
         &self,
         input: CorrectUserModelEvidenceInput,
     ) -> Result<(), RuntimeError> {
-        let result = if scope_matches(&input.scope, self.project) {
+        if scope_matches(&input.scope, self.project) {
             let runtime = self.runtime.clone();
             self.executor
                 .spawn(async move { runtime.correct_user_model(input).await })
@@ -216,8 +215,7 @@ impl RuntimeProjectData {
                 .and_then(|result| result)
         } else {
             Err(RuntimeError::InvalidUserModelInput)
-        };
-        result
+        }
     }
 
     pub async fn forget_user_model_source(
@@ -228,7 +226,7 @@ impl RuntimeProjectData {
         source: ModelSourceId,
     ) -> Result<(), RuntimeError> {
         let command_id = CommandId::new();
-        let result = if scope_matches(&scope, self.project) {
+        if scope_matches(&scope, self.project) {
             let runtime = self.runtime.clone();
             self.executor
                 .spawn(async move {
@@ -248,8 +246,7 @@ impl RuntimeProjectData {
                 .and_then(|result| result)
         } else {
             Err(RuntimeError::InvalidUserModelInput)
-        };
-        result
+        }
     }
 }
 
