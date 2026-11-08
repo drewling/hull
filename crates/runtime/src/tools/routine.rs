@@ -449,13 +449,10 @@ fn created_without_readback(routine: RoutineId, project: hull_core::ProjectId) -
 
 fn persisted_confirmation(project: hull_core::ProjectId, definition: &RoutineDefinition) -> String {
     let schedule = recurrence_label(&definition.recurrence);
-    let next_run = definition
-        .next_due
-        .as_ref()
-        .map(next_run_label)
-        .unwrap_or_else(|| {
-            "unavailable; do not retry creation, and ask the user to check Routines".to_owned()
-        });
+    let next_run = definition.next_due.as_ref().map_or_else(
+        || "unavailable; do not retry creation, and ask the user to check Routines".to_owned(),
+        next_run_label,
+    );
 
     format!(
         "Routine creation succeeded. Saved routine ID: {}. Project: {project}. Persisted target seat ID: {}. Persisted schedule: {schedule}. Persisted next run: {next_run}. Use these saved values in the reply. Do not create another routine to complete this confirmation.",

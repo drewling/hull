@@ -162,34 +162,3 @@ fn interrupted_routine_payload_write_never_publishes_partial_final_artifact() {
     .unwrap();
     assert_eq!(fs::read(destination).unwrap(), complete);
 }
-
-fn fixture_definition() -> RoutineDefinition {
-    use hull_core::{
-        ArtifactRef, ContentHash, MissedRunPolicy, PinnedRoutineWork, ProjectRelativePath,
-        Recurrence, Scope, SeatId, SourceRevision,
-    };
-    let path = ProjectRelativePath::new("project/routine.json").unwrap();
-    RoutineDefinition {
-        id: RoutineId::new(),
-        revision: RoutineRevision::FIRST,
-        scope: Scope::new(ProjectId::new(), None, None).unwrap(),
-        target: SeatId::new(),
-        work: PinnedRoutineWork {
-            outcome: "done".into(),
-            done_condition: "verified".into(),
-            payload: ArtifactRef {
-                path: path.clone(),
-                content_hash: ContentHash::sha256(b"payload"),
-                media_type: Some("application/json".into()),
-            },
-            source_revision: SourceRevision::new(path, ContentHash::sha256(b"source")),
-        },
-        recurrence: Recurrence::OneOff {
-            at: Timestamp::now(),
-        },
-        enabled: true,
-        missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
-        paused_ranges: Vec::new(),
-        next_due: None,
-    }
-}
