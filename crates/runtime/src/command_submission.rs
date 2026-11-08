@@ -1,8 +1,8 @@
 use super::{
-    Actor, AnswerDecisionInput, AnswerDecisionSubmission, ArtifactRef, CommandId, CommandReceipt,
-    CommitReceipt, CreateMissionInput, CreatePodInput, CreateSliceInput,
-    ManualAnswerLearningStatus, ModelScope, ProjectId, RenamePodInput, RenameSeatInput, RunId,
-    Runtime, RuntimeCommand, RuntimeError, SetSeatPodInput, StoreError, TaskId, workflows,
+    Actor, AnswerDecisionInput, AnswerDecisionSubmission, ArtifactRef, CommandId, CommitReceipt,
+    CreateMissionInput, CreatePodInput, CreateSliceInput, ManualAnswerLearningStatus, ModelScope,
+    ProjectId, RenamePodInput, RenameSeatInput, RunId, Runtime, RuntimeCommand, RuntimeError,
+    SetSeatPodInput, StoreError, TaskId, workflows,
 };
 use hull_core::{AnswerOrigin, DecisionResponsePayload, DecisionValue, SeatId};
 use std::{fs, path::PathBuf};
@@ -285,7 +285,7 @@ impl Runtime {
     pub(super) async fn submit_store_command(
         &self,
         command: RuntimeCommand,
-    ) -> Result<CommandReceipt, RuntimeError> {
+    ) -> Result<CommitReceipt, RuntimeError> {
         if let RuntimeCommand::CreateTaskWithInput {
             command_id,
             project,
