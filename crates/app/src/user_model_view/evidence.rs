@@ -63,6 +63,7 @@ pub(super) fn append_evidence_page<E>(
 
 /// One evidence line under an expanded belief.
 struct EvidenceLine {
+    id: EvidenceEpisodeId,
     inferred: bool,
     origin: String,
     primary: String,
@@ -91,6 +92,7 @@ fn evidence_lines(
                 let _ = write!(secondary, " · Why: {rationale}");
             }
             EvidenceLine {
+                id: episode.id(),
                 inferred: matches!(episode.trust(), EvidenceTrust::AgentInference),
                 origin: if episode.supersedes().is_some() {
                     "Corrected by you".to_owned()
@@ -268,6 +270,7 @@ impl UserModelView {
                     )
                     .child(
                         div()
+                            .id(format!("episode-age-{id}"))
                             .text_size(px(META_SIZE))
                             .text_color(theme.text_faint)
                             .tooltip(move |window, cx| {
@@ -442,6 +445,7 @@ impl UserModelView {
 }
 
 fn render_belief_evidence_line(line: EvidenceLine, theme: &Theme) -> AnyElement {
+    let id = line.id;
     let age = line.age;
     let exact_time = line.exact_time;
     div()
@@ -477,6 +481,7 @@ fn render_belief_evidence_line(line: EvidenceLine, theme: &Theme) -> AnyElement 
                 )
                 .child(
                     div()
+                        .id(format!("belief-evidence-age-{id}"))
                         .flex_shrink_0()
                         .text_size(px(META_SIZE))
                         .text_color(theme.text_faint)
