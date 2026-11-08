@@ -123,6 +123,58 @@ fn research_results_report_empty_unavailable_and_failed_fetch_states() {
 }
 
 #[test]
+fn search_copy_explains_partial_fallback_and_unavailable_providers() {
+    let partial = research_result_from_json(
+        r#"{"query":"q","status":"partial","content_notice":"untrusted","results":[{"title":"One","provider":"tavily","snippet":"bounded"}],"attempts":[{"provider":"duckduckgo","reason":"empty_results"},{"provider":"exa","reason":"rate_limited"}]}"#,
+    )
+    .expect("partial search result should be recognized");
+    let partial_copy = partial.copy_text();
+    assert!(partial_copy.contains("Partial results. Some sources were unavailable."));
+    assert!(partial_copy.contains("DuckDuckGo returned no results."));
+    assert!(partial_copy.contains("Exa temporarily rate limited the search."));
+    assert!(partial_copy.contains("Source: tavily"));
+    assert!(
+        partial_copy
+            .find("Exa temporarily rate limited")
+            .unwrap_or(usize::MAX)
+            < partial_copy.find("Source: tavily").unwrap_or(0)
+    );
+
+    let mut attempts = vec![
+        serde_json::json!({"provider": "exa", "reason": "credential_rejected"}),
+        serde_json::json!({"provider": "tavily", "reason": "provider_unavailable"}),
+        serde_json::json!({"provider": "custom-search", "reason": "provider_unavailable"}),
+        serde_json::json!({"provider": "private-search", "reason": "raw failure secret"}),
+    ];
+    attempts.extend(
+        (attempts.len()..MAX_SEARCH_ATTEMPTS)
+            .map(|_| serde_json::json!({"provider": "exa", "reason": "rate_limited"})),
+    );
+    attempts.push(serde_json::json!({
+        "provider": "configuration",
+        "reason": "configuration_invalid"
+    }));
+    let unavailable_payload = serde_json::json!({
+        "query": "q",
+        "status": "unavailable",
+        "content_notice": "untrusted",
+        "results": [],
+        "attempts": attempts,
+    })
+    .to_string();
+    let unavailable = research_result_from_json(&unavailable_payload)
+        .expect("unavailable search result should be recognized");
+    let unavailable_copy = unavailable.copy_text();
+    assert!(unavailable_copy.contains("Exa rejected its configured credential."));
+    assert!(unavailable_copy.contains("Tavily is unavailable."));
+    assert!(unavailable_copy.contains("Search provider is unavailable."));
+    assert!(!unavailable_copy.contains("custom-search"));
+    assert!(!unavailable_copy.contains("private-search"));
+    assert!(!unavailable_copy.contains("raw failure secret"));
+    assert!(!unavailable_copy.contains("Search configuration is invalid."));
+}
+
+#[test]
 fn unrelated_tool_json_is_not_projected_as_a_research_result() {
     assert!(research_result_from_json(r#"{"results":[],"status":"success"}"#).is_none());
     assert!(
