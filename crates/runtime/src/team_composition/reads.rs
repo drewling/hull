@@ -1,9 +1,9 @@
 use super::PROJECT_SEAT_LOOKUP_LIMIT;
 use crate::{
-    ProjectId, ProjectSeatCursor, RunId, Runtime, RuntimeError, SeatId, StoreError, ToolCall,
-    ToolOutcome,
+    ProjectId, ProjectSeatCursor, RunId, Runtime, RuntimeError, SeatId, StoreError, TaskId,
+    ToolCall, ToolOutcome,
 };
-use hull_core::ContentBlock;
+use hull_core::{ContentBlock, RunState};
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
@@ -139,6 +139,100 @@ pub(crate) async fn list_project_active_work(
         Err(_) => ToolOutcome::Error {
             code: "project_active_work_unavailable".into(),
             message: "the current project's active work could not be encoded".into(),
+        },
+    }
+}
+
+pub(crate) async fn read_project_task_result(
+    runtime: &Runtime,
+    project: ProjectId,
+    owner: SeatId,
+    run: RunId,
+    call: &ToolCall,
+    cancellation: CancellationToken,
+) -> ToolOutcome {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Arguments {
+        task_id: TaskId,
+    }
+
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Cancelled;
+    }
+    let Ok(arguments) = serde_json::from_value::<Arguments>(call.arguments().clone()) else {
+        return ToolOutcome::Error {
+            code: "invalid_arguments".into(),
+            message: "pass a task_id from the current project".into(),
+        };
+    };
+    let record = match runtime
+        .latest_task_run_for_project_lead(run, owner, project, arguments.task_id)
+        .await
+    {
+        Ok(Some(record)) => record,
+        Ok(None) => {
+            return ToolOutcome::Error {
+                code: "task_result_unavailable".into(),
+                message: "the task has no recorded run in the current project".into(),
+            };
+        }
+        Err(RuntimeError::Store(
+            StoreError::TodoNotAuthorized
+            | StoreError::WrongOwner
+            | StoreError::StaleFence
+            | StoreError::RunNotFound
+            | StoreError::InvalidTransition,
+        )) => {
+            return ToolOutcome::Error {
+                code: "not_authorized_as_lead".into(),
+                message: "not authorized as lead".into(),
+            };
+        }
+        Err(_) => {
+            return ToolOutcome::Error {
+                code: "task_result_unavailable".into(),
+                message: "the task result could not be read".into(),
+            };
+        }
+    };
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Cancelled;
+    }
+    let result = if record.state == RunState::Completed {
+        match runtime
+            .final_assistant_text(project, record.context.run)
+            .await
+        {
+            Ok(result) => result,
+            Err(_) => {
+                return ToolOutcome::Error {
+                    code: "task_result_unavailable".into(),
+                    message: "the completed task transcript could not be read".into(),
+                };
+            }
+        }
+    } else {
+        None
+    };
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Cancelled;
+    }
+    let response = serde_json::json!({
+        "project": project,
+        "task": arguments.task_id,
+        "run": record.context.run,
+        "owner": record.context.owner,
+        "run_state": record.state,
+        "result": result
+    });
+    match serde_json::to_string(&response) {
+        Ok(text) => ToolOutcome::Success {
+            content: vec![ContentBlock::Text { text }],
+        },
+        Err(_) => ToolOutcome::Error {
+            code: "task_result_unavailable".into(),
+            message: "the task result could not be encoded".into(),
         },
     }
 }

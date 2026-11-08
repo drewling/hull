@@ -525,6 +525,30 @@ impl ToolRegistration {
         }
     }
 
+    /// Registers a read-only lookup of a task's latest run result for the designated Lead.
+    #[must_use]
+    pub fn project_read_task_result(project: ProjectId) -> Self {
+        let schema = schema(
+            "project.read_task_result",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "task_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "ID of a task in the current project. Returns its latest run state and final assistant text when that run completed."
+                    }
+                },
+                "required": ["task_id"],
+                "additionalProperties": false
+            }),
+        );
+        Self {
+            backend: ToolBackend::ProjectReadTaskResult { project },
+            schema,
+        }
+    }
+
     /// Registers the current project's mission and slice tree for its lead.
     #[must_use]
     pub fn project_list_missions(project: ProjectId) -> Self {
