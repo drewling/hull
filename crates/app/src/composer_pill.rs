@@ -825,7 +825,7 @@ impl ComposerPill {
                 this.on_click(move |event, window, cx| handler(event, window, cx))
             })
             .into_any_element();
-        if let Some(handler) = send_handler {
+        let send_button = if let Some(handler) = send_handler {
             Self::focusable_control(
                 send_button,
                 &self.props.focus_handles.send,
@@ -835,7 +835,12 @@ impl ComposerPill {
             )
         } else {
             send_button
-        }
+        };
+        let selector = format!("{}.send", self.props.id_prefix);
+        div()
+            .debug_selector(move || selector.clone())
+            .child(send_button)
+            .into_any_element()
     }
 
     fn configure_send_accessibility_label(
