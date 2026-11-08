@@ -46,13 +46,7 @@ async fn runtime_seat_view_and_control_facade_reopen_without_waking() {
     ));
 
     runtime
-        .set_seat_delivery_policy(
-            policy_command,
-            project,
-            seat,
-            0,
-            DeliveryPolicy::Paused,
-        )
+        .set_seat_delivery_policy(policy_command, project, seat, 0, DeliveryPolicy::Paused)
         .await
         .unwrap();
     let paused = runtime.seat_view_snapshot(project, 10).await.unwrap();
