@@ -16,7 +16,6 @@ mod snapshots;
 
 const MAX_ROUNDS_PER_SEAT: i64 = 50;
 const MAX_BEFORE_IMAGE_BYTES_PER_SEAT: i64 = 256 * 1024 * 1024;
-const MAX_BEFORE_IMAGE_BYTES_PER_FILE: u64 = 8 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProjectFileWriteError {
@@ -388,9 +387,9 @@ fn validate_portable_source(
 fn read_before_image(path: &std::path::Path) -> Result<Vec<u8>, StoreError> {
     let file = fs::File::open(path)?;
     let mut bytes = Vec::new();
-    file.take(MAX_BEFORE_IMAGE_BYTES_PER_FILE + 1)
+    file.take(MAX_BEFORE_IMAGE_BYTES_PER_SEAT as u64 + 1)
         .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_BEFORE_IMAGE_BYTES_PER_FILE {
+    if bytes.len() as u64 > MAX_BEFORE_IMAGE_BYTES_PER_SEAT as u64 {
         return Err(StoreError::ProjectMutationFileTooLarge);
     }
     Ok(bytes)

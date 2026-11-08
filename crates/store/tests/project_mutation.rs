@@ -41,28 +41,6 @@ fn create_project_and_run(store: &Store, owner: SeatId, project: ProjectId) -> R
     run
 }
 
-fn capture_mutation_rounds(
-    store: &Store,
-    project_root: &std::path::Path,
-    project: ProjectId,
-    run: RunId,
-    owner: SeatId,
-    rounds: std::ops::RangeInclusive<u64>,
-) {
-    for tool_round in rounds {
-        store
-            .capture_project_mutation_before(
-                project_root,
-                project,
-                run,
-                owner,
-                tool_round,
-                &ProjectRelativePath::new("small.txt").unwrap(),
-            )
-            .unwrap();
-    }
-}
-
 fn assert_no_round_snapshots(
     store: &Store,
     project: ProjectId,
@@ -285,30 +263,19 @@ fn retention_prunes_oldest_tool_rounds() {
 }
 
 #[test]
-fn oversized_before_image_marks_undo_unavailable_without_blocking_capture() {
+fn large_before_image_is_restorable_within_the_seat_retention_budget() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let project_root = directory.path().join("project");
     std::fs::create_dir_all(&project_root).unwrap();
-    std::fs::write(project_root.join("small.txt"), b"small before image").unwrap();
-    let oversized = vec![b'x'; 8 * 1024 * 1024 + 1];
-    std::fs::write(project_root.join("large.txt"), &oversized).unwrap();
+    let before_bytes = vec![b'x'; 64 * 1024 * 1024];
+    let before_hash = ContentHash::sha256(&before_bytes);
+    std::fs::write(project_root.join("large.txt"), &before_bytes).unwrap();
+    drop(before_bytes);
     let store = Store::open(&database).unwrap();
     let project = ProjectId::new();
     let owner = SeatId::new();
     let run = create_project_and_run(&store, owner, project);
-    let small_capture = store
-        .capture_project_mutation_before(
-            &project_root,
-            project,
-            run.run,
-            owner,
-            1,
-            &ProjectRelativePath::new("small.txt").unwrap(),
-        )
-        .unwrap();
-    assert!(small_capture.snapshot_available);
-
     let capture = store
         .capture_project_mutation_before(
             &project_root,
@@ -319,50 +286,120 @@ fn oversized_before_image_marks_undo_unavailable_without_blocking_capture() {
             &ProjectRelativePath::new("large.txt").unwrap(),
         )
         .unwrap();
+    assert_eq!(capture.observed_hash, Some(before_hash.clone()));
+    assert!(capture.newly_captured);
+    assert!(capture.snapshot_available);
+    assert!(!capture.undo_unavailable_on_install);
 
-    assert_eq!(capture.observed_hash, Some(ContentHash::sha256(&oversized)));
-    assert!(!capture.newly_captured);
-    assert!(!capture.snapshot_available);
-    assert!(capture.undo_unavailable_on_install);
+    let path = ProjectRelativePath::new("large.txt").unwrap();
+    let after_bytes = b"replacement";
+    let after_hash = atomic_replace_project_file(
+        &project_root,
+        &path,
+        capture.observed_hash.as_ref(),
+        Some(&after_bytes[..]),
+    )
+    .unwrap()
+    .unwrap();
+    store
+        .complete_project_mutation_snapshot(project, run.run, owner, 1, &path, &after_hash)
+        .unwrap();
+    complete_test_run(&store, &run, owner);
+    drop(store);
+
+    let reopened = Store::open(&database).unwrap();
+    let rounds = reopened
+        .project_mutation_rounds_for_undo(project, owner)
+        .unwrap();
+    assert_eq!(rounds.len(), 1);
+    let snapshots = reopened
+        .project_mutation_snapshots_for_undo(&rounds[0])
+        .unwrap();
+    assert_eq!(snapshots.len(), 1);
+    let stored_before = snapshots[0].before_bytes.as_deref().unwrap();
+    assert_eq!(ContentHash::sha256(stored_before), before_hash);
+    assert_eq!(
+        atomic_replace_project_file(&project_root, &path, Some(&after_hash), Some(stored_before),)
+            .unwrap(),
+        Some(before_hash.clone())
+    );
+    assert_eq!(
+        ContentHash::sha256(&std::fs::read(project_root.join("large.txt")).unwrap()),
+        before_hash
+    );
+}
+
+#[test]
+fn over_budget_before_image_does_not_block_staged_sibling_write() {
+    let directory = TempDir::new().unwrap();
+    let project_root = directory.path().join("project");
+    std::fs::create_dir_all(&project_root).unwrap();
+    std::fs::write(project_root.join("sibling.txt"), b"sibling before").unwrap();
+    std::fs::File::create(project_root.join("large.txt"))
+        .unwrap()
+        .set_len(300_u64 * 1024 * 1024)
+        .unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    let project = ProjectId::new();
+    let owner = SeatId::new();
+    let run = create_project_and_run(&store, owner, project);
+
+    let sibling_path = ProjectRelativePath::new("sibling.txt").unwrap();
+    let sibling_capture = store
+        .capture_project_mutation_before(&project_root, project, run.run, owner, 1, &sibling_path)
+        .unwrap();
+    let sibling_after_hash = atomic_replace_project_file(
+        &project_root,
+        &sibling_path,
+        sibling_capture.observed_hash.as_ref(),
+        Some(&b"sibling after"[..]),
+    )
+    .unwrap()
+    .unwrap();
+    store
+        .complete_project_mutation_snapshot(
+            project,
+            run.run,
+            owner,
+            1,
+            &sibling_path,
+            &sibling_after_hash,
+        )
+        .unwrap();
+
+    let large_path = ProjectRelativePath::new("large.txt").unwrap();
+    let large_capture = store
+        .capture_project_mutation_before(&project_root, project, run.run, owner, 1, &large_path)
+        .unwrap();
+    assert!(!large_capture.snapshot_available);
+    assert!(large_capture.undo_unavailable_on_install);
     atomic_replace_project_file(
         &project_root,
-        &ProjectRelativePath::new("large.txt").unwrap(),
-        capture.observed_hash.as_ref(),
-        Some(&b"replacement"[..]),
+        &large_path,
+        large_capture.observed_hash.as_ref(),
+        Some(&b"large after"[..]),
     )
     .unwrap();
     store
         .mark_project_mutation_undo_unavailable(project, run.run, owner, 1)
         .unwrap();
+
+    assert_eq!(
+        std::fs::read(project_root.join("sibling.txt")).unwrap(),
+        b"sibling after"
+    );
     assert_eq!(
         std::fs::read(project_root.join("large.txt")).unwrap(),
-        b"replacement"
+        b"large after"
     );
     assert_no_round_snapshots(&store, project, run.run, owner, 1);
     assert_eq!(
         store
             .project_mutation_rounds_for_undo(project, owner)
-            .unwrap()
-            .len(),
-        0
-    );
-    capture_mutation_rounds(&store, &project_root, project, run.run, owner, 2..=52);
-    complete_test_run(&store, &run, owner);
-    drop(store);
-    let reopened = Store::open(&database).unwrap();
-    assert_eq!(
-        reopened
-            .project_mutation_rounds_for_undo(project, owner)
-            .unwrap()
-            .len(),
-        0
-    );
-    assert_eq!(
-        reopened
-            .project_mutation_snapshots(project, run.run, owner, 1)
             .unwrap(),
         Vec::new()
     );
+    finish_run_without_attempt(&store, run.run, owner);
 }
 
 #[test]
@@ -370,16 +407,12 @@ fn oversized_before_image_marks_undo_unavailable_without_blocking_capture() {
     clippy::too_many_lines,
     reason = "This regression verifies the complete capture, install, conflict, and preserved-undo transaction sequence."
 )]
-fn rejected_oversized_write_preserves_prior_installed_undo_snapshot() {
+fn rejected_conflicting_write_preserves_prior_installed_undo_snapshot() {
     let directory = TempDir::new().unwrap();
     let project_root = directory.path().join("project");
     std::fs::create_dir_all(&project_root).unwrap();
     std::fs::write(project_root.join("small.txt"), b"small before").unwrap();
-    std::fs::write(
-        project_root.join("large.txt"),
-        vec![b'x'; 8 * 1024 * 1024 + 1],
-    )
-    .unwrap();
+    std::fs::write(project_root.join("large.txt"), b"large before").unwrap();
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
     let project = ProjectId::new();
     let owner = SeatId::new();
@@ -411,7 +444,7 @@ fn rejected_oversized_write_preserves_prior_installed_undo_snapshot() {
     let large_capture = store
         .capture_project_mutation_before(&project_root, project, run.run, owner, 1, &large_path)
         .unwrap();
-    assert!(large_capture.undo_unavailable_on_install);
+    assert!(large_capture.snapshot_available);
     assert_eq!(
         store
             .project_mutation_snapshots(project, run.run, owner, 1)
@@ -429,6 +462,9 @@ fn rejected_oversized_write_preserves_prior_installed_undo_snapshot() {
         ),
         Err(ProjectFileWriteError::Conflict)
     );
+    store
+        .discard_project_mutation_capture(project, run.run, owner, 1, &large_path)
+        .unwrap();
     let snapshots = store
         .project_mutation_snapshots(project, run.run, owner, 1)
         .unwrap();
@@ -439,12 +475,11 @@ fn rejected_oversized_write_preserves_prior_installed_undo_snapshot() {
 }
 
 #[test]
-fn rejected_oversized_write_allows_empty_round_cleanup() {
+fn rejected_conflicting_write_allows_empty_round_cleanup() {
     let directory = TempDir::new().unwrap();
     let project_root = directory.path().join("project");
     std::fs::create_dir_all(&project_root).unwrap();
-    let oversized = vec![b'x'; 8 * 1024 * 1024 + 1];
-    std::fs::write(project_root.join("large.txt"), &oversized).unwrap();
+    std::fs::write(project_root.join("large.txt"), b"large before").unwrap();
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
     let project = ProjectId::new();
     let owner = SeatId::new();
@@ -453,7 +488,7 @@ fn rejected_oversized_write_allows_empty_round_cleanup() {
     let capture = store
         .capture_project_mutation_before(&project_root, project, run.run, owner, 1, &path)
         .unwrap();
-    assert!(capture.undo_unavailable_on_install);
+    assert!(capture.snapshot_available);
     std::fs::write(project_root.join("large.txt"), b"concurrent human edit").unwrap();
     assert_eq!(
         atomic_replace_project_file(
