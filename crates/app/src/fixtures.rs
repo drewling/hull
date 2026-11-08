@@ -14,9 +14,6 @@ pub enum AppScreen {
     Loading,
     LoadError,
     NoSeats,
-    // Used by capture fixtures and shell tests, but not live snapshots.
-    #[allow(dead_code)]
-    Disconnected,
     Populated,
 }
 

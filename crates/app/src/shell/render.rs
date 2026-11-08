@@ -1,9 +1,8 @@
 use super::palette_rendering::app_shell_palette_overlay;
 use super::project_home_rendering::{ProjectHomeViewInput, project_home_view, project_scope_view};
 use super::widgets::{
-    detail_header, disconnected_banner, disconnected_banner_visible, empty_state,
-    fixture_appearance, main_region, new_work_started_notice, no_project_empty_state,
-    project_rename_overlay, sidebar, sidebar_overlay,
+    detail_header, empty_state, fixture_appearance, main_region, new_work_started_notice,
+    no_project_empty_state, project_rename_overlay, sidebar, sidebar_overlay,
 };
 use super::*;
 use crate::components::{error_state_with_debug_selector, loading_state, page_title};
@@ -598,7 +597,7 @@ impl AppShell {
                 },
             );
         }
-        let content = if self.selected_index.is_some() {
+        if self.selected_index.is_some() {
             self.render_selected_seat_content(theme, window, cx)
         } else {
             main_region(
@@ -609,20 +608,6 @@ impl AppShell {
                 cx,
             )
             .into_any_element()
-        };
-
-        if disconnected_banner_visible(&self.snapshot) {
-            div()
-                .flex_1()
-                .h_full()
-                .flex()
-                .flex_col()
-                .bg(theme.bg)
-                .child(disconnected_banner(theme))
-                .child(content)
-                .into_any_element()
-        } else {
-            content
         }
     }
 

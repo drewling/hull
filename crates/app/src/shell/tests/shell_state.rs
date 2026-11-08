@@ -26,16 +26,6 @@ fn palette_enter_keyup_is_consumed_after_palette_closes() {
 }
 
 #[test]
-fn disconnected_banner_visibility_follows_runtime_state() {
-    assert!(disconnected_banner_visible(&fixture_snapshot(
-        AppScreen::Disconnected
-    )));
-    assert!(!disconnected_banner_visible(&fixture_snapshot(
-        AppScreen::Populated
-    )));
-}
-
-#[test]
 fn app_local_appearance_override_is_explicit_and_falls_back() {
     assert_eq!(
         appearance_override(Some("dark"), gpui::WindowAppearance::Light),
@@ -144,12 +134,5 @@ fn stale_seat_remains_openable_but_removed_seat_is_unavailable() {
     assert_eq!(
         selected_seat_unavailability(&populated, "removed-seat"),
         Some("Seat was removed")
-    );
-
-    let disconnected = fixture_snapshot(AppScreen::Disconnected);
-    let stale_seat_id = disconnected.seats[0].id.as_str();
-    assert_eq!(
-        selected_seat_unavailability(&disconnected, stale_seat_id),
-        None
     );
 }

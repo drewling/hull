@@ -80,7 +80,6 @@ fn next_value(args: &mut impl Iterator<Item = OsString>, option: &str) -> Result
 fn parse_screen(value: &str) -> Result<AppScreen, String> {
     match value {
         "populated" => Ok(AppScreen::Populated),
-        "disconnected" => Ok(AppScreen::Disconnected),
         "no-project" => Ok(AppScreen::NoProject),
         "no-seats" => Ok(AppScreen::NoSeats),
         "loading" => Ok(AppScreen::Loading),
@@ -152,7 +151,7 @@ fn resolve_path(path: &Path) -> Result<PathBuf, String> {
 pub fn usage() -> &'static str {
     #[cfg(any(test, feature = "offscreen-capture"))]
     {
-        "Usage: hull [--data-dir PATH] [--capture-fixture populated|disconnected|no-project|no-seats|loading|error]"
+        "Usage: hull [--data-dir PATH] [--capture-fixture populated|no-project|no-seats|loading|error]"
     }
     #[cfg(not(any(test, feature = "offscreen-capture")))]
     {

@@ -20,20 +20,11 @@ use crate::{
 };
 
 pub(crate) fn fixture_snapshot(screen: AppScreen) -> AppSnapshot {
-    let seats = if matches!(screen, AppScreen::Populated | AppScreen::Disconnected) {
+    let seats = if screen == AppScreen::Populated {
         realistic_fixture_seats()
     } else {
         Vec::new()
     };
-    fixture_snapshot_from_seats(screen, seats)
-}
-
-fn fixture_snapshot_from_seats(screen: AppScreen, mut seats: Vec<AppSeat>) -> AppSnapshot {
-    if screen == AppScreen::Disconnected {
-        for seat in &mut seats {
-            seat.status = AppSeatStatus::Stale;
-        }
-    }
     AppSnapshot {
         screen,
         project_name: if screen == AppScreen::NoProject {
