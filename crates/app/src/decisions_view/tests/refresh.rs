@@ -187,7 +187,18 @@ fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
         failed.3,
         Some("Could not refresh Inbox. Showing your last loaded items.")
     );
-    window.update(|window, cx| window.draw(cx).clear(cx));
+    let visible_buttons = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .filter(|snapshot| snapshot.role() == Some(gpui::Role::Button))
+            .filter_map(|snapshot| snapshot.label().map(str::to_owned))
+            .collect::<Vec<_>>()
+    });
+    assert!(
+        visible_buttons.iter().any(|label| label == "Refresh inbox"),
+        "the header Refresh action remains keyboard-accessible after a failed refresh"
+    );
 }
 
 #[gpui::test]
