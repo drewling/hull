@@ -1,6 +1,4 @@
-use super::bounded_process::{
-    ProcessRunConfig, run_bounded_process, run_bounded_process_with_output,
-};
+use super::bounded_process::{ProcessRunConfig, run_bounded_process_with_output};
 use super::{
     CancellationToken, ContentBlock, HashMap, PathBuf, RunContext, Runtime, ToolCall, ToolOutcome,
     shell,
@@ -40,7 +38,7 @@ impl Runtime {
                         message: "project root could not be resolved".into(),
                     };
                 };
-                run_bounded_process(
+                run_bounded_process_with_output(
                     ProcessRunConfig {
                         project,
                         root,
@@ -55,6 +53,7 @@ impl Runtime {
                     },
                     context,
                     cancellation,
+                    None,
                 )
                 .await
             }

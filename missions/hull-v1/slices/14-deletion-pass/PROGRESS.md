@@ -4,6 +4,7 @@ Status: active.
 
 - [ ] Remove protective and over-wired machinery across the product, including leases, fences, receipts, payload digests, owner generations, queues other than the accepted Runtime busy-seat message queue, held-delivery, takeover, back-compat, and similar layers users would not notice missing. Remaining work includes verifying the installed alpha.2 flow (open project, start seat, send, reply); PR #2204's seat-control generation removal is now merged.
   - CLI result cleanup (core-impl): successful seat sends no longer report the obsolete `held: false` field. Paused sends still create no task; ControlLease and the Runtime busy-seat message queue are unchanged. The broader deletion item remains open.
+  - Runtime: removed the redundant bounded-process wrapper; callers pass `None` to the shared runner, preserving timeout and captured-output behavior. [Owner: design-researcher, 2026-11-08].
   - [x] Runtime queued sends return `RunAdmitted` directly instead of a one-variant `QueuedSeatMessageStart` wrapper (core-runtime-split).
   - [x] Removed the unused public `CommandReceipt` alias: no app or integration caller named it, `Runtime::submit` returns `()`, and internal paths use the existing `CommitReceipt` (core-runtime-split).
   - [x] Removed five unconstructed `RuntimeError` variants; repository-wide Rust and Markdown searches found no callers or documented use, and the active payload-encoding error remains (core-runtime-split).
