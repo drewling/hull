@@ -209,7 +209,10 @@ impl Provider for ScriptedToolProvider {
 }
 
 fn delegate_tool_events(include_clarification: bool) -> Vec<ProviderEvent> {
-    let arguments = serde_json::json!({ "title": "Review release readiness" });
+    let arguments = serde_json::json!({
+        "project": "Atlas",
+        "title": "Review release readiness"
+    });
     let mut events = Vec::new();
     if include_clarification {
         events.push(ProviderEvent::TextDelta(
@@ -261,25 +264,31 @@ fn host_delegation_fixture_with_project_events(
 }
 
 #[test]
-fn host_delegate_tool_schema_is_supported_and_rejects_extra_fields() {
+fn host_project_tool_schemas_are_supported_and_reject_invalid_arguments() {
+    let schemas = host_project_tool_schemas();
+    assert_eq!(schemas.len(), 4);
+    assert!(schemas
+        .iter()
+        .all(|schema| crate::tool_schema::supported_host_tool_schema(&schema.schema)));
     let schema = host_delegation_tool_schema();
-    assert!(crate::tool_schema::supported_host_tool_schema(
-        &schema.schema
-    ));
     assert!(crate::tool_schema::tool_arguments_match(
         &schema.schema,
-        &serde_json::json!({ "title": "Review release readiness" })
-    ));
-    assert!(!crate::tool_schema::tool_arguments_match(
-        &schema.schema,
         &serde_json::json!({
-            "title": "Review release readiness",
-            "project": "Atlas Project"
+            "project": "Atlas",
+            "title": "Review release readiness"
         })
     ));
     assert!(!crate::tool_schema::tool_arguments_match(
         &schema.schema,
-        &serde_json::json!({ "title": "" })
+        &serde_json::json!({
+            "project": "Atlas",
+            "title": "Review release readiness",
+            "extra": true
+        })
+    ));
+    assert!(!crate::tool_schema::tool_arguments_match(
+        &schema.schema,
+        &serde_json::json!({ "project": "Atlas", "title": "" })
     ));
 }
 
@@ -455,9 +464,9 @@ async fn host_delegation_returns_lead_reply_despite_unrelated_missing_input() {
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     {
         let tools = registered_tools.lock().unwrap();
-        assert_eq!(tools.len(), 1);
-        assert_eq!(tools[0].name, HOST_DELEGATION_TOOL_NAME);
-        assert_eq!(tools[0].schema["properties"].as_object().unwrap().len(), 1);
+        assert_eq!(tools.len(), 4);
+        assert_eq!(tools[3].name, HOST_DELEGATION_TOOL_NAME);
+        assert_eq!(tools[3].schema["properties"].as_object().unwrap().len(), 2);
     }
 
     let (snapshot, wakes) = runtime

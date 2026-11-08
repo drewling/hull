@@ -31,9 +31,10 @@ pub struct CreateHostDelegatedProjectLeadWorkInput {
 impl Store {
     /// Creates user-attributed lead work only from its matching pending host turn.
     ///
-    /// The pending turn text, unique literal active-project-name match, project lead, and
-    /// lead membership are rechecked atomically with the task, pinned input, receipt, events, and
-    /// wake intent. No seat or project identity supplied by a model is trusted.
+    /// The pending turn text, active project name, project lead, and lead membership are rechecked
+    /// atomically with the task, pinned input, receipt, events, and wake intent. A short name is
+    /// accepted only when its first word identifies one active project. No seat or project identity
+    /// supplied by a model is trusted.
     ///
     /// # Errors
     /// Returns an error for a missing, altered, or settled source turn, an ambiguous/stale project
@@ -159,11 +160,22 @@ fn validate_unique_active_project_match(
     let mut statement = transaction
         .prepare("SELECT id,name FROM projects WHERE archived_at IS NULL ORDER BY id")?;
     let mut rows = statement.query([])?;
+    let use_full_name = expected_name.split_whitespace().count() > 1
+        && literal_project_name_match(source_user_text, expected_name);
+    let short_name = expected_name.split_whitespace().next().unwrap_or(expected_name);
+    if !use_full_name && !literal_project_name_match(source_user_text, short_name) {
+        return Err(StoreError::InvalidWorkExecutionInput);
+    }
     let mut match_found: Option<(String, String)> = None;
     while let Some(row) = rows.next()? {
         let id: String = row.get(0)?;
         let name: String = row.get(1)?;
-        if literal_project_name_match(source_user_text, &name) {
+        let matches = if use_full_name {
+            name == expected_name
+        } else {
+            name.split_whitespace().next().unwrap_or(&name) == short_name
+        };
+        if matches {
             if match_found.is_some() {
                 return Err(StoreError::InvalidWorkExecutionInput);
             }
@@ -441,7 +453,7 @@ mod tests {
         let other_project = ProjectId::new();
         let lead = SeatId::new();
         let other_lead = SeatId::new();
-        let source_text = "Please delegate a release review to Atlas Project.";
+        let source_text = "Please delegate a release review to Atlas.";
         let command_id = CommandId::new();
         store
             .create_project(CommandId::new(), project, "Atlas Project")
@@ -555,6 +567,29 @@ mod tests {
             Err(StoreError::InvalidWorkExecutionInput)
         ));
         assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
+
+        let full_name_source = "Please delegate a release review to Atlas Project.";
+        let full_name_command = CommandId::new();
+        store
+            .begin_host_conversation_turn(full_name_command, full_name_source)
+            .unwrap();
+        let mut full_name_input = input.clone();
+        full_name_input.work.command_id = full_name_command;
+        full_name_input.work.task = TaskId::new();
+        full_name_input.work.first_obligation = hull_core::QueueItemId::new();
+        full_name_input.work.outcome = full_name_source.into();
+        full_name_input.source_user_text = full_name_source.into();
+        full_name_input.execution_input.path = ProjectRelativePath::new(format!(
+            "{project}/work-execution-inputs/{}/full-name.json",
+            full_name_input.work.task
+        ))
+        .unwrap();
+        full_name_input.execution_input.content_hash = ContentHash::sha256(b"full-name input");
+        full_name_input.wake = hull_core::WakeId::new();
+        assert!(store
+            .create_host_project_lead_work(&full_name_input)
+            .is_ok());
+        assert_eq!(store.pending_wakes(project).unwrap().len(), 2);
 
         store
             .complete_host_conversation_turn(command_id, "Recorded for Atlas Project.")
