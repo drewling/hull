@@ -166,6 +166,8 @@ fn validate_unique_active_project_match(
         .split_whitespace()
         .next()
         .unwrap_or(expected_name);
+    let expected_name_lowercase = expected_name.to_lowercase();
+    let short_name_lowercase = short_name.to_lowercase();
     if !use_full_name && !literal_project_name_match(source_user_text, short_name) {
         return Err(StoreError::InvalidWorkExecutionInput);
     }
@@ -174,9 +176,13 @@ fn validate_unique_active_project_match(
         let id: String = row.get(0)?;
         let name: String = row.get(1)?;
         let matches = if use_full_name {
-            name == expected_name
+            name.to_lowercase() == expected_name_lowercase
         } else {
-            name.split_whitespace().next().unwrap_or(&name) == short_name
+            name.split_whitespace()
+                .next()
+                .unwrap_or(&name)
+                .to_lowercase()
+                == short_name_lowercase
         };
         if matches {
             if match_found.is_some() {
@@ -608,6 +614,31 @@ mod tests {
                 .create_host_project_lead_work(&full_name_input)
                 .is_ok()
         );
+        assert_eq!(store.pending_wakes(project).unwrap().len(), 2);
+
+        store
+            .create_project(CommandId::new(), ProjectId::new(), "atlas project")
+            .unwrap();
+        let case_variant_command = CommandId::new();
+        store
+            .begin_host_conversation_turn(case_variant_command, full_name_source)
+            .unwrap();
+        let mut case_variant_input = full_name_input.clone();
+        case_variant_input.work.command_id = case_variant_command;
+        case_variant_input.work.task = TaskId::new();
+        case_variant_input.work.first_obligation = hull_core::QueueItemId::new();
+        case_variant_input.execution_input.path = ProjectRelativePath::new(format!(
+            "{project}/work-execution-inputs/{}/case-variant.json",
+            case_variant_input.work.task
+        ))
+        .unwrap();
+        case_variant_input.execution_input.content_hash =
+            ContentHash::sha256(b"case-variant input");
+        case_variant_input.wake = hull_core::WakeId::new();
+        assert!(matches!(
+            store.create_host_project_lead_work(&case_variant_input),
+            Err(StoreError::InvalidWorkExecutionInput)
+        ));
         assert_eq!(store.pending_wakes(project).unwrap().len(), 2);
 
         store
