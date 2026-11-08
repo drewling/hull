@@ -345,13 +345,11 @@ fn is_internal_hook_system_message(message: &Message) -> bool {
 }
 
 fn transcript_blocks_without_repeated_hook_configuration_diagnostics(
-    run: RunId,
     existing_rows: &[TranscriptRow],
     blocks: Vec<TranscriptMessageBlock>,
 ) -> Vec<TranscriptMessageBlock> {
     let mut seen = existing_rows
         .iter()
-        .filter(|row| row.run == run)
         .filter_map(|row| match &row.kind {
             TranscriptRowKind::Prompt { .. } => None,
             TranscriptRowKind::Block(block) => hook_configuration_diagnostic(&block.message),
