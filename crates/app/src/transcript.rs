@@ -24,6 +24,7 @@ use hull_core::{
 };
 use hull_runtime::{
     RuntimeError, SeatTranscriptRun, TranscriptContentPage, TranscriptMessageBlock,
+    transcript_blocks_without_repeated_hook_configuration_diagnostics,
 };
 use std::{
     borrow::Cow,
@@ -344,27 +345,6 @@ fn is_internal_hook_system_message(message: &Message) -> bool {
         || text.starts_with("Hook configuration diagnostic from ")
 }
 
-fn transcript_blocks_without_repeated_hook_configuration_diagnostics(
-    existing_rows: &[TranscriptRow],
-    blocks: Vec<TranscriptMessageBlock>,
-) -> Vec<TranscriptMessageBlock> {
-    let mut seen = existing_rows
-        .iter()
-        .filter_map(|row| match &row.kind {
-            TranscriptRowKind::Prompt { .. } => None,
-            TranscriptRowKind::Block(block) => hook_configuration_diagnostic(&block.message),
-        })
-        .collect::<HashSet<_>>();
-
-    blocks
-        .into_iter()
-        .filter(|block| {
-            hook_configuration_diagnostic(&block.message)
-                .is_none_or(|diagnostic| seen.insert(diagnostic))
-        })
-        .collect()
-}
-
 fn merge_run_descriptor(
     existing: &SeatTranscriptRun,
     refreshed: &SeatTranscriptRun,
@@ -390,16 +370,6 @@ fn run_metadata_with_authored_message(
             .into_iter()
             .collect(),
     }
-}
-
-fn hook_configuration_diagnostic(message: &Message) -> Option<String> {
-    if message.role() != Role::System {
-        return None;
-    }
-
-    let text = message_text(message);
-    text.starts_with("Hook configuration diagnostic from ")
-        .then_some(text)
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]

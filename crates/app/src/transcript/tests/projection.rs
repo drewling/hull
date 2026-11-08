@@ -15,8 +15,15 @@ fn transcript_pages_deduplicate_config_warnings_per_seat_without_hiding_hook_eve
         kind: TranscriptRowKind::Block(transcript_block(1, repeated)),
     }];
 
+    let existing_messages = existing_rows
+        .iter()
+        .filter_map(|row| match &row.kind {
+            TranscriptRowKind::Prompt { .. } => None,
+            TranscriptRowKind::Block(block) => Some(&block.message),
+        })
+        .collect::<Vec<_>>();
     let page = transcript_blocks_without_repeated_hook_configuration_diagnostics(
-        &existing_rows,
+        existing_messages,
         vec![
             transcript_block(2, repeated),
             transcript_block(3, repeated),
@@ -48,8 +55,15 @@ fn transcript_pages_deduplicate_config_warnings_per_seat_without_hiding_hook_eve
             kind: TranscriptRowKind::Block(block),
         }))
         .collect::<Vec<_>>();
+    let loaded_messages = loaded_rows
+        .iter()
+        .filter_map(|row| match &row.kind {
+            TranscriptRowKind::Prompt { .. } => None,
+            TranscriptRowKind::Block(block) => Some(&block.message),
+        })
+        .collect::<Vec<_>>();
     let next_page = transcript_blocks_without_repeated_hook_configuration_diagnostics(
-        &loaded_rows,
+        loaded_messages,
         vec![transcript_block(9, repeated)],
     );
     assert_eq!(next_page, Vec::new());

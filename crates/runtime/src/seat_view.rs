@@ -8,6 +8,7 @@ use hull_store::{
     AcquireSeatControlInput, EnsureNativeSeatInput as StoreEnsureNativeSeatInput,
     EnsureNativeSeatReceipt, ReleaseSeatControlInput, RequestSeatControlInput, SeatControlStatus,
 };
+use std::collections::HashSet;
 
 use crate::{Runtime, RuntimeError};
 use serde::{Deserialize, Serialize};
@@ -37,6 +38,47 @@ pub struct TranscriptMessageBlock {
     pub message: Message,
     #[serde(default)]
     pub committed_at: Option<Timestamp>,
+}
+
+/// Remove repeated hook-configuration warnings from a transcript projection while keeping the
+/// durable blocks and non-configuration hook failures intact.
+pub fn transcript_blocks_without_repeated_hook_configuration_diagnostics<'a>(
+    existing_messages: impl IntoIterator<Item = &'a Message>,
+    blocks: Vec<TranscriptMessageBlock>,
+) -> Vec<TranscriptMessageBlock> {
+    let mut seen = existing_messages
+        .into_iter()
+        .filter_map(hook_configuration_diagnostic_key)
+        .collect::<HashSet<_>>();
+
+    blocks
+        .into_iter()
+        .filter(|block| {
+            hook_configuration_diagnostic_key(&block.message)
+                .is_none_or(|diagnostic| seen.insert(diagnostic))
+        })
+        .collect()
+}
+
+fn hook_configuration_diagnostic_key(message: &Message) -> Option<String> {
+    if message.role() != Role::System {
+        return None;
+    }
+    let text = message.content().iter().find_map(|block| match block {
+        ContentBlock::Text { text } => Some(text.as_str()),
+        _ => None,
+    })?;
+    let diagnostic =
+        if let Some(diagnostic) = text.strip_prefix("Hook configuration diagnostic from ") {
+            diagnostic
+        } else {
+            let diagnostic = text.strip_prefix("Hook diagnostic from ")?;
+            let (_, detail) = diagnostic.split_once(": ")?;
+            // UserPromptSubmit currently formats this config warning with the generic hook prefix.
+            // Match only this stable config-specific detail so real hook failures stay visible.
+            (detail == "hook configuration is not valid JSON").then_some(diagnostic)?
+        };
+    Some(diagnostic.to_owned())
 }
 
 /// A bounded page of verified transcript content, retaining the Store snapshot boundary.
@@ -629,5 +671,74 @@ fn transcript_content_page_from_store(page: TranscriptPage) -> TranscriptContent
         high_water_sequence: page.high_water_sequence,
         blocks,
         next_cursor: page.next_cursor,
+    }
+}
+
+#[cfg(test)]
+mod transcript_diagnostic_tests {
+    use super::*;
+    use hull_core::MessageId;
+
+    fn diagnostic_block(sequence: u64, role: Role, text: &str) -> TranscriptMessageBlock {
+        TranscriptMessageBlock {
+            sequence,
+            message: Message::new(
+                MessageId::new(),
+                role,
+                vec![ContentBlock::Text {
+                    text: text.to_owned(),
+                }],
+            ),
+            committed_at: None,
+        }
+    }
+
+    #[test]
+    fn transcript_projection_collapses_malformed_config_warning_without_hiding_hook_failures() {
+        let warning = "Hook configuration diagnostic from project hooks.json: hook configuration is not valid JSON";
+        let repeated_warning =
+            "Hook diagnostic from project hooks.json: hook configuration is not valid JSON";
+        let hook_failure = "Hook diagnostic from project hooks.json: command failed";
+        let blocks = vec![
+            diagnostic_block(0, Role::System, warning),
+            diagnostic_block(2, Role::System, repeated_warning),
+            diagnostic_block(7, Role::System, repeated_warning),
+            diagnostic_block(8, Role::System, hook_failure),
+            diagnostic_block(9, Role::Assistant, warning),
+        ];
+
+        let visible = transcript_blocks_without_repeated_hook_configuration_diagnostics(
+            std::iter::empty::<&Message>(),
+            blocks,
+        );
+
+        assert_eq!(
+            visible
+                .iter()
+                .map(|block| block.sequence)
+                .collect::<Vec<_>>(),
+            vec![0, 8, 9]
+        );
+    }
+
+    #[test]
+    fn transcript_projection_suppresses_warning_repeated_on_a_later_page() {
+        let existing = diagnostic_block(
+            0,
+            Role::System,
+            "Hook configuration diagnostic from project hooks.json: hook configuration is not valid JSON",
+        );
+        let later = diagnostic_block(
+            7,
+            Role::System,
+            "Hook diagnostic from project hooks.json: hook configuration is not valid JSON",
+        );
+
+        let visible = transcript_blocks_without_repeated_hook_configuration_diagnostics(
+            [&existing.message],
+            vec![later],
+        );
+
+        assert!(visible.is_empty());
     }
 }

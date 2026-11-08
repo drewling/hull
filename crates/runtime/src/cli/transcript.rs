@@ -82,12 +82,16 @@ pub(super) async fn transcript(
             "through_high_water_sequence": cursor.high_water_sequence(),
         })
     });
+    let messages = crate::transcript_blocks_without_repeated_hook_configuration_diagnostics(
+        std::iter::empty::<&hull_core::Message>(),
+        scan.blocks,
+    );
     Ok(json!({
         "project": project,
         "seat": seat_id,
         "run": run,
         "started_after_sequence": started_after_sequence,
-        "messages": scan.blocks,
+        "messages": messages,
         "next_cursor": scan.next_cursor,
         "omitted_scope": omitted_scope,
         "has_more": scan.snapshot_cursor.map(|_| scan.next_cursor.is_some()),
