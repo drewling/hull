@@ -426,6 +426,11 @@ pub enum DomainEvent {
         message: Message,
         sequence: u64,
     },
+    TranscriptContextCleared {
+        seat: crate::SeatId,
+        run: RunId,
+        sequence: u64,
+    },
     ContextCheckpointInvalidated {
         revision: u64,
         reason: CheckpointInvalidationReason,
