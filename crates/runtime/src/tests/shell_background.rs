@@ -414,6 +414,7 @@ async fn background_shell_drains_large_output_and_reports_nonzero_exit_with_boun
 async fn background_handle_after_runtime_restart_is_uncertain_and_not_relaunched() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
+    let launch_log = project_root.join("launches.txt");
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
@@ -435,6 +436,13 @@ async fn background_handle_after_runtime_restart_is_uncertain_and_not_relaunched
         .await
         .unwrap();
     let old_handle = task_id.lock().unwrap().clone().unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while std::fs::read_to_string(&launch_log).ok().as_deref() != Some("x") {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("initial background shell launch should be recorded before restart");
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
 
@@ -479,9 +487,6 @@ async fn background_handle_after_runtime_restart_is_uncertain_and_not_relaunched
         reason.contains("uncertain") && reason.contains("not restarted")
     }));
     assert_eq!(restart_calls.load(Ordering::SeqCst), 1);
-    assert_eq!(
-        std::fs::read_to_string(project_root.join("launches.txt")).unwrap(),
-        "x"
-    );
+    assert_eq!(std::fs::read_to_string(launch_log).unwrap(), "x");
     restarted.shutdown(ShutdownMode::Drain).await.unwrap();
 }
