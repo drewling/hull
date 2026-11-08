@@ -118,6 +118,7 @@ async fn automatic_compaction_records_non_veto_hooks_and_keeps_context_out_of_ge
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn automatic_compaction_retry_does_not_repeat_precompact_side_effects() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
@@ -219,16 +220,17 @@ async fn automatic_compaction_retry_does_not_repeat_precompact_side_effects() {
         fs::read_to_string(project_root.join("hook-count")).unwrap(),
         "x"
     );
-    let requests = observed.lock().unwrap();
-    assert_eq!(requests.len(), 4);
-    for index in [0, 2] {
-        assert!(
-            serde_json::to_string(&requests[index])
-                .unwrap()
-                .contains("PRESERVE_HOOK_GUIDANCE")
-        );
+    {
+        let requests = observed.lock().unwrap();
+        assert_eq!(requests.len(), 4);
+        for index in [0, 2] {
+            assert!(
+                serde_json::to_string(&requests[index])
+                    .unwrap()
+                    .contains("PRESERVE_HOOK_GUIDANCE")
+            );
+        }
     }
-    drop(requests);
     let history = runtime.load_transcript_history(run).await.unwrap();
     let audit = serde_json::to_string(&history).unwrap();
     assert_eq!(audit.matches("hull_hook.PreCompactContext:").count(), 1);
