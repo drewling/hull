@@ -51,7 +51,7 @@ The queue is only for hand-offs: `rig queue handoff` transfers work to a success
 - Builds go to the fixed shared targets and rebuild in place: `~/.hull-target` for seats, `~/.hull-target-dev` and `~/.hull-target-staging` for CI. Never create your own target folder or a separate app per PR.
 - If a change breaks staging, revert or drop it from staging, then validate the new head.
 - Native launches and the shared dev build use the normal Hull data directory, so sign-ins and keys persist. A scratch `--data-dir` is optional for tests that need a clean state. Revisit this rule when Hull leaves alpha. Preserve scratch native data; close your own proof apps when capture finishes.
-- Never run a newly built `hull` against the real data directory for auth checks, since a new binary path can trigger a Keychain prompt. Use the shared `~/.hull-target-dev/release/hull`, or set `HULL_DISABLE_OPENAI_SIWC_KEYCHAIN=1` with a scratch `--data-dir`.
+- For auth checks, never run a new `hull` build on real data. Use shared `~/.hull-target-dev/release/hull` or set `HULL_DISABLE_OPENAI_SIWC_KEYCHAIN=1` with scratch `--data-dir`.
 - The task runner kills commands at 600 seconds. Start a long build detached with `nohup`, send its output to a log file, and poll the log.
 
 ### Tests
