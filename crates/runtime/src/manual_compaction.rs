@@ -96,7 +96,7 @@ impl Runtime {
             .map(Message::id)
             .ok_or(RuntimeError::ContextCompactionUnavailable)?;
         let summary = summary.with_covered_up_to(covered_through);
-        self.persist_manual_compaction_summary(
+        self.persist_transcript(
             prepared.source.source_run(),
             prepared.source.source_attempt(),
             summary,
