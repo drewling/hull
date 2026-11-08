@@ -840,7 +840,7 @@ fn render_message_row_labels(
                 key,
                 "inbox-question",
                 result.summary,
-                "full response",
+                "details",
                 expanded,
                 theme,
                 weak,
