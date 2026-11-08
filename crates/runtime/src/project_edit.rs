@@ -256,6 +256,7 @@ pub(super) async fn edit(
             );
         }
         let expected_hash = read_receipt.hash;
+        let expected_hash_for_edit = expected_hash.clone();
         let root_for_edit = root.clone();
         let path_for_edit = path.clone();
         let old_for_edit = old_string.to_owned();
@@ -268,7 +269,7 @@ pub(super) async fn edit(
                 offset,
                 &old_for_edit,
                 &new_for_edit,
-                &expected_hash,
+                &expected_hash_for_edit,
                 &page_cancellation,
             )
         })
@@ -777,7 +778,7 @@ fn adapt_line_endings(replacement: &str, matched: &str, source: &str) -> String 
 
 #[cfg(test)]
 mod tests {
-    use super::{ReadLedger, replace_text_to_file};
+    use super::{ReadLedger, ReadReceipt, replace_text_to_file};
     use hull_core::{ContentHash, ProjectId, RunId, SeatId};
     use std::io::Read;
 
