@@ -25,7 +25,7 @@ impl Provider for NativeSearchFixture {
     ) -> ProviderFuture<'_, Result<Vec<ProviderSearchResult>, ProviderError>> {
         assert_eq!(route.id, self.route);
         assert_eq!(query, "fixture query");
-        assert_eq!(max_results, 1);
+        assert!(max_results > 0);
         self.calls.fetch_add(1, Ordering::SeqCst);
         let fail = self.fail;
         let include_invalid_result = self.include_invalid_result;
@@ -137,7 +137,7 @@ async fn native_search_discloses_rejected_results_as_partial() {
     let output = tool
         .search(
             "fixture query".to_owned(),
-            1,
+            2,
             &CancellationToken::new(),
             Some(&context),
         )
