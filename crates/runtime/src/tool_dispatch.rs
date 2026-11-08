@@ -703,6 +703,8 @@ impl Runtime {
             .await
         } else if let ToolBackend::ProjectListSeats { project } = &registration.backend {
             team_composition::list_project_seats(self, *project, &call, cancellation.clone()).await
+        } else if let ToolBackend::ProjectListActiveWork { project } = &registration.backend {
+            team_composition::list_project_active_work(self, *project, cancellation.clone()).await
         } else if let ToolBackend::ProjectListMissions { project } = &registration.backend {
             team_composition::list_project_missions(self, *project, cancellation.clone()).await
         } else if let ToolBackend::ProjectCreateMission { project } = &registration.backend {
