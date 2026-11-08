@@ -299,7 +299,7 @@ impl Runtime {
                         )
                         .await
                     {
-                        Ok(_) => format!(
+                        Ok(()) => format!(
                             "Recorded task \"{title}\" for the lead of {}. Hull cannot return the lead's result to this chat yet.",
                             target.name,
                         ),
