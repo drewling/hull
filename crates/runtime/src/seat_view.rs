@@ -739,6 +739,6 @@ mod transcript_diagnostic_tests {
             vec![later],
         );
 
-        assert!(visible.is_empty());
+        assert_eq!(visible, Vec::new());
     }
 }
