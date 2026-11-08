@@ -359,8 +359,7 @@ fn normalize_query(value: &str) -> String {
     value
         .to_ascii_lowercase()
         .replace("command", "cmd")
-        .replace(' ', "")
-        .replace('+', "")
+        .replace([' ', '+'], "")
 }
 
 pub(crate) fn reveal_file_in_file_manager(path: &std::path::Path) -> Result<(), String> {
