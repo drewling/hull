@@ -615,6 +615,46 @@ mod tests {
         assert_eq!(state.paging_state, RoutinePagingState::Idle);
     }
 
+    #[test]
+    fn later_routine_page_can_start_previews_after_the_first_page_settles() {
+        let mut state = RoutinesViewState::default();
+        let selection = ProjectSelection::new(ProjectId::new(), CommandId::new());
+        let request = CommandId::new();
+        let first = routine_item(RoutineId::new(), "First");
+        let first_id = first.definition.id;
+        state.begin(selection, request);
+        assert!(state.apply(RoutineListLoadOutcome {
+            selection,
+            request,
+            offset: 0,
+            result: Ok(routine_page(vec![first], Some(ROUTINE_PAGE_SIZE))),
+        }));
+        state.previews.insert(first_id, Err(ProjectLoadError::Busy));
+
+        let later = routine_item(RoutineId::new(), "Later");
+        let later_id = later.definition.id;
+        assert_eq!(
+            state.begin_more(selection),
+            Some((request, ROUTINE_PAGE_SIZE))
+        );
+        assert!(state.apply_more(RoutineListLoadOutcome {
+            selection,
+            request,
+            offset: ROUTINE_PAGE_SIZE,
+            result: Ok(routine_page(vec![later], None)),
+        }));
+
+        let preview_request = CommandId::new();
+        assert!(state.begin_preview(selection, later_id, preview_request));
+        assert!(state.apply_preview(RoutinePreviewLoadOutcome {
+            selection,
+            request: preview_request,
+            routine: later_id,
+            result: Err(ProjectLoadError::Busy),
+        }));
+        assert!(state.previews.contains_key(&later_id));
+    }
+
     fn routine_page(routines: Vec<RoutineListItem>, next_offset: Option<usize>) -> RoutineListPage {
         RoutineListPage {
             routines,
