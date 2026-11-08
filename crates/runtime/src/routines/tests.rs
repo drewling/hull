@@ -163,53 +163,6 @@ fn interrupted_routine_payload_write_never_publishes_partial_final_artifact() {
     assert_eq!(fs::read(destination).unwrap(), complete);
 }
 
-#[test]
-fn stored_preview_is_revision_pinned_and_preserves_unresolved_time() {
-    let mut definition = fixture_definition();
-    let due = NextDue {
-        nominal: NominalScheduledOccurrenceKey::OneOff {
-            routine: definition.id,
-            revision: definition.revision,
-            at: Timestamp::from_utc(Timestamp::now().as_utc() - chrono::Duration::days(2)),
-        },
-        resolved_at: None,
-    };
-    definition.next_due = Some(due.clone());
-    assert_eq!(
-        preview_projection(definition.clone()),
-        RoutineNextRunPreview::Stored {
-            routine: definition.id,
-            revision: definition.revision,
-            due,
-        }
-    );
-
-    definition.revision = definition.revision.next().unwrap();
-    assert_eq!(
-        preview_projection(definition),
-        RoutineNextRunPreview::Unavailable
-    );
-}
-
-#[test]
-fn missing_projection_is_unavailable_and_disabled_definition_is_not_due() {
-    let mut definition = fixture_definition();
-    assert_eq!(
-        preview_projection(definition.clone()),
-        RoutineNextRunPreview::Unavailable
-    );
-    definition.enabled = false;
-    assert_eq!(
-        preview_item(Some(RoutineListItem {
-            definition,
-            deleted_at: None,
-            last_run: None,
-        })),
-        RoutineNextRunPreview::Disabled
-    );
-    assert_eq!(preview_item(None), RoutineNextRunPreview::Missing);
-}
-
 fn fixture_definition() -> RoutineDefinition {
     use hull_core::{
         ArtifactRef, ContentHash, MissedRunPolicy, PinnedRoutineWork, ProjectRelativePath,

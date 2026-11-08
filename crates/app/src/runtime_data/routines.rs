@@ -3,7 +3,7 @@
 use super::ProjectCommandError;
 use super::{ProjectLoadError, ProjectSelection, ReadAdmission, RuntimeProjectData};
 use hull_core::{CommandId, RoutineDefinition, RoutineId};
-use hull_runtime::{AuthoredRoutineInput, RoutineNextRunPreview};
+use hull_runtime::AuthoredRoutineInput;
 use hull_runtime::{
     CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, RoutineListItem, RoutineListPage,
     RunRoutineNowInput, RunRoutineNowOutcome, SetRoutinePausedInput,
@@ -17,13 +17,6 @@ pub(crate) struct RoutineListLoadOutcome {
     pub request: CommandId,
     pub offset: usize,
     pub result: Result<RoutineListPage, ProjectLoadError>,
-}
-
-pub(crate) struct RoutinePreviewLoadOutcome {
-    pub selection: ProjectSelection,
-    pub request: CommandId,
-    pub routine: RoutineId,
-    pub result: Result<RoutineNextRunPreview, ProjectLoadError>,
 }
 
 /// A completed routine command, correlated to both the project selection and immutable command ID.
@@ -283,39 +276,6 @@ impl RuntimeProjectData {
             result,
         }
     }
-
-    /// Loads the persisted, revision-pinned next-run projection for one routine.
-    pub async fn load_routine_preview(
-        &self,
-        selection: ProjectSelection,
-        request: CommandId,
-        routine: RoutineId,
-    ) -> RoutinePreviewLoadOutcome {
-        let Some(guard) = self.tracker.begin_when_available().await else {
-            return RoutinePreviewLoadOutcome {
-                selection,
-                request,
-                routine,
-                result: Err(ProjectLoadError::ExecutorStopped),
-            };
-        };
-        let runtime = self.runtime.clone();
-        let project = selection.project();
-        let task = self.executor.spawn(async move {
-            let _guard = guard;
-            runtime.preview_routine_next(project, routine).await
-        });
-        let result = task
-            .await
-            .map_err(super::map_join_error)
-            .and_then(|result| result.map_err(ProjectLoadError::from));
-        RoutinePreviewLoadOutcome {
-            selection,
-            request,
-            routine,
-            result,
-        }
-    }
 }
 
 fn invalid_routine_project() -> ProjectCommandError {
@@ -346,8 +306,6 @@ pub(crate) struct RoutinesViewState {
     request: Option<CommandId>,
     pub rows: Vec<RoutineDefinition>,
     pub last_runs: HashMap<RoutineId, Option<hull_runtime::RoutineLastRun>>,
-    pub previews: HashMap<RoutineId, Result<RoutineNextRunPreview, ProjectLoadError>>,
-    preview_requests: HashMap<RoutineId, CommandId>,
     pub loading: bool,
     pub error: bool,
     pub next_offset: Option<usize>,
@@ -368,8 +326,6 @@ impl RoutinesViewState {
         self.request = Some(request);
         self.rows.clear();
         self.last_runs.clear();
-        self.previews.clear();
-        self.preview_requests.clear();
         self.loading = true;
         self.error = false;
         self.next_offset = None;
@@ -433,31 +389,6 @@ impl RoutinesViewState {
             self.last_runs.insert(item.definition.id, item.last_run);
             self.rows.push(item.definition);
         }
-    }
-
-    pub fn begin_preview(
-        &mut self,
-        selection: ProjectSelection,
-        routine: RoutineId,
-        request: CommandId,
-    ) -> bool {
-        if self.selection != Some(selection) {
-            return false;
-        }
-        self.previews.remove(&routine);
-        self.preview_requests.insert(routine, request);
-        true
-    }
-
-    pub fn apply_preview(&mut self, outcome: RoutinePreviewLoadOutcome) -> bool {
-        if self.selection != Some(outcome.selection)
-            || self.preview_requests.get(&outcome.routine) != Some(&outcome.request)
-        {
-            return false;
-        }
-        self.preview_requests.remove(&outcome.routine);
-        self.previews.insert(outcome.routine, outcome.result);
-        true
     }
 }
 
@@ -602,49 +533,6 @@ mod tests {
         assert_eq!(state.rows.len(), 2);
         assert_eq!(state.next_offset, None);
         assert_eq!(state.paging_state, RoutinePagingState::Idle);
-    }
-
-    #[test]
-    fn later_routine_page_can_start_previews_after_the_first_page_settles() {
-        let mut state = RoutinesViewState::default();
-        let selection = ProjectSelection::new(ProjectId::new(), CommandId::new());
-        let request = CommandId::new();
-        let first = routine_item(RoutineId::new(), "First");
-        let first_id = first.definition.id;
-        state.begin(selection, request);
-        assert!(state.apply(RoutineListLoadOutcome {
-            selection,
-            request,
-            offset: 0,
-            result: Ok(routine_page(vec![first], Some(ROUTINE_PAGE_SIZE))),
-        }));
-        state.previews.insert(first_id, Err(ProjectLoadError::Busy));
-
-        let later = routine_item(RoutineId::new(), "Later");
-        let later_id = later.definition.id;
-        assert_eq!(
-            state.begin_more(selection),
-            Some((request, ROUTINE_PAGE_SIZE))
-        );
-        assert!(state.apply_more(RoutineListLoadOutcome {
-            selection,
-            request,
-            offset: ROUTINE_PAGE_SIZE,
-            result: Ok(routine_page(vec![later], None)),
-        }));
-
-        let preview_request = CommandId::new();
-        assert!(state.begin_preview(selection, later_id, preview_request));
-        assert!(state.apply_preview(RoutinePreviewLoadOutcome {
-            selection,
-            request: preview_request,
-            routine: later_id,
-            result: Ok(hull_runtime::RoutineNextRunPreview::Unavailable),
-        }));
-        assert!(matches!(
-            state.previews.get(&later_id),
-            Some(Ok(hull_runtime::RoutineNextRunPreview::Unavailable))
-        ));
     }
 
     fn routine_page(routines: Vec<RoutineListItem>, next_offset: Option<usize>) -> RoutineListPage {

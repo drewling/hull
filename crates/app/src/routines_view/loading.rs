@@ -1,8 +1,4 @@
 use super::*;
-use futures_util::stream::{self, StreamExt};
-
-const ROUTINE_PREVIEW_CONCURRENCY: usize = 3;
-
 impl RoutinesView {
     pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
         self.declared_result = None;
@@ -181,7 +177,6 @@ impl RoutinesView {
                             ..notice
                         });
                     }
-                    view.load_missing_previews(cx);
                     cx.notify();
                 }
             });
@@ -200,81 +195,12 @@ impl RoutinesView {
         cx.spawn(async move |this, cx| {
             let outcome = data.load_routines(selection, request, offset).await;
             let _ = this.update(cx, |view, cx| {
-                let page_loaded = outcome.result.is_ok();
                 if view.state.apply_more(outcome) {
-                    if page_loaded {
-                        view.load_missing_previews(cx);
-                    }
                     cx.notify();
                 }
             });
         })
         .detach();
-    }
-
-    pub(super) fn load_missing_previews(&mut self, cx: &mut Context<Self>) {
-        if self.preview_task.is_some() {
-            return;
-        }
-        let selection = self.selection;
-        let data = self.data.clone();
-        let routines = self
-            .state
-            .rows
-            .iter()
-            .filter(|routine| !self.state.previews.contains_key(&routine.id))
-            .map(|routine| routine.id)
-            .collect::<Vec<_>>();
-        if routines.is_empty() {
-            return;
-        }
-
-        self.preview_task = Some(cx.spawn(async move |this, cx| {
-            let requests = routines
-                .into_iter()
-                .filter_map(|routine| {
-                    let request = CommandId::new();
-                    this.update(cx, |view, _| {
-                        view.state
-                            .begin_preview(selection, routine, request)
-                            .then_some((routine, request))
-                    })
-                    .ok()
-                    .flatten()
-                })
-                .collect::<Vec<_>>();
-            let mut outcomes = stream::iter(requests.into_iter().map(|(routine, request)| {
-                let data = data.clone();
-                async move { data.load_routine_preview(selection, request, routine).await }
-            }))
-            .buffer_unordered(ROUTINE_PREVIEW_CONCURRENCY);
-            while let Some(outcome) = outcomes.next().await {
-                let _ = this.update(cx, |view, cx| {
-                    if view.state.apply_preview(outcome) {
-                        cx.notify();
-                    }
-                });
-            }
-            let _ = this.update(cx, |view, cx| {
-                view.preview_task = None;
-                view.load_missing_previews(cx);
-            });
-        }));
-    }
-
-    pub(super) fn retry_preview(&mut self, routine: RoutineId, cx: &mut Context<Self>) {
-        let exists_and_enabled = self
-            .state
-            .rows
-            .iter()
-            .any(|row| row.id == routine && row.enabled);
-        if !exists_and_enabled || !matches!(self.state.previews.get(&routine), Some(Err(_))) {
-            return;
-        }
-
-        self.state.previews.remove(&routine);
-        self.load_missing_previews(cx);
-        cx.notify();
     }
 
     pub(super) fn toggle_declared_result(
