@@ -11,3 +11,4 @@ Status: active.
 - [x] Runtime manual and automatic compaction append summaries through the shared transcript persistence helper, removing a duplicate wrapper (core-runtime-split). [Slice 14 SPEC](SPEC.md).
 - [x] Remove dead seat-generation comparisons from shell project-event and render invalidation (core-impl-3). [Slice 14 SPEC](SPEC.md).
 - [x] Completed-outcome landing (SPEC #50): removed the unused completion command ID left after receipt lookup removal; preserved outcome binding, atomic admission, dispatch tracking, and no-dispatch replay (core-impl-2, 2026-11-08).
+- [x] Project Events: remove the standalone test of the private notification-tag parser; keep the parser and notification behavior. [Slice 14 SPEC](SPEC.md) (ui-impl).

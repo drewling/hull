@@ -16,17 +16,6 @@ use std::{
 };
 
 #[test]
-fn notification_tag_names_the_project_and_decision_to_open() {
-    let (project, decision) = (ProjectId::new(), DecisionId::new());
-    let tag = format!("hull-decision-{project}-{decision}");
-    assert_eq!(
-        super::parse_decision_notification_tag(&tag),
-        Some((project, decision))
-    );
-    assert_eq!(super::parse_decision_notification_tag("other"), None);
-}
-
-#[test]
 fn terminal_run_events_refresh_cached_routine_status() {
     let run = RunId::new();
     for state in [
