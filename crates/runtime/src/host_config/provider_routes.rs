@@ -93,6 +93,18 @@ pub struct HostProviderRoutes {
     pub route_summaries: Vec<ConfiguredRouteSummary>,
 }
 
+impl HostProviderRoutes {
+    pub(crate) fn settings(&self) -> HostProviderRouteSettings {
+        HostProviderRouteSettings {
+            default_route: self.default_route.clone(),
+            route_source: self.route_source.clone(),
+            request_defaults: self.request_defaults.clone(),
+            configured_routes: self.routes.iter().map(|route| route.id.clone()).collect(),
+            route_summaries: self.route_summaries.clone(),
+        }
+    }
+}
+
 /// Immutable host-side route selection data retained alongside the loaded Runtime.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct HostProviderRouteSettings {

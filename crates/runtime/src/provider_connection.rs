@@ -270,7 +270,7 @@ impl Runtime {
         match self.active_host_provider_route_settings() {
             Ok(Some(settings)) => settings.provider_recovery_status(),
             Ok(None) => match load_host_provider_routes(data_dir) {
-                Ok(routes) => settings_from_routes(&routes).provider_recovery_status(),
+                Ok(routes) => routes.settings().provider_recovery_status(),
                 Err(_) => ProviderRecoveryStatus::Unavailable {
                     reason: PROVIDER_CHECK_FAILED_MESSAGE,
                 },
@@ -367,7 +367,7 @@ impl Runtime {
                 .into_iter()
                 .find(|profile| profile.route_id == route_id.as_str())
                 .ok_or(ProviderConnectionError::ProfileUnavailable)?;
-            let settings = settings_from_routes(&load_host_provider_routes(data_dir)?);
+            let settings = load_host_provider_routes(data_dir)?.settings();
             (profile, settings, routes_file_existed)
         };
 
@@ -543,7 +543,7 @@ impl Runtime {
                 return Err(HostProviderConfigError::Invalid);
             }
         }
-        let settings = settings_from_routes(&loaded);
+        let settings = loaded.settings();
         registry.host_settings = Some(settings.clone());
         let _operation = self
             .begin_public_operation()
@@ -566,16 +566,6 @@ fn same_model_settings(
         && before.route_source == after.route_source
         && before.request_defaults == after.request_defaults
         && before.configured_routes == after.configured_routes
-}
-
-fn settings_from_routes(routes: &crate::HostProviderRoutes) -> HostProviderRouteSettings {
-    HostProviderRouteSettings {
-        default_route: routes.default_route.clone(),
-        route_source: routes.route_source.clone(),
-        request_defaults: routes.request_defaults.clone(),
-        configured_routes: routes.routes.iter().map(|route| route.id.clone()).collect(),
-        route_summaries: routes.route_summaries.clone(),
-    }
 }
 
 fn profiles_for_connection(
