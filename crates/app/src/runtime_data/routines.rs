@@ -5,8 +5,8 @@ use super::{ProjectLoadError, ProjectSelection, ReadAdmission, RuntimeProjectDat
 use hull_core::{CommandId, RoutineDefinition, RoutineId};
 use hull_runtime::{AuthoredRoutineInput, RoutineNextRunPreview};
 use hull_runtime::{
-    CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, RoutineListItem, RunRoutineNowInput,
-    RunRoutineNowOutcome, SetRoutinePausedInput,
+    CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, RoutineListItem, RoutineListPage,
+    RunRoutineNowInput, RunRoutineNowOutcome, SetRoutinePausedInput,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -15,7 +15,8 @@ pub(crate) const ROUTINE_PAGE_SIZE: usize = 50;
 pub(crate) struct RoutineListLoadOutcome {
     pub selection: ProjectSelection,
     pub request: CommandId,
-    pub result: Result<Vec<RoutineListItem>, ProjectLoadError>,
+    pub offset: usize,
+    pub result: Result<RoutineListPage, ProjectLoadError>,
 }
 
 pub(crate) struct RoutinePreviewLoadOutcome {
@@ -237,11 +238,12 @@ impl RuntimeProjectData {
         }
     }
 
-    /// Loads every routine through Runtime, never through Store on the UI thread.
+    /// Loads one routine page through Runtime, never through Store on the UI thread.
     pub async fn load_routines(
         &self,
         selection: ProjectSelection,
         request: CommandId,
+        offset: usize,
     ) -> RoutineListLoadOutcome {
         let guard = match self.tracker.begin() {
             ReadAdmission::Acquired(guard) => guard,
@@ -249,6 +251,7 @@ impl RuntimeProjectData {
                 return RoutineListLoadOutcome {
                     selection,
                     request,
+                    offset,
                     result: Err(ProjectLoadError::Busy),
                 };
             }
@@ -256,6 +259,7 @@ impl RuntimeProjectData {
                 return RoutineListLoadOutcome {
                     selection,
                     request,
+                    offset,
                     result: Err(ProjectLoadError::ExecutorStopped),
                 };
             }
@@ -264,19 +268,9 @@ impl RuntimeProjectData {
         let project = selection.project();
         let task = self.executor.spawn(async move {
             let _guard = guard;
-            let mut routines = Vec::new();
-            let mut offset = 0;
-            loop {
-                let page = runtime
-                    .list_routines(project, offset, ROUTINE_PAGE_SIZE)
-                    .await?;
-                routines.extend(page.routines);
-                let Some(next_offset) = page.next_offset else {
-                    break;
-                };
-                offset = next_offset;
-            }
-            Ok::<_, hull_runtime::RuntimeError>(routines)
+            runtime
+                .list_routines(project, offset, ROUTINE_PAGE_SIZE)
+                .await
         });
         let result = task
             .await
@@ -285,6 +279,7 @@ impl RuntimeProjectData {
         RoutineListLoadOutcome {
             selection,
             request,
+            offset,
             result,
         }
     }
@@ -366,6 +361,16 @@ pub(crate) struct RoutinesViewState {
     preview_requests: HashMap<RoutineId, CommandId>,
     pub loading: bool,
     pub error: bool,
+    pub next_offset: Option<usize>,
+    pub paging_state: RoutinePagingState,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) enum RoutinePagingState {
+    #[default]
+    Idle,
+    Loading,
+    Error,
 }
 
 impl RoutinesViewState {
@@ -378,6 +383,8 @@ impl RoutinesViewState {
         self.preview_requests.clear();
         self.loading = true;
         self.error = false;
+        self.next_offset = None;
+        self.paging_state = RoutinePagingState::Idle;
     }
 
     pub fn apply(&mut self, outcome: RoutineListLoadOutcome) -> bool {
@@ -386,20 +393,57 @@ impl RoutinesViewState {
         }
         self.loading = false;
         match outcome.result {
-            Ok(routines) => {
-                let mut seen = HashSet::new();
-                for item in routines {
-                    if item.deleted_at.is_some() || !seen.insert(item.definition.id) {
-                        continue;
-                    }
-                    self.last_runs.insert(item.definition.id, item.last_run);
-                    self.rows.push(item.definition);
-                }
+            Ok(page) => {
+                self.append_routines(page.routines);
+                self.next_offset = page.next_offset;
                 self.error = false;
             }
             Err(_) => self.error = true,
         }
         true
+    }
+
+    pub fn begin_more(&mut self, selection: ProjectSelection) -> Option<(CommandId, usize)> {
+        if self.selection != Some(selection)
+            || self.loading
+            || self.paging_state == RoutinePagingState::Loading
+        {
+            return None;
+        }
+        let request = self.request?;
+        let offset = self.next_offset?;
+        self.paging_state = RoutinePagingState::Loading;
+        Some((request, offset))
+    }
+
+    pub fn apply_more(&mut self, outcome: RoutineListLoadOutcome) -> bool {
+        if self.selection != Some(outcome.selection)
+            || self.request != Some(outcome.request)
+            || self.next_offset != Some(outcome.offset)
+            || self.paging_state != RoutinePagingState::Loading
+        {
+            return false;
+        }
+        match outcome.result {
+            Ok(page) => {
+                self.append_routines(page.routines);
+                self.next_offset = page.next_offset;
+                self.paging_state = RoutinePagingState::Idle;
+            }
+            Err(_) => self.paging_state = RoutinePagingState::Error,
+        }
+        true
+    }
+
+    fn append_routines(&mut self, routines: Vec<RoutineListItem>) {
+        let mut seen = self.rows.iter().map(|row| row.id).collect::<HashSet<_>>();
+        for item in routines {
+            if item.deleted_at.is_some() || !seen.insert(item.definition.id) {
+                continue;
+            }
+            self.last_runs.insert(item.definition.id, item.last_run);
+            self.rows.push(item.definition);
+        }
     }
 
     pub fn begin_preview(
@@ -444,6 +488,7 @@ mod tests {
         let outcome = RoutineListLoadOutcome {
             selection: old_selection,
             request,
+            offset: 0,
             result: Err(ProjectLoadError::from(
                 hull_runtime::RuntimeError::ShuttingDown,
             )),
@@ -479,7 +524,8 @@ mod tests {
         assert!(state.apply(RoutineListLoadOutcome {
             selection,
             request,
-            result: Ok(vec![current, duplicate, deleted]),
+            offset: 0,
+            result: Ok(routine_page(vec![current, duplicate, deleted], None)),
         }));
 
         assert_eq!(state.rows.len(), 1);
@@ -496,6 +542,7 @@ mod tests {
         assert!(state.apply(RoutineListLoadOutcome {
             selection,
             request: failed_request,
+            offset: 0,
             result: Err(ProjectLoadError::from(
                 hull_runtime::RuntimeError::ShuttingDown,
             )),
@@ -511,7 +558,8 @@ mod tests {
         assert!(state.apply(RoutineListLoadOutcome {
             selection,
             request: retry_request,
-            result: Ok(vec![routine]),
+            offset: 0,
+            result: Ok(routine_page(vec![routine], None)),
         }));
 
         assert!(!state.loading);
@@ -519,6 +567,59 @@ mod tests {
         assert_eq!(state.rows.len(), 1);
         assert_eq!(state.rows[0].work.outcome, "Routine");
         assert_eq!(state.selection, Some(selection));
+    }
+
+    #[test]
+    fn routine_page_failure_keeps_rows_and_retry_cursor() {
+        let mut state = RoutinesViewState::default();
+        let selection = ProjectSelection::new(ProjectId::new(), CommandId::new());
+        let request = CommandId::new();
+        let first = routine_item(RoutineId::new(), "First");
+        state.begin(selection, request);
+        assert!(state.apply(RoutineListLoadOutcome {
+            selection,
+            request,
+            offset: 0,
+            result: Ok(routine_page(vec![first], Some(ROUTINE_PAGE_SIZE))),
+        }));
+
+        assert_eq!(
+            state.begin_more(selection),
+            Some((request, ROUTINE_PAGE_SIZE))
+        );
+        assert!(state.apply_more(RoutineListLoadOutcome {
+            selection,
+            request,
+            offset: ROUTINE_PAGE_SIZE,
+            result: Err(ProjectLoadError::from(
+                hull_runtime::RuntimeError::ShuttingDown,
+            )),
+        }));
+        assert_eq!(state.rows.len(), 1);
+        assert_eq!(state.next_offset, Some(ROUTINE_PAGE_SIZE));
+        assert_eq!(state.paging_state, RoutinePagingState::Error);
+
+        let second = routine_item(RoutineId::new(), "Second");
+        assert_eq!(
+            state.begin_more(selection),
+            Some((request, ROUTINE_PAGE_SIZE))
+        );
+        assert!(state.apply_more(RoutineListLoadOutcome {
+            selection,
+            request,
+            offset: ROUTINE_PAGE_SIZE,
+            result: Ok(routine_page(vec![second], None)),
+        }));
+        assert_eq!(state.rows.len(), 2);
+        assert_eq!(state.next_offset, None);
+        assert_eq!(state.paging_state, RoutinePagingState::Idle);
+    }
+
+    fn routine_page(routines: Vec<RoutineListItem>, next_offset: Option<usize>) -> RoutineListPage {
+        RoutineListPage {
+            routines,
+            next_offset,
+        }
     }
 
     fn routine_item(id: RoutineId, outcome: &str) -> RoutineListItem {

@@ -437,7 +437,7 @@ impl RoutinesView {
                 cx.listener(|this, _, _, cx| this.reload(cx)),
                 theme,
             ));
-        } else if self.state.rows.is_empty() {
+        } else if self.state.rows.is_empty() && self.state.next_offset.is_none() {
             content = content.child(
                 div()
                     .flex()
@@ -451,8 +451,31 @@ impl RoutinesView {
                         theme,
                     )),
             );
-        } else {
+        } else if !self.state.rows.is_empty() {
             content = content.child(self.render_rows(compact, theme, cx));
+        }
+        if self.state.next_offset.is_some() {
+            let control = if self.state.paging_state == super::RoutinePagingState::Loading {
+                loading_state("Loading more routines…", theme).into_any_element()
+            } else if self.state.paging_state == super::RoutinePagingState::Error {
+                error_state(
+                    "routines-page-retry",
+                    "Couldn't load more routines.",
+                    false,
+                    cx.listener(|this, _, _, cx| this.load_more_routines(cx)),
+                    theme,
+                )
+                .into_any_element()
+            } else {
+                Button::new("routine-load-more")
+                    .label("Load more")
+                    .small()
+                    .outline()
+                    .disabled(self.state.loading)
+                    .on_click(cx.listener(|this, _, _, cx| this.load_more_routines(cx)))
+                    .into_any_element()
+            };
+            content = content.child(h_flex().w_full().mt(px(spacing::XS)).child(control));
         }
         if let Some(notice) = self.revision_conflict {
             content = content.child(Self::render_revision_conflict_notice(notice, theme, cx));
