@@ -21,7 +21,14 @@ fn project_and_seat_roster_persists_events_after_reopen() {
         .create_project(create_project, project, "Hull")
         .unwrap();
     let seat_receipt = store
-        .create_seat(create_seat, project, seat, "Builder", "implementer")
+        .create_seat_with_purpose(
+            create_seat,
+            project,
+            seat,
+            "Builder",
+            "implementer",
+            Some("Inspect Rust changes, reproduce concrete failures, and report evidence."),
+        )
         .unwrap();
     let initial = store.project_roster(project, 10).unwrap();
     assert_eq!(initial.project.id, project);
@@ -32,6 +39,11 @@ fn project_and_seat_roster_persists_events_after_reopen() {
     assert_eq!(initial.seats[0].project, project);
     assert_eq!(initial.seats[0].name, "Builder");
     assert_eq!(initial.seats[0].role, "implementer");
+    let seat_record = store.project_seat(project, seat).unwrap();
+    assert_eq!(
+        seat_record.purpose.as_deref(),
+        Some("Inspect Rust changes, reproduce concrete failures, and report evidence.")
+    );
     assert!(initial.seats[0].created_at <= hull_core::Timestamp::now());
     let startup = store.startup_snapshot(project, 10).unwrap();
     assert_eq!(startup.seats.len(), 1);
@@ -50,6 +62,10 @@ fn project_and_seat_roster_persists_events_after_reopen() {
     let reopened = Store::open(&database).unwrap();
     let roster = reopened.project_roster(project, 10).unwrap();
     assert_eq!(roster, initial);
+    assert_eq!(
+        reopened.project_seat(project, seat).unwrap().purpose,
+        seat_record.purpose
+    );
     let events = reopened
         .events_after(project, EventCursor::ZERO, 20)
         .unwrap()
@@ -67,8 +83,10 @@ fn project_and_seat_roster_persists_events_after_reopen() {
     );
     assert!(events.iter().any(|event| matches!(
         &event.event,
-        hull_core::DomainEvent::SeatCreated { seat: event_seat, role, .. }
-            if *event_seat == seat && role == "implementer"
+        hull_core::DomainEvent::SeatCreated { seat: event_seat, role, purpose, .. }
+            if *event_seat == seat
+                && role == "implementer"
+                && purpose.as_deref() == Some("Inspect Rust changes, reproduce concrete failures, and report evidence.")
     )));
 }
 

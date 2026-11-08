@@ -4,8 +4,42 @@ struct InstructionsPathProvider {
     calls: Arc<AtomicUsize>,
     saw_tool_result: Arc<AtomicBool>,
     saw_path_schema: Arc<AtomicBool>,
+    saw_purpose_prompt: Arc<AtomicBool>,
     saw_invalid_command: Arc<AtomicBool>,
     instructions_path: String,
+}
+
+struct PurposeObservingProvider {
+    saw_purpose: Arc<AtomicBool>,
+}
+
+impl Provider for PurposeObservingProvider {
+    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+        [Capability::Streaming, Capability::ToolCalls]
+            .into_iter()
+            .collect()
+    }
+
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        let saw_purpose = self.saw_purpose.clone();
+        Box::pin(async move {
+            saw_purpose.store(
+                request.messages().iter().any(|message| {
+                    message.role() == Role::System
+                        && message.content().iter().any(|block| {
+                            matches!(block, ContentBlock::Text { text }
+                                if text.contains("Reusable seat purpose:\nReview Rust diffs, reproduce concrete failures, and report evidence."))
+                        })
+                }),
+                Ordering::SeqCst,
+            );
+            Ok(text_response())
+        })
+    }
 }
 
 impl Provider for InstructionsPathProvider {
@@ -23,6 +57,7 @@ impl Provider for InstructionsPathProvider {
         let invocation = self.calls.fetch_add(1, Ordering::SeqCst);
         let saw_tool_result = self.saw_tool_result.clone();
         let saw_path_schema = self.saw_path_schema.clone();
+        let saw_purpose_prompt = self.saw_purpose_prompt.clone();
         let saw_invalid_command = self.saw_invalid_command.clone();
         let path = self.instructions_path.clone();
         Box::pin(async move {
@@ -30,9 +65,19 @@ impl Provider for InstructionsPathProvider {
                 request.tools().iter().any(|tool| {
                     tool.name == "project.create_seat"
                         && tool.schema["properties"]["instructions_path"].is_object()
+                        && tool.schema["properties"]["purpose"].is_object()
                 }),
                 Ordering::SeqCst,
             );
+            if request.messages().iter().any(|message| {
+                message.role() == Role::System
+                    && message.content().iter().any(|block| {
+                        matches!(block, ContentBlock::Text { text }
+                            if text.contains("Reusable seat purpose:\nReview Rust diffs, reproduce concrete failures, and report evidence."))
+                    })
+            }) {
+                saw_purpose_prompt.store(true, Ordering::SeqCst);
+            }
             if invocation > 0 {
                 let saw_result = request.messages().iter().any(|message| {
                     message.content().iter().any(|block| {
@@ -53,7 +98,8 @@ impl Provider for InstructionsPathProvider {
             let name = "project.create_seat";
             let arguments = serde_json::json!({
                 "name": "Path worker",
-                "instructions_path": path
+                "instructions_path": path,
+                "purpose": "Review Rust diffs, reproduce concrete failures, and report evidence."
             });
             let provider_call_id = ProviderCallId::new("instructions-path-call")
                 .map_err(|_| ProviderError::Transient)?;
@@ -89,6 +135,7 @@ async fn run_create_seat_with_instructions_path(
     Arc<AtomicBool>,
     Arc<AtomicBool>,
     Arc<AtomicBool>,
+    Arc<AtomicBool>,
     Arc<Mutex<Option<Runtime>>>,
 ) {
     let root = tempfile::tempdir().unwrap();
@@ -104,11 +151,13 @@ async fn run_create_seat_with_instructions_path(
     let provider_calls = Arc::new(AtomicUsize::new(0));
     let saw_tool_result = Arc::new(AtomicBool::new(false));
     let saw_path_schema = Arc::new(AtomicBool::new(false));
+    let saw_purpose_prompt = Arc::new(AtomicBool::new(false));
     let saw_invalid_command = Arc::new(AtomicBool::new(false));
     let provider = Arc::new(InstructionsPathProvider {
         calls: provider_calls,
         saw_tool_result: saw_tool_result.clone(),
         saw_path_schema: saw_path_schema.clone(),
+        saw_purpose_prompt: saw_purpose_prompt.clone(),
         saw_invalid_command: saw_invalid_command.clone(),
         instructions_path: instructions_path.to_owned(),
     });
@@ -162,6 +211,7 @@ async fn run_create_seat_with_instructions_path(
         project,
         saw_tool_result,
         saw_path_schema,
+        saw_purpose_prompt,
         saw_invalid_command,
         observed_runtime,
     )
@@ -170,13 +220,21 @@ async fn run_create_seat_with_instructions_path(
 #[tokio::test]
 async fn create_seat_first_instructions_are_durable_and_dispatchable() {
     let instructions = "Review the active queue and summarize readiness.";
-    let (root, runtime, project, saw_tool_result, saw_path_schema, saw_invalid, observed) =
-        run_create_seat_with_instructions_path(
-            "instructions/worker.md",
-            "instructions/worker.md",
-            instructions,
-        )
-        .await;
+    let (
+        root,
+        runtime,
+        project,
+        saw_tool_result,
+        saw_path_schema,
+        saw_purpose_prompt,
+        saw_invalid,
+        observed,
+    ) = run_create_seat_with_instructions_path(
+        "instructions/worker.md",
+        "instructions/worker.md",
+        instructions,
+    )
+    .await;
 
     assert!(saw_tool_result.load(Ordering::SeqCst));
     assert!(saw_path_schema.load(Ordering::SeqCst));
@@ -203,6 +261,12 @@ async fn create_seat_first_instructions_are_durable_and_dispatchable() {
             .content()
             .iter()
             .any(|block| matches!(block, ContentBlock::Text { text } if text == instructions))
+    }));
+    assert!(!input.messages.iter().any(|message| {
+        message.content().iter().any(|block| {
+            matches!(block, ContentBlock::Text { text }
+                if text.contains("Review Rust diffs, reproduce concrete failures, and report evidence."))
+        })
     }));
 
     let now = runtime.scheduler_now().unwrap();
@@ -236,6 +300,10 @@ async fn create_seat_first_instructions_are_durable_and_dispatchable() {
         panic!("created seat's first-work wake was not dispatched: {outcome:?}");
     };
     assert_eq!(dispatched_wake, wake_id);
+    assert!(
+        saw_purpose_prompt.load(Ordering::SeqCst),
+        "the new seat's first generation should receive its reusable purpose"
+    );
     let startup = runtime.startup_snapshot(project, 20).await.unwrap();
     assert!(
         startup
@@ -246,13 +314,25 @@ async fn create_seat_first_instructions_are_durable_and_dispatchable() {
 
     *observed.lock().unwrap() = None;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    assert_reopened_worker_reuses_purpose(root.path(), project, task.id, instructions).await;
+}
+
+async fn assert_reopened_worker_reuses_purpose(
+    data_dir: &std::path::Path,
+    project: ProjectId,
+    original_task: TaskId,
+    instructions: &str,
+) {
+    let saw_later_purpose = Arc::new(AtomicBool::new(false));
     let reopened = test_runtime_with_tools(
-        root.path(),
-        Arc::new(ScriptedProvider { calls: None }),
+        data_dir,
+        Arc::new(PurposeObservingProvider {
+            saw_purpose: saw_later_purpose.clone(),
+        }),
         team_tools(project),
     );
     let persisted = reopened
-        .task_execution_input(project, task.id)
+        .task_execution_input(project, original_task)
         .await
         .unwrap();
     assert!(persisted.messages.iter().any(|message| {
@@ -261,12 +341,45 @@ async fn create_seat_first_instructions_are_durable_and_dispatchable() {
             .iter()
             .any(|block| matches!(block, ContentBlock::Text { text } if text == instructions))
     }));
+    let reopened_roster = reopened.project_roster(project, 20).await.unwrap();
+    let worker = reopened_roster
+        .seats
+        .iter()
+        .find(|seat| seat.name == "Path worker")
+        .unwrap();
+    let later_task = TaskId::new();
+    reopened
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task: later_task,
+            title: "Independent follow-up after reopen".into(),
+            queue_item: QueueItemId::new(),
+            owner: worker.id,
+        })
+        .await
+        .unwrap();
+    reopened
+        .submit(generate_command(
+            CommandId::new(),
+            RunId::new(),
+            AttemptId::new(),
+            later_task,
+            Scope::new(project, None, None).unwrap(),
+            worker.id,
+            MessageId::new(),
+            "Complete a separate follow-up task.",
+            Some(64),
+        ))
+        .await
+        .unwrap();
+    assert!(saw_later_purpose.load(Ordering::SeqCst));
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
 async fn create_seat_rejects_traversing_instructions_path() {
-    let (root, runtime, project, saw_tool_result, saw_path_schema, saw_invalid, observed) =
+    let (root, runtime, project, saw_tool_result, saw_path_schema, _, saw_invalid, observed) =
         run_create_seat_with_instructions_path(
             "../outside.md",
             "../outside.md",

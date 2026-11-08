@@ -584,6 +584,7 @@ fn insert_definition_seat(
             seat: seat.id,
             name: seat.name.clone(),
             role: seat.role.clone(),
+            purpose: None,
         },
     )?;
     Ok(())

@@ -525,6 +525,7 @@ fn create_native_assistant(
             seat,
             name: name.clone(),
             role: role.to_owned(),
+            purpose: None,
         },
     )?;
     Ok((seat, true))

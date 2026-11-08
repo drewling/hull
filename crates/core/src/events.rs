@@ -247,6 +247,8 @@ pub enum DomainEvent {
         name: String,
         #[serde(default)]
         role: String,
+        #[serde(default)]
+        purpose: Option<String>,
     },
     PodCreated {
         pod: crate::PodId,

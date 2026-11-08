@@ -688,6 +688,7 @@ impl Runtime {
             | RuntimeCommand::ArchiveProject { .. }
             | RuntimeCommand::ReorderProject { .. }
             | RuntimeCommand::CreateSeat { .. }
+            | RuntimeCommand::CreateSeatWithPurpose { .. }
             | RuntimeCommand::CreatePod(_)
             | RuntimeCommand::RenamePod(_)
             | RuntimeCommand::SetSeatPod(_)

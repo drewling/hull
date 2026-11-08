@@ -125,10 +125,11 @@ pub(crate) use work_validation::{
 pub use project_tree::{ProjectMission, ProjectMissionSnapshot, ProjectSlice};
 use project_work::MAX_PROJECT_ROSTER_LIMIT;
 pub use project_work::{
-    CreateMissionInput, CreateSliceInput, CreateWorkInput, PodRecord, ProjectListItem,
-    ProjectListPage, ProjectListSnapshot, ProjectRecord, ProjectRoster, ProjectSeatCursor,
-    ProjectSeatPage, QueueItemState, SeatRecord, WorkAcceptanceRecord, WorkCancellationRecord,
-    WorkEvidenceRecord, WorkHandoffRecord, WorkObligationRecord, WorkOutcomeRecord, WorkSnapshot,
+    CreateMissionInput, CreateSliceInput, CreateWorkInput, MAX_SEAT_PURPOSE_BYTES, PodRecord,
+    ProjectListItem, ProjectListPage, ProjectListSnapshot, ProjectRecord, ProjectRoster,
+    ProjectSeatCursor, ProjectSeatPage, ProjectSeatRecord, QueueItemState, SeatRecord,
+    WorkAcceptanceRecord, WorkCancellationRecord, WorkEvidenceRecord, WorkHandoffRecord,
+    WorkObligationRecord, WorkOutcomeRecord, WorkSnapshot,
 };
 pub use routine::{
     AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, CreateRoutineInput,
@@ -230,6 +231,8 @@ pub enum StoreError {
     SeatAlreadyExists,
     #[error("seat role must be a non-empty descriptive value of at most 128 characters")]
     InvalidSeatRole,
+    #[error("seat purpose must be non-empty plain text within the size limit")]
+    InvalidSeatPurpose,
     #[error("seat does not belong to the requested project")]
     SeatNotFound,
     #[error("project lead designation is malformed or points outside its project")]

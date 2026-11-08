@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 mod roster;
 mod seat;
 
+pub const MAX_SEAT_PURPOSE_BYTES: usize = 32 * 1024;
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectRecord {
     pub id: ProjectId,
@@ -54,6 +56,18 @@ pub struct SeatRecord {
     pub project: ProjectId,
     pub name: String,
     pub role: String,
+    pub created_at: Timestamp,
+    pub pod: Option<hull_core::PodId>,
+}
+
+/// One project seat read with its optional reusable purpose.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ProjectSeatRecord {
+    pub id: SeatId,
+    pub project: ProjectId,
+    pub name: String,
+    pub role: String,
+    pub purpose: Option<String>,
     pub created_at: Timestamp,
     pub pod: Option<hull_core::PodId>,
 }
