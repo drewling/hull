@@ -427,7 +427,7 @@ async fn seat_send_error(
 }
 
 #[tokio::test]
-async fn cli_send_rejects_paused_seat_without_held_artifact() {
+async fn cli_send_rejects_paused_seat_without_creating_task() {
     let data_dir = tempfile::tempdir().unwrap();
     let (runtime, project) = open_runtime(data_dir.path()).await.unwrap();
     let seat = SeatId::new();
@@ -460,17 +460,16 @@ async fn cli_send_rejects_paused_seat_without_held_artifact() {
         project,
         &artifact_root,
         &seat.to_string(),
-        "Keep this request until delivery resumes",
+        "No task should be created while delivery is paused",
         None,
         None,
         None,
         None,
     )
     .await
-    .expect_err("paused sends must not be staged as held deliveries");
+    .expect_err("paused sends must be rejected");
 
     assert!(error.to_string().contains("delivery is paused"));
-    assert!(!artifact_root.join("cli/held").exists());
     let events = runtime
         .events_after(project, EventCursor::ZERO)
         .await
