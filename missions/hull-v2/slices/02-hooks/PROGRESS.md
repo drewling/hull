@@ -2,7 +2,7 @@
 
 ## Current state
 
-Runtime hook behavior is implemented across the six lifecycle events, but App/CLI acceptance remains partial. Existing runs show context, prompt and tool veto, replacement input, post-effect failure, and bounded Stop continuation. Do not treat those narrow runs as full acceptance.
+Runtime has hook paths for all six lifecycle events, but App/CLI acceptance remains partial. Existing runs show context, prompt and tool veto, replacement input, post-effect failure, and bounded Stop continuation. Manual PreCompact remains unproven. Do not treat those narrow runs as full acceptance.
 
 ## Open acceptance
 
