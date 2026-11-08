@@ -21,8 +21,20 @@ pub(super) fn expand_registered_prompt_command(
 ) -> Result<Option<hull_runtime::commands::ExpandedCommand>, String> {
     use hull_runtime::commands::{CommandError, CommandKind};
 
-    let Ok(Some(invocation)) = registry.parse(original_message) else {
-        return Ok(None);
+    let invocation = match registry.parse(original_message) {
+        Ok(Some(invocation)) => invocation,
+        Ok(None) | Err(CommandError::NotFound) => return Ok(None),
+        Err(CommandError::InvalidArguments)
+            if registry
+                .matching_entry(original_message)
+                .is_some_and(|entry| entry.kind != CommandKind::BuiltIn) =>
+        {
+            return Err(
+                "Command arguments could not be read. Check the quoting and required arguments."
+                    .to_owned(),
+            );
+        }
+        Err(_) => return Ok(None),
     };
     if invocation.entry.kind == CommandKind::BuiltIn {
         return Ok(None);
