@@ -29,19 +29,7 @@ enum ProcessWait {
 
 #[allow(
     clippy::too_many_lines,
-    reason = "Spawn, cancellation, timeout and descendant cleanup form one process-safety state machine."
-)]
-pub(super) async fn run_bounded_process(
-    config: ProcessRunConfig,
-    context: &RunContext,
-    cancellation: CancellationToken,
-) -> ToolOutcome {
-    run_bounded_process_with_output(config, context, cancellation, None).await
-}
-
-#[allow(
-    clippy::too_many_lines,
-    reason = "The streaming variant shares the process-safety state machine and adds bounded output drainage."
+    reason = "Process creation, cancellation, timeouts, output capture, and descendant cleanup share one bounded safety path."
 )]
 pub(super) async fn run_bounded_process_with_output(
     config: ProcessRunConfig,
@@ -406,7 +394,7 @@ fn signal_process_group(process_group: u32, signal: i32) -> bool {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::{ProcessRunConfig, run_bounded_process};
+    use super::{ProcessRunConfig, run_bounded_process_with_output};
     use hull_core::{ProjectId, RunContext, RunId, Scope, SeatId, TaskId, ToolOutcome};
     use std::{ffi::OsString, path::PathBuf, time::Duration};
     use tokio_util::sync::CancellationToken;
@@ -422,7 +410,7 @@ mod tests {
             SeatId::new(),
             Vec::new(),
         );
-        let outcome = run_bounded_process(
+        let outcome = run_bounded_process_with_output(
             ProcessRunConfig {
                 project,
                 root: root.path().to_path_buf(),
@@ -442,6 +430,7 @@ mod tests {
             },
             &context,
             CancellationToken::new(),
+            None,
         )
         .await;
 
