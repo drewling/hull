@@ -103,7 +103,7 @@ impl hull_providers::Provider for UndoAvailabilityProvider {
     clippy::too_many_lines,
     reason = "This test exercises the public tool write and the exact result returned to the model."
 )]
-async fn successful_write_reports_when_undo_is_unavailable() {
+async fn successful_write_of_large_file_has_no_undo_unavailable_warning() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
     fs::create_dir_all(project_root.join("notes")).unwrap();
@@ -161,9 +161,8 @@ async fn successful_write_reports_when_undo_is_unavailable() {
     };
     assert!(content.iter().any(|block| {
         matches!(block, ContentBlock::Text { text }
-            if text.contains("installed notes/output.txt")
-                && text.contains("undo is unavailable")
-                && text.contains("complete before-image was not retained"))
+            if text.starts_with("installed notes/output.txt ")
+                && !text.contains("undo is unavailable"))
     }));
 }
 
@@ -750,9 +749,7 @@ async fn public_project_apply_patch_installs_changes_to_multiple_oversized_targe
     };
     assert!(content.iter().any(|block| {
         matches!(block, ContentBlock::Text { text }
-            if text.contains("Applied patch")
-                && text.contains("Undo is unavailable")
-                && text.contains("complete before-image was not retained"))
+            if text == "Applied patch to 2 project files.")
     }));
     let updated = fs::read(project_root.join("oversized.txt")).unwrap();
     assert_eq!(&updated[..6], b"after\n");
