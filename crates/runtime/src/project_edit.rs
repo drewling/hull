@@ -368,6 +368,7 @@ enum ReplaceOutputError {
     Io,
 }
 
+#[derive(Debug)]
 enum PageEditError {
     Io,
     Changed,
@@ -722,6 +723,7 @@ mod tests {
     use super::{ReadLedger, ReadReceipt, replace_page_to_file, replace_text_to_file};
     use hull_core::{ContentHash, ProjectId, ProjectRelativePath, RunId, SeatId};
     use std::io::Read;
+    use tokio_util::sync::CancellationToken;
 
     fn replace_text(
         source: &str,
