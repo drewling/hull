@@ -414,40 +414,43 @@ fn discover_skill(
             });
         }
         Err(error) => {
-            let kind = match &error {
-                MetadataReadError::Io(_) | MetadataReadError::TooLarge => {
-                    SkillDiagnosticKind::IncompleteDiscovery
-                }
-                MetadataReadError::MissingFrontmatter | MetadataReadError::Invalid { .. } => {
-                    SkillDiagnosticKind::Definition
-                }
-            };
+            let (message, kind) = metadata_read_diagnostic(error, invalid_definition_names);
             diagnostics.push(SkillDiagnostic {
                 source,
-                message: match error {
-                    MetadataReadError::Io(error) => {
-                        format!("skill metadata could not be read: {error}")
-                    }
-                    MetadataReadError::MissingFrontmatter => {
-                        "skill must start with YAML frontmatter".into()
-                    }
-                    MetadataReadError::TooLarge => {
-                        "skill frontmatter exceeds the discovery limit".into()
-                    }
-                    MetadataReadError::Invalid { name, line } => {
-                        if let Some(name) = name {
-                            invalid_definition_names.push(name);
-                        }
-                        line.map_or_else(
-                            || "skill frontmatter is invalid YAML".into(),
-                            |line| format!("skill frontmatter is invalid YAML at line {line}"),
-                        )
-                    }
-                },
+                message,
                 kind,
             });
         }
     }
+}
+
+fn metadata_read_diagnostic(
+    error: MetadataReadError,
+    invalid_definition_names: &mut Vec<String>,
+) -> (String, SkillDiagnosticKind) {
+    let kind = match &error {
+        MetadataReadError::Io(_) | MetadataReadError::TooLarge => {
+            SkillDiagnosticKind::IncompleteDiscovery
+        }
+        MetadataReadError::MissingFrontmatter | MetadataReadError::Invalid { .. } => {
+            SkillDiagnosticKind::Definition
+        }
+    };
+    let message = match error {
+        MetadataReadError::Io(error) => format!("skill metadata could not be read: {error}"),
+        MetadataReadError::MissingFrontmatter => "skill must start with YAML frontmatter".into(),
+        MetadataReadError::TooLarge => "skill frontmatter exceeds the discovery limit".into(),
+        MetadataReadError::Invalid { name, line } => {
+            if let Some(name) = name {
+                invalid_definition_names.push(name);
+            }
+            line.map_or_else(
+                || "skill frontmatter is invalid YAML".into(),
+                |line| format!("skill frontmatter is invalid YAML at line {line}"),
+            )
+        }
+    };
+    (message, kind)
 }
 
 fn read_frontmatter(path: &Path) -> Result<Frontmatter, MetadataReadError> {
