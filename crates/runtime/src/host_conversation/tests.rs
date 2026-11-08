@@ -340,14 +340,20 @@ async fn host_project_listing_marks_ambiguous_short_names_and_requires_a_literal
         .unwrap();
     drop(store);
 
-    let runtime = Runtime::new(
-        hull_store::Store::open(directory.path().join("store.sqlite")).unwrap(),
-        directory.path().join("artifacts"),
-        Vec::new(),
-        Vec::new(),
-    )
-    .unwrap();
-    let listing = runtime.list_active_host_projects().await.unwrap();
+    let (runtime, _, _) = host_delegation_fixture(
+        &directory,
+        host_tool_events(HOST_PROJECT_LIST_TOOL_NAME, serde_json::json!({})),
+    );
+    let listing = runtime
+        .send_host_conversation_message(
+            CommandId::new(),
+            "List active projects".into(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(listing.turn.state, HostConversationTurnState::Completed);
+    let listing = listing.turn.assistant_text.as_deref().unwrap();
     assert!(listing.contains("Atlas Project (short name Atlas is ambiguous; use the full name)"));
     assert!(listing.contains("Atlas Workspace (short name Atlas is ambiguous; use the full name)"));
     assert!(listing.contains("Birch Project (short name: Birch)"));
