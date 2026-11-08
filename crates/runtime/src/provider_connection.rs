@@ -524,6 +524,29 @@ impl Runtime {
         }
     }
 
+    /// Retries route setup after credentials were saved but the initial route refresh failed.
+    ///
+    /// This never starts OAuth again. It applies the same guarded default selection as sign-in,
+    /// updating only generated defaults and preserving explicit user choices.
+    pub fn retry_provider_routes(
+        &self,
+        data_dir: &Path,
+        route_id: RouteId,
+    ) -> Result<HostProviderRouteSettings, ProviderConnectionError> {
+        let profile = profiles_for_connection(data_dir)?
+            .into_iter()
+            .find(|profile| profile.route_id == route_id.as_str())
+            .ok_or(ProviderConnectionError::ProfileUnavailable)?;
+        if auth::route_credential_reference(data_dir, profile.provider, &profile.route_id)?
+            .is_none()
+        {
+            return Err(ProviderConnectionError::ProfileUnavailable);
+        }
+        set_default_after_connect(data_dir, &route_id, profile.provider, true)?;
+        self.refresh_host_provider_routes(data_dir)
+            .map_err(ProviderConnectionError::Configuration)
+    }
+
     /// Reloads host routes atomically for future admissions. Active generations keep their cloned
     /// route and provider adapter snapshots.
     ///

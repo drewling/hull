@@ -14,6 +14,8 @@ The project menu offers Open in Finder for a persisted project root and disables
 
 Project Home Active work now shows a count when the full list is available, including zero, and no longer displays the dead-end note when additional items exist. Section retry errors say `Couldn't load this project.` This source-level update does not constitute visual acceptance or close Slice 11.
 
+The Settings provider-route retry now reapplies the guarded default selection from saved credential metadata before refreshing Runtime routes. It does not repeat OAuth and preserves explicit route choices. The synthetic Runtime regression passes; PR review and CI remain pending.
+
 #1972 follow-up ([Project Home spec](../../../../docs/design/screens/project-home.md)): Needs you rows and skeletons are unframed, the sidebar preview collapses only on Project Home, roster summaries count unknown statuses without calling them idle, and the Runtime fixture creates a mission/slice-scoped failed run. `cargo test -p hull-app -j2` passes (456 passed, 3 ignored); strict App and capture-seed Clippy, the capture-seed example check, and the token ratchet pass. Shared-dev visual proof and a cold re-score remain pending.
 The quit warning is scoped to the active Hull chat response state. Cmd-Q/menu Quit warns, and platform close requests warn only when closing the last app window; closing About or any other non-final window does not interrupt the response or open a prompt. The warning says quitting will interrupt the active chat response. Cancel leaves it running, and a later quit attempt may warn again. GPUI regressions cover auxiliary, last-window and idle close requests. Native prompt behavior remains unobserved, so Slice 11 acceptance stays open.
 

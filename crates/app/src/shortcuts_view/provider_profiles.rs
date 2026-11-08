@@ -411,7 +411,7 @@ impl ProviderProfiles {
                     return_to_context: false,
                     observe_status: true,
                 },
-                ProfileAction::RetryRoutes => match data.refresh_provider_routes().await {
+                ProfileAction::RetryRoutes => match data.retry_provider_routes(route_id.clone()).await {
                     Ok(_) => ActionCompletion {
                         feedback: Some(ProfileFeedback {
                             message: "Provider routes refreshed.",
