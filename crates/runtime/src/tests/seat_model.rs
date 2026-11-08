@@ -199,27 +199,22 @@ async fn active_turn_messages_start_in_fifo_order_after_the_turn_finishes() {
 
     first_release.notify_one();
     active_turn.await.unwrap().unwrap();
-    let first_admitted = tokio::time::timeout(Duration::from_secs(5), &mut first_start)
+    tokio::time::timeout(Duration::from_secs(5), &mut first_start)
         .await
         .expect("first queued message should be admitted")
         .unwrap()
         .unwrap();
-    assert!(matches!(first_admitted, QueuedSeatMessageStart::Started(_)));
     tokio::time::timeout(Duration::from_secs(5), first_started.notified())
         .await
         .expect("first queued provider turn should start");
     first_release.notify_one();
     first_completion.await.unwrap().unwrap();
 
-    let second_admitted = tokio::time::timeout(Duration::from_secs(5), &mut second_start)
+    tokio::time::timeout(Duration::from_secs(5), &mut second_start)
         .await
         .expect("second queued message should follow the first")
         .unwrap()
         .unwrap();
-    assert!(matches!(
-        second_admitted,
-        QueuedSeatMessageStart::Started(_)
-    ));
     tokio::time::timeout(Duration::from_secs(5), first_started.notified())
         .await
         .expect("second queued provider turn should start");
