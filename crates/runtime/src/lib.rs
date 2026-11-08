@@ -361,12 +361,8 @@ struct ActiveRun {
 struct QueuedSeatMessage {
     input: DeliverSeatMessageInput,
     use_seat_model_selection: bool,
-    started: oneshot::Sender<Result<QueuedSeatMessageStart, RuntimeError>>,
+    started: oneshot::Sender<Result<RunAdmitted, RuntimeError>>,
     completion: oneshot::Sender<Result<(), RuntimeError>>,
-}
-
-pub enum QueuedSeatMessageStart {
-    Started(RunAdmitted),
 }
 
 struct QueuedSeatMessages {
