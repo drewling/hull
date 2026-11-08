@@ -183,7 +183,7 @@ fn project_home_active_work_row(
                         .justify_between()
                         .gap(px(spacing::SM))
                         .child(
-                            div()
+                            h_flex()
                                 .min_w_0()
                                 .truncate()
                                 .text_size(px(BODY_SIZE))
