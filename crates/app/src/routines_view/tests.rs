@@ -257,7 +257,7 @@ fn later_routine_page_loads_previews_after_the_initial_preview_task_finishes(
     }
 
     window.update(|_, cx| {
-        view.update(cx, |view, cx| view.load_more_routines(cx));
+        view.update(cx, super::RoutinesView::load_more_routines);
     });
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
