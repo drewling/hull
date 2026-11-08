@@ -197,7 +197,6 @@ impl RuntimeProjectData {
                     runtime
                         .set_user_model_controls(command_id, model, scope, expected_state, controls)
                         .await
-                        .map(|_| ())
                 })
                 .await
                 .map_err(|_| RuntimeError::StoreWorkerFailed)
@@ -215,7 +214,7 @@ impl RuntimeProjectData {
         let result = if scope_matches(&input.scope, self.project) {
             let runtime = self.runtime.clone();
             self.executor
-                .spawn(async move { runtime.correct_user_model(input).await.map(|_| ()) })
+                .spawn(async move { runtime.correct_user_model(input).await })
                 .await
                 .map_err(|_| RuntimeError::StoreWorkerFailed)
                 .and_then(|result| result)
@@ -247,7 +246,6 @@ impl RuntimeProjectData {
                             source,
                         })
                         .await
-                        .map(|_| ())
                 })
                 .await
                 .map_err(|_| RuntimeError::StoreWorkerFailed)
