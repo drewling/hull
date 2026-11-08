@@ -193,7 +193,7 @@ async fn complete_task_with_large_tool_result(
         Role::Assistant,
         vec![ContentBlock::ToolCall(
             ToolCall::new(
-                call_id.clone(),
+                call_id,
                 "project.shell",
                 serde_json::json!({"action": "run", "command": "printf large output"}),
             )
@@ -239,8 +239,33 @@ fn result_call(task: TaskId) -> ToolCall {
     .unwrap()
 }
 
+async fn read_task_result_json(
+    runtime: &Runtime,
+    project: ProjectId,
+    lead: SeatId,
+    lead_run: RunId,
+    task: TaskId,
+) -> serde_json::Value {
+    let outcome = crate::team_composition::read_project_task_result(
+        runtime,
+        project,
+        lead,
+        lead_run,
+        &result_call(task),
+        CancellationToken::new(),
+    )
+    .await;
+    let ToolOutcome::Success { content } = outcome else {
+        panic!("the designated Lead should read the completed result: {outcome:?}");
+    };
+    let [ContentBlock::Text { text }] = content.as_slice() else {
+        panic!("the task result should be one JSON text block");
+    };
+    serde_json::from_str(text).unwrap()
+}
+
 #[tokio::test]
-async fn project_lead_can_read_completed_task_result_and_missing_tasks_are_unavailable() {
+async fn lead_can_read_result_after_large_tool_message_and_large_final_answer() {
     let root = tempfile::tempdir().unwrap();
     let fixture = prepare_fixture(root.path()).await;
     let short_result_run = complete_task_with_large_tool_result(
@@ -260,6 +285,62 @@ async fn project_lead_can_read_completed_task_result_and_missing_tasks_are_unava
         large_answer.clone(),
     )
     .await;
+
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(GatedToolProvider {
+            started: started.clone(),
+            release: release.clone(),
+        }),
+        team_tools(fixture.project),
+    );
+    let lead_runtime = runtime.clone();
+    let lead = fixture.lead;
+    let project = fixture.project;
+    let lead_task = fixture.lead_task;
+    let lead_run = RunId::new();
+    let lead_turn = tokio::spawn(async move {
+        lead_runtime
+            .submit(generate_command(
+                CommandId::new(),
+                lead_run,
+                AttemptId::new(),
+                lead_task,
+                Scope::new(project, None, None).unwrap(),
+                lead,
+                MessageId::new(),
+                "Read the worker result.",
+                Some(32),
+            ))
+            .await
+    });
+    started.notified().await;
+
+    for (task, expected_run, expected_answer) in [
+        (
+            fixture.worker_auth_task,
+            short_result_run,
+            "short complete answer".to_owned(),
+        ),
+        (fixture.large_result_task, large_result_run, large_answer),
+    ] {
+        let result =
+            read_task_result_json(&runtime, fixture.project, fixture.lead, lead_run, task).await;
+        assert_eq!(result["run"], expected_run.to_string());
+        assert_eq!(result["result"], expected_answer);
+    }
+
+    release.notify_one();
+    lead_turn.await.unwrap().unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn project_lead_can_read_completed_task_result_and_missing_tasks_are_unavailable() {
+    let root = tempfile::tempdir().unwrap();
+    let fixture = prepare_fixture(root.path()).await;
     let registration = ToolRegistration::project_read_task_result(fixture.project);
     assert_eq!(registration.schema().name, "project.read_task_result");
     assert_eq!(registration.project_scope(), Some(fixture.project));
@@ -307,56 +388,20 @@ async fn project_lead_can_read_completed_task_result_and_missing_tasks_are_unava
     });
     started.notified().await;
 
-    let outcome = crate::team_composition::read_project_task_result(
+    let result = read_task_result_json(
         &runtime,
         fixture.project,
         fixture.lead,
         lead_run,
-        &result_call(fixture.worker_task),
-        CancellationToken::new(),
+        fixture.worker_task,
     )
     .await;
-    let ToolOutcome::Success { content } = outcome else {
-        panic!("the designated Lead should read the worker result: {outcome:?}");
-    };
-    let [ContentBlock::Text { text }] = content.as_slice() else {
-        panic!("the task result should be returned as one JSON text block");
-    };
-    let result: serde_json::Value = serde_json::from_str(text).unwrap();
     assert_eq!(result["project"], fixture.project.to_string());
     assert_eq!(result["task"], fixture.worker_task.to_string());
     assert_eq!(result["run"], fixture.worker_run.to_string());
     assert_eq!(result["owner"], fixture.worker.to_string());
     assert_eq!(result["run_state"], "completed");
     assert_eq!(result["result"], "durable answer");
-
-    for (task, expected_run, expected_answer) in [
-        (
-            fixture.worker_auth_task,
-            short_result_run,
-            "short complete answer".to_owned(),
-        ),
-        (fixture.large_result_task, large_result_run, large_answer),
-    ] {
-        let outcome = crate::team_composition::read_project_task_result(
-            &runtime,
-            fixture.project,
-            fixture.lead,
-            lead_run,
-            &result_call(task),
-            CancellationToken::new(),
-        )
-        .await;
-        let ToolOutcome::Success { content } = outcome else {
-            panic!("the designated Lead should read the completed result: {outcome:?}");
-        };
-        let [ContentBlock::Text { text }] = content.as_slice() else {
-            panic!("the task result should be one JSON text block");
-        };
-        let result: serde_json::Value = serde_json::from_str(text).unwrap();
-        assert_eq!(result["run"], expected_run.to_string());
-        assert_eq!(result["result"], expected_answer);
-    }
 
     let missing = crate::team_composition::read_project_task_result(
         &runtime,
