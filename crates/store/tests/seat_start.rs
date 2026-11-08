@@ -35,7 +35,6 @@ fn set_automatic_policy(store: &Store, project: ProjectId, seat: SeatId) {
             CommandId::new(),
             project,
             seat,
-            None,
             0,
             DeliveryPolicy::Automatic,
         )
@@ -286,7 +285,6 @@ fn start_ignores_delivery_policy_and_explicit_paused_selection_is_allowed() {
             CommandId::new(),
             project,
             paused,
-            None,
             0,
             DeliveryPolicy::Paused,
         )
@@ -420,7 +418,6 @@ fn unknown_delivery_policies_and_paused_policy_survive_reopen() {
             CommandId::new(),
             project,
             paused,
-            None,
             0,
             DeliveryPolicy::Paused,
         )

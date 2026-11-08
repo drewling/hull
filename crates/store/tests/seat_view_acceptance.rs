@@ -147,7 +147,6 @@ fn durable_pause_blocks_generate_admission_without_partial_run_or_event() {
             CommandId::new(),
             project,
             seat,
-            None,
             0,
             DeliveryPolicy::Paused,
         )
@@ -202,7 +201,6 @@ fn durable_pause_blocks_direct_begin_run_admission() {
             CommandId::new(),
             project,
             seat,
-            None,
             0,
             DeliveryPolicy::Paused,
         )
@@ -429,7 +427,6 @@ fn delivery_policy_persists_and_keeps_runtime_effectiveness_unknown() {
             CommandId::new(),
             project,
             seat,
-            None,
             0,
             DeliveryPolicy::Paused,
         )
@@ -462,7 +459,6 @@ fn delivery_policy_persists_and_keeps_runtime_effectiveness_unknown() {
             CommandId::new(),
             project,
             seat,
-            None,
             1,
             DeliveryPolicy::Automatic,
         )
