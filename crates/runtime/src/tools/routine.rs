@@ -1,7 +1,6 @@
 use crate::{
     AuthoredRoutineInput, CommandId, ContentBlock, CreateRoutineInput, RoutineLastRunState,
-    RoutineListItem, RoutineListPage, RoutineNextRunPreview, Runtime, RuntimeError,
-    ToolExecutionContext, ToolOutcome,
+    RoutineListItem, RoutineListPage, Runtime, RuntimeError, ToolExecutionContext, ToolOutcome,
 };
 use hull_core::{
     MessageId, MissedRunPolicy, NextDue, NominalScheduledOccurrenceKey, PausedRange,
@@ -304,10 +303,9 @@ pub(crate) async fn create_routine(
             {
                 return created_without_readback(routine, project);
             }
-            let preview = runtime.preview_routine_next(project, routine).await.ok();
             ToolOutcome::Success {
                 content: vec![ContentBlock::Text {
-                    text: persisted_confirmation(project, &item.definition, preview.as_ref()),
+                    text: persisted_confirmation(project, &item.definition),
                 }],
             }
         }
@@ -399,10 +397,9 @@ pub(crate) async fn create_own_routine(
                 {
                     return created_without_readback(routine, project);
                 }
-                let preview = runtime.preview_routine_next(project, routine).await.ok();
                 ToolOutcome::Success {
                     content: vec![ContentBlock::Text {
-                        text: persisted_confirmation(project, &item.definition, preview.as_ref()),
+                        text: persisted_confirmation(project, &item.definition),
                     }],
                 }
             }
@@ -450,29 +447,13 @@ fn created_without_readback(routine: RoutineId, project: hull_core::ProjectId) -
     }
 }
 
-fn persisted_confirmation(
-    project: hull_core::ProjectId,
-    definition: &RoutineDefinition,
-    preview: Option<&RoutineNextRunPreview>,
-) -> String {
+fn persisted_confirmation(project: hull_core::ProjectId, definition: &RoutineDefinition) -> String {
     let schedule = recurrence_label(&definition.recurrence);
-    let next_run = preview
-        .and_then(|preview| match preview {
-            RoutineNextRunPreview::Stored {
-                routine,
-                revision,
-                due,
-            } if *routine == definition.id
-                && *revision == definition.revision
-                && definition.next_due.as_ref() == Some(due) =>
-            {
-                Some(next_run_label(due))
-            }
-            _ => None,
-        })
-        .unwrap_or_else(|| {
-            "unavailable; do not retry creation, and ask the user to check Routines".to_owned()
-        });
+    let next_due = definition.next_due.as_ref().filter(|_| definition.enabled);
+    let next_run = next_due.map_or_else(
+        || "unavailable; do not retry creation, and ask the user to check Routines".to_owned(),
+        next_run_label,
+    );
 
     format!(
         "Routine creation succeeded. Saved routine ID: {}. Project: {project}. Persisted target seat ID: {}. Persisted schedule: {schedule}. Persisted next run: {next_run}. Use these saved values in the reply. Do not create another routine to complete this confirmation.",
@@ -591,8 +572,8 @@ fn invalid_arguments() -> ToolOutcome {
 #[cfg(test)]
 mod tests {
     use super::{
-        CreateRoutineArguments, RoutineNextRunPreview, created_without_readback,
-        format_own_routines, persisted_confirmation, pin_then_submit_own_routine, recurrence,
+        CreateRoutineArguments, created_without_readback, format_own_routines,
+        persisted_confirmation, pin_then_submit_own_routine, recurrence,
     };
     use crate::{
         AuthoredRoutineInput, ContentBlock, RoutineListItem, RoutineListPage, ToolOutcome,
@@ -742,13 +723,7 @@ mod tests {
             zone,
         };
         definition.next_due = Some(due.clone());
-        let preview = RoutineNextRunPreview::Stored {
-            routine: definition.id,
-            revision: definition.revision,
-            due,
-        };
-
-        let confirmation = persisted_confirmation(project, &definition, Some(&preview));
+        let confirmation = persisted_confirmation(project, &definition);
 
         assert!(confirmation.contains(&format!("Persisted target seat ID: {target}.")));
         assert!(confirmation.contains("weekly on Monday, Friday at 09:30:00 in America/Chicago"));
@@ -761,21 +736,24 @@ mod tests {
             resolved_at: None,
         };
         unresolved_definition.next_due = Some(unresolved_due.clone());
-        let unresolved_preview = RoutineNextRunPreview::Stored {
-            routine: definition.id,
-            revision: definition.revision,
-            due: unresolved_due,
-        };
-        let unresolved =
-            persisted_confirmation(project, &unresolved_definition, Some(&unresolved_preview));
+        let unresolved = persisted_confirmation(project, &unresolved_definition);
         assert!(
             unresolved.contains("unresolved local time 2026-11-06T09:30:00 in America/Chicago")
         );
         assert!(!unresolved.contains(" UTC)"));
 
-        let unavailable = persisted_confirmation(project, &definition, None);
+        let mut missing_due_definition = definition.clone();
+        missing_due_definition.next_due = None;
+        let unavailable = persisted_confirmation(project, &missing_due_definition);
         assert!(unavailable.contains("Persisted next run: unavailable"));
         assert!(unavailable.contains("Do not create another routine"));
+
+        let mut disabled_definition = definition.clone();
+        disabled_definition.enabled = false;
+        assert!(
+            persisted_confirmation(project, &disabled_definition)
+                .contains("Persisted next run: unavailable")
+        );
 
         let ToolOutcome::Success { content } = created_without_readback(definition.id, project)
         else {
