@@ -130,13 +130,13 @@ pub(crate) fn start_attempt_in_transaction(
             owner,
         )?);
     }
-    insert_running_attempt(
+    insert_running_attempt_for_seat(
         transaction,
         run,
         attempt,
         route,
         owner,
-        initial_dispatch_certainty,
+        Some(initial_dispatch_certainty),
     )?;
     let pinned = transaction.execute(
         "UPDATE runs SET current_attempt_id=?2 WHERE id=?1 AND state='running'",
@@ -206,17 +206,6 @@ fn restart_interrupted_run(
             state: RunState::Running,
         },
     )
-}
-
-fn insert_running_attempt(
-    transaction: &rusqlite::Transaction<'_>,
-    run: RunId,
-    attempt: AttemptId,
-    route: &AttemptRouteSnapshot,
-    owner: SeatId,
-    dispatch_certainty: Option<&'static str>,
-) -> Result<(), StoreError> {
-    insert_running_attempt_for_seat(transaction, run, attempt, route, owner, dispatch_certainty)
 }
 
 fn insert_running_attempt_for_seat(
