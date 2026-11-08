@@ -23,7 +23,7 @@ Reusable lead-authored seat-purpose prompts and prompt-based hiring remain Later
 
 ## Open gaps
 
-- [ ] OPEN: restart the intended app through the existing lifecycle and settle interrupted work on next start. The c561 interruption probe did not prove app restart or next-start task settlement. Consider only the plain SPEC-required path, without expanding into a second process on the Store.
+- [ ] OPEN (core-runtime-split): restart the intended app through the existing lifecycle and settle interrupted work on next start. The c561 interruption probe did not prove app restart or next-start task settlement. Consider only the plain SPEC-required path, without expanding into a second process on the Store.
 - [ ] LATER: useful staffing from a lead-authored seat-purpose prompt. GOAL-V2 requires the lead's definition, so do not cut it: use Slice 04's existing create-seat and project-file paths, extending them as needed to persist and apply the authored system prompt, then verify one real hire and delegation. First-work instructions alone do not prove this.
 - [ ] OPEN: show why changes were made in the return briefing. PR #1663 now renders explicit event-backed reasons, but the isolated app proof predates it and shared-dev behavior remains unverified. Verify a current shared-dev frame shows the recorded reason and that project isolation and user controls remain honest. Cost and undo guarantees are dropped from this contract.
 - [x] CUT: separate running-App confirmation of the already-verified invoice repair. The real CLI repair and independent tests are recorded above; revisit only for a concrete failure.

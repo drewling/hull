@@ -15,6 +15,7 @@ use hull_runtime::{
 use hull_runtime::{CreateWorkInput, Store};
 use std::{
     future::Future,
+    path::Path,
     pin::pin,
     sync::Arc,
     task::{Context, Poll, Wake, Waker},
@@ -111,6 +112,18 @@ impl ComposerStartFixture {
             .prefix("hull-start-proof-")
             .tempdir()
             .expect("isolated start proof directory");
+        Self::from_temp_dir(temp_dir)
+    }
+
+    pub(super) fn new_in(parent: &Path) -> Self {
+        let temp_dir = tempfile::Builder::new()
+            .prefix("hull-start-proof-")
+            .tempdir_in(parent)
+            .expect("isolated start proof directory");
+        Self::from_temp_dir(temp_dir)
+    }
+
+    fn from_temp_dir(temp_dir: tempfile::TempDir) -> Self {
         let root = temp_dir.path().to_path_buf();
         let project = ProjectId::new();
         let owner = SeatId::new();
@@ -231,6 +244,10 @@ impl ComposerStartFixture {
             run: RunId::new(),
             attempt: AttemptId::new(),
         }
+    }
+
+    pub(super) fn root(&self) -> &Path {
+        self._temp_dir.path()
     }
 }
 

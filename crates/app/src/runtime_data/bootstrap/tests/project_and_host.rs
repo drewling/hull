@@ -1,6 +1,124 @@
 use super::*;
 
 #[test]
+fn app_restart_reconciles_running_work_for_the_saved_project() {
+    const CHILD_PARENT_ENV: &str = "HULL_RESTART_RECOVERY_CHILD_PARENT";
+
+    if let Some(parent) = std::env::var_os(CHILD_PARENT_ENV) {
+        let parent = std::path::PathBuf::from(parent);
+        let fixture = ComposerStartFixture::new_in(&parent);
+        fs::write(
+            fixture.root().join("project-id"),
+            fixture.project.to_string(),
+        )
+        .expect("saved project selection is written in scratch data");
+        let data_dir = fixture.root().to_path_buf();
+        fs::write(
+            parent.join("child-data-dir"),
+            data_dir.to_string_lossy().as_bytes(),
+        )
+        .expect("child data directory is reported to the parent");
+
+        use hull_core::{AttemptState, RunState};
+        fixture.executor.block_on(async {
+            let plan = fixture.plan("Keep this run open until the process exits");
+            let run = plan.run;
+            let attempt = plan.attempt;
+            fs::write(parent.join("expected-run"), run.to_string())
+                .expect("expected run is recorded for the parent");
+            fs::write(parent.join("expected-attempt"), attempt.to_string())
+                .expect("expected attempt is recorded for the parent");
+            fixture
+                .data
+                .start_work(plan)
+                .await
+                .expect("work starts through the Runtime app path");
+            tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                fixture.provider_started.notified(),
+            )
+            .await
+            .expect("provider is active before the simulated process exit");
+            let snapshot = fixture
+                .runtime
+                .startup_snapshot(fixture.project, 100)
+                .await
+                .expect("running work is visible through Runtime");
+            assert!(
+                snapshot.runs.iter().any(|record| {
+                    record.context.run == run && record.state == RunState::Running
+                })
+            );
+            assert!(snapshot.attempts.iter().any(|record| {
+                record.run == run
+                    && record.attempt == attempt
+                    && record.state == AttemptState::Running
+            }));
+        });
+
+        // Model a process crash: destructors and Runtime shutdown do not settle the active run.
+        std::process::exit(0);
+    }
+
+    let scratch = tempfile::tempdir().expect("scratch restart directory");
+    let child = std::process::Command::new(std::env::current_exe().expect("test executable"))
+        .args([
+            "app_restart_reconciles_running_work_for_the_saved_project",
+            "--test-threads=1",
+        ])
+        .env(CHILD_PARENT_ENV, scratch.path())
+        .status()
+        .expect("restart fixture child process starts");
+    assert!(child.success(), "child process persisted an active run");
+
+    let data_dir = std::path::PathBuf::from(
+        fs::read_to_string(scratch.path().join("child-data-dir"))
+            .expect("child reports scratch data directory"),
+    );
+    let project = ProjectId::from_uuid(
+        Uuid::parse_str(
+            fs::read_to_string(data_dir.join("project-id"))
+                .expect("saved project id is readable")
+                .trim(),
+        )
+        .expect("saved project id parses"),
+    );
+    let mut host = RuntimeHost::start_at(data_dir).expect("RuntimeHost restarts the app");
+    let selected = host
+        .selected_project_data()
+        .expect("saved project selection is restored");
+    assert_eq!(selected.project(), project);
+
+    use hull_core::{AttemptState, RunState};
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("Runtime snapshot executor");
+    let snapshot = executor
+        .block_on(selected.runtime.startup_snapshot(project, 100))
+        .expect("restarted project state is readable through Runtime");
+    let expected_run = fs::read_to_string(scratch.path().join("expected-run"))
+        .expect("child reports the persisted run id");
+    let expected_attempt = fs::read_to_string(scratch.path().join("expected-attempt"))
+        .expect("child reports the persisted attempt id");
+    let run = snapshot
+        .runs
+        .iter()
+        .find(|record| {
+            record.context.run.to_string() == expected_run && record.state == RunState::Interrupted
+        })
+        .expect("selected-project startup interrupts the abandoned run");
+    assert!(snapshot.attempts.iter().any(|record| {
+        record.run == run.context.run
+            && record.attempt.to_string() == expected_attempt
+            && record.state == AttemptState::Interrupted
+    }));
+
+    drop(selected);
+    host.shutdown_and_join();
+}
+
+#[test]
 fn stale_routine_mutation_surfaces_revision_conflict_for_refresh() {
     use hull_core::{
         MissedRunPolicy, PinnedRoutineWork, Recurrence, RoutineDefinition, RoutineRevision,
