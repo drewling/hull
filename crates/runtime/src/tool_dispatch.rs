@@ -604,6 +604,8 @@ impl Runtime {
                 context.owner,
                 context.run,
                 context.owner,
+                &ProjectMutationContext::new(context.clone(), tool_round, operation)
+                    .ok_or(RuntimeError::InvalidToolArguments)?,
                 &call,
                 cancellation.clone(),
             )

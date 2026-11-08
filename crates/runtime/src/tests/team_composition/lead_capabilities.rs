@@ -9,6 +9,8 @@ async fn designated_lead_can_create_and_rename_seats_and_manage_project_pods() {
     let other_project = ProjectId::new();
     let other_project_seat = SeatId::new();
     let task = TaskId::new();
+    let project_root = root.path().join("project-workspace");
+    std::fs::create_dir_all(&project_root).unwrap();
     let provider_calls = Arc::new(AtomicUsize::new(0));
     let saw_tool_result = Arc::new(AtomicBool::new(false));
     let saw_denied_result = Arc::new(AtomicBool::new(false));
@@ -40,7 +42,7 @@ async fn designated_lead_can_create_and_rename_seats_and_manage_project_pods() {
     });
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
     store
-        .create_project(CommandId::new(), project, "Team composition")
+        .create_project_with_root(CommandId::new(), project, "Team composition", &project_root)
         .unwrap();
     store
         .ensure_project_lead(CommandId::new(), project, seat)

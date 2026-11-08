@@ -1,11 +1,11 @@
 use crate::{
     Actor, CommandId, CreateMissionInput, CreatePodInput, CreateSliceInput, CreateWorkInput, PodId,
-    ProjectId, RenamePodInput, RenameSeatInput, RunId, Runtime, RuntimeCommand, RuntimeError,
-    SeatId, SetSeatPodInput, ToolCall, ToolOutcome,
+    ProjectId, ProjectMutationContext, RenamePodInput, RenameSeatInput, RunId, Runtime,
+    RuntimeError, SeatId, SetSeatPodInput, ToolCall, ToolOutcome,
 };
 use hull_core::{
     ContentBlock, Message, MessageId, MissionId, ProjectRelativePath, QueueItemId, Role, Scope,
-    SliceId, TaskId, WakeId,
+    SliceId, SourceRevision, TaskId, WakeId,
 };
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
@@ -142,12 +142,14 @@ pub(super) async fn create_slice(
     }
 }
 
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)] // Keep the durable purpose write, seat association, and first-work handoff ordered.
 pub(super) async fn create_seat(
     runtime: &Runtime,
     project: ProjectId,
     actor: SeatId,
     run: RunId,
     owner: SeatId,
+    mutation: &ProjectMutationContext,
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
@@ -164,20 +166,13 @@ pub(super) async fn create_seat(
         return invalid_seat_arguments();
     }
 
-    let roster = match seat_creation_roster(
-        runtime,
-        project,
-        arguments.pod.is_some() || arguments.instructions_path.is_some(),
-    )
-    .await
-    {
-        Ok(roster) => roster,
+    let roster = match seat_creation_roster(runtime, project, true).await {
+        Ok(Some(roster)) => roster,
+        Ok(None) => return project_roster_unavailable(),
         Err(outcome) => return outcome,
     };
     if let Some(pod) = arguments.pod
-        && !roster
-            .as_ref()
-            .is_some_and(|roster| roster.pods.iter().any(|row| row.id == pod))
+        && !roster.pods.iter().any(|row| row.id == pod)
     {
         return ToolOutcome::Error {
             code: "invalid_team_command".into(),
@@ -185,11 +180,11 @@ pub(super) async fn create_seat(
         };
     }
 
-    let project_root = roster.and_then(|roster| roster.project.root);
+    let project_root = roster.project.root.clone();
     let instructions = match resolve_seat_instructions(
         arguments.instructions,
         arguments.instructions_path,
-        project_root,
+        project_root.clone(),
     )
     .await
     {
@@ -204,13 +199,54 @@ pub(super) async fn create_seat(
 
     let call_uuid = call.id().as_uuid();
     let seat = SeatId::from_uuid(call_uuid);
-    let created = runtime
-        .submit_store_command(RuntimeCommand::CreateSeat {
-            command_id: CommandId::from_uuid(call_uuid),
+    let Some(project_root) = project_root else {
+        return ToolOutcome::Error {
+            code: "project_root_unavailable".into(),
+            message: "the current project root is unavailable for reusable seat instructions"
+                .into(),
+        };
+    };
+    let Ok(path) = ProjectRelativePath::new(format!(".hull/seat-instructions/{seat}.md")) else {
+        return invalid_seat_arguments();
+    };
+    let write = runtime
+        .write_project_file_for_turn(
             project,
-            seat,
-            name: arguments.name,
-            role: "worker".into(),
+            project_root,
+            mutation,
+            path.clone(),
+            None,
+            instructions.clone().into_bytes(),
+            cancellation.clone(),
+        )
+        .await;
+    let source = match write {
+        Ok(Some(write)) => SourceRevision::new(path.clone(), write.new_hash),
+        Ok(None) => {
+            return ToolOutcome::Error {
+                code: "seat_instructions_conflict".into(),
+                message: "the reusable instruction file already exists; no seat was created".into(),
+            };
+        }
+        Err(_) => return ToolOutcome::Unknown {
+            reason: "reusable seat instructions may have been written; inspect the project file before retrying".into(),
+        },
+    };
+    let seat_name = arguments.name;
+    let tool_round = mutation.tool_round;
+    let created = runtime
+        .store_call(move |store| {
+            store.create_seat_with_portable_instructions(
+                CommandId::from_uuid(call_uuid),
+                project,
+                seat,
+                &seat_name,
+                "worker",
+                &source,
+                run,
+                owner,
+                tool_round,
+            )
         })
         .await;
     if let Err(error) = created {
@@ -252,7 +288,7 @@ pub(super) async fn create_seat(
     };
 
     success(format!(
-        "Created seat {seat} and sent its instructions as the first message in work {task}. The instructions are not stored as a reusable prompt."
+        "Created seat {seat}, saved its reusable instructions at {path}, and sent them as the first message in work {task}. Future generations use the saved revision. Undo is unavailable for this tool round."
     ))
 }
 

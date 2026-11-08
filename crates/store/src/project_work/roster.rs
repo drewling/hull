@@ -1,13 +1,68 @@
 use super::{
     Actor, AggregateId, CommandId, CommitReceipt, DomainEvent, EventCursor,
     MAX_PROJECT_ROSTER_LIMIT, OptionalExtension, PodRecord, ProjectId, ProjectRecord,
-    ProjectRoster, ProjectSeatCursor, ProjectSeatPage, Scope, SeatId, SeatRecord, Store,
-    StoreError, Timestamp, TransactionBehavior, append_event, lifecycle, params, parse_id,
+    ProjectRoster, ProjectSeatCursor, ProjectSeatPage, Scope, SeatId, SeatRecord, SourceRevision,
+    Store, StoreError, Timestamp, TransactionBehavior, append_event, lifecycle, params, parse_id,
     parse_timestamp, validate_project_exists,
 };
 use std::path::PathBuf;
 
 impl Store {
+    /// Creates a seat and pins its authored instructions as a portable project source.
+    ///
+    /// # Errors
+    /// Returns an error if the run is not owned by the designated lead, the seat or role is
+    /// invalid, the project is missing, or the transaction cannot be committed.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_seat_with_portable_instructions(
+        &self,
+        command_id: CommandId,
+        project: ProjectId,
+        seat: SeatId,
+        name: &str,
+        role: &str,
+        source: &SourceRevision,
+        run: hull_core::RunId,
+        lead: SeatId,
+        tool_round: u64,
+    ) -> Result<CommitReceipt, StoreError> {
+        let round = i64::try_from(tool_round)
+            .map_err(|source| StoreError::caused(StoreError::InvalidProjectMutation, source))?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            crate::team_composition::validate_lead_mutation(
+                &transaction,
+                project,
+                Actor::Seat(lead),
+                Some((run, lead)),
+            )?;
+            let receipt = create_seat_in_transaction(
+                &transaction,
+                command_id,
+                project,
+                seat,
+                name,
+                role,
+                Actor::Seat(lead),
+                Some(source),
+            )?;
+            transaction.execute(
+                "UPDATE project_mutation_rounds SET state='unavailable'
+                  WHERE project_id=?1 AND seat_id=?2 AND run_id=?3 AND tool_round=?4",
+                params![project.to_string(), lead.to_string(), run.to_string(), round],
+            )?;
+            transaction.execute(
+                "DELETE FROM project_mutation_snapshots
+                  WHERE round_id=(SELECT id FROM project_mutation_rounds
+                                   WHERE project_id=?1 AND seat_id=?2 AND run_id=?3 AND tool_round=?4)",
+                params![project.to_string(), lead.to_string(), run.to_string(), round],
+            )?;
+            transaction.commit()?;
+            Ok(receipt)
+        })
+    }
+
     /// Creates a durable project member with a descriptive role.
     ///
     /// # Errors
@@ -22,71 +77,19 @@ impl Store {
         name: &str,
         role: &str,
     ) -> Result<CommitReceipt, StoreError> {
-        let created_at = Timestamp::now();
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if role.trim().is_empty()
-                || role.chars().count() > 128
-                || role.chars().any(char::is_control)
-            {
-                return Err(StoreError::InvalidSeatRole);
-            }
-            let project_exists: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
-                [project.to_string()],
-                |row| row.get(0),
-            )?;
-            if !project_exists {
-                return Err(StoreError::ProjectNotFound);
-            }
-            let seat_exists: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM seats WHERE id=?1)",
-                [seat.to_string()],
-                |row| row.get(0),
-            )?;
-            if seat_exists {
-                return Err(StoreError::SeatAlreadyExists);
-            }
-            transaction.execute(
-                "INSERT INTO seats(id,project_id,name,role,created_at) VALUES (?1,?2,?3,?4,?5)",
-                params![
-                    seat.to_string(),
-                    project.to_string(),
-                    name,
-                    role,
-                    created_at
-                        .as_utc()
-                        .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)
-                ],
-            )?;
-            lifecycle::initialize_seat_lifecycle(&transaction, project, seat, created_at)?;
-            transaction.execute(
-                "INSERT INTO seat_delivery_controls(project_id,seat_id,desired_policy,control_revision) VALUES(?1,?2,'automatic',0)",
-                params![project.to_string(), seat.to_string()],
-            )?;
-            let scope = Scope::new(project, None, None)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-            let cursor = append_event(
+            let receipt = create_seat_in_transaction(
                 &transaction,
-                &scope,
-                AggregateId::Seat(seat),
-                1,
                 command_id,
+                project,
+                seat,
+                name,
+                role,
                 Actor::User,
-                DomainEvent::SeatCreated {
-                    seat,
-                    name: name.to_owned(),
-                    role: role.to_owned(),
-                },
+                None,
             )?;
-            let receipt = CommitReceipt {
-                command_id,
-                first_cursor: Some(cursor),
-                last_cursor: Some(cursor),
-                task: None,
-                queue_item: None,
-            };
             transaction.commit()?;
             Ok(receipt)
         })
@@ -301,4 +304,82 @@ impl Store {
             Ok(ProjectSeatPage { seats, next_cursor })
         })
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn create_seat_in_transaction(
+    transaction: &rusqlite::Transaction<'_>,
+    command_id: CommandId,
+    project: ProjectId,
+    seat: SeatId,
+    name: &str,
+    role: &str,
+    actor: Actor,
+    source: Option<&SourceRevision>,
+) -> Result<CommitReceipt, StoreError> {
+    if role.trim().is_empty() || role.chars().count() > 128 || role.chars().any(char::is_control) {
+        return Err(StoreError::InvalidSeatRole);
+    }
+    let project_exists: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
+        [project.to_string()],
+        |row| row.get(0),
+    )?;
+    if !project_exists {
+        return Err(StoreError::ProjectNotFound);
+    }
+    let seat_exists: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM seats WHERE id=?1)",
+        [seat.to_string()],
+        |row| row.get(0),
+    )?;
+    if seat_exists {
+        return Err(StoreError::SeatAlreadyExists);
+    }
+    let created_at = Timestamp::now();
+    transaction.execute(
+        "INSERT INTO seats(id,project_id,name,role,created_at) VALUES (?1,?2,?3,?4,?5)",
+        params![
+            seat.to_string(),
+            project.to_string(),
+            name,
+            role,
+            created_at
+                .as_utc()
+                .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)
+        ],
+    )?;
+    lifecycle::initialize_seat_lifecycle(transaction, project, seat, created_at)?;
+    transaction.execute(
+        "INSERT INTO seat_delivery_controls(project_id,seat_id,desired_policy,control_revision) VALUES(?1,?2,'automatic',0)",
+        params![project.to_string(), seat.to_string()],
+    )?;
+    if let Some(source) = source {
+        transaction.execute(
+            "INSERT INTO portable_definition_sources(project_id,entity_kind,entity_id,path,content_hash) VALUES(?1,'seat',?2,?3,?4)",
+            params![project.to_string(), seat.to_string(), source.path.as_str(), source.content_hash.as_str()],
+        )?;
+    }
+    let scope = Scope::new(project, None, None)
+        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+    let cursor = append_event(
+        transaction,
+        &scope,
+        AggregateId::Seat(seat),
+        1,
+        command_id,
+        actor,
+        DomainEvent::SeatCreated {
+            seat,
+            name: name.to_owned(),
+            role: role.to_owned(),
+        },
+    )?;
+    Ok(CommitReceipt {
+        command_id,
+        first_cursor: Some(cursor),
+        last_cursor: Some(cursor),
+        task: None,
+        queue_item: None,
+    })
 }

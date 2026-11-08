@@ -261,6 +261,25 @@ impl Runtime {
         project: ProjectId,
         seat: SeatId,
     ) -> Result<Option<(SourceRevision, String)>, RuntimeError> {
+        let authored_source = self
+            .store_call(move |store| store.portable_seat_instruction_source(project, seat))
+            .await?;
+        if let Some(source) = authored_source {
+            let roster = self.project_roster(project, 1).await?;
+            let Some(root) = roster.project.root else {
+                return Err(RuntimeError::ContextSourceUnavailable);
+            };
+            let read_path = source.path.clone();
+            let expected_hash = source.content_hash.clone();
+            let text = tokio::task::spawn_blocking(move || {
+                read_pinned_source(&root, &read_path, &expected_hash)
+            })
+            .await
+            .map_err(RuntimeError::StoreWorkerFailedCause)?
+            .map_err(|_| RuntimeError::ContextSourceUnavailable)?;
+            return Ok(Some((source, text)));
+        }
+
         let sources: Option<PortableProjectDefinitionSources> = self
             .store_call(move |store| store.portable_project_definition_sources(project))
             .await?;

@@ -5,7 +5,9 @@ struct InstructionsPathProvider {
     saw_tool_result: Arc<AtomicBool>,
     saw_path_schema: Arc<AtomicBool>,
     saw_invalid_command: Arc<AtomicBool>,
+    saw_purpose_injected: Arc<AtomicBool>,
     instructions_path: String,
+    expected_purpose: String,
 }
 
 impl Provider for InstructionsPathProvider {
@@ -24,8 +26,21 @@ impl Provider for InstructionsPathProvider {
         let saw_tool_result = self.saw_tool_result.clone();
         let saw_path_schema = self.saw_path_schema.clone();
         let saw_invalid_command = self.saw_invalid_command.clone();
+        let saw_purpose_injected = self.saw_purpose_injected.clone();
         let path = self.instructions_path.clone();
+        let expected_purpose = self.expected_purpose.clone();
         Box::pin(async move {
+            saw_purpose_injected.store(
+                request.messages().iter().any(|message| {
+                    message.role() == Role::System
+                        && message.content().iter().any(|block| {
+                            matches!(block, ContentBlock::Text { text }
+                                if text.contains("Portable seat instructions (")
+                                    && text.contains(&expected_purpose))
+                        })
+                }),
+                Ordering::SeqCst,
+            );
             saw_path_schema.store(
                 request.tools().iter().any(|tool| {
                     tool.name == "project.create_seat"
@@ -89,6 +104,9 @@ async fn run_create_seat_with_instructions_path(
     Arc<AtomicBool>,
     Arc<AtomicBool>,
     Arc<AtomicBool>,
+    Arc<AtomicBool>,
+    RunId,
+    SeatId,
     Arc<Mutex<Option<Runtime>>>,
 ) {
     let root = tempfile::tempdir().unwrap();
@@ -105,12 +123,15 @@ async fn run_create_seat_with_instructions_path(
     let saw_tool_result = Arc::new(AtomicBool::new(false));
     let saw_path_schema = Arc::new(AtomicBool::new(false));
     let saw_invalid_command = Arc::new(AtomicBool::new(false));
+    let saw_purpose_injected = Arc::new(AtomicBool::new(false));
     let provider = Arc::new(InstructionsPathProvider {
         calls: provider_calls,
         saw_tool_result: saw_tool_result.clone(),
         saw_path_schema: saw_path_schema.clone(),
         saw_invalid_command: saw_invalid_command.clone(),
+        saw_purpose_injected: saw_purpose_injected.clone(),
         instructions_path: instructions_path.to_owned(),
+        expected_purpose: fixture_content.to_owned(),
     });
     let runtime = test_runtime_with_tools(root.path(), provider, team_tools(project));
     runtime
@@ -129,6 +150,7 @@ async fn run_create_seat_with_instructions_path(
         .designation
         .seat
         .unwrap();
+    let run = RunId::new();
     runtime
         .submit(RuntimeCommand::CreateTask {
             command_id: CommandId::new(),
@@ -144,7 +166,7 @@ async fn run_create_seat_with_instructions_path(
     runtime
         .submit(generate_command(
             CommandId::new(),
-            RunId::new(),
+            run,
             AttemptId::new(),
             task,
             Scope::new(project, None, None).unwrap(),
@@ -163,20 +185,37 @@ async fn run_create_seat_with_instructions_path(
         saw_tool_result,
         saw_path_schema,
         saw_invalid_command,
+        saw_purpose_injected,
+        run,
+        lead,
         observed_runtime,
     )
 }
 
 #[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "This end-to-end test checks durable source injection, delegated work, restart persistence, and undo availability together."
+)]
 async fn create_seat_first_instructions_are_durable_and_dispatchable() {
     let instructions = "Review the active queue and summarize readiness.";
-    let (root, runtime, project, saw_tool_result, saw_path_schema, saw_invalid, observed) =
-        run_create_seat_with_instructions_path(
-            "instructions/worker.md",
-            "instructions/worker.md",
-            instructions,
-        )
-        .await;
+    let (
+        root,
+        runtime,
+        project,
+        saw_tool_result,
+        saw_path_schema,
+        saw_invalid,
+        saw_purpose_injected,
+        run,
+        lead,
+        observed,
+    ) = run_create_seat_with_instructions_path(
+        "instructions/worker.md",
+        "instructions/worker.md",
+        instructions,
+    )
+    .await;
 
     assert!(saw_tool_result.load(Ordering::SeqCst));
     assert!(saw_path_schema.load(Ordering::SeqCst));
@@ -236,6 +275,15 @@ async fn create_seat_first_instructions_are_durable_and_dispatchable() {
         panic!("created seat's first-work wake was not dispatched: {outcome:?}");
     };
     assert_eq!(dispatched_wake, wake_id);
+    assert!(saw_purpose_injected.load(Ordering::SeqCst));
+    let undo_rounds = runtime
+        .store_call(move |store| store.project_mutation_rounds_for_undo(project, lead))
+        .await
+        .unwrap();
+    assert!(
+        undo_rounds.iter().all(|round| round.run != run),
+        "creating a reusable seat purpose must make its file mutation unavailable for undo"
+    );
     let startup = runtime.startup_snapshot(project, 20).await.unwrap();
     assert!(
         startup
@@ -266,7 +314,7 @@ async fn create_seat_first_instructions_are_durable_and_dispatchable() {
 
 #[tokio::test]
 async fn create_seat_rejects_traversing_instructions_path() {
-    let (root, runtime, project, saw_tool_result, saw_path_schema, saw_invalid, observed) =
+    let (root, runtime, project, saw_tool_result, saw_path_schema, saw_invalid, _, _, _, observed) =
         run_create_seat_with_instructions_path(
             "../outside.md",
             "../outside.md",

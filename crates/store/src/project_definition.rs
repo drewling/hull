@@ -193,6 +193,39 @@ impl Store {
             }))
         })
     }
+
+    /// Reads one seat's pinned instruction revision, including sources authored after import.
+    ///
+    /// # Errors
+    /// Returns an error when the source row is malformed or the Store query fails.
+    pub fn portable_seat_instruction_source(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+    ) -> Result<Option<super::SourceRevision>, StoreError> {
+        self.with_connection(|connection| {
+            let source: Option<(String, String)> = connection
+                .query_row(
+                    "SELECT path,content_hash FROM portable_definition_sources
+                      WHERE project_id=?1 AND entity_kind='seat' AND entity_id=?2",
+                    params![project.to_string(), seat.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            source
+                .map(|(path, content_hash)| {
+                    Ok(super::SourceRevision::new(
+                        ProjectRelativePath::new(path).map_err(|source| {
+                            StoreError::caused(StoreError::MalformedRecord, source)
+                        })?,
+                        ContentHash::new(content_hash).map_err(|source| {
+                            StoreError::caused(StoreError::MalformedRecord, source)
+                        })?,
+                    ))
+                })
+                .transpose()
+        })
+    }
 }
 
 fn validate_definition(input: &ImportProjectDefinition) -> Result<(), StoreError> {
