@@ -52,6 +52,26 @@ fn contains_operator_instructions(request: &ProviderRequest) -> bool {
     })
 }
 
+fn has_team_schema(request: &ProviderRequest) -> bool {
+    request.tools().iter().any(|tool| {
+        matches!(
+            tool.name.as_str(),
+            "project.create_pod"
+                | "project.rename_pod"
+                | "project.rename_seat"
+                | "project.set_seat_pod"
+                | "project.delegate_work"
+                | "project.list_seats"
+                | "project.list_active_work"
+                | "project.list_missions"
+                | "project.create_mission"
+                | "project.create_seat"
+                | "project.create_slice"
+                | "project.read_seat_plan"
+        )
+    })
+}
+
 impl Provider for TeamCompositionProvider {
     fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
         [Capability::Streaming, Capability::ToolCalls]
@@ -104,22 +124,7 @@ impl Provider for TeamCompositionProvider {
                 .map_err(|_| ProviderError::Transient)?
                 .push((run_owners, snapshot.seats));
 
-            if request.tools().iter().any(|tool| {
-                matches!(
-                    tool.name.as_str(),
-                    "project.create_pod"
-                        | "project.rename_pod"
-                        | "project.set_seat_pod"
-                        | "project.delegate_work"
-                        | "project.list_seats"
-                        | "project.list_active_work"
-                        | "project.list_missions"
-                        | "project.create_mission"
-                        | "project.create_seat"
-                        | "project.create_slice"
-                        | "project.read_seat_plan"
-                )
-            }) {
+            if has_team_schema(&request) {
                 saw_team_schema.store(true, Ordering::SeqCst);
             }
             if request.messages().iter().any(|message| {
@@ -328,10 +333,6 @@ fn tool_response(
         )
     } else {
         match invocation {
-            1 => (
-                "project.read_seat_plan",
-                serde_json::json!({"seat_id": seat.to_string()}),
-            ),
             2 => (
                 "project.create_mission",
                 serde_json::json!({
@@ -358,20 +359,28 @@ fn tool_response(
                 serde_json::json!({"pod": pod_ids[0], "name": "Platform"}),
             ),
             6 => (
+                "project.rename_seat",
+                serde_json::json!({"seat": seat.to_string(), "name": "Team Lead"}),
+            ),
+            7 => (
                 "project.create_pod",
                 serde_json::json!({"name": "Reviewers"}),
             ),
-            7 => (
+            8 => (
                 "project.set_seat_pod",
                 serde_json::json!({"seat": seat.to_string(), "pod": pod_ids[0]}),
             ),
-            8 => (
+            9 => (
                 "project.set_seat_pod",
                 serde_json::json!({"seat": seat.to_string(), "pod": pod_ids[1]}),
             ),
-            _ => (
+            10 => (
                 "project.set_seat_pod",
                 serde_json::json!({"seat": seat.to_string(), "pod": null}),
+            ),
+            _ => (
+                "project.read_seat_plan",
+                serde_json::json!({"seat_id": seat.to_string()}),
             ),
         }
     };
@@ -407,6 +416,7 @@ fn team_tools(project: ProjectId) -> Vec<ToolRegistration> {
         ToolRegistration::project_create_seat(project),
         ToolRegistration::project_create_pod(project),
         ToolRegistration::project_rename_pod(project),
+        ToolRegistration::project_rename_seat(project),
         ToolRegistration::project_set_seat_pod(project),
         ToolRegistration::project_delegate_work(project),
         ToolRegistration::project_list_seats(project),
@@ -570,6 +580,7 @@ async fn assert_team_composition_outputs(
     );
     assert_eq!(roster.seats[0].pod, None);
     assert_eq!(roster.seats.len(), 2);
+    assert!(roster.seats.iter().any(|seat| seat.name == "Team Lead"));
     let analyst = roster
         .seats
         .iter()
@@ -595,7 +606,7 @@ async fn assert_team_composition_outputs(
             )
         })
     }));
-    assert_eq!(provider_calls.load(Ordering::SeqCst), 12);
+    assert_eq!(provider_calls.load(Ordering::SeqCst), 13);
     assert!(saw_tool_result.load(Ordering::SeqCst));
     assert!(saw_team_schema.load(Ordering::SeqCst));
     assert!(saw_project_roster.load(Ordering::SeqCst));
@@ -631,11 +642,11 @@ fn assert_team_snapshots_preserve_runtime_ownership(
     seat: SeatId,
 ) {
     let observations = observations.lock().unwrap();
-    assert_eq!(observations.len(), 12);
+    assert_eq!(observations.len(), 13);
     let (expected_owners, expected_lifecycle) = &observations[0];
     assert_eq!(expected_owners.len(), 1);
     assert_eq!(expected_owners[0], seat);
-    assert!(observations[..11]
+    assert!(observations[..12]
         .iter()
         .all(|(owners, lifecycle)| owners == expected_owners && lifecycle == expected_lifecycle));
     let (owners, lifecycle) = observations.last().unwrap();

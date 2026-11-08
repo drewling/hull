@@ -25,6 +25,15 @@ pub struct RenamePodInput {
     pub actor: Actor,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct RenameSeatInput {
+    pub command_id: CommandId,
+    pub project: ProjectId,
+    pub seat: SeatId,
+    pub name: String,
+    pub actor: Actor,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SetSeatPodInput {
     pub command_id: CommandId,
@@ -35,6 +44,85 @@ pub struct SetSeatPodInput {
 }
 
 impl Store {
+    /// Renames a project seat and records its event atomically.
+    ///
+    /// # Errors
+    /// Returns an error when the seat is outside the project, the name is invalid, or persistence
+    /// fails.
+    pub fn rename_seat(&self, input: RenameSeatInput) -> Result<CommitReceipt, StoreError> {
+        self.rename_seat_inner(input, None)
+    }
+
+    /// Renames a seat only while the verified run owner is the active project lead.
+    ///
+    /// # Errors
+    /// Returns an error if the run is not owned by the active project lead, the requested seat is
+    /// outside the project, the name is invalid, or persistence fails.
+    pub fn rename_seat_for_lead(
+        &self,
+        input: RenameSeatInput,
+        run: RunId,
+        seat: SeatId,
+    ) -> Result<CommitReceipt, StoreError> {
+        self.rename_seat_inner(input, Some((run, seat)))
+    }
+
+    fn rename_seat_inner(
+        &self,
+        input: RenameSeatInput,
+        lead_run: Option<(RunId, SeatId)>,
+    ) -> Result<CommitReceipt, StoreError> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            validate_lead_mutation(&transaction, input.project, input.actor, lead_run)?;
+            if let Actor::Seat(actor_seat) = input.actor {
+                validate_seat_membership(&transaction, input.project, actor_seat)?;
+            }
+            if !valid_team_name(&input.name) {
+                return Err(StoreError::InvalidSeatName);
+            }
+            let project_id = input.project.to_string();
+            let seat_id = input.seat.to_string();
+            let current_name: Option<String> = transaction
+                .query_row(
+                    "SELECT name FROM seats WHERE id=?1 AND project_id=?2",
+                    params![seat_id, project_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(current_name) = current_name else {
+                return Err(StoreError::SeatNotFound);
+            };
+            if current_name == input.name {
+                let receipt = project_receipt(input.command_id, None);
+                transaction.commit()?;
+                return Ok(receipt);
+            }
+            transaction.execute(
+                "UPDATE seats SET name=?1 WHERE id=?2 AND project_id=?3",
+                params![input.name, seat_id, project_id],
+            )?;
+            let scope = Scope::new(input.project, None, None)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+            let cursor = append_event(
+                &transaction,
+                &scope,
+                AggregateId::Seat(input.seat),
+                next_aggregate_version(&transaction, "seat", &input.seat.to_string())?,
+                input.command_id,
+                input.actor,
+                DomainEvent::SeatRenamed {
+                    seat: input.seat,
+                    name: input.name,
+                },
+            )?;
+            let receipt = project_receipt(input.command_id, Some(cursor));
+            transaction.commit()?;
+            Ok(receipt)
+        })
+    }
+
     /// Creates a named pod in one project and records its event atomically.
     ///
     /// # Errors
@@ -72,7 +160,7 @@ impl Store {
             if let Actor::Seat(actor_seat) = input.actor {
                 validate_seat_membership(&transaction, input.project, actor_seat)?;
             }
-            if !valid_pod_name(&input.name) {
+            if !valid_team_name(&input.name) {
                 return Err(StoreError::InvalidPodName);
             }
             let project_exists: bool = transaction.query_row(
@@ -164,7 +252,7 @@ impl Store {
             if let Actor::Seat(actor_seat) = input.actor {
                 validate_seat_membership(&transaction, input.project, actor_seat)?;
             }
-            if !valid_pod_name(&input.name) {
+            if !valid_team_name(&input.name) {
                 return Err(StoreError::InvalidPodName);
             }
             let project_id = input.project.to_string();
@@ -332,7 +420,7 @@ pub(super) fn validate_lead_mutation(
     Ok(())
 }
 
-fn valid_pod_name(name: &str) -> bool {
+fn valid_team_name(name: &str) -> bool {
     !name.trim().is_empty() && name.chars().count() <= 128 && !name.chars().any(char::is_control)
 }
 
