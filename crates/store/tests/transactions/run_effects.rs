@@ -116,7 +116,7 @@ fn no_dispatch_record_is_unique_per_tool_call_after_attempt_completion() {
         )
         .unwrap();
     assert!(matches!(
-        store.record_tool_call_not_dispatched(input(command_id)),
+        store.record_tool_call_not_dispatched(input(CommandId::new())),
         Err(StoreError::InvalidTransition)
     ));
 

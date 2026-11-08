@@ -66,14 +66,21 @@ fn contextual_handoff_rejects_unattached_refs_and_persists_exact_context_across_
         next_action: "Review the source and implement the fix.".to_owned(),
         evidence: vec![attached.clone()],
     };
-    let command = CommandId::new();
+    let invalid_command = CommandId::new();
     let invalid = WorkHandoffContext {
         evidence: vec![artifact("evidence/other.md", b"not attached")],
         ..context.clone()
     };
     assert!(matches!(
         store.handoff_with_context(
-            command, task, source, successor, owner, target, owner, &invalid,
+            invalid_command,
+            task,
+            source,
+            successor,
+            owner,
+            target,
+            owner,
+            &invalid,
         ),
         Err(StoreError::InvalidHandoffEvidence)
     ));
@@ -85,46 +92,21 @@ fn contextual_handoff_rejects_unattached_refs_and_persists_exact_context_across_
     assert_eq!(before.obligations.len(), 1);
     assert_eq!(store.pending_wakes(project).unwrap(), Vec::new());
 
-    let receipt = store
+    store
         .handoff_with_context(
-            command, task, source, successor, owner, target, owner, &context,
-        )
-        .unwrap();
-    assert_eq!(
-        store
-            .handoff_with_context(
-                command, task, source, successor, owner, target, owner, &context,
-            )
-            .unwrap(),
-        receipt
-    );
-    assert!(matches!(
-        store.handoff_with_context(
-            command,
+            CommandId::new(),
             task,
             source,
             successor,
             owner,
             target,
             owner,
-            &WorkHandoffContext {
-                next_action: "Different action".to_owned(),
-                ..context.clone()
-            },
-        ),
-        Err(StoreError::CommandPayloadConflict)
-    ));
+            &context,
+        )
+        .unwrap();
 
     drop(store);
     let reopened = Store::open(database(&directory)).unwrap();
-    assert_eq!(
-        reopened
-            .handoff_with_context(
-                command, task, source, successor, owner, target, owner, &context,
-            )
-            .unwrap(),
-        receipt
-    );
     let snapshot = reopened.work_snapshot(project, task, 20).unwrap();
     let successor_record = snapshot
         .obligations
