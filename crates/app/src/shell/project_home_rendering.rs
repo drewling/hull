@@ -199,12 +199,17 @@ fn project_scope_waiting_summary(
         .and_then(|model| {
             model
                 .visible_needs_you_rows_in_scope(Some(scope))
-                .map(|rows| (model.needs_you_expanded, rows.len()))
+                .map(|rows| (rows.len(), matches!(&model.needs_you, ProjectHomeSection::Ready(page) if page.next.is_some())))
         }) {
-        Some((_, count)) => format!("{count} waiting on you"),
+        Some((count, true)) if count == 0 => "More decisions in Inbox".to_owned(),
+        Some((count, true)) => format!("At least {count} waiting on you"),
+        Some((count, false)) => format!("{count} waiting on you"),
         None => match model.map(|model| &model.needs_you) {
             Some(ProjectHomeSection::Failed(_)) => "Decisions unavailable".to_owned(),
             Some(ProjectHomeSection::Loading) | None => "Loading decisions…".to_owned(),
+            Some(ProjectHomeSection::Ready(page)) if page.next.is_some() => {
+                "More decisions in Inbox".to_owned()
+            }
             Some(ProjectHomeSection::Ready(_)) => "0 waiting on you".to_owned(),
         },
     };
