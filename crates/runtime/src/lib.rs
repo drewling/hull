@@ -191,10 +191,10 @@ pub use hull_store::{
     ProjectLeadProvision, ProjectLeadState, ProjectListChangePage, ProjectListItem,
     ProjectListPage, ProjectListSnapshot, ProjectMissionSnapshot, ProjectRecord, ProjectRoster,
     ProjectSeatCursor, ProjectSeatPage, QueueItemState, RemoveModelSourceInput, RenamePodInput,
-    ReplaceSeatTodoPlanInput, RoutineLastRun, RoutineLastRunState, RoutineListItem,
-    RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome, SeatRecord,
-    SeatTurnLimit, SetRoutinePausedInput, SetSeatPodInput, Store, StoreError, UserModelSnapshot,
-    WakeFailure, WakeIntent, WorkCancellationRecord, WorkSnapshot,
+    RenameSeatInput, ReplaceSeatTodoPlanInput, RoutineLastRun, RoutineLastRunState,
+    RoutineListItem, RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput,
+    RunRoutineNowOutcome, SeatRecord, SeatTurnLimit, SetRoutinePausedInput, SetSeatPodInput, Store,
+    StoreError, UserModelSnapshot, WakeFailure, WakeIntent, WorkCancellationRecord, WorkSnapshot,
 };
 pub use lifecycle::{WakeBackoffPolicy, WakeRetryDecision, decide_wake_retry};
 pub use manual_compaction::CompactContextInput;
@@ -690,6 +690,7 @@ impl Runtime {
             | RuntimeCommand::CreateSeat { .. }
             | RuntimeCommand::CreatePod(_)
             | RuntimeCommand::RenamePod(_)
+            | RuntimeCommand::RenameSeat(_)
             | RuntimeCommand::SetSeatPod(_)
             | RuntimeCommand::CreateTask { .. }
             | RuntimeCommand::CreateTaskWithInput { .. }

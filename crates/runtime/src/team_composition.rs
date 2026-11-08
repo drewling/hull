@@ -1,7 +1,7 @@
 use crate::{
     Actor, CommandId, CreateMissionInput, CreatePodInput, CreateSliceInput, CreateWorkInput, PodId,
-    ProjectId, RenamePodInput, RunId, Runtime, RuntimeCommand, RuntimeError, SeatId,
-    SetSeatPodInput, ToolCall, ToolOutcome,
+    ProjectId, RenamePodInput, RenameSeatInput, RunId, Runtime, RuntimeCommand, RuntimeError,
+    SeatId, SetSeatPodInput, ToolCall, ToolOutcome,
 };
 use hull_core::{
     ContentBlock, Message, MessageId, MissionId, ProjectRelativePath, QueueItemId, Role, Scope,
@@ -381,6 +381,13 @@ struct RenamePodArguments {
     name: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RenameSeatArguments {
+    seat: SeatId,
+    name: String,
+}
+
 pub(super) async fn create_pod(
     runtime: &Runtime,
     project: ProjectId,
@@ -503,6 +510,45 @@ pub(super) async fn rename_pod(
     }
 }
 
+pub(super) async fn rename_seat(
+    runtime: &Runtime,
+    project: ProjectId,
+    actor: SeatId,
+    run: RunId,
+    owner: SeatId,
+    call: &ToolCall,
+    cancellation: CancellationToken,
+) -> ToolOutcome {
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Unknown {
+            reason: "seat rename was admitted but did not start".into(),
+        };
+    }
+    let Ok(arguments) = serde_json::from_value::<RenameSeatArguments>(call.arguments().clone())
+    else {
+        return invalid_arguments();
+    };
+    let command_id = CommandId::from_uuid(call.id().as_uuid());
+    let seat = arguments.seat;
+    match runtime
+        .rename_seat_for_lead(
+            RenameSeatInput {
+                command_id,
+                project,
+                seat,
+                name: arguments.name,
+                actor: Actor::Seat(actor),
+            },
+            run,
+            owner,
+        )
+        .await
+    {
+        Ok(_) => success(format!("Renamed seat {seat}.")),
+        Err(error) => command_failure(error),
+    }
+}
+
 fn success(text: String) -> ToolOutcome {
     ToolOutcome::Success {
         content: vec![ContentBlock::Text { text }],
@@ -585,12 +631,13 @@ fn command_failure(error: RuntimeError) -> ToolOutcome {
         {
             ToolOutcome::Error {
                 code: "team_command_rejected".into(),
-                message: "pod command was rejected; read the project roster and correct its inputs"
-                    .into(),
+                message:
+                    "team command was rejected; read the project roster and correct its inputs"
+                        .into(),
             }
         }
         _ => ToolOutcome::Unknown {
-            reason: "pod command outcome is uncertain; read the project roster before retrying"
+            reason: "team command outcome is uncertain; read the project roster before retrying"
                 .into(),
         },
     }

@@ -82,6 +82,7 @@ pub(super) fn validate_tool_backend(
     if let ToolBackend::ProjectCreatePod { project }
     | ToolBackend::ProjectCreateSeat { project }
     | ToolBackend::ProjectRenamePod { project }
+    | ToolBackend::ProjectRenameSeat { project }
     | ToolBackend::ProjectSetSeatPod { project }
     | ToolBackend::ProjectUpdateLeadSeatInstructions { project, .. }
     | ToolBackend::ProjectSetWorkingDirectory { project, .. }
@@ -143,6 +144,7 @@ pub(super) fn validate_tool_backend(
         | ToolBackend::ProjectCreatePod { .. }
         | ToolBackend::ProjectCreateSeat { .. }
         | ToolBackend::ProjectRenamePod { .. }
+        | ToolBackend::ProjectRenameSeat { .. }
         | ToolBackend::ProjectSetSeatPod { .. }
         | ToolBackend::ProjectUpdateLeadSeatInstructions { .. }
         | ToolBackend::ProjectSetWorkingDirectory { .. }

@@ -1,7 +1,8 @@
 use crate::{
     Actor, AdvanceDecisionRouteInput, AnswerDecisionInput, ArtifactRef, AttemptId,
     CancelDecisionInput, CommandId, CreateDecisionInput, CreateMissionInput, CreatePodInput,
-    CreateSliceInput, CreateWorkInput, ProjectId, RenamePodInput, RunId, SetSeatPodInput, TaskId,
+    CreateSliceInput, CreateWorkInput, ProjectId, RenamePodInput, RenameSeatInput, RunId,
+    SetSeatPodInput, TaskId,
 };
 use hull_core::{Message, QueueItemId, Scope, SeatId, SourceRevision, WorkHandoffContext};
 use hull_providers::{ProviderEffort, RouteId};
@@ -39,6 +40,7 @@ pub enum RuntimeCommand {
     },
     CreatePod(CreatePodInput),
     RenamePod(RenamePodInput),
+    RenameSeat(RenameSeatInput),
     SetSeatPod(SetSeatPodInput),
     CreateTask {
         command_id: CommandId,
