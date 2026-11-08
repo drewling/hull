@@ -43,14 +43,22 @@ pub(super) async fn send(
     if super::is_model_request(text) {
         return select_model(runtime, project, seat_id, text).await;
     }
+    let clear =
+        crate::commands::parse_clear_command(text).map_err(|error| CliError(error.to_string()))?;
     let compact = crate::commands::parse_compact_command(text)
         .map_err(|error| CliError(error.to_string()))?;
-    let message = if compact.is_none() {
+    let message = if compact.is_none() && !clear {
         Some(message_for_send(runtime, project, text).await?)
     } else {
         None
     };
     let seat_id = parse_id::<SeatId>(seat_id, "seat")?;
+    if clear {
+        runtime
+            .clear_transcript_context(project, seat_id, CommandId::new())
+            .await?;
+        return Ok(json!({ "seat": seat_id, "cleared": true }));
+    }
     if compact.is_some() {
         runtime
             .reconcile_startup(project, crate::DEFAULT_STARTUP_RECOVERY_LIMIT)

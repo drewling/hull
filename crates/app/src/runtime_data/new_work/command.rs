@@ -277,6 +277,9 @@ impl NewWorkComposer {
                             Ok((_, SeatMessageResult::Compacted)) => format!(
                                 "Project lead context compacted in {project_name}. Your routine request was not sent."
                             ),
+                            Ok((_, SeatMessageResult::Cleared)) => format!(
+                                "Project lead context cleared in {project_name}. Your routine request was not sent."
+                            ),
                             Err(reason) => {
                                 format!("Routine request was not sent to {project_name}: {reason}")
                             }
@@ -301,6 +304,12 @@ impl NewWorkComposer {
                         Ok((_, SeatMessageResult::Compacted)) => {
                             this.status.error = Some(format!(
                                 "Project lead context was compacted in {project_name}; your routine request was not sent. Review the draft and try again."
+                            ));
+                            this.submit_attempted = true;
+                        }
+                        Ok((_, SeatMessageResult::Cleared)) => {
+                            this.status.error = Some(format!(
+                                "Project lead context was cleared in {project_name}; your routine request was not sent. Review the draft and try again."
                             ));
                             this.submit_attempted = true;
                         }

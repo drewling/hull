@@ -1,5 +1,7 @@
 use super::{MAX_FILE_BYTES, compile_relative_glob, glob_sync, grep_sync};
 use std::fs;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 
 #[test]
 fn grep_respects_ignore_files_binary_and_result_modes() {
@@ -85,6 +87,32 @@ fn grep_discloses_oversized_file_instead_of_reporting_no_matches() {
     assert_ne!(output, "No matches.");
 }
 
+#[cfg(unix)]
+#[test]
+fn grep_discloses_unreadable_files_instead_of_reporting_no_matches() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("unreadable.txt");
+    fs::write(&path, "needle\n").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o0)).unwrap();
+
+    let output = grep_sync(
+        temp.path(),
+        None,
+        "needle",
+        None,
+        false,
+        0,
+        "files_with_matches",
+        250,
+    )
+    .unwrap();
+
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(output.contains("Search incomplete"), "got: {output}");
+    assert!(output.contains("matches may be missing"), "got: {output}");
+    assert_ne!(output, "No matches.");
+}
+
 #[test]
 fn grep_counts_matches_past_the_former_per_file_limit() {
     let temp = tempfile::tempdir().unwrap();
@@ -123,6 +151,28 @@ fn project_search_and_glob_finish_after_the_former_scan_ceiling() {
 
     assert_eq!(grep.lines().count(), entries);
     assert_eq!(glob.lines().count(), entries);
+}
+
+#[cfg(unix)]
+#[test]
+fn glob_discloses_unreadable_subdirectories_instead_of_appearing_complete() {
+    let temp = tempfile::tempdir().unwrap();
+    let blocked = temp.path().join("blocked");
+    fs::create_dir(&blocked).unwrap();
+    fs::write(temp.path().join("visible.txt"), "visible").unwrap();
+    fs::write(blocked.join("hidden.txt"), "hidden").unwrap();
+    fs::set_permissions(&blocked, fs::Permissions::from_mode(0o000)).unwrap();
+
+    let output = glob_sync(temp.path(), None, "*.txt", 250).unwrap();
+
+    fs::set_permissions(&blocked, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(output.contains("visible.txt"), "got: {output}");
+    assert!(!output.contains("hidden.txt"), "got: {output}");
+    assert!(output.contains("Glob incomplete"), "got: {output}");
+    assert!(
+        output.contains("matches or ordering may be incomplete"),
+        "got: {output}"
+    );
 }
 
 #[test]
