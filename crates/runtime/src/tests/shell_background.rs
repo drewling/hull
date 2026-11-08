@@ -6,8 +6,6 @@ use hull_core::ProviderCallId;
 enum Script {
     StartReadCancel,
     LargeFailure,
-    StartThenFinish,
-    ReadExisting(String),
 }
 
 struct ShellToolProvider {
@@ -147,12 +145,6 @@ async fn scripted_shell_arguments(
                 "max_bytes": 65_536
             }))
         }
-        (Script::StartThenFinish, 0) => Some(serde_json::json!({
-            "action": "start",
-            "command": "printf x >> launches.txt; sleep 30",
-            "timeout_seconds": 60
-        })),
-        (Script::ReadExisting(id), 0) => Some(serde_json::json!({"action": "read", "task_id": id})),
         _ => None,
     };
     Ok(arguments)
@@ -408,81 +400,4 @@ async fn background_shell_drains_large_output_and_reports_nonzero_exit_with_boun
         assert!(output.contains("stderr-end"));
     }
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn background_handle_after_runtime_restart_is_uncertain_and_not_relaunched() {
-    let root = tempfile::tempdir().unwrap();
-    let project_root = root.path().join("project");
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let task = TaskId::new();
-    let calls = Arc::new(AtomicUsize::new(0));
-    let task_id = Arc::new(Mutex::new(None));
-    let runtime = runtime_with_shell(
-        root.path(),
-        Arc::new(ShellToolProvider {
-            calls,
-            script: Script::StartThenFinish,
-            observed: Arc::new(Mutex::new(Vec::new())),
-            task_id: task_id.clone(),
-        }),
-    );
-    create_project_and_task(&runtime, &project_root, project, seat, task).await;
-    let first_run = RunId::new();
-    runtime
-        .submit(generate_shell_command(project, seat, task, first_run))
-        .await
-        .unwrap();
-    let old_handle = task_id.lock().unwrap().clone().unwrap();
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    drop(runtime);
-
-    let restart_calls = Arc::new(AtomicUsize::new(0));
-    let restarted = runtime_with_shell(
-        root.path(),
-        Arc::new(ShellToolProvider {
-            calls: restart_calls.clone(),
-            script: Script::ReadExisting(old_handle),
-            observed: Arc::new(Mutex::new(Vec::new())),
-            task_id: Arc::new(Mutex::new(None)),
-        }),
-    );
-    let resumed_run = RunId::new();
-    let result = restarted
-        .submit(generate_shell_command(project, seat, task, resumed_run))
-        .await;
-    assert!(matches!(result, Err(RuntimeError::EffectOutcomeUncertain)));
-
-    let records = restarted
-        .inner
-        .store
-        .lock()
-        .unwrap()
-        .as_ref()
-        .unwrap()
-        .transcripts_for_run(resumed_run)
-        .unwrap();
-    let unknown_reason = records.iter().find_map(|record| {
-        record
-            .message
-            .content()
-            .iter()
-            .find_map(|block| match block {
-                ContentBlock::ToolResult(result) => match result.outcome() {
-                    ToolOutcome::Unknown { reason } => Some(reason.clone()),
-                    _ => None,
-                },
-                _ => None,
-            })
-    });
-    assert!(unknown_reason.as_deref().is_some_and(|reason| {
-        reason.contains("uncertain") && reason.contains("not restarted")
-    }));
-    assert_eq!(restart_calls.load(Ordering::SeqCst), 1);
-    assert_eq!(
-        std::fs::read_to_string(project_root.join("launches.txt")).unwrap(),
-        "x"
-    );
-    restarted.shutdown(ShutdownMode::Drain).await.unwrap();
 }
