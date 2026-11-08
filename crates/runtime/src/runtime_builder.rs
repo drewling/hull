@@ -250,7 +250,6 @@ impl Runtime {
                 project_write_admission_gates: AsyncMutex::new(HashMap::new()),
                 project_file_reads: Mutex::new(project_edit::ReadLedger::default()),
                 mcp_sessions,
-                mcp_session_ids: Mutex::new(HashMap::new()),
                 store_workers,
                 active: Mutex::new(HashMap::new()),
                 queued_seat_messages: Mutex::new(HashMap::new()),

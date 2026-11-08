@@ -30,7 +30,6 @@ mod loop_stop;
 mod loop_stop_retry;
 pub use loop_stop_retry::{InterruptedRunDecisionLink, RetryStoppedDecision};
 mod manual_compaction;
-mod mcp_session_counts;
 mod message_helpers;
 mod portable_instruction_update;
 mod presence;
@@ -198,7 +197,6 @@ pub use hull_store::{
 };
 pub use lifecycle::{WakeBackoffPolicy, WakeRetryDecision, decide_wake_retry};
 pub use manual_compaction::CompactContextInput;
-pub use mcp_session_counts::{McpSessionCount, McpSessionId};
 pub use tools::{
     McpRegistrationError, McpServerRegistration, McpTransportConfig, NativeSearchContext,
     ProcessLimits, RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration,
@@ -216,7 +214,7 @@ use hull_core::{
     SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall, ToolCallId,
     ToolOutcome, ToolResult, UsageRecord, UsageRoute, UsageStatus, WakeId,
 };
-use hull_mcp::{McpError, McpSession, SessionKey};
+use hull_mcp::{McpError, McpSession};
 use hull_providers::{
     PRICE_CATALOG_REVISION, ProviderEffort, ProviderRateLimitWindow, calculate_usage_cost,
 };
@@ -448,7 +446,6 @@ struct RuntimeInner {
     project_write_admission_gates: AsyncMutex<HashMap<ProjectId, std::sync::Weak<AsyncMutex<()>>>>,
     project_file_reads: Mutex<project_edit::ReadLedger>,
     mcp_sessions: Vec<Arc<McpSession>>,
-    mcp_session_ids: Mutex<HashMap<SessionKey, mcp_session_counts::McpSessionId>>,
     store_workers: Arc<store_workers::StoreWorkerPool>,
     active: Mutex<HashMap<RunId, ActiveRun>>,
     queued_seat_messages: Mutex<HashMap<SeatControlKey, QueuedSeatMessages>>,
