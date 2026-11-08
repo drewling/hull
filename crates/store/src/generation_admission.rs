@@ -94,79 +94,18 @@ pub struct WakeGenerateAdmission {
     pub expected_source_queue_item: Option<hull_core::QueueItemId>,
 }
 
-/// Optional controls persisted as part of the Generate admission transaction.
-#[derive(Clone, Copy, Debug)]
-pub struct GenerateSeatModelControl<'a> {
-    pub selection: &'a super::SeatModelAdmission,
+/// Optional inputs persisted as part of the Generate admission transaction.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct GenerateAdmissionOptions<'a> {
+    pub selection: Option<&'a super::SeatModelAdmission>,
     pub wake: Option<&'a WakeGenerateAdmission>,
     pub initial_user_turn: Option<&'a Message>,
 }
 
 impl Store {
-    /// Admits a Generate command and applies a pending seat route in the same transaction.
+    /// Atomically admits a Generate command with any applicable route, wake, or initial-turn data.
     ///
-    /// Callers set `selection.apply_pending` to false for a one-command route override.
-    ///
-    /// # Errors
-    /// Returns an error when the selection revision or route pin is stale, the seat or operation
-    /// is invalid, or transactional admission fails.
-    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-    pub fn admit_generate_with_seat_model(
-        &self,
-        command_id: CommandId,
-        run: RunId,
-        attempt: AttemptId,
-        task: TaskId,
-        scope: &Scope,
-        sources: Vec<SourceRevision>,
-        owner: SeatId,
-        control: GenerateSeatModelControl<'_>,
-    ) -> Result<GenerateAdmission, StoreError> {
-        self.admit_generate_inner(
-            command_id,
-            run,
-            attempt,
-            task,
-            scope,
-            sources,
-            owner,
-            control.wake,
-            Some(control.selection),
-            control.initial_user_turn,
-        )
-    }
-
-    /// Admits a seat-message turn and commits its initial transcript with the run.
-    ///
-    /// # Errors
-    /// Returns an error if admission validation or any part of the transaction fails.
-    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-    pub fn admit_seat_message_generate(
-        &self,
-        command_id: CommandId,
-        run: RunId,
-        attempt: AttemptId,
-        task: TaskId,
-        scope: &Scope,
-        sources: Vec<SourceRevision>,
-        owner: SeatId,
-        initial_user_turn: &Message,
-    ) -> Result<GenerateAdmission, StoreError> {
-        self.admit_generate_inner(
-            command_id,
-            run,
-            attempt,
-            task,
-            scope,
-            sources,
-            owner,
-            None,
-            None,
-            Some(initial_user_turn),
-        )
-    }
-
-    /// Atomically admits a provider Generate command, pinning its source for the owning seat.
+    /// A wake and initial user turn cannot be admitted together without a seat-model selection.
     ///
     /// # Errors
     /// Returns a typed validation/database error when the run cannot be admitted.
@@ -180,57 +119,17 @@ impl Store {
         scope: &Scope,
         sources: Vec<SourceRevision>,
         owner: SeatId,
+        options: GenerateAdmissionOptions<'_>,
     ) -> Result<GenerateAdmission, StoreError> {
-        self.admit_generate_inner(
-            command_id, run, attempt, task, scope, sources, owner, None, None, None,
-        )
-    }
+        let GenerateAdmissionOptions {
+            selection,
+            wake,
+            initial_user_turn,
+        } = options;
+        if wake.is_some() && initial_user_turn.is_some() && selection.is_none() {
+            return Err(StoreError::InvalidTransition);
+        }
 
-    /// Admits generation and consumes the wake atomically with the run admission.
-    ///
-    /// # Errors
-    /// Returns an error if the wake, task input pin, project, or automatic admission
-    /// state is stale or ineligible, or persistence fails.
-    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-    pub fn admit_wake_generate(
-        &self,
-        command_id: CommandId,
-        run: RunId,
-        attempt: AttemptId,
-        task: TaskId,
-        scope: &Scope,
-        sources: Vec<SourceRevision>,
-        owner: SeatId,
-        held: &WakeGenerateAdmission,
-    ) -> Result<GenerateAdmission, StoreError> {
-        self.admit_generate_inner(
-            command_id,
-            run,
-            attempt,
-            task,
-            scope,
-            sources,
-            owner,
-            Some(held),
-            None,
-            None,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-    fn admit_generate_inner(
-        &self,
-        command_id: CommandId,
-        run: RunId,
-        attempt: AttemptId,
-        task: TaskId,
-        scope: &Scope,
-        sources: Vec<SourceRevision>,
-        owner: SeatId,
-        wake: Option<&WakeGenerateAdmission>,
-        seat_model_admission: Option<&super::SeatModelAdmission>,
-        initial_user_turn: Option<&Message>,
-    ) -> Result<GenerateAdmission, StoreError> {
         self.with_connection(|connection| {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let project_text: Option<String> = transaction
@@ -317,7 +216,7 @@ impl Store {
             return Err(StoreError::InvalidTransition);
         }
 
-        if let Some(seat_model_admission) = seat_model_admission {
+        if let Some(seat_model_admission) = selection {
             super::seat_model::validate_admission(
                 &transaction,
                 scope.project(),

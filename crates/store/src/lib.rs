@@ -79,9 +79,7 @@ pub use decision::{
     DecisionOutboxPage, DecisionRecord, InterruptedRunDecisionLink, StopRunWithDecisionInput,
 };
 pub(crate) use events::{append_event, append_event_with_scope, current_cursor};
-pub use generation_admission::{
-    GenerateAdmission, GenerateSeatModelControl, WakeGenerateAdmission,
-};
+pub use generation_admission::{GenerateAdmission, GenerateAdmissionOptions, WakeGenerateAdmission};
 pub use host_conversation::{
     HostConversationDraft, HostConversationTurn, HostConversationTurnRecovery,
     HostConversationTurnState, MAX_HOST_CONVERSATION_TEXT_BYTES,
