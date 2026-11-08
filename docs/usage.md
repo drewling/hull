@@ -2,17 +2,14 @@
 
 Hull is alpha software. Screens and workflows are still changing, so treat the details here as a guide to the current build rather than a promise that every path is complete.
 
-## Current V2 status
-
-Some Runtime and Store pieces are implemented, but no V2 slice has passed acceptance. These workflows remain in progress:
-
-- A provider/model change can be queued during a turn for the next turn. Restart, unavailable-route and race paths still need acceptance.
-- Agent-managed teams have early Runtime increments. End-to-end delegation and live sidebar or briefing updates remain open.
-- The planned single operator runs in the app Runtime against the same Store. That path is unfinished, and app restart and next-start settlement are unproven.
-
 ## Everyday app use
 
-Open a project folder and connect a provider before sending work. Press **⌘N** to describe a task, **⌘K** to find seats and actions, and use Inbox to answer questions from seats. The README images are captures from the shared dev app using demo or seeded data, not live model output or real project data. Inbox examples are seeded.
+1. Open a project folder and connect a provider before sending work.
+2. Select the project in the sidebar to see its seats, active work and questions under **Needs you**. Select **Inbox** for questions across your work.
+3. Choose **New work** or press **⌘N**. Describe the task, choose a project and either a seat or **Auto**, then select **Run now** or **Schedule**. Auto picks a seat when the work is accepted. If the composer reports that the model route is unavailable, check the seat's provider and model before sending.
+4. Use **Answer** beside a question when a seat needs your input. Select a seat in the sidebar to inspect its work.
+
+Press **⌘K** to find seats and actions. The README images are captures from the shared dev app using demo or seeded data, not live model output or real project data. Inbox examples are seeded.
 
 ![The command palette showing the Settings action in a fresh app.](../assets/readme/palette.webp)
 
@@ -115,7 +112,7 @@ The `hull` CLI can also read `OPENROUTER_API_KEY`, `EXA_API_KEY` and `TAVILY_API
 
 ## Find actions, commands and skills
 
-Press **⌘K** to open the command palette. Search for a seat, app action, project command or skill, then press Enter to select it. App actions show their keyboard shortcuts in the results.
+Press **⌘K** to open the command palette. Search for a seat, app action, project command or skill, then press Enter to select it. App actions show their keyboard shortcuts in the results. If the palette reports skipped definitions, check your command and skill files.
 
 Project and user prompt commands and skills appear in the same searchable palette. They are also available by slash name in the new-work flow. Selecting a prompt command opens the composer and keeps any text you typed after the command name as its arguments.
 
