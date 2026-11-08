@@ -2,7 +2,7 @@
 
 <!-- impeccable:product-schema 1 -->
 
-A summary of [GOAL.md](GOAL.md), which remains the source of truth.
+A summary of [GOAL.md](GOAL.md) and [GOAL-V2.md](GOAL-V2.md), the product sources of truth. Implementation and acceptance status lives in [missions/](missions/).
 
 ## Platform
 
@@ -26,4 +26,4 @@ Hull brings project work, seat activity, an inbox, scheduling, user preferences,
 
 ## Visual authority
 
-Product conflicts resolve to GOAL.md. UX and screens resolve to [docs/design/ia.md](docs/design/ia.md). The bar is Zed for general chrome and Zeron for agent surfaces. Plain wording, no em dashes.
+Product conflicts resolve to GOAL.md and GOAL-V2.md. UX and screens resolve to [docs/design/ia.md](docs/design/ia.md). The bar is Zed for general chrome and Zeron for agent surfaces. Plain wording, no em dashes.
