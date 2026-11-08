@@ -14,7 +14,6 @@ mod tests;
 pub struct ChatHistorySource {
     input: ArtifactRef,
     input_run: RunId,
-    include_input: bool,
     transcripts: Vec<TranscriptRecord>,
 }
 
@@ -32,8 +31,8 @@ impl ChatHistorySource {
     }
 
     #[must_use]
-    pub fn include_input(&self) -> bool {
-        self.include_input
+    pub fn input_run(&self) -> RunId {
+        self.input_run
     }
 
     #[must_use]
@@ -245,23 +244,7 @@ impl Store {
             let source_run = parse_id::<RunId>(&run_id)?;
             let source_attempt = parse_id::<AttemptId>(&attempt_id)?;
             let source_attempt_route = serde_json::from_str(&route_json)?;
-            let mut transcript_records = load_transcripts(&transaction, source_run)?;
-            let (runs, boundaries) = load_transcript_clear_context(&transaction, project, seat)?;
-            if let Some(boundary) = boundaries.last() {
-                let Some(boundary_run_index) = runs.iter().position(|run| *run == boundary.run)
-                else {
-                    return Err(StoreError::MalformedRecord);
-                };
-                transcript_records.retain(|record| {
-                    runs.iter()
-                        .position(|run| *run == record.run)
-                        .is_some_and(|run_index| {
-                            run_index > boundary_run_index
-                                || (run_index == boundary_run_index
-                                    && record.sequence > boundary.sequence)
-                        })
-                });
-            }
+            let transcript_records = load_transcripts(&transaction, source_run)?;
             let chat_history_sources = load_completed_chat_history_sources(&transaction, project, seat)?;
             transaction.commit()?;
             Ok(ManualCompactionSource {
@@ -376,29 +359,7 @@ fn load_completed_chat_history_sources(
             sources.push(ChatHistorySource {
                 input: serde_json::from_str(&artifact_json).map_err(StoreError::from)?,
                 input_run: run,
-                include_input: true,
                 transcripts,
-            });
-        }
-    }
-    let (runs, boundaries) = load_transcript_clear_context(transaction, project, seat)?;
-    if let Some(boundary) = boundaries.last() {
-        let Some(boundary_run_index) = runs.iter().position(|run| *run == boundary.run) else {
-            return Err(StoreError::MalformedRecord);
-        };
-        for source in &mut sources {
-            source.include_input = runs
-                .iter()
-                .position(|run| *run == source.input_run)
-                .is_some_and(|run_index| run_index > boundary_run_index);
-            source.transcripts.retain(|record| {
-                runs.iter()
-                    .position(|run| *run == record.run)
-                    .is_some_and(|run_index| {
-                        run_index > boundary_run_index
-                            || (run_index == boundary_run_index
-                                && record.sequence > boundary.sequence)
-                    })
             });
         }
     }

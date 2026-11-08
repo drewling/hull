@@ -91,9 +91,8 @@ impl SeatView {
                 self.discard_pending_sent_draft(run);
                 self.composer_notice =
                     Some("Context cleared. Transcript history and work are unchanged.".to_owned());
-                let _ = self
-                    .transcript
-                    .update(cx, |transcript, cx| transcript.reload_history(cx));
+                self.transcript
+                    .update(cx, super::super::transcript::TranscriptView::reload_history);
             }
             Err(error) => {
                 self.discard_pending_sent_draft(run);

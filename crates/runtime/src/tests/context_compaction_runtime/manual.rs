@@ -2,7 +2,7 @@ use super::*;
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
-async fn explicit_compaction_saves_summary_and_projects_transcript_history() {
+async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
     let root = tempfile::tempdir().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
     let observed_requests = Arc::new(Mutex::new(Vec::new()));
@@ -399,5 +399,24 @@ async fn explicit_compaction_saves_summary_and_projects_transcript_history() {
             }
         }
     }
+    let durable_transcript = runtime.load_transcript_history(run).await.unwrap();
+    assert!(
+        runtime
+            .clear_transcript_context(project, seat, CommandId::new())
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(
+        runtime
+            .load_completed_chat_history(project, seat, task)
+            .await
+            .unwrap(),
+        Vec::new()
+    );
+    assert_eq!(
+        runtime.load_transcript_history(run).await.unwrap(),
+        durable_transcript
+    );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

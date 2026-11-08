@@ -53,6 +53,12 @@ pub(super) async fn send(
         None
     };
     let seat_id = parse_id::<SeatId>(seat_id, "seat")?;
+    if clear {
+        runtime
+            .clear_transcript_context(project, seat_id, CommandId::new())
+            .await?;
+        return Ok(json!({ "seat": seat_id, "cleared": true }));
+    }
     if compact.is_some() {
         runtime
             .reconcile_startup(project, crate::DEFAULT_STARTUP_RECOVERY_LIMIT)
@@ -65,12 +71,6 @@ pub(super) async fn send(
         .find(|seat| seat.seat == seat_id)
         .ok_or_else(|| CliError("seat was not found in this project".into()))?;
     let now = Timestamp::now();
-    if clear {
-        runtime
-            .clear_transcript_context(project, seat_id, CommandId::new())
-            .await?;
-        return Ok(json!({ "seat": seat_id, "cleared": true }));
-    }
     let human_control = runtime
         .human_control_lease(project, seat_id, now)
         .await?
