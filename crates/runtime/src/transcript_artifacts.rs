@@ -74,16 +74,18 @@ impl Runtime {
             .await
     }
 
-    pub(super) async fn write_message_artifact(
+    pub(super) async fn write_work_evidence_artifact(
         &self,
         project: ProjectId,
         run: RunId,
-        sequence: u64,
         message: &Message,
     ) -> Result<ArtifactRef, RuntimeError> {
         let bytes = serde_json::to_vec(message).map_err(artifact_write_cause)?;
-        let path = ProjectRelativePath::new(format!("{project}/transcripts/{run}-{sequence}.json"))
-            .map_err(artifact_write_cause)?;
+        let path = ProjectRelativePath::new(format!(
+            "{project}/work-evidence/{run}-{}.json",
+            message.id()
+        ))
+        .map_err(artifact_write_cause)?;
         let full_path = self.inner.artifact_root.join(path.as_str());
         let content_hash = ContentHash::sha256(&bytes);
         tokio::task::spawn_blocking(move || write_artifact(&full_path, &bytes))

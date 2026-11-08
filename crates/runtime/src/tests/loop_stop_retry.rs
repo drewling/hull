@@ -70,9 +70,7 @@ async fn stale_decision_retry_is_rejected_before_provider_dispatch() {
     ));
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 
-    let command_id = request.command_id;
-    let receipt = runtime.retry_stopped_decision(request).await.unwrap();
-    assert_eq!(receipt.command_id, command_id);
+    runtime.retry_stopped_decision(request).await.unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

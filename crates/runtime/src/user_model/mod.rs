@@ -94,9 +94,10 @@ impl crate::Runtime {
     pub async fn correct_user_model(
         &self,
         input: CorrectUserModelEvidenceInput,
-    ) -> Result<hull_store::CommitReceipt, crate::RuntimeError> {
+    ) -> Result<(), crate::RuntimeError> {
         self.store_call(move |store| store.correct_user_model_evidence(input))
             .await
+            .map(|_| ())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -239,9 +240,10 @@ impl crate::Runtime {
     pub async fn register_user_behavior_source(
         &self,
         input: RegisterModelSourceInput,
-    ) -> Result<hull_store::CommitReceipt, crate::RuntimeError> {
+    ) -> Result<(), crate::RuntimeError> {
         self.store_call(move |store| store.register_model_source(input))
             .await
+            .map(|_| ())
     }
 
     /// Reads the durable cursor for one registered project/model/source consumer.
@@ -325,7 +327,7 @@ impl crate::Runtime {
         scope: ModelScope,
         expected_state: hull_core::ModelStateRevision,
         controls: LearningControls,
-    ) -> Result<hull_store::CommitReceipt, crate::RuntimeError> {
+    ) -> Result<(), crate::RuntimeError> {
         self.store_call(move |store| {
             store.set_learning_controls(SetLearningControlsInput {
                 command_id,
@@ -337,6 +339,7 @@ impl crate::Runtime {
             })
         })
         .await
+        .map(|_| ())
     }
 
     /// Forgets one source and immediately removes its evidence and dependent model revisions.
@@ -350,9 +353,10 @@ impl crate::Runtime {
     pub async fn remove_user_model_source(
         &self,
         input: RemoveModelSourceInput,
-    ) -> Result<hull_store::CommitReceipt, crate::RuntimeError> {
+    ) -> Result<(), crate::RuntimeError> {
         self.store_call(move |store| store.remove_model_source(input))
             .await
+            .map(|_| ())
     }
 }
 

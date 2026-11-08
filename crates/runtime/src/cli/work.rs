@@ -363,8 +363,11 @@ async fn complete_created_work(
         return Ok(work_obligations_status(&snapshot.obligations));
     }
 
-    let (_, _, evidence) =
+    let (_, _, message) =
         super::transcript::pipe_assistant_transcript(runtime, project, run).await?;
+    let evidence = runtime
+        .write_work_evidence_artifact(project, run, &message)
+        .await?;
     runtime
         .submit(RuntimeCommand::CompleteWorkWithEvidence {
             command_id: hull_core::CommandId::new(),

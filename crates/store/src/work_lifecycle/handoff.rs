@@ -4,8 +4,7 @@ use super::{
     Actor, AggregateId, CommandId, CommitReceipt, DomainEvent, HandoffQueueRow, ProjectId,
     QueueItemCloseReason, QueueItemId, SeatId, Store, StoreError, TaskId, Transaction,
     TransactionBehavior, WakeId, append_event, next_aggregate_version, params, parse_id,
-    payload_hash, replay_receipt, save_receipt, task_event_scope,
-    validate_handoff_target_membership,
+    task_event_scope, validate_handoff_target_membership,
 };
 
 fn validate_handoff_evidence(
@@ -33,8 +32,8 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns an error if the command conflicts with an earlier receipt, the owner is
-    /// invalid, the source is not active, recovery has closed admission, or persistence fails.
+    /// Returns an error if the owner is invalid, the source is not active, recovery has closed
+    /// admission, or persistence fails.
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub fn handoff(
         &self,
@@ -46,43 +45,6 @@ impl Store {
         to_owner: SeatId,
         owner: SeatId,
     ) -> Result<CommitReceipt, StoreError> {
-        if source == successor {
-            return Err(StoreError::SelfHandoff);
-        }
-        if from_owner == to_owner {
-            return Err(StoreError::SameOwnerHandoff);
-        }
-        if owner != from_owner {
-            return Err(StoreError::WrongOwner);
-        }
-        let payload_hash = payload_hash(
-            "handoff",
-            &(task, source, successor, from_owner, to_owner, owner),
-        )?;
-        let (_, replay) = self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            let scope_row: Option<(String, String)> = transaction
-                .query_row(
-                    "SELECT t.project_id, q.task_id FROM queue_items q JOIN tasks t ON t.id=q.task_id WHERE q.id=?1",
-                    [source.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()?;
-            let Some((project_text, task_text)) = scope_row else {
-                return Err(StoreError::QueueItemNotFound);
-            };
-            let project = parse_id::<ProjectId>(&project_text)?;
-            if parse_id::<TaskId>(&task_text)? != task {
-                return Err(StoreError::TaskNotFound);
-            }
-            let replay = replay_receipt(&transaction, command_id, &payload_hash)?;
-            transaction.commit()?;
-            Ok((project, replay))
-        })?;
-        if let Some(receipt) = replay {
-            return Ok(receipt);
-        }
         self.handoff_inner(
             command_id, task, source, successor, from_owner, to_owner, owner, None,
         )
@@ -112,42 +74,6 @@ impl Store {
         context
             .validate()
             .map_err(|_| StoreError::InvalidHandoffContext)?;
-        let payload_hash = payload_hash(
-            "handoff",
-            &(
-                task,
-                source,
-                successor,
-                from_owner,
-                to_owner,
-                owner,
-                Some(context),
-            ),
-        )?;
-        let (_, replay) = self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            let row: Option<(String, String)> = transaction
-                .query_row(
-                    "SELECT t.project_id,q.task_id FROM queue_items q JOIN tasks t ON t.id=q.task_id WHERE q.id=?1",
-                    [source.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()?;
-            let Some((project_text, task_text)) = row else {
-                return Err(StoreError::QueueItemNotFound);
-            };
-            let project = parse_id::<ProjectId>(&project_text)?;
-            if parse_id::<TaskId>(&task_text)? != task {
-                return Err(StoreError::TaskNotFound);
-            }
-            let replay = replay_receipt(&transaction, command_id, &payload_hash)?;
-            transaction.commit()?;
-            Ok((project, replay))
-        })?;
-        if let Some(receipt) = replay {
-            return Ok(receipt);
-        }
         self.handoff_inner(
             command_id,
             task,
@@ -182,24 +108,6 @@ impl Store {
             return Err(StoreError::WrongOwner);
         }
         let wake = WakeId::new();
-        let payload_hash = match context {
-            Some(context) => payload_hash(
-                "handoff",
-                &(
-                    task,
-                    source,
-                    successor,
-                    from_owner,
-                    to_owner,
-                    owner,
-                    Some(context),
-                ),
-            )?,
-            None => payload_hash(
-                "handoff",
-                &(task, source, successor, from_owner, to_owner, owner),
-            )?,
-        };
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let scope_row: Option<(String, String)> = transaction
@@ -215,10 +123,6 @@ impl Store {
             let _project = parse_id::<ProjectId>(&project_text)?;
             if parse_id::<TaskId>(&task_text)? != task {
                 return Err(StoreError::TaskNotFound);
-            }
-            // Receipt identity is checked before source state so retries remain valid after commit.
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
-                return Ok(receipt);
             }
             let row: Option<HandoffQueueRow> = transaction
                 .query_row(
@@ -329,7 +233,6 @@ impl Store {
                 task: Some(task),
                 queue_item: Some(successor),
             };
-            save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })

@@ -1,4 +1,4 @@
-use hull_core::{ArtifactRef, CommandId, ContentHash, QueueItemId, SeatId, TaskId};
+use hull_core::{CommandId, ContentHash};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -17,32 +17,6 @@ pub(super) fn payload_hash<T: Serialize>(
 ) -> Result<ContentHash, StoreError> {
     let encoded = serde_json::to_vec(&CommandPayload { kind, data })?;
     Ok(ContentHash::sha256(&encoded))
-}
-
-pub(super) fn attach_work_evidence_payload_hash(
-    task: TaskId,
-    item: QueueItemId,
-    expected_work_revision: u64,
-    owner: SeatId,
-    artifact: &ArtifactRef,
-) -> Result<ContentHash, StoreError> {
-    payload_hash(
-        "attach_work_evidence",
-        &(task, item, expected_work_revision, owner, artifact),
-    )
-}
-
-pub(super) fn complete_work_with_evidence_payload_hash(
-    task: TaskId,
-    item: QueueItemId,
-    expected_work_revision: u64,
-    owner: SeatId,
-    evidence: &[ArtifactRef],
-) -> Result<ContentHash, StoreError> {
-    payload_hash(
-        "complete_work_with_evidence",
-        &(task, item, expected_work_revision, owner, evidence),
-    )
 }
 
 pub(super) fn replay_receipt<T: DeserializeOwned>(
