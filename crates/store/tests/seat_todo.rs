@@ -270,7 +270,7 @@ fn seat_todo_plan_survives_reopen_and_rejects_a_stale_retry() {
     assert_eq!(later.plan.revision, 2);
 
     assert!(matches!(
-        replace(&fixture, command, 0, content),
+        replace(&fixture, CommandId::new(), 0, content),
         Err(StoreError::RevisionConflict)
     ));
     drop(fixture.store);
