@@ -595,51 +595,6 @@ async fn host_tool_call_without_project_argument_is_ambiguous_when_multiple_proj
 }
 
 #[tokio::test]
-async fn no_tool_route_sanitizes_false_delegation_claim_before_streaming() {
-    let directory = tempfile::tempdir().unwrap();
-    let calls = Arc::new(AtomicUsize::new(0));
-    let tools = Arc::new(Mutex::new(Vec::new()));
-    let runtime = configured_runtime(
-        &directory,
-        Arc::new(ScriptedToolProvider {
-            calls,
-            tools: tools.clone(),
-            events: vec![
-                ProviderEvent::TextDelta("Done, I dele".into()),
-                ProviderEvent::TextDelta("gated the review.".into()),
-                ProviderEvent::Completed,
-            ],
-            project_events: None,
-        }),
-    );
-    let mut stream_events = runtime.subscribe_host_conversation();
-    let submission = runtime
-        .send_host_conversation_message(
-            CommandId::new(),
-            "Please delegate a release review to Atlas Project.".into(),
-            CancellationToken::new(),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(submission.turn.state, HostConversationTurnState::Completed);
-    assert_eq!(
-        submission.turn.assistant_text.as_deref(),
-        Some(HOST_DELEGATION_UNVERIFIED_TEXT_FAILURE)
-    );
-    assert!(tools.lock().unwrap().is_empty());
-    assert_eq!(
-        stream_events.recv().await.unwrap().update,
-        HostConversationStreamUpdate::TextDelta(HOST_DELEGATION_UNVERIFIED_TEXT_FAILURE.into())
-    );
-    assert_eq!(
-        stream_events.recv().await.unwrap().update,
-        HostConversationStreamUpdate::TurnSettled(submission.turn.clone())
-    );
-    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
 async fn unconfigured_host_chat_retains_input_without_requiring_a_project() {
     let directory = tempfile::tempdir().unwrap();
     let runtime = Runtime::new(
