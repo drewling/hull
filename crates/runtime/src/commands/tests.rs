@@ -397,7 +397,7 @@ fn malformed_quotes_missing_arguments_and_escaping_context_files_fail_closed() {
     let missing = registry.parse("/triage only-one").unwrap().unwrap();
     assert_eq!(
         registry.expand(&missing, Some(&project)),
-        Err(CommandError::InvalidArguments)
+        Err(CommandError::MissingArgument(2))
     );
     write(
         &project,
