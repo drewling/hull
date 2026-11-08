@@ -1,6 +1,6 @@
 # Progress: Autonomy
 
-State: in progress. The [one-switch autonomy contract](../../../../docs/architecture/autonomy.md) remains authoritative.
+State: in progress. The one-switch direction is recorded in this SPEC and GOAL-V2.md.
 
 ## Acceptance gaps
 
