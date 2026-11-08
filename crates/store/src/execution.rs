@@ -297,26 +297,6 @@ impl Store {
         route: AttemptRouteSnapshot,
         owner: SeatId,
     ) -> Result<CommitReceipt, StoreError> {
-        self.start_attempt_with_initial_dispatch_certainty(
-            command_id,
-            run,
-            attempt,
-            &route,
-            owner,
-            Some("not_dispatched"),
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn start_attempt_with_initial_dispatch_certainty(
-        &self,
-        command_id: CommandId,
-        run: RunId,
-        attempt: AttemptId,
-        route: &AttemptRouteSnapshot,
-        owner: SeatId,
-        initial_dispatch_certainty: Option<&'static str>,
-    ) -> Result<CommitReceipt, StoreError> {
         self.ensure_run_exists(run)?;
         self.with_connection(|connection| {
             let transaction =
@@ -329,7 +309,7 @@ impl Store {
                 route,
                 AttemptAdmission {
                     owner,
-                    initial_dispatch_certainty,
+                    initial_dispatch_certainty: "not_dispatched",
                 },
             )?;
             transaction.commit()?;

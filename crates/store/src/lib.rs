@@ -648,7 +648,7 @@ pub enum WakeState {
 #[derive(Clone, Copy)]
 struct AttemptAdmission {
     owner: SeatId,
-    initial_dispatch_certainty: Option<&'static str>,
+    initial_dispatch_certainty: &'static str,
 }
 
 impl Store {
