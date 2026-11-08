@@ -19,3 +19,4 @@ Status: active.
 - [x] Remove dead seat-generation comparisons from shell project-event and render invalidation (core-impl-3). [Slice 14 SPEC](SPEC.md).
 - [x] Completed-outcome landing (SPEC #50): removed the unused completion command ID left after receipt lookup removal; preserved outcome binding, atomic admission, dispatch tracking, and no-dispatch replay (core-impl-2, 2026-11-08).
 - [x] Area 21: removed reopened internal `AttemptRecord` sequence assertions from transient provider fallback coverage while retaining fallback, completed-run status, and persisted provider usage and cost (core-impl-3, 2026-11-08). [SPEC](SPEC.md).
+- Area 9 eligibility follow-through (#2374): removed New Work's App-side default-route preflight gates and their gate-only test. Submit now reaches Runtime route validation, which still reports missing routes and credentials; empty-task and model-picker validation remain. Hosted CI pending; no local Cargo commands. Area 9 remains open.
