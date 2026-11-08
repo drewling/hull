@@ -2,7 +2,7 @@
 
 **Job:** "What happened while I was gone?" (ia.md, Away briefing). Read it once, open anything that needs me, press Done.
 
-**Behaviour is decided elsewhere.** `docs/architecture/autonomy.md` owns when it opens, the one-shot rule, dismissal, reopen, the "{count} shown" rule and the wording of the empty, no-interval and failed-read lines. This file only says how the screen looks. Target, not evidence that it ships.
+**Behaviour is decided elsewhere.** The [Slice 07 SPEC](../../../missions/hull-v1/slices/07-autonomy/SPEC.md) and [PROGRESS](../../../missions/hull-v1/slices/07-autonomy/PROGRESS.md) own when the briefing opens, dismissal and reopen. This file specifies its presentation. Target, not evidence that it ships.
 
 **Closest references.** [plane-project-overview](../references/plane-project-overview.jpg) and [mercury-setup-checklist](../references/mercury-setup-checklist.jpg) (ia.md), and the existing Inbox list for rows. Hull's own Inbox row, `theme.list_row`, `error_state`, `loading_state` and `empty_state` in `components/list_state.rs` are the pieces to use. No reference app has a "while you were away" page, so this follows Hull's list screens.
 

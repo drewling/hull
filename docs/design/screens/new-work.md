@@ -1,6 +1,6 @@
 # New Work: mission mode
 
-Proposed, not implemented. User job: "Give work to a project without ceremony", now including "start a mission and say whether its plan is known." Contract: `docs/architecture/routine-scheduler.md`, "Proposed mission modes" (design-architect `mission-routines-contract-20261030`). Production mission creation is CLI and Runtime only today, so the App toggle is new work, not a shipped screen.
+Proposed, not implemented. User job: "Give work to a project without ceremony", now including "start a mission and say whether its plan is known." Mission modes are defined in the [Slice 05 SPEC](../../../missions/hull-v1/slices/05-doing-the-work/SPEC.md). Production mission creation is CLI and Runtime only today, so the App toggle is new work, not a shipped screen.
 
 ## The control
 

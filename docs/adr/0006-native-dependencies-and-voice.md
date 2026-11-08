@@ -54,4 +54,4 @@ Reject interpreting a Rust wrapper as proof the entire build is Rust. Also rejec
 
 ## Acceptance
 
-Architecture review confirms this interpretation matches GOAL.md and the recorded project decision. Slice 08 audits engine and weights separately and measures cold/warm latency, memory/energy, representative-language/noise accuracy, cancellation and denied/no-device/device-change behavior. Verify no silent cloud fallback or automatic submission and no stale temporary audio. [Validation mapping](../architecture/validation.md).
+Architecture review confirms this interpretation matches GOAL.md and the recorded project decision. Slice 08 audits engine and weights separately and measures cold/warm latency, memory/energy, representative-language/noise accuracy, cancellation and denied/no-device/device-change behavior. Verify no silent cloud fallback or automatic submission and no stale temporary audio.
