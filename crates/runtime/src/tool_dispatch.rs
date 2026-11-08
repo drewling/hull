@@ -1,7 +1,7 @@
 mod mcp;
 mod validation;
 
-use super::bounded_process::{ProcessRunConfig, run_bounded_process};
+use super::bounded_process::{ProcessRunConfig, run_bounded_process_with_output};
 use super::hook_runtime::{PreToolUseRejection, PreToolUseRetryState};
 use super::project_shell::validate_project_shell_arguments;
 use super::{
@@ -814,7 +814,7 @@ impl Runtime {
             max_output_bytes,
         } = &registration.backend
         {
-            run_bounded_process(
+            run_bounded_process_with_output(
                 ProcessRunConfig {
                     project: *project,
                     root: root.clone(),
@@ -834,6 +834,7 @@ impl Runtime {
                 },
                 context,
                 cancellation.clone(),
+                None,
             )
             .await
         } else if let ToolBackend::Mcp {
