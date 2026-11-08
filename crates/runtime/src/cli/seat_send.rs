@@ -286,7 +286,7 @@ pub(super) async fn send(
             .await
             .map_err(|error| generation_cli_error(error, task, seat_id))?;
     }
-    Ok(json!({ "seat": seat_id, "task": task, "run": run, "held": false, "completed": true }))
+    Ok(json!({ "seat": seat_id, "task": task, "run": run, "completed": true }))
 }
 
 async fn select_model(
