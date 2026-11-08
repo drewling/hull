@@ -1,6 +1,6 @@
 use hull_core::{
-    Actor, CommandId, ContentHash, ControlHolderId, DeliveryGuardState, DeliveryPolicy,
-    EventCursor, ExecutionState, Message, ProjectId, QuiescenceState, Role, RunId,
+    Actor, CommandId, ContentBlock, ContentHash, ControlHolderId, DeliveryGuardState,
+    DeliveryPolicy, EventCursor, ExecutionState, Message, ProjectId, QuiescenceState, Role, RunId,
     SeatControlOutcome, SeatId, SeatViewSnapshot, TaskId, Timestamp, TranscriptCursor,
     TranscriptPage, ViewAvailability,
 };
@@ -411,6 +411,47 @@ impl Runtime {
             .store_call(move |store| store.transcript_page(project, run, after, limit, max_bytes))
             .await?;
         Ok(transcript_content_page_from_store(page))
+    }
+
+    /// Reads the last non-empty assistant text from a run using bounded transcript pages.
+    ///
+    /// # Errors
+    /// Returns a Runtime or Store error if any transcript page cannot be loaded.
+    pub(crate) async fn final_assistant_text(
+        &self,
+        project: ProjectId,
+        run: RunId,
+    ) -> Result<Option<String>, RuntimeError> {
+        let mut after: Option<TranscriptCursor> = None;
+        let mut final_text = None;
+        loop {
+            let page = self
+                .transcript_content_page(project, run, after, 100, 64 * 1024)
+                .await?;
+            for block in page.blocks {
+                if block.message.role() != Role::Assistant {
+                    continue;
+                }
+                let text = block
+                    .message
+                    .content()
+                    .iter()
+                    .filter_map(|content| match content {
+                        ContentBlock::Text { text } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("");
+                if !text.trim().is_empty() {
+                    final_text = Some(text);
+                }
+            }
+            match page.next_cursor {
+                Some(next) => after = Some(next),
+                None => break,
+            }
+        }
+        Ok(final_text.filter(|text: &String| !text.trim().is_empty()))
     }
 
     /// Reads the complete durable project seat view without waking seats.
