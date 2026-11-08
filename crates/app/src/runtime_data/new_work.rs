@@ -516,7 +516,7 @@ impl NewWorkComposer {
         draft.command_instruction = None;
         let cursor_position = Position {
             line: 0,
-            character: command_text.chars().count() as u32,
+            character: u32::try_from(command_text.chars().count()).unwrap_or(u32::MAX),
         };
         self.editor.update(cx, |editor, cx| {
             editor.set_value(command_text, window, cx);
