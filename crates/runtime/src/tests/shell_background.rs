@@ -6,6 +6,7 @@ use hull_core::ProviderCallId;
 enum Script {
     StartReadCancel,
     LargeFailure,
+    ForegroundOutputLimit,
 }
 
 struct ShellToolProvider {
@@ -145,6 +146,11 @@ async fn scripted_shell_arguments(
                 "max_bytes": 65_536
             }))
         }
+        (Script::ForegroundOutputLimit, 0) => Some(serde_json::json!({
+            "action": "run",
+            "command": "head -c 100000 /dev/zero | tr '\\000' x; printf 'stderr-tail' >&2",
+            "timeout_seconds": 60
+        })),
         _ => None,
     };
     Ok(arguments)
@@ -357,6 +363,44 @@ async fn background_shell_queues_beyond_active_capacity_and_cancels_by_task_id()
     }
     shell_tasks.finish_run(blocker_run).await;
     drop(blockers);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn foreground_shell_output_limit_reports_captured_partial_streams() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    let runtime = runtime_with_shell(
+        root.path(),
+        Arc::new(ShellToolProvider {
+            calls: calls.clone(),
+            script: Script::ForegroundOutputLimit,
+            observed: observed.clone(),
+            task_id: Arc::new(Mutex::new(None)),
+        }),
+    );
+    create_project_and_task(&runtime, &project_root, project, seat, task).await;
+    runtime
+        .submit(generate_shell_command(project, seat, task, RunId::new()))
+        .await
+        .unwrap();
+
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    {
+        let observed = observed.lock().unwrap();
+        let Some(ToolOutcome::Error { code, message }) = observed.first() else {
+            panic!("oversized foreground shell output should return an error");
+        };
+        assert_eq!(code, "process_output_limit");
+        assert!(message.contains("captured output is partial"));
+        assert!(message.contains("stdout truncated: true"));
+        assert!(message.contains("stderr-tail"));
+    }
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

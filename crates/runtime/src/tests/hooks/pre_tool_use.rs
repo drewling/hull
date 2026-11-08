@@ -82,9 +82,7 @@ fn timed_out_pre_tool_use_failures(transcript: &[Message]) -> Vec<String> {
         .filter_map(|block| match block {
             ContentBlock::ToolResult(result) => match result.outcome() {
                 ToolOutcome::Error { code, message }
-                    if code == "hook_failed"
-                        && message.contains("timed out after 1s")
-                        && message.contains("provider was not dispatched") =>
+                    if code == "hook_failed" && message.contains("timed out after 1s") =>
                 {
                     Some(message.clone())
                 }
@@ -112,7 +110,7 @@ async fn pre_tool_timeout_retry_suppresses_only_identical_request_and_config() {
                     "hooks": [{
                         "type": "command",
                         "command": format!(
-                            "cat >/dev/null; printf {label} >> '{escaped_marker}'; sleep 3"
+                            "cat >/dev/null; printf {label} >> '{escaped_marker}'; printf 'partial output'; sleep 3"
                         ),
                         "timeout": 1
                     }]
@@ -170,6 +168,11 @@ async fn pre_tool_timeout_retry_suppresses_only_identical_request_and_config() {
     );
     let messages = timed_out_pre_tool_use_failures(&transcript);
     assert_eq!(messages.len(), 4);
+    assert!(
+        messages
+            .iter()
+            .all(|message| message.ends_with("; tool was not dispatched"))
+    );
     assert_ne!(messages[0], messages[1], "the changed hook config must run");
     assert_eq!(
         messages[2], messages[3],

@@ -711,6 +711,16 @@ impl Runtime {
             team_composition::list_project_seats(self, *project, &call, cancellation.clone()).await
         } else if let ToolBackend::ProjectListActiveWork { project } = &registration.backend {
             team_composition::list_project_active_work(self, *project, cancellation.clone()).await
+        } else if let ToolBackend::ProjectReadTaskResult { project } = &registration.backend {
+            team_composition::read_project_task_result(
+                self,
+                *project,
+                context.owner,
+                context.run,
+                &call,
+                cancellation.clone(),
+            )
+            .await
         } else if let ToolBackend::ProjectListMissions { project } = &registration.backend {
             team_composition::list_project_missions(self, *project, cancellation.clone()).await
         } else if let ToolBackend::ProjectCreateMission { project } = &registration.backend {

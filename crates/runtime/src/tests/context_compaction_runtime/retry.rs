@@ -67,6 +67,7 @@ async fn context_window_rejection_after_tool_dispatch_does_not_replay_or_compact
             observed_requests: observed_requests.clone(),
             options: CompactionProviderOptions {
                 context_window_call: Some(1),
+                transient_summary_call: None,
                 fixed_input_tokens: Some(100),
                 context_window_after_tool_start: false,
                 saved_plan: None,
@@ -154,6 +155,7 @@ async fn context_window_rejection_after_partial_tool_start_does_not_retry() {
             observed_requests: observed_requests.clone(),
             options: CompactionProviderOptions {
                 context_window_call: Some(0),
+                transient_summary_call: None,
                 fixed_input_tokens: Some(100),
                 context_window_after_tool_start: true,
                 saved_plan: None,

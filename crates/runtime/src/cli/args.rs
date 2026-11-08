@@ -318,6 +318,7 @@ pub fn is_usage_error(message: &str) -> bool {
         || message.starts_with("unexpected argument '")
         || message.starts_with("missing value for '--idle-after-seconds'")
         || message.starts_with("invalid value '") && message.contains("for '--idle-after-seconds'")
+        || message.starts_with("turn-limit must be a positive integer")
         || message.starts_with("Usage: hull auth ")
         || message.starts_with("missing provider for `hull auth ")
 }
