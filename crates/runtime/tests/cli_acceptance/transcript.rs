@@ -402,6 +402,188 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
 }
 
 #[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "This proves the public CLI cursor round-trip across a real page boundary."
+)]
+async fn transcript_cli_cursor_resumes_after_the_returned_page_without_duplicates() {
+    let directory = TempDir::new().unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
+    let runtime = Runtime::new(
+        store.clone(),
+        directory.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "Transcript CLI pagination".into(),
+            root: None,
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat,
+            name: "Builder".into(),
+            role: "implementer".into(),
+        })
+        .await
+        .unwrap();
+
+    let task = TaskId::new();
+    let run = RunId::new();
+    let attempt = AttemptId::new();
+    let source_revision = SourceRevision::new(
+        ProjectRelativePath::new("instructions.md").unwrap(),
+        ContentHash::sha256(b"CLI transcript pagination fixture"),
+    );
+    store
+        .create_task(
+            CommandId::new(),
+            project,
+            task,
+            "Transcript pagination",
+            QueueItemId::new(),
+            seat,
+        )
+        .unwrap();
+    store
+        .begin_run(hull_core::RunContext::new(
+            run,
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            vec![source_revision.clone()],
+        ))
+        .unwrap();
+    store
+        .start_attempt(
+            run,
+            attempt,
+            hull_core::AttemptRouteSnapshot {
+                provider: "fixture".into(),
+                route: "fixture-route".into(),
+                model: "fixture-model".into(),
+                source_revision,
+                credential_ref: None,
+            },
+            None,
+        )
+        .unwrap();
+    for sequence in 0..=100 {
+        store
+            .append_transcript(
+                run,
+                attempt,
+                Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: format!("transcript message {sequence}"),
+                    }],
+                ),
+            )
+            .unwrap();
+    }
+    let seat_argument = serde_json::to_value(seat)
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let first_command = parse_args(&[
+        "seat".into(),
+        seat_argument.clone(),
+        "transcript".into(),
+        "--json".into(),
+    ])
+    .unwrap();
+    let first = cli::execute(
+        &runtime,
+        project,
+        &directory.path().join("artifacts"),
+        &first_command.command,
+    )
+    .await
+    .unwrap();
+    let first_messages = first["messages"].as_array().unwrap();
+    assert_eq!(first_messages.len(), 100);
+    assert_eq!(first_messages.first().unwrap()["sequence"], 0);
+    assert_eq!(first_messages.last().unwrap()["sequence"], 99);
+    assert!(first["has_more"].as_bool().unwrap());
+    assert!(!first["complete"].as_bool().unwrap());
+    assert_eq!(first["high_water_sequence"], 100);
+
+    store
+        .append_transcript(
+            run,
+            attempt,
+            Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "transcript message 101".into(),
+                }],
+            ),
+        )
+        .unwrap();
+    let cursor_argument = serde_json::to_string(&first["next_cursor"]).unwrap();
+    let second_command = parse_args(&[
+        "seat".into(),
+        seat_argument,
+        "transcript".into(),
+        "--cursor".into(),
+        cursor_argument,
+        "--json".into(),
+    ])
+    .unwrap();
+    let second = cli::execute(
+        &runtime,
+        project,
+        &directory.path().join("artifacts"),
+        &second_command.command,
+    )
+    .await
+    .unwrap();
+    let second_messages = second["messages"].as_array().unwrap();
+    assert_eq!(second_messages.len(), 1);
+    assert_eq!(second_messages[0]["sequence"], 100);
+    assert_eq!(second["started_after_sequence"], 99);
+    assert_eq!(second["run"], first["run"]);
+    assert_eq!(second["snapshot_cursor"], first["snapshot_cursor"]);
+    assert_eq!(second["high_water_sequence"], first["high_water_sequence"]);
+    assert!(!second["has_more"].as_bool().unwrap());
+    assert!(second["complete"].as_bool().unwrap());
+    assert_eq!(second["next_cursor"], serde_json::Value::Null);
+    let sequences = first_messages
+        .iter()
+        .chain(second_messages)
+        .map(|message| message["sequence"].as_u64().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(sequences, (0..=100).collect::<Vec<_>>());
+    store
+        .transition_attempt(
+            CommandId::new(),
+            run,
+            attempt,
+            hull_core::AttemptState::Completed,
+            seat,
+        )
+        .unwrap();
+    store
+        .transition_run(CommandId::new(), run, hull_core::RunState::Completed, seat)
+        .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 #[allow(clippy::too_many_lines)]
 async fn overflowed_transcript_cursor_requires_restart_without_losing_messages() {
     let directory = TempDir::new().unwrap();
