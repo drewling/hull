@@ -164,11 +164,6 @@ fn parse_work_create(args: &[&str]) -> Result<CliCommand, CliError> {
     while index < args.len() {
         let option = args[index];
         if option.starts_with("--") {
-            let value = args.get(index + 1).ok_or_else(|| {
-                CliError(format!(
-                    "missing value for '{option}' in 'hull work create'. Run 'hull --help' for usage."
-                ))
-            })?;
             let target = match option {
                 "--seat" => &mut seat,
                 "--project" => &mut project,
@@ -178,11 +173,17 @@ fn parse_work_create(args: &[&str]) -> Result<CliCommand, CliError> {
                     )));
                 }
             };
-            if target.replace((*value).to_owned()).is_some() {
+            if target.is_some() {
                 return Err(CliError(format!(
                     "duplicate argument '{option}' for 'hull work create'. Run 'hull --help' for usage."
                 )));
             }
+            let value = args.get(index + 1).ok_or_else(|| {
+                CliError(format!(
+                    "missing value for '{option}' in 'hull work create'. Run 'hull --help' for usage."
+                ))
+            })?;
+            *target = Some((*value).to_owned());
             index += 2;
         } else if prompt.replace(option.to_owned()).is_none() {
             index += 1;
