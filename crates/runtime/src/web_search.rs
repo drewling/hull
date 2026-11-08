@@ -321,7 +321,7 @@ impl WebSearchTool {
             .await
         {
             Ok(found) => {
-                state.results = found
+                let normalized: Vec<SearchResult> = found
                     .iter()
                     .filter_map(|result| {
                         normalized_native_result(
@@ -331,8 +331,14 @@ impl WebSearchTool {
                             provider,
                         )
                     })
-                    .take(max_results)
                     .collect();
+                if normalized.len() < found.len() {
+                    state.attempts.push(SearchAttempt {
+                        provider,
+                        reason: "invalid_results",
+                    });
+                }
+                state.results = normalized.into_iter().take(max_results).collect();
                 if state.results.is_empty() {
                     state.attempts.push(SearchAttempt {
                         provider,
