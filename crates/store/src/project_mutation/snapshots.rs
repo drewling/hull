@@ -306,35 +306,6 @@ impl Store {
         })
     }
 
-    /// Marks a captured before-image as installed after the atomic replacement succeeds.
-    ///
-    /// # Errors
-    /// Returns an error if the owner/run is invalid, the snapshot does not exist, or persistence fails.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "The snapshot completion boundary validates distinct command, mutation, file, and owner-fence identities."
-    )]
-    pub fn complete_project_mutation_snapshot(
-        &self,
-        project: ProjectId,
-        run: RunId,
-        seat: SeatId,
-        tool_round: u64,
-        path: &ProjectRelativePath,
-        after_hash: &ContentHash,
-    ) -> Result<(), StoreError> {
-        self.complete_project_mutation_snapshots(
-            project,
-            run,
-            seat,
-            tool_round,
-            &[ProjectMutationAfterImage {
-                path: path.clone(),
-                after_hash: Some(after_hash.clone()),
-            }],
-        )
-    }
-
     /// Marks a batch of installed file states in one Store transaction. A missing after hash
     /// represents a successfully deleted file. If any path lacks a pending before-image, no path
     /// in the batch is marked installed.
