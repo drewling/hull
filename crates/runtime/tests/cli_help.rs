@@ -78,18 +78,19 @@ fn assert_seat_clear_help(value: &Value) {
         .find(|entry| entry["name"] == "clear")
         .unwrap();
     assert_eq!(clear["availability"], "operation");
+    assert_eq!(
+        clear["description"],
+        "Clear the current conversation context without deleting saved history"
+    );
     assert!(
         clear["note"]
             .as_str()
             .unwrap()
             .contains("without deleting saved history")
     );
-    assert!(
-        value["answer"]
-            .as_str()
-            .unwrap()
-            .contains("/clear [operation]")
-    );
+    assert!(value["answer"].as_str().unwrap().contains(
+        "/clear [operation]: Clear the current conversation context without deleting saved history"
+    ));
 }
 
 pub(super) fn durable_counts(root: &Path) -> (i64, i64, i64, i64) {
