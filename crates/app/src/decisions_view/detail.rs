@@ -631,7 +631,7 @@ impl DecisionsView {
                     .label("Retry")
                     .small()
                     .disabled(self.state.answer_in_flight)
-                    .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.retry_detail(cx))),
             );
         }
         content
