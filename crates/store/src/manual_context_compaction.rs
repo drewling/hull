@@ -294,18 +294,20 @@ fn load_transcript_clear_boundaries(
     let mut boundaries = Vec::new();
     for row in rows {
         let envelope: EventEnvelope = serde_json::from_str(&row?).map_err(StoreError::from)?;
-        if let DomainEvent::TranscriptContextCleared {
+        let DomainEvent::TranscriptContextCleared {
             seat: event_seat,
             run,
             sequence,
         } = envelope.event
-        {
-            if event_seat == seat {
-                let boundary = TranscriptClearBoundary { run, sequence };
-                if !boundaries.contains(&boundary) {
-                    boundaries.push(boundary);
-                }
-            }
+        else {
+            continue;
+        };
+        if event_seat != seat {
+            continue;
+        }
+        let boundary = TranscriptClearBoundary { run, sequence };
+        if !boundaries.contains(&boundary) {
+            boundaries.push(boundary);
         }
     }
     Ok(boundaries)
