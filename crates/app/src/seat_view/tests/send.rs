@@ -377,7 +377,7 @@ fn provider_recovery_stays_blocking_during_model_reload(test_cx: &mut gpui::Test
         view.update(cx, |view, cx| {
             {
                 let picker = view.model_picker.read(cx);
-                assert!(!picker.is_loading());
+                assert!(picker.status.is_none());
                 assert_eq!(picker.error, None);
                 assert_ne!(picker.label(), "Model unknown");
             }
@@ -392,7 +392,10 @@ fn provider_recovery_stays_blocking_during_model_reload(test_cx: &mut gpui::Test
                 .update(cx, |picker, cx| picker.set_open(true, cx));
             {
                 let picker = view.model_picker.read(cx);
-                assert!(picker.is_loading());
+                assert_eq!(
+                    picker.status.as_deref(),
+                    Some(crate::runtime_data::model_picker::LOADING_MODEL_STATUS)
+                );
                 assert_eq!(picker.submission_blocker(), None);
                 assert_eq!(picker.first_load_blocker(), None);
                 assert_eq!(
