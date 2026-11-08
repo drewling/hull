@@ -347,27 +347,28 @@ impl AppShell {
                 );
             }
             actions = actions.child(
-                Button::new("portable-import-dismiss")
-                    .label("Dismiss")
-                    .ghost()
-                    .on_click(move |_, _, cx| {
-                        let _ = dismiss.update(cx, |shell, cx| {
-                            shell.portable_import_notice = None;
-                            cx.notify();
-                        });
-                    }),
+                div().flex_1().flex().justify_end().child(
+                    Button::new("portable-import-dismiss")
+                        .label("Dismiss")
+                        .ghost()
+                        .small()
+                        .on_click(move |_, _, cx| {
+                            let _ = dismiss.update(cx, |shell, cx| {
+                                shell.portable_import_notice = None;
+                                cx.notify();
+                            });
+                        }),
+                ),
             );
             main_panel = main_panel.child(
                 div()
-                    .mx(px(spacing::LG))
-                    .mt(px(spacing::MD))
-                    .mb(px(spacing::SM))
-                    .p(px(spacing::MD))
+                    .w_full()
+                    .px(px(spacing::LG))
+                    .py(px(spacing::MD))
                     .flex()
                     .flex_col()
                     .gap(px(spacing::SM))
-                    .rounded(px(SURFACE_RADIUS))
-                    .border_1()
+                    .border_b_1()
                     .border_color(theme.border)
                     .bg(theme.raised)
                     .text_color(theme.text)
