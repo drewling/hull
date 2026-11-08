@@ -1,11 +1,10 @@
 use hull_core::{
     AttemptId, AttemptRouteSnapshot, AttemptState, CommandId, ContentBlock, ContentHash, EffectId,
     ProjectId, ProjectRelativePath, QueueItemId, RunContext, RunId, RunState, Scope, SeatId,
-    SourceRevision, TaskId, Timestamp, ToolCallId, ToolOutcome,
+    SourceRevision, TaskId, ToolCallId, ToolOutcome,
 };
 use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode};
 use hull_store::Store;
-use rusqlite::{Connection, params};
 
 #[tokio::test]
 #[allow(
@@ -112,19 +111,6 @@ async fn startup_interrupts_a_turn_with_a_leftover_parallel_tool_effect() {
     }
     let leftover_effect = effects[2];
     // The process exited after dispatch admission, before the third tool result was committed.
-    let database = Connection::open(&database_path).unwrap();
-    let expired_at = Timestamp::from_utc(chrono::Utc::now() - chrono::Duration::seconds(1))
-        .as_utc()
-        .to_rfc3339();
-    let updated = database
-        .execute(
-            "UPDATE owner_leases SET expires_at=?1 WHERE seat_id=?2",
-            params![expired_at, seat.to_string()],
-        )
-        .unwrap();
-    assert_eq!(updated, 1);
-    drop(database);
-
     let runtime = Runtime::new(
         store.clone(),
         directory.path().join("artifacts"),
