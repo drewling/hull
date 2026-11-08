@@ -130,6 +130,14 @@ struct PendingRunStream {
     authored_message: Option<Message>,
 }
 
+struct SettingsReturnState {
+    destination: AppDestination,
+    selected_index: Option<usize>,
+    seat_view_target: Option<SeatViewTarget>,
+    reopen_new_work: bool,
+    focus: Option<WeakFocusHandle>,
+}
+
 #[derive(Clone)]
 struct SidebarSelection {
     rail_index: usize,
@@ -177,6 +185,7 @@ pub struct AppShell {
     new_work_notice: Option<String>,
     destination: AppDestination,
     destination_generation: u64,
+    settings_return: Option<SettingsReturnState>,
     window_title_is_settings: bool,
     snapshot: AppSnapshot,
     capture_mode: bool,
@@ -426,6 +435,7 @@ impl AppShell {
             new_work_notice: None,
             destination,
             destination_generation: 0,
+            settings_return: None,
             window_title_is_settings: false,
             snapshot,
             capture_mode,

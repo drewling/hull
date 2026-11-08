@@ -46,6 +46,9 @@ pub enum OpenAiSiwcError {
     /// An OAuth, validation, or unclassified Keychain operation failed.
     #[error("OpenAI sign-in failed")]
     Other,
+    /// The user explicitly declined the provider's OAuth consent screen.
+    #[error("OpenAI sign-in was cancelled")]
+    UserCancelled,
     /// An operation failure with its original diagnostic retained as a source.
     #[error("OpenAI sign-in failed")]
     OtherCause(#[source] Arc<dyn StdError + Send + Sync>),
@@ -54,6 +57,7 @@ pub enum OpenAiSiwcError {
 impl PartialEq for OpenAiSiwcError {
     fn eq(&self, other: &Self) -> bool {
         self.is_keychain_denied() == other.is_keychain_denied()
+            && self.is_user_cancelled() == other.is_user_cancelled()
     }
 }
 
@@ -70,6 +74,12 @@ impl OpenAiSiwcError {
     #[must_use]
     pub const fn is_keychain_denied(&self) -> bool {
         matches!(self, Self::KeychainDenied | Self::KeychainDeniedCause(_))
+    }
+
+    /// Whether the user explicitly declined OAuth consent.
+    #[must_use]
+    pub const fn is_user_cancelled(&self) -> bool {
+        matches!(self, Self::UserCancelled)
     }
 
     fn from_keyring_error(error: keyring_core::error::Error) -> Self {
@@ -379,7 +389,10 @@ impl OpenAiSiwcSessionManager {
         if callback.state != attempt.state {
             return Err(OpenAiSiwcError::Other);
         }
-        if callback.error.as_deref() == Some("access_denied") || callback.error.is_some() {
+        if callback.error.as_deref() == Some("access_denied") {
+            return Err(OpenAiSiwcError::UserCancelled);
+        }
+        if callback.error.is_some() {
             return Err(OpenAiSiwcError::Other);
         }
         let code = callback.code.ok_or(OpenAiSiwcError::Other)?;

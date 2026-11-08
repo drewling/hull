@@ -7,6 +7,44 @@ use super::{
     set_credential_async, set_credential_if_unchanged, spawn_logout_operation,
 };
 use hull_providers::CredentialRef;
+use std::fs;
+
+#[tokio::test]
+async fn route_retry_selects_saved_profile_without_repeating_sign_in() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path().join("data");
+    fs::create_dir_all(&data_dir).unwrap();
+    crate::initialize_host_provider_routes(&data_dir).unwrap();
+    assert_eq!(
+        crate::load_host_provider_routes(&data_dir)
+            .unwrap()
+            .default_route,
+        Some(crate::RouteId::from("openai_siwc"))
+    );
+
+    let route_id = crate::RouteId::from("anthropic_subscription_oauth");
+    set_credential(
+        &data_dir,
+        AuthProvider::Anthropic,
+        route_id.as_str(),
+        &CredentialRef::from("synthetic-route-retry-reference"),
+    )
+    .unwrap();
+
+    let runtime = crate::Runtime::new_with_tools(
+        crate::Store::open(directory.path().join("store.sqlite")).unwrap(),
+        directory.path().join("artifacts"),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+
+    let settings = runtime.retry_provider_routes(&data_dir, &route_id).unwrap();
+    assert_eq!(settings.default_route, Some(route_id));
+
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
 
 #[test]
 fn provider_parser_accepts_only_supported_names() {

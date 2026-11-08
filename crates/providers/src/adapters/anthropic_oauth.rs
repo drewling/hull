@@ -38,6 +38,9 @@ pub enum AnthropicOAuthError {
     /// An OAuth, validation, or unclassified Keychain operation failed.
     #[error("Anthropic sign-in failed")]
     Other,
+    /// The user explicitly declined the provider's OAuth consent screen.
+    #[error("Anthropic sign-in was cancelled")]
+    UserCancelled,
     /// An operation failure with its original diagnostic retained as a source.
     #[error("Anthropic sign-in failed")]
     OtherCause(#[source] Arc<dyn StdError + Send + Sync>),
@@ -46,6 +49,7 @@ pub enum AnthropicOAuthError {
 impl PartialEq for AnthropicOAuthError {
     fn eq(&self, other: &Self) -> bool {
         self.is_keychain_denied() == other.is_keychain_denied()
+            && self.is_user_cancelled() == other.is_user_cancelled()
     }
 }
 
@@ -62,6 +66,12 @@ impl AnthropicOAuthError {
     #[must_use]
     pub const fn is_keychain_denied(&self) -> bool {
         matches!(self, Self::KeychainDenied | Self::KeychainDeniedCause(_))
+    }
+
+    /// Whether the user explicitly declined OAuth consent.
+    #[must_use]
+    pub const fn is_user_cancelled(&self) -> bool {
+        matches!(self, Self::UserCancelled)
     }
 
     fn from_keyring_error(error: keyring_core::error::Error) -> Self {
@@ -337,7 +347,13 @@ impl AnthropicOAuthSessionManager {
         let callback = wait_for_callback(attempt.listener, &attempt.redirect_uri)
             .await
             .ok_or(AnthropicOAuthError::Other)?;
-        if callback.state != attempt.state || callback.error.is_some() {
+        if callback.state != attempt.state {
+            return Err(AnthropicOAuthError::Other);
+        }
+        if callback.error.as_deref() == Some("access_denied") {
+            return Err(AnthropicOAuthError::UserCancelled);
+        }
+        if callback.error.is_some() {
             return Err(AnthropicOAuthError::Other);
         }
         let code = callback.code.ok_or(AnthropicOAuthError::Other)?;

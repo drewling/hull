@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use gpui::prelude::FluentBuilder;
 use gpui::{Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Styled, div, px};
 use gpui_component::button::Button;
 use gpui_component::{Disableable, Sizable, h_flex};
@@ -33,6 +34,7 @@ struct ProviderProfileRow {
     label: Option<String>,
     status: ProfileStatus,
     action_focus: FocusHandle,
+    route_retry_focus: FocusHandle,
     busy: bool,
     feedback: Option<ProfileFeedback>,
     observation_revision: u64,
@@ -43,6 +45,21 @@ struct ProfileFeedback {
     message: &'static str,
     is_error: bool,
     retry_sign_in: bool,
+    retry_route_refresh: bool,
+}
+
+#[derive(Clone, Copy)]
+struct ActionCompletion {
+    feedback: Option<ProfileFeedback>,
+    return_to_context: bool,
+    observe_status: bool,
+}
+
+struct ProviderActionContext {
+    restore_focus: FocusHandle,
+    parent_focus: FocusHandle,
+    window_handle: gpui::AnyWindowHandle,
+    shell: gpui::WeakEntity<crate::shell::AppShell>,
 }
 
 #[derive(Clone, Copy)]
@@ -56,6 +73,7 @@ enum ProfileStatus {
 enum ProfileAction {
     SignIn,
     SignOut,
+    RetryRoutes,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -124,6 +142,10 @@ impl ProviderProfiles {
                 action_focus: previous.map_or_else(
                     || cx.focus_handle().tab_stop(true),
                     |row| row.action_focus.clone(),
+                ),
+                route_retry_focus: previous.map_or_else(
+                    || cx.focus_handle().tab_stop(true),
+                    |row| row.route_retry_focus.clone(),
                 ),
                 busy,
                 feedback: None,
@@ -344,11 +366,15 @@ impl ProviderProfiles {
         &mut self,
         index: usize,
         action: ProfileAction,
-        restore_focus: FocusHandle,
-        parent_focus: FocusHandle,
-        window_handle: gpui::AnyWindowHandle,
+        context: ProviderActionContext,
         cx: &mut Context<ShortcutsView>,
     ) {
+        let ProviderActionContext {
+            restore_focus,
+            parent_focus,
+            window_handle,
+            shell,
+        } = context;
         let Some(data) = self.data.clone() else {
             return;
         };
@@ -359,7 +385,11 @@ impl ProviderProfiles {
             return;
         }
         let route_id = row.option.route_id.clone();
-        let action_focus = row.action_focus.clone();
+        let route_retry_focus = row.route_retry_focus.clone();
+        let Ok(settings_generation) = shell.update(cx, |shell, _| shell.destination_generation())
+        else {
+            return;
+        };
         let Some(action_id) = self.begin_action(route_id.as_str()) else {
             return;
         };
@@ -372,22 +402,9 @@ impl ProviderProfiles {
         cx.notify();
 
         cx.spawn(async move |this, cx| {
-            let outcome = match action {
-                ProfileAction::SignIn => data
-                    .reconnect_provider(route_id.clone())
-                    .await
-                    .map(|outcome| reconnect_message(&outcome))
-                    .map_err(|_| "Sign in failed. Try again."),
-                ProfileAction::SignOut => data
-                    .logout_provider(route_id.clone())
-                    .await
-                    .map(|()| "Signed out of this profile. Route selection was left unchanged.")
-                    .map_err(
-                        |_| "Could not confirm sign-out. Check the profile status before retrying.",
-                    ),
-            };
-            let is_error = outcome.is_err();
-            let message = outcome.unwrap_or_else(|message| message);
+            let outcome = complete_profile_action(&data, &route_id, action).await;
+            let return_to_context = outcome.return_to_context;
+            let observe_status = outcome.observe_status;
             let updated = this.update(cx, |view, cx| {
                 let profiles = &mut view.provider_profiles;
                 if !profiles.finish_action(route_id.as_str(), action_id) {
@@ -402,30 +419,91 @@ impl ProviderProfiles {
                 };
                 let row = &mut profiles.rows[index];
                 row.busy = false;
-                row.feedback = Some(ProfileFeedback {
-                    message,
-                    is_error,
-                    retry_sign_in: is_error && matches!(action, ProfileAction::SignIn),
-                });
+                row.feedback = outcome.feedback;
                 let generation = profiles.generation;
-                profiles.observe_row(index, generation, cx);
+                if observe_status {
+                    profiles.observe_row(index, generation, cx);
+                }
                 cx.notify();
                 true
             });
             if updated.unwrap_or(false) {
-                let focus = if is_error {
-                    &restore_focus
+                let focus = if matches!(action, ProfileAction::RetryRoutes) {
+                    &route_retry_focus
                 } else {
-                    &action_focus
+                    &restore_focus
                 };
                 let _ = window_handle.update(cx, |_, window, cx| {
-                    if parent_focus.contains_focused(window, cx) {
+                    let did_return = return_to_context
+                        && shell
+                            .update(cx, |shell, cx| {
+                                shell.return_from_settings_if_current(
+                                    settings_generation,
+                                    window,
+                                    cx,
+                                )
+                            })
+                            .unwrap_or(false);
+                    if !did_return && parent_focus.contains_focused(window, cx) {
                         window.focus(focus, cx);
                     }
                 });
             }
         })
         .detach();
+    }
+}
+
+async fn complete_profile_action(
+    data: &RuntimeHostData,
+    route_id: &hull_runtime::RouteId,
+    action: ProfileAction,
+) -> ActionCompletion {
+    match action {
+        ProfileAction::SignIn => match data.reconnect_provider(route_id.clone()).await {
+            Ok(outcome) => reconnect_completion(&outcome),
+            Err(error) => sign_in_error_completion(error.is_user_cancelled()),
+        },
+        ProfileAction::SignOut => ActionCompletion {
+            feedback: Some(match data.logout_provider(route_id.clone()).await {
+                Ok(()) => ProfileFeedback {
+                    message: "Signed out of this profile. Route selection was left unchanged.",
+                    is_error: false,
+                    retry_sign_in: false,
+                    retry_route_refresh: false,
+                },
+                Err(_) => ProfileFeedback {
+                    message: "Could not confirm sign-out. Check the profile status before retrying.",
+                    is_error: true,
+                    retry_sign_in: false,
+                    retry_route_refresh: false,
+                },
+            }),
+            return_to_context: false,
+            observe_status: true,
+        },
+        ProfileAction::RetryRoutes => match data.retry_provider_routes(route_id.clone()).await {
+            Ok(_) => ActionCompletion {
+                feedback: Some(ProfileFeedback {
+                    message: "Provider routes refreshed.",
+                    is_error: false,
+                    retry_sign_in: false,
+                    retry_route_refresh: false,
+                }),
+                return_to_context: true,
+                observe_status: true,
+            },
+            Err(_) => ActionCompletion {
+                feedback: Some(ProfileFeedback {
+                    message: "Hull could not refresh provider routes. Try again.",
+                    is_error: true,
+                    retry_sign_in: false,
+                    retry_route_refresh: true,
+                }),
+                return_to_context: false,
+                observe_status: true,
+            },
+        },
     }
 }
 
@@ -437,9 +515,20 @@ fn render_profile_row(
 ) -> gpui::AnyElement {
     let row_id = format!("settings-provider-profile-{index}");
     let action_focus = row.action_focus.clone();
+    let route_retry_focus = row.route_retry_focus.clone();
     let is_saved = has_saved_session(row.status);
     let status_line = render_profile_status_line(row, is_saved, theme);
     let action = render_profile_action(index, &row_id, row, &action_focus, cx);
+    let actions = h_flex()
+        .items_center()
+        .gap(px(spacing::XS))
+        .child(action)
+        .when_some(
+            row.feedback
+                .filter(|feedback| offers_route_refresh_retry(Some(*feedback)) && !row.busy)
+                .map(|_| render_route_retry_action(index, &row_id, &route_retry_focus, cx)),
+            gpui::ParentElement::child,
+        );
 
     let content = div()
         .w_full()
@@ -476,9 +565,29 @@ fn render_profile_row(
                         .child(feedback.message)
                 })),
         )
-        .child(action);
+        .child(actions);
 
     theme.list_row(content.id(row_id), false).into_any_element()
+}
+
+fn render_route_retry_action(
+    index: usize,
+    row_id: &str,
+    focus: &FocusHandle,
+    cx: &mut Context<ShortcutsView>,
+) -> Button {
+    let restore_focus = focus.clone();
+    Button::new(format!("{row_id}-retry-routes"))
+        .label("Retry routes")
+        .small()
+        .outline()
+        .track_focus(focus)
+        .on_click(cx.listener(move |this, _, _, cx| {
+            let parent_focus = this.focus.clone();
+            let context = provider_action_context(this, restore_focus.clone(), parent_focus);
+            this.provider_profiles
+                .start_action(index, ProfileAction::RetryRoutes, context, cx);
+        }))
 }
 
 fn render_profile_action(
@@ -494,7 +603,7 @@ fn render_profile_action(
         ProfileActionKind::Loading => Button::new(format!("{row_id}-action"))
             .label(if row.busy {
                 if is_saved {
-                    "Signing out…"
+                    "Updating…"
                 } else {
                     "Waiting…"
                 }
@@ -515,15 +624,10 @@ fn render_profile_action(
                 .track_focus(action_focus)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let parent_focus = this.focus.clone();
-                    let window_handle = this.window_handle;
-                    this.provider_profiles.start_action(
-                        index,
-                        ProfileAction::SignOut,
-                        restore_focus.clone(),
-                        parent_focus,
-                        window_handle,
-                        cx,
-                    );
+                    let context =
+                        provider_action_context(this, restore_focus.clone(), parent_focus);
+                    this.provider_profiles
+                        .start_action(index, ProfileAction::SignOut, context, cx);
                 }))
         }
         ProfileActionKind::RetryStatus => Button::new(format!("{row_id}-action"))
@@ -547,15 +651,10 @@ fn render_profile_action(
                 .track_focus(action_focus)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let parent_focus = this.focus.clone();
-                    let window_handle = this.window_handle;
-                    this.provider_profiles.start_action(
-                        index,
-                        ProfileAction::SignIn,
-                        restore_focus.clone(),
-                        parent_focus,
-                        window_handle,
-                        cx,
-                    );
+                    let context =
+                        provider_action_context(this, restore_focus.clone(), parent_focus);
+                    this.provider_profiles
+                        .start_action(index, ProfileAction::SignIn, context, cx);
                 }))
         }
         ProfileActionKind::Disabled => Button::new(format!("{row_id}-action"))
@@ -564,6 +663,19 @@ fn render_profile_action(
             .outline()
             .disabled(true)
             .track_focus(action_focus),
+    }
+}
+
+fn provider_action_context(
+    view: &ShortcutsView,
+    restore_focus: FocusHandle,
+    parent_focus: FocusHandle,
+) -> ProviderActionContext {
+    ProviderActionContext {
+        restore_focus,
+        parent_focus,
+        window_handle: view.window_handle,
+        shell: view.shell.clone(),
     }
 }
 
@@ -589,7 +701,7 @@ fn render_profile_status_line(
 
     let status_label = if row.busy {
         if is_saved {
-            "Signing out…".to_owned()
+            "Updating…".to_owned()
         } else {
             "Waiting for browser…".to_owned()
         }
@@ -684,9 +796,56 @@ fn reconnect_message(outcome: &ProviderReconnectOutcome) -> &'static str {
             "Sign-in completed, but provider settings changed. Checking the profile again."
         }
         ProviderReconnectOutcome::SignInCompletedButRefreshFailed { .. } => {
-            "Sign-in completed, but Hull could not refresh its provider routes. Check the profile status again."
+            "Sign-in is saved, but Hull could not refresh provider routes. Retry routes."
         }
     }
+}
+
+fn sign_in_error_completion(user_cancelled: bool) -> ActionCompletion {
+    if user_cancelled {
+        ActionCompletion {
+            feedback: None,
+            return_to_context: false,
+            observe_status: false,
+        }
+    } else {
+        ActionCompletion {
+            feedback: Some(ProfileFeedback {
+                message: "Sign in failed. Try again.",
+                is_error: true,
+                retry_sign_in: true,
+                retry_route_refresh: false,
+            }),
+            return_to_context: false,
+            observe_status: true,
+        }
+    }
+}
+
+fn reconnect_completion(outcome: &ProviderReconnectOutcome) -> ActionCompletion {
+    let refresh_failed = matches!(
+        outcome,
+        ProviderReconnectOutcome::SignInCompletedButRefreshFailed { .. }
+    );
+    let settings_changed = matches!(
+        outcome,
+        ProviderReconnectOutcome::SignInCompletedButCredentialMetadataChanged { .. }
+            | ProviderReconnectOutcome::SignInCompletedButSettingsChanged { .. }
+    );
+    ActionCompletion {
+        feedback: Some(ProfileFeedback {
+            message: reconnect_message(outcome),
+            is_error: refresh_failed || settings_changed,
+            retry_sign_in: false,
+            retry_route_refresh: refresh_failed,
+        }),
+        return_to_context: matches!(outcome, ProviderReconnectOutcome::SignInCompleted { .. }),
+        observe_status: true,
+    }
+}
+
+fn offers_route_refresh_retry(feedback: Option<ProfileFeedback>) -> bool {
+    feedback.is_some_and(|feedback| feedback.retry_route_refresh)
 }
 
 /// A saved session reads as signed in. The provider adapters renew access tokens on use,
@@ -768,6 +927,7 @@ mod tests {
             message: "Sign in failed. Try again.",
             is_error: true,
             retry_sign_in: true,
+            retry_route_refresh: false,
         });
 
         assert_eq!(
@@ -782,6 +942,66 @@ mod tests {
             profile_action_kind(ProfileStatus::Unavailable, false, failed_sign_in),
             ProfileActionKind::RetryStatus
         );
+    }
+
+    #[test]
+    fn saved_sign_in_with_failed_route_refresh_offers_routes_only() {
+        let saved = ProfileStatus::Observed(OAuthCredentialObservationState::SavedSession {
+            access_token_expires_at_unix_seconds: 1_000,
+            access_token_expired: false,
+        });
+        let feedback = ProfileFeedback {
+            message: "Sign-in is saved, but Hull could not refresh provider routes. Retry routes.",
+            is_error: true,
+            retry_sign_in: false,
+            retry_route_refresh: true,
+        };
+
+        assert!(offers_route_refresh_retry(Some(feedback)));
+        assert!(!feedback.retry_sign_in);
+        assert_eq!(
+            profile_action_kind(saved, false, Some(feedback)),
+            ProfileActionKind::SignOut
+        );
+    }
+
+    #[test]
+    fn successful_reconnect_returns_to_origin_without_error_feedback() {
+        let completion = reconnect_completion(&ProviderReconnectOutcome::SignInCompleted {
+            route_id: hull_runtime::RouteId::from("route-a"),
+        });
+
+        assert!(completion.return_to_context);
+        assert!(completion.observe_status);
+        assert!(
+            completion
+                .feedback
+                .is_some_and(|feedback| !feedback.is_error)
+        );
+    }
+
+    #[test]
+    fn saved_reconnect_with_route_refresh_failure_keeps_settings_and_offers_route_retry() {
+        let completion =
+            reconnect_completion(&ProviderReconnectOutcome::SignInCompletedButRefreshFailed {
+                route_id: hull_runtime::RouteId::from("route-a"),
+                reason: "route refresh failed",
+            });
+
+        assert!(!completion.return_to_context);
+        assert!(completion.observe_status);
+        assert!(completion.feedback.is_some_and(|feedback| {
+            feedback.is_error && feedback.retry_route_refresh && !feedback.retry_sign_in
+        }));
+    }
+
+    #[test]
+    fn explicit_sign_in_cancellation_keeps_profile_state_untouched() {
+        let completion = sign_in_error_completion(true);
+
+        assert!(completion.feedback.is_none());
+        assert!(!completion.observe_status);
+        assert!(!completion.return_to_context);
     }
 
     #[test]

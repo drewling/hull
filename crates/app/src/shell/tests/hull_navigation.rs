@@ -6,6 +6,10 @@ use hull_core::{CommandId, ProjectId};
 use hull_runtime::{Runtime, Store};
 
 #[gpui::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "This test verifies multi-step shell navigation and focus restoration in one window."
+)]
 fn hull_navigation_retains_view_project_and_composer_focus(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(gpui_kit::init);
     let root = tempfile::tempdir().expect("isolated data directory");
@@ -71,6 +75,29 @@ fn hull_navigation_retains_view_project_and_composer_focus(test_cx: &mut gpui::T
             );
             let view = shell.hull_conversation.clone().expect("retained Hull view");
             let identity = view.entity_id();
+
+            view.update(cx, |view, cx| view.focus_composer(window, cx));
+            let composer_focus = window.focused(cx).expect("composer receives focus");
+            shell.open_settings(window, cx);
+            assert!(shell.destination == AppDestination::Settings);
+            assert!(shell.return_from_settings(window, cx));
+            assert!(shell.destination == AppDestination::HullConversation);
+            assert_eq!(
+                window.focused(cx),
+                Some(composer_focus),
+                "successful provider recovery returns focus to the originating Hull composer"
+            );
+
+            shell.open_settings(window, cx);
+            let stale_generation = shell.destination_generation();
+            shell.open_hull_conversation(window, cx);
+            shell.open_settings(window, cx);
+            assert!(
+                !shell.return_from_settings_if_current(stale_generation, window, cx),
+                "a completion from an earlier Settings visit must not close the reopened screen"
+            );
+            assert!(shell.destination == AppDestination::Settings);
+            assert!(shell.return_from_settings(window, cx));
 
             shell.open_settings(window, cx);
             shell.open_hull_conversation(window, cx);

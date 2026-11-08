@@ -537,6 +537,12 @@ impl NewWorkComposer {
         cx.notify();
     }
 
+    pub(crate) fn resume_after_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open = true;
+        self.editor.read(cx).focus_handle(cx).focus(window, cx);
+        cx.notify();
+    }
+
     pub(crate) fn take_started_work(&mut self) -> Option<StartedWork> {
         self.status.started_work.take()
     }
@@ -1114,6 +1120,54 @@ mod tests {
             });
             ComposerCloseHarness { shell, composer }
         })
+    }
+
+    #[gpui::test]
+    fn returning_from_settings_restores_the_open_new_work_draft(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.executor().allow_parking();
+        test_cx.update(gpui_kit::init);
+        test_cx.update(|cx| cx.set_global(KeymapState::default()));
+        let (_root, _executor, data) = close_test_data();
+        let project = data.project();
+        let (harness, window) = close_test_harness(test_cx, &data);
+
+        window.update(|window, cx| {
+            let harness = harness.read(cx);
+            let shell = harness.shell.clone();
+            let composer = harness.composer.clone();
+            shell.update(cx, |shell, _| shell.new_work = Some(composer.clone()));
+            composer.update(cx, |composer, cx| {
+                composer.status.selected_project = Some(project);
+                composer.fill_example("Keep this draft", window, cx);
+            });
+            shell.update(cx, |shell, cx| {
+                shell.open_settings_from_interaction(window, cx);
+            });
+        });
+        window.run_until_parked();
+
+        window.update(|window, cx| {
+            let harness = harness.read(cx);
+            let shell = harness.shell.clone();
+            let composer = harness.composer.clone();
+            assert!(!composer.read(cx).is_open());
+            shell.update(cx, |shell, cx| {
+                assert!(shell.return_from_settings(window, cx));
+            });
+            composer.update(cx, |composer, cx| {
+                assert!(composer.is_open());
+                assert_eq!(composer.editor.read(cx).value(), "Keep this draft");
+                assert_eq!(
+                    composer
+                        .drafts
+                        .get(&project)
+                        .map(|draft| draft.ask.as_str()),
+                    Some("Keep this draft")
+                );
+            });
+        });
     }
 
     #[gpui::test]

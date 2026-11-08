@@ -190,6 +190,23 @@ async fn send_callback(address: std::net::SocketAddr, state: &str, client_id: Op
         .expect("read callback response");
 }
 
+async fn send_cancel_callback(address: std::net::SocketAddr, state: &str) {
+    let request = format!(
+        "GET {CALLBACK_PATH}?state={state}&error=access_denied HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        address.port()
+    );
+    let mut stream = TcpStream::connect(address).await.expect("connect callback");
+    stream
+        .write_all(request.as_bytes())
+        .await
+        .expect("write callback");
+    let mut response = Vec::new();
+    stream
+        .read_to_end(&mut response)
+        .await
+        .expect("read callback response");
+}
+
 async fn send_wrong_host_callback(address: std::net::SocketAddr) {
     let request = format!(
         "GET {CALLBACK_PATH}?state=state&code=authorization-code HTTP/1.1\r\nHost: attacker.invalid:{}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
@@ -736,6 +753,30 @@ async fn complete_sign_in_rejects_wrong_state_and_client_id_before_token_exchang
         .expect("registration remains stored");
     assert_eq!(unchanged.access_token, "old-access-test");
     assert_eq!(unchanged.client_id, "oaiapp_state-test");
+}
+
+#[tokio::test]
+async fn explicit_consent_denial_is_reported_as_user_cancellation() {
+    let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
+    let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
+    let sessions = manager(
+        store,
+        Url::parse("http://127.0.0.1:1/token").expect("unused token endpoint"),
+    );
+    let attempt = sessions.begin_sign_in(None).await.expect("begin sign-in");
+    let callback_address = attempt.listener.local_addr().expect("callback address");
+    let expected_state = attempt.state.clone();
+    let complete = {
+        let sessions = sessions.clone();
+        tokio::spawn(async move { sessions.complete_sign_in(attempt).await })
+    };
+
+    send_cancel_callback(callback_address, &expected_state).await;
+
+    assert!(matches!(
+        complete.await.expect("complete-sign-in task"),
+        Err(OpenAiSiwcError::UserCancelled)
+    ));
 }
 
 #[tokio::test]
