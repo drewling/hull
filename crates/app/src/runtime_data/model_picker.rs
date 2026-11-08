@@ -31,6 +31,14 @@ where
     }
 }
 
+fn has_no_configured_model(settings: Option<&HostProviderRouteSettings>) -> bool {
+    settings.is_some_and(|settings| {
+        settings.default_route.is_none()
+            && settings.configured_routes.is_empty()
+            && settings.route_summaries.is_empty()
+    })
+}
+
 #[allow(clippy::struct_excessive_bools)] // Menu visibility and deferred refresh are independent of I/O state.
 pub(crate) struct ModelPicker {
     data: RuntimeProjectData,
@@ -160,10 +168,13 @@ impl ModelPicker {
         self.status = Some(LOADING_MODEL_STATUS.to_owned());
         self.error = None;
         self.sync_open_menu(cx);
+        // Route settings are an in-memory snapshot. Keep the known empty state
+        // visible while the saved selection is still being loaded.
+        let settings = self.data.model_route_settings();
+        self.settings = settings.as_ref().ok().cloned();
         let generation = self.generation;
         let data = self.data.clone();
         cx.spawn(async move |this, cx| {
-            let settings = data.model_route_settings();
             let selection = match complete_before_timeout(
                 data.seat_model_selection(seat),
                 cx.background_executor().timer(Duration::from_secs(10)),
@@ -302,8 +313,10 @@ impl ModelPicker {
     }
 
     pub fn chip_state(&self) -> ModelChipState {
-        if self.loading || self.saving {
+        if self.saving || (self.loading && !has_no_configured_model(self.settings.as_ref())) {
             ModelChipState::Loading
+        } else if has_no_configured_model(self.settings.as_ref()) {
+            ModelChipState::Unavailable
         } else if self.selection.as_ref().is_some_and(|selection| {
             matches!(
                 &selection.current_route,
@@ -337,6 +350,9 @@ impl ModelPicker {
 
     pub fn label(&self) -> String {
         if self.loading && self.selection.is_none() {
+            if has_no_configured_model(self.settings.as_ref()) {
+                return "Model unknown".to_owned();
+            }
             return "Loading model…".to_owned();
         }
         let Some(selection) = &self.selection else {
@@ -467,11 +483,26 @@ pub(crate) fn create(data: RuntimeProjectData, cx: &mut gpui::App) -> Entity<Mod
 
 #[cfg(test)]
 mod tests {
-    use super::{complete_before_timeout, unavailable_saved_model_label};
+    use super::{complete_before_timeout, has_no_configured_model, unavailable_saved_model_label};
     use hull_core::{
         ContentHash, ProjectRelativePath, SeatModelRoute, SeatModelTarget, SourceRevision,
     };
     use hull_runtime::{ConfiguredRouteSummary, HostProviderRouteSettings, RouteId};
+
+    #[test]
+    fn empty_route_snapshot_identifies_no_model_before_selection_loads() {
+        assert!(has_no_configured_model(Some(
+            &HostProviderRouteSettings::default()
+        )));
+
+        let route_id = RouteId::from("openai:standard");
+        let configured = HostProviderRouteSettings {
+            configured_routes: vec![route_id],
+            ..HostProviderRouteSettings::default()
+        };
+        assert!(!has_no_configured_model(Some(&configured)));
+        assert!(!has_no_configured_model(None));
+    }
 
     #[test]
     fn unavailable_selection_keeps_only_a_still_configured_saved_model_label() {
