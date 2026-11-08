@@ -216,7 +216,7 @@ impl AppShell {
             .is_some_and(|state| keymap::matches_state(event, ActionId::OpenSettings, state))
             && !event.is_held
         {
-            self.open_settings(window, cx);
+            self.open_settings_from_interaction(window, cx);
             window.prevent_default();
             return true;
         }
