@@ -19,9 +19,6 @@ use crate::StoreError;
 )]
 pub(super) struct BriefingProjection {
     start: EventCursor,
-    high_water: EventCursor,
-    after: EventCursor,
-    candidate_limit: usize,
     blocked: BTreeMap<(TaskId, hull_core::QueueItemId), Candidate>,
     decisions: BTreeMap<DecisionId, Candidate>,
     terminal: BTreeMap<EventCursor, Candidate>,
@@ -31,17 +28,9 @@ pub(super) struct BriefingProjection {
 }
 
 impl BriefingProjection {
-    pub(super) fn new(
-        start: EventCursor,
-        high_water: EventCursor,
-        after: EventCursor,
-        candidate_limit: usize,
-    ) -> Self {
+    pub(super) fn new(start: EventCursor) -> Self {
         Self {
             start,
-            high_water,
-            after,
-            candidate_limit,
             blocked: BTreeMap::new(),
             decisions: BTreeMap::new(),
             terminal: BTreeMap::new(),
@@ -211,35 +200,22 @@ impl BriefingProjection {
     }
 
     pub(super) fn finish(self) -> Vec<Candidate> {
-        let start = self.start;
-        let high_water = self.high_water;
-        let after = self.after;
         let mut candidates = self.terminal;
-        for candidate in self
-            .blocked
-            .into_values()
-            .chain(self.decisions.into_values())
-        {
-            let cursor = candidate.envelope.cursor;
-            if cursor > after && cursor <= high_water {
-                insert_earliest(&mut candidates, candidate, self.candidate_limit);
-            }
-        }
-        let candidates: Vec<_> = candidates
-            .into_values()
-            .filter(|candidate| {
-                candidate.kind == BriefingKind::Waiting || candidate.envelope.cursor > start
-            })
-            .collect();
-        candidates
+        candidates.extend(
+            self.blocked
+                .into_values()
+                .chain(self.decisions.into_values())
+                .map(|candidate| (candidate.envelope.cursor, candidate)),
+        );
+        candidates.into_values().collect()
     }
 
     fn push_terminal(&mut self, candidate: Candidate) {
         let cursor = candidate.envelope.cursor;
-        if cursor <= self.after || cursor <= self.start || cursor > self.high_water {
+        if cursor <= self.start {
             return;
         }
-        insert_earliest(&mut self.terminal, candidate, self.candidate_limit);
+        self.terminal.insert(cursor, candidate);
     }
 }
 
@@ -453,18 +429,5 @@ fn push_activity(
         *count = count.saturating_add(1);
     } else if let Some(counts) = activity.get_mut(&run) {
         counts.insert((category, outcome), 1);
-    }
-}
-
-fn insert_earliest(
-    candidates: &mut BTreeMap<EventCursor, Candidate>,
-    candidate: Candidate,
-    limit: usize,
-) {
-    candidates.insert(candidate.envelope.cursor, candidate);
-    if candidates.len() > limit
-        && let Some((&last, _)) = candidates.last_key_value()
-    {
-        candidates.remove(&last);
     }
 }
