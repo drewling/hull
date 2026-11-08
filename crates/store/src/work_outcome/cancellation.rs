@@ -1,26 +1,10 @@
-use super::replay::{declaration_event, declaration_receipt};
 use super::{
     Actor, AggregateId, ArtifactRef, AttemptId, CommandId, CommitReceipt, DomainEvent, ProjectId,
     QueueItemId, RunId, SeatId, Store, StoreError, TaskId, Timestamp, append_event,
-    increment_work_revision, next_aggregate_version, parse_id, payload_hash, replay_receipt,
-    save_receipt, timestamp_text, validate_evidence_obligation, validate_run_attempt_owner,
-    validate_work_revision, work_scope,
+    increment_work_revision, next_aggregate_version, parse_id, timestamp_text,
+    validate_evidence_obligation, validate_run_attempt_owner, validate_work_revision, work_scope,
 };
-use hull_core::{EventEnvelope, Scope};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
-use serde::Serialize;
-
-#[derive(Serialize)]
-struct WorkCancellationPayload<'a> {
-    task: TaskId,
-    item: QueueItemId,
-    run: RunId,
-    attempt: AttemptId,
-    expected_work_revision: u64,
-    owner: SeatId,
-    reason: &'a str,
-    evidence: &'a [ArtifactRef],
-}
 
 struct WorkCancellationDeclaration {
     command_id: CommandId,
@@ -32,19 +16,6 @@ struct WorkCancellationDeclaration {
     owner: SeatId,
     reason: String,
     evidence: Vec<ArtifactRef>,
-}
-
-/// Trusted caller identity and submitted bytes for an exact cancellation-declaration replay.
-#[derive(Clone, Copy)]
-pub struct WorkCancellationReplayInput<'a> {
-    pub command_id: CommandId,
-    pub scope: &'a Scope,
-    pub task: TaskId,
-    pub run: RunId,
-    pub attempt: AttemptId,
-    pub owner: SeatId,
-    pub reason: &'a str,
-    pub evidence: &'a [ArtifactRef],
 }
 
 impl Store {
@@ -85,60 +56,15 @@ impl Store {
             reason,
             evidence,
         };
-        let payload_hash = payload_hash(
-            "declare_work_cancelled_v1",
-            &WorkCancellationPayload {
-                task: declaration.task,
-                item: declaration.item,
-                run: declaration.run,
-                attempt: declaration.attempt,
-                expected_work_revision: declaration.expected_work_revision,
-                owner: declaration.owner,
-                reason: &declaration.reason,
-                evidence: &declaration.evidence,
-            },
-        )?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let scope = work_scope(&transaction, declaration.task)?;
             let project = scope.project();
-            if let Some(receipt) =
-                replay_receipt(&transaction, declaration.command_id, &payload_hash)?
-            {
-                return Ok(receipt);
-            }
             validate_declaration(&transaction, &declaration, project)?;
-            let receipt = persist_declaration(&transaction, declaration, &scope, &payload_hash)?;
+            let receipt = persist_declaration(&transaction, declaration, &scope)?;
             transaction.commit()?;
             Ok(receipt)
-        })
-    }
-
-    /// Returns an exact cancellation-declaration receipt without consulting mutable work state.
-    ///
-    /// # Errors
-    /// Returns a payload conflict for changed caller or submitted content, and fails closed on
-    /// missing, malformed, or inconsistent persisted receipt/event bindings.
-    pub fn replay_work_cancellation(
-        &self,
-        input: WorkCancellationReplayInput<'_>,
-    ) -> Result<Option<CommitReceipt>, StoreError> {
-        super::validate_result(input.reason, input.evidence)?;
-        self.with_connection(|connection| {
-            let transaction = connection.transaction()?;
-            let Some(receipt) = declaration_receipt(&transaction, input.command_id)? else {
-                return Ok(None);
-            };
-            if receipt.first_cursor != receipt.last_cursor {
-                return Err(StoreError::MalformedRecord);
-            }
-            let event = declaration_event(&transaction, &receipt)?;
-            let payload = matched_payload(&input, &receipt, &event)?;
-            let hash = payload_hash("declare_work_cancelled_v1", &payload)?;
-            let result = replay_receipt(&transaction, input.command_id, &hash)?;
-            transaction.commit()?;
-            Ok(result)
         })
     }
 }
@@ -222,8 +148,7 @@ fn validate_declaration(
 fn persist_declaration(
     transaction: &Transaction<'_>,
     declaration: WorkCancellationDeclaration,
-    scope: &Scope,
-    payload_hash: &hull_core::ContentHash,
+    scope: &hull_core::Scope,
 ) -> Result<CommitReceipt, StoreError> {
     let revision = increment_work_revision(
         transaction,
@@ -269,49 +194,5 @@ fn persist_declaration(
         task: Some(declaration.task),
         queue_item: Some(declaration.item),
     };
-    save_receipt(transaction, payload_hash, &receipt)?;
     Ok(receipt)
-}
-
-fn matched_payload<'a>(
-    input: &'a WorkCancellationReplayInput<'a>,
-    receipt: &CommitReceipt,
-    event: &EventEnvelope,
-) -> Result<WorkCancellationPayload<'a>, StoreError> {
-    let DomainEvent::WorkCancellationDeclared {
-        task,
-        item,
-        run,
-        attempt,
-        revision,
-        reason,
-        evidence,
-    } = &event.event
-    else {
-        return Err(StoreError::CommandPayloadConflict);
-    };
-    if event.scope.project_scope() != Some(input.scope)
-        || event.aggregate != AggregateId::Task(input.task)
-        || event.actor != Actor::Seat(input.owner)
-        || *task != input.task
-        || *run != input.run
-        || *attempt != input.attempt
-        || receipt.task != Some(*task)
-        || receipt.queue_item != Some(*item)
-        || reason != input.reason
-        || evidence != input.evidence
-    {
-        return Err(StoreError::CommandPayloadConflict);
-    }
-    let expected_work_revision = revision.checked_sub(1).ok_or(StoreError::MalformedRecord)?;
-    Ok(WorkCancellationPayload {
-        task: *task,
-        item: *item,
-        run: *run,
-        attempt: *attempt,
-        expected_work_revision,
-        owner: input.owner,
-        reason: input.reason,
-        evidence: input.evidence,
-    })
 }

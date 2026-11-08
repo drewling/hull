@@ -2,13 +2,12 @@ use super::{
     Actor, AggregateId, ArtifactRef, CommandId, CommitReceipt, DomainEvent, HandoffQueueRow,
     MAX_PROJECT_ROSTER_LIMIT, ProjectId, QueueItemCloseReason, QueueItemId, Scope, SeatId, Store,
     StoreError, TaskId, Timestamp, WakeId, WorkSnapshot, append_event,
-    attach_work_evidence_payload_hash, complete_work_with_evidence_payload_hash,
     increment_work_revision, insert_work_evidence, load_work_artifacts, next_aggregate_version,
-    parse_id, payload_hash, replay_receipt, save_receipt, task_event_scope, timestamp_text,
+    parse_id, task_event_scope, timestamp_text,
     validate_evidence_obligation, validate_handoff_target_membership, validate_work_not_cancelled,
     validate_work_revision, work_scope, work_snapshot,
 };
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
 mod handoff;
 
@@ -125,32 +124,6 @@ impl Store {
         })
     }
 
-    /// Looks up an existing exact attach-evidence receipt without checking current work state.
-    ///
-    /// This is a read-only replay preflight, not authorization to attach evidence. The writer's
-    /// transaction remains authoritative and repeats the receipt check before mutation.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::CommandPayloadConflict`] if the command ID is bound to another
-    /// operation or payload, or a database/serialization error occurs.
-    pub fn attach_work_evidence_receipt(
-        &self,
-        command_id: CommandId,
-        task: TaskId,
-        item: QueueItemId,
-        expected_work_revision: u64,
-        owner: SeatId,
-        artifact: &ArtifactRef,
-    ) -> Result<Option<CommitReceipt>, StoreError> {
-        let payload_hash =
-            attach_work_evidence_payload_hash(task, item, expected_work_revision, owner, artifact)?;
-        self.with_connection(|connection| {
-            let connection: &Connection = connection;
-            replay_receipt(connection, command_id, &payload_hash)
-        })
-    }
-
     /// Attaches a verified immutable artifact reference before its obligation is closed.
     ///
     /// # Errors
@@ -166,19 +139,9 @@ impl Store {
         owner: SeatId,
         artifact: ArtifactRef,
     ) -> Result<CommitReceipt, StoreError> {
-        let payload_hash = attach_work_evidence_payload_hash(
-            task,
-            item,
-            expected_work_revision,
-            owner,
-            &artifact,
-        )?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
-                return Ok(receipt);
-            }
             validate_work_revision(&transaction, task, expected_work_revision)?;
             validate_evidence_obligation(&transaction, task, item, owner)?;
             let scope = work_scope(&transaction, task)?;
@@ -199,40 +162,8 @@ impl Store {
                 task: Some(task),
                 queue_item: Some(item),
             };
-            save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
-        })
-    }
-
-    /// Looks up an existing exact work-completion receipt without checking current work state.
-    ///
-    /// This is a read-only replay preflight, not authorization to complete work. The writer's
-    /// transaction remains authoritative and repeats the receipt check before mutation.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::CommandPayloadConflict`] if the command ID is bound to another
-    /// operation or payload, or a database/serialization error occurs.
-    pub fn work_completion_receipt(
-        &self,
-        command_id: CommandId,
-        task: TaskId,
-        item: QueueItemId,
-        expected_work_revision: u64,
-        owner: SeatId,
-        evidence: &[ArtifactRef],
-    ) -> Result<Option<CommitReceipt>, StoreError> {
-        let payload_hash = complete_work_with_evidence_payload_hash(
-            task,
-            item,
-            expected_work_revision,
-            owner,
-            evidence,
-        )?;
-        self.with_connection(|connection| {
-            let connection: &Connection = connection;
-            replay_receipt(connection, command_id, &payload_hash)
         })
     }
 
@@ -251,18 +182,8 @@ impl Store {
         owner: SeatId,
         evidence: Vec<ArtifactRef>,
     ) -> Result<CommitReceipt, StoreError> {
-        let payload_hash = complete_work_with_evidence_payload_hash(
-            task,
-            item,
-            expected_work_revision,
-            owner,
-            &evidence,
-        )?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
-                return Ok(receipt);
-            }
             if evidence.is_empty() {
                 return Err(StoreError::WorkEvidenceMismatch);
             }
@@ -318,7 +239,6 @@ impl Store {
                 task: Some(task),
                 queue_item: Some(item),
             };
-            save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })

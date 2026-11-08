@@ -3,7 +3,7 @@ use hull_core::{
     Actor, AttemptState, CommandId, ContentHash, EffectId, ProjectId, RunId, RunState, SeatId,
     Timestamp, ToolCallId,
 };
-use hull_store::{Store, StoreError, WorkCancellationReplayInput};
+use hull_store::{Store, StoreError};
 use tempfile::TempDir;
 
 #[test]
@@ -158,7 +158,7 @@ fn cancellation_snapshot_reads_persisted_record_after_reopen() {
 }
 
 #[test]
-fn declared_work_cancellation_is_durable_and_exactly_replayable() {
+fn declared_work_cancellation_is_durable_after_reopen() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("declared-cancellation.sqlite3");
     let store = Store::open(&database).unwrap();
@@ -169,7 +169,7 @@ fn declared_work_cancellation_is_durable_and_exactly_replayable() {
     let command_id = CommandId::new();
     let reason = "Work is no longer needed";
 
-    let receipt = store
+    store
         .declare_work_cancelled(
             command_id,
             task,
@@ -201,43 +201,13 @@ fn declared_work_cancellation_is_durable_and_exactly_replayable() {
     drop(store);
     let reopened = Store::open(&database).unwrap();
     let reopened_snapshot = reopened.work_snapshot(project, task, 10).unwrap();
-    let replay = |reason| {
-        reopened.replay_work_cancellation(WorkCancellationReplayInput {
-            command_id,
-            scope: &reopened_snapshot.scope,
-            task,
-            run,
-            attempt,
-            owner,
-            reason,
-            evidence: &[],
-        })
-    };
-    assert_eq!(
-        replay(reason).unwrap(),
-        Some(receipt.clone()),
-        "reopen and the cancellation revision do not change exact replay"
-    );
-    assert!(matches!(
-        replay("Different cancellation reason"),
-        Err(StoreError::CommandPayloadConflict)
-    ));
-    assert_eq!(
-        reopened
-            .declare_work_cancelled(
-                command_id,
-                task,
-                item,
-                run,
-                attempt,
-                before.revision,
-                owner,
-                reason.to_owned(),
-                Vec::new(),
-            )
-            .unwrap(),
-        receipt
-    );
+    let cancellation = reopened_snapshot.cancellation.unwrap();
+    assert_eq!(cancellation.reason, reason);
+    assert_eq!(cancellation.actor, Actor::Seat(owner));
+    assert_eq!(cancellation.source_item, item);
+    assert_eq!(cancellation.source_run, run);
+    assert_eq!(cancellation.source_attempt, attempt);
+    assert!(cancellation.current);
 }
 
 fn check_completion_settlement_after_reopen(
