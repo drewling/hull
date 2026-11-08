@@ -328,6 +328,47 @@ fn add_project_picker_selection_handles_the_selected_folder_without_a_runtime(
     });
 }
 
+#[gpui::test]
+fn selected_project_folder_is_not_silently_discarded_during_another_command(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.update(gpui_kit::init);
+    let selected_root = tempfile::tempdir().expect("selected workspace directory");
+    let selected_path = selected_root.path().to_path_buf();
+    let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
+        shell: cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
+                },
+            )
+        }),
+    });
+
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            shell.project_command_task =
+                Some(cx.spawn(async move |_, _| std::future::pending::<()>().await));
+            shell.create_project_from_root(selected_path, cx);
+        });
+    });
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert_eq!(
+            shell
+                .portable_import_notice
+                .as_ref()
+                .map(|notice| notice.message.as_str()),
+            Some("A project change is still in progress. Try opening this folder again when it finishes.")
+        );
+        assert!(shell.project_command_task.is_some());
+    });
+}
+
 fn write_portable_project_fixture(
     folder: &std::path::Path,
     project: hull_core::ProjectId,
