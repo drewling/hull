@@ -311,12 +311,7 @@ impl WebSearchTool {
                 let normalized: Vec<SearchResult> = found
                     .iter()
                     .filter_map(|result| {
-                        normalized_native_result(
-                            &result.title,
-                            &result.url,
-                            &result.snippet,
-                            provider,
-                        )
+                        normalized_result(&result.title, &result.url, &result.snippet, provider)
                     })
                     .collect();
                 if normalized.len() < found.len() {
@@ -453,7 +448,12 @@ impl WebSearchTool {
                     .into_iter()
                     .filter_map(|result| {
                         let snippet = result.highlights.join(" ");
-                        normalized_result(&result.title, &result.url, &snippet, provider.kind)
+                        normalized_result(
+                            &result.title,
+                            &result.url,
+                            &snippet,
+                            provider.kind.label(),
+                        )
                     })
                     .take(max_results)
                     .collect())
@@ -469,7 +469,7 @@ impl WebSearchTool {
                             &result.title,
                             &result.url,
                             &result.content,
-                            provider.kind,
+                            provider.kind.label(),
                         )
                     })
                     .take(max_results)
@@ -709,24 +709,6 @@ fn normalized_result(
     title: &str,
     url: &str,
     snippet: &str,
-    provider: ProviderKind,
-) -> Option<SearchResult> {
-    normalized_attributed_result(title, url, snippet, provider.label())
-}
-
-fn normalized_native_result(
-    title: &str,
-    url: &str,
-    snippet: &str,
-    provider: &'static str,
-) -> Option<SearchResult> {
-    normalized_attributed_result(title, url, snippet, provider)
-}
-
-fn normalized_attributed_result(
-    title: &str,
-    url: &str,
-    snippet: &str,
     provider: &'static str,
 ) -> Option<SearchResult> {
     if title.len() > MAX_TITLE_BYTES || url.len() > MAX_URL_BYTES {
@@ -831,15 +813,20 @@ mod tests {
     #[test]
     fn result_normalization_rejects_unsafe_urls_and_bounds_text() {
         assert!(
-            normalized_result("title", "file:///etc/passwd", "snippet", ProviderKind::Exa,)
-                .is_none()
+            normalized_result(
+                "title",
+                "file:///etc/passwd",
+                "snippet",
+                ProviderKind::Exa.label(),
+            )
+            .is_none()
         );
         assert!(
             normalized_result(
                 "title",
                 "https://user:password@example.com/",
                 "snippet",
-                ProviderKind::Exa,
+                ProviderKind::Exa.label(),
             )
             .is_none()
         );
@@ -847,7 +834,7 @@ mod tests {
             "title",
             "https://example.com/",
             &"é".repeat(MAX_SNIPPET_BYTES),
-            ProviderKind::Tavily,
+            ProviderKind::Tavily.label(),
         )
         .expect("public result URL is accepted");
         assert!(result.snippet.len() <= MAX_SNIPPET_BYTES);
