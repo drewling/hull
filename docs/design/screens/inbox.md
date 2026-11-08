@@ -100,3 +100,11 @@ An open question never starts with a choice selected, and never with the Answer 
 - **Exception.** A pure acknowledgement with one possible action (for example "Got it") may show that action as the focused primary button. It still needs an explicit click or Enter.
 - This applies to every choice, not only ones that approve, spend or change something, so the rule is one rule, not a judgement per question.
 - Frames: open question with nothing selected and Answer disabled, a recommended option unselected, light and dark.
+
+## Long text and typing (Slice 06 regrade)
+
+- **Long question.** The detail title wraps to as many lines as it needs, never truncates, and the detail scrolls as one column with the footer pinned. The list row keeps one truncated line with the full question as its tooltip.
+- **Long choice label.** A choice label wraps inside its row and the row grows. The radio circle and shortcut chip stay top aligned in their slots.
+- **Digit keys.** 1 and 2 select a choice only when focus is on the list or a choice row. With focus in the "Or answer yourself" editor, a digit is typed text and never selects.
+- **Editing.** Typing in the editor switches the source to custom and clears the choice. Clearing the editor with no choice disables Answer again. Esc in the editor returns focus to the choices and keeps the draft.
+- **Frames.** Light and dark: a very long question with long choices, a digit typed in the editor with a choice selected, and an edited draft with the choice cleared.
