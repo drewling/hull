@@ -18,7 +18,7 @@ use super::interaction::{
     UserModelActivity, choice_count_label, choice_word, forget_scope_copy, model_controls_enabled,
     model_controls_status, schedule_list_focus_restore,
 };
-use crate::components::{empty_state, error_state, loading_state, page_title};
+use crate::components::{empty_state_without_icon, error_state, loading_state, page_title};
 use crate::theme::{
     BODY_SIZE, CONTROL_RADIUS, META_SIZE, PROJECT_HOME_MAX_WIDTH, SURFACE_RADIUS, Theme, spacing,
 };
@@ -592,8 +592,7 @@ impl UserModelView {
                 body.push(render_stale_bundle_notice(theme));
             }
             body.push(
-                empty_state(
-                    gpui_component::IconName::BookOpen,
+                empty_state_without_icon(
                     "Nothing learned yet",
                     "Beliefs appear here as Hull learns how you decide.",
                     theme,
