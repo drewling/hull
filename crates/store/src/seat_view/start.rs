@@ -56,10 +56,7 @@ impl Store {
                 )?
             };
             transaction.commit()?;
-            Ok(EnsureNativeSeatReceipt {
-                seat,
-                created,
-            })
+            Ok(EnsureNativeSeatReceipt { seat, created })
         })
     }
 }

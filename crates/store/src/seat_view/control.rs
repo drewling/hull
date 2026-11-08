@@ -2,10 +2,9 @@ use super::{
     AcquireSeatControlInput, AcquireSeatControlResult, CommandId, OptionalExtension,
     ReleaseSeatControlInput, RequestSeatControlInput, SeatControlOutcome, SeatControlReason,
     SeatControlSessionRow, SeatControlStatus, SeatControlStatusReceipt, Store, StoreError,
-    Transaction,
-    TransactionBehavior, append_control_event, control_outcome_text, control_reason_text,
-    current_control_revision, ensure_delivery_paused, parse_id, payload_hash, replay_receipt,
-    save_receipt, store_quiescence_blocker, validate_project_seat,
+    Transaction, TransactionBehavior, append_control_event, control_outcome_text,
+    control_reason_text, current_control_revision, ensure_delivery_paused, parse_id, payload_hash,
+    replay_receipt, save_receipt, store_quiescence_blocker, validate_project_seat,
 };
 use rusqlite::params;
 
@@ -383,7 +382,8 @@ fn replay_acquire_seat_control(
     payload_hash: &hull_core::ContentHash,
     input: &AcquireSeatControlInput,
 ) -> Result<Option<AcquireSeatControlResult>, StoreError> {
-    let Some(receipt) = replay_receipt::<SeatControlStatusReceipt>(transaction, command_id, payload_hash)?
+    let Some(receipt) =
+        replay_receipt::<SeatControlStatusReceipt>(transaction, command_id, payload_hash)?
     else {
         return Ok(None);
     };

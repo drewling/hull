@@ -1,7 +1,7 @@
 use super::{
     Actor, AggregateId, ArtifactRef, AttemptRouteSnapshot, CommandId, CommitReceipt, ContentHash,
-    ControlHolderId, Deserialize, DomainEvent, EventCursor, OptionalExtension,
-    ProjectId, RunId, Scope, SeatId, Serialize, Store, StoreError, TaskId, Timestamp, Transaction,
+    ControlHolderId, Deserialize, DomainEvent, EventCursor, OptionalExtension, ProjectId, RunId,
+    Scope, SeatId, Serialize, Store, StoreError, TaskId, Timestamp, Transaction,
     TransactionBehavior, append_event, lifecycle, params, parse_id, parse_seat_lifecycle_state,
     parse_timestamp, payload_hash, replay_receipt, save_receipt,
 };
