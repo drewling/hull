@@ -238,6 +238,10 @@ impl WebSearchTool {
                 }
                 Err(SearchFailure::Cancelled) => return Err(SearchFailure::Cancelled),
                 Err(SearchFailure::Deadline) => return Err(SearchFailure::Deadline),
+                Err(SearchFailure::CredentialRejected) => state.attempts.push(SearchAttempt {
+                    provider: provider.kind.label(),
+                    reason: "credential_rejected",
+                }),
                 Err(SearchFailure::Unavailable) => state.attempts.push(SearchAttempt {
                     provider: provider.kind.label(),
                     reason: "provider_unavailable",
@@ -385,10 +389,12 @@ impl WebSearchTool {
             }
             Err(SearchFailure::Cancelled) => return Err(SearchFailure::Cancelled),
             Err(SearchFailure::Deadline) => return Err(SearchFailure::Deadline),
-            Err(SearchFailure::Unavailable) => state.attempts.push(SearchAttempt {
-                provider: "duckduckgo",
-                reason: "provider_unavailable",
-            }),
+            Err(SearchFailure::CredentialRejected | SearchFailure::Unavailable) => {
+                state.attempts.push(SearchAttempt {
+                    provider: "duckduckgo",
+                    reason: "provider_unavailable",
+                })
+            }
         }
         Ok(())
     }
@@ -432,6 +438,9 @@ impl WebSearchTool {
         };
         if response.status() == StatusCode::TOO_MANY_REQUESTS {
             return Err(SearchFailure::RateLimited(retry_after(response.headers())));
+        }
+        if response.status() == StatusCode::UNAUTHORIZED {
+            return Err(SearchFailure::CredentialRejected);
         }
         if !response.status().is_success() {
             return Err(SearchFailure::Unavailable);
@@ -617,6 +626,7 @@ enum SearchFailure {
     Cancelled,
     Deadline,
     RateLimited(Duration),
+    CredentialRejected,
     Unavailable,
 }
 

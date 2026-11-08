@@ -264,6 +264,68 @@ async fn exhausted_routes_return_unavailable_without_provider_wire_details() {
 }
 
 #[tokio::test]
+async fn rejected_credentials_are_distinct_from_provider_outages() {
+    let exa = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let exa_endpoint = format!("http://{}", exa.local_addr().unwrap());
+    let exa_server = tokio::spawn(serve_responses(
+        exa,
+        vec![response(
+            401,
+            "Unauthorized",
+            "",
+            "invalid credential private detail",
+        )],
+    ));
+
+    let tavily = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let tavily_endpoint = format!("http://{}", tavily.local_addr().unwrap());
+    let tavily_server = tokio::spawn(serve_responses(
+        tavily,
+        vec![response(
+            503,
+            "Service Unavailable",
+            "",
+            "private upstream detail",
+        )],
+    ));
+    let tool = loopback_search_tool(vec![
+        search_provider(ProviderKind::Exa, "exa-fixture-secret", exa_endpoint),
+        search_provider(ProviderKind::Tavily, "tavily-fixture-secret", tavily_endpoint),
+    ]);
+
+    let output = tool
+        .search(
+            "bounded failure query".to_owned(),
+            4,
+            &CancellationToken::new(),
+            None,
+        )
+        .await
+        .unwrap_or_else(|_| panic!("provider errors should become bounded outcomes"));
+    assert_eq!(exa_server.await.unwrap().len(), 1);
+    assert_eq!(tavily_server.await.unwrap().len(), 1);
+
+    assert_eq!(output.status, "unavailable");
+    let exa_attempt = output
+        .attempts
+        .iter()
+        .find(|attempt| attempt.provider == "exa")
+        .unwrap_or_else(|| panic!("Exa credential rejection should be reported"));
+    assert_eq!(exa_attempt.reason, "credential_rejected");
+    let tavily_attempt = output
+        .attempts
+        .iter()
+        .find(|attempt| attempt.provider == "tavily")
+        .unwrap_or_else(|| panic!("Tavily outage should be reported"));
+    assert_eq!(tavily_attempt.reason, "provider_unavailable");
+
+    let serialized = serde_json::to_string(&output).unwrap();
+    assert!(!serialized.contains("invalid credential private detail"));
+    assert!(!serialized.contains("private upstream detail"));
+    assert!(!serialized.contains("fixture-secret"));
+}
+
+#[tokio::test]
 async fn unsupported_native_search_configuration_returns_explicit_unavailable() {
     let directory = TempDir::new().unwrap();
     fs::write(
