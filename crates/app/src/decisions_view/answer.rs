@@ -173,7 +173,9 @@ impl DecisionsView {
     }
 
     pub(super) fn retry(&mut self, cx: &mut Context<Self>) {
-        if let Some(input) = self.state.retry_answer() {
+        if self.history_error.is_some() {
+            self.refresh_history(cx);
+        } else if let Some(input) = self.state.retry_answer() {
             self.submit(input, cx);
         } else if let Some((project, decision)) =
             self.direct_decision_target.filter(|(_, decision)| {
