@@ -2,8 +2,8 @@ use crate::{
     CreateWorkInput, MAX_PROJECT_FILE_BYTES, RunId, Runtime, RuntimeError, WorkExecutionInputV1,
 };
 use hull_core::{
-    ArtifactRef, ContentBlock, ContentHash, Message, MessageId, ProjectRelativePath, QueueItemId,
-    Role, Scope, SeatId, TaskId, WakeId,
+    ArtifactRef, ContentBlock, ContentHash, EventCursor, Message, MessageId, ProjectRelativePath,
+    QueueItemId, Role, Scope, SeatId, TaskId, WakeId,
 };
 use hull_store::{
     CreateHostDelegatedProjectLeadWorkInput, CreateProjectLeadWorkInput,
@@ -23,7 +23,7 @@ impl Runtime {
         project_name: String,
         owner: hull_core::SeatId,
         title: String,
-    ) -> Result<(), RuntimeError> {
+    ) -> Result<(TaskId, EventCursor), RuntimeError> {
         let _operation = self.begin_public_operation()?;
         if source_user_text.is_empty()
             || source_user_text.len() > MAX_HOST_CONVERSATION_TEXT_BYTES
@@ -110,9 +110,10 @@ impl Runtime {
         })
         .await?;
 
-        self.store_call(move |store| store.create_host_project_lead_work(&input))
-            .await
-            .map(|_| ())
+        let receipt = self
+            .store_call(move |store| store.create_host_project_lead_work(&input))
+            .await?;
+        Ok((task, receipt.last_cursor.unwrap_or(EventCursor::ZERO)))
     }
 
     /// Creates a lead-owned delegation with its authored execution input pinned before admission.
