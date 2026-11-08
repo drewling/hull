@@ -119,7 +119,11 @@ impl Store {
                 (
                     current.current.clone(),
                     None,
-                    SeatModelSelectionOutcome::Cleared,
+                    if current.pending.is_some() {
+                        SeatModelSelectionOutcome::Cleared
+                    } else {
+                        SeatModelSelectionOutcome::Applied
+                    },
                 )
             } else if busy {
                 (

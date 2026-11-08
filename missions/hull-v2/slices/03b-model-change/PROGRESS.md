@@ -22,7 +22,7 @@ App scratch attempt (4 Nov 2026, approved scratch/auth setup, capture `capture-2
 - [x] Saved-route wake review ([core-impl-3]): explicit seat route dispatch succeeds with no host default and no route/source forwarded by the wake caller. Verified by `cargo fmt --check` and `cargo test -p hull-runtime --lib tests::wake_scheduling::wake_uses_saved_seat_route_without_host_default_or_forwarded_route` (1 passed).
 - Finish the independent integrated review and remaining picker/wake checks; the saved-route/no-default wake case above is covered.
 - [x] Run one tiny real turn on the old route, select a new route, then verify the next turn and both usage attributions.
-- Complete honest outcomes for repeated/idle picks, unavailable routes, restart and admission races. The 6 Nov smoke produced a response after selecting Luna, but does not establish the full route-change and usage proof.
+- Re-selecting the already-current route now reports `Applied` instead of claiming a pending change was cleared. Selecting the current route still reports `Cleared` when a pending target exists. Store regressions cover both cases. Remaining honest-outcome proof for unavailable routes, restart and admission races is open. The 6 Nov smoke produced a response after selecting Luna, but does not establish the full route-change and usage proof.
 - The ordinary-checks SPEC proof box is covered by the existing harness-shutdown check and the real user Stop observation above.
 
 ## Spec sections for UI proof (design-designer, 6 Nov 2026)
