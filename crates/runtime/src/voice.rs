@@ -376,14 +376,7 @@ impl super::Runtime {
 fn map_capture_error(error: hull_voice::CaptureError) -> VoiceOperationError {
     match error {
         hull_voice::CaptureError::Cancelled => VoiceOperationError::Cancelled,
-        hull_voice::CaptureError::NoInputDevice
-        | hull_voice::CaptureError::PermissionDenied
-        | hull_voice::CaptureError::UnsupportedFormat
-        | hull_voice::CaptureError::DeviceUnavailable
-        | hull_voice::CaptureError::LimitExceeded
-        | hull_voice::CaptureError::InvalidLimit
-        | hull_voice::CaptureError::AllocationFailed
-        | hull_voice::CaptureError::Failed => VoiceOperationError::MicrophoneUnavailable,
+        hull_voice::CaptureError::Failed => VoiceOperationError::MicrophoneUnavailable,
     }
 }
 

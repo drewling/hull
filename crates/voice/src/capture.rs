@@ -84,20 +84,6 @@ impl fmt::Debug for CapturedAudio {
 pub enum CaptureError {
     #[error("microphone startup was cancelled")]
     Cancelled,
-    #[error("no microphone input device is available")]
-    NoInputDevice,
-    #[error("microphone access is not authorized")]
-    PermissionDenied,
-    #[error("the microphone uses an unsupported audio format")]
-    UnsupportedFormat,
-    #[error("microphone capture exceeded its selected resource bound")]
-    LimitExceeded,
-    #[error("selected microphone duration must be positive and representable")]
-    InvalidLimit,
-    #[error("microphone audio buffer could not be allocated")]
-    AllocationFailed,
-    #[error("the microphone became unavailable")]
-    DeviceUnavailable,
     #[error("microphone capture failed")]
     Failed,
 }
@@ -144,14 +130,14 @@ impl CaptureSession {
         admission: impl FnOnce() -> Result<(), CaptureError> + Send + 'static,
     ) -> Result<Self, CaptureError> {
         if options.max_duration.is_zero() {
-            return Err(CaptureError::InvalidLimit);
+            return Err(CaptureError::Failed);
         }
         let device = cpal::default_host()
             .default_input_device()
-            .ok_or(CaptureError::NoInputDevice)?;
+            .ok_or(CaptureError::Failed)?;
         let supported = device
             .default_input_config()
-            .map_err(|error| CaptureError::from_cpal(&error))?;
+            .map_err(|_| CaptureError::Failed)?;
         let sample_rate_hz = supported.sample_rate();
         let channels = supported.channels();
         if sample_rate_hz == 0
@@ -159,7 +145,7 @@ impl CaptureSession {
             || channels == 0
             || channels > MAX_CHANNELS
         {
-            return Err(CaptureError::UnsupportedFormat);
+            return Err(CaptureError::Failed);
         }
 
         validate_capture_duration(sample_rate_hz, MODEL_SAMPLE_RATE_HZ, options.max_duration)?;
@@ -257,26 +243,24 @@ impl CaptureSession {
     ///
     /// # Errors
     ///
-    /// Returns [`CaptureError::DeviceUnavailable`] if the stream failed while recording, or
-    /// [`CaptureError::LimitExceeded`] if resampling would exceed the selected duration, or
-    /// [`CaptureError::AllocationFailed`] if a bounded audio allocation cannot be made. Reaching
-    /// the caller-selected duration limit stops the stream and returns the captured audio with
-    /// [`CapturedAudio::reached_duration_limit`] set.
+    /// Returns [`CaptureError::Failed`] if capture, allocation, or bounded resampling fails.
+    /// Reaching the caller-selected duration limit stops the stream and returns the captured audio
+    /// with [`CapturedAudio::reached_duration_limit`] set.
     pub fn stop(mut self) -> Result<CapturedAudio, CaptureError> {
         self.stop_stream()?;
         if self.failed.load(Ordering::Acquire) {
-            return Err(CaptureError::DeviceUnavailable);
+            return Err(CaptureError::Failed);
         }
 
         let mut samples = Vec::new();
         samples
             .try_reserve_exact(self.consumer.occupied_len())
-            .map_err(|_| CaptureError::AllocationFailed)?;
+            .map_err(|_| CaptureError::Failed)?;
         while let Some(sample) = self.consumer.try_pop() {
             samples.push(sample);
         }
         if self.failed.load(Ordering::Acquire) {
-            return Err(CaptureError::DeviceUnavailable);
+            return Err(CaptureError::Failed);
         }
         Ok(CapturedAudio {
             samples: resample_linear(
@@ -313,11 +297,11 @@ trait CaptureStreamControl: Send + 'static {
 
 impl CaptureStreamControl for cpal::Stream {
     fn start(&self) -> Result<(), CaptureError> {
-        StreamTrait::play(self).map_err(|error| CaptureError::from_cpal(&error))
+        StreamTrait::play(self).map_err(|_| CaptureError::Failed)
     }
 
     fn pause(&self) -> Result<(), CaptureError> {
-        StreamTrait::pause(self).map_err(|error| CaptureError::from_cpal(&error))
+        StreamTrait::pause(self).map_err(|_| CaptureError::Failed)
     }
 }
 
@@ -342,7 +326,7 @@ where
             error_callback,
             Some(Duration::from_secs(1)),
         )
-        .map_err(|error| CaptureError::from_cpal(&error))
+        .map_err(|_| CaptureError::Failed)
 }
 
 fn build_default_input_stream(
@@ -379,7 +363,7 @@ fn build_default_input_stream(
         SampleFormat::U64 => build!(u64),
         SampleFormat::F32 => build!(f32),
         SampleFormat::F64 => build!(f64),
-        _ => Err(CaptureError::UnsupportedFormat),
+        _ => Err(CaptureError::Failed),
     }
 }
 
@@ -411,21 +395,21 @@ fn push_mono_frames<T>(
 
 fn capture_capacity(sample_rate_hz: u32, max_duration: Duration) -> Result<usize, CaptureError> {
     if sample_rate_hz == 0 {
-        return Err(CaptureError::UnsupportedFormat);
+        return Err(CaptureError::Failed);
     }
     if max_duration.is_zero() {
-        return Err(CaptureError::InvalidLimit);
+        return Err(CaptureError::Failed);
     }
     let scaled_samples = max_duration
         .as_nanos()
         .checked_mul(u128::from(sample_rate_hz))
-        .ok_or(CaptureError::InvalidLimit)?;
+        .ok_or(CaptureError::Failed)?;
     let capacity = scaled_samples
         .checked_div(1_000_000_000)
         .and_then(|samples| usize::try_from(samples).ok())
-        .ok_or(CaptureError::InvalidLimit)?;
+        .ok_or(CaptureError::Failed)?;
     if capacity == 0 {
-        return Err(CaptureError::InvalidLimit);
+        return Err(CaptureError::Failed);
     }
     Ok(capacity)
 }
@@ -442,7 +426,7 @@ fn validate_capture_duration(
 
 fn capture_buffer(capacity: usize) -> Result<(HeapProd<f32>, HeapCons<f32>), CaptureError> {
     Ok(HeapRb::<f32>::try_new(capacity)
-        .map_err(|_| CaptureError::AllocationFailed)?
+        .map_err(|_| CaptureError::Failed)?
         .split())
 }
 
@@ -453,7 +437,7 @@ fn resample_linear(
     max_duration: Duration,
 ) -> Result<Vec<f32>, CaptureError> {
     if source_rate_hz == 0 || target_rate_hz == 0 {
-        return Err(CaptureError::UnsupportedFormat);
+        return Err(CaptureError::Failed);
     }
     let max_output_len = capture_capacity(target_rate_hz, max_duration)?;
     if samples.is_empty() {
@@ -461,12 +445,12 @@ fn resample_linear(
     }
     if source_rate_hz == target_rate_hz {
         if samples.len() > max_output_len {
-            return Err(CaptureError::LimitExceeded);
+            return Err(CaptureError::Failed);
         }
         let mut output = Vec::new();
         output
             .try_reserve_exact(samples.len())
-            .map_err(|_| CaptureError::AllocationFailed)?;
+            .map_err(|_| CaptureError::Failed)?;
         output.extend_from_slice(samples);
         return Ok(output);
     }
@@ -475,27 +459,27 @@ fn resample_linear(
         .checked_mul(u128::from(target_rate_hz))
         .and_then(|count| count.checked_div(u128::from(source_rate_hz)))
         .and_then(|count| usize::try_from(count).ok())
-        .ok_or(CaptureError::LimitExceeded)?;
+        .ok_or(CaptureError::Failed)?;
     if output_len > max_output_len {
-        return Err(CaptureError::LimitExceeded);
+        return Err(CaptureError::Failed);
     }
 
     let mut output = Vec::new();
     output
         .try_reserve_exact(output_len)
-        .map_err(|_| CaptureError::AllocationFailed)?;
+        .map_err(|_| CaptureError::Failed)?;
     for output_index in 0..output_len {
         let source_position = u128::try_from(output_index)
-            .map_err(|_| CaptureError::LimitExceeded)?
+            .map_err(|_| CaptureError::Failed)?
             .checked_mul(u128::from(source_rate_hz))
-            .ok_or(CaptureError::LimitExceeded)?;
+            .ok_or(CaptureError::Failed)?;
         let denominator = u128::from(target_rate_hz);
         let left_index = usize::try_from(source_position / denominator)
-            .map_err(|_| CaptureError::LimitExceeded)?
+            .map_err(|_| CaptureError::Failed)?
             .min(samples.len() - 1);
         let right_index = (left_index + 1).min(samples.len() - 1);
-        let remainder = u32::try_from(source_position % denominator)
-            .map_err(|_| CaptureError::LimitExceeded)?;
+        let remainder =
+            u32::try_from(source_position % denominator).map_err(|_| CaptureError::Failed)?;
         let fraction = f64::from(remainder) / f64::from(target_rate_hz);
         let left = samples[left_index];
         let right = samples[right_index];
@@ -506,19 +490,6 @@ fn resample_linear(
         output.push(value);
     }
     Ok(output)
-}
-
-impl CaptureError {
-    fn from_cpal(error: &cpal::Error) -> Self {
-        match error.kind() {
-            cpal::ErrorKind::PermissionDenied => Self::PermissionDenied,
-            cpal::ErrorKind::DeviceNotAvailable => Self::DeviceUnavailable,
-            cpal::ErrorKind::UnsupportedConfig | cpal::ErrorKind::UnsupportedOperation => {
-                Self::UnsupportedFormat
-            }
-            _ => Self::Failed,
-        }
-    }
 }
 
 #[cfg(test)]
