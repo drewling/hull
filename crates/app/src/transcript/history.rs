@@ -610,7 +610,6 @@ impl TranscriptView {
         let run = page.run;
         let next_cursor = page.next_cursor;
         let blocks = transcript_blocks_without_repeated_hook_configuration_diagnostics(
-            run,
             &self.rows,
             page.blocks,
         );
