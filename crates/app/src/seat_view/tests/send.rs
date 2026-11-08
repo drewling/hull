@@ -344,9 +344,7 @@ fn seat_send_waits_for_initial_model_selection(test_cx: &mut gpui::TestAppContex
 }
 
 #[gpui::test]
-fn provider_recovery_blocks_send_and_preserves_the_draft(
-    test_cx: &mut gpui::TestAppContext,
-) {
+fn provider_recovery_blocks_send_and_preserves_the_draft(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(gpui_kit::init);
     let root = tempfile::tempdir().unwrap();
