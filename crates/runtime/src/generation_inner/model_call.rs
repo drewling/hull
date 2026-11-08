@@ -1,4 +1,4 @@
-use crate::{AttemptId, CommandId, Provider, Route, RunId, Runtime, RuntimeError};
+use crate::{AttemptId, Provider, Route, RunId, Runtime, RuntimeError};
 use hull_core::{Message, ProjectId, SeatId, TokenUsage, ToolSchema};
 use hull_providers::ProviderEffort;
 use std::sync::Arc;
@@ -17,7 +17,7 @@ pub(super) struct ProviderCallInput<'a> {
     pub(super) project: ProjectId,
     pub(super) owner: SeatId,
     pub(super) call_kind: super::turn_loop::CallKind,
-    pub(super) completed_landing: Option<(CommandId, u64)>,
+    pub(super) completed_landing: Option<u64>,
 }
 
 pub(super) struct ProviderCallState<'a> {
@@ -46,11 +46,8 @@ pub(super) async fn run(
 ) -> ProviderCallOutcome {
     let dispatch_certainty = input.completed_landing.map_or(
         crate::dispatch_certainty::DispatchCertainty::Track,
-        |(completion_command_id, outcome_revision)| {
-            crate::dispatch_certainty::DispatchCertainty::CompletedWorkLanding {
-                completion_command_id,
-                outcome_revision,
-            }
+        |outcome_revision| crate::dispatch_certainty::DispatchCertainty::CompletedWorkLanding {
+            outcome_revision,
         },
     );
     let turn = runtime

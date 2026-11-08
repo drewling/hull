@@ -5,8 +5,7 @@ use super::{
 use crate::provider_stream::ProviderTurn;
 use crate::{Provider, Route, tool_failure_loop, turn_loop};
 use hull_core::{
-    AttemptId, CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunContext, RunId,
-    SeatId,
+    AttemptId, ContentBlock, Message, MessageId, ProjectId, Role, RunContext, RunId, SeatId,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -30,7 +29,7 @@ pub(super) struct ToolTurnState<'a> {
     pub(super) committed_turn: &'a mut bool,
     pub(super) compaction_history: &'a mut Vec<Message>,
     pub(super) conversation: &'a mut Vec<Message>,
-    pub(super) completed_work_landing: &'a mut Option<(CommandId, u64)>,
+    pub(super) completed_work_landing: &'a mut Option<u64>,
     pub(super) provider_error: &'a mut Option<RuntimeError>,
     pub(super) tool_failure_loop: &'a mut tool_failure_loop::ToolFailureLoop,
     pub(super) loop_stop_requested: &'a mut bool,
@@ -115,15 +114,13 @@ pub(super) async fn run(
         let blocked_after_feedback =
             blocked_before_dispatch && tool_failure_loop.was_blocked_after_provider_feedback(&call);
         let mut dispatched = false;
-        let (effective_call, tool_result) = if let Some((completion_command_id, outcome_revision)) =
-            *completed_work_landing
+        let (effective_call, tool_result) = if let Some(outcome_revision) = *completed_work_landing
         {
             runtime
                 .record_completed_work_tool_call_not_dispatched(
                     context,
                     attempt,
                     &call,
-                    completion_command_id,
                     outcome_revision,
                 )
                 .await?;
@@ -326,10 +323,7 @@ pub(super) async fn run(
                 *provider_error = Some(RuntimeError::Store(hull_store::StoreError::WrongOwner));
                 break;
             };
-            *completed_work_landing = Some((
-                CommandId::from_uuid(effective_call.id().as_uuid()),
-                outcome_revision,
-            ));
+            *completed_work_landing = Some(outcome_revision);
         }
         let feedback = runtime
             .run_post_tool_use_hooks(

@@ -6,10 +6,7 @@ use hull_store::CompletedOutcomeLandingInput;
 pub(super) enum DispatchCertainty {
     Track,
     CompletedManualCompaction,
-    CompletedWorkLanding {
-        completion_command_id: CommandId,
-        outcome_revision: u64,
-    },
+    CompletedWorkLanding { outcome_revision: u64 },
 }
 
 #[derive(Clone)]
@@ -90,17 +87,12 @@ pub(super) async fn prepare_dispatch(
             })
             .await
             .map_err(|error| RuntimeError::DispatchCertaintyPersistFailed(Box::new(error)))?;
-    } else if let DispatchCertainty::CompletedWorkLanding {
-        completion_command_id,
-        outcome_revision,
-    } = certainty
-    {
+    } else if let DispatchCertainty::CompletedWorkLanding { outcome_revision } = certainty {
         let input = CompletedOutcomeLandingInput {
             command_id: CommandId::new(),
             run,
             attempt,
             owner: *owner,
-            completion_command_id: *completion_command_id,
             outcome_revision: *outcome_revision,
         };
         runtime
