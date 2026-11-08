@@ -46,10 +46,9 @@ pub struct RewriteUserModelInput {
     pub route_source: SourceRevision,
 }
 
-/// A successful model replacement, including its durable Store receipt and committed revision.
+/// The committed revision from a successful model replacement.
 #[derive(Clone)]
 pub struct RewriteUserModelOutcome {
-    pub receipt: hull_store::CommitReceipt,
     pub revision: UserModelRevision,
 }
 
@@ -239,16 +238,15 @@ impl Runtime {
         let text = self.read_generated_text(project, input.run).await?;
         let revision = build_revision(&input, &initial, evidence_cursor, &episodes, &text)?;
         let revision_for_store = revision.clone();
-        let receipt = self
-            .store_call(move |store| {
-                store.replace_user_model(ReplaceUserModelInput {
-                    command_id: input.commit_command_id,
-                    actor: Actor::User,
-                    revision: revision_for_store,
-                })
+        self.store_call(move |store| {
+            store.replace_user_model(ReplaceUserModelInput {
+                command_id: input.commit_command_id,
+                actor: Actor::User,
+                revision: revision_for_store,
             })
-            .await?;
-        Ok(RewriteUserModelOutcome { receipt, revision })
+        })
+        .await?;
+        Ok(RewriteUserModelOutcome { revision })
     }
 
     async fn load_selected_sources(
