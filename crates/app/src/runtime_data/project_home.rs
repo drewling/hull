@@ -173,7 +173,6 @@ impl RuntimeProjectData {
                 runtime
                     .revoke_project_lead(project, seat)
                     .await
-                    .map(|_| ())
                     .map_err(ProjectLoadError::from)
             })
             .await
