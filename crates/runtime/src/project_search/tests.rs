@@ -93,7 +93,7 @@ fn grep_discloses_unreadable_files_instead_of_reporting_no_matches() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("unreadable.txt");
     fs::write(&path, "needle\n").unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0)).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o0)).unwrap();
 
     let output = grep_sync(
         temp.path(),
