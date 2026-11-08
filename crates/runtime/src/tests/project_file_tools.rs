@@ -169,6 +169,73 @@ async fn successful_write_of_large_file_has_no_undo_unavailable_warning() {
 #[tokio::test]
 #[allow(
     clippy::too_many_lines,
+    reason = "This test exercises the public write result when Store cannot retain a complete before-image."
+)]
+async fn over_budget_project_write_reports_undo_unavailable() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    fs::File::create(project_root.join("large.txt"))
+        .unwrap()
+        .set_len(256_u64 * 1024 * 1024 + 1)
+        .unwrap();
+    let observed_outcome = Arc::new(Mutex::new(None));
+    let project = ProjectId::new();
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(UndoAvailabilityProvider {
+            calls: Arc::new(AtomicUsize::new(0)),
+            observed_outcome: observed_outcome.clone(),
+            tool_name: "project.write_file",
+            arguments: serde_json::json!({
+                "path": "large.txt",
+                "content": "replacement",
+                "expected_hash": null
+            }),
+        }),
+        vec![ToolRegistration::project_file_write(
+            project,
+            project_root.clone(),
+        )],
+    );
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+
+    runtime
+        .submit(generate_command(
+            CommandId::new(),
+            run,
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "replace large.txt",
+            Some(64),
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        fs::read(project_root.join("large.txt")).unwrap(),
+        b"replacement"
+    );
+    let observed_outcome = observed_outcome.lock().unwrap().clone().unwrap();
+    let ToolOutcome::Success { content } = observed_outcome else {
+        panic!("the large-file replacement should succeed");
+    };
+    assert!(content.iter().any(|block| {
+        matches!(block, ContentBlock::Text { text }
+            if text.starts_with("installed large.txt ")
+                && text.contains("undo is unavailable for this tool round because a complete before-image was not retained"))
+    }));
+}
+
+#[tokio::test]
+#[allow(
+    clippy::too_many_lines,
     reason = "This CLI regression covers fresh-store routing, queue-less execution, and the installed file in one real path."
 )]
 async fn plain_seat_send_can_write_a_project_file_on_a_fresh_store() {
