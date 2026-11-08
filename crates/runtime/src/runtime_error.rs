@@ -127,10 +127,6 @@ pub enum RuntimeError {
     ArtifactWrite,
     #[error("provider stream output could not be durably written")]
     ArtifactWriteCause(#[source] Box<dyn std::error::Error + Send + Sync>),
-    #[error("committed transcript history could not be read or verified")]
-    TranscriptRead,
-    #[error("committed transcript history could not be read or verified")]
-    TranscriptReadCause(#[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("blocking Store worker failed")]
     StoreWorkerFailed,
     #[error("blocking Store worker failed")]

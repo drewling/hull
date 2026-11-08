@@ -11,13 +11,11 @@ Job: watch a seat and talk to it. The approved [seat screen](../design/screens/s
 
 ## Seat messages
 
-Seat chat is ordinary conversation. There is no takeover, hand-back, control lease or separate held-delivery path. The composer remains available while a seat is working; a message sent mid-run is delivered on the next turn. Automatic messages update the transcript without replacing the user's unsent draft.
+Seat chat is ordinary conversation. There is no takeover, hand-back, control lease or separate held-delivery path. The composer remains available while a seat is working; a message sent mid-run is delivered on the next turn in the running process. Automatic messages update the transcript without replacing the user's unsent draft.
 
-The target Runtime entry point is `Runtime::send_message_to_seat`: user, Lead and Helper messages use the same path.
-A user send is a seat send; an idle seat starts work and a busy seat receives the message on its next turn.
-Persist accepted messages and retain drafts across restart without a separate per-message artifact file.
-Remove held delivery, control-revision and generation pins on user sends, and the separate CLI held path.
-Today active chat calls `Runtime::deliver_seat_message_with_seat_model_selection` from `crates/app/src/runtime_data/bootstrap/seat_message.rs`; idle chat starts via `bootstrap.rs`. Agent delegation and first instructions use `crates/runtime/src/tools/delegation.rs` and `team_composition.rs`; CLI uses `crates/runtime/src/cli/seat_send.rs`. These are migration targets, not callers of the proposed function yet.
+Keep the existing Runtime and Store seams for the persisted-send goal. App chat on an active task calls `Runtime::deliver_seat_message_with_seat_model_selection` from `crates/app/src/runtime_data/bootstrap/seat_message.rs`; an idle seat starts caller-created work through `bootstrap.rs`. Agent delegation and first instructions create work through `crates/runtime/src/tools/delegation.rs` and `team_composition.rs`; CLI sends use `crates/runtime/src/cli/seat_send.rs`. These paths use existing Generate and Store admission, with work execution inputs remaining the task's restart source. Do not add a public `Runtime::send_message_to_seat` API or new persistence machinery in Slice 14.
+
+Store admission persists an initial user turn directly as a transcript message, not as a per-message transcript artifact. A busy-seat chat message remains in Runtime memory until its next Generate admission and is not Store-durable while queued; restart safety for that interval is not established. The user-send control-revision and generation pins are already absent; preserve human `ControlLease` semantics and policy CAS. The separate CLI held path is removed.
 
 Changing seats cancels view tasks and rejects stale results. Viewing a seat does not start work; sending a message follows the ordinary seat-chat path.
 
