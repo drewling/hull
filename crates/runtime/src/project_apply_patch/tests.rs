@@ -2,7 +2,7 @@ use super::{
     ApplyPatchError, PlannedFileChange, read_project_file, restore_project_mutation_snapshots,
     validate_patch,
 };
-use hull_core::{ContentHash, ProjectId, ProjectRelativePath, RunId, SeatId};
+use hull_core::{ContentHash, ProjectId, ProjectRelativePath, RunId, SeatId, ToolOutcome};
 use hull_store::{ProjectMutationSnapshot, ProjectMutationSnapshotState};
 use std::collections::BTreeMap;
 use tempfile::TempDir;
@@ -199,6 +199,48 @@ fn project_file_reads_reject_symlink_targets() {
         read_project_file(&root, &path("linked.txt")),
         Err(ApplyPatchError::InvalidPath)
     );
+}
+
+#[test]
+fn partial_install_failure_identifies_changed_and_uninstalled_files() {
+    let directory = TempDir::new().unwrap();
+    let root = directory.path();
+    std::fs::write(root.join("changed.txt"), b"before").unwrap();
+    std::fs::write(root.join("conflict.txt"), b"external edit").unwrap();
+    let changes = vec![
+        PlannedFileChange {
+            path: path("changed.txt"),
+            before: Some(b"before".to_vec()),
+            after: Some(b"after".to_vec()),
+        },
+        PlannedFileChange {
+            path: path("conflict.txt"),
+            before: Some(b"expected".to_vec()),
+            after: Some(b"patched".to_vec()),
+        },
+        PlannedFileChange {
+            path: path("not-installed.txt"),
+            before: None,
+            after: Some(b"new".to_vec()),
+        },
+    ];
+
+    let outcome = super::apply_changes(root, &changes, || false).unwrap_err();
+
+    let ToolOutcome::Error { code, message } = outcome else {
+        panic!("a conflict during installation should be an error");
+    };
+    assert_eq!(code, "patch_conflict");
+    assert!(message.contains("conflict.txt"));
+    assert!(message.contains("files changed before stopping: changed.txt"));
+    assert!(message.contains("Files not listed here were not installed"));
+    assert!(message.contains("inspect the changed files before retrying"));
+    assert_eq!(std::fs::read(root.join("changed.txt")).unwrap(), b"after");
+    assert_eq!(
+        std::fs::read(root.join("conflict.txt")).unwrap(),
+        b"external edit"
+    );
+    assert!(!root.join("not-installed.txt").exists());
 }
 
 #[test]
