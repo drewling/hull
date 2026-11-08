@@ -8,7 +8,7 @@ use super::{
 use crate::components::empty_state_note;
 use crate::components::section_heading;
 use gpui::prelude::FluentBuilder;
-use gpui::{IntoElement, ParentElement, Styled, div, px};
+use gpui::{InteractiveElement, IntoElement, ParentElement, Styled, div, px};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{Sizable, h_flex};
 
