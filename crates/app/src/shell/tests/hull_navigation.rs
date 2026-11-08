@@ -72,6 +72,18 @@ fn hull_navigation_retains_view_project_and_composer_focus(test_cx: &mut gpui::T
             let view = shell.hull_conversation.clone().expect("retained Hull view");
             let identity = view.entity_id();
 
+            view.update(cx, |view, cx| view.focus_composer(window, cx));
+            let composer_focus = window.focused(cx).expect("composer receives focus");
+            shell.open_settings(window, cx);
+            assert!(shell.destination == AppDestination::Settings);
+            assert!(shell.return_from_settings(window, cx));
+            assert!(shell.destination == AppDestination::HullConversation);
+            assert_eq!(
+                window.focused(cx),
+                Some(composer_focus),
+                "successful provider recovery returns focus to the originating Hull composer"
+            );
+
             shell.open_settings(window, cx);
             shell.open_hull_conversation(window, cx);
             assert_eq!(

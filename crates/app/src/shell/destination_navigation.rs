@@ -70,6 +70,9 @@ impl AppShell {
     }
 
     pub(super) fn set_destination(&mut self, destination: AppDestination, cx: &mut Context<Self>) {
+        if self.destination == AppDestination::Settings && destination != AppDestination::Settings {
+            self.settings_return = None;
+        }
         if self.destination != destination {
             self.destination_generation = self.destination_generation.wrapping_add(1);
             self.no_project_open_folder_focus_pending = self.snapshot.screen
@@ -145,6 +148,18 @@ impl AppShell {
     }
 
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.destination != AppDestination::Settings {
+            self.settings_return = Some(super::SettingsReturnState {
+                destination: self.destination,
+                selected_index: self.selected_index,
+                seat_view_target: self.seat_view_target,
+                reopen_new_work: self
+                    .new_work
+                    .as_ref()
+                    .is_some_and(|composer| composer.read(cx).is_open()),
+                focus: window.focused(cx).map(|focus| focus.downgrade()),
+            });
+        }
         let provider_data = self
             .runtime_host
             .as_ref()
@@ -164,6 +179,38 @@ impl AppShell {
             });
         }
         cx.notify();
+    }
+
+    pub(super) fn return_from_settings(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.destination != AppDestination::Settings {
+            return false;
+        }
+        let Some(return_state) = self.settings_return.take() else {
+            return false;
+        };
+        self.set_destination(return_state.destination, cx);
+        self.selected_index = return_state.selected_index;
+        self.seat_view_target = return_state.seat_view_target;
+        let resumed_new_work = return_state.reopen_new_work
+            && self.new_work.as_ref().is_some_and(|composer| {
+                composer.update(cx, |composer, cx| {
+                    composer.resume_after_settings(window, cx)
+                });
+                true
+            });
+        if !resumed_new_work {
+            if let Some(focus) = return_state.focus.and_then(|focus| focus.upgrade()) {
+                focus.focus(window, cx);
+            } else {
+                self.main_content_focus.focus(window, cx);
+            }
+        }
+        cx.notify();
+        true
     }
 
     pub(super) fn open_routines(&mut self, window: &mut Window, cx: &mut Context<Self>) {

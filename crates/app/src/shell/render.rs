@@ -185,8 +185,8 @@ impl Render for AppShell {
                 if let Some(composer) = this.new_work.clone() {
                     let shell = cx.entity().downgrade();
                     window.defer(cx, move |window, cx| {
-                        composer.update(cx, |composer, cx| composer.close(window, cx));
                         let _ = shell.update(cx, |shell, cx| shell.open_settings(window, cx));
+                        composer.update(cx, |composer, cx| composer.close(window, cx));
                     });
                 } else {
                     this.open_settings(window, cx);

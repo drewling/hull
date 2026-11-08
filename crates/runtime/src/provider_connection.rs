@@ -124,6 +124,14 @@ pub enum ProviderConnectionError {
     RuntimeUnavailable,
 }
 
+impl ProviderConnectionError {
+    /// Whether sign-in stopped because the user declined OAuth consent.
+    #[must_use]
+    pub fn is_user_cancelled(&self) -> bool {
+        matches!(self, Self::Authentication(auth::AuthError::SignInCancelled))
+    }
+}
+
 #[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum DefaultMode {
