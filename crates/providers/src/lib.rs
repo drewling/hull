@@ -31,7 +31,6 @@ mod tests {
         Attempt, Capability, CredentialRef, FailureKind, FallbackPolicy, ProviderId, Route,
         RouteCapabilities, RouteId,
     };
-    use hull_core::AttemptId;
 
     fn route(id: &str, provider: &str, credential: Option<&str>) -> Route {
         Route::new(
@@ -55,7 +54,6 @@ mod tests {
             route("anthropic-alt", "anthropic", Some("credential-b")),
         ];
         let attempts = [Attempt {
-            id: AttemptId::new(),
             route: RouteId::from("openai-primary"),
             failure: FailureKind::Authentication,
         }];
@@ -73,12 +71,10 @@ mod tests {
         ];
         let attempts = [
             Attempt {
-                id: AttemptId::new(),
                 route: RouteId::from("openai-primary"),
                 failure: FailureKind::Transient,
             },
             Attempt {
-                id: AttemptId::new(),
                 route: RouteId::from("anthropic-alt"),
                 failure: FailureKind::Transient,
             },
@@ -94,7 +90,6 @@ mod tests {
             route("anthropic-alt", "anthropic", Some("credential-b")),
         ];
         let attempts = [Attempt {
-            id: AttemptId::new(),
             route: RouteId::from("openai-primary"),
             failure: FailureKind::InvalidRequest,
         }];
@@ -109,7 +104,6 @@ mod tests {
             route("anthropic-alt", "anthropic", Some("credential-b")),
         ];
         let attempts = [Attempt {
-            id: AttemptId::new(),
             route: RouteId::from("openai-primary"),
             failure: FailureKind::ContextWindowExceeded,
         }];
@@ -124,7 +118,6 @@ mod tests {
             route("anthropic-alt", "anthropic", Some("credential-b")),
         ];
         let attempts = [Attempt {
-            id: AttemptId::new(),
             route: RouteId::from("openai-primary"),
             failure: FailureKind::RateLimited,
         }];
@@ -142,7 +135,6 @@ mod tests {
             route("anthropic-alt", "anthropic", Some("credential-b")),
         ];
         let attempts = [Attempt {
-            id: AttemptId::new(),
             route: RouteId::from("openai-primary"),
             failure: FailureKind::UnsupportedCapability,
         }];
@@ -161,7 +153,6 @@ mod tests {
             route("anthropic-alt", "anthropic", Some("credential-b")),
         ];
         let attempts = [Attempt {
-            id: AttemptId::new(),
             route: RouteId::from("openai-primary"),
             failure: FailureKind::Authentication,
         }];
@@ -181,12 +172,10 @@ mod tests {
         ];
         let attempts = [
             Attempt {
-                id: AttemptId::new(),
                 route: RouteId::from("openai-primary"),
                 failure: FailureKind::Authentication,
             },
             Attempt {
-                id: AttemptId::new(),
                 route: RouteId::from("anthropic-primary"),
                 failure: FailureKind::Transient,
             },
@@ -226,7 +215,6 @@ mod tests {
             route("safe", "delta", Some("credential-d")),
         ];
         let attempts = [Attempt {
-            id: AttemptId::new(),
             route: RouteId::from("primary"),
             failure: FailureKind::Transient,
         }];
@@ -257,7 +245,6 @@ mod tests {
             ),
         ];
         let attempts = [Attempt {
-            id: AttemptId::new(),
             route: RouteId::from("primary"),
             failure: FailureKind::Transient,
         }];
@@ -327,7 +314,6 @@ mod tests {
 
         let routes = [route("primary", "alpha", Some("credential-a"))];
         let attempts = [Attempt {
-            id: AttemptId::new(),
             route: RouteId::from("primary"),
             failure: FailureKind::Transient,
         }];
@@ -352,7 +338,6 @@ mod tests {
         use std::time::{Duration, UNIX_EPOCH};
 
         let attempts = [Attempt {
-            id: AttemptId::new(),
             route: RouteId::from("not-approved"),
             failure: FailureKind::Transient,
         }];
@@ -372,7 +357,6 @@ mod tests {
 
         let routes = [route("primary", "alpha", Some("credential-a"))];
         let attempts = [Attempt {
-            id: AttemptId::new(),
             route: RouteId::from("primary"),
             failure: FailureKind::RateLimited,
         }];
@@ -392,7 +376,6 @@ mod tests {
         let exhausted = [
             attempts[0].clone(),
             Attempt {
-                id: AttemptId::new(),
                 route: RouteId::from("primary"),
                 failure: FailureKind::RateLimited,
             },
@@ -410,7 +393,6 @@ mod tests {
 
         let routes = [route("primary", "alpha", Some("credential-a"))];
         let attempts = [Attempt {
-            id: AttemptId::new(),
             route: RouteId::from("primary"),
             failure: FailureKind::RateLimited,
         }];
@@ -440,7 +422,6 @@ mod tests {
             route("fallback", "beta", Some("credential-b")),
         ];
         let attempts = [Attempt {
-            id: AttemptId::new(),
             route: RouteId::from("primary"),
             failure: FailureKind::RateLimited,
         }];
@@ -470,7 +451,6 @@ mod tests {
             route("fallback", "beta", Some("credential-b")),
         ];
         let attempts = [Attempt {
-            id: AttemptId::new(),
             route: RouteId::from("primary"),
             failure: FailureKind::RateLimited,
         }];
@@ -513,7 +493,6 @@ mod tests {
             route("fallback", "beta", Some("credential-b")),
         ];
         let attempts = [Attempt {
-            id: AttemptId::new(),
             route: RouteId::from("primary"),
             failure: FailureKind::Authentication,
         }];
