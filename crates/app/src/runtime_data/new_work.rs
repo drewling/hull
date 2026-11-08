@@ -537,6 +537,12 @@ impl NewWorkComposer {
         cx.notify();
     }
 
+    pub(crate) fn resume_after_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open = true;
+        self.editor.read(cx).focus_handle(cx).focus(window, cx);
+        cx.notify();
+    }
+
     pub(crate) fn take_started_work(&mut self) -> Option<StartedWork> {
         self.status.started_work.take()
     }

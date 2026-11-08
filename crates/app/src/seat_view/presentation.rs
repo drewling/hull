@@ -479,6 +479,13 @@ impl SeatView {
                             }
                         };
                         let listener = std::rc::Rc::new(cx.listener(move |this, _, window, cx| {
+                            if matches!(
+                                &action_for_listener,
+                                super::provider_recovery::Action::Connect { .. }
+                            ) {
+                                window.dispatch_action(Box::new(crate::keymap::OpenSettings), cx);
+                                return;
+                            }
                             let restore_focus = this
                                 .composer_focus_handles
                                 .recovery_actions

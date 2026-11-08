@@ -126,6 +126,28 @@ async fn complete_with_callback(
 }
 
 #[tokio::test]
+async fn explicit_consent_denial_is_reported_as_user_cancellation() {
+    let sessions = manager(
+        Arc::new(MemoryStore::default()),
+        Url::parse(TOKEN_URL).unwrap(),
+    );
+    let attempt = sessions
+        .begin_sign_in(CredentialRef::from("anthropic-consent-cancel"))
+        .await
+        .expect("begin sign-in");
+    let state = attempt.state.clone();
+
+    let result = complete_with_callback(
+        sessions,
+        attempt,
+        &format!("error=access_denied&state={state}"),
+    )
+    .await;
+
+    assert!(matches!(result, Err(AnthropicOAuthError::UserCancelled)));
+}
+
+#[tokio::test]
 async fn begin_sign_in_builds_pkce_authorization_for_localhost_callback() {
     let store = Arc::new(MemoryStore::default());
     let sessions = manager(store, Url::parse(TOKEN_URL).unwrap());
