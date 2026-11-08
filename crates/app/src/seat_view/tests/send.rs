@@ -394,7 +394,7 @@ fn provider_recovery_stays_blocking_during_model_reload(test_cx: &mut gpui::Test
                 let picker = view.model_picker.read(cx);
                 assert_eq!(
                     picker.status.as_deref(),
-                    Some(crate::runtime_data::model_picker::LOADING_MODEL_STATUS)
+                    Some(crate::shell::runtime_data::model_picker::LOADING_MODEL_STATUS)
                 );
                 assert_eq!(picker.submission_blocker(), None);
                 assert_eq!(picker.first_load_blocker(), None);
