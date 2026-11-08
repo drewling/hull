@@ -5,6 +5,7 @@ use hull_core::{
     ArtifactRef, ContentBlock, ContentHash, Message, ProjectId, ProjectRelativePath, Role, RunId,
     ToolOutcome, TranscriptRecord,
 };
+use hull_store::TranscriptClearBoundary;
 use std::{
     collections::HashSet,
     fs::{self, File, OpenOptions},
@@ -130,20 +131,7 @@ impl Runtime {
             })
             .await?;
         let high_water = records.last().map_or(0, |record| record.sequence);
-        if let Some(boundary) = boundaries.last()
-            && let Some(boundary_index) =
-                runs.iter().position(|candidate| *candidate == boundary.run)
-        {
-            records.retain(|record| {
-                runs.iter()
-                    .position(|candidate| *candidate == record.run)
-                    .is_some_and(|record_index| {
-                        record_index > boundary_index
-                            || (record_index == boundary_index
-                                && record.sequence > boundary.sequence)
-                    })
-            });
-        }
+        records = retain_transcript_records_after_clear_boundary(records, &runs, boundaries.last());
         Ok((
             records.into_iter().map(|record| record.message).collect(),
             high_water,
@@ -153,6 +141,31 @@ impl Runtime {
     pub(super) fn load_transcript_records(records: Vec<TranscriptRecord>) -> Vec<Message> {
         records.into_iter().map(|record| record.message).collect()
     }
+}
+
+fn retain_transcript_records_after_clear_boundary(
+    records: Vec<TranscriptRecord>,
+    runs: &[RunId],
+    boundary: Option<&TranscriptClearBoundary>,
+) -> Vec<TranscriptRecord> {
+    let Some(boundary) = boundary else {
+        return records;
+    };
+    let Some(boundary_index) = runs.iter().position(|candidate| *candidate == boundary.run) else {
+        return records;
+    };
+
+    records
+        .into_iter()
+        .filter(|record| {
+            runs.iter()
+                .position(|candidate| *candidate == record.run)
+                .is_some_and(|record_index| {
+                    record_index > boundary_index
+                        || (record_index == boundary_index && record.sequence > boundary.sequence)
+                })
+        })
+        .collect()
 }
 
 pub(super) fn unique_messages_by_id(messages: Vec<Message>) -> Vec<Message> {

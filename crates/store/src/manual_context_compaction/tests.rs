@@ -230,3 +230,37 @@ fn manual_compaction_source_rejects_a_human_controlled_seat() {
         Err(StoreError::HumanControlActive)
     ));
 }
+
+#[test]
+fn clear_transcript_context_persists_boundary_without_deleting_messages() {
+    let fixture = source_fixture(true);
+
+    let boundary = fixture
+        .store
+        .clear_transcript_context(
+            fixture.project,
+            fixture.seat,
+            CommandId::new(),
+            Timestamp::now(),
+        )
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(boundary.run, fixture.run);
+    assert_eq!(boundary.sequence, 1);
+    assert_eq!(
+        fixture
+            .store
+            .transcripts_for_run(fixture.run)
+            .unwrap()
+            .iter()
+            .map(|record| &record.message)
+            .collect::<Vec<_>>(),
+        fixture.messages.iter().collect::<Vec<_>>()
+    );
+    let (_, boundaries) = fixture
+        .store
+        .transcript_clear_context(fixture.project, fixture.seat)
+        .unwrap();
+    assert_eq!(boundaries, vec![boundary]);
+}
