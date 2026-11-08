@@ -18,3 +18,4 @@ Status: active.
 - [x] Remove dead seat-generation comparisons from shell project-event and render invalidation (core-impl-3). [Slice 14 SPEC](SPEC.md).
 - [x] Completed-outcome landing (SPEC #50): removed the unused completion command ID left after receipt lookup removal; preserved outcome binding, atomic admission, dispatch tracking, and no-dispatch replay (core-impl-2, 2026-11-08).
 - [x] Area 21: removed reopened internal `AttemptRecord` sequence assertions from transient provider fallback coverage while retaining fallback, completed-run status, and persisted provider usage and cost (core-impl-3, 2026-11-08). [SPEC](SPEC.md).
+- [x] App Routines: removed duplicate per-row next-run preview reads, request/cache/task state, failure tooltip and Retry control; next-run labels use each list row's stored `next_due` projection, while pagination and list retries remain (design-designer, 2026-11-08). [SPEC](SPEC.md).
