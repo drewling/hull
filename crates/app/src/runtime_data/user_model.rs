@@ -28,10 +28,6 @@ pub(crate) struct UserModelBundle {
     pub sources: ModelSourcePage,
 }
 
-pub(crate) struct UserModelCommandOutcome {
-    pub result: Result<(), RuntimeError>,
-}
-
 pub(crate) struct UserModelUpdateOutcome {
     pub task: Option<TaskId>,
     pub result: Result<RewriteUserModelOutcome, String>,
@@ -188,7 +184,7 @@ impl RuntimeProjectData {
         scope: ModelScope,
         expected_state: hull_core::ModelStateRevision,
         controls: LearningControls,
-    ) -> UserModelCommandOutcome {
+    ) -> Result<(), RuntimeError> {
         let command_id = CommandId::new();
         let result = if scope_matches(&scope, self.project) {
             let runtime = self.runtime.clone();
@@ -204,13 +200,13 @@ impl RuntimeProjectData {
         } else {
             Err(RuntimeError::InvalidUserModelInput)
         };
-        UserModelCommandOutcome { result }
+        result
     }
 
     pub async fn correct_user_model(
         &self,
         input: CorrectUserModelEvidenceInput,
-    ) -> UserModelCommandOutcome {
+    ) -> Result<(), RuntimeError> {
         let result = if scope_matches(&input.scope, self.project) {
             let runtime = self.runtime.clone();
             self.executor
@@ -221,7 +217,7 @@ impl RuntimeProjectData {
         } else {
             Err(RuntimeError::InvalidUserModelInput)
         };
-        UserModelCommandOutcome { result }
+        result
     }
 
     pub async fn forget_user_model_source(
@@ -230,7 +226,7 @@ impl RuntimeProjectData {
         scope: ModelScope,
         expected_state: hull_core::ModelStateRevision,
         source: ModelSourceId,
-    ) -> UserModelCommandOutcome {
+    ) -> Result<(), RuntimeError> {
         let command_id = CommandId::new();
         let result = if scope_matches(&scope, self.project) {
             let runtime = self.runtime.clone();
@@ -253,7 +249,7 @@ impl RuntimeProjectData {
         } else {
             Err(RuntimeError::InvalidUserModelInput)
         };
-        UserModelCommandOutcome { result }
+        result
     }
 }
 

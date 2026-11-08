@@ -89,7 +89,7 @@ impl UserModelView {
                     return;
                 }
                 this.activity = UserModelActivity::Idle;
-                if outcome.result.is_ok() {
+                if outcome.is_ok() {
                     this.show_saved_notice(cx);
                     this.correcting = None;
                     this.pending_list_focus_restore = Some(this.list_focus.clone());
@@ -218,7 +218,7 @@ impl UserModelView {
                     return;
                 }
                 this.activity = UserModelActivity::Idle;
-                if outcome.result.is_err() {
+                if outcome.is_err() {
                     this.notice_is_error = false;
                     this.notice = Some("Changed elsewhere. Showing the latest.".into());
                 }
