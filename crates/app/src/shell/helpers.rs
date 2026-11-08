@@ -130,6 +130,18 @@ pub(super) fn sidebar_is_visible(
     }
 }
 
+pub(super) fn sidebar_shows_needs_you_rows(
+    narrow: bool,
+    sidebar_visible: bool,
+    sidebar_overlay: bool,
+) -> bool {
+    if narrow {
+        sidebar_overlay
+    } else {
+        sidebar_visible
+    }
+}
+
 pub(super) fn focus_roster_seat(
     roster: &mut RosterUiState,
     rail_index: &mut usize,
