@@ -58,6 +58,14 @@ impl PreToolUseRetryState {
     }
 }
 
+fn is_non_replayable_timeout(outcome: &ToolOutcome) -> bool {
+    matches!(
+        outcome,
+        ToolOutcome::Unknown { reason }
+            if reason.starts_with("process timed out and its effect is not replayable")
+    )
+}
+
 fn hook_failure_detail(
     handler: &hooks::HookHandler,
     outcome: &ToolOutcome,
@@ -95,11 +103,7 @@ fn hook_failure_detail(
         })
         .take(160)
         .collect::<String>();
-    if matches!(
-        outcome,
-        ToolOutcome::Unknown { reason }
-            if reason == "process timed out and its effect is not replayable"
-    ) {
+    if is_non_replayable_timeout(outcome) {
         return format!(
             "{} hook '{command}' timed out after {}s; provider was not dispatched",
             handler.event.as_str(),
@@ -253,11 +257,7 @@ impl Runtime {
                         .with_provider_call_id(provider_call_id);
                 }
                 Err(reason) => {
-                    let timed_out = matches!(
-                        &outcome,
-                        ToolOutcome::Unknown { reason }
-                            if reason == "process timed out and its effect is not replayable"
-                    );
+                    let timed_out = is_non_replayable_timeout(&outcome);
                     let message = if timed_out {
                         hook_failure_detail(handler, &outcome, reason)
                     } else {
