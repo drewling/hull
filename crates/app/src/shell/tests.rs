@@ -5,16 +5,15 @@ use super::{
     AppDestination, AppShell, PaletteFocusTarget, PortableImportNotice, RosterUiState,
     WideFocusTarget, WideSidebarVisibility, consume_palette_enter_key_up, focus_narrow_detail,
     focus_ring_visibility, focus_roster_seat, inbox_count_project_ids, increase_contrast_override,
-    is_schedule_shortcut, is_seat_control_shortcut, keyboard_row_is_focused,
-    move_narrow_focus_for_tab, project_creation_from_root, project_root_recovery,
-    roster_handles_vertical_navigation, seat_accessibility_label, seat_task_label,
-    selected_seat_position, selected_seat_unavailability, set_keyboard_navigation_active,
-    sidebar_is_visible, step_roster_index, step_wide_focus_target, swallow_held_palette_enter,
-    toggle_sidebar_state, truncate_seat_name,
+    is_schedule_shortcut, keyboard_row_is_focused, move_narrow_focus_for_tab,
+    project_creation_from_root, project_root_recovery, roster_handles_vertical_navigation,
+    seat_accessibility_label, seat_task_label, selected_seat_position,
+    selected_seat_unavailability, set_keyboard_navigation_active, sidebar_is_visible,
+    step_roster_index, step_wide_focus_target, swallow_held_palette_enter, toggle_sidebar_state,
+    truncate_seat_name,
 };
 use crate::fixtures::{AppScreen, AppSeat, AppSeatStatus, fixture_snapshot};
 use crate::palette::app_palette_results;
-use crate::seat_view::{ControlActionState, ControlPresentation};
 use crate::theme::appearance_override;
 use gpui::{
     AppContext as _, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render, Styled,
