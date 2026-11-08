@@ -1,4 +1,7 @@
 use super::*;
+use futures_util::stream::{self, StreamExt};
+
+const ROUTINE_PREVIEW_CONCURRENCY: usize = 3;
 
 impl RoutinesView {
     pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
@@ -227,17 +230,25 @@ impl RoutinesView {
         }
 
         self.preview_task = Some(cx.spawn(async move |this, cx| {
-            for routine in routines {
-                let request = CommandId::new();
-                let accepted = this
-                    .update(cx, |view, _| {
-                        view.state.begin_preview(selection, routine, request)
+            let requests = routines
+                .into_iter()
+                .filter_map(|routine| {
+                    let request = CommandId::new();
+                    this.update(cx, |view, _| {
+                        view.state
+                            .begin_preview(selection, routine, request)
+                            .then_some((routine, request))
                     })
-                    .unwrap_or(false);
-                if !accepted {
-                    continue;
-                }
-                let outcome = data.load_routine_preview(selection, request, routine).await;
+                    .ok()
+                    .flatten()
+                })
+                .collect::<Vec<_>>();
+            let mut outcomes = stream::iter(requests.into_iter().map(|(routine, request)| {
+                let data = data.clone();
+                async move { data.load_routine_preview(selection, request, routine).await }
+            }))
+            .buffer_unordered(ROUTINE_PREVIEW_CONCURRENCY);
+            while let Some(outcome) = outcomes.next().await {
                 let _ = this.update(cx, |view, cx| {
                     if view.state.apply_preview(outcome) {
                         cx.notify();
