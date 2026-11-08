@@ -59,16 +59,8 @@ pub enum RuntimeError {
     SeatModelRouteUnavailable,
     #[error("ordered provider route set is empty, duplicated, or exceeds the attempt bound")]
     InvalidRouteSet,
-    #[error("provider proposed a tool call, but no matching tool is registered")]
-    ToolsNotSupported,
     #[error("provider proposed a tool call during text-only generation")]
     TextOnlyToolCall,
-    #[error("provider stream ended without a Completed event")]
-    IncompleteStream,
-    #[error("the previously admitted run failed")]
-    PreviousRunFailed,
-    #[error("the previously admitted run has an uncertain outcome")]
-    PreviousRunUncertain,
     #[error("project startup has unresolved durable work and requires reconciliation")]
     StartupReconciliationRequired,
     #[error(
@@ -129,8 +121,6 @@ pub enum RuntimeError {
     CommandDiscoveryWorkerFailedCause(#[source] tokio::task::JoinError),
     #[error("Generate command payload could not be encoded")]
     CommandPayloadEncoding,
-    #[error("Generate command payload could not be encoded")]
-    CommandPayloadEncodingCause(#[source] serde_json::Error),
     #[error("decision read context must contain 1 to 100 authorized projects")]
     InvalidDecisionReadContext,
     #[error("project root must resolve to an existing directory")]
