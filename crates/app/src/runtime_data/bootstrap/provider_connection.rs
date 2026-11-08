@@ -162,14 +162,13 @@ impl RuntimeHostData {
             .begin_operation()
             .ok_or(ProviderConnectionError::RuntimeUnavailable)?;
         let runtime = self.runtime.clone();
-        Ok(self
-            .executor
+        self.executor
             .spawn(async move {
                 let _guard = guard;
                 runtime.retry_provider_routes(&data_dir, &route_id)
             })
             .await
-            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)??)
+            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?
     }
 
     fn provider_data_dir(&self) -> Result<PathBuf, ProviderConnectionError> {
