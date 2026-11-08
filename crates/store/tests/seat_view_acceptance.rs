@@ -158,7 +158,7 @@ fn durable_pause_blocks_generate_admission_without_partial_run_or_event() {
         &Scope::new(project, None, None).unwrap(),
         vec![source],
         seat,
-        Default::default(),
+        hull_store::GenerateAdmissionOptions::default(),
     );
     assert!(matches!(result, Err(StoreError::ControlBlocked)));
     assert_eq!(
