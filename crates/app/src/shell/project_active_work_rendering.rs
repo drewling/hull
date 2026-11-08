@@ -22,13 +22,15 @@ pub(super) fn project_home_active_work(
             project_home_loading_section("Active work", theme, 3).into_any_element()
         }
         ProjectHomeSection::Failed(_) => {
-            project_home_error_section("Active work", theme, shell).into_any_element()
+            project_home_error_section("Active work", "Couldn't load this project", theme, shell)
+                .into_any_element()
         }
         ProjectHomeSection::Ready(snapshot) => {
             let content = if snapshot.items.is_empty() {
                 empty_state_note("Nothing running here yet", theme).into_any_element()
             } else {
-                project_home_active_work_rows(snapshot, model, theme, shell).into_any_element()
+                project_home_active_work_rows(snapshot.items.iter(), model, theme, shell)
+                    .into_any_element()
             };
             let scopes_unavailable = snapshot.items.iter().any(|item| {
                 matches!(
@@ -47,19 +49,63 @@ pub(super) fn project_home_active_work(
     }
 }
 
-fn project_home_active_work_rows(
-    snapshot: &hull_runtime::ProjectActiveWorkSnapshot,
+pub(super) fn project_home_active_work_in_scope(
+    model: &ProjectHomeModel,
+    scope: hull_core::Scope,
+    theme: &Theme,
+    shell: &gpui::WeakEntity<AppShell>,
+) -> Option<gpui::AnyElement> {
+    match &model.active_work {
+        ProjectHomeSection::Loading => {
+            Some(project_home_loading_section("Active work", theme, 3).into_any_element())
+        }
+        ProjectHomeSection::Failed(_) => Some(
+            project_home_error_section("Active work", "Couldn't load this mission", theme, shell)
+                .into_any_element(),
+        ),
+        ProjectHomeSection::Ready(snapshot) => {
+            let items: Vec<_> = snapshot
+                .items
+                .iter()
+                .filter(|item| match &item.scope {
+                    hull_core::ViewAvailability::Available(item_scope) => {
+                        crate::project_home::scope_contains_scope(scope, *item_scope)
+                    }
+                    hull_core::ViewAvailability::Unknown
+                    | hull_core::ViewAvailability::Unavailable
+                    | hull_core::ViewAvailability::Unsupported => false,
+                })
+                .collect();
+            if items.is_empty() {
+                return None;
+            }
+            Some(
+                active_work_section(
+                    active_work_heading(items.len(), false),
+                    project_home_active_work_rows(items.iter().copied(), model, theme, shell),
+                    false,
+                    theme,
+                )
+                .into_any_element(),
+            )
+        }
+    }
+}
+
+fn project_home_active_work_rows<'a>(
+    items: impl IntoIterator<Item = &'a hull_runtime::ProjectActiveWorkItem>,
     model: &ProjectHomeModel,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
 ) -> impl IntoElement {
+    let items: Vec<_> = items.into_iter().collect();
     let mut list = div().w_full().flex().flex_col();
     let visible_count = if model.active_work_expanded {
-        snapshot.items.len()
+        items.len()
     } else {
-        snapshot.items.len().min(8)
+        items.len().min(8)
     };
-    for (index, item) in snapshot.items.iter().take(visible_count).enumerate() {
+    for (index, item) in items.iter().take(visible_count).enumerate() {
         list = list.child(project_home_active_work_row(index, item, model, theme));
     }
     let mut content = div()
@@ -68,12 +114,12 @@ fn project_home_active_work_rows(
         .flex_col()
         .gap(px(spacing::XS))
         .child(project_home_raised_group(list, theme));
-    if snapshot.items.len() > 8 {
+    if items.len() > 8 {
         let weak = shell.clone();
         let label = if model.active_work_expanded {
             "Show fewer".to_owned()
         } else {
-            format!("Show all {}", snapshot.items.len())
+            format!("Show all {}", items.len())
         };
         content = content.child(
             Button::new("project-home-active-work-show-all")

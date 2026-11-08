@@ -570,6 +570,8 @@ impl AppShell {
                 scope,
                 theme,
                 &cx.entity().downgrade(),
+                window,
+                cx,
             );
         }
         if self.destination == AppDestination::Routines {

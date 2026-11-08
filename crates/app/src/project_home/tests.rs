@@ -179,6 +179,52 @@ fn snoozed_decisions_are_removed_from_the_shared_needs_you_projection() {
 }
 
 #[test]
+fn needs_you_rows_follow_mission_and_slice_scope_membership() {
+    let (template, _) = crate::decisions::tests::fixture();
+    let project = template.request.scope.project();
+    let mission = hull_core::MissionId::new();
+    let other_mission = hull_core::MissionId::new();
+    let first_slice = hull_core::SliceId::new();
+    let second_slice = hull_core::SliceId::new();
+    let mut first = template.clone();
+    first.request.scope = hull_core::Scope::new(project, Some(mission), Some(first_slice)).unwrap();
+    let mut second = template.clone();
+    second.request.id = hull_core::DecisionId::new();
+    second.request.scope =
+        hull_core::Scope::new(project, Some(mission), Some(second_slice)).unwrap();
+    let mut unrelated = template.clone();
+    unrelated.request.id = hull_core::DecisionId::new();
+    unrelated.request.scope = hull_core::Scope::new(project, Some(other_mission), None).unwrap();
+    let selection = ProjectSelection::new(project, hull_core::CommandId::new());
+    let mut home = ProjectHomeModel::new(selection, "Project");
+    home.needs_you = ProjectHomeSection::Ready(NeedsYouSection {
+        rows: [first.clone(), second, unrelated]
+            .into_iter()
+            .map(|decision| NeedsYouRow {
+                decision,
+                requester_name: None,
+                waiting_seconds: 0,
+            })
+            .collect(),
+        next: None,
+    });
+
+    let mission_scope = hull_core::Scope::new(project, Some(mission), None).unwrap();
+    let first_slice_scope =
+        hull_core::Scope::new(project, Some(mission), Some(first_slice)).unwrap();
+    let mission_rows = home
+        .visible_needs_you_rows_in_scope(Some(mission_scope))
+        .expect("Needs you is loaded");
+    let slice_rows = home
+        .visible_needs_you_rows_in_scope(Some(first_slice_scope))
+        .expect("Needs you is loaded");
+
+    assert_eq!(mission_rows.len(), 2);
+    assert_eq!(slice_rows.len(), 1);
+    assert_eq!(slice_rows[0].decision.request.id, first.request.id);
+}
+
+#[test]
 fn needs_you_preview_expands_and_clears_hidden_selection_on_collapse() {
     let (template, _) = crate::decisions::tests::fixture();
     let project = template.request.scope.project();
@@ -197,15 +243,24 @@ fn needs_you_preview_expands_and_clears_hidden_selection_on_collapse() {
     let mut home = ProjectHomeModel::new(selection, "Project");
     home.needs_you = ProjectHomeSection::Ready(NeedsYouSection { rows, next: None });
 
-    assert_eq!(home.selectable_rows().len(), NEEDS_YOU_PREVIEW_COUNT);
+    assert_eq!(
+        home.selectable_rows_in_scope(None).len(),
+        NEEDS_YOU_PREVIEW_COUNT
+    );
     home.toggle_needs_you_expanded();
-    assert_eq!(home.selectable_rows().len(), 7);
-    let hidden = *home.selectable_rows().last().expect("expanded row exists");
+    assert_eq!(home.selectable_rows_in_scope(None).len(), 7);
+    let hidden = *home
+        .selectable_rows_in_scope(None)
+        .last()
+        .expect("expanded row exists");
     home.selected_row = Some(hidden);
 
     home.toggle_needs_you_expanded();
 
-    assert_eq!(home.selectable_rows().len(), NEEDS_YOU_PREVIEW_COUNT);
+    assert_eq!(
+        home.selectable_rows_in_scope(None).len(),
+        NEEDS_YOU_PREVIEW_COUNT
+    );
     assert_eq!(home.selected_row, None);
 }
 

@@ -248,8 +248,12 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.destination != AppDestination::ProjectHome
-            || self.palette.is_open()
+        let scope = match self.destination {
+            AppDestination::ProjectHome => None,
+            AppDestination::ProjectScope(scope) => Some(scope),
+            _ => return false,
+        };
+        if self.palette.is_open()
             || self
                 .new_work
                 .as_ref()
@@ -273,7 +277,7 @@ impl AppShell {
             let selected = self
                 .project_home
                 .as_mut()
-                .and_then(|home| home.move_selected_row(direction));
+                .and_then(|home| home.move_selected_row_in_scope(scope, direction));
             if let Some(selected) = selected {
                 let focus_handle = window
                     .use_keyed_state(selected.focus_key(), cx, |_, cx| cx.focus_handle())
@@ -292,11 +296,12 @@ impl AppShell {
         }) {
             return false;
         }
-        let Some(selected) = self
-            .project_home
-            .as_ref()
-            .and_then(|home| home.selected_row)
-        else {
+        let Some(selected) = self.project_home.as_ref().and_then(|home| {
+            let selected = home.selected_row?;
+            home.selectable_rows_in_scope(scope)
+                .contains(&selected)
+                .then_some(selected)
+        }) else {
             return false;
         };
         let focus_handle = window

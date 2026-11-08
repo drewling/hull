@@ -335,6 +335,18 @@ pub(crate) fn scope_is_in_mission_snapshot(
         })
 }
 
+pub(crate) fn scope_contains_scope(parent: hull_core::Scope, candidate: hull_core::Scope) -> bool {
+    let Some(mission) = parent.mission() else {
+        return false;
+    };
+    if parent.project() != candidate.project() || candidate.mission() != Some(mission) {
+        return false;
+    }
+    parent
+        .slice()
+        .is_none_or(|slice| candidate.slice() == Some(slice))
+}
+
 pub(crate) fn home_seat_snapshot_is_current(
     snapshot_cursor: Option<hull_core::EventCursor>,
     latest_applied_cursor: Option<hull_core::EventCursor>,
@@ -428,12 +440,24 @@ impl ProjectHomeModel {
     }
 
     pub(crate) fn visible_needs_you_rows(&self) -> Option<Vec<&NeedsYouRow>> {
+        self.visible_needs_you_rows_in_scope(None)
+    }
+
+    pub(crate) fn visible_needs_you_rows_in_scope(
+        &self,
+        scope: Option<hull_core::Scope>,
+    ) -> Option<Vec<&NeedsYouRow>> {
         match &self.needs_you {
             ProjectHomeSection::Ready(needs_you) => Some(
                 needs_you
                     .rows
                     .iter()
                     .filter(|row| !self.snoozed.contains(&row.decision.request.id))
+                    .filter(|row| {
+                        scope.is_none_or(|scope| {
+                            scope_contains_scope(scope, row.decision.request.scope)
+                        })
+                    })
                     .collect(),
             ),
             ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => None,
@@ -441,18 +465,28 @@ impl ProjectHomeModel {
     }
 
     pub(crate) fn exact_visible_needs_you_count(&self) -> Option<usize> {
+        self.exact_visible_needs_you_count_in_scope(None)
+    }
+
+    pub(crate) fn exact_visible_needs_you_count_in_scope(
+        &self,
+        scope: Option<hull_core::Scope>,
+    ) -> Option<usize> {
         match &self.needs_you {
-            ProjectHomeSection::Ready(needs_you) if needs_you.next.is_none() => {
-                self.visible_needs_you_rows().map(|rows| rows.len())
-            }
+            ProjectHomeSection::Ready(needs_you) if needs_you.next.is_none() => self
+                .visible_needs_you_rows_in_scope(scope)
+                .map(|rows| rows.len()),
             ProjectHomeSection::Loading
             | ProjectHomeSection::Failed(_)
             | ProjectHomeSection::Ready(_) => None,
         }
     }
 
-    pub(crate) fn selectable_rows(&self) -> Vec<ProjectHomeRow> {
-        self.visible_needs_you_rows()
+    pub(crate) fn selectable_rows_in_scope(
+        &self,
+        scope: Option<hull_core::Scope>,
+    ) -> Vec<ProjectHomeRow> {
+        self.visible_needs_you_rows_in_scope(scope)
             .unwrap_or_default()
             .into_iter()
             .take(if self.needs_you_expanded {
@@ -464,8 +498,12 @@ impl ProjectHomeModel {
             .collect()
     }
 
-    pub(crate) fn move_selected_row(&mut self, delta: i8) -> Option<ProjectHomeRow> {
-        let rows = self.selectable_rows();
+    pub(crate) fn move_selected_row_in_scope(
+        &mut self,
+        scope: Option<hull_core::Scope>,
+        delta: i8,
+    ) -> Option<ProjectHomeRow> {
+        let rows = self.selectable_rows_in_scope(scope);
         let current = self
             .selected_row
             .and_then(|selected| rows.iter().position(|row| *row == selected));
@@ -476,11 +514,15 @@ impl ProjectHomeModel {
     }
 
     pub(crate) fn toggle_needs_you_expanded(&mut self) {
+        self.toggle_needs_you_expanded_in_scope(None);
+    }
+
+    pub(crate) fn toggle_needs_you_expanded_in_scope(&mut self, scope: Option<hull_core::Scope>) {
         self.needs_you_expanded = !self.needs_you_expanded;
         if !self.needs_you_expanded
             && let Some(ProjectHomeRow::NeedsYou(selected)) = self.selected_row
             && !self
-                .selectable_rows()
+                .selectable_rows_in_scope(scope)
                 .contains(&ProjectHomeRow::NeedsYou(selected))
         {
             self.selected_row = None;

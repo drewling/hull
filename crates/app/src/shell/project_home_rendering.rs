@@ -92,6 +92,8 @@ pub(super) fn project_scope_view(
     scope: hull_core::Scope,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
+    window: &mut Window,
+    cx: &mut Context<AppShell>,
 ) -> gpui::AnyElement {
     let resolved = model
         .filter(|model| model.project == scope.project())
@@ -104,21 +106,13 @@ pub(super) fn project_scope_view(
                     .find(|item| item.id == mission_id)?;
                 if let Some(slice_id) = scope.slice() {
                     let slice = mission.slices.iter().find(|item| item.id == slice_id)?;
-                    Some((slice.name.as_str(), slice.needs_you_count))
+                    Some(slice.name.as_str())
                 } else {
-                    Some((mission.name.as_str(), mission.needs_you_count))
+                    Some(mission.name.as_str())
                 }
             }
             _ => None,
         });
-    let unresolved_message = match model {
-        None => "Loading mission details…",
-        Some(model) => match &model.mission_tree {
-            ProjectHomeSection::Loading => "Loading mission details…",
-            ProjectHomeSection::Failed(_) => "Mission details unavailable",
-            ProjectHomeSection::Ready(_) => "This mission or slice is no longer available.",
-        },
-    };
     let weak = shell.clone();
     let mut content = div()
         .flex()
@@ -134,13 +128,10 @@ pub(super) fn project_scope_view(
                     let _ = weak.update(cx, AppShell::show_project_home);
                 }),
         );
-    content = if let Some((name, needs_you_count)) = resolved {
-        let mut content = content.child(page_title(name.to_owned())).child(
-            div()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child(format!("{needs_you_count} waiting on you")),
-        );
+    content = if let Some(name) = resolved {
+        let mut content = content
+            .child(page_title(name.to_owned()))
+            .child(project_scope_waiting_summary(model, scope, theme));
         if scope.slice().is_none() {
             content = content.child(mission_usage_header(model, scope, theme, shell));
             if let Some(slices) =
@@ -149,23 +140,34 @@ pub(super) fn project_scope_view(
                 content = content.child(slices);
             }
         }
-        content.child(
-            div()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child("Scoped work items and decision details are not available yet."),
-        )
+        content.child(project_scope_sections(
+            model, scope, theme, shell, window, cx,
+        ))
     } else {
-        let content = content.child(
-            div()
-                .text_size(px(BODY_SIZE))
-                .text_color(theme.text_muted)
-                .child(unresolved_message),
-        );
-        if scope.slice().is_none() {
-            content.child(mission_usage_header(model, scope, theme, shell))
-        } else {
-            content
+        match model {
+            None => content.child(
+                div()
+                    .text_size(px(BODY_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Loading mission details…"),
+            ),
+            Some(model) => match &model.mission_tree {
+                ProjectHomeSection::Loading => content.child(
+                    div()
+                        .text_size(px(BODY_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("Loading mission details…"),
+                ),
+                ProjectHomeSection::Failed(_) => {
+                    content.child(project_scope_mission_error(theme, shell))
+                }
+                ProjectHomeSection::Ready(_) => content.child(
+                    div()
+                        .text_size(px(BODY_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("This mission or slice is no longer available."),
+                ),
+            },
         }
     };
     div()
@@ -185,6 +187,201 @@ pub(super) fn project_scope_view(
             ),
         )
         .into_any_element()
+}
+
+fn project_scope_waiting_summary(
+    model: Option<&ProjectHomeModel>,
+    scope: hull_core::Scope,
+    theme: &Theme,
+) -> impl IntoElement {
+    let summary = match model
+        .filter(|model| model.project == scope.project())
+        .and_then(|model| {
+            model
+                .visible_needs_you_rows_in_scope(Some(scope))
+                .map(|rows| (model.needs_you_expanded, rows.len()))
+        }) {
+        Some((expanded, count)) => {
+            let count = if expanded {
+                count
+            } else {
+                count.min(NEEDS_YOU_PREVIEW_COUNT)
+            };
+            format!("{count} waiting on you")
+        }
+        None => match model.map(|model| &model.needs_you) {
+            Some(ProjectHomeSection::Failed(_)) => "Decisions unavailable".to_owned(),
+            Some(ProjectHomeSection::Loading) | None => "Loading decisions…".to_owned(),
+            Some(ProjectHomeSection::Ready(_)) => "0 waiting on you".to_owned(),
+        },
+    };
+    div()
+        .text_size(px(META_SIZE))
+        .text_color(theme.text_muted)
+        .child(summary)
+}
+
+fn project_scope_sections(
+    model: Option<&ProjectHomeModel>,
+    scope: hull_core::Scope,
+    theme: &Theme,
+    shell: &gpui::WeakEntity<AppShell>,
+    window: &mut Window,
+    cx: &mut Context<AppShell>,
+) -> gpui::AnyElement {
+    let Some(model) = model.filter(|model| model.project == scope.project()) else {
+        return div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .gap(px(PROJECT_HOME_SECTION_GAP))
+            .child(project_home_needs_you_loading_section(theme))
+            .child(project_home_loading_section("Active work", theme, 3))
+            .into_any_element();
+    };
+
+    let mut sections = div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .gap(px(PROJECT_HOME_SECTION_GAP));
+    let mut has_content = false;
+    if let Some(needs_you) = project_home_needs_you_in_scope(model, scope, theme, shell, window, cx)
+    {
+        sections = sections.child(needs_you);
+        has_content = true;
+    }
+    if let Some(active_work) =
+        super::project_active_work_rendering::project_home_active_work_in_scope(
+            model, scope, theme, shell,
+        )
+    {
+        sections = sections.child(active_work);
+        has_content = true;
+    }
+    if has_content {
+        sections.into_any_element()
+    } else {
+        crate::components::empty_state_note("Nothing running here yet", theme).into_any_element()
+    }
+}
+
+fn project_home_needs_you_in_scope(
+    model: &ProjectHomeModel,
+    scope: hull_core::Scope,
+    theme: &Theme,
+    shell: &gpui::WeakEntity<AppShell>,
+    window: &mut Window,
+    cx: &mut Context<AppShell>,
+) -> Option<gpui::AnyElement> {
+    let needs_you = match &model.needs_you {
+        ProjectHomeSection::Loading => {
+            return Some(project_home_needs_you_loading_section(theme).into_any_element());
+        }
+        ProjectHomeSection::Failed(_) => {
+            return Some(
+                project_home_error_section("Needs you", "Couldn't load this mission", theme, shell)
+                    .into_any_element(),
+            );
+        }
+        ProjectHomeSection::Ready(needs_you) => needs_you,
+    };
+    let all_rows = model
+        .visible_needs_you_rows_in_scope(Some(scope))
+        .unwrap_or_default();
+    if all_rows.is_empty() {
+        return None;
+    }
+    let visible_rows: Vec<_> = all_rows
+        .iter()
+        .take(if model.needs_you_expanded {
+            usize::MAX
+        } else {
+            NEEDS_YOU_PREVIEW_COUNT
+        })
+        .copied()
+        .collect();
+    let mut rows = div().flex().flex_col().w_full();
+    for (index, row) in visible_rows.iter().enumerate() {
+        rows = rows.child(project_home_needs_you_row(
+            row, index, model, theme, shell, window, cx,
+        ));
+    }
+
+    let exact_count = model.exact_visible_needs_you_count_in_scope(Some(scope));
+    let heading =
+        needs_you_heading_for_page(visible_rows.len(), exact_count, model.needs_you_expanded);
+    let toggle_label =
+        needs_you_toggle_label(exact_count, all_rows.len(), model.needs_you_expanded);
+    let has_heading_actions = toggle_label.is_some() || needs_you.next.is_some();
+    let mut heading_actions = h_flex().items_center().gap(px(spacing::XS));
+    if let Some(label) = toggle_label {
+        let weak = shell.clone();
+        heading_actions = heading_actions.child(
+            Button::new("project-scope-toggle-needs-you")
+                .label(label)
+                .small()
+                .ghost()
+                .text_color(theme.accent)
+                .on_click(move |_, _, cx| {
+                    let _ = weak.update(cx, |shell, cx| {
+                        if let Some(home) = shell.project_home.as_mut() {
+                            home.toggle_needs_you_expanded_in_scope(Some(scope));
+                        }
+                        cx.notify();
+                    });
+                }),
+        );
+    }
+    if needs_you.next.is_some() {
+        let weak = shell.clone();
+        heading_actions = heading_actions.child(
+            Button::new("project-scope-more-decisions")
+                .label("See all in Inbox")
+                .small()
+                .ghost()
+                .on_click(move |_, window, cx| {
+                    let _ = weak.update(cx, |shell, cx| {
+                        shell.enter_project_inbox(scope.project(), window, cx);
+                        cx.notify();
+                    });
+                }),
+        );
+    }
+    let trailing = has_heading_actions.then(|| heading_actions.into_any_element());
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .gap(px(spacing::XS))
+            .child(section_heading(heading, trailing, theme))
+            .child(project_home_raised_group(rows, theme))
+            .into_any_element(),
+    )
+}
+
+fn project_scope_mission_error(
+    theme: &Theme,
+    shell: &gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
+    let weak = shell.clone();
+    h_flex()
+        .items_center()
+        .gap(px(spacing::SM))
+        .text_size(px(BODY_SIZE))
+        .text_color(theme.status_error)
+        .child("Couldn't load this mission")
+        .child(
+            Button::new("project-scope-retry")
+                .label("Retry")
+                .small()
+                .ghost()
+                .text_color(theme.text_muted)
+                .on_click(move |_, _, cx| {
+                    let _ = weak.update(cx, AppShell::request_project_home_load);
+                }),
+        )
 }
 
 fn mission_usage_header(
@@ -572,7 +769,12 @@ fn project_home_sections(
                     .child(project_home_needs_you_loading_section(theme));
             }
             ProjectHomeCaptureState::Error => {
-                sections = sections.child(project_home_error_section("Active work", theme, shell));
+                sections = sections.child(project_home_error_section(
+                    "Active work",
+                    "Couldn't load this project",
+                    theme,
+                    shell,
+                ));
             }
         }
         return sections;
@@ -637,122 +839,9 @@ fn project_home_sections(
         ) {
             let mut rows = div().flex().flex_col().w_full();
             for (index, row) in visible_rows.iter().enumerate() {
-                let title = row.decision.request.question.clone();
-                let requester = row.requester_name.as_deref().unwrap_or("A seat").to_owned();
-                let waiting = waiting_time_label(row.waiting_seconds);
-                let decision_id = row.decision.request.id;
-                let project = row.decision.request.scope.project();
-                let group_id = format!("project-home-needs-row-{decision_id}");
-                let weak = shell.clone();
-                let weak_snooze = shell.clone();
-                let focus_handle = window
-                    .use_keyed_state(
-                        ProjectHomeRow::NeedsYou(decision_id).focus_key(),
-                        cx,
-                        |_, cx| cx.focus_handle(),
-                    )
-                    .read(cx)
-                    .clone();
-                rows = rows.child(
-                    h_flex()
-                        .group(group_id.clone())
-                        .track_focus(&focus_handle)
-                        .tab_stop(false)
-                        .w_full()
-                        .text_size(px(META_SIZE))
-                        .h(px(PROJECT_HOME_DECISION_ROW_HEIGHT))
-                        .items_center()
-                        .gap(px(spacing::XS))
-                        .px(px(spacing::MD))
-                        .when(
-                            model.selected_row == Some(ProjectHomeRow::NeedsYou(decision_id)),
-                            |row| row.bg(theme.selected),
-                        )
-                        .when(index > 0, |this| {
-                            this.border_t_1().border_color(theme.border)
-                        })
-                        .when(focus_handle.contains_focused(window, cx), |mut this| {
-                            let style = std::mem::take(this.style());
-                            *this.style() = crate::theme::inset_focus_ring(theme)(style);
-                            this
-                        })
-                        .child(
-                            Button::new(format!("project-home-needs-you-{decision_id}"))
-                                .focus_ring(false)
-                                .text()
-                                .h_full()
-                                .flex_1()
-                                .min_w_0()
-                                .px(px(0.))
-                                .justify_start()
-                                .accessibility_label(format!("Open decision: {title}"))
-                                .child(
-                                    h_flex()
-                                        .w_full()
-                                        .min_w_0()
-                                        .gap(px(spacing::SM))
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .flex()
-                                                .flex_col()
-                                                .gap(px(spacing::XXXS))
-                                                .child(
-                                                    div()
-                                                        .truncate()
-                                                        .text_size(px(BODY_SIZE))
-                                                        .child(title),
-                                                )
-                                                .child(
-                                                    h_flex()
-                                                        .gap(px(spacing::XS))
-                                                        .text_color(theme.text_muted)
-                                                        .child(requester)
-                                                        .child("·")
-                                                        .child(waiting),
-                                                ),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(META_SIZE))
-                                                .text_color(theme.accent)
-                                                .child("Answer"),
-                                        ),
-                                )
-                                .on_click(move |_, window, cx| {
-                                    let _ = weak.update(cx, |shell, cx| {
-                                        shell.open_inbox_decision(project, decision_id, window, cx);
-                                    });
-                                }),
-                        )
-                        .child(
-                            Button::new(format!("project-home-snooze-{decision_id}"))
-                                .label("Snooze")
-                                .ghost()
-                                .h(px(CONTROL_HEIGHT_SM))
-                                .opacity(0.)
-                                .group_hover(group_id, |style| style.opacity(1.))
-                                .focus(|style| style.opacity(1.))
-                                .on_click(move |_, _, cx| {
-                                    let _ = weak_snooze.update(cx, |shell, cx| {
-                                        shell.session_snoozed_decisions.insert(decision_id);
-                                        shell.session_snooze_undo = Some(decision_id);
-                                        if let Some(home) = shell.project_home.as_mut() {
-                                            home.snoozed
-                                                .clone_from(&shell.session_snoozed_decisions);
-                                        }
-                                        shell.refresh_inbox_count(cx);
-                                        if let Some(inbox) = shell.inbox.clone() {
-                                            inbox.update(cx, |inbox, cx| {
-                                                inbox.snooze_from_project_home(decision_id, cx);
-                                            });
-                                        }
-                                        cx.notify();
-                                    });
-                                }),
-                        ),
-                );
+                rows = rows.child(project_home_needs_you_row(
+                    row, index, model, theme, shell, window, cx,
+                ));
             }
             let exact_count = model.exact_visible_needs_you_count();
             let heading = needs_you_heading_for_page(
@@ -817,11 +906,136 @@ fn project_home_sections(
             sections = sections.child(project_home_needs_you_loading_section(theme));
         }
         ProjectHomeSection::Failed(_) => {
-            sections = sections.child(project_home_error_section("Needs you", theme, shell));
+            sections = sections.child(project_home_error_section(
+                "Needs you",
+                "Couldn't load this project",
+                theme,
+                shell,
+            ));
         }
     }
 
     sections
+}
+
+fn project_home_needs_you_row(
+    row: &crate::project_home::NeedsYouRow,
+    index: usize,
+    model: &ProjectHomeModel,
+    theme: &Theme,
+    shell: &gpui::WeakEntity<AppShell>,
+    window: &mut Window,
+    cx: &mut Context<AppShell>,
+) -> impl IntoElement {
+    let title = row.decision.request.question.clone();
+    let requester = row.requester_name.as_deref().unwrap_or("A seat").to_owned();
+    let waiting = waiting_time_label(row.waiting_seconds);
+    let decision_id = row.decision.request.id;
+    let project = row.decision.request.scope.project();
+    let group_id = format!("project-home-needs-row-{decision_id}");
+    let weak = shell.clone();
+    let weak_snooze = shell.clone();
+    let focus_handle = window
+        .use_keyed_state(
+            ProjectHomeRow::NeedsYou(decision_id).focus_key(),
+            cx,
+            |_, cx| cx.focus_handle(),
+        )
+        .read(cx)
+        .clone();
+
+    h_flex()
+        .group(group_id.clone())
+        .track_focus(&focus_handle)
+        .tab_stop(false)
+        .w_full()
+        .text_size(px(META_SIZE))
+        .h(px(PROJECT_HOME_DECISION_ROW_HEIGHT))
+        .items_center()
+        .gap(px(spacing::XS))
+        .px(px(spacing::MD))
+        .when(
+            model.selected_row == Some(ProjectHomeRow::NeedsYou(decision_id)),
+            |row| row.bg(theme.selected),
+        )
+        .when(index > 0, |this| {
+            this.border_t_1().border_color(theme.border)
+        })
+        .when(focus_handle.contains_focused(window, cx), |mut this| {
+            let style = std::mem::take(this.style());
+            *this.style() = crate::theme::inset_focus_ring(theme)(style);
+            this
+        })
+        .child(
+            Button::new(format!("project-home-needs-you-{decision_id}"))
+                .focus_ring(false)
+                .text()
+                .h_full()
+                .flex_1()
+                .min_w_0()
+                .px(px(0.))
+                .justify_start()
+                .accessibility_label(format!("Open decision: {title}"))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .gap(px(spacing::SM))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(spacing::XXXS))
+                                .child(div().truncate().text_size(px(BODY_SIZE)).child(title))
+                                .child(
+                                    h_flex()
+                                        .gap(px(spacing::XS))
+                                        .text_color(theme.text_muted)
+                                        .child(requester)
+                                        .child("·")
+                                        .child(waiting),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.accent)
+                                .child("Answer"),
+                        ),
+                )
+                .on_click(move |_, window, cx| {
+                    let _ = weak.update(cx, |shell, cx| {
+                        shell.open_inbox_decision(project, decision_id, window, cx);
+                    });
+                }),
+        )
+        .child(
+            Button::new(format!("project-home-snooze-{decision_id}"))
+                .label("Snooze")
+                .ghost()
+                .h(px(CONTROL_HEIGHT_SM))
+                .opacity(0.)
+                .group_hover(group_id, |style| style.opacity(1.))
+                .focus(|style| style.opacity(1.))
+                .on_click(move |_, _, cx| {
+                    let _ = weak_snooze.update(cx, |shell, cx| {
+                        shell.session_snoozed_decisions.insert(decision_id);
+                        shell.session_snooze_undo = Some(decision_id);
+                        if let Some(home) = shell.project_home.as_mut() {
+                            home.snoozed.clone_from(&shell.session_snoozed_decisions);
+                        }
+                        shell.refresh_inbox_count(cx);
+                        if let Some(inbox) = shell.inbox.clone() {
+                            inbox.update(cx, |inbox, cx| {
+                                inbox.snooze_from_project_home(decision_id, cx);
+                            });
+                        }
+                        cx.notify();
+                    });
+                }),
+        )
 }
 
 #[cfg(feature = "offscreen-capture")]
@@ -895,6 +1109,7 @@ fn project_home_needs_you_loading_section(theme: &Theme) -> impl IntoElement {
 
 pub(super) fn project_home_error_section(
     title: &'static str,
+    message: &'static str,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
 ) -> impl IntoElement {
@@ -907,11 +1122,7 @@ pub(super) fn project_home_error_section(
                 .gap(px(spacing::SM))
                 .px(px(spacing::MD))
                 .py(px(spacing::SM))
-                .child(
-                    div()
-                        .text_color(theme.status_error)
-                        .child("Couldn't load this project"),
-                )
+                .child(div().text_color(theme.status_error).child(message))
                 .child(
                     Button::new(format!("retry-project-home-{title}"))
                         .label("Retry")
