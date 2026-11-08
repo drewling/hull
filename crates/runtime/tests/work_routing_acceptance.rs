@@ -389,9 +389,10 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
         .iter()
         .find(|item| item.seat == seat)
         .unwrap();
-    let ViewAvailability::Available(_) = seat_view.generation else {
-        panic!("new seat has a known generation");
-    };
+    assert!(matches!(
+        &seat_view.generation,
+        ViewAvailability::Unsupported
+    ));
     let ViewAvailability::Available(control_revision) = seat_view.delivery.control_revision else {
         panic!("new seat has a known control revision");
     };

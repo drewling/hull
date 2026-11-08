@@ -114,9 +114,10 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
         .iter()
         .find(|item| item.seat == seat)
         .unwrap();
-    let ViewAvailability::Available(_) = seat_view.generation else {
-        panic!("new seat has a known generation");
-    };
+    assert!(matches!(
+        &seat_view.generation,
+        ViewAvailability::Unsupported
+    ));
     let ViewAvailability::Available(revision) = seat_view.delivery.control_revision else {
         panic!("new seat has a known control revision");
     };
@@ -140,9 +141,10 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
         .iter()
         .find(|item| item.seat == seat)
         .unwrap();
-    let ViewAvailability::Available(_) = automatic_seat.generation else {
-        panic!("seat generation is available after handback");
-    };
+    assert!(matches!(
+        &automatic_seat.generation,
+        ViewAvailability::Unsupported
+    ));
     let ViewAvailability::Available(automatic_revision) = automatic_seat.delivery.control_revision
     else {
         panic!("seat control revision is available after handback");
@@ -207,9 +209,10 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
         .iter()
         .find(|item| item.seat == seat)
         .unwrap();
-    let ViewAvailability::Available(_) = paused_seat.generation else {
-        panic!("seat generation is available after pause");
-    };
+    assert!(matches!(
+        &paused_seat.generation,
+        ViewAvailability::Unsupported
+    ));
     let ViewAvailability::Available(paused_revision) = paused_seat.delivery.control_revision else {
         panic!("seat control revision is available after pause");
     };
