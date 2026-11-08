@@ -145,7 +145,7 @@ pub use seat_view::{
 };
 use seat_view::{timestamp_text, validate_project_seat};
 pub use seat_working_directory::SetSeatWorkingDirectoryForRunInput;
-pub use team_composition::{CreatePodInput, RenamePodInput, SetSeatPodInput};
+pub use team_composition::{CreatePodInput, RenamePodInput, RenameSeatInput, SetSeatPodInput};
 pub use todo::{ReplaceSeatTodoPlanInput, SeatTodoPlanCommit};
 pub use tool_activity::RecordToolCallNotDispatchedInput;
 pub use user_model::{
@@ -230,6 +230,10 @@ pub enum StoreError {
     SeatAlreadyExists,
     #[error("seat role must be a non-empty descriptive value of at most 128 characters")]
     InvalidSeatRole,
+    #[error(
+        "seat name must be non-empty, contain no control characters, and be at most 128 characters"
+    )]
+    InvalidSeatName,
     #[error("seat does not belong to the requested project")]
     SeatNotFound,
     #[error("project lead designation is malformed or points outside its project")]
