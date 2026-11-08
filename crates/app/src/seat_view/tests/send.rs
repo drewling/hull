@@ -344,7 +344,7 @@ fn seat_send_waits_for_initial_model_selection(test_cx: &mut gpui::TestAppContex
 }
 
 #[gpui::test]
-fn provider_recovery_blocks_send_and_preserves_the_draft(test_cx: &mut gpui::TestAppContext) {
+fn provider_recovery_stays_blocking_during_model_reload(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(gpui_kit::init);
     let root = tempfile::tempdir().unwrap();
@@ -375,10 +375,12 @@ fn provider_recovery_blocks_send_and_preserves_the_draft(test_cx: &mut gpui::Tes
 
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            let picker = view.model_picker.read(cx);
-            assert!(!picker.is_loading());
-            assert_eq!(picker.submission_blocker(), None);
-            assert_eq!(picker.first_load_blocker(), None);
+            {
+                let picker = view.model_picker.read(cx);
+                assert!(!picker.is_loading());
+                assert_eq!(picker.error, None);
+                assert_ne!(picker.label(), "Model unknown");
+            }
 
             view.provider_recovery = Some(super::super::provider_recovery::Feedback {
                 message: "Add a provider in Settings to start work.".to_owned(),
@@ -386,6 +388,19 @@ fn provider_recovery_blocks_send_and_preserves_the_draft(test_cx: &mut gpui::Tes
                 actions: vec![],
                 blocks_send: true,
             });
+            view.model_picker
+                .update(cx, |picker, cx| picker.set_open(true, cx));
+            {
+                let picker = view.model_picker.read(cx);
+                assert!(picker.is_loading());
+                assert_eq!(picker.submission_blocker(), None);
+                assert_eq!(picker.first_load_blocker(), None);
+                assert_eq!(
+                    view.composer_send_disabled_reason(picker).as_deref(),
+                    Some("Add a provider in Settings to start work.")
+                );
+            }
+            assert!(view.provider_recovery_blocks_send_now(cx));
             view.editor.update(cx, |editor, editor_cx| {
                 editor.set_value("keep this draft", window, editor_cx);
             });

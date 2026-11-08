@@ -266,7 +266,7 @@ impl SeatView {
             .map(|(_, _, message)| message.clone())
     }
 
-    fn composer_send_disabled_reason(
+    pub(super) fn composer_send_disabled_reason(
         &self,
         model_picker: &crate::shell::runtime_data::model_picker::ModelPicker,
     ) -> Option<String> {
@@ -280,7 +280,7 @@ impl SeatView {
             .or_else(|| {
                 self.provider_recovery
                     .as_ref()
-                    .filter(|_| !model_picker.is_loading())
+                    .filter(|_| model_picker.first_load_blocker().is_none())
                     .filter(|recovery| recovery.blocks_send || self.provider_recovery_busy)
                     .map(|recovery| recovery.message.clone())
             })
@@ -423,7 +423,7 @@ impl SeatView {
         });
     }
     pub(super) fn provider_recovery_blocks_send_now(&self, cx: &Context<Self>) -> bool {
-        !self.model_picker.read(cx).is_loading()
+        self.model_picker.read(cx).first_load_blocker().is_none()
             && self
                 .provider_recovery
                 .as_ref()
@@ -450,11 +450,11 @@ impl SeatView {
             });
         }
 
-        // The route is unknown until the saved model selection loads, so say nothing yet.
-        let model_loading = self.model_picker.read(cx).is_loading();
+        // Only the first saved-selection load leaves the route unknown.
+        let route_is_known = self.model_picker.read(cx).first_load_blocker().is_none();
         self.provider_recovery
             .as_ref()
-            .filter(|_| !model_loading)
+            .filter(|_| route_is_known)
             .map(|recovery| ComposerRecoveryNotice {
                 message: recovery.message.clone(),
                 action_label: if self.provider_recovery_busy {
