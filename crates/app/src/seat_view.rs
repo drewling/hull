@@ -20,7 +20,8 @@ use crate::{
 };
 
 const DRAFT_LOAD_ERROR: &str = "Couldn't load the saved draft. The composer started empty.";
-const DRAFT_SAVE_ERROR: &str = "Couldn't save this draft. Copy it before closing Hull.";
+const DRAFT_SAVE_ERROR: &str =
+    "Couldn't save this draft. Copy it before leaving this chat or closing Hull.";
 
 fn load_seat_composer_draft(
     preferences_path: &Path,
