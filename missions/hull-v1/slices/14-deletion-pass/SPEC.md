@@ -42,7 +42,7 @@ Estimates are measured size times a judgment ratio. Owners report real removed l
 | 6 | Compaction checkpoint lineage (`context_compaction` store 2379 and runtime 2025, `manual_context_compaction` 1168, runtime tests 2300) | ~7.9k | 4.5k | core-runtime-split |
 | 7 | Routine send stages and routine editor (`routine_send` 2476, `routine` 1225 and tests 1459, runtime `routines` 1156, app `routines_view` 2418 and `presentation` 1473) | ~10.2k | 4.5k | core-store-split then core-lint-and-panics |
 | 8 | Capture, proof and footprint scaffolding (`examples/capture_seed` 1662, `f6_footprint` 1067, `user_model_capture_seed` 678, `launch_perf_fixture_seed` 135, app `fixtures` 512 and `bootstrap/fixtures` 242, `footprint_proof` 456, `away_capture` 181, routines capture fixtures ~400) | ~5.3k | 4k | core-lint-and-panics |
-| 9 | Seat state, start eligibility, `WorkStartError` (see [deletion plan](../../../../docs/design/deletion-plan.md)) | ~3.5k | 3k | core-store-split |
+| 9 | Seat state, start eligibility, `WorkStartError` | ~3.5k | 3k | core-store-split |
 | 10 | Runtime tool modules and config (`todo` 2071, `host_config` 2055, `ask_user` 1155, `web_fetch` 1587, `transcript_artifacts` 1134) | ~8k | 3k | core-impl |
 
 Batch 1 total about 54k. Do production items 4, 6, 7 and 9 first, because they remove the code the mirror tests (1 to 3) cover.
