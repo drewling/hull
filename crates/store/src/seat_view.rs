@@ -350,7 +350,6 @@ fn project_seat_view(
     project: ProjectId,
     seat: SeatId,
     display_name: String,
-    observed_at: Timestamp,
 ) -> Result<SeatView, StoreError> {
     let lifecycle: Option<(String, String)> = transaction
         .query_row(
@@ -455,13 +454,7 @@ fn seat_view_snapshot_in_transaction(
     for row in rows {
         let (seat_text, name) = row?;
         let seat = parse_id::<SeatId>(&seat_text)?;
-        seats.push(project_seat_view(
-            transaction,
-            project,
-            seat,
-            name,
-            observed_at,
-        )?);
+        seats.push(project_seat_view(transaction, project, seat, name)?);
     }
     Ok(SeatViewSnapshot {
         project,
