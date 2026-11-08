@@ -396,7 +396,7 @@ fn generate_admission_returns_its_run_and_attempt() {
             &scope,
             vec![source.clone()],
             owner,
-            Default::default(),
+            hull_store::GenerateAdmissionOptions::default(),
         )
         .unwrap();
     assert_eq!(first.context.run, run);
