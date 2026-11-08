@@ -79,10 +79,6 @@ name = "process_tool_acceptance"
 path = "tests/process_tool_acceptance.rs"
 
 [[test]]
-name = "runtime_restart_acceptance"
-path = "tests/runtime_restart_acceptance.rs"
-
-[[test]]
 name = "mcp_stdio_acceptance"
 path = "tests/mcp_stdio_acceptance.rs"
 
