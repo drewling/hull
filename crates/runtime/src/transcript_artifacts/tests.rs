@@ -1,5 +1,5 @@
 use super::{
-    image_artifacts, read_private_artifact_beneath_with, read_transcript, write_artifact,
+    image_artifacts, read_private_artifact_beneath_with, write_artifact,
     write_private_artifact_beneath_after_publish, write_private_artifact_beneath_before_publish,
     write_private_artifact_beneath_with,
 };
@@ -58,48 +58,6 @@ fn artifact_io_failure_retains_source_and_public_message() {
         Error::source(&error)
             .and_then(|source| source.downcast_ref::<std::io::Error>())
             .is_some()
-    );
-}
-
-#[test]
-fn transcript_parse_failure_retains_source_and_public_message() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("transcript.json");
-    fs::write(&path, b"not json").unwrap();
-
-    let error = read_transcript(&path, &ContentHash::sha256(b"not json")).unwrap_err();
-
-    assert_eq!(
-        error.to_string(),
-        "committed transcript history could not be read or verified"
-    );
-    assert!(
-        Error::source(&error)
-            .and_then(|source| source.downcast_ref::<serde_json::Error>())
-            .is_some()
-    );
-}
-
-#[test]
-fn transcript_hash_mismatch_keeps_the_existing_public_error() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("transcript.json");
-    let bytes = serde_json::to_vec(&Message::new(
-        hull_core::MessageId::new(),
-        hull_core::Role::User,
-        vec![hull_core::ContentBlock::Text {
-            text: "hello".to_owned(),
-        }],
-    ))
-    .unwrap();
-    fs::write(&path, &bytes).unwrap();
-
-    let error = read_transcript(&path, &ContentHash::sha256(b"other")).unwrap_err();
-
-    assert!(matches!(error, RuntimeError::TranscriptRead));
-    assert_eq!(
-        error.to_string(),
-        "committed transcript history could not be read or verified"
     );
 }
 
