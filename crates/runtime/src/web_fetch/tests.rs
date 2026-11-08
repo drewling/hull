@@ -437,6 +437,44 @@ async fn fetch_applies_fixture_content_type_and_http_error_outcomes() {
 }
 
 #[tokio::test]
+async fn fetch_does_not_report_truncation_when_body_ends_exactly_at_limit() {
+    let mut body = b"<div></div>".repeat(super::MAX_BODY_BYTES / "<div></div>".len());
+    body.resize(super::MAX_BODY_BYTES, b' ');
+    assert_eq!(body.len(), super::MAX_BODY_BYTES);
+
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        read_request(&mut stream).await;
+        let header = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
+        stream.write_all(header).await.unwrap();
+        for chunk in body.chunks(64 * 1024) {
+            let prefix = format!("{:x}\r\n", chunk.len());
+            if stream.write_all(prefix.as_bytes()).await.is_err()
+                || stream.write_all(chunk).await.is_err()
+                || stream.write_all(b"\r\n").await.is_err()
+            {
+                break;
+            }
+        }
+        let _ = stream.write_all(b"0\r\n\r\n").await;
+    });
+
+    let result = fetch(
+        &local_test_url(address),
+        &resolver_for(address),
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    server.await.unwrap();
+
+    assert!(!result.truncated);
+    assert!(result.markdown.len() < super::MAX_OUTPUT_BYTES);
+}
+
+#[tokio::test]
 async fn fetch_output_budget_truncates_a_twenty_thousand_token_fixture() {
     let fixture: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../missions/hull-v2/slices/03-web-search/fixtures/oversize-body.json"
