@@ -1,7 +1,7 @@
 use super::{
-    Actor, AggregateId, CommandId, CommitReceipt, DeliveryPolicy, DomainEvent,
-    OptionalExtension, ProjectId, Scope, SeatId, Store, StoreError, TransactionBehavior,
-    append_event, current_control_revision, empty_receipt, policy_text, validate_project_seat,
+    Actor, AggregateId, CommandId, CommitReceipt, DeliveryPolicy, DomainEvent, OptionalExtension,
+    ProjectId, Scope, SeatId, Store, StoreError, TransactionBehavior, append_event,
+    current_control_revision, empty_receipt, policy_text, validate_project_seat,
 };
 use rusqlite::params;
 
