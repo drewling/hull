@@ -190,21 +190,21 @@ impl RuntimeProjectData {
         controls: LearningControls,
     ) -> UserModelCommandOutcome {
         let command_id = CommandId::new();
-        let result = (if scope_matches(&scope, self.project) {
+        let result = if scope_matches(&scope, self.project) {
             let runtime = self.runtime.clone();
             self.executor
                 .spawn(async move {
                     runtime
                         .set_user_model_controls(command_id, model, scope, expected_state, controls)
                         .await
+                        .map(|_| ())
                 })
                 .await
                 .map_err(|_| RuntimeError::StoreWorkerFailed)
                 .and_then(|result| result)
         } else {
             Err(RuntimeError::InvalidUserModelInput)
-        })
-        .map(|_| ());
+        };
         UserModelCommandOutcome { result }
     }
 
@@ -212,17 +212,16 @@ impl RuntimeProjectData {
         &self,
         input: CorrectUserModelEvidenceInput,
     ) -> UserModelCommandOutcome {
-        let result = (if scope_matches(&input.scope, self.project) {
+        let result = if scope_matches(&input.scope, self.project) {
             let runtime = self.runtime.clone();
             self.executor
-                .spawn(async move { runtime.correct_user_model(input).await })
+                .spawn(async move { runtime.correct_user_model(input).await.map(|_| ()) })
                 .await
                 .map_err(|_| RuntimeError::StoreWorkerFailed)
                 .and_then(|result| result)
         } else {
             Err(RuntimeError::InvalidUserModelInput)
-        })
-        .map(|_| ());
+        };
         UserModelCommandOutcome { result }
     }
 
@@ -234,7 +233,7 @@ impl RuntimeProjectData {
         source: ModelSourceId,
     ) -> UserModelCommandOutcome {
         let command_id = CommandId::new();
-        let result = (if scope_matches(&scope, self.project) {
+        let result = if scope_matches(&scope, self.project) {
             let runtime = self.runtime.clone();
             self.executor
                 .spawn(async move {
@@ -248,14 +247,14 @@ impl RuntimeProjectData {
                             source,
                         })
                         .await
+                        .map(|_| ())
                 })
                 .await
                 .map_err(|_| RuntimeError::StoreWorkerFailed)
                 .and_then(|result| result)
         } else {
             Err(RuntimeError::InvalidUserModelInput)
-        })
-        .map(|_| ());
+        };
         UserModelCommandOutcome { result }
     }
 }
