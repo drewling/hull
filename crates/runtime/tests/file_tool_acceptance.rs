@@ -105,7 +105,7 @@ async fn public_runtime_file_tool_persists_effect_and_restart_does_not_repeat_it
                 run: event_run,
                 effect,
                 ..
-            } if *event_run == acceptance.run => Some(effect.clone()),
+            } if *event_run == acceptance.run => Some(*effect),
             _ => None,
         })
         .expect("file tool effect intent should be persisted");
