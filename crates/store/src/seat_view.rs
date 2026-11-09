@@ -324,13 +324,6 @@ fn control_reason_text(reason: SeatControlReason) -> &'static str {
     }
 }
 
-fn policy_text(policy: DeliveryPolicy) -> &'static str {
-    match policy {
-        DeliveryPolicy::Automatic => "automatic",
-        DeliveryPolicy::Paused => "paused",
-    }
-}
-
 fn parse_policy(value: &str) -> Result<DeliveryPolicy, StoreError> {
     match value {
         "automatic" => Ok(DeliveryPolicy::Automatic),
