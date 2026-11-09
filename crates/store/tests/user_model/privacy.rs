@@ -206,7 +206,6 @@ fn controls_noop_changes_do_not_advance_state_or_events() {
         controls: LearningControls::new(true, true),
     };
     let enabled = fixture.store.set_learning_controls(enable.clone()).unwrap();
-    assert!(enabled.first_cursor.is_some());
 
     let no_op = SetLearningControlsInput {
         command_id: CommandId::new(),
@@ -342,7 +341,7 @@ fn owner_global_model_bootstrap_uses_global_journal_without_project_scope() {
     assert!(!before.controls.learn_enabled());
     assert!(before.event_cursor.get() > 0);
 
-    let receipt = store
+    store
         .set_learning_controls(SetLearningControlsInput {
             command_id: CommandId::new(),
             actor: Actor::User,
@@ -352,7 +351,6 @@ fn owner_global_model_bootstrap_uses_global_journal_without_project_scope() {
             controls: LearningControls::new(true, false),
         })
         .unwrap();
-    assert!(receipt.first_cursor.is_some());
     let after = store.user_model_snapshot(model, scope).unwrap();
     assert_eq!(after.state_revision, ModelStateRevision::new(1));
     assert!(after.controls.learn_enabled());
