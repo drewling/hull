@@ -212,7 +212,7 @@ pub(super) async fn send(
         }
     }
     if let Some(compact) = compact {
-        return super::compact::start(
+        return super::compact::dispatch(
             runtime,
             crate::CompactContextInput {
                 command_id: command,
