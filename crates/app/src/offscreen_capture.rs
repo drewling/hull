@@ -220,6 +220,10 @@ fn parse_token(token: &str) -> Result<Step, String> {
     } else {
         ("", token)
     };
+    let key = match key {
+        "esc" => "escape",
+        key => key,
+    };
     Keystroke::parse(&format!("{modifiers}{key}"))
         .map(Step::Key)
         .map_err(|_| format!("unknown token {token}"))
