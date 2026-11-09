@@ -36,9 +36,7 @@ impl Runtime {
         &self,
         input: generation_payload::GenerateInnerInput,
     ) -> Result<CommitReceipt, RuntimeError> {
-        let mut activation = match generation_activation::activate(self, input).await? {
-            generation_activation::ActivationResult::Started(activation) => *activation,
-        };
+        let mut activation = *generation_activation::activate(self, input).await?;
         let prompt_messages =
             prompt_context::prepare_generation_instructions(self, &mut activation).await?;
         let (prompt_veto, mut pre_dispatch_error) = setup::prepare(self, &mut activation).await?;
@@ -307,10 +305,10 @@ impl Runtime {
                                     effort,
                                     what_to_keep,
                                     cancellation: cancellation.clone(),
-                                    dispatch_context: crate::dispatch_certainty::ProviderDispatchContext::Store {
+                                    dispatch_context: crate::provider_dispatch::ProviderDispatchContext::Store {
                                         project,
                                         owner,
-                                        certainty: crate::dispatch_certainty::DispatchCertainty::Track,
+                                        completed_landing: None,
                                     },
                                 })
                                 .await;
@@ -557,7 +555,7 @@ impl Runtime {
                 matches!(provider_error, Some(RuntimeError::EffectOutcomeUncertain));
             let predispatch_failure = provider_error
                 .as_ref()
-                .is_some_and(crate::dispatch_certainty::is_pre_dispatch_failure);
+                .is_some_and(crate::provider_dispatch::is_pre_dispatch_failure);
             let takeover_finished = stopped_for_takeover && !cancelled && !provider_cancelled;
             let was_cancelled = cancelled || provider_cancelled || stopped_for_takeover;
             let mut completed = provider_error.is_none();
@@ -652,17 +650,11 @@ impl Runtime {
                     let next_attempt_id = *next_attempt;
                     match self
                         .store_call(move |store| {
-                            store.start_attempt_with_dispatch_tracking(
-                                CommandId::new(),
-                                run,
-                                next_attempt_id,
-                                next_snapshot,
-                                owner,
-                            )
+                            store.start_attempt(run, next_attempt_id, next_snapshot, None)
                         })
                         .await
                     {
-                        Ok(_) => {
+                        Ok(()) => {
                             self.inner.tool_activity.set_attempt(run, next_attempt_id);
                             let next_active = ActiveRun {
                                 cancellation: cancellation.clone(),

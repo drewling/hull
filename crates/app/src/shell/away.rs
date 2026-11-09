@@ -1,11 +1,10 @@
 use gpui::{Context, FontWeight, IntoElement, Window, div, prelude::*, px};
 use gpui_component::{
-    Disableable, IconName, Sizable,
+    IconName, Sizable,
     button::{Button, ButtonVariants},
 };
 use hull_core::{
-    AwayInterval, AwayIntervalId, AwayPolicy, BriefingIncomplete, BriefingItem, BriefingKind,
-    EventCursor, PresenceMode,
+    AwayInterval, AwayIntervalId, AwayPolicy, BriefingItem, BriefingKind, EventCursor, PresenceMode,
 };
 use hull_runtime::DecisionReadContext;
 
@@ -35,8 +34,7 @@ pub(super) struct AwayUiState {
     returned_interval: ReturnedIntervalState,
     context: Option<DecisionReadContext>,
     items: Vec<BriefingItem>,
-    briefing_incomplete: Option<BriefingIncomplete>,
-    page_loading: bool,
+    briefing_loading: bool,
     briefing_error: Option<String>,
     open_after_return: bool,
     return_snapshot: Option<(AwayIntervalId, EventCursor)>,
@@ -84,9 +82,8 @@ fn should_mark_snapshot_seen(
     destination == AppDestination::AwayBriefing
         && away.snapshot_high_water == Some(snapshot)
         && away.context.is_some()
-        && !away.page_loading
+        && !away.briefing_loading
         && away.briefing_error.is_none()
-        && away.briefing_incomplete.is_none()
         && !away.items.is_empty()
 }
 
@@ -109,8 +106,7 @@ impl AwayUiState {
         self.returned_interval = ReturnedIntervalState::Unchecked;
         self.context = None;
         self.items.clear();
-        self.briefing_incomplete = None;
-        self.page_loading = false;
+        self.briefing_loading = false;
         self.briefing_error = None;
         self.open_after_return = false;
         self.return_snapshot = None;
@@ -140,13 +136,13 @@ impl AwayUiState {
 
     fn begin_briefing_request(&mut self) -> u64 {
         self.briefing_request_id = self.briefing_request_id.wrapping_add(1);
-        self.page_loading = true;
+        self.briefing_loading = true;
         self.briefing_request_id
     }
 
     fn invalidate_briefing_request(&mut self) {
         self.briefing_request_id = self.briefing_request_id.wrapping_add(1);
-        self.page_loading = false;
+        self.briefing_loading = false;
     }
 
     fn is_current_policy_request(&self, request_id: u64) -> bool {
@@ -171,7 +167,7 @@ impl AwayUiState {
             return;
         }
         self.navigation_generation = self.navigation_generation.wrapping_add(1);
-        if self.page_loading {
+        if self.briefing_loading {
             self.invalidate_briefing_request();
         }
         if to == AppDestination::AwayBriefing {
@@ -279,8 +275,8 @@ impl AppShell {
     }
 
     #[cfg(test)]
-    pub(super) fn away_capture_retry_loaded_rows_for_test(&self) -> bool {
-        self.away.items.len() == 4 && self.away.briefing_error.is_none()
+    pub(super) fn away_capture_retry_succeeded_for_test(&self) -> bool {
+        !self.away.items.is_empty() && self.away.briefing_error.is_none()
     }
 
     #[cfg(feature = "offscreen-capture")]
@@ -397,33 +393,6 @@ mod tests {
             Some("Visible project")
         );
         assert!(briefing_project_destination(unrelated_project, &projects).is_none());
-    }
-
-    #[test]
-    fn incomplete_briefing_snapshot_is_not_marked_seen() {
-        let project = hull_core::ProjectId::new();
-        let snapshot = (AwayIntervalId::new(), EventCursor::new(42));
-        let away = AwayUiState {
-            context: Some(DecisionReadContext::for_local_user(vec![project]).unwrap()),
-            briefing_incomplete: Some(BriefingIncomplete {
-                blocked_project: project,
-                blocked_cursor: EventCursor::new(43),
-                payload_bytes: 2,
-                payload_limit_bytes: 1,
-                blocker_project_scanned_through: Some(EventCursor::new(42)),
-                fully_scanned_projects: Vec::new(),
-                projects_not_fully_scanned: vec![project],
-                tool_activity_may_be_incomplete: true,
-            }),
-            snapshot_high_water: Some(snapshot),
-            ..AwayUiState::default()
-        };
-
-        assert!(!should_mark_snapshot_seen(
-            AppDestination::AwayBriefing,
-            snapshot,
-            &away
-        ));
     }
 
     #[test]

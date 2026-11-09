@@ -72,8 +72,7 @@ async fn public_facade_persists_generation_usage_and_transcript_and_replays_curs
         .unwrap();
     assert_eq!(after_last.events.len(), 0);
     assert_eq!(after_last.next_cursor, events.next_cursor);
-    let report = runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    assert_eq!(report.still_running, 0);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
