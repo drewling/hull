@@ -199,15 +199,6 @@ impl Runtime {
             messages,
         })
         .map_err(|_| RuntimeError::CommandPayloadEncoding)?;
-        self.write_execution_input_bytes(project, task, bytes).await
-    }
-
-    async fn write_execution_input_bytes(
-        &self,
-        project: ProjectId,
-        task: TaskId,
-        bytes: Vec<u8>,
-    ) -> Result<ArtifactRef, RuntimeError> {
         if bytes.len() > super::MAX_PROJECT_FILE_BYTES {
             return Err(RuntimeError::InvalidWorkExecutionInput);
         }
