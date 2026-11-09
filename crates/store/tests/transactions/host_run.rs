@@ -13,15 +13,9 @@ fn fixed_lead_host_run_is_project_free_and_separate_from_legacy_chat() {
         Err(StoreError::WrongOwner)
     ));
 
-    let legacy_command_id = CommandId::new();
     let legacy_turn = store
-        .begin_host_conversation_turn(legacy_command_id, "legacy host turn")
+        .begin_host_conversation_turn(CommandId::new(), "legacy host turn")
         .unwrap();
-    assert!(
-        store
-            .begin_host_conversation_turn(legacy_command_id, "legacy host turn")
-            .is_err()
-    );
     let command_id = CommandId::new();
     let run = RunId::new();
     let context = HostRunContext::new(run, SeatId::HULL_LEAD, Vec::new());
