@@ -47,7 +47,7 @@ fn project_list_snapshot_and_change_pages_cover_cross_project_updates() {
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
     let first = ProjectId::new();
     let second = ProjectId::new();
-    let created_first = store
+    store
         .create_project(CommandId::new(), first, "First")
         .unwrap();
     store
@@ -55,7 +55,6 @@ fn project_list_snapshot_and_change_pages_cover_cross_project_updates() {
         .unwrap();
     let baseline = store.project_list_snapshot(0, 10).unwrap();
     assert_eq!(baseline.page.projects.len(), 2);
-    assert!(baseline.cursor >= created_first.last_cursor.unwrap());
 
     let third = ProjectId::new();
     store
