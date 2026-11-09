@@ -697,7 +697,7 @@ impl Runtime {
                 max_output_tokens,
                 effort,
             } => self
-                .generate_or_retry_interrupted(
+                .generate(
                     command_id,
                     run,
                     attempt,
@@ -709,7 +709,15 @@ impl Runtime {
                     messages,
                     max_output_tokens,
                     effort,
+                    false,
+                    None,
+                    None,
                     ToolDispatchMode::Enabled,
+                    None,
+                    None,
+                    false,
+                    None,
+                    false,
                 )
                 .await
                 .map(|_| ()),
