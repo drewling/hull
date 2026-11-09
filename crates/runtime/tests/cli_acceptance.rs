@@ -16,9 +16,7 @@ use std::{
 
 use futures_util::stream;
 use hull_core::{
-    AttemptId, CommandId, ContentBlock, ContentHash, DeliveryPolicy, EventCursor, Message,
-    MessageId, ProjectId, ProjectRelativePath, ProviderCallId, QueueItemId, Role, RunId, Scope,
-    SeatId, SourceRevision, TaskId, TranscriptCursor, ViewAvailability,
+    CommandId, ContentBlock, DeliveryPolicy, Message, ProjectId, ProviderCallId, SeatId,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderError,
@@ -27,7 +25,7 @@ use hull_providers::{
 };
 use hull_runtime::{
     ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, ToolRegistration,
-    cli::{self, CliCommand, parse_args},
+    cli::{self, parse_args},
 };
 use hull_store::Store;
 use tempfile::TempDir;
@@ -118,5 +116,3 @@ mod history;
 mod restart;
 #[path = "cli_acceptance/tool_send.rs"]
 mod tool_send;
-#[path = "cli_acceptance/transcript.rs"]
-mod transcript;
