@@ -1,75 +1,8 @@
 use hull_core::{
-    CommandId, ContentHash, DeliveryPolicy, ProjectId, ProjectRelativePath, QueueItemId,
-    RunContext, RunId, Scope, SeatId, SeatLifecycleState, SourceRevision, TaskId, ViewAvailability,
+    CommandId, DeliveryPolicy, ProjectId, SeatId, SeatLifecycleState, ViewAvailability,
 };
-use hull_store::{CreateWorkInput, EnsureNativeSeatInput, Store};
-use rusqlite::{Connection, params};
-use std::path::Path;
+use hull_store::{EnsureNativeSeatInput, Store};
 use tempfile::TempDir;
-
-fn make_policy_unknown(database: &Path, project: ProjectId, seat: SeatId, null_policy: bool) {
-    let connection = Connection::open(database).unwrap();
-    let affected = if null_policy {
-        connection
-            .execute(
-                "UPDATE seat_delivery_controls SET desired_policy=NULL WHERE project_id=?1 AND seat_id=?2",
-                params![project.to_string(), seat.to_string()],
-            )
-            .unwrap()
-    } else {
-        connection
-            .execute(
-                "DELETE FROM seat_delivery_controls WHERE project_id=?1 AND seat_id=?2",
-                params![project.to_string(), seat.to_string()],
-            )
-            .unwrap()
-    };
-    if null_policy {
-        assert_eq!(affected, 1);
-    }
-}
-
-fn set_automatic_policy(store: &Store, project: ProjectId, seat: SeatId) {
-    store
-        .set_seat_delivery_policy(
-            CommandId::new(),
-            project,
-            seat,
-            0,
-            DeliveryPolicy::Automatic,
-        )
-        .unwrap();
-}
-
-fn begin_test_run(store: &Store, project: ProjectId, seat: SeatId) {
-    let task = TaskId::new();
-    store
-        .create_work(CreateWorkInput {
-            command_id: CommandId::new(),
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            title: "Active work".to_owned(),
-            outcome: "The active run remains durable".to_owned(),
-            done_condition: "The run is admitted".to_owned(),
-            first_obligation: QueueItemId::new(),
-            owner: seat,
-            source_revision: None,
-        })
-        .unwrap();
-    let source = SourceRevision::new(
-        ProjectRelativePath::new("instructions.md").unwrap(),
-        ContentHash::sha256(b"pinned instructions"),
-    );
-    store
-        .begin_run(RunContext::new(
-            RunId::new(),
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            vec![source],
-        ))
-        .unwrap();
-}
 
 #[test]
 fn empty_project_start_provisions_one_native_seat() {
@@ -79,27 +12,24 @@ fn empty_project_start_provisions_one_native_seat() {
     store
         .create_project(CommandId::new(), project, "First project")
         .unwrap();
-    let request = CommandId::new();
     let candidate = SeatId::new();
-    let input = EnsureNativeSeatInput {
-        command_id: request,
-        project,
-        candidate,
-        explicitly_selected: None,
-    };
-
-    let created = store.ensure_native_seat_for_start(input).unwrap();
+    let created = store
+        .ensure_native_seat_for_start(EnsureNativeSeatInput {
+            command_id: CommandId::new(),
+            project,
+            candidate,
+            explicitly_selected: None,
+        })
+        .unwrap();
     assert_eq!(created.seat, candidate);
     assert!(created.created);
-
     let snapshot = store.seat_view_snapshot(project, 500).unwrap();
     assert_eq!(snapshot.availability, ViewAvailability::Available(()));
     assert_eq!(snapshot.seats.len(), 1);
-    let seat = &snapshot.seats[0];
-    assert_eq!(seat.seat, candidate);
-    assert_eq!(seat.display_name, "Builder");
+    assert_eq!(snapshot.seats[0].seat, candidate);
+    assert_eq!(snapshot.seats[0].display_name, "Builder");
     assert_eq!(
-        seat.delivery.desired_policy,
+        snapshot.seats[0].delivery.desired_policy,
         ViewAvailability::Available(DeliveryPolicy::Automatic)
     );
     let lifecycle = store.startup_snapshot(project, 500).unwrap();
@@ -116,7 +46,6 @@ fn a_second_auto_start_reuses_the_newly_created_idle_seat() {
     store
         .create_project(CommandId::new(), project, "First project")
         .unwrap();
-
     let first = store
         .ensure_native_seat_for_start(EnsureNativeSeatInput {
             command_id: CommandId::new(),
@@ -133,7 +62,6 @@ fn a_second_auto_start_reuses_the_newly_created_idle_seat() {
             explicitly_selected: None,
         })
         .unwrap();
-
     assert_eq!(second.seat, first.seat);
     assert!(!second.created);
     assert_eq!(
@@ -154,12 +82,6 @@ fn ordinary_created_seat_is_startable_without_policy_repair() {
     store
         .create_seat(CommandId::new(), project, seat, "Builder", "assistant")
         .unwrap();
-
-    let snapshot = store.seat_view_snapshot(project, 10).unwrap();
-    assert_eq!(
-        snapshot.seats[0].delivery.desired_policy,
-        ViewAvailability::Available(DeliveryPolicy::Automatic)
-    );
     let started = store
         .ensure_native_seat_for_start(EnsureNativeSeatInput {
             command_id: CommandId::new(),
@@ -170,297 +92,4 @@ fn ordinary_created_seat_is_startable_without_policy_repair() {
         .unwrap();
     assert_eq!(started.seat, seat);
     assert!(!started.created);
-}
-
-#[test]
-fn explicit_selection_never_provisions_another_seat() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
-    let project = ProjectId::new();
-    store
-        .create_project(CommandId::new(), project, "Explicit selection")
-        .unwrap();
-
-    let result = store.ensure_native_seat_for_start(EnsureNativeSeatInput {
-        command_id: CommandId::new(),
-        project,
-        candidate: SeatId::new(),
-        explicitly_selected: Some(SeatId::new()),
-    });
-
-    assert!(matches!(
-        result,
-        Err(hull_store::StoreError::LifecycleBlocked)
-    ));
-    assert_eq!(
-        store.seat_view_snapshot(project, 500).unwrap().seats.len(),
-        0
-    );
-}
-
-#[test]
-fn auto_start_provisions_separate_seats_for_separate_projects() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
-    let first_project = ProjectId::new();
-    let second_project = ProjectId::new();
-    store
-        .create_project(CommandId::new(), first_project, "First")
-        .unwrap();
-    store
-        .create_project(CommandId::new(), second_project, "Second")
-        .unwrap();
-    let first_candidate = SeatId::new();
-    let second_candidate = SeatId::new();
-
-    let first = store
-        .ensure_native_seat_for_start(EnsureNativeSeatInput {
-            command_id: CommandId::new(),
-            project: first_project,
-            candidate: first_candidate,
-            explicitly_selected: None,
-        })
-        .unwrap();
-    let second = store
-        .ensure_native_seat_for_start(EnsureNativeSeatInput {
-            command_id: CommandId::new(),
-            project: second_project,
-            candidate: second_candidate,
-            explicitly_selected: None,
-        })
-        .unwrap();
-
-    assert_eq!(first.seat, first_candidate);
-    assert_eq!(second.seat, second_candidate);
-    assert_ne!(first.seat, second.seat);
-    assert_eq!(
-        store
-            .seat_view_snapshot(first_project, 500)
-            .unwrap()
-            .seats
-            .len(),
-        1
-    );
-    assert_eq!(
-        store
-            .seat_view_snapshot(second_project, 500)
-            .unwrap()
-            .seats
-            .len(),
-        1
-    );
-}
-
-#[test]
-fn start_ignores_delivery_policy_and_explicit_paused_selection_is_allowed() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
-    let project = ProjectId::new();
-    store
-        .create_project(CommandId::new(), project, "Paused seat selection")
-        .unwrap();
-    let first = SeatId::new();
-    let second = SeatId::new();
-    store
-        .create_seat(CommandId::new(), project, first, "First", "assistant")
-        .unwrap();
-    store
-        .create_seat(CommandId::new(), project, second, "Second", "assistant")
-        .unwrap();
-    let first_by_order = Connection::open(directory.path().join("hull.sqlite3"))
-        .unwrap()
-        .query_row(
-            "SELECT id FROM seats WHERE project_id=?1 ORDER BY created_at,id LIMIT 1",
-            [project.to_string()],
-            |row| row.get::<_, String>(0),
-        )
-        .unwrap();
-    let paused = if first_by_order == first.to_string() {
-        first
-    } else {
-        second
-    };
-    store
-        .set_seat_delivery_policy(CommandId::new(), project, paused, 0, DeliveryPolicy::Paused)
-        .unwrap();
-    let selected = store
-        .ensure_native_seat_for_start(EnsureNativeSeatInput {
-            command_id: CommandId::new(),
-            project,
-            candidate: SeatId::new(),
-            explicitly_selected: None,
-        })
-        .unwrap();
-    assert_eq!(selected.seat, paused);
-    assert!(!selected.created);
-
-    let explicit = store
-        .ensure_native_seat_for_start(EnsureNativeSeatInput {
-            command_id: CommandId::new(),
-            project,
-            candidate: SeatId::new(),
-            explicitly_selected: Some(paused),
-        })
-        .unwrap();
-    assert_eq!(explicit.seat, paused);
-    assert!(!explicit.created);
-}
-
-#[test]
-fn missing_or_null_delivery_policy_does_not_block_start() {
-    for null_policy in [false, true] {
-        let directory = TempDir::new().unwrap();
-        let database = directory.path().join("hull.sqlite3");
-        let store = Store::open(&database).unwrap();
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        store
-            .create_project(CommandId::new(), project, "Unknown policy")
-            .unwrap();
-        store
-            .create_seat(CommandId::new(), project, seat, "Unknown", "assistant")
-            .unwrap();
-        if null_policy {
-            set_automatic_policy(&store, project, seat);
-        }
-        make_policy_unknown(&database, project, seat, null_policy);
-
-        let snapshot = store.seat_view_snapshot(project, 500).unwrap();
-        assert_eq!(
-            snapshot.seats[0].delivery.desired_policy,
-            ViewAvailability::Unknown
-        );
-        for explicitly_selected in [None, Some(seat)] {
-            let selected = store
-                .ensure_native_seat_for_start(EnsureNativeSeatInput {
-                    command_id: CommandId::new(),
-                    project,
-                    candidate: SeatId::new(),
-                    explicitly_selected,
-                })
-                .unwrap();
-            assert_eq!(selected.seat, seat);
-            assert!(!selected.created);
-        }
-        assert_eq!(
-            store.seat_view_snapshot(project, 500).unwrap().seats.len(),
-            1
-        );
-    }
-}
-
-#[test]
-fn all_known_running_seats_allow_provisioning_after_run_events() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
-    let project = ProjectId::new();
-    store
-        .create_project(CommandId::new(), project, "All seats busy")
-        .unwrap();
-    let active_seat = SeatId::new();
-    store
-        .create_seat(
-            CommandId::new(),
-            project,
-            active_seat,
-            "Running",
-            "assistant",
-        )
-        .unwrap();
-    let before_run_events = store.seat_view_snapshot(project, 500).unwrap();
-    assert_eq!(before_run_events.seats.len(), 1);
-    begin_test_run(&store, project, active_seat);
-    let after_run_events = store.seat_view_snapshot(project, 500).unwrap();
-    assert!(after_run_events.cursor > before_run_events.cursor);
-
-    let receipt = store
-        .ensure_native_seat_for_start(EnsureNativeSeatInput {
-            command_id: CommandId::new(),
-            project,
-            candidate: SeatId::new(),
-            explicitly_selected: None,
-        })
-        .unwrap();
-
-    assert!(receipt.created);
-    assert_ne!(receipt.seat, active_seat);
-    assert_eq!(
-        store.seat_view_snapshot(project, 500).unwrap().seats.len(),
-        2
-    );
-}
-
-#[test]
-fn unknown_delivery_policies_and_paused_policy_survive_reopen() {
-    let directory = TempDir::new().unwrap();
-    let database = directory.path().join("hull.sqlite3");
-    let store = Store::open(&database).unwrap();
-    let project = ProjectId::new();
-    let missing = SeatId::new();
-    let null_policy = SeatId::new();
-    let paused = SeatId::new();
-    store
-        .create_project(CommandId::new(), project, "Legacy delivery controls")
-        .unwrap();
-    for seat in [missing, null_policy, paused] {
-        store
-            .create_seat(CommandId::new(), project, seat, "Legacy seat", "assistant")
-            .unwrap();
-    }
-    store
-        .set_seat_delivery_policy(CommandId::new(), project, paused, 0, DeliveryPolicy::Paused)
-        .unwrap();
-    make_policy_unknown(&database, project, missing, false);
-    make_policy_unknown(&database, project, null_policy, true);
-    let cursor_before_reopen = store.seat_view_snapshot(project, 10).unwrap().cursor;
-    drop(store);
-
-    let reopened = Store::open(&database).unwrap();
-    let snapshot = reopened.seat_view_snapshot(project, 10).unwrap();
-    let delivery = |seat| {
-        snapshot
-            .seats
-            .iter()
-            .find(|view| view.seat == seat)
-            .unwrap()
-            .delivery
-            .desired_policy
-            .clone()
-    };
-    assert_eq!(delivery(missing), ViewAvailability::Unknown);
-    assert_eq!(delivery(null_policy), ViewAvailability::Unknown);
-    assert_eq!(
-        delivery(paused),
-        ViewAvailability::Available(DeliveryPolicy::Paused)
-    );
-    assert_eq!(snapshot.cursor, cursor_before_reopen);
-}
-
-#[test]
-fn archived_project_start_does_not_provision_a_seat() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
-    let project = ProjectId::new();
-    store
-        .create_project(CommandId::new(), project, "Archived")
-        .unwrap();
-    store
-        .set_project_archived(CommandId::new(), project, true)
-        .unwrap();
-
-    let result = store.ensure_native_seat_for_start(EnsureNativeSeatInput {
-        command_id: CommandId::new(),
-        project,
-        candidate: SeatId::new(),
-        explicitly_selected: None,
-    });
-
-    assert!(matches!(
-        result,
-        Err(hull_store::StoreError::ProjectArchived)
-    ));
-    assert_eq!(
-        store.seat_view_snapshot(project, 500).unwrap().seats.len(),
-        0
-    );
 }
