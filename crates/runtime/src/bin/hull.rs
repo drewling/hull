@@ -301,7 +301,7 @@ async fn execute_auth_status(
                 "provider": provider_name(provider),
                 "route": null,
                 "configured": false,
-                "signed_in": false,
+                "has_saved_session": false,
                 "status_checked": check,
                 "expires_at_unix_seconds": null,
             }));
@@ -331,7 +331,6 @@ fn metadata_auth_profile(
         "configured": true,
         "credential_reference_configured": credential_reference_configured,
         "status_checked": false,
-        "signed_in": if credential_reference_configured { None } else { Some(false) },
         "has_saved_session": null,
         "expires_at_unix_seconds": null,
     }))
@@ -357,8 +356,6 @@ async fn checked_auth_profile(
         "route": observation.route_id,
         "configured": true,
         "status_checked": true,
-        // Preserve the legacy boolean only when local inspection produced a known result.
-        "signed_in": has_saved_session,
         "has_saved_session": has_saved_session,
         "expires_at_unix_seconds": match observation.state {
             auth::OAuthCredentialObservationState::SavedSession {
@@ -434,7 +431,11 @@ fn render_auth_status(value: &serde_json::Value) -> String {
                     == Some(true)
             {
                 "credential reference set (sign-in not checked)"
-            } else if status.get("signed_in").and_then(serde_json::Value::as_bool) != Some(true) {
+            } else if status
+                .get("has_saved_session")
+                .and_then(serde_json::Value::as_bool)
+                != Some(true)
+            {
                 "not signed in"
             } else {
                 "signed in"
@@ -464,7 +465,7 @@ mod tests {
                     "route": "main",
                     "configured": true,
                     "status_checked": true,
-                    "signed_in": true,
+                    "has_saved_session": true,
                     "expires_at_unix_seconds": 4_600
                 },
                 {
@@ -472,7 +473,7 @@ mod tests {
                     "route": null,
                     "configured": false,
                     "status_checked": false,
-                    "signed_in": false,
+                    "has_saved_session": false,
                     "expires_at_unix_seconds": null
                 }
             ]
@@ -493,7 +494,6 @@ mod tests {
                 "configured": true,
                 "credential_reference_configured": true,
                 "status_checked": false,
-                "signed_in": null,
                 "has_saved_session": null,
                 "expires_at_unix_seconds": null
             }]
