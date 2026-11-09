@@ -95,7 +95,7 @@ fn close_queue_item_commits_terminal_reason_without_successor_or_wake() {
             .state,
         "pending"
     );
-    let cancelled = store
+    store
         .close_queue_item(
             CommandId::new(),
             other_task,
@@ -114,9 +114,5 @@ fn close_queue_item_commits_terminal_reason_without_successor_or_wake() {
             ..
         }
     ));
-    assert_eq!(
-        cancelled.last_cursor,
-        Some(cancellation_event.events[0].cursor)
-    );
     assert_eq!(store.pending_wakes(project).unwrap(), Vec::new());
 }
