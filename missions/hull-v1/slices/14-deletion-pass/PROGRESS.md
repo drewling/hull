@@ -1,5 +1,7 @@
 # Progress: Slice 14 Deletion pass
 
+- [x] Project Home seat status (ui-impl-2, 2026-11-09): removed a one-use forwarding helper and call the shared status projection directly where Project Home counts seats. The recorded-unconfirmed-run Unknown override and shared status mapping are unchanged. [Project Home spec](../../../../docs/design/screens/project-home.md) · [Slice 14 SPEC](SPEC.md).
+
 Status: active.
 
 Done means all traces of over-machinery are gone, with decent code quality and architecture: nothing remains that guards against things users do not hit, tests removed behavior, or asks for it in docs.
