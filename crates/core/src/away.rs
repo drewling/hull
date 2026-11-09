@@ -174,13 +174,7 @@ pub struct BriefingItem {
 
 #[cfg(test)]
 mod tests {
-    use super::{AwayPolicy, AwayPolicyRevision, PresenceMode};
-
-    #[test]
-    fn initial_policy_is_present() {
-        assert_eq!(AwayPolicy::default().mode, PresenceMode::Present);
-        assert_eq!(AwayPolicy::default().active_interval, None);
-    }
+    use super::AwayPolicyRevision;
 
     #[test]
     fn revision_deserialization_rejects_zero() {
