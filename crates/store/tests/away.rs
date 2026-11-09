@@ -235,8 +235,6 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
     assert_eq!(outcome.result, "Implemented and verified the result");
     assert_eq!(outcome.actor, Actor::Seat(owner));
     assert_eq!(outcome.source_item, item);
-    assert_eq!(outcome.source_run, run);
-    assert_eq!(outcome.source_attempt, attempt);
     assert_eq!(outcome.evidence, vec![artifact.clone()]);
     assert!(outcome.current);
     assert!(!outcome.accepted);

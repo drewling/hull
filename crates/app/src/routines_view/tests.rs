@@ -778,7 +778,7 @@ fn editing_a_one_off_keeps_its_timestamp_until_its_time_changes() {
 }
 
 #[test]
-fn declared_result_requires_matching_project_task_and_source_run() {
+fn declared_result_requires_matching_project_task_and_source_item() {
     let project = hull_core::ProjectId::new();
     let routine = hull_core::RoutineId::new();
     let occurrence = hull_core::OccurrenceId::new();
@@ -807,7 +807,7 @@ fn declared_result_requires_matching_project_task_and_source_run() {
     };
 
     assert_eq!(
-        value(project, task, Some(("saved", obligation, run))),
+        value(project, task, Some(("saved", obligation))),
         super::DeclaredResultValue::Text("saved".to_owned())
     );
     assert_eq!(
@@ -818,17 +818,13 @@ fn declared_result_requires_matching_project_task_and_source_run() {
         value(
             project,
             task,
-            Some(("newer", hull_core::QueueItemId::new(), run))
+            Some(("newer", hull_core::QueueItemId::new()))
         ),
         super::DeclaredResultValue::DifferentSource
     );
     assert_eq!(
-        value(
-            project,
-            task,
-            Some(("newer run", obligation, hull_core::RunId::new()))
-        ),
-        super::DeclaredResultValue::DifferentSource
+        value(project, task, Some(("newer run", obligation))),
+        super::DeclaredResultValue::Text("newer run".to_owned())
     );
     assert_eq!(
         value(hull_core::ProjectId::new(), task, None),
@@ -855,8 +851,7 @@ fn declared_result_requires_matching_project_task_and_source_run() {
             task,
             Some((
                 "x".repeat(super::MAX_DECLARED_RESULT_CHARS + 1).as_str(),
-                obligation,
-                run
+                obligation
             ))
         ),
         super::DeclaredResultValue::Text(format!(
