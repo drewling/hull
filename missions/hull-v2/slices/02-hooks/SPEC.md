@@ -11,7 +11,7 @@ depends_on: ["OPR.99.0.18.1"]
 
 # Slice 02: Hooks
 
-Build the Hooks capability in [GOAL-V2, section 02](../../../../GOAL-V2.md#02-hooks). GOAL-V2 is the behavior authority for configuration sources, lifecycle events, honest results, timeout and cancellation, effect safety, and shared App/CLI behavior. Hooks are authored automation under the existing autonomy contract, not an approval system.
+Build the Hooks capability in [GOAL-V2, section 02](../../../../GOAL-V2.md#02-hooks). GOAL-V2 gives the concise overview. This slice's proof contract retains the specific effect-safety, retry, restart, timeout and cancellation requirements below. Hooks are authored automation under the existing autonomy contract, not an approval system.
 
 ## Proof contract
 
