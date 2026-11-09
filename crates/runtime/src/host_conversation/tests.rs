@@ -736,7 +736,7 @@ async fn host_conversation_stream_orders_deltas_and_replay_emits_nothing() {
         "the durable turn is authoritative"
     );
 
-    let replay = runtime
+    runtime
         .send_host_conversation_message(command_id, "hello".into(), CancellationToken::new())
         .await
         .unwrap();
