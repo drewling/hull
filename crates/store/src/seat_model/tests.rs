@@ -10,6 +10,17 @@ fn route(name: &str) -> SeatModelRoute {
 }
 
 #[test]
+fn route_identifier_rejects_empty_control_and_unbounded_values() {
+    let source = hull_core::SourceRevision::new(
+        hull_core::ProjectRelativePath::new("hull-cli/provider-routes.json").unwrap(),
+        hull_core::ContentHash::sha256(b"routes"),
+    );
+    assert!(SeatModelRoute::new("  ", source.clone()).is_err());
+    assert!(SeatModelRoute::new("route\nname", source.clone()).is_err());
+    assert!(SeatModelRoute::new("x".repeat(129), source).is_err());
+}
+
+#[test]
 fn repeating_current_idle_selection_is_applied_and_persists() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
