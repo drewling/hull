@@ -218,6 +218,8 @@ use hull_store::{SnapshotWithCursor, StartupSnapshot, WakeState, WakeStopReason}
 use project_mutation::ProjectMutationContext;
 use project_shell::project_shell_environment;
 use skills::SkillRegistry;
+#[cfg(test)]
+use std::fs;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
@@ -841,3 +843,6 @@ impl Runtime {
 }
 
 pub(crate) use transcript_artifacts::write_artifact;
+
+#[cfg(test)]
+mod tests;
