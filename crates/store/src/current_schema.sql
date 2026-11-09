@@ -138,10 +138,6 @@ CREATE TABLE away_interval_blockers(
     event_cursor INTEGER NOT NULL REFERENCES events(cursor),
     PRIMARY KEY(interval_id,event_cursor)
 );
-CREATE TABLE receipts(
-    command_id TEXT PRIMARY KEY,
-    receipt_json TEXT NOT NULL
-);
 CREATE TABLE routine_occurrences(
     project_id TEXT NOT NULL REFERENCES projects(id),
     occurrence_id TEXT NOT NULL UNIQUE,

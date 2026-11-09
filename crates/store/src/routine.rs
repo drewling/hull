@@ -2,7 +2,7 @@ mod reads;
 
 use super::{
     Actor, AggregateId, DomainEvent, ProjectId, Store, StoreError, Timestamp, TransactionBehavior,
-    append_event, next_aggregate_version, parse_id, validate_project_exists,
+    append_event, next_aggregate_version, parse_id, parse_timestamp, validate_project_exists,
     validate_scope_parents, validate_seat_membership,
 };
 use hull_core::{
@@ -795,12 +795,6 @@ fn routine_project_optional(
         )
         .optional()?;
     project.as_deref().map(parse_id).transpose()
-}
-
-fn parse_timestamp(value: &str) -> Result<Timestamp, StoreError> {
-    chrono::DateTime::parse_from_rfc3339(value)
-        .map(|timestamp| Timestamp::from_utc(timestamp.with_timezone(&chrono::Utc)))
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
 }
 
 fn timestamp_text(timestamp: Timestamp) -> String {

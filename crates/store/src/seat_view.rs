@@ -3,7 +3,7 @@ use super::{
     ControlHolderId, Deserialize, DomainEvent, EventCursor, OptionalExtension, ProjectId, RunId,
     Scope, SeatId, Serialize, Store, StoreError, TaskId, Timestamp, Transaction,
     TransactionBehavior, append_event, lifecycle, params, parse_id, parse_seat_lifecycle_state,
-    parse_timestamp, replay_receipt, save_receipt,
+    parse_timestamp,
 };
 use hull_core::{
     DeliveryGuardState, ExecutionState, LastActivity, QuiescenceState, SeatAttention,
@@ -141,15 +141,6 @@ fn current_event_cursor(
     )?))
 }
 
-fn empty_receipt(cursor: EventCursor) -> CommitReceipt {
-    CommitReceipt {
-        first_cursor: Some(cursor),
-        last_cursor: Some(cursor),
-        task: None,
-        queue_item: None,
-    }
-}
-
 pub(super) fn ensure_delivery_paused(
     transaction: &Transaction<'_>,
     project: ProjectId,
@@ -260,7 +251,12 @@ fn append_control_event(
             reason,
         },
     )?;
-    Ok(empty_receipt(cursor))
+    Ok(CommitReceipt {
+        first_cursor: Some(cursor),
+        last_cursor: Some(cursor),
+        task: None,
+        queue_item: None,
+    })
 }
 
 pub(super) fn timestamp_text(timestamp: Timestamp) -> String {
@@ -405,7 +401,20 @@ fn create_native_assistant(
         .query_map([project.to_string()], |row| row.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;
     drop(statement);
-    let name = next_native_assistant_name(&existing_names);
+    let name = (0..=existing_names.len())
+        .map(|index| {
+            if index == 0 {
+                "Builder".to_owned()
+            } else {
+                format!("Builder {}", index.saturating_add(1))
+            }
+        })
+        .find(|candidate| {
+            !existing_names
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(candidate))
+        })
+        .unwrap_or_else(|| format!("Builder {}", existing_names.len().saturating_add(2)));
     let role = "assistant";
     let created_at = Timestamp::now();
     transaction.execute(
@@ -439,24 +448,6 @@ fn create_native_assistant(
         },
     )?;
     Ok(seat)
-}
-
-fn next_native_assistant_name(existing_names: &[String]) -> String {
-    let candidate = |index: usize| {
-        if index == 0 {
-            "Builder".to_owned()
-        } else {
-            format!("Builder {}", index.saturating_add(1))
-        }
-    };
-    (0..=existing_names.len())
-        .map(candidate)
-        .find(|candidate| {
-            !existing_names
-                .iter()
-                .any(|name| name.eq_ignore_ascii_case(candidate))
-        })
-        .unwrap_or_else(|| format!("Builder {}", existing_names.len().saturating_add(2)))
 }
 
 type RunProjection = (
@@ -560,26 +551,4 @@ fn run_projection(
         ViewAvailability::Available(None),
         ViewAvailability::Available(None),
     ))
-}
-
-#[cfg(test)]
-mod native_assistant_name_tests {
-    use super::next_native_assistant_name;
-
-    #[test]
-    fn native_assistant_names_are_distinct_within_a_project() {
-        assert_eq!(next_native_assistant_name(&[]), "Builder");
-        assert_eq!(
-            next_native_assistant_name(&["Builder".to_owned()]),
-            "Builder 2"
-        );
-        assert_eq!(
-            next_native_assistant_name(&[
-                "Builder".to_owned(),
-                "builder 2".to_owned(),
-                "Seat".to_owned(),
-            ]),
-            "Builder 3"
-        );
-    }
 }

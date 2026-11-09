@@ -4,7 +4,7 @@
 
 **Behaviour is decided elsewhere.** The [Slice 07 SPEC](../../../missions/hull-v1/slices/07-autonomy/SPEC.md) and [PROGRESS](../../../missions/hull-v1/slices/07-autonomy/PROGRESS.md) own when the briefing opens, dismissal and reopen. This file specifies its presentation. Target, not evidence that it ships.
 
-**Closest references.** [plane-project-overview](../references/plane-project-overview.jpg) and [mercury-setup-checklist](../references/mercury-setup-checklist.jpg) (ia.md), and the existing Inbox list for rows. Hull's own Inbox row, `theme.list_row`, `error_state`, `loading_state` and `empty_state` in `components/list_state.rs` are the pieces to use. No reference app has a "while you were away" page, so this follows Hull's list screens.
+**Closest references.** [Plane Inbox](../references/mobbin/10-plane-inbox.webp) and [Plain overview](../references/mobbin/14-plain-project-overview.webp) (ia.md), and the existing Inbox list for rows. Hull's own Inbox row, `theme.list_row`, `error_state`, `loading_state` and `empty_state` in `components/list_state.rs` are the pieces to use. No reference app has a "while you were away" page, so this follows Hull's list screens.
 
 ## Layout, top to bottom
 
@@ -20,7 +20,7 @@ Content column, `CHAT_COLUMN_MAX_WIDTH` (720), centred, same side padding as Pro
 
 Full width, `min_h` like the Inbox decision row (68, can grow for large text), `py_2`, bottom hairline `border`, no card, no outline. Not clickable as a whole row unless it has a target, so no hover fill on rows without an action.
 
-- Line 1, `BODY_SIZE` medium: the event-recorded summary or question when there is one, so rows that share a kind still scan apart (Mercury leads with the step name, not the status). It truncates to one line with the full text in a tooltip. When there is no recorded summary, line 1 is the kind label at `BODY_SIZE` medium, as before.
+- Line 1, `BODY_SIZE` medium: the event-recorded summary or question when there is one, so rows that share a kind still scan apart. It truncates to one line with the full text in a tooltip. When there is no recorded summary, line 1 is the kind label at `BODY_SIZE` medium, as before.
 - Line 2, `META_SIZE`: the existing kind label ("Work completed", "Decision answered", "A failure was recorded", "Work is blocked", "Waiting for a response", "Outcome uncertain"), shown only when line 1 is the summary (when line 1 already is the kind label, skip this line). Failure uses `status_error` for a small leading mark; uncertain and blocked use `status_waiting`. The label text is `text` for failure, uncertain, blocked and waiting, and `text_muted` for completed and answered, so an exception is never quieter than a success. Colour is never the only cue. Completed and answered get no mark.
 - Then, when present, a compact `META_SIZE` `text_muted` line labelled "Why" with the recorded reason. Do not infer a reason when the event has none. Show the recorded result or detail separately when present; rows grow to fit these lines.
 - Reference line, `META_SIZE` `text_muted`: the references already shown ("Project activity", "Task activity", "Decision activity", "Run activity") joined with " · " instead of wrapped separate spans, one line, truncating. Evidence count, "{n} evidence items", on the same line, `text_faint`.

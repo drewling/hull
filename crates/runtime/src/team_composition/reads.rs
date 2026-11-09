@@ -143,6 +143,12 @@ pub(crate) async fn list_project_active_work(
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReadProjectTaskResultArguments {
+    task_id: TaskId,
+}
+
 pub(crate) async fn read_project_task_result(
     runtime: &Runtime,
     project: ProjectId,
@@ -151,16 +157,12 @@ pub(crate) async fn read_project_task_result(
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Arguments {
-        task_id: TaskId,
-    }
-
     if cancellation.is_cancelled() {
         return ToolOutcome::Cancelled;
     }
-    let Ok(arguments) = serde_json::from_value::<Arguments>(call.arguments().clone()) else {
+    let Ok(arguments) =
+        serde_json::from_value::<ReadProjectTaskResultArguments>(call.arguments().clone())
+    else {
         return ToolOutcome::Error {
             code: "invalid_arguments".into(),
             message: "pass a task_id from the current project".into(),
@@ -177,7 +179,24 @@ pub(crate) async fn read_project_task_result(
                 message: "the task has no recorded run in the current project".into(),
             };
         }
-        Err(error) => return task_result_read_error(&error),
+        Err(RuntimeError::Store(
+            StoreError::TodoNotAuthorized
+            | StoreError::WrongOwner
+            | StoreError::StaleFence
+            | StoreError::RunNotFound
+            | StoreError::InvalidTransition,
+        )) => {
+            return ToolOutcome::Error {
+                code: "not_authorized_as_lead".into(),
+                message: "not authorized as lead".into(),
+            };
+        }
+        Err(_) => {
+            return ToolOutcome::Error {
+                code: "task_result_unavailable".into(),
+                message: "the task result could not be read".into(),
+            };
+        }
     };
     if cancellation.is_cancelled() {
         return ToolOutcome::Cancelled;
@@ -232,25 +251,6 @@ pub(crate) async fn read_project_task_result(
         Err(_) => ToolOutcome::Error {
             code: "task_result_unavailable".into(),
             message: "the task result could not be encoded".into(),
-        },
-    }
-}
-
-fn task_result_read_error(error: &RuntimeError) -> ToolOutcome {
-    match error {
-        RuntimeError::Store(
-            StoreError::TodoNotAuthorized
-            | StoreError::WrongOwner
-            | StoreError::StaleFence
-            | StoreError::RunNotFound
-            | StoreError::InvalidTransition,
-        ) => ToolOutcome::Error {
-            code: "not_authorized_as_lead".into(),
-            message: "not authorized as lead".into(),
-        },
-        _ => ToolOutcome::Error {
-            code: "task_result_unavailable".into(),
-            message: "the task result could not be read".into(),
         },
     }
 }
