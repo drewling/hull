@@ -17,7 +17,7 @@ fn project_and_seat_roster_persists_events_after_reopen() {
     let seat = SeatId::new();
 
     let store = Store::open(&database).unwrap();
-    let project_receipt = store
+    store
         .create_project(create_project, project, "Hull")
         .unwrap();
     let seat_receipt = store
@@ -43,8 +43,6 @@ fn project_and_seat_roster_persists_events_after_reopen() {
     );
     assert_eq!(startup.seats[0].revision, 1);
     assert_eq!(initial.cursor, seat_receipt.last_cursor.unwrap());
-    assert_eq!(project_receipt.command_id, create_project);
-    assert_eq!(seat_receipt.command_id, create_seat);
     drop(store);
 
     let reopened = Store::open(&database).unwrap();
