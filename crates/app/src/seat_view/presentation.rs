@@ -165,7 +165,10 @@ impl SeatView {
     }
 
     fn render_header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let title = self.task_title().to_owned();
+        let title = match &self.seat.current_task {
+            ViewAvailability::Available(Some(task)) => task.title.clone(),
+            _ => self.seat.display_name.clone(),
+        };
         let metadata = [
             self.role.as_deref().map(header_role),
             model_label(&self.seat).map(str::to_owned),
@@ -504,15 +507,6 @@ impl SeatView {
                     .collect(),
                 busy: self.provider_recovery_busy,
             })
-    }
-}
-
-impl SeatView {
-    fn task_title(&self) -> &str {
-        match &self.seat.current_task {
-            ViewAvailability::Available(Some(task)) => &task.title,
-            _ => &self.seat.display_name,
-        }
     }
 }
 
