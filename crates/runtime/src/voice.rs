@@ -220,8 +220,7 @@ impl VoiceRuntime {
         *active = None;
         drop(active);
         let text = result?;
-        Ok(VoiceUpdate::Draft {
-            session: session.id(),
+        Ok(VoiceUpdate {
             target: session.target().clone(),
             text,
             reached_duration_limit,
