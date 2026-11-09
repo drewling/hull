@@ -402,7 +402,11 @@ fn load_host_provider_routes_with_sources(
             id: route_id.clone(),
             provider_id: entry.provider_id.clone(),
             model: entry.model.clone(),
-            provider_name: entry.provider.display_name(),
+            provider_name: match entry.provider {
+                ProviderKind::Openai => "OpenAI",
+                ProviderKind::Anthropic => "Anthropic",
+                ProviderKind::Openrouter => "OpenRouter",
+            },
             oauth_provider,
             has_credential_metadata,
         });
