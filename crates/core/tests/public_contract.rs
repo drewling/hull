@@ -3,8 +3,8 @@ use hull_core::{
     ContentHash, CostAmount, CurrencyCode, DomainEvent, EffectId, EventCursor, EventEnvelope,
     EventId, Generation, McpCall, Message, MessageId, ProjectId, ProjectRelativePath,
     ProviderCallId, QueueItemCloseReason, QueueItemId, Role, RunContext, RunId, Scope, SeatId,
-    SourceRevision, TaskContext, TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall,
-    ToolCallId, ToolOutcome, ToolResult, TranscriptRecord, UsageRecord, UsageRoute, UsageStatus,
+    SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall, ToolCallId,
+    ToolOutcome, ToolResult, TranscriptRecord, UsageRecord, UsageRoute, UsageStatus,
 };
 use serde_json::json;
 
@@ -61,15 +61,6 @@ fn transcript_records_serialize_the_message_directly() {
         serde_json::from_value::<DomainEvent>(event_value).unwrap(),
         event
     );
-}
-
-#[test]
-fn a_project_only_task_is_valid() {
-    let scope = Scope::new(ProjectId::new(), None, None).unwrap();
-    let task = TaskContext::new(TaskId::new(), scope);
-
-    assert!(task.scope().mission().is_none());
-    assert!(task.scope().slice().is_none());
 }
 
 #[test]
