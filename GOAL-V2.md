@@ -8,7 +8,7 @@ Hull V2 aims to let a team reuse the user's existing skill and command files, ru
 
 V1 still owns ordinary shell/MCP work, durable todos and their nudge, editing/search, turn limits, compaction, caching and headless use. The preserved `design-architect/slice10-contract` branch has been merged as planning input. Its explicitly configured headless turn limits and visible Schedule-mode prompt layers belong to V1, so they are not new V2 deliverables. Routine creation and Schedule remain the existing V1 follow-ups. Further composer modes need their own user job before entering scope.
 
-The [one-switch autonomy contract](docs/architecture/autonomy.md) applies unchanged: ordinary project and machine work needs no approval prompt. There is no ask-first list or per-action approval gate. Skills, commands and hooks cannot grant more authority, undo root checks or bypass cancellation, human control and harness limits. No project-hook approval or reapproval system is introduced.
+The one-switch autonomy contract applies unchanged: ordinary project and machine work needs no approval prompt. There is no ask-first list or per-action approval gate. Skills, commands and hooks cannot grant more authority, undo root checks or bypass cancellation, human control and harness limits. No project-hook approval or reapproval system is introduced.
 
 ## 01: Skills and slash commands
 
