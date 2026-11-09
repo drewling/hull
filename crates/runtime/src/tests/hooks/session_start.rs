@@ -121,11 +121,6 @@ async fn session_start_hook_runs_once_preserves_model_context_and_hides_audit_re
                         if text == "Context from SessionStart hooks:\nHOOK_SECRET_CONTEXT_MARKER")
                 })
         }));
-        assert!(requests[0].iter().any(|message| {
-            message.content().iter().any(|block| {
-                matches!(block, ContentBlock::Text { text } if text.contains("HOOK_SECRET_CONTEXT_MARKER"))
-            })
-        }));
         assert!(!requests[0].iter().any(|message| {
             message.content().iter().any(|block| {
                 matches!(block, ContentBlock::Text { text } if text.contains("unsupported SessionStart matcher was ignored"))
