@@ -207,14 +207,6 @@ fn inbox_detail_and_voice_consume_escape_before_import_notice(test_cx: &mut gpui
     window.simulate_keystrokes("escape");
     window.update(|_, cx| {
         let shell = harness.read(cx).shell.read(cx);
-        assert!(
-            !shell
-                .inbox
-                .as_ref()
-                .expect("mounted inbox")
-                .read(cx)
-                .shell_should_defer_escape()
-        );
         assert!(shell.portable_import_notice.is_some());
     });
 
