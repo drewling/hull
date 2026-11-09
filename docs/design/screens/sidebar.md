@@ -4,7 +4,7 @@ User job: "Go to any project and see what needs me." The sidebar is a standard c
 
 ## Display only
 
-Agents manage the team: they create, rename and remove pods, seats, missions and slices (Tayo, 2026-10-26). The sidebar shows the team and never edits it. No manage-pods screen, no New pod, New seat or New mission buttons, no rename, no drag to move a seat between pods. The one manual team control is a seat's provider and model: the seat row's `...` menu has "Change model", which opens the same provider and model picker the composer uses. Project rows keep their own menu (Rename, Archive/Restore), since a project is a folder, not part of the team. Project order is not editable from the sidebar.
+Agents manage the team: they create, rename and remove pods, seats, missions and slices (Tayo, 2026-10-26). The sidebar shows the team and never edits it. No manage-pods screen, no New pod, New seat or New mission buttons, no rename, no drag to move a seat between pods. The one manual team control is a seat's provider and model: the seat row's `...` menu has "Change model", which opens the same provider and model picker the composer uses. The picker follows OpenCode's UI reference. Project rows keep their own menu (Rename, Archive/Restore), since a project is a folder, not part of the team. Project order is not editable from the sidebar.
 
 ## Words
 
