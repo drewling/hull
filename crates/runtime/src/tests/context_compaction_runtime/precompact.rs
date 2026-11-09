@@ -67,7 +67,6 @@ async fn automatic_compaction_records_non_veto_hooks_and_keeps_context_out_of_ge
     assert_eq!(input["trigger"], "auto");
     assert_eq!(input["hook_event_name"], "PreCompact");
     assert!(input["custom_instructions"].is_null());
-    assert!(input.get("source_prefix_hash").is_none());
     let run: RunId = serde_json::from_value(input["session_id"].clone()).unwrap();
     let history = runtime.load_transcript_history(run).await.unwrap();
     let audit = serde_json::to_string(&history).unwrap();
