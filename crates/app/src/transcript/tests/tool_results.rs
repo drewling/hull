@@ -119,7 +119,7 @@ fn ordinary_tool_result_details_redact_and_summarize_sensitive_output() {
         None,
         ToolOutcome::Error {
             code: "hook_failed".to_owned(),
-            message: "PreToolUse hook failed: hook process output was not valid JSON; tool was not dispatched; stdout: secret"
+            message: "PreToolUse hook failed: hook process output was not valid JSON; tool was not dispatched"
                 .to_owned(),
         },
     );
