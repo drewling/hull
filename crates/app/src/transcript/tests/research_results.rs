@@ -1,9 +1,12 @@
 use super::*;
 
 #[test]
-fn recorded_inbox_question_keeps_raw_payload_only_for_copy() {
+fn inbox_question_details_hide_raw_payload_while_copy_keeps_it() {
     let decision_id = "5f6f1114-5773-49c8-9b35-0a6e3a17d821";
-    let payload = format!(r#"{{"decision_id":"{decision_id}","outcome":"recorded"}}"#);
+    let payload = format!(
+        r#"{{"decision_id":"{decision_id}","outcome":"recorded","details":"https://private.example/status?token=secret {}"}}"#,
+        "x".repeat(MAX_HOOK_TOOL_RESULT_CHARS * 2),
+    );
     let message = Message::new(
         MessageId::new(),
         Role::Tool,
@@ -25,6 +28,19 @@ fn recorded_inbox_question_keeps_raw_payload_only_for_copy() {
     assert!(!result.details.contains(decision_id));
     assert!(!result.details.contains("decision_id"));
     assert!(message_text(&message).contains(&payload));
+    let ContentBlock::ToolResult(tool_result) = &message.content()[0] else {
+        panic!("recorded Inbox message contains one tool result");
+    };
+    let details = tool_result_details_text(Some(tool_result));
+
+    assert_eq!(
+        details,
+        "Inbox question recorded\nReady for review in Inbox."
+    );
+    assert!(!details.contains(decision_id));
+    assert!(!details.contains("decision_id"));
+    assert!(!details.contains("private.example"));
+    assert!(!details.contains("token=secret"));
 
     let unrelated = Message::new(
         MessageId::new(),
@@ -43,34 +59,7 @@ fn recorded_inbox_question_keeps_raw_payload_only_for_copy() {
 }
 
 #[test]
-fn recorded_inbox_question_details_hide_raw_json_and_unrelated_fields() {
-    let decision_id = "5f6f1114-5773-49c8-9b35-0a6e3a17d821";
-    let payload = format!(
-        r#"{{"decision_id":"{decision_id}","outcome":"recorded","details":"https://private.example/status?token=secret {}"}}"#,
-        "x".repeat(MAX_HOOK_TOOL_RESULT_CHARS * 2),
-    );
-    let result = ToolResult::new(
-        ToolCallId::new(),
-        None,
-        ToolOutcome::Success {
-            content: vec![ContentBlock::Text { text: payload }],
-        },
-    );
-
-    let details = tool_result_details_text(Some(&result));
-
-    assert_eq!(
-        details,
-        "Inbox question recorded\nReady for review in Inbox."
-    );
-    assert!(!details.contains(decision_id));
-    assert!(!details.contains("decision_id"));
-    assert!(!details.contains("private.example"));
-    assert!(!details.contains("token=secret"));
-}
-
-#[test]
-fn fetch_result_copy_omits_urls_and_keeps_inert_bounded_preview() {
+fn fetch_results_keep_previews_bounded_and_hide_raw_content_and_urls() {
     let result = research_result_from_json(
         r#"{"status":"ok","original_url":"https://example.com/page?token=original-secret","final_url":"https://example.com/page?token=raw-secret#private-fragment","retrieved_at":"2026-11-03T00:00:00Z","content_type":"text/markdown","markdown":"Text with [link](https://linked.example/a(b)c?auth=page-secret)","truncated":true,"redirects":[]}"#,
     )
@@ -97,21 +86,6 @@ fn fetch_result_copy_omits_urls_and_keeps_inert_bounded_preview() {
     let preview = copied.lines().last().unwrap_or_default();
     assert_eq!(preview.chars().count(), MAX_FETCH_PREVIEW_CHARS + 1);
     assert!(preview.ends_with('…'));
-}
-
-#[test]
-fn research_results_report_empty_unavailable_and_failed_fetch_states() {
-    let empty = research_result_from_json(
-        r#"{"query":"q","status":"empty","content_notice":"untrusted","results":[],"attempts":[]}"#,
-    )
-    .expect("empty search result should be recognized");
-    assert!(empty.summary.contains("no results"));
-
-    let unavailable = research_result_from_json(
-        r#"{"query":"q","status":"unavailable","content_notice":"untrusted","results":[],"attempts":[]}"#,
-    )
-    .expect("unavailable search result should be recognized");
-    assert!(unavailable.summary.contains("unavailable"));
 
     let failed_fetch = research_result_from_json(
         r#"{"status":"unsupported_content_type","original_url":"https://example.com/private","final_url":"https://example.com/private","retrieved_at":"2026-11-03T00:00:00Z","content_type":"text/html","markdown":"must not display","truncated":false,"redirects":[]}"#,
@@ -123,7 +97,13 @@ fn research_results_report_empty_unavailable_and_failed_fetch_states() {
 }
 
 #[test]
-fn search_copy_explains_partial_fallback_and_unavailable_providers() {
+fn search_copy_explains_provider_states_and_rejects_unrelated_json() {
+    let empty = research_result_from_json(
+        r#"{"query":"q","status":"empty","content_notice":"untrusted","results":[],"attempts":[]}"#,
+    )
+    .expect("empty search result should be recognized");
+    assert!(empty.summary.contains("no results"));
+
     let partial = research_result_from_json(
         r#"{"query":"q","status":"partial","content_notice":"untrusted","results":[{"title":"One","provider":"tavily","snippet":"bounded"}],"attempts":[{"provider":"duckduckgo","reason":"empty_results"},{"provider":"exa","reason":"rate_limited"}]}"#,
     )
@@ -172,10 +152,6 @@ fn search_copy_explains_partial_fallback_and_unavailable_providers() {
     assert!(!unavailable_copy.contains("private-search"));
     assert!(!unavailable_copy.contains("raw failure secret"));
     assert!(!unavailable_copy.contains("Search configuration is invalid."));
-}
-
-#[test]
-fn unrelated_tool_json_is_not_projected_as_a_research_result() {
     assert!(research_result_from_json(r#"{"results":[],"status":"success"}"#).is_none());
     assert!(
         research_result_from_json(
@@ -186,7 +162,7 @@ fn unrelated_tool_json_is_not_projected_as_a_research_result() {
 }
 
 #[test]
-fn tool_error_copy_redacts_embedded_web_urls() {
+fn tool_errors_redact_urls_and_hide_available_tool_inventory() {
     let message = Message::new(
         MessageId::new(),
         Role::Tool,
@@ -207,11 +183,8 @@ fn tool_error_copy_redacts_embedded_web_urls() {
     assert!(!copied.contains("private.example"));
     assert!(!copied.contains("/account/reset"));
     assert!(!copied.contains("secret"));
-}
 
-#[test]
-fn unavailable_tool_errors_hide_the_available_tool_inventory() {
-    let message = Message::new(
+    let unavailable = Message::new(
         MessageId::new(),
         Role::Tool,
         vec![ContentBlock::ToolResult(ToolResult::new(
@@ -223,7 +196,7 @@ fn unavailable_tool_errors_hide_the_available_tool_inventory() {
             },
         ))],
     );
-    let displayed = message_text(&message);
+    let displayed = message_text(&unavailable);
     assert!(displayed.contains("unavailable for the current request"));
     assert!(!displayed.contains("Available tools:"));
     assert!(!displayed.contains("project.list"));
