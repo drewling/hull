@@ -6,7 +6,7 @@ This file is the rule book. If a skill, role guidance or the rig's CULTURE.md di
 
 - Build the running Hull app; Tayo judges the app, not documents.
 - Preserve `GOAL.md` and `GOAL-V2.md` goals. V2 includes reusable skills and commands, lifecycle hooks, sourced web research, agent-run teams, and one same-store operator.
-- Hull is alpha. Build plain: the simplest thing that works, with ordinary error handling, through existing seams. Add a lease, fence, journal, replay, cursor, hash, retry identity, coordinator or second variant of a function only in the PR that fixes a failure you saw, and name that failure. Before opening a PR, delete what the feature works without.
+- Hull is alpha. Build plain: the simplest thing that works, with ordinary error handling, through existing seams. If a doc asks for protective machinery that the product principle (a swarm just runs) doesn't need, the doc gets cut. Before opening a PR, delete what the feature works without.
 - No migrations in alpha: schema changes just start fresh data.
 - Work in minutes, not hours. Docs are 5 to 10 percent of the work; delete a doc that doesn't change what someone builds next.
 

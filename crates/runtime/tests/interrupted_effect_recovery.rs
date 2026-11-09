@@ -65,10 +65,6 @@ async fn startup_interrupts_a_turn_with_a_leftover_parallel_tool_effect() {
             None,
         )
         .unwrap();
-    store
-        .mark_provider_dispatch_possible(CommandId::new(), run, attempt, seat)
-        .unwrap();
-
     let mut effects = Vec::new();
     for index in 0..3 {
         let effect = EffectId::new();

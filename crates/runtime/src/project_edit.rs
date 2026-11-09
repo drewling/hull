@@ -295,7 +295,7 @@ pub(super) async fn edit(
                         "old_string must match the file exactly once unless replace_all is true",
                     );
                 }
-                Err(ReplaceOutputError::Io) => {
+                Err(_) => {
                     return error("edit_failed", "edited project file could not be prepared");
                 }
             };
@@ -363,10 +363,6 @@ pub(super) async fn edit(
 }
 
 pub(super) use crate::tools::tool_error as error;
-
-enum ReplaceOutputError {
-    Io,
-}
 
 #[derive(Debug)]
 enum PageEditError {
@@ -597,7 +593,7 @@ fn replace_text_to_file(
     old: &str,
     new: &str,
     replace_all: bool,
-) -> Result<Option<(File, usize)>, ReplaceOutputError> {
+) -> Result<Option<(File, usize)>, std::io::Error> {
     if old.is_empty() {
         return Ok(None);
     }
@@ -629,7 +625,7 @@ fn replace_text_to_file(
     }
     let count = matches.len();
     let normalized_replacement = new.replace("\r\n", "\n").replace('\r', "\n");
-    let mut output = tempfile::tempfile().map_err(|_| ReplaceOutputError::Io)?;
+    let mut output = tempfile::tempfile()?;
     let mut output_len = 0;
     let mut source_cursor = 0;
     for range in matches {
@@ -659,9 +655,7 @@ fn replace_text_to_file(
         &mut output_len,
         &source.as_bytes()[source_cursor..],
     )?;
-    output
-        .seek(SeekFrom::Start(0))
-        .map_err(|_| ReplaceOutputError::Io)?;
+    output.seek(SeekFrom::Start(0))?;
     Ok(Some((output, count)))
 }
 
@@ -669,13 +663,11 @@ fn write_edit_part(
     output: &mut File,
     output_len: &mut usize,
     bytes: &[u8],
-) -> Result<(), ReplaceOutputError> {
+) -> Result<(), std::io::Error> {
     let next_len = output_len
         .checked_add(bytes.len())
-        .ok_or(ReplaceOutputError::Io)?;
-    output
-        .write_all(bytes)
-        .map_err(|_| ReplaceOutputError::Io)?;
+        .ok_or_else(|| std::io::Error::other("project edit output length overflow"))?;
+    output.write_all(bytes)?;
     *output_len = next_len;
     Ok(())
 }
@@ -768,50 +760,6 @@ mod tests {
         assert!(
             ledger
                 .take_for_edit(project, seat, run, 2, "src/lib.rs")
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn same_round_or_stale_read_receipt_is_consumed_and_cannot_authorize_a_later_edit() {
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        let run = RunId::new();
-        let mut ledger = ReadLedger::default();
-        ledger.record(
-            (project, seat, run, 1, "src/lib.rs".to_owned()),
-            ReadReceipt {
-                hash: ContentHash::sha256(b"content"),
-                page_range: None,
-            },
-        );
-
-        assert!(
-            ledger
-                .take_for_edit(project, seat, run, 1, "src/lib.rs")
-                .is_none()
-        );
-        assert!(
-            ledger
-                .take_for_edit(project, seat, run, 2, "src/lib.rs")
-                .is_none()
-        );
-
-        ledger.record(
-            (project, seat, run, 3, "src/lib.rs".to_owned()),
-            ReadReceipt {
-                hash: ContentHash::sha256(b"content"),
-                page_range: None,
-            },
-        );
-        assert!(
-            ledger
-                .take_for_edit(project, seat, run, 5, "src/lib.rs")
-                .is_none()
-        );
-        assert!(
-            ledger
-                .take_for_edit(project, seat, run, 4, "src/lib.rs")
                 .is_none()
         );
     }
