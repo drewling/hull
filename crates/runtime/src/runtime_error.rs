@@ -81,8 +81,6 @@ pub enum RuntimeError {
     InvalidToolArguments,
     #[error("runtime command reached the wrong dispatcher")]
     InvalidCommandDispatch,
-    #[error("tool backend reached the wrong validation branch")]
-    InvalidToolBackendDispatch,
     #[error("configured pre-dispatch hook failed ({0}); the provider or tool was not dispatched")]
     HookFailed(String),
     #[error("provider exceeded the Runtime tool-round limit")]
