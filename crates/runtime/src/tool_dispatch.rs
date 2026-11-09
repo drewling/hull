@@ -114,7 +114,6 @@ impl Runtime {
         mut call: ToolCall,
         tool_round: u64,
         cancellation: CancellationToken,
-        operation: ProjectId,
         native_search: Option<NativeSearchContext>,
         retry_state: &mut PreToolUseRetryState,
     ) -> Result<(ToolCall, hull_core::ToolResult), RuntimeError> {
@@ -513,7 +512,7 @@ impl Runtime {
             self.project_file_write(
                 *project,
                 root.clone(),
-                &ProjectMutationContext::new(context.clone(), tool_round, operation)
+                &ProjectMutationContext::new(context.clone(), tool_round)
                     .ok_or(RuntimeError::InvalidToolArguments)?,
                 &call,
                 cancellation,
@@ -525,7 +524,7 @@ impl Runtime {
                 *project,
                 root.clone(),
                 context,
-                &ProjectMutationContext::new(context.clone(), tool_round, operation)
+                &ProjectMutationContext::new(context.clone(), tool_round)
                     .ok_or(RuntimeError::InvalidToolArguments)?,
                 &call,
                 cancellation,
@@ -535,7 +534,7 @@ impl Runtime {
             self.apply_project_patch(
                 *project,
                 root.clone(),
-                &ProjectMutationContext::new(context.clone(), tool_round, operation)
+                &ProjectMutationContext::new(context.clone(), tool_round)
                     .ok_or(RuntimeError::InvalidToolArguments)?,
                 &call,
                 cancellation,
@@ -623,7 +622,7 @@ impl Runtime {
                 self,
                 *project,
                 root.clone(),
-                &ProjectMutationContext::new(context.clone(), tool_round, operation)
+                &ProjectMutationContext::new(context.clone(), tool_round)
                     .ok_or(RuntimeError::InvalidToolArguments)?,
                 &call,
                 cancellation,
