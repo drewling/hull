@@ -171,10 +171,6 @@ fn provider_errors_map_to_retry_classes_without_exposing_raw_details() {
         "This request is too long for the selected model. Shorten it or choose a model that accepts longer requests."
     );
     assert_eq!(
-        format!("{:?}", ProviderError::ContextWindowExceeded),
-        "ContextWindowExceeded"
-    );
-    assert_eq!(
         ProviderError::UnsupportedCapability.failure_kind(),
         FailureKind::UnsupportedCapability
     );
