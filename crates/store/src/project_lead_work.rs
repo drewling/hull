@@ -75,7 +75,16 @@ impl Store {
                 return Err(StoreError::InvalidTransition);
             }
 
-            validate_active_project_name(&transaction, work.scope.project(), &input.project_name)?;
+            let project_name: Option<String> = transaction
+                .query_row(
+                    "SELECT name FROM projects WHERE id=?1 AND archived_at IS NULL",
+                    [work.scope.project().to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if project_name.as_deref() != Some(input.project_name.as_str()) {
+                return Err(StoreError::InvalidWorkExecutionInput);
+            }
             validate_scope_parents(&transaction, &work.scope)?;
             if !project_lead::lead_matches(&transaction, work.scope.project(), work.owner)? {
                 return Err(StoreError::ProjectLeadUnavailable);
@@ -142,24 +151,6 @@ impl Store {
             Ok(receipt)
         })
     }
-}
-
-fn validate_active_project_name(
-    transaction: &Transaction<'_>,
-    expected_project: ProjectId,
-    expected_name: &str,
-) -> Result<(), StoreError> {
-    let name: Option<String> = transaction
-        .query_row(
-            "SELECT name FROM projects WHERE id=?1 AND archived_at IS NULL",
-            [expected_project.to_string()],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if name.as_deref() != Some(expected_name) {
-        return Err(StoreError::InvalidWorkExecutionInput);
-    }
-    Ok(())
 }
 
 fn insert_lead_work_rows(
