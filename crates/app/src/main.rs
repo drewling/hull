@@ -165,7 +165,10 @@ fn install_quit_guard(window: &mut Window, cx: &mut App) {
 fn install_app_commands(cx: &mut App) {
     cx.set_global(keymap::KeymapState::load());
     cx.bind_keys(routines_view::editor_tab_bindings());
-    cx.bind_keys(decisions_view::inbox_editor_tab_bindings());
+    cx.bind_keys([
+        KeyBinding::new("tab", gpui::NoAction, Some("Inbox > Input")),
+        KeyBinding::new("shift-tab", gpui::NoAction, Some("Inbox > Input")),
+    ]);
     cx.on_action(show_about);
     cx.on_action(quit);
     cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);

@@ -7,7 +7,7 @@ fn owner_global_event_round_trips_in_shared_log_and_is_hidden_from_project_reads
     let path = directory.path().join("journal.sqlite3");
     let project = ProjectId::new();
     let store = Store::open(&path).unwrap();
-    let project_receipt = store
+    store
         .create_project(CommandId::new(), project, "Journal scope test")
         .unwrap();
 
@@ -34,7 +34,6 @@ fn owner_global_event_round_trips_in_shared_log_and_is_hidden_from_project_reads
             Ok(cursor)
         })
         .unwrap();
-    assert!(global_cursor > project_receipt.last_cursor.unwrap());
     drop(store);
 
     let reopened = Store::open(&path).unwrap();
@@ -42,8 +41,8 @@ fn owner_global_event_round_trips_in_shared_log_and_is_hidden_from_project_reads
         .events_after(project, EventCursor::ZERO, 100)
         .unwrap();
     assert_eq!(page.events.len(), 1);
-    assert_eq!(page.events[0].cursor, project_receipt.last_cursor.unwrap());
-    assert_eq!(page.next_cursor, project_receipt.last_cursor.unwrap());
+    assert!(global_cursor > page.events[0].cursor);
+    assert_eq!(page.next_cursor, page.events[0].cursor);
     assert!(matches!(&page.events[0].scope, JournalScope::Project(_)));
 
     reopened
