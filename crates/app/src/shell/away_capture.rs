@@ -3,6 +3,13 @@ use hull_core::{
     BriefingKind, ContentHash, EventCursor, EventId, ProjectId, ProjectRelativePath, Timestamp,
 };
 
+#[cfg_attr(
+    not(feature = "offscreen-capture"),
+    allow(
+        dead_code,
+        reason = "Additional Away scenarios are constructed by the offscreen capture feature."
+    )
+)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum AwayCaptureScenario {
     Rows,
@@ -29,6 +36,13 @@ impl AwayCaptureScenario {
         }
     }
 
+    #[cfg_attr(
+        not(feature = "offscreen-capture"),
+        allow(
+            dead_code,
+            reason = "Only offscreen capture uses interval availability to seed the fixture."
+        )
+    )]
     pub(super) const fn has_interval(self) -> bool {
         !matches!(self, Self::Loading | Self::None | Self::Failed)
     }
@@ -41,6 +55,13 @@ impl AwayCaptureScenario {
 pub(super) struct AwayCaptureData {
     pub(super) interval: AwayInterval,
     pub(super) project: ProjectId,
+    #[cfg_attr(
+        not(feature = "offscreen-capture"),
+        allow(
+            dead_code,
+            reason = "Only offscreen capture consumes seeded Away briefing rows."
+        )
+    )]
     pub(super) items: Vec<BriefingItem>,
 }
 
