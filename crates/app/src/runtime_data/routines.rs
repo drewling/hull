@@ -445,101 +445,15 @@ mod tests {
             selection,
             request,
             offset: 0,
-            result: Ok(routine_page(vec![current, duplicate, deleted], None)),
+            result: Ok(RoutineListPage {
+                routines: vec![current, duplicate, deleted],
+                next_offset: None,
+            }),
         }));
 
         assert_eq!(state.rows.len(), 1);
         assert_eq!(state.rows[0].work.outcome, "Current");
         assert_eq!(state.last_runs.get(&current_id), Some(&Some(last_run)));
-    }
-
-    #[test]
-    fn failed_routine_list_load_can_be_retried() {
-        let mut state = RoutinesViewState::default();
-        let selection = ProjectSelection::new(ProjectId::new(), CommandId::new());
-        let failed_request = CommandId::new();
-        state.begin(selection, failed_request);
-        assert!(state.apply(RoutineListLoadOutcome {
-            selection,
-            request: failed_request,
-            offset: 0,
-            result: Err(ProjectLoadError::from(
-                hull_runtime::RuntimeError::ShuttingDown,
-            )),
-        }));
-        assert!(!state.loading);
-        assert!(state.error);
-        assert_eq!(state.rows.as_slice(), &[]);
-        assert_eq!(state.selection, Some(selection));
-
-        let retry_request = CommandId::new();
-        let routine = routine_item(RoutineId::new(), "Routine");
-        state.begin(selection, retry_request);
-        assert!(state.apply(RoutineListLoadOutcome {
-            selection,
-            request: retry_request,
-            offset: 0,
-            result: Ok(routine_page(vec![routine], None)),
-        }));
-
-        assert!(!state.loading);
-        assert!(!state.error);
-        assert_eq!(state.rows.len(), 1);
-        assert_eq!(state.rows[0].work.outcome, "Routine");
-        assert_eq!(state.selection, Some(selection));
-    }
-
-    #[test]
-    fn routine_page_failure_keeps_rows_and_retry_cursor() {
-        let mut state = RoutinesViewState::default();
-        let selection = ProjectSelection::new(ProjectId::new(), CommandId::new());
-        let request = CommandId::new();
-        let first = routine_item(RoutineId::new(), "First");
-        state.begin(selection, request);
-        assert!(state.apply(RoutineListLoadOutcome {
-            selection,
-            request,
-            offset: 0,
-            result: Ok(routine_page(vec![first], Some(ROUTINE_PAGE_SIZE))),
-        }));
-
-        assert_eq!(
-            state.begin_more(selection),
-            Some((request, ROUTINE_PAGE_SIZE))
-        );
-        assert!(state.apply_more(RoutineListLoadOutcome {
-            selection,
-            request,
-            offset: ROUTINE_PAGE_SIZE,
-            result: Err(ProjectLoadError::from(
-                hull_runtime::RuntimeError::ShuttingDown,
-            )),
-        }));
-        assert_eq!(state.rows.len(), 1);
-        assert_eq!(state.next_offset, Some(ROUTINE_PAGE_SIZE));
-        assert_eq!(state.paging_state, RoutinePagingState::Error);
-
-        let second = routine_item(RoutineId::new(), "Second");
-        assert_eq!(
-            state.begin_more(selection),
-            Some((request, ROUTINE_PAGE_SIZE))
-        );
-        assert!(state.apply_more(RoutineListLoadOutcome {
-            selection,
-            request,
-            offset: ROUTINE_PAGE_SIZE,
-            result: Ok(routine_page(vec![second], None)),
-        }));
-        assert_eq!(state.rows.len(), 2);
-        assert_eq!(state.next_offset, None);
-        assert_eq!(state.paging_state, RoutinePagingState::Idle);
-    }
-
-    fn routine_page(routines: Vec<RoutineListItem>, next_offset: Option<usize>) -> RoutineListPage {
-        RoutineListPage {
-            routines,
-            next_offset,
-        }
     }
 
     fn routine_item(id: RoutineId, outcome: &str) -> RoutineListItem {

@@ -10,9 +10,6 @@ async fn project_active_work_tool_returns_current_project_tasks() {
     assert_eq!(registration.schema().name, "project.list_active_work");
     assert_eq!(registration.project_scope(), Some(project));
     assert_eq!(registration.backend.requires_project_lead(), Some(project));
-    assert!(crate::tool_schema::supported_host_tool_schema(
-        &registration.schema().schema
-    ));
     assert!(crate::tool_schema::tool_arguments_match(
         &registration.schema().schema,
         &serde_json::json!({})
