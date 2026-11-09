@@ -15,7 +15,7 @@ use crate::StoreError;
 
 #[allow(
     clippy::too_many_lines,
-    reason = "This projection folds the events used to build one briefing snapshot in cursor order."
+    reason = "This projection keeps event selection and bounded payload decoding together for one briefing snapshot."
 )]
 pub(super) struct BriefingProjection {
     start: EventCursor,
@@ -228,7 +228,7 @@ fn work_briefing_context(
     project: hull_core::ProjectId,
     task: TaskId,
     item: hull_core::QueueItemId,
-) -> Result<WorkBriefingContext, StoreError> {
+) -> Result<(Option<String>, Option<String>, Option<String>), StoreError> {
     transaction
         .query_row(
             "SELECT t.title,i.outcome,o.result
@@ -243,8 +243,6 @@ fn work_briefing_context(
         .map(Option::unwrap_or_default)
         .map_err(StoreError::from)
 }
-
-type WorkBriefingContext = (Option<String>, Option<String>, Option<String>);
 
 fn answer_detail(
     snapshot: &hull_core::DecisionSnapshot,
@@ -292,6 +290,7 @@ pub(super) fn attach_tool_activity(
     start: EventCursor,
     high_water: EventCursor,
     candidates: &mut [Candidate],
+    incomplete: Option<&super::BriefingIncomplete>,
 ) -> Result<(), StoreError> {
     let runs: BTreeSet<_> = candidates
         .iter()
@@ -303,13 +302,29 @@ pub(super) fn attach_tool_activity(
     let mut activity: BTreeMap<RunId, BTreeMap<(ToolActivityCategory, ToolActivityOutcome), u32>> =
         runs.iter().map(|run| (*run, BTreeMap::new())).collect();
     let start = super::to_i64(start)?;
+    let max_payload = i64::try_from(super::MAX_EVENT_PAYLOAD_BYTES)
+        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
 
     for project in projects {
+        let project_high_water = match incomplete {
+            Some(incomplete) if incomplete.blocked_project == *project => {
+                incomplete.blocker_project_scanned_through
+            }
+            Some(incomplete) if incomplete.fully_scanned_projects.contains(project) => {
+                Some(high_water)
+            }
+            Some(_) => None,
+            None => Some(high_water),
+        };
+        let Some(project_high_water) = project_high_water else {
+            continue;
+        };
         scan_project_activity(
             transaction,
             *project,
             start,
-            high_water,
+            project_high_water,
+            max_payload,
             &runs,
             &mut activity,
         )?;
@@ -335,19 +350,33 @@ fn scan_project_activity(
     project: hull_core::ProjectId,
     start: i64,
     project_high_water: EventCursor,
+    max_payload: i64,
     runs: &BTreeSet<RunId>,
     activity: &mut BTreeMap<RunId, BTreeMap<(ToolActivityCategory, ToolActivityOutcome), u32>>,
 ) -> Result<(), StoreError> {
     let project_high_water = super::to_i64(project_high_water)?;
     let mut statement = transaction.prepare(
-        "SELECT cursor,payload FROM events WHERE project_id=?1 AND cursor>?2 AND cursor<=?3 ORDER BY cursor ASC",
+        "SELECT cursor,CASE WHEN length(CAST(payload AS BLOB))<=?4 THEN payload END,length(CAST(payload AS BLOB)) FROM events WHERE project_id=?1 AND cursor>?2 AND cursor<=?3 ORDER BY cursor ASC",
     )?;
     let rows = statement.query_map(
-        params![project.to_string(), start, project_high_water],
-        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+        params![project.to_string(), start, project_high_water, max_payload],
+        |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        },
     )?;
     for row in rows {
-        let (stored_cursor, payload) = row?;
+        let (stored_cursor, payload, payload_bytes) = row?;
+        if usize::try_from(payload_bytes)
+            .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?
+            > super::MAX_EVENT_PAYLOAD_BYTES
+        {
+            return Err(StoreError::LimitExceeded);
+        }
+        let payload = payload.ok_or(StoreError::LimitExceeded)?;
         let envelope: EventEnvelope = serde_json::from_str(&payload)
             .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
         if u64::try_from(stored_cursor)
