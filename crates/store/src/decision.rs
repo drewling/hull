@@ -264,25 +264,12 @@ fn load_blocker_pin(
         return Err(StoreError::WorkBlocked);
     }
     let owner = crate::parse_id::<SeatId>(&owner_text)?;
-    let control_revision: Option<i64> = transaction
-        .query_row(
-            "SELECT control_revision FROM human_control_state WHERE project_id=?1 AND seat_id=?2",
-            params![request.scope.project().to_string(), owner.to_string()],
-            |row| row.get(0),
-        )
-        .optional()?;
     Ok(DecisionBlockerPin {
         task,
         item,
         queue_version: u64::try_from(version)
             .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
         owner,
-        control_revision: control_revision
-            .map(|revision| {
-                u64::try_from(revision)
-                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
-            })
-            .transpose()?,
     })
 }
 
@@ -394,25 +381,6 @@ fn validate_pinned_blocker(
         || reason.is_none()
         || u64::try_from(version).ok() != Some(pin.queue_version)
     {
-        return Err(StoreError::DecisionBlockerChanged);
-    }
-    let control_revision: Option<i64> = transaction
-        .query_row(
-            "SELECT control_revision FROM human_control_state WHERE project_id=?1 AND seat_id=?2",
-            params![
-                snapshot.request.scope.project().to_string(),
-                pin.owner.to_string()
-            ],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let control_revision = control_revision
-        .map(|value| {
-            u64::try_from(value)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
-        })
-        .transpose()?;
-    if control_revision != pin.control_revision {
         return Err(StoreError::DecisionBlockerChanged);
     }
     Ok(())

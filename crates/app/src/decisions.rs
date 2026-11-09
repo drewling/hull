@@ -20,18 +20,6 @@ pub(crate) enum AnswerRejection {
     InvalidAnswer,
 }
 
-impl AnswerRejection {
-    pub fn message(self) -> &'static str {
-        match self {
-            Self::QuestionChanged => "The question changed",
-            Self::QuestionUnavailable => "The question is no longer available",
-            Self::NotAuthorized => "You are no longer the current answerer",
-            Self::BlockerChanged => "The blocked work changed",
-            Self::InvalidAnswer => "The answer does not match the question",
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum InboxStatus {
     Loading,
@@ -337,9 +325,6 @@ impl InboxState {
     pub fn undo_snooze(&mut self, id: DecisionId) -> bool {
         self.snoozed.remove(&id)
     }
-    pub fn displayed_waiting_count(&self, count: usize) -> usize {
-        count.saturating_sub(self.snoozed.len())
-    }
     pub fn apply_load_metadata(
         &mut self,
         request: CommandId,
@@ -595,9 +580,15 @@ impl InboxState {
         self.pending_answer_receipt = None;
         self.status = InboxStatus::Loading;
         self.loading_since = Instant::now();
+        let reason_message = match reason {
+            AnswerRejection::QuestionChanged => "The question changed",
+            AnswerRejection::QuestionUnavailable => "The question is no longer available",
+            AnswerRejection::NotAuthorized => "You are no longer the current answerer",
+            AnswerRejection::BlockerChanged => "The blocked work changed",
+            AnswerRejection::InvalidAnswer => "The answer does not match the question",
+        };
         self.set_answer_status(decision, format!(
-            "Answer rejected: {}. Refresh the question before trying again. Your draft is kept.",
-            reason.message()
+            "Answer rejected: {reason_message}. Refresh the question before trying again. Your draft is kept."
         ));
         true
     }

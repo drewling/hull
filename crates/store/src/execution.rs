@@ -76,11 +76,6 @@ impl Store {
                 context.owner,
                 Timestamp::now(),
             )?;
-            let human_control_revision = super::current_human_control_revision(
-                &transaction,
-                project,
-                context.owner,
-            )?;
             let source_queue_item = execution_source_queue_item_id(
                 &transaction,
                 task,
@@ -97,7 +92,7 @@ impl Store {
                 return Err(StoreError::InvalidTransition);
             }
             transaction.execute(
-                "INSERT INTO runs(id,project_id,task_id,context_json,state,owner_seat,source_queue_item_id,human_control_revision) VALUES(?1,?2,?3,?4,'running',?5,?6,?7)",
+                "INSERT INTO runs(id,project_id,task_id,context_json,state,owner_seat,source_queue_item_id) VALUES(?1,?2,?3,?4,'running',?5,?6)",
                 params![
                     context.run.to_string(),
                     project.to_string(),
@@ -105,7 +100,6 @@ impl Store {
                     serde_json::to_string(&context)?,
                     context.owner.to_string(),
                     source_queue_item.map(|item| item.to_string()),
-                    i64::try_from(human_control_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                 ],
             )?;
             super::routine::occurrence_started(
