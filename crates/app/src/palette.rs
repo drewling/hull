@@ -483,17 +483,17 @@ mod tests {
 
     #[test]
     fn search_requires_each_word_to_match_label_detail_or_keywords() {
-        let mut item = result("one", "Take control", "Selected seat", true);
+        let mut item = result("one", "Open folder", "Selected seat", true);
         item.keywords = vec!["agent".to_owned(), "handoff".to_owned()];
 
-        assert_eq!(rank_results(&[item.clone()], "take handoff").len(), 1);
-        assert_eq!(rank_results(&[item], "take nonexistent").as_slice(), &[]);
+        assert_eq!(rank_results(&[item.clone()], "open handoff").len(), 1);
+        assert_eq!(rank_results(&[item], "open nonexistent").as_slice(), &[]);
     }
 
     #[test]
     fn no_match_search_has_no_action_and_can_be_edited_back_to_results() {
         let mut palette = PaletteState::new(vec![
-            result("seat", "Take control", "Selected seat", true),
+            result("seat", "Open folder", "Selected project", true),
             diagnostic_result(),
         ]);
         palette.open();
