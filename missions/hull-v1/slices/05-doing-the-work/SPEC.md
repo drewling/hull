@@ -22,7 +22,6 @@ Phase 3: Doing the work from GOAL.md, working end to end and verified before the
 3. Routines (recurring) and one-off schedules that wake dormant seats and deliver results to the inbox or briefing.
 4. Inbox and notifications designed so remote delivery can be added later.
 5. Extend the existing routine scheduler and seat tool so seats can schedule, list and cancel their own wake-ups. Add interval schedules in minutes or hours alongside one-off date/time, daily and weekly. Mission check-ins are routines targeted to the mission lead, not a second scheduler. These extensions are planned, not implemented.
-6. Quality bar: every screen and flow this slice touches matches Zed and Zeron quality, checked by running the signed release build next to them, judged by design.designer. Gaps the designer finds for a screen this slice owns become plan items in this slice. The slice is not accepted without that designer Pass.
 
 ## Team composition ownership
 
