@@ -133,7 +133,6 @@ struct ModelChipPresentation {
 
 #[derive(Clone, Copy)]
 struct ModelChipFocusActions {
-    model_picker_enabled: bool,
     has_model_menu_handler: bool,
     has_provider_settings_handler: bool,
     unavailable_picker_policy: UnavailablePickerPolicy,
@@ -150,7 +149,6 @@ fn restore_model_chip_focus(
 ) {
     let focus_target = super::model_focus_target(
         state.get(),
-        actions.model_picker_enabled,
         actions.has_model_menu_handler,
         actions.has_provider_settings_handler,
         actions.unavailable_picker_policy,
@@ -449,7 +447,6 @@ impl ComposerPill {
 
     fn model_chip_focus_actions(&self) -> ModelChipFocusActions {
         ModelChipFocusActions {
-            model_picker_enabled: self.props.model_picker_enabled,
             has_model_menu_handler: self.handlers.model_menu_open.is_some(),
             has_provider_settings_handler: self.handlers.open_provider_settings.is_some(),
             unavailable_picker_policy: self.unavailable_picker_policy(),
