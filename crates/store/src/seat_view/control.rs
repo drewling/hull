@@ -226,7 +226,6 @@ impl Store {
                 SeatControlReason::DeliveryInFlight => "delivery_in_flight",
                 SeatControlReason::ExecutionInFlight => "execution_in_flight",
                 SeatControlReason::UncancellableOperation => "uncancellable_operation",
-                SeatControlReason::StaleGeneration => "stale_generation",
                 SeatControlReason::StoreUnavailable => "store_unavailable",
                 SeatControlReason::UnsupportedOperation => "unsupported_operation",
             });
