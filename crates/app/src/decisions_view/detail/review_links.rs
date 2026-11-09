@@ -609,7 +609,7 @@ mod review_link_display_tests {
         let (decision, link, opened_url, stale_url) = window.update(|_, cx| {
             view.update(cx, |view, _| {
                 view.load_task = None;
-                let (mut snapshot, _) = crate::decisions::tests::fixture();
+                let (mut snapshot, _) = crate::decisions::test_support::fixture();
                 snapshot.request.scope = Scope::new(project, None, None).expect("project scope");
                 let link = ReviewLink::Url {
                     label: "Review issue".into(),
