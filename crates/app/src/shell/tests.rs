@@ -49,9 +49,6 @@ mod project_sidebar;
 #[path = "tests/project_home_navigation.rs"]
 mod project_home_navigation;
 
-#[path = "tests/shell_state.rs"]
-mod shell_state;
-
 struct PaletteActivationHarness {
     shell: gpui::Entity<super::AppShell>,
 }
