@@ -653,7 +653,7 @@ impl Runtime {
     /// safely accepted or finalized.
     pub async fn submit(&self, command: RuntimeCommand) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        let result = match command {
+        match command {
             command @ (RuntimeCommand::CreateProject { .. }
             | RuntimeCommand::RenameProject { .. }
             | RuntimeCommand::ArchiveProject { .. }
@@ -668,9 +668,18 @@ impl Runtime {
             | RuntimeCommand::SetWorkExecutionInput { .. }) => {
                 self.submit_store_command(command).await.map(|_| ())
             }
-            command @ (RuntimeCommand::CreateDecision(_)
-            | RuntimeCommand::AdvanceDecisionRoute(_)
-            | RuntimeCommand::CancelDecision(_)) => self.submit_decision_command(command).await,
+            RuntimeCommand::CreateDecision(input) => {
+                self.store_call(move |store| store.create_decision(input))
+                    .await
+            }
+            RuntimeCommand::AdvanceDecisionRoute(input) => {
+                self.store_call(move |store| store.advance_decision_route(input))
+                    .await
+            }
+            RuntimeCommand::CancelDecision(input) => {
+                self.store_call(move |store| store.cancel_decision(input))
+                    .await
+            }
             RuntimeCommand::AnswerDecision(input) => {
                 self.submit_answer_decision_inner(input).await.map(|_| ())
             }
@@ -712,11 +721,8 @@ impl Runtime {
             RuntimeCommand::Cancel { command_id, run } => {
                 self.cancel(command_id, run).await.map(|_| ())
             }
-        };
-        if result.is_ok() {
-            self.inner.routine_scheduler_changed.notify_one();
         }
-        result
+        .map(|()| self.inner.routine_scheduler_changed.notify_one())
     }
 
     /// Discovers the project's command and skill shortcuts from the shared on-disk registry.
