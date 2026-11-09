@@ -224,20 +224,6 @@ pub enum VoiceUnavailable {
     Unsupported,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum VoiceFailure {
-    DeviceDisconnected,
-    CaptureFailed,
-    LimitExceeded,
-    TranscriptionFailed,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum VoiceCapability {
-    Ready,
-    Unavailable(VoiceUnavailable),
-}
-
 #[derive(Clone, Eq, PartialEq)]
 pub struct TranscriptText(String);
 
@@ -304,10 +290,6 @@ pub enum VoiceUpdate {
     },
     Cancelled {
         session: VoiceSessionId,
-    },
-    Failed {
-        session: VoiceSessionId,
-        reason: VoiceFailure,
     },
 }
 
