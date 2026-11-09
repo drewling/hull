@@ -77,7 +77,7 @@ fn passive_cli_commands_do_not_read_openai_siwc_keychain() {
         status["providers"][0]["status_checked"].as_bool(),
         Some(false)
     );
-    assert!(status["providers"][0]["signed_in"].is_null());
+    assert!(status["providers"][0]["has_saved_session"].is_null());
 
     let checked = Command::new(env!("CARGO_BIN_EXE_hull"))
         .args(["auth", "status", "--check", "--json"])
