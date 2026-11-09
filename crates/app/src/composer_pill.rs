@@ -270,6 +270,7 @@ pub(crate) struct ComposerPillHandlers {
 pub(crate) struct ComposerPill {
     props: ComposerPillProps,
     handlers: ComposerPillHandlers,
+    title_is_external: bool,
     voice_state: VoiceControlState,
     voice_status: Option<String>,
     voice_disabled_reason: Option<String>,
@@ -331,6 +332,7 @@ impl ComposerPill {
         Self {
             props,
             handlers: ComposerPillHandlers::default(),
+            title_is_external: false,
             voice_state: VoiceControlState::Hidden,
             voice_status: None,
             voice_disabled_reason: None,
@@ -345,6 +347,7 @@ impl ComposerPill {
         theme: &Theme,
     ) -> (Option<gpui::AnyElement>, Self) {
         let title = self.title_row(window, theme);
+        self.title_is_external = title.is_some();
         self.props.title = None;
         (title, self)
     }
@@ -816,7 +819,7 @@ impl ComposerPill {
         cx: &mut App,
     ) -> Vec<FocusHandle> {
         let mut order = Vec::new();
-        if self.props.title.is_some() && self.handlers.close.is_some() {
+        if (self.props.title.is_some() || self.title_is_external) && self.handlers.close.is_some() {
             order.push(self.props.focus_handles.close.clone());
         }
         if self
