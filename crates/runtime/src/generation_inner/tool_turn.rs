@@ -1,9 +1,9 @@
 use super::{
     NativeSearchContext, Runtime, RuntimeError, ToolCallActivityStage, ToolDispatchMode,
-    ToolOutcome, ToolResult, tool_call_activity_outcome,
+    ToolOutcome, ToolResult,
 };
 use crate::provider_stream::ProviderTurn;
-use crate::{Provider, Route, turn_loop};
+use crate::{Provider, Route, ToolCallActivityOutcome, turn_loop};
 use hull_core::{
     AttemptId, ContentBlock, Message, MessageId, ProjectId, Role, RunContext, RunId, SeatId,
 };
@@ -240,7 +240,13 @@ pub(super) async fn run(
                 attempt,
                 result.call_id(),
                 result.effect_id(),
-                ToolCallActivityStage::Settled(tool_call_activity_outcome(result.outcome())),
+                ToolCallActivityStage::Settled(match result.outcome() {
+                    ToolOutcome::Success { .. } => ToolCallActivityOutcome::Success,
+                    ToolOutcome::Error { .. } => ToolCallActivityOutcome::Error,
+                    ToolOutcome::Denied { .. } => ToolCallActivityOutcome::Denied,
+                    ToolOutcome::Unknown { .. } => ToolCallActivityOutcome::Unknown,
+                    ToolOutcome::Cancelled => ToolCallActivityOutcome::Cancelled,
+                }),
             );
         }
         *committed_turn = true;
