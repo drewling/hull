@@ -251,11 +251,12 @@ pub(super) fn validate_run_terminal_owner(
     let handed_off = match lineage {
         Ok(handed_off) => handed_off,
         Err(StoreError::WrongOwner) => {
-            let Some((source, attempt)) = source_item.as_deref().zip(current_attempt.as_deref())
-            else {
+            let Some(source) = source_item.as_deref() else {
                 return Err(StoreError::WrongOwner);
             };
-            if completed_outcome_matches_run(transaction, task_id, source, run, attempt, owner)? {
+            if current_attempt.is_some()
+                && completed_outcome_matches_source(transaction, task_id, source, owner)?
+            {
                 ensure_no_unsettled_effects(transaction, run)?;
                 false
             } else {
@@ -295,12 +296,10 @@ fn ensure_no_running_attempt(transaction: &Transaction<'_>, run: RunId) -> Resul
     Ok(())
 }
 
-fn completed_outcome_matches_run(
+fn completed_outcome_matches_source(
     transaction: &Transaction<'_>,
     task: TaskId,
     source_item: &str,
-    run: RunId,
-    attempt: &str,
     owner: SeatId,
 ) -> Result<bool, StoreError> {
     let outcome_actor = serde_json::to_string(&hull_core::Actor::Seat(owner))?;
@@ -309,16 +308,13 @@ fn completed_outcome_matches_run(
             "SELECT EXISTS(
                 SELECT 1 FROM work_outcomes o
                 JOIN queue_items q ON q.id=o.source_item_id AND q.task_id=o.task_id
-                WHERE o.task_id=?1 AND o.source_item_id=?2 AND o.source_run_id=?3
-                  AND o.source_attempt_id=?4 AND o.actor_json=?5
-                  AND q.owner=?6 AND q.state='completed'
+                WHERE o.task_id=?1 AND o.source_item_id=?2 AND o.actor_json=?3
+                  AND q.owner=?4 AND q.state='completed'
                   AND length(trim(o.result))>0
             )",
             params![
                 task.to_string(),
                 source_item,
-                run.to_string(),
-                attempt,
                 outcome_actor,
                 owner.to_string(),
             ],
@@ -427,10 +423,9 @@ pub(super) fn validate_run_attempt_owner(
     Ok((parse_id(&project)?, handed_off))
 }
 
-/// Allows the already-running attempt that explicitly declared whole-work completion to
-/// terminalize after that declaration atomically closes its source assignment. This authority
-/// is deliberately separate from the ownership check used for dispatch and other effectful
-/// operations.
+/// Allows a running attempt to terminalize after the latest whole-work outcome closes its source
+/// assignment. This authority is deliberately separate from the ownership check used for dispatch
+/// and other effectful operations.
 pub(super) fn validate_completed_outcome_attempt_owner(
     transaction: &Transaction<'_>,
     run: RunId,
@@ -465,14 +460,7 @@ pub(super) fn validate_completed_outcome_attempt_owner(
         return Err(StoreError::InvalidTransition);
     }
     let source = source.ok_or(StoreError::WrongOwner)?;
-    if !completed_outcome_matches_run(
-        transaction,
-        parse_id(&task)?,
-        &source,
-        run,
-        &attempt_text,
-        owner,
-    )? {
+    if !completed_outcome_matches_source(transaction, parse_id(&task)?, &source, owner)? {
         return Err(StoreError::WrongOwner);
     }
     parse_id(&project)

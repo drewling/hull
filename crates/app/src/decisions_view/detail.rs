@@ -784,14 +784,6 @@ pub(super) fn answer_choices(
         .collect()
 }
 
-pub(super) fn value_label(value: &DecisionValue) -> String {
-    match value {
-        DecisionValue::Text(text) => text.clone(),
-        DecisionValue::Count(count) => count.to_string(),
-        DecisionValue::Scope(scope) => format!("{}", scope.project()),
-    }
-}
-
 #[cfg(test)]
 mod inbox_shortcut_hint_tests {
     use super::{inbox_keyboard_hint_for, inbox_shortcut_label};

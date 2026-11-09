@@ -184,8 +184,6 @@ pub struct WorkOutcomeRecord {
     pub actor: Actor,
     pub declared_at: Timestamp,
     pub source_item: QueueItemId,
-    pub source_run: hull_core::RunId,
-    pub source_attempt: hull_core::AttemptId,
     pub evidence: Vec<ArtifactRef>,
     pub current: bool,
     pub accepted: bool,

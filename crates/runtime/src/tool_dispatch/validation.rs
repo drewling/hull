@@ -162,7 +162,7 @@ pub(super) fn validate_tool_backend(
         | ToolBackend::ProjectListOwnRoutines { .. }
         | ToolBackend::ProjectCancelOwnRoutine { .. }
         | ToolBackend::BoundedProcess { .. } => {
-            return Err(RuntimeError::InvalidToolBackendDispatch);
+            return Err(RuntimeError::InvalidToolArguments);
         }
     };
     if context.scope.project() != project

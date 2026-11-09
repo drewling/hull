@@ -63,7 +63,7 @@ fn a_second_auto_start_reuses_the_newly_created_idle_seat() {
 }
 
 #[test]
-fn ordinary_created_seat_is_startable_without_policy_repair() {
+fn native_seat_start_returns_the_explicitly_selected_seat() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
     let project = ProjectId::new();

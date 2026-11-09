@@ -174,15 +174,13 @@ pub enum AggregateId {
     UserModel(UserModelId),
 }
 
-/// Immutable work/control versions captured when a decision asks to resolve a blocker.
+/// Immutable work version captured when a decision asks to resolve a blocker.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DecisionBlockerPin {
     pub task: TaskId,
     pub item: QueueItemId,
     pub queue_version: u64,
     pub owner: SeatId,
-    /// `None` means no persisted human-control row existed at request creation.
-    pub control_revision: Option<u64>,
 }
 
 /// Full immutable decision projection persisted in each decision event.
@@ -320,8 +318,6 @@ pub enum DomainEvent {
     WorkOutcomeDeclared {
         task: TaskId,
         item: QueueItemId,
-        run: RunId,
-        attempt: AttemptId,
         revision: u64,
         result: String,
         evidence: Vec<ArtifactRef>,
