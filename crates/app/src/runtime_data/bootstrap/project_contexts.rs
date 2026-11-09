@@ -17,7 +17,7 @@ pub(crate) enum ProjectRecoveryIssue {
     StartupRecoveryPaused,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy)]
 pub(crate) enum ProjectRootRecoveryOutcome {
     Recovered,
     StillMissing,
@@ -589,10 +589,10 @@ mod tests {
 
         std::fs::create_dir_all(&fallback_root).unwrap();
 
-        assert_eq!(
+        assert!(matches!(
             contexts.retry_project_root_recovery(project).await,
             ProjectRootRecoveryOutcome::Recovered
-        );
+        ));
         assert_eq!(contexts.recovery_issue(project).await, None);
         assert_eq!(contexts.opened().await.len(), 1);
         contexts.shutdown().await;
