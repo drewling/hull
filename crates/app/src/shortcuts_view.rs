@@ -677,11 +677,7 @@ fn render_shortcut_notice(id: ActionId, text: String, theme: &Theme) -> impl Int
     div()
         .text_color(theme.text)
         .child(text)
-        .id(format!("shortcut-notice-{}", binding_label(id)))
-}
-
-fn binding_label(id: ActionId) -> &'static str {
-    id.key()
+        .id(format!("shortcut-notice-{}", id.key()))
 }
 
 fn render_group(title: &str, rows: Vec<gpui::AnyElement>, theme: &Theme) -> gpui::Div {
