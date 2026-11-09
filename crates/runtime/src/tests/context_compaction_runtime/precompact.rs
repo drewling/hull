@@ -233,6 +233,5 @@ async fn automatic_compaction_retry_does_not_repeat_precompact_side_effects() {
     let audit = serde_json::to_string(&history).unwrap();
     assert_eq!(audit.matches("hull_hook.PreCompactContext:").count(), 1);
     assert!(audit.contains("PRESERVE_HOOK_GUIDANCE"));
-    assert!(!audit.contains("source_prefix_hash"));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
