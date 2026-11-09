@@ -343,7 +343,6 @@ fn scheduled_work_stays_linked_but_undeliverable_under_human_control() {
     fixture
         .store
         .set_human_control_lease(
-            CommandId::new(),
             project,
             seat,
             0,

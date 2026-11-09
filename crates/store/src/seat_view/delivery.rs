@@ -79,7 +79,7 @@ impl Store {
                         control_revision: next_revision,
                     },
                 )?;
-                let receipt = empty_receipt(command_id, cursor);
+                let receipt = empty_receipt(cursor);
                 transaction.commit()?;
                 Ok(receipt)
         })

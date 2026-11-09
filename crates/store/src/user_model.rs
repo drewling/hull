@@ -464,7 +464,6 @@ fn changed_receipt(
         },
     )?;
     Ok(super::CommitReceipt {
-        command_id,
         first_cursor: Some(event_cursor),
         last_cursor: Some(event_cursor),
         task: None,
@@ -472,9 +471,8 @@ fn changed_receipt(
     })
 }
 
-fn empty_receipt(command_id: CommandId) -> super::CommitReceipt {
+fn empty_receipt() -> super::CommitReceipt {
     super::CommitReceipt {
-        command_id,
         first_cursor: None,
         last_cursor: None,
         task: None,
