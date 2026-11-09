@@ -49,6 +49,7 @@ fn real_sqlite_snapshot_runs_from_a_non_tokio_executor_and_drains_on_shutdown() 
     let missing = ProjectSelection::new(ProjectId::new(), CommandId::new());
     let failed = block_on_without_tokio(data.load_project(missing));
     assert!(matches!(failed.result, Err(ProjectLoadError::Runtime(_))));
+    assert_eq!(failed.selection, missing);
 
     drop(data);
     host.shutdown_and_join();
