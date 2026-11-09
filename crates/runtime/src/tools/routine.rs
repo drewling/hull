@@ -477,7 +477,16 @@ fn recurrence_label(recurrence: &Recurrence) -> String {
         } => {
             let weekdays = weekdays
                 .iter()
-                .map(|weekday| weekday_name(*weekday))
+                .map(|weekday| match (*weekday).to_monday_one_offset() {
+                    1 => "Monday",
+                    2 => "Tuesday",
+                    3 => "Wednesday",
+                    4 => "Thursday",
+                    5 => "Friday",
+                    6 => "Saturday",
+                    7 => "Sunday",
+                    _ => "unknown weekday",
+                })
                 .collect::<Vec<_>>()
                 .join(", ");
             format!("weekly on {weekdays} at {at_local} in {}", zone.name())
@@ -509,19 +518,6 @@ fn next_run_label(due: &NextDue) -> String {
             "{local} in {zone_name} ({} UTC)",
             resolved_at.as_utc().to_rfc3339()
         ),
-    }
-}
-
-fn weekday_name(weekday: jiff::civil::Weekday) -> &'static str {
-    match weekday.to_monday_one_offset() {
-        1 => "Monday",
-        2 => "Tuesday",
-        3 => "Wednesday",
-        4 => "Thursday",
-        5 => "Friday",
-        6 => "Saturday",
-        7 => "Sunday",
-        _ => "unknown weekday",
     }
 }
 
