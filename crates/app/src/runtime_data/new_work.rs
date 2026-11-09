@@ -182,6 +182,7 @@ pub(crate) struct NewWorkComposer {
     shell: gpui::WeakEntity<AppShell>,
     editor: Entity<TextareaState>,
     window_handle: gpui::AnyWindowHandle,
+    focus_group: FocusHandle,
     schedule_focus: FocusHandle,
     routine_focus: FocusHandle,
     focus_handles: ComposerPillFocusHandles,
@@ -435,6 +436,7 @@ impl NewWorkComposer {
             shell,
             editor,
             window_handle: window.window_handle(),
+            focus_group: cx.focus_handle(),
             schedule_focus: cx.focus_handle(),
             routine_focus: cx.focus_handle(),
             focus_handles: ComposerPillFocusHandles {
@@ -826,6 +828,8 @@ impl Render for NewWorkComposer {
             false,
         );
         let (header, pill) = self.composer_pill(&theme, cx).split_title(window, &theme);
+        let focus_group = self.focus_group.clone();
+        let close_focus = self.focus_handles.close.clone();
         let viewport = window.viewport_size();
         div()
             .absolute()
@@ -852,6 +856,24 @@ impl Render for NewWorkComposer {
                     .flex()
                     .flex_col()
                     .min_h(px(spacing::NONE))
+                    .track_focus(&self.focus_group)
+                    .tab_group()
+                    .tab_stop(false)
+                    .capture_key_down(move |event, window, cx| {
+                        if event.keystroke.key.eq_ignore_ascii_case("tab")
+                            && close_focus.is_focused(window)
+                        {
+                            window.prevent_default();
+                            crate::focus_trap::cycle_focus_within(
+                                &focus_group,
+                                &close_focus,
+                                event.keystroke.modifiers.shift,
+                                window,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }
+                    })
                     .on_mouse_down(MouseButton::Left, |_, _, cx: &mut gpui::App| {
                         cx.stop_propagation();
                     })
@@ -1513,7 +1535,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn shift_tab_from_the_textarea_reaches_close(test_cx: &mut gpui::TestAppContext) {
+    fn shift_tab_reaches_external_close_and_tab_returns_to_editor(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
         test_cx.update(gpui_kit::init);
         test_cx.update(|cx| cx.set_global(KeymapState::default()));
         let (_root, _executor, data) = close_test_data();
@@ -1532,6 +1556,12 @@ mod tests {
         window.update(|window, cx| {
             assert_eq!(window.focused(cx).as_ref(), Some(&close_focus));
             assert!(!editor_focus.contains_focused(window, cx));
+        });
+
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            assert!(editor_focus.contains_focused(window, cx));
+            assert_ne!(window.focused(cx).as_ref(), Some(&close_focus));
         });
     }
 

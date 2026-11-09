@@ -259,19 +259,6 @@ mod tests {
         assert!(!output.contains("secret"));
     }
 
-    #[test]
-    fn directory_listing_reports_omitted_entries_at_the_requested_limit() {
-        let temp = tempfile::tempdir().unwrap();
-        fs::write(temp.path().join("a.txt"), "a").unwrap();
-        fs::write(temp.path().join("b.txt"), "b").unwrap();
-
-        let output = scan(temp.path(), None, 2, 1).unwrap();
-
-        assert!(output.contains("a.txt"));
-        assert!(output.contains("1 entries omitted; increase max_entries to see more"));
-        assert!(!output.contains("b.txt"));
-    }
-
     #[cfg(unix)]
     #[test]
     fn directory_listing_discloses_unreadable_subdirectories() {
@@ -306,7 +293,7 @@ mod tests {
     }
 
     #[test]
-    fn directory_listing_discloses_known_entries_omitted_by_the_requested_display_limit() {
+    fn directory_listing_reports_exact_omission_count_at_display_limit() {
         let temp = tempfile::tempdir().unwrap();
         for name in ["a.txt", "b.txt", "c.txt"] {
             fs::write(temp.path().join(name), name).unwrap();
@@ -314,7 +301,10 @@ mod tests {
 
         let output = scan(temp.path(), None, 2, 1).unwrap();
 
+        assert!(output.contains("a.txt"));
         assert!(output.contains("2 entries omitted; increase max_entries to see more"));
+        assert!(!output.contains("b.txt"));
+        assert!(!output.contains("c.txt"));
     }
 
     #[test]
@@ -328,6 +318,6 @@ mod tests {
         let output = scan(temp.path(), None, 2, entries + 1).unwrap();
 
         assert_eq!(output.lines().count(), entries + 1);
-        assert!(!output.contains("traversal stopped"));
+        assert!(output.contains("entry-20000.txt"));
     }
 }

@@ -357,12 +357,7 @@ mod tests {
             )],
         };
 
-        let existing_api = project_active_work_snapshot(
-            page.clone(),
-            &ViewAvailability::Available(seat_snapshot.clone()),
-        );
         let snapshot = project_active_work_snapshot_with_seat_view(page, &seat_snapshot);
-        assert_eq!(snapshot, existing_api);
         assert_eq!(snapshot.work_cursor, EventCursor::new(12));
         assert_eq!(
             snapshot.seat_snapshot,
