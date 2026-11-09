@@ -12,7 +12,6 @@ use serde::{Deserialize, Serialize};
 pub struct GenerateAdmission {
     pub receipt: CommitReceipt,
     pub context: RunContext,
-    pub attempt: AttemptId,
 }
 
 /// Pinned wake input required to admit its linked work and consume the wake atomically.
@@ -226,7 +225,6 @@ impl Store {
         Ok(GenerateAdmission {
             receipt,
             context,
-            attempt,
         })
         })
     }
