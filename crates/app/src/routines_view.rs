@@ -26,8 +26,8 @@ use gpui_component::{
 use hull_core::{
     CommandId, MissedRunPolicy, NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition,
     OccurrenceId, OccurrenceKey, OccurrenceTiming, PinnedRoutineWork, ProjectId, QueueItemId,
-    Recurrence, RoutineDefinition, RoutineId, RoutineRevision, RunId, Scope, SeatId, TaskId,
-    Timestamp, ValidatedZone, WakeId, format_local_timestamp,
+    Recurrence, RoutineDefinition, RoutineId, RoutineRevision, Scope, SeatId, TaskId, Timestamp,
+    ValidatedZone, WakeId, format_local_timestamp,
 };
 use hull_runtime::WorkSnapshot;
 use hull_runtime::{
@@ -201,7 +201,7 @@ fn declared_result_value(
     last_run: hull_runtime::RoutineLastRun,
     snapshot_project: ProjectId,
     snapshot_task: TaskId,
-    completion: Option<(&str, QueueItemId, RunId)>,
+    completion: Option<(&str, QueueItemId)>,
 ) -> DeclaredResultValue {
     if last_run.project != project
         || last_run.routine != routine
@@ -210,10 +210,10 @@ fn declared_result_value(
     {
         return DeclaredResultValue::BindingMismatch;
     }
-    let Some((result, source_item, source_run)) = completion else {
+    let Some((result, source_item)) = completion else {
         return DeclaredResultValue::NoDeclaration;
     };
-    if source_item != last_run.obligation || source_run != last_run.run {
+    if source_item != last_run.obligation {
         return DeclaredResultValue::DifferentSource;
     }
     let mut chars = result.chars();

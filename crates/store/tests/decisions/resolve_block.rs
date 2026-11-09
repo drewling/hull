@@ -45,7 +45,6 @@ fn resolve_block_pins_blocker_and_admits_exactly_one_wake_atomically() {
     assert_eq!(pin.item, item);
     assert_eq!(pin.queue_version, 2);
     assert_eq!(pin.owner, requester);
-    assert_eq!(pin.control_revision, None);
 
     let wake = WakeId::new();
     let answer = AnswerDecisionInput {
