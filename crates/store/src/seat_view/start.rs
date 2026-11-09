@@ -1,6 +1,6 @@
 use super::{
-    EnsureNativeSeatInput, EnsureNativeSeatReceipt, SeatId, Store, StoreError, TransactionBehavior,
-    create_native_assistant, ensure_project_active, params, parse_id,
+    EnsureNativeSeatInput, SeatId, Store, StoreError, TransactionBehavior, create_native_assistant,
+    ensure_project_active, params, parse_id,
 };
 use rusqlite::OptionalExtension;
 
@@ -15,7 +15,7 @@ impl Store {
     pub fn ensure_native_seat_for_start(
         &self,
         input: EnsureNativeSeatInput,
-    ) -> Result<EnsureNativeSeatReceipt, StoreError> {
+    ) -> Result<SeatId, StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -44,8 +44,8 @@ impl Store {
             if input.explicitly_selected.is_some() && selected.is_none() {
                 return Err(StoreError::LifecycleBlocked);
             }
-            let (seat, created) = if let Some(seat) = selected {
-                (seat, false)
+            let seat = if let Some(seat) = selected {
+                seat
             } else {
                 create_native_assistant(
                     &transaction,
@@ -55,7 +55,7 @@ impl Store {
                 )?
             };
             transaction.commit()?;
-            Ok(EnsureNativeSeatReceipt { seat, created })
+            Ok(seat)
         })
     }
 }
