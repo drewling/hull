@@ -284,8 +284,6 @@ pub enum DomainEvent {
     SeatControlChanged {
         seat: SeatId,
         request: CommandId,
-        /// Human-control lease generation precondition, not run-owner fencing.
-        expected_generation: Option<crate::Generation>,
         control_revision: u64,
         holder: Option<ControlHolderId>,
         outcome: crate::SeatControlOutcome,

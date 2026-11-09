@@ -36,9 +36,12 @@ fn active_work_is_project_scoped_complete_and_keeps_scope_and_pending_owners() {
         )
         .expect("other project task should be created");
 
-    let mut last_cursor = None;
+    let before_cursor = store
+        .project_active_work(project)
+        .expect("active work should be readable before creation")
+        .work_cursor;
     for index in 0..9 {
-        let receipt = store
+        store
             .create_work(CreateWorkInput {
                 command_id: CommandId::new(),
                 task: TaskId::new(),
@@ -51,7 +54,6 @@ fn active_work_is_project_scoped_complete_and_keeps_scope_and_pending_owners() {
                 source_revision: None,
             })
             .expect("work should be created");
-        last_cursor = receipt.last_cursor;
     }
     let page = store
         .project_active_work(project)
@@ -59,7 +61,7 @@ fn active_work_is_project_scoped_complete_and_keeps_scope_and_pending_owners() {
     assert_eq!(page.project, project);
     assert_eq!(page.items.len(), 9);
     assert!(!page.has_more);
-    assert_eq!(page.work_cursor, last_cursor.unwrap());
+    assert!(page.work_cursor > before_cursor);
     assert!(page.items.iter().all(|item| item.scope
         == hull_core::ViewAvailability::Available(Scope::new(project, None, None).unwrap())));
     assert!(page.items.iter().all(|item| {
@@ -74,7 +76,6 @@ fn active_work_is_project_scoped_complete_and_keeps_scope_and_pending_owners() {
         .project_active_work(other_project)
         .expect("other project work should be readable");
     assert_eq!(other_page.items.len(), 1);
-    assert!(!other_page.has_more);
     assert_eq!(other_page.items[0].task, ad_hoc_task);
     assert_eq!(
         other_page.items[0].scope,

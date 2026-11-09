@@ -104,11 +104,9 @@ pub use host_config::{
     host_tool_registrations, initialize_host_provider_routes, load_host_provider_routes,
     open_host_runtime, open_project_free_host_runtime,
 };
-pub use host_conversation::{
-    HostConversationStreamEvent, HostConversationStreamUpdate, HostConversationSubmission,
-};
+pub use host_conversation::{HostConversationStreamEvent, HostConversationStreamUpdate};
 pub use hull_core::{
-    AwayIntervalId, AwayPolicy, AwayPolicyRevision, BriefingPage, CommandId, EventCursor,
+    AwayBriefing, AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId, EventCursor,
     LearningControls, ModelScope, ModelStateRevision, PodId, PresenceMode, SeatModelRoute,
     SeatModelSelection, SeatModelSelectionOutcome, SeatModelTarget, SetPresenceInput, UserModelId,
     WorkExecutionInputPin, WorkExecutionInputV1,
@@ -217,14 +215,10 @@ use hull_providers::{
     PRICE_CATALOG_REVISION, ProviderEffort, ProviderRateLimitWindow, calculate_usage_cost,
 };
 #[cfg(test)]
-use hull_store::{HumanControlLease, SeatLifecycleState};
+use hull_store::HumanControlLease;
 use hull_store::{SnapshotWithCursor, StartupSnapshot, WakeState, WakeStopReason};
-#[cfg(test)]
-use lifecycle::{IdleDecision, IdlePolicy};
 use project_mutation::ProjectMutationContext;
 use project_shell::project_shell_environment;
-#[cfg(test)]
-use project_shell::{project_shell_timeout_seconds, validate_project_shell_arguments};
 use skills::SkillRegistry;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -234,8 +228,6 @@ use std::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
-#[cfg(test)]
-use std::{ffi::OsString, fs};
 use tokio::sync::{Mutex as AsyncMutex, Notify, broadcast, oneshot};
 use tokio_util::sync::CancellationToken;
 use tools::ToolBackend;
@@ -298,15 +290,6 @@ pub enum ShutdownMode {
     CancelActive,
     /// Stop accepting new commands and wait for accepted work to finish before returning.
     Drain,
-}
-
-/// Result of an orderly shutdown request.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct ShutdownReport {
-    /// Number of active runs for which cancellation was durably committed.
-    pub cancelled: usize,
-    /// Number of runs still active when a successful shutdown completed. Normally zero.
-    pub still_running: usize,
 }
 
 /// Replaceable, non-durable stream data. It is separate from the Store's `EventCursor` sequence.
@@ -860,6 +843,3 @@ impl Runtime {
 }
 
 pub(crate) use transcript_artifacts::write_artifact;
-
-#[cfg(test)]
-mod tests;

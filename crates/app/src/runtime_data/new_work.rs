@@ -55,10 +55,6 @@ const PROJECT_PAGE_SIZE: usize = 500;
 const MAX_TITLE_CHARS: usize = 96;
 const MODEL_ROUTE_UNAVAILABLE_MESSAGE: &str = "Choose a model first.";
 
-fn unavailable_model_status(picker: &model_picker::ModelPicker) -> String {
-    unavailable_model_reason(picker.unavailable_reason()).to_owned()
-}
-
 fn unavailable_model_reason(reason: Option<SeatModelUnavailableReason>) -> &'static str {
     match reason {
         Some(SeatModelUnavailableReason::HostRouteSettingsUnavailable) => {
@@ -186,6 +182,7 @@ pub(crate) struct NewWorkComposer {
     shell: gpui::WeakEntity<AppShell>,
     editor: Entity<TextareaState>,
     window_handle: gpui::AnyWindowHandle,
+    focus_group: FocusHandle,
     schedule_focus: FocusHandle,
     routine_focus: FocusHandle,
     focus_handles: ComposerPillFocusHandles,
@@ -439,6 +436,7 @@ impl NewWorkComposer {
             shell,
             editor,
             window_handle: window.window_handle(),
+            focus_group: cx.focus_handle(),
             schedule_focus: cx.focus_handle(),
             routine_focus: cx.focus_handle(),
             focus_handles: ComposerPillFocusHandles {
@@ -761,7 +759,11 @@ impl NewWorkComposer {
             model_choices: model_picker.choices(),
             model_menu_open: model_picker.open,
             model_menu: model_picker.menu.clone(),
-            model_menu_status: model_menu_status(model_picker),
+            model_menu_status: model_picker
+                .error
+                .clone()
+                .or_else(|| model_picker.status.clone())
+                .or_else(|| model_picker.credential_notice.clone()),
             recovery_notice: None,
             error: model_picker.error.clone().or(presentation.error),
             notice: self.status.routine_notice.clone(),
@@ -809,19 +811,11 @@ fn model_status(
     match picker.chip_state() {
         ModelChipState::Loading => None,
         ModelChipState::Unavailable => Some(auto_preview_seat_name.map_or_else(
-            || unavailable_model_status(picker),
+            || unavailable_model_reason(picker.unavailable_reason()).to_owned(),
             auto_unavailable_model_status,
         )),
         ModelChipState::Ready | ModelChipState::Quiet => picker.notice(seat_name),
     }
-}
-
-fn model_menu_status(picker: &model_picker::ModelPicker) -> Option<String> {
-    picker
-        .error
-        .clone()
-        .or_else(|| picker.status.clone())
-        .or_else(|| picker.credential_notice.clone())
 }
 
 impl Render for NewWorkComposer {
@@ -834,6 +828,8 @@ impl Render for NewWorkComposer {
             false,
         );
         let (header, pill) = self.composer_pill(&theme, cx).split_title(window, &theme);
+        let focus_group = self.focus_group.clone();
+        let close_focus = self.focus_handles.close.clone();
         let viewport = window.viewport_size();
         div()
             .absolute()
@@ -860,6 +856,24 @@ impl Render for NewWorkComposer {
                     .flex()
                     .flex_col()
                     .min_h(px(spacing::NONE))
+                    .track_focus(&self.focus_group)
+                    .tab_group()
+                    .tab_stop(false)
+                    .capture_key_down(move |event, window, cx| {
+                        if event.keystroke.key.eq_ignore_ascii_case("tab")
+                            && close_focus.is_focused(window)
+                        {
+                            window.prevent_default();
+                            crate::focus_trap::cycle_focus_within(
+                                &focus_group,
+                                &close_focus,
+                                event.keystroke.modifiers.shift,
+                                window,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }
+                    })
                     .on_mouse_down(MouseButton::Left, |_, _, cx: &mut gpui::App| {
                         cx.stop_propagation();
                     })
@@ -1521,7 +1535,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn shift_tab_from_the_textarea_reaches_close(test_cx: &mut gpui::TestAppContext) {
+    fn shift_tab_reaches_external_close_and_tab_returns_to_editor(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
         test_cx.update(gpui_kit::init);
         test_cx.update(|cx| cx.set_global(KeymapState::default()));
         let (_root, _executor, data) = close_test_data();
@@ -1540,6 +1556,12 @@ mod tests {
         window.update(|window, cx| {
             assert_eq!(window.focused(cx).as_ref(), Some(&close_focus));
             assert!(!editor_focus.contains_focused(window, cx));
+        });
+
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            assert!(editor_focus.contains_focused(window, cx));
+            assert_ne!(window.focused(cx).as_ref(), Some(&close_focus));
         });
     }
 
