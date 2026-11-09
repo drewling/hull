@@ -127,30 +127,6 @@ fn project_event_decision_changes(
         .collect()
 }
 
-fn project_event_changes_mission_usage(
-    project: ProjectId,
-    mission: hull_core::MissionId,
-    events: &[hull_core::EventEnvelope],
-) -> bool {
-    events.iter().any(|envelope| {
-        let matches_mission_scope = envelope.scope.project() == Some(project)
-            && envelope
-                .scope
-                .project_scope()
-                .is_some_and(|scope| scope.mission() == Some(mission));
-        match &envelope.event {
-            hull_core::DomainEvent::UsageRecorded { usage, .. } => {
-                usage.scope.project() == project && usage.scope.mission() == Some(mission)
-            }
-            hull_core::DomainEvent::AttemptTransitioned {
-                state: hull_core::AttemptState::Running,
-                ..
-            } => matches_mission_scope,
-            _ => false,
-        }
-    })
-}
-
 impl AppShell {
     pub(super) fn request_project_home_load(&mut self, cx: &mut Context<Self>) {
         self.request_project_home_load_inner(false, cx);
@@ -451,7 +427,24 @@ impl AppShell {
         let Some(mission) = scope.mission() else {
             return;
         };
-        if project_event_changes_mission_usage(project, mission, events) {
+        let mission_usage_changed = events.iter().any(|envelope| {
+            let matches_mission_scope = envelope.scope.project() == Some(project)
+                && envelope
+                    .scope
+                    .project_scope()
+                    .is_some_and(|scope| scope.mission() == Some(mission));
+            match &envelope.event {
+                hull_core::DomainEvent::UsageRecorded { usage, .. } => {
+                    usage.scope.project() == project && usage.scope.mission() == Some(mission)
+                }
+                hull_core::DomainEvent::AttemptTransitioned {
+                    state: hull_core::AttemptState::Running,
+                    ..
+                } => matches_mission_scope,
+                _ => false,
+            }
+        });
+        if mission_usage_changed {
             self.refresh_selected_mission_usage(cx);
         }
     }
