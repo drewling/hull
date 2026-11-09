@@ -36,10 +36,7 @@ async fn acquired_control_keeps_seat_awake_until_handback() {
         )
         .await
         .unwrap();
-    assert_eq!(acquisition.status.outcome, SeatControlOutcome::Acquired);
-    let lease = acquisition
-        .lease
-        .expect("acquired control returns its lease");
+    assert_eq!(acquisition.outcome, SeatControlOutcome::Acquired);
 
     let now = Timestamp::from_utc(chrono::Utc::now());
     let source_revision = SourceRevision::new(
@@ -66,7 +63,15 @@ async fn acquired_control_keeps_seat_awake_until_handback() {
     assert_eq!(blocked, lifecycle::IdleDecision::Awake);
 
     runtime
-        .handback_seat_control(CommandId::new(), &lease, Actor::User)
+        .handback_seat_control(
+            CommandId::new(),
+            project,
+            seat,
+            request,
+            acquisition.control_revision,
+            holder,
+            Actor::User,
+        )
         .await
         .unwrap();
     let dormant = runtime
