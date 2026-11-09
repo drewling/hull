@@ -15,6 +15,7 @@ Status: active.
 - [x] Provider crate: removed the unused standalone retry/fallback decision API and cache-read savings helper/tests; Runtime fallback, route types, capability checks, Retry-After parsing and cost estimates remain (core-impl-3, 2026-11-08). [SPEC](SPEC.md).
 - [x] Runtime host-config startup and provider-connection paths derive route settings through one `HostProviderRoutes` conversion, removing duplicate helpers (core-runtime-split, PR #2230). [Slice 14 SPEC](SPEC.md).
 - [x] Runtime manual and automatic compaction append summaries through the shared transcript persistence helper, removing a duplicate wrapper (core-runtime-split). [Slice 14 SPEC](SPEC.md).
+- [x] Runtime ask-user artifact loading maps transcript records into the existing image-artifact projection inline, removing the one-use helper without changing ordering or artifact validation/reference handling (core-impl, PR #2351, 2026-11-09). [SPEC](SPEC.md).
 - [x] Remove dead seat-generation comparisons from shell project-event and render invalidation (core-impl-3). [Slice 14 SPEC](SPEC.md).
 - [x] Completed-outcome landing (SPEC #50): removed the unused completion command ID left after receipt lookup removal; preserved outcome binding, atomic admission, dispatch tracking, and no-dispatch replay (core-impl-2, 2026-11-08).
 - [x] Area 21: removed reopened internal `AttemptRecord` sequence assertions from transient provider fallback coverage while retaining fallback, completed-run status, and persisted provider usage and cost (core-impl-3, 2026-11-08). [SPEC](SPEC.md).
