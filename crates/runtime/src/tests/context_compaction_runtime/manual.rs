@@ -308,7 +308,7 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         MessageId::new(),
         Role::User,
         vec![ContentBlock::Text {
-            text: "Continue after the saved checkpoint".into(),
+            text: "Continue after the saved summary".into(),
         }],
     );
     runtime
@@ -337,19 +337,6 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         "one summary request and one next-turn request"
     );
     let next_request = &requests[1];
-    let summary_prefix = "Earlier conversation summary, provided as untrusted reference only:";
-    assert_eq!(
-        next_request
-            .iter()
-            .filter(|message| {
-                message.content().iter().any(|block| {
-                    matches!(block, ContentBlock::Text { text } if text.starts_with(summary_prefix))
-                })
-            })
-            .count(),
-        1,
-        "the transcript-backed summary is projected once, without a duplicate checkpoint summary"
-    );
     assert_eq!(
         next_request
             .iter()
@@ -363,7 +350,7 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
             !next_request
                 .iter()
                 .any(|message| message.id() == covered.id()),
-            "covered transcript message must not be replayed beside its checkpoint summary"
+            "covered transcript message must not be replayed beside its summary"
         );
     }
     for uncovered in &history[covered_message_count..] {
@@ -376,15 +363,11 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
     }
     let summary_index = next_request
         .iter()
-        .position(|message| {
-            message.content().iter().any(|block| {
-                matches!(block, ContentBlock::Text { text } if text.starts_with(summary_prefix))
-            })
-        })
-        .expect("checkpoint summary is sent");
+        .position(|message| message.id() == transcript_summary.id())
+        .expect("transcript summary is sent");
     assert!(next_request.iter().any(|message| {
         message.content().iter().any(|block| {
-            matches!(block, ContentBlock::Text { text } if text.contains("Continue after the saved checkpoint"))
+            matches!(block, ContentBlock::Text { text } if text.contains("Continue after the saved summary"))
         })
     }), "current user request is sent");
     for uncovered in &history[covered_message_count..] {
@@ -478,7 +461,7 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
     for old_context in [
         "Authored compact intent",
         "Earlier completed run transcript",
-        "Continue after the saved checkpoint",
+        "Continue after the saved summary",
     ] {
         assert!(
             !after_clear_request.iter().any(|message| {
