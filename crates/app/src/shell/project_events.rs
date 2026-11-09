@@ -695,7 +695,7 @@ mod tests {
         DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
         DecisionResponseKind, DecisionRevision, DecisionRouteHop, DecisionSnapshot, DecisionState,
         DecisionUrgency, DomainEvent, EventCursor, EventEnvelope, EventId, Generation,
-        JournalScope, OwnerFence, ProjectId, RunId, Scope, SeatId, Timestamp,
+        JournalScope, OwnerFence, ProjectId, Scope, SeatId, Timestamp,
     };
     use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode, Store};
     use std::{
