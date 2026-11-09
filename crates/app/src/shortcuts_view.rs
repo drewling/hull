@@ -105,11 +105,6 @@ impl ShortcutsView {
         cx.notify();
     }
 
-    #[cfg(test)]
-    pub(crate) fn chip_focus_handle(&self, id: ActionId) -> Option<FocusHandle> {
-        self.chip_focus.get(&id).cloned()
-    }
-
     pub(crate) fn focus_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.filter
             .update(cx, |input, cx| input.focus_handle(cx).focus(window, cx));
