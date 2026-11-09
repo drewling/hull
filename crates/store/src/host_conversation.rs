@@ -1,10 +1,8 @@
 use crate::{Store, StoreError};
 use hull_core::CommandId;
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 pub const MAX_HOST_CONVERSATION_TEXT_BYTES: usize = 64 * 1024;
-
-type PersistedAdmission = (String, Option<String>, String, Option<String>);
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct HostConversationDraft {
@@ -91,17 +89,14 @@ impl Store {
     /// Converts any turn left pending by a process exit into an explicit uncertain outcome.
     ///
     /// # Errors
-    /// Returns an error if Store access or the recovery transaction fails.
-    pub fn recover_pending_host_conversation_turns(&self) -> Result<usize, StoreError> {
+    /// Returns an error if Store access or the recovery update fails.
+    pub fn recover_pending_host_conversation_turns(&self) -> Result<(), StoreError> {
         self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let recovered = transaction.execute(
+            connection.execute(
                 "UPDATE host_conversation_turns SET state='uncertain' WHERE state='pending'",
                 [],
             )?;
-            transaction.commit()?;
-            Ok(recovered)
+            Ok(())
         })
     }
 
@@ -119,25 +114,10 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let prior: Option<PersistedAdmission> = transaction
-                .query_row(
-                    "SELECT user_text,assistant_text,state,failure
-                           FROM host_conversation_turns WHERE command_id=?1",
-                    [command_id.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-                )
-                .optional()?;
-            if let Some((prior_text, assistant_text, state, failure)) = prior {
-                if prior_text != user_text {
+            if let Some(turn) = load_turn(&transaction, command_id)? {
+                if turn.user_text != user_text {
                     return Err(StoreError::CommandPayloadConflict);
                 }
-                let turn = HostConversationTurn {
-                    command_id,
-                    user_text: prior_text,
-                    assistant_text,
-                    state: parse_state(&state)?,
-                    failure,
-                };
                 transaction.commit()?;
                 return Ok((turn, false));
             }
@@ -185,25 +165,10 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let prior: Option<PersistedAdmission> = transaction
-                .query_row(
-                    "SELECT user_text,assistant_text,state,failure
-                           FROM host_conversation_turns WHERE command_id=?1",
-                    [command_id.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-                )
-                .optional()?;
-            if let Some((prior_text, assistant_text, state, prior_failure)) = prior {
-                if prior_text != user_text {
+            if let Some(turn) = load_turn(&transaction, command_id)? {
+                if turn.user_text != user_text {
                     return Err(StoreError::CommandPayloadConflict);
                 }
-                let turn = HostConversationTurn {
-                    command_id,
-                    user_text: prior_text,
-                    assistant_text,
-                    state: parse_state(&state)?,
-                    failure: prior_failure,
-                };
                 transaction.commit()?;
                 return Ok(HostConversationTurnRecovery::Existing(turn));
             }
@@ -247,18 +212,10 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let prior: Option<(String, Option<String>, String, Option<String>)> = transaction
-                .query_row(
-                    "SELECT user_text,assistant_text,state,failure
-                       FROM host_conversation_turns WHERE command_id=?1",
-                    [command_id.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-                )
-                .optional()?;
-            let Some((user_text, prior_assistant, state, failure)) = prior else {
+            let Some(prior) = load_turn(&transaction, command_id)? else {
                 return Err(StoreError::InvalidTransition);
             };
-            match parse_state(&state)? {
+            match prior.state {
                 HostConversationTurnState::Pending => {
                     transaction.execute(
                         "UPDATE host_conversation_turns
@@ -268,16 +225,16 @@ impl Store {
                     )?;
                 }
                 HostConversationTurnState::Completed
-                    if prior_assistant.as_deref() == Some(assistant_text.as_str()) => {}
+                    if prior.assistant_text.as_deref() == Some(assistant_text.as_str()) => {}
                 _ => return Err(StoreError::InvalidTransition),
             }
             transaction.commit()?;
             Ok(HostConversationTurn {
                 command_id,
-                user_text,
+                user_text: prior.user_text,
                 assistant_text: Some(assistant_text),
                 state: HostConversationTurnState::Completed,
-                failure,
+                failure: prior.failure,
             })
         })
     }
@@ -295,18 +252,10 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let prior: Option<(String, Option<String>, String, Option<String>)> = transaction
-                .query_row(
-                    "SELECT user_text,assistant_text,state,failure
-                       FROM host_conversation_turns WHERE command_id=?1",
-                    [command_id.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-                )
-                .optional()?;
-            let Some((user_text, assistant_text, state, prior_failure)) = prior else {
+            let Some(prior) = load_turn(&transaction, command_id)? else {
                 return Err(StoreError::InvalidTransition);
             };
-            match parse_state(&state)? {
+            match prior.state {
                 HostConversationTurnState::Pending => {
                     transaction.execute(
                         "UPDATE host_conversation_turns SET state='failed',failure=?2
@@ -315,35 +264,35 @@ impl Store {
                     )?;
                 }
                 HostConversationTurnState::Failed
-                    if prior_failure.as_deref() == Some(failure.as_str()) => {}
+                    if prior.failure.as_deref() == Some(failure.as_str()) => {}
                 _ => return Err(StoreError::InvalidTransition),
             }
             transaction.commit()?;
             Ok(HostConversationTurn {
                 command_id,
-                user_text,
-                assistant_text,
+                user_text: prior.user_text,
+                assistant_text: prior.assistant_text,
                 state: HostConversationTurnState::Failed,
                 failure: Some(failure),
             })
         })
     }
 
-    /// Marks provider work as uncertain after restart; it is never silently replayed.
+    /// Marks a pending provider turn uncertain and returns its persisted state.
     ///
     /// # Errors
-    /// Returns an error if Store access or the update fails.
+    /// Returns an error if Store access or the update fails, or the turn does not exist.
     pub fn mark_host_conversation_turn_uncertain(
         &self,
         command_id: CommandId,
-    ) -> Result<(), StoreError> {
+    ) -> Result<HostConversationTurn, StoreError> {
         self.with_connection(|connection| {
             connection.execute(
                 "UPDATE host_conversation_turns SET state='uncertain'
                   WHERE command_id=?1 AND state='pending'",
                 [command_id.to_string()],
             )?;
-            Ok(())
+            load_turn(connection, command_id)?.ok_or(StoreError::InvalidTransition)
         })
     }
 
@@ -379,6 +328,32 @@ impl Store {
             .collect()
         })
     }
+}
+
+fn load_turn(
+    connection: &Connection,
+    command_id: CommandId,
+) -> Result<Option<HostConversationTurn>, StoreError> {
+    let prior: Option<(String, Option<String>, String, Option<String>)> = connection
+        .query_row(
+            "SELECT user_text,assistant_text,state,failure
+                   FROM host_conversation_turns WHERE command_id=?1",
+            [command_id.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()?;
+
+    prior
+        .map(|(user_text, assistant_text, state, failure)| {
+            Ok(HostConversationTurn {
+                command_id,
+                user_text,
+                assistant_text,
+                state: parse_state(&state)?,
+                failure,
+            })
+        })
+        .transpose()
 }
 
 fn validate_text(value: &str) -> Result<String, StoreError> {
@@ -454,10 +429,7 @@ mod tests {
         drop(store);
 
         let reopened = Store::open(&path).expect("reopen Store");
-        assert_eq!(
-            reopened.recover_pending_host_conversation_turns().unwrap(),
-            1
-        );
+        reopened.recover_pending_host_conversation_turns().unwrap();
         let (replayed, is_new) = reopened
             .begin_host_conversation_turn(command_id, "Hello Hull")
             .expect("replay same command");
@@ -555,14 +527,8 @@ mod tests {
         store
             .begin_host_conversation_turn(uncertain_id, "uncertain")
             .unwrap();
-        store
-            .mark_host_conversation_turn_uncertain(uncertain_id)
-            .unwrap();
         let uncertain = store
-            .host_conversation_history()
-            .unwrap()
-            .into_iter()
-            .find(|turn| turn.command_id == uncertain_id)
+            .mark_host_conversation_turn_uncertain(uncertain_id)
             .unwrap();
 
         for expected in [pending, completed, failed, uncertain] {

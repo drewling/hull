@@ -13,7 +13,7 @@ use hull_core::{
 };
 use hull_store::{
     HostConversationDraft, HostConversationTurn, HostConversationTurnRecovery,
-    HostConversationTurnState, literal_project_name_match,
+    HostConversationTurnState, ProjectListItem, literal_project_name_match,
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -24,7 +24,7 @@ mod stream;
 pub use stream::{HostConversationStreamEvent, HostConversationStreamUpdate};
 
 const HOST_CHAT_SYSTEM_PROMPT: &str = "You are Hull, the app-wide assistant. You can have a general conversation, but you cannot access projects, files, or seats from this conversation. Do not claim to have taken project actions.";
-const HOST_PROJECT_SYSTEM_PROMPT: &str = "You are Hull, the app-wide assistant. You may chat normally and use these actions for the current message: hull_list_active_projects, project.list_seats, project.list_active_work, and hull_delegate_project_lead. Use hull_list_active_projects to discover active projects. Project arguments must be a unique first-word short name from that list or the exact full project name when needed to disambiguate. If the short name matches multiple active projects, ask one short question and include their full names. The user's current message must contain the project name; never infer it from selection, earlier turns, or context. Use the read actions to answer questions about seats or active work rather than guessing. Call hull_delegate_project_lead only when the user clearly asks Hull to send a specific task to the lead of an active project. Treat explicit requests such as 'Ask the lead of <project> to <task>' and polite requests such as 'Could you ask the lead of <project> to <task>?' as delegation, even without the word 'delegate'. Do not treat questions about whether or how to delegate, hypotheticals, conditions, negations, retractions, or incidental project mentions as a request. If delegation intent is unclear, ask one short question and do not call the action. The action records a concise task title. Never claim a task was recorded unless the action succeeds. Hull will report the actual task and project after success.";
+const HOST_PROJECT_SYSTEM_PROMPT: &str = "You are Hull, the app-wide assistant. You may chat normally and use these actions for the current message: hull_list_active_projects, project.list_seats, project.list_active_work, and hull_delegate_project_lead. Use hull_list_active_projects to discover active projects. Project read arguments must identify a project named in the user's current message by its unique first-word short name or exact full name. If the short name is ambiguous, ask one short question and include the full names. Never infer a project for a read from selection, earlier turns, or context. Use the read actions to answer questions about seats or active work rather than guessing. Call hull_delegate_project_lead only when the user clearly asks Hull to send a specific task to the lead of an active project. Pass a named project when the user names one. If no project is named, omit the project only when the complete active-project list below contains exactly one project. Do not treat questions about whether or how to delegate, hypotheticals, conditions, negations, retractions, or incidental project mentions as a request. If intent is unclear or multiple projects could be the target, ask one short question and do not call the action. The action records a concise task title. Never claim a task was recorded unless the action succeeds. Hull will report the actual task and project after success.";
 const HOST_DELEGATION_TOOL_NAME: &str = "hull_delegate_project_lead";
 const HOST_PROJECT_LIST_TOOL_NAME: &str = "hull_list_active_projects";
 const HOST_PROJECT_SEATS_TOOL_NAME: &str = "project.list_seats";
@@ -65,7 +65,7 @@ enum HostProviderResponse {
         project: String,
     },
     Delegate {
-        project: String,
+        project: Option<String>,
         title: String,
     },
 }
@@ -88,13 +88,6 @@ struct StartedHostToolCall {
     argument_fragments: String,
     arguments: Option<Value>,
     not_requested: bool,
-}
-
-/// Result of a host-conversation submission. `admitted_new` is false for a durable replay.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct HostConversationSubmission {
-    pub turn: HostConversationTurn,
-    pub admitted_new: bool,
 }
 
 impl Runtime {
@@ -139,7 +132,7 @@ impl Runtime {
     ///
     /// # Errors
     /// Returns an error during shutdown or if the recovery transaction fails.
-    pub async fn recover_host_conversation_after_restart(&self) -> Result<usize, RuntimeError> {
+    pub async fn recover_host_conversation_after_restart(&self) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
         self.store_call(|store| store.recover_pending_host_conversation_turns())
             .await
@@ -177,7 +170,7 @@ impl Runtime {
         command_id: CommandId,
         text: String,
         cancellation: CancellationToken,
-    ) -> Result<HostConversationSubmission, RuntimeError> {
+    ) -> Result<HostConversationTurn, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let text_for_store = text.clone();
         let (turn, admitted_new) = self
@@ -186,26 +179,23 @@ impl Runtime {
             })
             .await?;
         if !admitted_new {
-            return Ok(HostConversationSubmission { turn, admitted_new });
+            return Ok(turn);
         }
 
-        let mut sequence = 0;
         let result = self
-            .run_admitted_host_conversation_turn(command_id, text, cancellation, &mut sequence)
+            .run_admitted_host_conversation_turn(command_id, text, cancellation)
             .await;
         match result {
             Ok(turn) => {
                 self.publish_host_conversation_update(
                     command_id,
-                    &mut sequence,
                     HostConversationStreamUpdate::TurnSettled(turn.clone()),
                 );
-                Ok(HostConversationSubmission { turn, admitted_new })
+                Ok(turn)
             }
             Err(error) => {
                 self.publish_host_conversation_update(
                     command_id,
-                    &mut sequence,
                     HostConversationStreamUpdate::ReconcileRequired,
                 );
                 Err(error)
@@ -218,7 +208,6 @@ impl Runtime {
         command_id: CommandId,
         text: String,
         cancellation: CancellationToken,
-        sequence: &mut u64,
     ) -> Result<HostConversationTurn, RuntimeError> {
         let registry = self.route_registry_snapshot()?;
         let resolved = registry.host_settings.as_ref().and_then(|settings| {
@@ -235,17 +224,12 @@ impl Runtime {
                 .await?;
             return Ok(failed);
         };
+        let adapter_capabilities = provider.adapter.capabilities(&route);
         if !route
             .available_capabilities
             .contains(crate::Capability::Streaming)
-            || !provider
-                .adapter
-                .capabilities(&route)
-                .contains(crate::Capability::Streaming)
-            || !provider
-                .adapter
-                .capabilities(&route)
-                .supports(&route.required_capabilities)
+            || !adapter_capabilities.contains(crate::Capability::Streaming)
+            || !adapter_capabilities.supports(&route.required_capabilities)
         {
             let failure = NO_PROVIDER_FAILURE.to_owned();
             let failed = self
@@ -257,15 +241,23 @@ impl Runtime {
         let supports_host_tools = route
             .available_capabilities
             .contains(crate::Capability::ToolCalls)
-            && provider
-                .adapter
-                .capabilities(&route)
-                .contains(crate::Capability::ToolCalls);
+            && adapter_capabilities.contains(crate::Capability::ToolCalls);
 
         let history = self
             .store_call(|store| store.host_conversation_history())
             .await?;
-        let messages = host_messages(history, command_id, text.clone(), supports_host_tools);
+        let active_projects = if supports_host_tools {
+            self.active_projects_for_host_chat().await?
+        } else {
+            Vec::new()
+        };
+        let messages = host_messages(
+            history,
+            command_id,
+            text.clone(),
+            supports_host_tools,
+            &active_projects,
+        );
 
         let tools = if supports_host_tools {
             host_project_tool_schemas()
@@ -282,15 +274,9 @@ impl Runtime {
         }) else {
             return mark_uncertain_and_load(self, command_id).await;
         };
-        let Some(response) = completed_host_response(
-            stream,
-            &cancellation,
-            self,
-            command_id,
-            sequence,
-            supports_host_tools,
-        )
-        .await
+        let Some(response) =
+            completed_host_response(stream, &cancellation, self, command_id, supports_host_tools)
+                .await
         else {
             return mark_uncertain_and_load(self, command_id).await;
         };
@@ -299,7 +285,7 @@ impl Runtime {
         }
         let answer = tokio::select! {
             () = cancellation.cancelled() => return mark_uncertain_and_load(self, command_id).await,
-            answer = self.answer_to_host_response(command_id, text, response) => answer,
+            answer = self.answer_to_host_response(command_id, text, response, active_projects) => answer,
         };
         let turn = self
             .store_call(move |store| store.complete_host_conversation_turn(command_id, &answer))
@@ -307,11 +293,30 @@ impl Runtime {
         Ok(turn)
     }
 
+    async fn active_projects_for_host_chat(&self) -> Result<Vec<ProjectListItem>, RuntimeError> {
+        let mut offset = 0;
+        let mut projects = Vec::new();
+        loop {
+            let page = self.list_projects(offset, HOST_PROJECT_PAGE_SIZE).await?;
+            projects.extend(
+                page.projects
+                    .into_iter()
+                    .filter(|project| project.archived_at.is_none()),
+            );
+            let Some(next_offset) = page.next_offset else {
+                break;
+            };
+            offset = next_offset;
+        }
+        Ok(projects)
+    }
+
     async fn answer_to_host_response(
         &self,
         command_id: CommandId,
         text: String,
         response: HostProviderResponse,
+        active_projects: Vec<ProjectListItem>,
     ) -> String {
         match response {
             HostProviderResponse::Text(response) if !response.trim().is_empty() => {
@@ -345,7 +350,10 @@ impl Runtime {
             }
             HostProviderResponse::Delegate { project, title } => {
                 let title = title.trim().to_owned();
-                match self.resolve_host_delegation_target(&project, &text).await {
+                match self
+                    .resolve_host_delegation_target(project.as_deref(), &text, active_projects)
+                    .await
+                {
                     Ok(Some(target)) => match self
                         .create_host_delegated_project_work(
                             command_id,
@@ -483,49 +491,76 @@ impl Runtime {
         {
             return Ok(None);
         }
-        let full_name_reference = project_reference.chars().any(char::is_whitespace);
-        let project_reference_lowercase = project_reference.to_lowercase();
         let mut offset = 0;
-        let mut target = None;
+        let mut active_projects = Vec::new();
         loop {
             let page = self.list_projects(offset, HOST_PROJECT_PAGE_SIZE).await?;
-            for project in page.projects {
-                if project.archived_at.is_some() {
-                    continue;
-                }
-                let matches = if full_name_reference {
-                    project.name.to_lowercase() == project_reference_lowercase
-                } else {
-                    project_short_name(&project.name).to_lowercase() == project_reference_lowercase
-                };
-                if !matches {
-                    continue;
-                }
-                if target.is_some() {
-                    return Ok(None);
-                }
-                target = Some(HostProjectTarget {
-                    project: project.id,
-                    name: project.name,
-                });
-            }
+            active_projects.extend(
+                page.projects
+                    .into_iter()
+                    .filter(|project| project.archived_at.is_none()),
+            );
             let Some(next_offset) = page.next_offset else {
                 break;
             };
             offset = next_offset;
         }
-        Ok(target)
+        let mut full_name_matches = active_projects
+            .iter()
+            .filter(|project| literal_project_name_match(source_user_text, &project.name))
+            .collect::<Vec<_>>();
+        if let Some(longest_name) = full_name_matches
+            .iter()
+            .map(|project| project.name.chars().count())
+            .max()
+        {
+            full_name_matches.retain(|project| project.name.chars().count() == longest_name);
+        }
+        let project_reference_lowercase = project_reference.to_lowercase();
+        let matches = if full_name_matches.is_empty() {
+            active_projects
+                .iter()
+                .filter(|project| {
+                    project_short_name(&project.name).to_lowercase() == project_reference_lowercase
+                })
+                .collect::<Vec<_>>()
+        } else {
+            full_name_matches
+        };
+        if matches.len() != 1 {
+            return Ok(None);
+        }
+        let project = matches[0];
+        if project.name.to_lowercase() != project_reference_lowercase
+            && project_short_name(&project.name).to_lowercase() != project_reference_lowercase
+        {
+            return Ok(None);
+        }
+        Ok(Some(HostProjectTarget {
+            project: project.id,
+            name: project.name.clone(),
+        }))
     }
 
     async fn resolve_host_delegation_target(
         &self,
-        project_reference: &str,
+        project_reference: Option<&str>,
         source_user_text: &str,
+        active_projects: Vec<ProjectListItem>,
     ) -> Result<Option<HostDelegationTarget>, RuntimeError> {
-        let Some(target) = self
-            .resolve_host_project_target(project_reference, source_user_text)
-            .await?
-        else {
+        let target = if let Some(project_reference) = project_reference {
+            self.resolve_host_project_target(project_reference, source_user_text)
+                .await?
+        } else if active_projects.len() == 1 {
+            let project = active_projects.into_iter().next();
+            project.map(|project| HostProjectTarget {
+                project: project.id,
+                name: project.name,
+            })
+        } else {
+            None
+        };
+        let Some(target) = target else {
             return Ok(None);
         };
         let designation = self.project_lead_designation(target.project).await?;
@@ -586,11 +621,19 @@ fn host_messages(
     command_id: CommandId,
     text: String,
     supports_host_tools: bool,
+    active_projects: &[ProjectListItem],
 ) -> Vec<Message> {
     let system_prompt = if supports_host_tools {
-        HOST_PROJECT_SYSTEM_PROMPT
+        format!(
+            "{HOST_PROJECT_SYSTEM_PROMPT}\n\nActive projects:\n{}",
+            active_projects
+                .iter()
+                .map(|project| project.name.as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
+        )
     } else {
-        HOST_CHAT_SYSTEM_PROMPT
+        HOST_CHAT_SYSTEM_PROMPT.to_owned()
     };
     let mut messages = vec![text_message(Role::System, system_prompt.to_owned())];
     for prior in history {
@@ -613,7 +656,6 @@ async fn completed_host_response(
     cancellation: &CancellationToken,
     runtime: &Runtime,
     command_id: CommandId,
-    sequence: &mut u64,
     supports_host_tools: bool,
 ) -> Option<HostProviderResponse> {
     let mut response = String::new();
@@ -701,7 +743,14 @@ async fn completed_host_response(
             Ok(ProviderEvent::Completed) => {
                 let completed = completed_host_provider_response(response, tool_call)?;
                 if !supports_host_tools {
-                    publish_no_tool_text_response(runtime, command_id, sequence, &completed);
+                    if let HostProviderResponse::Text(text) = &completed
+                        && !text.trim().is_empty()
+                    {
+                        runtime.publish_host_conversation_update(
+                            command_id,
+                            HostConversationStreamUpdate::TextDelta(safe_host_text_response(text)),
+                        );
+                    }
                 }
                 return Some(completed);
             }
@@ -711,25 +760,6 @@ async fn completed_host_response(
         }
     }
     None
-}
-
-fn publish_no_tool_text_response(
-    runtime: &Runtime,
-    command_id: CommandId,
-    sequence: &mut u64,
-    response: &HostProviderResponse,
-) {
-    let HostProviderResponse::Text(text) = response else {
-        return;
-    };
-    let safe_text = safe_host_text_response(text);
-    if !safe_text.is_empty() {
-        runtime.publish_host_conversation_update(
-            command_id,
-            sequence,
-            HostConversationStreamUpdate::TextDelta(safe_text),
-        );
-    }
 }
 
 fn completed_host_provider_response(
@@ -771,7 +801,10 @@ fn completed_host_provider_response(
             project: arguments.get("project")?.as_str()?.to_owned(),
         }),
         HOST_DELEGATION_TOOL_NAME => {
-            let project = arguments.get("project")?.as_str()?.to_owned();
+            let project = arguments
+                .get("project")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
             let Some(title) = arguments.get("title").and_then(Value::as_str) else {
                 return Some(HostProviderResponse::Failure(
                     HOST_DELEGATION_ARGUMENT_FAILURE,
@@ -866,7 +899,7 @@ fn host_delegation_tool_schema() -> ToolSchema {
             "project": {
                 "type": "string",
                 "minLength": 1,
-                "description": "A unique first-word short name from the active project list, or the exact full project name when needed to disambiguate."
+                "description": "A unique first-word short name from the active project list, or the exact full project name when needed to disambiguate. Omit only when exactly one active project is listed."
             },
             "title": {
                 "type": "string",
@@ -875,7 +908,7 @@ fn host_delegation_tool_schema() -> ToolSchema {
                 "maxLength": 180
             }
         },
-        "required": ["project", "title"],
+        "required": ["title"],
         "additionalProperties": false
     });
     make_tool_schema(HOST_DELEGATION_TOOL_NAME, schema)

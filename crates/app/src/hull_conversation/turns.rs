@@ -74,35 +74,31 @@ impl HullConversationView {
         if self.streaming_command != Some(command) || self.stream_generation != generation {
             return StreamDisposition::Continue;
         }
-        let snapshot = StreamSnapshot {
-            command,
-            generation,
-            last_sequence: self.stream_sequence,
-            reconciling: self.stream_reconciling.contains(&command),
-        };
-        let (snapshot, action) = reduce_event(snapshot, self.stream_generation, event);
-        self.stream_sequence = snapshot.last_sequence;
-        if snapshot.reconciling {
-            self.stream_reconciling.insert(command);
-        }
-        match action {
-            StreamAction::Ignore => StreamDisposition::Continue,
-            StreamAction::Append(text) => {
-                self.streaming_text.push_str(&text);
-                self.refresh_turn_row(command);
-                cx.notify();
-                StreamDisposition::Continue
-            }
-            StreamAction::Settle(turn) => {
+
+        match event.update {
+            HostConversationStreamUpdate::TurnSettled(turn) if turn.command_id == command => {
                 self.accept_settled_turn(command, turn, cx);
                 cx.notify();
                 StreamDisposition::Settled
             }
-            StreamAction::Reconcile => {
+            HostConversationStreamUpdate::TurnSettled(_) => StreamDisposition::Continue,
+            HostConversationStreamUpdate::ReconcileRequired => {
+                self.stream_reconciling = Some(command);
                 self.streaming_text.clear();
                 self.refresh_turn_row(command);
                 cx.notify();
                 StreamDisposition::Reconcile
+            }
+            HostConversationStreamUpdate::TextDelta(_)
+                if self.stream_reconciling == Some(command) =>
+            {
+                StreamDisposition::Continue
+            }
+            HostConversationStreamUpdate::TextDelta(text) => {
+                self.streaming_text.push_str(&text);
+                self.refresh_turn_row(command);
+                cx.notify();
+                StreamDisposition::Continue
             }
         }
     }
@@ -116,17 +112,18 @@ impl HullConversationView {
         if turn.command_id != command {
             return;
         }
-        if turn.state == HostConversationTurnState::Completed {
+        let completed = turn.state == HostConversationTurnState::Completed;
+        if completed {
             self.apply_completed_turn_effects(command);
-        }
-        if turn.state == HostConversationTurnState::Completed {
             self.submitted_draft = None;
             self.local_errors.remove(&command);
         }
         self.send_completed_for = None;
-        self.stream_reconciling.remove(&command);
+        if self.stream_reconciling == Some(command) {
+            self.stream_reconciling = None;
+        }
         self.stream_unavailable.remove(&command);
-        if turn.state == HostConversationTurnState::Completed {
+        if completed {
             self.partial_text.remove(&command);
         } else if !self.streaming_text.is_empty() {
             self.partial_text
@@ -138,7 +135,6 @@ impl HullConversationView {
                 state.set_response_active(false);
             }
             self.streaming_command = None;
-            self.stream_sequence = 0;
             self.stop_requested_for = None;
             self.stop_failure_for = None;
         }
@@ -266,7 +262,12 @@ impl HullConversationView {
                 self.apply_history_action(command, generation, HistoryAction::Replace(turn), cx)
             }
             HostConversationTurnRecovery::Existing(turn) => {
-                self.apply_history_action(command, generation, reduce_history(Ok(Some(turn))), cx)
+                let action = if turn.state == HostConversationTurnState::Pending {
+                    HistoryAction::Poll(turn)
+                } else {
+                    HistoryAction::Replace(turn)
+                };
+                self.apply_history_action(command, generation, action, cx)
             }
         }
     }
@@ -359,7 +360,7 @@ impl HullConversationView {
 
     pub(super) fn apply_submission(
         &mut self,
-        result: Result<HostConversationSubmission, hull_runtime::RuntimeError>,
+        result: Result<HostConversationTurn, hull_runtime::RuntimeError>,
         command: CommandId,
         generation: u64,
         cx: &mut Context<Self>,
@@ -371,8 +372,7 @@ impl HullConversationView {
         self.send_completed_for = Some(command);
         self.sending = false;
         match result {
-            Ok(submission) => {
-                let turn = submission.turn;
+            Ok(turn) => {
                 self.local_errors.remove(&command);
                 if turn.state == HostConversationTurnState::Pending {
                     self.replace_turn(turn);
@@ -388,16 +388,12 @@ impl HullConversationView {
                 self.stop_requested_for = None;
                 self.stop_failure_for = None;
                 let durable_turn = self.turns.iter().find(|turn| turn.command_id == command);
-                let completed = durable_turn.is_some_and(|turn| {
-                    turn.command_id == command && turn.state == HostConversationTurnState::Completed
-                });
-                if !submission_error_needs_reconciliation(
-                    command,
-                    generation,
-                    self.streaming_command,
-                    self.stream_generation,
-                    durable_turn,
-                ) {
+                let completed = durable_turn
+                    .is_some_and(|turn| turn.state == HostConversationTurnState::Completed);
+                if self.streaming_command != Some(command)
+                    || durable_turn
+                        .is_some_and(|turn| turn.state != HostConversationTurnState::Pending)
+                {
                     // A stream/history terminal is durable authority, even if the send future
                     // reports an error after that terminal has already reached the view. Stale
                     // command results are ignored for the same reason.
@@ -415,7 +411,7 @@ impl HullConversationView {
                         .insert(command, std::mem::take(&mut self.streaming_text));
                 }
                 self.local_errors.insert(command, error.to_string());
-                self.stream_reconciling.insert(command);
+                self.stream_reconciling = Some(command);
                 self.refresh_turn_row(command);
             }
         }

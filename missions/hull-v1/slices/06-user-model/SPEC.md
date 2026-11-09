@@ -21,7 +21,6 @@ Phase 4: User model from GOAL.md, working end to end and verified before the nex
 2. Learns from behaviour: decisions, inbox answers, and especially corrections and overrides.
 3. No external import or seeding. Learn only from behavior Hull observes in use, including decisions, Inbox answers, corrections and overrides.
 4. Proposed answers in the Inbox remain deferred. Manual answers remain available, and the model is learned and rebuilt from Hull behavior. Slice 07 enables automatic answers through the one autonomy switch and logs them for review, without a separate confidence or evaluation unlock.
-5. Quality bar: every screen and flow this slice touches matches Zed and Zeron quality, checked by running the signed release build next to them, judged by design.designer. Gaps the designer finds for a screen this slice owns become plan items in this slice. The slice is not accepted without that designer Pass.
 
 ## Proof contract
 

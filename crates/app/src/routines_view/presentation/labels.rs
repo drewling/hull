@@ -92,32 +92,37 @@ pub(in crate::routines_view) fn recognized_short_zone_label(zone: &str) -> Optio
     })
 }
 
-pub(in crate::routines_view) fn next_run_label(
-    routine: &RoutineDefinition,
-    preview: Option<&Result<RoutineNextRunPreview, crate::shell::runtime_data::ProjectLoadError>>,
-) -> String {
-    let Some(preview) = preview else {
+pub(in crate::routines_view) fn weekday_label(monday_one_offset: i8) -> &'static str {
+    ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+        .get(usize::try_from(monday_one_offset - 1).unwrap_or_default())
+        .copied()
+        .unwrap_or("Day")
+}
+
+pub(in crate::routines_view) fn next_run_label(routine: &RoutineDefinition) -> String {
+    let Some(due) = routine.next_due.as_ref() else {
         return "Next run pending".to_owned();
     };
-    let Ok(RoutineNextRunPreview::Stored {
-        routine: preview_id,
-        revision,
-        due,
-    }) = preview
-    else {
-        return next_run_fallback_label(preview).to_owned();
+    let identity = match &due.nominal {
+        NominalScheduledOccurrenceKey::OneOff {
+            routine: due_routine,
+            revision,
+            ..
+        }
+        | NominalScheduledOccurrenceKey::Recurring {
+            routine: due_routine,
+            revision,
+            ..
+        } => (*due_routine, *revision),
     };
-    if *preview_id != routine.id || *revision != routine.revision {
-        return "Refreshing next run…".to_owned();
+    if identity != (routine.id, routine.revision) {
+        return "Next run pending".to_owned();
     }
-    if due.resolved_at.is_none() {
+    let Some(resolved_at) = due.resolved_at else {
         return "Time unresolved".to_owned();
-    }
+    };
     match &due.nominal {
         NominalScheduledOccurrenceKey::OneOff { .. } => {
-            let Some(resolved_at) = due.resolved_at else {
-                return "No next run".to_owned();
-            };
             let at_utc = resolved_at.as_utc();
             format!(
                 "Next: {} {}",
@@ -140,56 +145,14 @@ pub(in crate::routines_view) fn next_run_label(
     }
 }
 
-pub(in crate::routines_view) fn next_run_fallback_label(
-    preview: &Result<RoutineNextRunPreview, crate::shell::runtime_data::ProjectLoadError>,
-) -> &'static str {
-    match preview {
-        Err(_) => "Next run unavailable",
-        Ok(RoutineNextRunPreview::Missing) => "Routine unavailable",
-        Ok(RoutineNextRunPreview::Disabled) => "Paused",
-        Ok(RoutineNextRunPreview::Unavailable) => "Next run pending",
-        Ok(RoutineNextRunPreview::Stored { due, .. }) if due.resolved_at.is_none() => {
-            "Time unresolved"
-        }
-        Ok(RoutineNextRunPreview::Stored { .. }) => "Refreshing next run…",
-    }
+pub(in crate::routines_view) fn next_run_tooltip(routine: &RoutineDefinition) -> Option<String> {
+    routine
+        .next_due
+        .as_ref()
+        .is_some_and(|due| due.resolved_at.is_none())
+        .then(|| "The scheduled local time does not resolve in its time zone.".to_owned())
 }
 
-pub(in crate::routines_view) fn next_run_tooltip(
-    routine: &RoutineDefinition,
-    preview: Option<&Result<RoutineNextRunPreview, crate::shell::runtime_data::ProjectLoadError>>,
-) -> Option<String> {
-    let preview = preview?;
-    let reason = match preview {
-        Err(crate::shell::runtime_data::ProjectLoadError::Busy) => {
-            "The routine preview is busy. Use Retry to check again."
-        }
-        Err(
-            crate::shell::runtime_data::ProjectLoadError::Runtime(_)
-            | crate::shell::runtime_data::ProjectLoadError::TaskFailed(_),
-        ) => "Hull could not load a schedule preview. Use Retry to check again.",
-        Err(crate::shell::runtime_data::ProjectLoadError::ExecutorStopped) => {
-            "The schedule preview stopped before it could finish. Use Retry to check again."
-        }
-        Ok(RoutineNextRunPreview::Missing) => "This routine no longer exists.",
-        Ok(RoutineNextRunPreview::Disabled) => "This routine is paused.",
-        Ok(RoutineNextRunPreview::Unavailable) => {
-            "Hull could not determine a future occurrence for this schedule."
-        }
-        Ok(RoutineNextRunPreview::Stored {
-            routine: preview_id,
-            revision,
-            due,
-        }) if *preview_id != routine.id || *revision != routine.revision => {
-            "This preview belongs to an earlier version of the routine."
-        }
-        Ok(RoutineNextRunPreview::Stored { due, .. }) if due.resolved_at.is_none() => {
-            "The scheduled local time does not resolve in its time zone."
-        }
-        Ok(RoutineNextRunPreview::Stored { .. }) => return None,
-    };
-    Some(reason.to_owned())
-}
 pub(in crate::routines_view) fn last_run_display<Tz: chrono::TimeZone>(
     last_run: Option<hull_runtime::RoutineLastRun>,
     now: Timestamp,
@@ -307,13 +270,6 @@ pub(in crate::routines_view) fn render_last_run(
     )
 }
 
-pub(in crate::routines_view) fn weekday_label(monday_one_offset: i8) -> &'static str {
-    ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-        .get(usize::try_from(monday_one_offset - 1).unwrap_or_default())
-        .copied()
-        .unwrap_or("Day")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -323,7 +279,7 @@ mod tests {
     };
 
     #[test]
-    fn missing_preview_uses_pending_label() {
+    fn missing_next_due_uses_pending_label() {
         let path = ProjectRelativePath::new("project/routine.json").expect("routine path");
         let routine = RoutineDefinition {
             id: RoutineId::new(),
@@ -349,6 +305,6 @@ mod tests {
             next_due: None,
         };
 
-        assert_eq!(next_run_label(&routine, None), "Next run pending");
+        assert_eq!(next_run_label(&routine), "Next run pending");
     }
 }

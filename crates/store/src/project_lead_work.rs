@@ -160,41 +160,45 @@ fn validate_unique_active_project_match(
     let mut statement = transaction
         .prepare("SELECT id,name FROM projects WHERE archived_at IS NULL ORDER BY id")?;
     let mut rows = statement.query([])?;
-    let use_full_name = expected_name.split_whitespace().count() > 1
-        && literal_project_name_match(source_user_text, expected_name);
-    let short_name = expected_name
-        .split_whitespace()
-        .next()
-        .unwrap_or(expected_name);
-    let expected_name_lowercase = expected_name.to_lowercase();
-    let short_name_lowercase = short_name.to_lowercase();
-    if !use_full_name && !literal_project_name_match(source_user_text, short_name) {
-        return Err(StoreError::InvalidWorkExecutionInput);
-    }
-    let mut match_found: Option<(String, String)> = None;
+    let mut active_projects = Vec::new();
     while let Some(row) = rows.next()? {
         let id: String = row.get(0)?;
         let name: String = row.get(1)?;
-        let matches = if use_full_name {
-            name.to_lowercase() == expected_name_lowercase
-        } else {
-            name.split_whitespace()
-                .next()
-                .unwrap_or(&name)
-                .to_lowercase()
-                == short_name_lowercase
-        };
-        if matches {
-            if match_found.is_some() {
-                return Err(StoreError::InvalidWorkExecutionInput);
-            }
-            match_found = Some((id, name));
-        }
+        active_projects.push((id, name));
     }
-    let Some((id, name)) = match_found else {
+
+    let mut full_name_matches = active_projects
+        .iter()
+        .filter(|(_, name)| literal_project_name_match(source_user_text, name))
+        .collect::<Vec<_>>();
+    if let Some(longest_name) = full_name_matches
+        .iter()
+        .map(|(_, name)| name.chars().count())
+        .max()
+    {
+        full_name_matches.retain(|(_, name)| name.chars().count() == longest_name);
+    } else {
+        let mut short_name_matches = active_projects
+            .iter()
+            .filter(|(_, name)| {
+                literal_project_name_match(
+                    source_user_text,
+                    name.split_whitespace().next().unwrap_or(name),
+                )
+            })
+            .collect::<Vec<_>>();
+        if short_name_matches.is_empty() && active_projects.len() == 1 {
+            short_name_matches.push(&active_projects[0]);
+        }
+        full_name_matches = short_name_matches;
+    }
+
+    if full_name_matches.len() != 1 {
         return Err(StoreError::InvalidWorkExecutionInput);
-    };
-    if id != expected_project.to_string() || name != expected_name {
+    }
+    let (id, name) = full_name_matches[0];
+    let expected_project = expected_project.to_string();
+    if id.as_str() != expected_project.as_str() || name.as_str() != expected_name {
         return Err(StoreError::InvalidWorkExecutionInput);
     }
     Ok(())
@@ -568,7 +572,7 @@ mod tests {
 
         let overlapping_project = ProjectId::new();
         store
-            .create_project(CommandId::new(), overlapping_project, "Atlas")
+            .create_project(CommandId::new(), overlapping_project, "Atlas Workspace")
             .unwrap();
         let ambiguous_command = CommandId::new();
         store
@@ -590,6 +594,43 @@ mod tests {
             Err(StoreError::InvalidWorkExecutionInput)
         ));
         assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
+
+        let exact_project = ProjectId::new();
+        let exact_lead = SeatId::new();
+        store
+            .create_project(CommandId::new(), exact_project, "Atlas")
+            .unwrap();
+        store
+            .ensure_project_lead(CommandId::new(), exact_project, exact_lead)
+            .unwrap();
+        let exact_name_source = "Please delegate a release review to Atlas.";
+        let exact_name_command = CommandId::new();
+        store
+            .begin_host_conversation_turn(exact_name_command, exact_name_source)
+            .unwrap();
+        let mut exact_name_input = input.clone();
+        exact_name_input.work.command_id = exact_name_command;
+        exact_name_input.work.task = TaskId::new();
+        exact_name_input.work.first_obligation = hull_core::QueueItemId::new();
+        exact_name_input.work.scope = Scope::new(exact_project, None, None).unwrap();
+        exact_name_input.work.owner = exact_lead;
+        exact_name_input.work.outcome = exact_name_source.into();
+        exact_name_input.source_user_text = exact_name_source.into();
+        exact_name_input.project_name = "Atlas".into();
+        exact_name_input.execution_input.path = ProjectRelativePath::new(format!(
+            "{exact_project}/work-execution-inputs/{}/exact-name.json",
+            exact_name_input.work.task
+        ))
+        .unwrap();
+        exact_name_input.execution_input.content_hash = ContentHash::sha256(b"exact-name input");
+        exact_name_input.wake = hull_core::WakeId::new();
+        store
+            .create_host_project_lead_work(&exact_name_input)
+            .unwrap();
+        assert_eq!(
+            store.pending_wakes(exact_project).unwrap()[0].target,
+            exact_lead
+        );
 
         let full_name_source = "Please delegate a release review to atlas project.";
         let full_name_command = CommandId::new();
@@ -644,7 +685,7 @@ mod tests {
         store
             .complete_host_conversation_turn(command_id, "Recorded for Atlas Project.")
             .unwrap();
-        assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
+        assert_eq!(store.pending_wakes(project).unwrap().len(), 2);
     }
 
     fn start_lead_run(store: &Store, project: ProjectId, lead: SeatId, task: TaskId) -> RunId {

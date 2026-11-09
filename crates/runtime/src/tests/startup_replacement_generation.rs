@@ -72,58 +72,6 @@ async fn create_running_attempt_fixture(runtime: &Runtime) -> RunningAttemptFixt
 }
 
 #[tokio::test]
-async fn startup_recovery_waits_for_same_project_patch_admission() {
-    let root = tempfile::tempdir().unwrap();
-    let runtime = test_runtime(root.path());
-    let project = ProjectId::new();
-    runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
-            project,
-            name: "patch-admission-test".into(),
-            root: Some(root.path().to_path_buf()),
-        })
-        .await
-        .unwrap();
-
-    // Model patch B holding admission from batch preparation through installation while startup A
-    // arrives. Recovery must wait, rather than inspecting and rolling back B's prepared batch.
-    let patch_admission = runtime.project_write_admission_gate(project).await;
-    let recovery_runtime = runtime.clone();
-    let mut recovery =
-        tokio::spawn(async move { recovery_runtime.reconcile_startup(project, 100).await });
-    assert!(
-        tokio::time::timeout(std::time::Duration::from_millis(50), &mut recovery)
-            .await
-            .is_err()
-    );
-    drop(patch_admission);
-    assert!(recovery.await.unwrap().is_ok());
-}
-
-#[tokio::test]
-async fn stale_project_write_admission_gates_are_pruned() {
-    let root = tempfile::tempdir().unwrap();
-    let runtime = test_runtime(root.path());
-    let first_project = ProjectId::new();
-    let next_project = ProjectId::new();
-
-    drop(runtime.project_write_admission_gate(first_project).await);
-    let _next_gate = runtime.project_write_admission_gate(next_project).await;
-
-    assert_eq!(
-        runtime
-            .inner
-            .project_write_admission_gates
-            .lock()
-            .await
-            .len(),
-        1
-    );
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
 async fn startup_recovery_reports_and_resumes_bounded_effect_pages() {
     let root = tempfile::tempdir().unwrap();
     let runtime = test_runtime(root.path());

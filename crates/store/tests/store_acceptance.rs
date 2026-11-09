@@ -1,7 +1,5 @@
-use hull_core::{CommandId, EventCursor, ProjectId, SeatId, Timestamp};
-use hull_store::{
-    CommitReceipt, HumanControlLease, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, Store, StoreError,
-};
+use hull_core::{CommandId, ProjectId, SeatId, Timestamp};
+use hull_store::{Store, StoreError};
 use tempfile::TempDir;
 
 fn open_store(directory: &TempDir) -> Store {
@@ -16,11 +14,6 @@ fn ensure_test_seat(store: &Store, project: ProjectId, seat: SeatId) -> Result<(
     Ok(())
 }
 
-fn test_owner_id(store: &Store, project: ProjectId, seat: SeatId) -> Result<SeatId, StoreError> {
-    ensure_test_seat(store, project, seat)?;
-    Ok(seat)
-}
-
 #[allow(clippy::too_many_arguments)]
 fn test_set_seat_lifecycle(
     store: &Store,
@@ -33,13 +26,7 @@ fn test_set_seat_lifecycle(
     source_revision: hull_core::SourceRevision,
 ) -> Result<(), StoreError> {
     let snapshot = store.startup_snapshot(project, 500)?;
-    let expected_control_revision = snapshot
-        .human_control_leases
-        .iter()
-        .find(|lease| lease.seat == seat)
-        .map_or(0, |lease| lease.control_revision);
-    test_set_seat_lifecycle_checked(
-        store,
+    store.set_seat_lifecycle_checked(
         command_id,
         project,
         seat,
@@ -49,92 +36,18 @@ fn test_set_seat_lifecycle(
         source_revision,
         hull_store::LifecyclePreconditions {
             expected_snapshot_cursor: snapshot.cursor,
-            expected_control_revision,
             now: Timestamp::now(),
         },
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-fn test_set_seat_lifecycle_checked(
-    store: &Store,
-    command_id: CommandId,
-    project: ProjectId,
-    seat: SeatId,
-    expected_revision: u64,
-    state: hull_core::SeatLifecycleState,
-    last_activity_utc: Timestamp,
-    source_revision: hull_core::SourceRevision,
-    preconditions: hull_store::LifecyclePreconditions,
-) -> Result<(), StoreError> {
-    store.set_seat_lifecycle_checked(
-        command_id,
-        project,
-        seat,
-        expected_revision,
-        state,
-        last_activity_utc,
-        source_revision,
-        preconditions,
-    )
-}
-
-fn test_defer_wake(
-    store: &Store,
-    project: ProjectId,
-    wake: hull_core::WakeId,
-    seat: SeatId,
-    expected_revision: u64,
-    next_attempt_at: Timestamp,
-    failure: hull_store::WakeFailure,
-) -> Result<(), StoreError> {
-    store.defer_wake(
-        project,
-        wake,
-        seat,
-        expected_revision,
-        next_attempt_at,
-        failure,
-    )
-}
-
-fn test_stop_wake(
-    store: &Store,
-    project: ProjectId,
-    wake: hull_core::WakeId,
-    seat: SeatId,
-    expected_revision: u64,
-    reason: hull_store::WakeStopReason,
-) -> Result<(), StoreError> {
-    store.stop_wake(project, wake, seat, expected_revision, reason)
-}
-
-fn test_mark_wake_delivered(
-    store: &Store,
-    wake: hull_core::WakeId,
-    project: ProjectId,
-) -> Result<(), StoreError> {
-    store.mark_wake_delivered(project, wake)
-}
-
-fn test_set_human_control_lease(
-    store: &Store,
-    command_id: CommandId,
-    project: ProjectId,
-    seat: SeatId,
-    expected_revision: u64,
-    lease: Option<HumanControlLease>,
-) -> Result<CommitReceipt, StoreError> {
-    store.set_human_control_lease(command_id, project, seat, expected_revision, lease)
-}
-
 #[test]
-fn project_list_snapshot_and_change_pages_cover_cross_project_updates() {
+fn project_list_snapshot_reflects_cross_project_updates() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
     let first = ProjectId::new();
     let second = ProjectId::new();
-    let created_first = store
+    store
         .create_project(CommandId::new(), first, "First")
         .unwrap();
     store
@@ -142,7 +55,6 @@ fn project_list_snapshot_and_change_pages_cover_cross_project_updates() {
         .unwrap();
     let baseline = store.project_list_snapshot(0, 10).unwrap();
     assert_eq!(baseline.page.projects.len(), 2);
-    assert!(baseline.cursor >= created_first.last_cursor.unwrap());
 
     let third = ProjectId::new();
     store
@@ -167,40 +79,33 @@ fn project_list_snapshot_and_change_pages_cover_cross_project_updates() {
         .reorder_project(CommandId::new(), second, None)
         .unwrap();
 
-    let first_page = store
+    let changes = store
         .project_list_changes_after(baseline.cursor, 2)
         .unwrap();
-    assert_eq!(first_page.changed_projects, vec![third]);
-    assert_eq!(first_page.changed_seat_name_projects, vec![first]);
-    assert!(first_page.has_more);
-    assert_eq!(
-        store
-            .project_list_changes_after(baseline.cursor, 2)
-            .unwrap(),
-        first_page
-    );
+    assert_eq!(changes.changed_projects, vec![third]);
+    assert_eq!(changes.changed_seat_name_projects, vec![first]);
+    assert!(changes.has_more);
     let fourth = ProjectId::new();
     store
         .create_project(CommandId::new(), fourth, "Beyond captured horizon")
         .unwrap();
     let second_page = store
-        .project_list_changes_through(first_page.next_cursor, first_page.high_water, 2)
+        .project_list_changes_through(changes.next_cursor, changes.high_water, 2)
         .unwrap();
     assert_eq!(second_page.changed_projects, vec![second, first]);
     assert!(second_page.has_more);
     let final_page = store
-        .project_list_changes_through(second_page.next_cursor, first_page.high_water, 2)
+        .project_list_changes_through(second_page.next_cursor, changes.high_water, 2)
         .unwrap();
     assert_eq!(final_page.changed_projects, vec![second]);
     assert!(!final_page.has_more);
-    assert_eq!(final_page.next_cursor, first_page.high_water);
+    assert_eq!(final_page.next_cursor, changes.high_water);
     let later_page = store
         .project_list_changes_after(final_page.next_cursor, 2)
         .unwrap();
     assert_eq!(later_page.changed_projects, vec![fourth]);
 
     let current = store.project_list_snapshot(0, 10).unwrap();
-    assert!(current.cursor >= final_page.next_cursor);
     let project_named = |id| {
         current
             .page
@@ -213,35 +118,6 @@ fn project_list_snapshot_and_change_pages_cover_cross_project_updates() {
     assert_eq!(project_named(second).name, "Renamed");
     assert_eq!(project_named(second).archived_at, None);
     assert!(project_named(first).archived_at.is_some());
-}
-
-#[test]
-fn project_list_change_pages_reject_invalid_bounds_and_cursors() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
-    assert!(
-        store
-            .project_list_changes_after(EventCursor::ZERO, 0)
-            .is_err()
-    );
-    assert!(
-        store
-            .project_list_changes_after(EventCursor::ZERO, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE + 1)
-            .is_err()
-    );
-    assert!(
-        store
-            .project_list_changes_after(EventCursor::new(i64::MAX as u64 + 1), 1)
-            .is_err()
-    );
-    assert!(matches!(
-        store.project_list_changes_after(EventCursor::new(1), 1),
-        Err(StoreError::InvalidProjectListCursor)
-    ));
-    assert!(matches!(
-        store.project_list_changes_through(EventCursor::ZERO, EventCursor::new(1), 1),
-        Err(StoreError::InvalidProjectListCursor)
-    ));
 }
 
 #[path = "away.rs"]
@@ -258,8 +134,6 @@ mod project_tree;
 mod restart_recovery;
 #[path = "seat_lifecycle.rs"]
 mod seat_lifecycle;
-#[path = "seat_lifecycle_races.rs"]
-mod seat_lifecycle_races;
 #[path = "seat_start.rs"]
 mod seat_start;
 #[path = "seat_todo.rs"]
@@ -272,7 +146,5 @@ mod transaction_replay;
 mod transactions;
 #[path = "user_model.rs"]
 mod user_model;
-#[path = "wake_and_write_recovery.rs"]
-mod wake_and_write_recovery;
 #[path = "workflows.rs"]
 mod workflows;

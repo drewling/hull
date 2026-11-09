@@ -1,5 +1,4 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use url::Url;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum AddressClass {
@@ -11,15 +10,6 @@ pub(super) enum AddressClass {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct TargetScope {
     class: AddressClass,
-    origin: Option<NormalizedOrigin>,
-    addresses: Vec<IpAddr>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct NormalizedOrigin {
-    scheme: String,
-    host: String,
-    port: u16,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -31,48 +21,17 @@ pub(super) enum TargetError {
 }
 
 impl TargetScope {
-    pub(super) fn initial(url: &Url, addresses: &[SocketAddr]) -> Result<Self, TargetError> {
+    pub(super) fn initial(addresses: &[SocketAddr]) -> Result<Self, TargetError> {
         let class = classify_set(addresses)?;
-        let origin = (class == AddressClass::Local).then(|| NormalizedOrigin::from_url(url));
-        Ok(Self {
-            class,
-            origin,
-            addresses: normalized_addresses(addresses),
-        })
+        Ok(Self { class })
     }
 
-    pub(super) fn validate_hop(
-        &self,
-        url: &Url,
-        addresses: &[SocketAddr],
-    ) -> Result<(), TargetError> {
+    pub(super) fn validate_hop(&self, addresses: &[SocketAddr]) -> Result<(), TargetError> {
         let class = classify_set(addresses)?;
-        if class != self.class {
-            return Err(TargetError::ScopeChanged);
-        }
-        if let Some(origin) = &self.origin
-            && (NormalizedOrigin::from_url(url) != *origin
-                || normalized_addresses(addresses) != self.addresses)
-        {
+        if self.class == AddressClass::Global && class == AddressClass::Local {
             return Err(TargetError::ScopeChanged);
         }
         Ok(())
-    }
-}
-
-impl NormalizedOrigin {
-    fn from_url(url: &Url) -> Self {
-        let host = match url.host() {
-            Some(url::Host::Domain(domain)) => domain.to_ascii_lowercase(),
-            Some(url::Host::Ipv4(address)) => address.to_string(),
-            Some(url::Host::Ipv6(address)) => address.to_string(),
-            None => String::new(),
-        };
-        Self {
-            scheme: url.scheme().to_owned(),
-            host,
-            port: url.port_or_known_default().unwrap_or(0),
-        }
     }
 }
 
@@ -193,29 +152,13 @@ fn ipv6_in_prefix(address: u128, network: u128, prefix: u32) -> bool {
     address & mask == network & mask
 }
 
-fn normalized_addresses(addresses: &[SocketAddr]) -> Vec<IpAddr> {
-    let mut normalized: Vec<_> = addresses
-        .iter()
-        .map(|address| match address.ip() {
-            IpAddr::V6(address) => address
-                .to_ipv4_mapped()
-                .map_or(IpAddr::V6(address), IpAddr::V4),
-            address @ IpAddr::V4(_) => address,
-        })
-        .collect();
-    normalized.sort_unstable();
-    normalized.dedup();
-    normalized
-}
-
 #[cfg(test)]
 mod tests {
     use super::{AddressClass, TargetError, TargetScope, classify_address};
-    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-    use url::Url;
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
     #[test]
-    fn classifies_special_and_mapped_addresses_without_mixing_scopes() {
+    fn classifies_special_and_mapped_addresses() {
         assert_eq!(
             classify_address("93.184.216.34".parse().unwrap()),
             AddressClass::Global
@@ -272,13 +215,11 @@ mod tests {
 
     #[test]
     fn public_scope_rejects_loopback_redirect_before_connecting() {
-        let initial_url = Url::parse("https://article.example/start").unwrap();
-        let next_url = Url::parse("http://127.0.0.1/admin").unwrap();
         let initial = [SocketAddr::new("93.184.216.34".parse().unwrap(), 443)];
         let loopback = [SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 80)];
-        let scope = TargetScope::initial(&initial_url, &initial).unwrap();
+        let scope = TargetScope::initial(&initial).unwrap();
         assert_eq!(
-            scope.validate_hop(&next_url, &loopback),
+            scope.validate_hop(&loopback),
             Err(TargetError::ScopeChanged)
         );
         let link_local = [SocketAddr::new(
@@ -286,44 +227,32 @@ mod tests {
             80,
         )];
         assert_eq!(
-            scope.validate_hop(&next_url, &link_local),
+            scope.validate_hop(&link_local),
             Err(TargetError::ScopeChanged)
         );
     }
 
     #[test]
-    fn mixed_addresses_are_ambiguous_and_local_scope_cannot_expand() {
-        let local_url = Url::parse("http://service.local:8080/start").unwrap();
+    fn mixed_addresses_are_ambiguous_but_local_redirects_can_change_address_class() {
         let local = [SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8080)];
-        let scope = TargetScope::initial(&local_url, &local).unwrap();
-        let same_origin = Url::parse("http://service.local:8080/next").unwrap();
-        assert_eq!(scope.validate_hop(&same_origin, &local), Ok(()));
-        let changed_origin = Url::parse("http://other.local:8080/next").unwrap();
-        assert_eq!(
-            scope.validate_hop(&changed_origin, &local),
-            Err(TargetError::ScopeChanged)
-        );
+        let scope = TargetScope::initial(&local).unwrap();
+        let another_local_target = [SocketAddr::new(
+            IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)),
+            8080,
+        )];
+        assert_eq!(scope.validate_hop(&another_local_target), Ok(()));
+        let public_target = [SocketAddr::new(
+            IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34)),
+            443,
+        )];
+        assert_eq!(scope.validate_hop(&public_target), Ok(()));
         let mixed = [
             SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8080),
             SocketAddr::new(IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34)), 8080),
         ];
         assert_eq!(
-            TargetScope::initial(&local_url, &mixed),
+            TargetScope::initial(&mixed),
             Err(TargetError::MixedAddresses)
-        );
-    }
-
-    #[test]
-    fn ipv6_loopback_is_local_and_mapped_addresses_normalize_to_ipv4() {
-        assert_eq!(
-            classify_address(IpAddr::V6(Ipv6Addr::LOCALHOST)),
-            AddressClass::Local
-        );
-        let mapped = [SocketAddr::new("::ffff:127.0.0.1".parse().unwrap(), 8080)];
-        let plain = [SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8080)];
-        assert_eq!(
-            super::normalized_addresses(&mapped),
-            super::normalized_addresses(&plain)
         );
     }
 }

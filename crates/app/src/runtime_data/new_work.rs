@@ -27,8 +27,8 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use gpui::{
-    Context, Entity, FocusHandle, Focusable, MouseButton, Render, Subscription, Window, div,
-    prelude::*, px,
+    Context, Entity, FocusHandle, Focusable, MouseButton, Render, StatefulInteractiveElement,
+    Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, Position, TextareaState};
 #[cfg(test)]
@@ -48,16 +48,12 @@ use crate::{
         AppShell,
         runtime_data::{RuntimeProjectData, StartedRun, WorkStartOutcome, WorkStartPlan},
     },
-    theme::{COMPOSER_MAX_WIDTH, TITLE_SIZE, Theme},
+    theme::{COMPOSER_MAX_WIDTH, TITLE_SIZE, Theme, spacing},
 };
 
 const PROJECT_PAGE_SIZE: usize = 500;
 const MAX_TITLE_CHARS: usize = 96;
 const MODEL_ROUTE_UNAVAILABLE_MESSAGE: &str = "Choose a model first.";
-
-fn unavailable_model_status(picker: &model_picker::ModelPicker) -> String {
-    unavailable_model_reason(picker.unavailable_reason()).to_owned()
-}
 
 fn unavailable_model_reason(reason: Option<SeatModelUnavailableReason>) -> &'static str {
     match reason {
@@ -186,6 +182,7 @@ pub(crate) struct NewWorkComposer {
     shell: gpui::WeakEntity<AppShell>,
     editor: Entity<TextareaState>,
     window_handle: gpui::AnyWindowHandle,
+    focus_group: FocusHandle,
     schedule_focus: FocusHandle,
     routine_focus: FocusHandle,
     focus_handles: ComposerPillFocusHandles,
@@ -439,6 +436,7 @@ impl NewWorkComposer {
             shell,
             editor,
             window_handle: window.window_handle(),
+            focus_group: cx.focus_handle(),
             schedule_focus: cx.focus_handle(),
             routine_focus: cx.focus_handle(),
             focus_handles: ComposerPillFocusHandles {
@@ -636,7 +634,6 @@ impl NewWorkComposer {
                 cx.listener(|this, _, window, cx| this.next_project(window, cx)),
             )),
             seat: Some(Rc::new(cx.listener(|this, _, _, cx| this.cycle_seat(cx)))),
-            model: None,
             model_choice: Some(Rc::new(cx.listener(
                 |this: &mut NewWorkComposer, target: &hull_core::SeatModelTarget, _, cx| {
                     this.select_model(target.clone(), cx);
@@ -651,13 +648,7 @@ impl NewWorkComposer {
             schedule: Some(Rc::new(
                 cx.listener(|this, _, _, cx| this.set_routine_intent(true, cx)),
             )),
-            schedule_key: Some(Rc::new(
-                cx.listener(|this, _, _, cx| this.set_routine_intent(true, cx)),
-            )),
             routine: Some(Rc::new(
-                cx.listener(|this, _, _, cx| this.set_routine_intent(false, cx)),
-            )),
-            routine_key: Some(Rc::new(
                 cx.listener(|this, _, _, cx| this.set_routine_intent(false, cx)),
             )),
             send: Some(Rc::new(cx.listener(|this, _, _, cx| this.begin_submit(cx)))),
@@ -768,7 +759,11 @@ impl NewWorkComposer {
             model_choices: model_picker.choices(),
             model_menu_open: model_picker.open,
             model_menu: model_picker.menu.clone(),
-            model_menu_status: model_menu_status(model_picker),
+            model_menu_status: model_picker
+                .error
+                .clone()
+                .or_else(|| model_picker.status.clone())
+                .or_else(|| model_picker.credential_notice.clone()),
             recovery_notice: None,
             error: model_picker.error.clone().or(presentation.error),
             notice: self.status.routine_notice.clone(),
@@ -778,9 +773,11 @@ impl NewWorkComposer {
                 selected_draft,
                 presentation.send_disabled_reason,
             ),
+            stop_active: false,
+            stop_disabled: false,
+            editor_disabled: self.status.submitting,
             progress: presentation.progress,
             sending: self.status.submitting,
-            model_picker_enabled: true,
             theme: *theme,
             schedule_focus: self.schedule_focus.clone(),
             routine_focus: self.routine_focus.clone(),
@@ -814,19 +811,11 @@ fn model_status(
     match picker.chip_state() {
         ModelChipState::Loading => None,
         ModelChipState::Unavailable => Some(auto_preview_seat_name.map_or_else(
-            || unavailable_model_status(picker),
+            || unavailable_model_reason(picker.unavailable_reason()).to_owned(),
             auto_unavailable_model_status,
         )),
         ModelChipState::Ready | ModelChipState::Quiet => picker.notice(seat_name),
     }
-}
-
-fn model_menu_status(picker: &model_picker::ModelPicker) -> Option<String> {
-    picker
-        .error
-        .clone()
-        .or_else(|| picker.status.clone())
-        .or_else(|| picker.credential_notice.clone())
 }
 
 impl Render for NewWorkComposer {
@@ -838,7 +827,10 @@ impl Render for NewWorkComposer {
             crate::theme::effective_appearance(window.appearance()),
             false,
         );
-        let pill = self.composer_pill(&theme, cx);
+        let (header, pill) = self.composer_pill(&theme, cx).split_title(window, &theme);
+        let focus_group = self.focus_group.clone();
+        let close_focus = self.focus_handles.close.clone();
+        let viewport = window.viewport_size();
         div()
             .absolute()
             .top(px(0.))
@@ -858,13 +850,51 @@ impl Render for NewWorkComposer {
             )
             .child(
                 div()
-                    .w(px(640.))
+                    .w(px(COMPOSER_MAX_WIDTH))
+                    .max_w(viewport.width - px(spacing::XL))
+                    .max_h(viewport.height - px(spacing::XL))
                     .flex()
                     .flex_col()
+                    .min_h(px(spacing::NONE))
+                    .track_focus(&self.focus_group)
+                    .tab_group()
+                    .tab_stop(false)
+                    .capture_key_down(move |event, window, cx| {
+                        if event.keystroke.key.eq_ignore_ascii_case("tab")
+                            && close_focus.is_focused(window)
+                        {
+                            window.prevent_default();
+                            crate::focus_trap::cycle_focus_within(
+                                &focus_group,
+                                &close_focus,
+                                event.keystroke.modifiers.shift,
+                                window,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }
+                    })
                     .on_mouse_down(MouseButton::Left, |_, _, cx: &mut gpui::App| {
                         cx.stop_propagation();
                     })
-                    .child(pill),
+                    .when_some(header, |this, header| {
+                        this.child(
+                            div()
+                                .w_full()
+                                .flex_shrink_0()
+                                .mb(px(spacing::SM))
+                                .child(header),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("new-work-sheet-body")
+                            .w_full()
+                            .min_h(px(spacing::NONE))
+                            .flex_1()
+                            .overflow_y_scroll()
+                            .child(pill),
+                    ),
             )
             .into_any_element()
     }
@@ -1330,41 +1360,28 @@ mod tests {
         let (_root, _executor, data) = close_test_data();
         let (harness, window) = close_test_harness(test_cx, &data);
         window.update(|window, cx| window.draw(cx).clear(cx));
-        let (
-            close_focus,
-            editor_focus,
-            routine_focus,
-            schedule_focus,
-            project_focus,
-            seat_focus,
-            model_focus,
-            voice_focus,
-        ) = window.update(|_, cx| {
+        let (routine_focus, schedule_focus, project_focus, seat_focus, model_focus, voice_focus) =
+            window.update(|_, cx| {
+                let composer = harness.read(cx).composer.clone();
+                let composer = composer.read(cx);
+                (
+                    composer.routine_focus.clone(),
+                    composer.schedule_focus.clone(),
+                    composer.focus_handles.project.clone(),
+                    composer.focus_handles.seat.clone(),
+                    composer.focus_handles.model.clone(),
+                    composer.focus_handles.voice.clone(),
+                )
+            });
+
+        window.update(|window, cx| {
             let composer = harness.read(cx).composer.clone();
-            let composer = composer.read(cx);
-            (
-                composer.focus_handles.close.clone(),
-                composer.editor.read(cx).focus_handle(cx),
-                composer.routine_focus.clone(),
-                composer.schedule_focus.clone(),
-                composer.focus_handles.project.clone(),
-                composer.focus_handles.seat.clone(),
-                composer.focus_handles.model.clone(),
-                composer.focus_handles.voice.clone(),
-            )
+            composer.update(cx, |composer, cx| {
+                composer.editor.update(cx, |editor, cx| {
+                    editor.set_value("hi".to_owned(), window, cx);
+                });
+            });
         });
-
-        window.simulate_input("hi");
-        window.simulate_keystrokes("tab");
-        window.update(|window, cx| {
-            assert_eq!(window.focused(cx).as_ref(), Some(&routine_focus));
-        });
-
-        window.simulate_keystrokes("tab");
-        window.update(|window, cx| {
-            assert_eq!(window.focused(cx).as_ref(), Some(&schedule_focus));
-        });
-
         window.simulate_keystrokes("tab");
         window.update(|window, cx| {
             assert_eq!(window.focused(cx).as_ref(), Some(&project_focus));
@@ -1382,26 +1399,17 @@ mod tests {
 
         window.simulate_keystrokes("tab");
         window.update(|window, cx| {
+            assert_eq!(window.focused(cx).as_ref(), Some(&routine_focus));
+        });
+
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            assert_eq!(window.focused(cx).as_ref(), Some(&schedule_focus));
+        });
+
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
             assert_eq!(window.focused(cx).as_ref(), Some(&voice_focus));
-        });
-
-        window.simulate_keystrokes("tab");
-        window.update(|window, cx| {
-            assert_eq!(window.focused(cx).as_ref(), Some(&close_focus));
-        });
-
-        window.simulate_keystrokes("tab");
-        window.update(|window, cx| {
-            assert_eq!(window.focused(cx).as_ref(), Some(&editor_focus));
-        });
-
-        window.simulate_keystrokes("shift-tab");
-        window.update(|window, cx| {
-            assert_eq!(
-                window.focused(cx).as_ref(),
-                Some(&close_focus),
-                "Shift+Tab from the textarea returns to Close"
-            );
         });
 
         window.simulate_keystrokes("escape");
@@ -1419,7 +1427,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn tab_on_an_empty_draft_moves_to_routine_without_inserting_indentation(
+    fn tab_on_an_empty_draft_moves_to_project_without_inserting_indentation(
         test_cx: &mut gpui::TestAppContext,
     ) {
         test_cx.update(gpui_kit::init);
@@ -1427,10 +1435,13 @@ mod tests {
         let (_root, _executor, data) = close_test_data();
         let (harness, window) = close_test_harness(test_cx, &data);
         window.update(|window, cx| window.draw(cx).clear(cx));
-        let (editor, routine_focus) = window.update(|_, cx| {
+        let (editor, project_focus) = window.update(|_, cx| {
             let composer = harness.read(cx).composer.clone();
             let composer = composer.read(cx);
-            (composer.editor.clone(), composer.routine_focus.clone())
+            (
+                composer.editor.clone(),
+                composer.focus_handles.project.clone(),
+            )
         });
 
         window.simulate_keystrokes("tab");
@@ -1440,7 +1451,7 @@ mod tests {
                 editor.read(cx).value().is_empty(),
                 "Tab must not indent the draft"
             );
-            assert_eq!(window.focused(cx).as_ref(), Some(&routine_focus));
+            assert_eq!(window.focused(cx).as_ref(), Some(&project_focus));
         });
     }
 
@@ -1453,6 +1464,14 @@ mod tests {
         let (_root, _executor, data) = close_test_data();
         let project = data.project();
         let (harness, window) = close_test_harness(test_cx, &data);
+        let (routine_focus, schedule_focus) = window.update(|_, cx| {
+            let composer = harness.read(cx).composer.clone();
+            let composer = composer.read(cx);
+            (
+                composer.routine_focus.clone(),
+                composer.schedule_focus.clone(),
+            )
+        });
 
         window.update(|window, cx| {
             let composer = harness.read(cx).composer.clone();
@@ -1477,10 +1496,36 @@ mod tests {
             assert!(!draft.routine_intent);
         });
 
-        window.simulate_keystrokes("tab");
-        window.simulate_keystrokes("tab");
-        window.simulate_keystrokes("space");
+        for _ in 0..5 {
+            window.simulate_keystrokes("tab");
+        }
+        window.update(|window, cx| {
+            assert_eq!(window.focused(cx).as_ref(), Some(&schedule_focus));
+        });
+        window.simulate_keystrokes("enter");
+        window.update(|_, cx| {
+            let composer = harness.read(cx).composer.read(cx);
+            let draft = composer.drafts.get(&project).expect("project draft exists");
+            assert!(draft.routine_intent);
+        });
 
+        window.simulate_keystrokes("shift-tab");
+        window.update(|window, cx| {
+            assert_eq!(window.focused(cx).as_ref(), Some(&routine_focus));
+        });
+        window.simulate_keystrokes("space");
+        window.update(|_, cx| {
+            let composer = harness.read(cx).composer.read(cx);
+            let draft = composer.drafts.get(&project).expect("project draft exists");
+            assert!(!draft.routine_intent);
+            assert_eq!(draft.ask, "Review support tickets monthly");
+        });
+
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            assert_eq!(window.focused(cx).as_ref(), Some(&schedule_focus));
+        });
+        window.simulate_keystrokes("space");
         window.update(|_, cx| {
             let composer = harness.read(cx).composer.read(cx);
             let draft = composer.drafts.get(&project).expect("project draft exists");
@@ -1490,7 +1535,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn shift_tab_from_the_textarea_reaches_close(test_cx: &mut gpui::TestAppContext) {
+    fn shift_tab_reaches_external_close_and_tab_returns_to_editor(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
         test_cx.update(gpui_kit::init);
         test_cx.update(|cx| cx.set_global(KeymapState::default()));
         let (_root, _executor, data) = close_test_data();
@@ -1509,6 +1556,12 @@ mod tests {
         window.update(|window, cx| {
             assert_eq!(window.focused(cx).as_ref(), Some(&close_focus));
             assert!(!editor_focus.contains_focused(window, cx));
+        });
+
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            assert!(editor_focus.contains_focused(window, cx));
+            assert_ne!(window.focused(cx).as_ref(), Some(&close_focus));
         });
     }
 

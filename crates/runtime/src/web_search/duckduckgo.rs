@@ -1,4 +1,4 @@
-use super::{SearchResult, normalized_attributed_result};
+use super::{SearchResult, normalized_result};
 
 pub(super) fn parse_duckduckgo_results(html: &str, max_results: usize) -> Vec<SearchResult> {
     class_element_fragments(html, "div", "result")
@@ -14,7 +14,7 @@ pub(super) fn parse_duckduckgo_results(html: &str, max_results: usize) -> Vec<Se
                 return None;
             }
             let url = decode_duckduckgo_url(&href)?;
-            normalized_attributed_result(&title, &url, &snippet, "duckduckgo")
+            normalized_result(&title, &url, &snippet, "duckduckgo")
         })
         .take(max_results)
         .collect()

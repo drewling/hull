@@ -21,9 +21,7 @@ Phase 3: Doing the work from GOAL.md, working end to end and verified before the
 2. Decision inbox: questions escalate seat to lead to advisor to user; each item shows who asks, what is blocked and a suggested answer; one-tap answer routes back.
 3. Routines (recurring) and one-off schedules that wake dormant seats and deliver results to the inbox or briefing.
 4. Inbox and notifications designed so remote delivery can be added later.
-5. Planned mission creation adds one mode control to New Work and extends the existing CLI creation inputs, without a new screen. Both modes use the same structure and require a goal and done condition: **Defined** starts with a known slice plan; **Open-ended** has a lead seat that adds slices as it learns what comes next and may work toward a finite goal.
-6. Extend the existing routine scheduler and seat tool so seats can schedule, list and cancel their own wake-ups. Add interval schedules in minutes or hours alongside one-off date/time, daily and weekly. Mission check-ins are routines targeted to the mission lead, not a second scheduler. These extensions are planned, not implemented.
-7. Quality bar: every screen and flow this slice touches matches Zed and Zeron quality, checked by running the signed release build next to them, judged by design.designer. Gaps the designer finds for a screen this slice owns become plan items in this slice. The slice is not accepted without that designer Pass.
+5. Extend the existing routine scheduler and seat tool so seats can schedule, list and cancel their own wake-ups. Add interval schedules in minutes or hours alongside one-off date/time, daily and weekly. Mission check-ins are routines targeted to the mission lead, not a second scheduler. These extensions are planned, not implemented.
 
 ## Team composition ownership
 
@@ -34,6 +32,6 @@ Store persists membership and command receipts, Runtime validates the project an
 ## Proof contract
 
 - [ ] OPEN: the core job, one real run. End-to-end: an ad-hoc task and a mission slice both complete; an escalated question is answered in one tap and the seat continues; a routine wakes a dormant seat on time; an agent records `project.cancel_work` as the durable whole-task outcome without stopping the run or closing its assignment; an agent can create project pods and assign, move and unassign seats with retry and restart persistence, and the sidebar shows the result. CI green.
-- [x] DONE: missions keep goal and done condition, check-ins reuse routines. A defined and an open-ended mission each retain their goal and done condition; the open-ended lead adds a slice, and a lead-targeted check-in uses the existing routine scheduler. Evidence: real Haiku-low Lead on staging 93ea3df54 (scratch store smk16).
+- [x] DONE: missions keep goal and done condition; leads can add slices as work progresses; lead-targeted check-ins reuse routines. Evidence: real Haiku-low Lead on staging 93ea3df54 (scratch store smk16).
 - [x] DONE: a seat can schedule and cancel a wake-up, and it survives restart. A seat schedules, lists and cancels its own one-off wake-up, the Lead creates daily and weekly routines, and an invalid schedule is rejected with nothing created. Evidence: real Haiku-low run on staging 93ea3df54 (smk16), all visible from fresh processes. Interval wake-ups are not built and not in GOAL.md or GOAL-V2.md.
   - [x] A seat can list a bounded page of its non-deleted routines, with schedule and next-run details, without exposing routines targeted to other seats.

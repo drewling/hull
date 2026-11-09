@@ -1,7 +1,7 @@
 mod mcp;
 mod validation;
 
-use super::bounded_process::{ProcessRunConfig, run_bounded_process};
+use super::bounded_process::{ProcessRunConfig, run_bounded_process_with_output};
 use super::hook_runtime::{PreToolUseRejection, PreToolUseRetryState};
 use super::project_shell::validate_project_shell_arguments;
 use super::{
@@ -22,9 +22,7 @@ use hull_core::{
 use hull_mcp::{EffectBroker, InvocationError, McpError, McpSession};
 use hull_providers::ProviderError;
 use std::{
-    future::Future,
     path::{Path, PathBuf},
-    pin::Pin,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -484,6 +482,11 @@ impl Runtime {
                 .tool_activity
                 .begin(context.run, attempt, call.id())
         };
+        let tool_execution_context = ToolExecutionContext {
+            run: context.clone(),
+            attempt,
+            effect,
+        };
         let outcome = if cancellation.is_cancelled() && !is_mcp {
             ToolOutcome::Unknown {
                 reason: "dispatch was admitted but execution did not start".into(),
@@ -496,7 +499,7 @@ impl Runtime {
                     context,
                     tool_round,
                     &call,
-                    cancellation.clone(),
+                    cancellation,
                 )
                 .await
             {
@@ -513,7 +516,7 @@ impl Runtime {
                 &ProjectMutationContext::new(context.clone(), tool_round, operation)
                     .ok_or(RuntimeError::InvalidToolArguments)?,
                 &call,
-                cancellation.clone(),
+                cancellation,
             )
             .await
         } else if let ToolBackend::ProjectEdit { project, root } = &registration.backend {
@@ -525,7 +528,7 @@ impl Runtime {
                 &ProjectMutationContext::new(context.clone(), tool_round, operation)
                     .ok_or(RuntimeError::InvalidToolArguments)?,
                 &call,
-                cancellation.clone(),
+                cancellation,
             )
             .await
         } else if let ToolBackend::ProjectApplyPatch { project, root } = &registration.backend {
@@ -535,16 +538,15 @@ impl Runtime {
                 &ProjectMutationContext::new(context.clone(), tool_round, operation)
                     .ok_or(RuntimeError::InvalidToolArguments)?,
                 &call,
-                cancellation.clone(),
+                cancellation,
             )
             .await
         } else if let ToolBackend::ProjectGrep { project, root } = &registration.backend {
-            project_search::grep(*project, root.clone(), context, &call, cancellation.clone()).await
+            project_search::grep(*project, root.clone(), context, &call, cancellation).await
         } else if let ToolBackend::ProjectGlob { project, root } = &registration.backend {
-            project_search::glob(*project, root.clone(), context, &call, cancellation.clone()).await
+            project_search::glob(*project, root.clone(), context, &call, cancellation).await
         } else if let ToolBackend::ProjectListDir { project, root } = &registration.backend {
-            project_list_dir::list_dir(*project, root.clone(), context, &call, cancellation.clone())
-                .await
+            project_list_dir::list_dir(*project, root.clone(), context, &call, cancellation).await
         } else if let ToolBackend::Skill {
             project_root: registered_project_root,
             user_root,
@@ -571,7 +573,7 @@ impl Runtime {
                 })
                 .transpose()?;
             skill_tool::dispatch(
-                cancellation.clone(),
+                cancellation,
                 self.blocking_call(move || {
                     Ok(skill_tool::invoke(
                         project_root.as_deref(),
@@ -589,7 +591,7 @@ impl Runtime {
                 context.run,
                 context.owner,
                 &call,
-                cancellation.clone(),
+                cancellation,
             )
             .await
         } else if let ToolBackend::ProjectCreateSeat { project } = &registration.backend {
@@ -600,7 +602,7 @@ impl Runtime {
                 context.run,
                 context.owner,
                 &call,
-                cancellation.clone(),
+                cancellation,
             )
             .await
         } else if let ToolBackend::ProjectSetSeatPod { project } = &registration.backend {
@@ -611,7 +613,7 @@ impl Runtime {
                 context.run,
                 context.owner,
                 &call,
-                cancellation.clone(),
+                cancellation,
             )
             .await
         } else if let ToolBackend::ProjectUpdateLeadSeatInstructions { project, root } =
@@ -624,7 +626,7 @@ impl Runtime {
                 &ProjectMutationContext::new(context.clone(), tool_round, operation)
                     .ok_or(RuntimeError::InvalidToolArguments)?,
                 &call,
-                cancellation.clone(),
+                cancellation,
             )
             .await
         } else if let ToolBackend::ProjectSetWorkingDirectory { root, .. } = &registration.backend {
@@ -634,7 +636,7 @@ impl Runtime {
                 context,
                 attempt,
                 &call,
-                cancellation.clone(),
+                cancellation,
             )
             .await
         } else if let ToolBackend::ProjectRenamePod { project } = &registration.backend {
@@ -645,7 +647,7 @@ impl Runtime {
                 context.run,
                 context.owner,
                 &call,
-                cancellation.clone(),
+                cancellation,
             )
             .await
         } else if let ToolBackend::ProjectRenameSeat { project } = &registration.backend {
@@ -656,61 +658,40 @@ impl Runtime {
                 context.run,
                 context.owner,
                 &call,
-                cancellation.clone(),
+                cancellation,
             )
             .await
         } else if let ToolBackend::ProjectDelegateWork { .. } = &registration.backend {
             crate::tools::delegation::delegate_work(
                 self,
-                ToolExecutionContext {
-                    run: context.clone(),
-                    attempt,
-                    effect,
-                },
+                tool_execution_context,
                 &call,
-                cancellation.clone(),
+                cancellation,
             )
             .await
         } else if let ToolBackend::ProjectHandoffWork { .. } = &registration.backend {
-            crate::tools::handoff::handoff_work(
-                self,
-                ToolExecutionContext {
-                    run: context.clone(),
-                    attempt,
-                    effect,
-                },
-                &call,
-                cancellation.clone(),
-            )
-            .await
+            crate::tools::handoff::handoff_work(self, tool_execution_context, &call, cancellation)
+                .await
         } else if let ToolBackend::ProjectCompleteWork { .. } = &registration.backend {
             crate::tools::work_outcome::complete_work(
                 self,
-                ToolExecutionContext {
-                    run: context.clone(),
-                    attempt,
-                    effect,
-                },
+                tool_execution_context,
                 &call,
-                cancellation.clone(),
+                cancellation,
             )
             .await
         } else if let ToolBackend::ProjectCancelWork { .. } = &registration.backend {
             crate::tools::work_outcome::cancel_work(
                 self,
-                ToolExecutionContext {
-                    run: context.clone(),
-                    attempt,
-                    effect,
-                },
+                tool_execution_context,
                 &call,
-                cancellation.clone(),
+                cancellation,
             )
             .await
         } else if let ToolBackend::ProjectListSeats { project } = &registration.backend {
-            team_composition::list_project_seats(self, *project, &call, cancellation.clone()).await
+            team_composition::list_project_seats(self, *project, &call, cancellation).await
         } else if let ToolBackend::ProjectListActiveWork { project } = &registration.backend {
-            team_composition::list_project_active_work(self, *project, cancellation.clone()).await
+            team_composition::list_project_active_work(self, *project, cancellation).await
         } else if let ToolBackend::ProjectReadTaskResult { project } = &registration.backend {
             team_composition::read_project_task_result(
                 self,
@@ -718,11 +699,11 @@ impl Runtime {
                 context.owner,
                 context.run,
                 &call,
-                cancellation.clone(),
+                cancellation,
             )
             .await
         } else if let ToolBackend::ProjectListMissions { project } = &registration.backend {
-            team_composition::list_project_missions(self, *project, cancellation.clone()).await
+            team_composition::list_project_missions(self, *project, cancellation).await
         } else if let ToolBackend::ProjectCreateMission { project } = &registration.backend {
             team_composition::create_mission(
                 self,
@@ -730,7 +711,7 @@ impl Runtime {
                 context.run,
                 context.owner,
                 &call,
-                cancellation.clone(),
+                cancellation,
             )
             .await
         } else if let ToolBackend::ProjectCreateSlice { project } = &registration.backend {
@@ -740,7 +721,7 @@ impl Runtime {
                 context.run,
                 context.owner,
                 &call,
-                cancellation.clone(),
+                cancellation,
             )
             .await
         } else if let ToolBackend::ProjectReadSeatPlan { project } = &registration.backend {
@@ -750,59 +731,38 @@ impl Runtime {
                 context.owner,
                 context.run,
                 &call,
-                cancellation.clone(),
+                cancellation,
             )
             .await
         } else if let ToolBackend::ProjectCreateRoutine { .. } = &registration.backend {
-            crate::tools::routine::create_routine(
-                self,
-                ToolExecutionContext {
-                    run: context.clone(),
-                    attempt,
-                    effect,
-                },
-                &call,
-                cancellation.clone(),
-            )
-            .await
+            crate::tools::routine::create_routine(self, tool_execution_context, &call, cancellation)
+                .await
         } else if let ToolBackend::ProjectCreateOwnRoutine { .. } = &registration.backend {
             crate::tools::routine::create_own_routine(
                 self,
-                ToolExecutionContext {
-                    run: context.clone(),
-                    attempt,
-                    effect,
-                },
+                tool_execution_context,
                 &call,
-                cancellation.clone(),
+                cancellation,
             )
             .await
         } else if let ToolBackend::ProjectListOwnRoutines { .. } = &registration.backend {
             crate::tools::routine::list_own_routines(
                 self,
-                ToolExecutionContext {
-                    run: context.clone(),
-                    attempt,
-                    effect,
-                },
+                tool_execution_context,
                 &call,
-                cancellation.clone(),
+                cancellation,
             )
             .await
         } else if let ToolBackend::ProjectCancelOwnRoutine { .. } = &registration.backend {
             crate::tools::routine::cancel_own_routine(
                 self,
-                ToolExecutionContext {
-                    run: context.clone(),
-                    attempt,
-                    effect,
-                },
+                tool_execution_context,
                 &call,
-                cancellation.clone(),
+                cancellation,
             )
             .await
         } else if matches!(&registration.backend, ToolBackend::ProjectShell) {
-            self.execute_project_shell(project_shell_root, context, &call, cancellation.clone())
+            self.execute_project_shell(project_shell_root, context, &call, cancellation)
                 .await
         } else if let ToolBackend::BoundedProcess {
             project,
@@ -814,7 +774,7 @@ impl Runtime {
             max_output_bytes,
         } = &registration.backend
         {
-            run_bounded_process(
+            run_bounded_process_with_output(
                 ProcessRunConfig {
                     project: *project,
                     root: root.clone(),
@@ -833,7 +793,8 @@ impl Runtime {
                     capture_error_output: false,
                 },
                 context,
-                cancellation.clone(),
+                cancellation,
+                None,
             )
             .await
         } else if let ToolBackend::Mcp {
@@ -862,11 +823,7 @@ impl Runtime {
             match &registration.backend {
                 ToolBackend::Host(tool) => match tool
                     .invoke_with_native_search(
-                        ToolExecutionContext {
-                            run: context.clone(),
-                            attempt,
-                            effect,
-                        },
+                        tool_execution_context,
                         call.clone(),
                         cancellation,
                         native_search,

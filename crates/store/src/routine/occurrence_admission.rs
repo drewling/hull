@@ -8,8 +8,148 @@ use super::{
     occurrence_disposition_label, routine_project, routine_task_title, timestamp_text,
     validate_routine_definition, validate_scope_parents, validate_seat_membership,
 };
-use hull_core::OccurrenceDisposition;
-use rusqlite::{OptionalExtension, params};
+use hull_core::{CommandId, Occurrence, OccurrenceDisposition, RoutineDefinition};
+use rusqlite::{OptionalExtension, Transaction, params};
+
+fn persist_routine_work(
+    transaction: &Transaction<'_>,
+    project: super::ProjectId,
+    definition: &RoutineDefinition,
+    occurrence: &Occurrence,
+    title: &str,
+    command_id: CommandId,
+    actor: Actor,
+) -> Result<(), StoreError> {
+    let task = occurrence.task.ok_or(StoreError::InvalidRoutine)?;
+    let obligation = occurrence.obligation.ok_or(StoreError::InvalidRoutine)?;
+    let wake = occurrence.wake.ok_or(StoreError::InvalidRoutine)?;
+    let work = &definition.work;
+    let scope = &definition.scope;
+    let payload = work.payload.clone();
+
+    transaction.execute(
+        "INSERT INTO tasks(id,project_id,title) VALUES(?1,?2,?3)",
+        params![task.to_string(), project.to_string(), title],
+    )?;
+    transaction.execute(
+        "INSERT INTO queue_items(id,task_id,owner,state) VALUES(?1,?2,?3,'pending')",
+        params![
+            obligation.to_string(),
+            task.to_string(),
+            definition.target.to_string()
+        ],
+    )?;
+    transaction.execute(
+        "INSERT INTO work_intents(task_id,project_id,mission_id,slice_id,outcome,done_condition,source_revision_json,revision)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,1)",
+        params![
+            task.to_string(),
+            project.to_string(),
+            scope.mission().map(|id| id.to_string()),
+            scope.slice().map(|id| id.to_string()),
+            work.outcome,
+            work.done_condition,
+            serde_json::to_string(&Some(work.source_revision.clone()))?,
+        ],
+    )?;
+    transaction.execute(
+        "INSERT INTO work_execution_inputs(task_id,project_id,revision,artifact_json) VALUES(?1,?2,1,?3)",
+        params![task.to_string(), project.to_string(), serde_json::to_string(&payload)?],
+    )?;
+    transaction.execute(
+        "INSERT INTO wake_intents(id,project_id,task_id,target_seat,state) VALUES(?1,?2,?3,?4,'pending')",
+        params![wake.to_string(), project.to_string(), task.to_string(), definition.target.to_string()],
+    )?;
+
+    append_routine_work_events(
+        transaction,
+        definition,
+        occurrence,
+        title,
+        command_id,
+        actor,
+    )
+}
+
+fn append_routine_work_events(
+    transaction: &Transaction<'_>,
+    definition: &RoutineDefinition,
+    occurrence: &Occurrence,
+    title: &str,
+    command_id: CommandId,
+    actor: Actor,
+) -> Result<(), StoreError> {
+    let task = occurrence.task.ok_or(StoreError::InvalidRoutine)?;
+    let obligation = occurrence.obligation.ok_or(StoreError::InvalidRoutine)?;
+    let wake = occurrence.wake.ok_or(StoreError::InvalidRoutine)?;
+    let scope = &definition.scope;
+    let work = &definition.work;
+    let payload = work.payload.clone();
+
+    append_event(
+        transaction,
+        scope,
+        AggregateId::Task(task),
+        1,
+        command_id,
+        actor,
+        DomainEvent::TaskCreated {
+            task,
+            title: title.to_owned(),
+        },
+    )?;
+    append_event(
+        transaction,
+        scope,
+        AggregateId::QueueItem(obligation),
+        1,
+        command_id,
+        actor,
+        DomainEvent::QueueItemCreated {
+            task,
+            item: obligation,
+            owner: definition.target,
+            predecessor: None,
+        },
+    )?;
+    append_event(
+        transaction,
+        scope,
+        AggregateId::Task(task),
+        2,
+        command_id,
+        actor,
+        DomainEvent::WorkIntentRecorded {
+            task,
+            outcome: work.outcome.clone(),
+            done_condition: work.done_condition.clone(),
+            source_revision: Some(work.source_revision.clone()),
+        },
+    )?;
+    append_event(
+        transaction,
+        scope,
+        AggregateId::Task(task),
+        3,
+        command_id,
+        actor,
+        DomainEvent::WorkExecutionInputPinned {
+            task,
+            revision: 1,
+            artifact: payload,
+        },
+    )?;
+    append_event(
+        transaction,
+        scope,
+        AggregateId::Task(task),
+        4,
+        command_id,
+        actor,
+        DomainEvent::WakeRequested { wake, task },
+    )?;
+    Ok(())
+}
 
 impl Store {
     /// Creates a `RunNow` occurrence, task, obligation, wake, and pinned execution input atomically.
@@ -44,9 +184,9 @@ impl Store {
             if record.definition.revision != input.expected_revision {
                 return Err(StoreError::RevisionConflict);
             }
-            let scope = record.definition.scope;
-            validate_scope_parents(&transaction, &scope)?;
-            validate_seat_membership(&transaction, project, record.definition.target)?;
+            let definition = record.definition;
+            validate_scope_parents(&transaction, &definition.scope)?;
+            validate_seat_membership(&transaction, project, definition.target)?;
 
             let task = input.occurrence.task.ok_or(StoreError::InvalidRoutine)?;
             let obligation = input.occurrence.obligation.ok_or(StoreError::InvalidRoutine)?;
@@ -68,48 +208,8 @@ impl Store {
                 return Err(StoreError::RoutineRunIdentifierConflict);
             }
 
-            let payload = record.definition.work.payload.clone();
             let occurrence_json = serde_json::to_string(&input.occurrence)?;
             let now = Timestamp::now();
-
-            transaction.execute(
-                "INSERT INTO tasks(id,project_id,title) VALUES(?1,?2,?3)",
-                rusqlite::params![task.to_string(), project.to_string(), input.title],
-            )?;
-            transaction.execute(
-                "INSERT INTO queue_items(id,task_id,owner,state) VALUES(?1,?2,?3,'pending')",
-                rusqlite::params![
-                    obligation.to_string(),
-                    task.to_string(),
-                    record.definition.target.to_string()
-                ],
-            )?;
-            transaction.execute(
-                "INSERT INTO work_intents(task_id,project_id,mission_id,slice_id,outcome,done_condition,source_revision_json,revision)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,1)",
-                rusqlite::params![
-                    task.to_string(),
-                    project.to_string(),
-                    scope.mission().map(|id| id.to_string()),
-                    scope.slice().map(|id| id.to_string()),
-                    record.definition.work.outcome,
-                    record.definition.work.done_condition,
-                    serde_json::to_string(&Some(record.definition.work.source_revision.clone()))?,
-                ],
-            )?;
-            transaction.execute(
-                "INSERT INTO work_execution_inputs(task_id,project_id,revision,artifact_json) VALUES(?1,?2,1,?3)",
-                rusqlite::params![task.to_string(), project.to_string(), serde_json::to_string(&payload)?],
-            )?;
-            transaction.execute(
-                "INSERT INTO wake_intents(id,project_id,task_id,target_seat,state) VALUES(?1,?2,?3,?4,'pending')",
-                rusqlite::params![
-                    wake.to_string(),
-                    project.to_string(),
-                    task.to_string(),
-                    record.definition.target.to_string()
-                ],
-            )?;
             transaction.execute(
                 "INSERT INTO routine_occurrences(project_id,occurrence_id,routine_id,revision,occurrence_key_json,disposition,command_id,occurrence_json,created_at)
                  VALUES(?1,?2,?3,?4,?5,'pending',?6,?7,?8)",
@@ -125,67 +225,14 @@ impl Store {
                 ],
             )?;
 
-            append_event(
+            persist_routine_work(
                 &transaction,
-                &scope,
-                AggregateId::Task(task),
-                1,
+                project,
+                &definition,
+                &input.occurrence,
+                &input.title,
                 input.command_id,
                 Actor::User,
-                DomainEvent::TaskCreated {
-                    task,
-                    title: input.title,
-                },
-            )?;
-            append_event(
-                &transaction,
-                &scope,
-                AggregateId::QueueItem(obligation),
-                1,
-                input.command_id,
-                Actor::User,
-                DomainEvent::QueueItemCreated {
-                    task,
-                    item: obligation,
-                    owner: record.definition.target,
-                    predecessor: None,
-                },
-            )?;
-            append_event(
-                &transaction,
-                &scope,
-                AggregateId::Task(task),
-                2,
-                input.command_id,
-                Actor::User,
-                DomainEvent::WorkIntentRecorded {
-                    task,
-                    outcome: record.definition.work.outcome,
-                    done_condition: record.definition.work.done_condition,
-                    source_revision: Some(record.definition.work.source_revision),
-                },
-            )?;
-            append_event(
-                &transaction,
-                &scope,
-                AggregateId::Task(task),
-                3,
-                input.command_id,
-                Actor::User,
-                DomainEvent::WorkExecutionInputPinned {
-                    task,
-                    revision: 1,
-                    artifact: payload,
-                },
-            )?;
-            append_event(
-                &transaction,
-                &scope,
-                AggregateId::Task(task),
-                4,
-                input.command_id,
-                Actor::User,
-                DomainEvent::WakeRequested { wake, task },
             )?;
             transaction.commit()?;
             Ok(input.occurrence)
@@ -333,7 +380,6 @@ impl Store {
                 return Err(StoreError::RevisionConflict);
             }
 
-            let scope = &definition.scope;
             transaction.execute(
                 "INSERT INTO routine_occurrences(project_id,occurrence_id,routine_id,revision,occurrence_key_json,disposition,command_id,occurrence_json,created_at)
                  VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
@@ -365,52 +411,16 @@ impl Store {
             }
 
             if creates_work {
-                let task = task.ok_or(StoreError::InvalidRoutine)?;
-                let obligation = obligation.ok_or(StoreError::InvalidRoutine)?;
-                let wake = wake.ok_or(StoreError::InvalidRoutine)?;
-                let payload = definition.work.payload.clone();
                 let title = routine_task_title(&definition.work.outcome);
-                transaction.execute(
-                    "INSERT INTO tasks(id,project_id,title) VALUES(?1,?2,?3)",
-                    params![task.to_string(), project.to_string(), title],
+                persist_routine_work(
+                    &transaction,
+                    project,
+                    definition,
+                    &occurrence,
+                    &title,
+                    input.command_id,
+                    Actor::System,
                 )?;
-                transaction.execute(
-                    "INSERT INTO queue_items(id,task_id,owner,state) VALUES(?1,?2,?3,'pending')",
-                    params![obligation.to_string(), task.to_string(), definition.target.to_string()],
-                )?;
-                transaction.execute(
-                    "INSERT INTO work_intents(task_id,project_id,mission_id,slice_id,outcome,done_condition,source_revision_json,revision)
-                     VALUES(?1,?2,?3,?4,?5,?6,?7,1)",
-                    params![task.to_string(), project.to_string(), scope.mission().map(|id| id.to_string()),
-                        scope.slice().map(|id| id.to_string()), definition.work.outcome,
-                        definition.work.done_condition, serde_json::to_string(&Some(definition.work.source_revision.clone()))?],
-                )?;
-                transaction.execute(
-                    "INSERT INTO work_execution_inputs(task_id,project_id,revision,artifact_json) VALUES(?1,?2,1,?3)",
-                    params![task.to_string(), project.to_string(), serde_json::to_string(&payload)?],
-                )?;
-                transaction.execute(
-                    "INSERT INTO wake_intents(id,project_id,task_id,target_seat,state) VALUES(?1,?2,?3,?4,'pending')",
-                    params![wake.to_string(), project.to_string(), task.to_string(), definition.target.to_string()],
-                )?;
-                append_event(&transaction, scope, AggregateId::Task(task), 1,
-                    input.command_id, Actor::System, DomainEvent::TaskCreated { task, title })?;
-                append_event(&transaction, scope, AggregateId::QueueItem(obligation), 1,
-                    input.command_id, Actor::System, DomainEvent::QueueItemCreated {
-                        task, item: obligation, owner: definition.target, predecessor: None,
-                    })?;
-                append_event(&transaction, scope, AggregateId::Task(task), 2,
-                    input.command_id, Actor::System, DomainEvent::WorkIntentRecorded {
-                        task, outcome: definition.work.outcome.clone(),
-                        done_condition: definition.work.done_condition.clone(),
-                        source_revision: Some(definition.work.source_revision.clone()),
-                    })?;
-                append_event(&transaction, scope, AggregateId::Task(task), 3,
-                    input.command_id, Actor::System, DomainEvent::WorkExecutionInputPinned {
-                        task, revision: 1, artifact: payload,
-                    })?;
-                append_event(&transaction, scope, AggregateId::Task(task), 4,
-                    input.command_id, Actor::System, DomainEvent::WakeRequested { wake, task })?;
             }
             transaction.commit()?;
             Ok(occurrence)

@@ -50,26 +50,14 @@ pub(crate) struct HookHandler {
     pub(crate) event: HookEvent,
     pub(crate) matcher: Option<String>,
     pub(crate) command: String,
-    pub(crate) source: HookSource,
+    pub(crate) source: &'static str,
     pub(crate) order: usize,
     pub(crate) timeout: Duration,
 }
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub(crate) struct HookSource {
-    label: &'static str,
-    path: PathBuf,
-}
-
-impl HookSource {
-    pub(crate) fn label(&self) -> &'static str {
-        self.label
-    }
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct HookDiagnostic {
-    pub(crate) source: HookSource,
+    pub(crate) source: &'static str,
     pub(crate) message: &'static str,
 }
 
@@ -86,33 +74,28 @@ pub(crate) struct HookConfigPaths {
 }
 
 pub(crate) fn load_hook_config(user_data_dir: &Path, project_root: &Path) -> HookConfig {
-    let mut files = vec![HookSource {
-        label: "user hooks.json",
-        path: user_data_dir.join("hooks.json"),
-    }];
+    let mut files = vec![("user hooks.json", user_data_dir.join("hooks.json"))];
     if let Some(home) = std::env::var_os("HOME") {
-        files.push(HookSource {
-            label: "user .claude/settings.json",
-            path: PathBuf::from(home).join(".claude/settings.json"),
-        });
+        files.push((
+            "user .claude/settings.json",
+            PathBuf::from(home).join(".claude/settings.json"),
+        ));
     }
-    files.push(HookSource {
-        label: "project hooks.json",
-        path: project_root.join("hooks.json"),
-    });
-    files.push(HookSource {
-        label: "project .claude/settings.json",
-        path: project_root.join(".claude/settings.json"),
-    });
+    files.push(("project hooks.json", project_root.join("hooks.json")));
+    files.push((
+        "project .claude/settings.json",
+        project_root.join(".claude/settings.json"),
+    ));
 
     load_hook_files(files)
 }
 
-fn load_hook_files(files: Vec<HookSource>) -> HookConfig {
+fn load_hook_files(files: Vec<(&'static str, PathBuf)>) -> HookConfig {
     let mut config = HookConfig::default();
     let mut seen = HashSet::new();
-    for source in files {
-        let contents = match fs::read(&source.path) {
+    for (label, path) in files {
+        let source = label;
+        let contents = match fs::read(&path) {
             Ok(contents) => contents,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(_) => {
@@ -130,7 +113,7 @@ fn load_hook_files(files: Vec<HookSource>) -> HookConfig {
             });
             continue;
         };
-        append_hook_value(&mut config, &mut seen, &source, &parsed);
+        append_hook_value(&mut config, &mut seen, source, &parsed);
     }
     config
 }
@@ -138,12 +121,12 @@ fn load_hook_files(files: Vec<HookSource>) -> HookConfig {
 fn append_hook_value(
     config: &mut HookConfig,
     seen: &mut HashSet<(HookEvent, Option<String>, String)>,
-    source: &HookSource,
+    source: &'static str,
     parsed: &Value,
 ) {
     let Some(hooks) = parsed.get("hooks").and_then(Value::as_object) else {
         config.diagnostics.push(HookDiagnostic {
-            source: source.clone(),
+            source,
             message: "hook configuration must contain a hooks object",
         });
         return;
@@ -160,7 +143,7 @@ fn append_hook_value(
 fn append_event_groups(
     config: &mut HookConfig,
     seen: &mut HashSet<(HookEvent, Option<String>, String)>,
-    source: &HookSource,
+    source: &'static str,
     event: HookEvent,
     groups: &Value,
 ) {
@@ -195,7 +178,7 @@ enum MatcherParse {
     Invalid,
 }
 
-fn parse_matcher(config: &mut HookConfig, source: &HookSource, group: &Value) -> MatcherParse {
+fn parse_matcher(config: &mut HookConfig, source: &'static str, group: &Value) -> MatcherParse {
     match group.get("matcher") {
         None | Some(Value::Null) => MatcherParse::Valid(None),
         Some(Value::String(value)) if !value.trim().is_empty() => {
@@ -211,7 +194,7 @@ fn parse_matcher(config: &mut HookConfig, source: &HookSource, group: &Value) ->
 fn append_handler(
     config: &mut HookConfig,
     seen: &mut HashSet<(HookEvent, Option<String>, String)>,
-    source: &HookSource,
+    source: &'static str,
     event: HookEvent,
     matcher: Option<String>,
     handler: &Value,
@@ -252,17 +235,14 @@ fn append_handler(
         event,
         matcher,
         command: command.to_owned(),
-        source: source.clone(),
+        source,
         order,
         timeout,
     });
 }
 
-fn push_diagnostic(config: &mut HookConfig, source: &HookSource, message: &'static str) {
-    config.diagnostics.push(HookDiagnostic {
-        source: source.clone(),
-        message,
-    });
+fn push_diagnostic(config: &mut HookConfig, source: &'static str, message: &'static str) {
+    config.diagnostics.push(HookDiagnostic { source, message });
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -599,93 +579,10 @@ pub fn session_start_context_display_copy(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        BeforeDispatchDecision, DEFAULT_HOOK_TIMEOUT, HookEvent, HookSource, load_hook_files,
-        post_tool_use_feedback, pre_tool_use_decision, redact_hook_outcome, redact_sensitive_text,
-        session_start_context, stop_decision, user_prompt_submit_decision,
+        BeforeDispatchDecision, post_tool_use_feedback, pre_tool_use_decision, redact_hook_outcome,
+        redact_sensitive_text, session_start_context, stop_decision, user_prompt_submit_decision,
     };
     use hull_core::{ContentBlock, ToolOutcome};
-    use std::{fs, time::Duration};
-
-    #[test]
-    fn valid_entries_survive_bad_handlers_and_imported_duplicates_run_once_in_source_order() {
-        let directory = tempfile::tempdir().unwrap();
-        let user_path = directory.path().join("user-hooks.json");
-        let project_path = directory.path().join("project-hooks.json");
-        fs::write(
-            &user_path,
-            r#"{"hooks":{"SessionStart":[{"matcher":"startup","hooks":[{"type":"command","command":"echo session","timeout":12},{"type":"http","url":"https://ignored.invalid"},{"type":"command","command":"echo session","timeout":12}]}],"NotASupportedEvent":[{"hooks":[]}]}}"#,
-        )
-        .unwrap();
-        fs::write(
-            &project_path,
-            r#"{"hooks":{"SessionStart":[{"matcher":"startup","hooks":[{"type":"command","command":"echo session","timeout":12},{"type":"command","command":"echo project"}]}]}}"#,
-        )
-        .unwrap();
-        let config = load_hook_files(vec![
-            HookSource {
-                label: "user hooks.json",
-                path: user_path,
-            },
-            HookSource {
-                label: "project hooks.json",
-                path: project_path,
-            },
-        ]);
-
-        assert_eq!(config.handlers.len(), 2);
-        assert_eq!(config.handlers[0].event, HookEvent::SessionStart);
-        assert_eq!(config.handlers[0].matcher.as_deref(), Some("startup"));
-        assert_eq!(config.handlers[0].command, "echo session");
-        assert_eq!(config.handlers[0].source.label(), "user hooks.json");
-        assert_eq!(config.handlers[0].order, 0);
-        assert_eq!(config.handlers[0].timeout, Duration::from_secs(12));
-        assert_eq!(config.handlers[1].command, "echo project");
-        assert_eq!(config.handlers[1].source.label(), "project hooks.json");
-        assert_eq!(config.handlers[1].order, 1);
-        assert_eq!(config.handlers[1].timeout, DEFAULT_HOOK_TIMEOUT);
-        assert_eq!(config.diagnostics.len(), 2);
-        assert!(config.diagnostics.iter().any(|diagnostic| {
-            diagnostic.message == "unsupported non-command hook handler was ignored"
-        }));
-        assert!(
-            config
-                .diagnostics
-                .iter()
-                .any(|diagnostic| { diagnostic.message == "unsupported hook event was ignored" })
-        );
-    }
-
-    #[test]
-    fn malformed_json_does_not_hide_valid_hooks_from_another_source() {
-        let directory = tempfile::tempdir().unwrap();
-        let malformed = directory.path().join("malformed.json");
-        let valid = directory.path().join("valid.json");
-        fs::write(&malformed, b"{").unwrap();
-        fs::write(
-            &valid,
-            r#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"echo ok"}]}]}}"#,
-        )
-        .unwrap();
-        let config = load_hook_files(vec![
-            HookSource {
-                label: "user hooks.json",
-                path: malformed,
-            },
-            HookSource {
-                label: "project hooks.json",
-                path: valid,
-            },
-        ]);
-
-        assert_eq!(config.handlers.len(), 1);
-        assert_eq!(config.handlers[0].command, "echo ok");
-        assert_eq!(config.diagnostics.len(), 1);
-        assert_eq!(config.diagnostics[0].source.label(), "user hooks.json");
-        assert_eq!(
-            config.diagnostics[0].message,
-            "hook configuration is not valid JSON"
-        );
-    }
 
     #[test]
     fn session_start_accepts_only_matching_bounded_context_and_redacts_sensitive_lines() {

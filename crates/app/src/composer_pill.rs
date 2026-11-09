@@ -15,6 +15,7 @@ use gpui_component::{
     input::{IndentInline, OutdentInline, Textarea, TextareaState},
     menu::{DropdownMenu, PopupMenuItem},
 };
+use gpui_kit::TestSupportExt;
 use hull_core::SeatModelTarget;
 
 use crate::hull_spinner::{hull_spinner, hull_spinner_inked};
@@ -140,14 +141,12 @@ enum UnavailablePickerPolicy {
 
 fn model_focus_target(
     state: ModelChipState,
-    model_picker_enabled: bool,
     has_model_menu_handler: bool,
     has_provider_settings_handler: bool,
     unavailable_picker_policy: UnavailablePickerPolicy,
 ) -> Option<ModelFocusTarget> {
     if state == ModelChipState::Unavailable {
-        if model_picker_enabled
-            && has_model_menu_handler
+        if has_model_menu_handler
             && (unavailable_picker_policy == UnavailablePickerPolicy::KeepPicker
                 || !has_provider_settings_handler)
         {
@@ -156,7 +155,6 @@ fn model_focus_target(
             has_provider_settings_handler.then_some(ModelFocusTarget::ProviderSettings)
         }
     } else if matches!(state, ModelChipState::Ready | ModelChipState::Quiet)
-        && model_picker_enabled
         && has_model_menu_handler
     {
         Some(ModelFocusTarget::Picker)
@@ -232,9 +230,11 @@ pub(crate) struct ComposerPillProps {
     pub error: Option<String>,
     pub notice: Option<String>,
     pub send_disabled_reason: Option<String>,
+    pub stop_active: bool,
+    pub stop_disabled: bool,
+    pub editor_disabled: bool,
     pub progress: Option<String>,
     pub sending: bool,
-    pub model_picker_enabled: bool,
     pub theme: Theme,
     pub schedule_focus: FocusHandle,
     pub routine_focus: FocusHandle,
@@ -249,14 +249,11 @@ pub(crate) struct ComposerPillHandlers {
     pub examples: Vec<Listener>,
     pub project: Option<Listener>,
     pub seat: Option<Listener>,
-    pub model: Option<Listener>,
     pub model_choice: Option<ModelChoiceListener>,
     pub model_menu_open: Option<ModelMenuOpenListener>,
     pub open_provider_settings: Option<Listener>,
     pub schedule: Option<Listener>,
-    pub schedule_key: Option<KeyListener>,
     pub routine: Option<Listener>,
-    pub routine_key: Option<KeyListener>,
     pub send: Option<Listener>,
     pub retry: Option<Listener>,
     pub voice_record: Option<Listener>,
@@ -274,6 +271,7 @@ pub(crate) struct ComposerPillHandlers {
 pub(crate) struct ComposerPill {
     props: ComposerPillProps,
     handlers: ComposerPillHandlers,
+    title_is_external: bool,
     voice_state: VoiceControlState,
     voice_status: Option<String>,
     voice_disabled_reason: Option<String>,
@@ -335,12 +333,24 @@ impl ComposerPill {
         Self {
             props,
             handlers: ComposerPillHandlers::default(),
+            title_is_external: false,
             voice_state: VoiceControlState::Hidden,
             voice_status: None,
             voice_disabled_reason: None,
             voice_record_enabled: true,
             recording_cancel_visibility: RecordingCancelVisibility::Visible,
         }
+    }
+
+    pub(crate) fn split_title(
+        mut self,
+        window: &Window,
+        theme: &Theme,
+    ) -> (Option<gpui::AnyElement>, Self) {
+        let title = self.title_row(window, theme);
+        self.title_is_external = title.is_some();
+        self.props.title = None;
+        (title, self)
     }
 
     pub(crate) fn handlers(mut self, handlers: ComposerPillHandlers) -> Self {
@@ -370,7 +380,6 @@ impl ComposerPill {
     fn model_focus_target(&self) -> Option<ModelFocusTarget> {
         model_focus_target(
             self.props.model_chip_state,
-            self.props.model_picker_enabled,
             self.handlers.model_menu_open.is_some(),
             self.handlers.open_provider_settings.is_some(),
             self.unavailable_picker_policy(),
@@ -492,19 +501,25 @@ impl ComposerPill {
         }
     }
 
-    fn routine_button(
+    fn routine_mode_button(
         id: String,
+        is_schedule: bool,
         selected: bool,
         handler: Option<Listener>,
-        key_handler: Option<KeyListener>,
         focus: &FocusHandle,
         window: &Window,
         theme: &Theme,
-    ) -> impl IntoElement {
+    ) -> gpui::AnyElement {
+        let (label, tooltip) = if is_schedule {
+            ("Schedule", "Run on a schedule")
+        } else {
+            ("Run now", "Run now")
+        };
+        let focus_handler = handler.clone();
         let button = Button::new(id.clone())
             .accessibility_id(id)
-            .accessibility_label("Run now")
-            .label("Run now")
+            .accessibility_label(label)
+            .label(label)
             .small()
             .ghost()
             .rounded(px(CONTROL_RADIUS))
@@ -519,89 +534,14 @@ impl ComposerPill {
                     .border_color(theme.border)
                     .text_color(theme.text)
             })
-            .tooltip("Run now")
+            .tooltip(tooltip)
             .disabled(handler.is_none())
             .tab_stop(false)
             .when_some(handler, |button, handler| {
                 button.on_click(move |event, window, cx| handler(event, window, cx))
-            });
-        div()
-            .track_focus(focus)
-            .tab_stop(true)
-            .focus(|style| {
-                style
-                    .border_1()
-                    .border_color(theme.focus)
-                    .rounded(px(CONTROL_RADIUS))
             })
-            .on_key_down(move |event, window, cx| {
-                if !event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                    if let Some(handler) = &key_handler {
-                        handler(event, window, cx);
-                    }
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }
-            })
-            .child(crate::theme::focus_ring(
-                button.into_any_element(),
-                focus,
-                window,
-                theme,
-            ))
-    }
-
-    fn schedule_button(
-        id: String,
-        selected: bool,
-        handler: Option<Listener>,
-        key_handler: Option<KeyListener>,
-        focus: &FocusHandle,
-        theme: &Theme,
-    ) -> impl IntoElement {
-        let button = Button::new(id.clone())
-            .accessibility_id(id)
-            .accessibility_label("Schedule")
-            .label("Schedule")
-            .small()
-            .rounded(px(CONTROL_RADIUS))
-            .h(px(CONTROL_HEIGHT))
-            .toggled(selected)
-            .selected(selected)
-            .ghost()
-            .border_1()
-            .border_color(theme.border.opacity(0.))
-            .when(selected, |button| {
-                button
-                    .bg(theme.selected)
-                    .border_color(theme.border)
-                    .text_color(theme.text)
-            })
-            .tooltip("Run on a schedule")
-            .disabled(handler.is_none())
-            .tab_stop(false)
-            .when_some(handler, |button, handler| {
-                button.on_click(move |event, window, cx| handler(event, window, cx))
-            });
-        div()
-            .track_focus(focus)
-            .tab_stop(true)
-            .focus(|style| {
-                style
-                    .border_1()
-                    .border_color(theme.focus)
-                    .rounded(px(CONTROL_RADIUS))
-            })
-            .on_key_down(move |event, window, cx| {
-                if !event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                    if let Some(handler) = &key_handler {
-                        handler(event, window, cx);
-                    }
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }
-            })
-            .child(button)
+            .into_any_element();
+        Self::focusable_control(button, focus, window, theme, focus_handler)
     }
 
     fn focusable_control(
@@ -644,42 +584,34 @@ impl ComposerPill {
             .when_some(self.props.progress.clone(), |this, progress| {
                 this.child(progress_indicator(progress, theme))
             });
-        if self.props.show_routine && self.props.show_schedule {
-            actions = actions.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .rounded(px(CONTROL_RADIUS))
-                    .border_1()
-                    .border_color(theme.border)
-                    .child(Self::routine_button(
-                        id("routine"),
-                        !self.props.routine_selected,
-                        self.handlers.routine.clone(),
-                        self.handlers.routine_key.clone(),
-                        &self.props.routine_focus,
-                        window,
-                        theme,
-                    ))
-                    .child(Self::schedule_button(
-                        id("schedule"),
-                        self.props.routine_selected,
-                        self.handlers.schedule.clone(),
-                        self.handlers.schedule_key.clone(),
-                        &self.props.schedule_focus,
-                        theme,
-                    )),
-            );
-        } else if self.props.show_routine {
-            actions = actions.child(Self::routine_button(
-                id("routine"),
-                !self.props.routine_selected,
-                self.handlers.routine.clone(),
-                self.handlers.routine_key.clone(),
-                &self.props.routine_focus,
-                window,
-                theme,
-            ));
+        if self.props.show_routine {
+            let mut routine_controls = div()
+                .flex()
+                .items_center()
+                .rounded(px(CONTROL_RADIUS))
+                .border_1()
+                .border_color(theme.border)
+                .child(Self::routine_mode_button(
+                    id("routine"),
+                    false,
+                    !self.props.routine_selected,
+                    self.handlers.routine.clone(),
+                    &self.props.routine_focus,
+                    window,
+                    theme,
+                ));
+            if self.props.show_schedule {
+                routine_controls = routine_controls.child(Self::routine_mode_button(
+                    id("schedule"),
+                    true,
+                    self.props.routine_selected,
+                    self.handlers.schedule.clone(),
+                    &self.props.schedule_focus,
+                    window,
+                    theme,
+                ));
+            }
+            actions = actions.child(routine_controls);
         }
         actions
             .when_some(
@@ -695,15 +627,9 @@ impl ComposerPill {
         window: &Window,
         theme: &Theme,
         presentation: &ComposerPillPresentation,
-        _schedule_shortcut: Option<String>,
         dictate_shortcut: Option<String>,
     ) -> gpui::AnyElement {
         let id = |suffix: &str| format!("{}.{}", self.props.id_prefix, suffix);
-        let model_handler = self
-            .props
-            .model_picker_enabled
-            .then(|| self.handlers.model.clone())
-            .flatten();
         let focus_handles = &self.props.focus_handles;
         let project_handler = self.handlers.project.clone();
         let project_focus = project_handler.as_ref().map(|_| &focus_handles.project);
@@ -739,20 +665,7 @@ impl ComposerPill {
                 )))
             });
         if self.props.show_model_chip {
-            selectors = selectors.child(if self.props.model_picker_enabled {
-                self.model_chip(window, theme)
-            } else {
-                Self::chip(
-                    id("model"),
-                    self.props.model.clone(),
-                    IconName::Cpu,
-                    model_handler,
-                    None,
-                    window,
-                    theme,
-                )
-                .into_any_element()
-            });
+            selectors = selectors.child(self.model_chip(window, theme));
         }
         let actions = self.action_controls(presentation, dictate_shortcut, window, theme);
 
@@ -788,7 +701,9 @@ impl ComposerPill {
         let send_handler = (!presentation.send_disabled)
             .then(|| self.handlers.send.clone())
             .flatten();
-        let tooltip = if self.props.send_label == "Send work"
+        let tooltip = if self.props.stop_active {
+            "Stop (Esc)".to_owned()
+        } else if self.props.send_label == "Send work"
             && self.rendered_voice_state() == VoiceControlState::Recording
         {
             "Stop recording first".to_owned()
@@ -802,7 +717,9 @@ impl ComposerPill {
             .accessibility_id(id)
             .accessibility_label(presentation.send_accessibility_label.clone())
             .tooltip(tooltip)
-            .child(if self.props.sending {
+            .child(if self.props.stop_active {
+                Icon::new(IconName::Square).into_any_element()
+            } else if self.props.sending {
                 hull_spinner_inked(HULL_SPINNER_INLINE_SIZE, theme, send_text, send_text)
                     .into_any_element()
             } else {
@@ -818,7 +735,7 @@ impl ComposerPill {
                 this.on_click(move |event, window, cx| handler(event, window, cx))
             })
             .into_any_element();
-        if let Some(handler) = send_handler {
+        let send_button = if let Some(handler) = send_handler {
             Self::focusable_control(
                 send_button,
                 &self.props.focus_handles.send,
@@ -828,7 +745,12 @@ impl ComposerPill {
             )
         } else {
             send_button
-        }
+        };
+        let selector = format!("{}.send", self.props.id_prefix);
+        div()
+            .debug_selector(move || selector.clone())
+            .child(send_button)
+            .into_any_element()
     }
 
     fn configure_send_accessibility_label(
@@ -839,7 +761,9 @@ impl ComposerPill {
         if self.props.send_label == "Send work" {
             return;
         }
-        presentation.send_accessibility_label = if self.props.sending {
+        presentation.send_accessibility_label = if self.props.stop_active {
+            "Stop response".to_owned()
+        } else if self.props.sending {
             format!("Sending {}", self.props.send_label.to_lowercase())
         } else if let Some(reason) = self.props.send_disabled_reason.as_deref() {
             format!("{} unavailable: {reason}", self.props.send_label)
@@ -896,7 +820,7 @@ impl ComposerPill {
         cx: &mut App,
     ) -> Vec<FocusHandle> {
         let mut order = Vec::new();
-        if self.props.title.is_some() && self.handlers.close.is_some() {
+        if (self.props.title.is_some() || self.title_is_external) && self.handlers.close.is_some() {
             order.push(self.props.focus_handles.close.clone());
         }
         if self
@@ -908,12 +832,6 @@ impl ComposerPill {
             order.extend(recovery_focus.iter().cloned());
         }
         order.push(self.props.editor.read(cx).focus_handle(cx));
-        if self.props.show_routine && self.handlers.routine.is_some() {
-            order.push(self.props.routine_focus.clone());
-        }
-        if self.props.show_schedule && self.handlers.schedule.is_some() {
-            order.push(self.props.schedule_focus.clone());
-        }
         if self.handlers.project.is_some() {
             order.push(self.props.focus_handles.project.clone());
         }
@@ -937,6 +855,12 @@ impl ComposerPill {
                 }
                 None => {}
             }
+        }
+        if self.props.show_routine && self.handlers.routine.is_some() {
+            order.push(self.props.routine_focus.clone());
+        }
+        if self.props.show_schedule && self.handlers.schedule.is_some() {
+            order.push(self.props.schedule_focus.clone());
         }
         match self.voice_state {
             VoiceControlState::Hidden | VoiceControlState::Cancelling => {}
@@ -1028,6 +952,9 @@ impl ComposerPill {
         let retry_id = format!("{id_prefix}.retry");
         Some(
             div()
+                .id(format!("{id_prefix}.error"))
+                .role(gpui::Role::Status)
+                .aria_label(error.clone())
                 .flex()
                 .items_center()
                 .gap(px(spacing::XS))
@@ -1046,7 +973,8 @@ impl ComposerPill {
                             .text_color(theme.text_muted)
                             .on_click(move |event, window, cx| handler(event, window, cx)),
                     )
-                }),
+                })
+                .test_support(),
         )
     }
 
@@ -1488,7 +1416,7 @@ impl ComposerPill {
                 Textarea::new(&self.props.editor)
                     .appearance(false)
                     .bordered(false)
-                    .disabled(self.props.sending || voice_busy)
+                    .disabled(self.props.editor_disabled || voice_busy)
                     .bg(gpui::transparent_black())
                     .h(editor_height)
                     .w_full()
@@ -1565,24 +1493,18 @@ impl RenderOnce for ComposerPill {
             self.handlers.send.is_some(),
             self.props.send_disabled_reason.as_deref(),
         );
+        if self.props.stop_active {
+            presentation.send_disabled = self.props.stop_disabled || self.handlers.send.is_none();
+        }
         self.configure_send_accessibility_label(&ask, &mut presentation);
         let editor_height =
             px(std::iter::repeat_n(LINE_HEIGHT, presentation.lines).sum::<f32>() + 12.0);
         let examples_visible = self.props.show_examples && presentation.ask_is_empty;
         let examples_interactive = examples_visible && !voice_busy && !self.props.sending;
-        let schedule_shortcut = cx
-            .try_global::<KeymapState>()
-            .and_then(|keymap| keymap::display_state_chord(ActionId::ScheduleWork, keymap));
         let dictate_shortcut = cx
             .try_global::<KeymapState>()
             .and_then(|keymap| keymap::display_state_chord(ActionId::Dictate, keymap));
-        let toolbar = self.toolbar(
-            window,
-            &theme,
-            &presentation,
-            schedule_shortcut,
-            dictate_shortcut,
-        );
+        let toolbar = self.toolbar(window, &theme, &presentation, dictate_shortcut);
         let focus_order = self.focus_order(
             &presentation,
             &self.props.focus_handles.recovery_actions,
@@ -1687,7 +1609,6 @@ mod tests {
                 ModelChipState::Ready,
                 true,
                 true,
-                true,
                 UnavailablePickerPolicy::PreferProviderSettings,
             ),
             Some(ModelFocusTarget::Picker)
@@ -1695,7 +1616,6 @@ mod tests {
         assert_eq!(
             model_focus_target(
                 ModelChipState::Quiet,
-                true,
                 true,
                 true,
                 UnavailablePickerPolicy::PreferProviderSettings,
@@ -1707,7 +1627,6 @@ mod tests {
                 ModelChipState::Loading,
                 true,
                 true,
-                true,
                 UnavailablePickerPolicy::PreferProviderSettings,
             ),
             None
@@ -1715,7 +1634,6 @@ mod tests {
         assert_eq!(
             model_focus_target(
                 ModelChipState::Unavailable,
-                true,
                 true,
                 true,
                 UnavailablePickerPolicy::PreferProviderSettings,
@@ -1728,7 +1646,6 @@ mod tests {
                 ModelChipState::Unavailable,
                 true,
                 true,
-                true,
                 UnavailablePickerPolicy::KeepPicker,
             ),
             Some(ModelFocusTarget::Picker)
@@ -1736,7 +1653,6 @@ mod tests {
         assert_eq!(
             model_focus_target(
                 ModelChipState::Unavailable,
-                true,
                 false,
                 true,
                 UnavailablePickerPolicy::PreferProviderSettings,
@@ -1747,41 +1663,12 @@ mod tests {
         assert_eq!(
             model_focus_target(
                 ModelChipState::Unavailable,
-                false,
-                true,
-                true,
-                UnavailablePickerPolicy::PreferProviderSettings,
-            ),
-            Some(ModelFocusTarget::ProviderSettings),
-            "a disabled picker must not replace the provider-settings action"
-        );
-        assert_eq!(
-            model_focus_target(
-                ModelChipState::Unavailable,
-                true,
                 true,
                 false,
                 UnavailablePickerPolicy::PreferProviderSettings,
             ),
             Some(ModelFocusTarget::Picker),
             "the unavailable model remains keyboard-accessible without a sign-in action"
-        );
-    }
-
-    #[test]
-    fn line_growth_stays_between_three_and_ten_lines() {
-        assert_eq!(presentation("", false, false, true, None).lines, 3);
-        assert_eq!(
-            presentation(&"x".repeat(216), false, false, true, None).lines,
-            3
-        );
-        assert_eq!(
-            presentation(&"x".repeat(217), false, false, true, None).lines,
-            4
-        );
-        assert_eq!(
-            presentation(&"x".repeat(72 * 12), false, false, true, None).lines,
-            10
         );
     }
 

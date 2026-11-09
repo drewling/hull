@@ -13,7 +13,7 @@ depends_on: ["OPR.99.0.17.6"]
 
 ## Intent
 
-Phase 5 from GOAL.md, with Tayo's October 25 simplification in [Autonomy](../../../../docs/architecture/autonomy.md). Same slice and numeric order. This is a docs-only direction change, not completed runtime behavior.
+Phase 5 from GOAL.md, with Tayo's October 25 one-switch simplification. Same slice and numeric order. This is a docs-only direction change, not completed runtime behavior.
 
 ## Mini-requirements
 
@@ -21,10 +21,10 @@ Phase 5 from GOAL.md, with Tayo's October 25 simplification in [Autonomy](../../
 2. Seats do ordinary work inside their project and on the machine without approval prompts. Shell and configured MCP tools are ordinary tools. Existing project-root checks stay. No six-class tool taxonomy, hash-pinned per-action approvals, policy-revision rechecks or per-class gating.
 3. What the user asks Hull to do is the authorization. Spending money and client-facing sends are not default approval gates. No ask-first list, consequence-based gate or approval inbox hold. The seat prompt carries the soft guidance in the autonomy contract to discourage irreversible harm outside the project, not a runtime block. Work-clarification questions remain normal decisions.
 4. A transcript/event record of messages, decisions and basis, tool activity and results, actual usage, failures and held actions. Return briefing: what happened, decisions made and why, what still waits. Do not print secrets or claim uncertainty is success.
-5. Preserve receipts, run ownership, human takeover, cancellation and recovery. No new gates or tests are introduced by this design change. Quality bar: every screen and flow this slice touches matches Zed and Zeron quality, checked by running the signed release build next to them, judged by design.designer. Gaps the designer finds for a screen this slice owns become plan items in this slice. The slice is not accepted without that designer Pass. This restores the existing requirement, not a new gate.
+5. Preserve receipts, run ownership, human takeover, cancellation and recovery.
 
 ## Proof contract
 
-- [ ] OPEN: one real away period, briefing matches history. Recorded away period: ordinary project work and automatic decisions proceed without approval prompts, no consequence category waits for user approval, and the transcript and return briefing match the actual event history. Existing CI is green.
+- [ ] OPEN: one real away period, briefing matches history. After a successful return, open the matching briefing once only when it has recorded activity or waiting; distinguish empty from failed reads; allow explicit reopen without losing project, draft or navigation. Ordinary project work and automatic decisions proceed without approval prompts, and the transcript and return briefing match the actual event history. Existing CI is green.
 
 Neither box is established by the presence/briefing storage alone. No acceptance evidence is added by this documentation change.

@@ -18,7 +18,7 @@ The SDK README explicitly says the old two-endpoint HTTP+SSE transport is a non-
 
 ## Accepted decision
 
-Use official RMCP behind `hull-mcp`, with stdio child processes and Streamable HTTP first. Candidate stable version is 3.7.0 as reported by crates.io on 2026-10-23; the exact pin and selected features still require locked resolution and build/transport validation. Do not copy jcode's bespoke JSON-RPC stack or depend on SDK `main`. Do not implement a legacy SSE transport until an actual supported-server requirement justifies and tests it.
+Use official RMCP behind `hull-mcp`, with stdio child processes and Streamable HTTP first. The workspace manifest and lockfile define the selected version and features. Do not copy jcode's bespoke JSON-RPC stack or depend on SDK `main`. Do not implement a legacy SSE transport until an actual supported-server requirement justifies and tests it.
 
 Preserve negotiated protocol/capabilities in diagnostics and expose normalized descriptors/results to the runtime. Support paginated tools/resources/prompts, schema/list changes, cancellation and bounded request/connect timeouts appropriate to the negotiated protocol. Optional extensions are enabled only with implemented handlers and advertised capabilities. Modern discovery and legacy initialize flows must have separate fixtures.
 
@@ -32,4 +32,4 @@ Reject a second protocol implementation for convenience and an unscoped global s
 
 ## Acceptance
 
-Exercise real stdio/HTTP test servers plus deterministic modern/legacy lifecycle fixtures. Test unsupported versions, pagination, schema changes, hung-call cancellation, credential refresh/denial, child restart, cross-project roots/elicitation isolation and uncertainty after interrupted calls. Foundation support is proven by this end-to-end matrix, not the README. [Validation mapping](../architecture/validation.md).
+Exercise real stdio/HTTP test servers plus deterministic modern/legacy lifecycle fixtures. Test unsupported versions, pagination, schema changes, hung-call cancellation, credential refresh/denial, child restart, cross-project roots/elicitation isolation and uncertainty after interrupted calls. Foundation support is proven by this end-to-end check, not the README.

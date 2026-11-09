@@ -683,13 +683,15 @@ pub(in crate::shell) fn rail_seat_row(
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text)
                         .child(initial)
-                        .child(
-                            div()
-                                .absolute()
-                                .right(px(0.))
-                                .bottom(px(0.))
-                                .child(status_dot(status, &theme)),
-                        ),
+                        .when(status == AppSeatStatus::Running, |avatar| {
+                            avatar.child(
+                                div()
+                                    .absolute()
+                                    .right(px(0.))
+                                    .bottom(px(0.))
+                                    .child(status_dot(status, &theme)),
+                            )
+                        }),
                 ),
         )
         .on_click(move |_, _, cx| {

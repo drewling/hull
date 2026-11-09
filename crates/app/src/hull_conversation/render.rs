@@ -133,7 +133,7 @@ impl HullConversationView {
         let partial_text = self.partial_text.clone();
         let local_errors = self.local_errors.clone();
         let stream_unavailable = self.stream_unavailable.clone();
-        let stream_reconciling = self.stream_reconciling.clone();
+        let stream_reconciling = self.stream_reconciling;
         let streaming_command = self.streaming_command;
         let streaming_text = self.streaming_text.clone();
         let mut messages = div().w_full().flex_1().min_h_0().flex().flex_col().child(
@@ -149,7 +149,7 @@ impl HullConversationView {
                             composer_has_draft,
                             response_text: (turn.state == HostConversationTurnState::Pending
                                 && streaming_command == Some(turn.command_id)
-                                && !stream_reconciling.contains(&turn.command_id)
+                                && stream_reconciling != Some(turn.command_id)
                                 && !streaming_text.is_empty())
                             .then(|| (streaming_text.clone(), false))
                             .or_else(|| {

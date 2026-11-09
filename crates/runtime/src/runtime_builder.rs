@@ -139,20 +139,14 @@ impl Runtime {
                 return Err(RuntimeError::McpSetup);
             };
             let session = Arc::new(session);
-            let Ok(schemas) = session.discover_tools().await else {
+            let Ok(catalog) = session.discover_tools().await else {
                 let _ = session.close().await;
                 let _ = close_mcp_sessions(&sessions).await;
                 return Err(RuntimeError::McpSetup);
             };
-            let Ok(catalog_bytes) = serde_json::to_vec(&schemas) else {
-                let _ = session.close().await;
-                let _ = close_mcp_sessions(&sessions).await;
-                return Err(RuntimeError::InvalidToolRegistration);
-            };
-            let catalog_revision = ContentHash::sha256(&catalog_bytes);
             let project = session.key().project();
-            tools.extend(schemas.into_iter().map(|schema| {
-                ToolRegistration::mcp(project, session.clone(), catalog_revision.clone(), schema)
+            tools.extend(catalog.tools.into_iter().map(|schema| {
+                ToolRegistration::mcp(project, session.clone(), catalog.revision.clone(), schema)
             }));
             sessions.push(session);
         }
@@ -250,7 +244,6 @@ impl Runtime {
                 project_write_admission_gates: AsyncMutex::new(HashMap::new()),
                 project_file_reads: Mutex::new(project_edit::ReadLedger::default()),
                 mcp_sessions,
-                mcp_session_ids: Mutex::new(HashMap::new()),
                 store_workers,
                 active: Mutex::new(HashMap::new()),
                 queued_seat_messages: Mutex::new(HashMap::new()),

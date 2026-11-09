@@ -62,9 +62,7 @@ fn pressing_return_to_send_does_not_require_a_tokio_timer_runtime(
 }
 
 #[gpui::test]
-fn composer_still_stops_an_admitted_stream_after_send_completes(
-    test_cx: &mut gpui::TestAppContext,
-) {
+fn composer_keeps_draft_editable_and_stops_an_admitted_stream(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(gpui_kit::init);
     let (_root, _executor, controller) = test_controller();
     let command = CommandId::new();
@@ -87,15 +85,12 @@ fn composer_still_stops_an_admitted_stream_after_send_completes(
             });
             view.list.splice(0..0, 1);
             view.apply_submission(
-                Ok(HostConversationSubmission {
-                    turn: HostConversationTurn {
-                        command_id: command,
-                        user_text: "hello".to_owned(),
-                        assistant_text: None,
-                        state: HostConversationTurnState::Pending,
-                        failure: None,
-                    },
-                    admitted_new: true,
+                Ok(HostConversationTurn {
+                    command_id: command,
+                    user_text: "hello".to_owned(),
+                    assistant_text: None,
+                    state: HostConversationTurnState::Pending,
+                    failure: None,
                 }),
                 command,
                 1,
@@ -112,8 +107,17 @@ fn composer_still_stops_an_admitted_stream_after_send_completes(
     window.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(800.)));
     window.run_until_parked();
     window.update(|window, cx| window.draw(cx).clear(cx));
+    window.update(|window, cx| {
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, cx| view.focus_composer(window, cx));
+    });
+    window.simulate_keystrokes("draft");
+    assert!(window.update(|_, cx| {
+        host.read(cx).view.read(cx).editor.read(cx).value().as_str() == "draft"
+    }));
+    window.update(|window, cx| window.draw(cx).clear(cx));
     let stop_button = window
-        .debug_bounds("hull-chat-send")
+        .debug_bounds("hull-chat.send")
         .expect("active response keeps its Stop button");
     window.simulate_click(stop_button.center(), gpui::Modifiers::default());
 
@@ -124,6 +128,7 @@ fn composer_still_stops_an_admitted_stream_after_send_completes(
             && view.send_task.is_none()
             && view.stop_requested_for == Some(command)
             && view.streaming_command == Some(command)
+            && view.editor.read(cx).value().as_str() == "draft"
     }));
 }
 

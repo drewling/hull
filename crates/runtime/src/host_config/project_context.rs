@@ -285,22 +285,18 @@ impl Runtime {
                 let _ = crate::close_mcp_sessions(&sessions).await;
                 return Err(OpenHostRuntimeError::Runtime(RuntimeError::McpSetup));
             };
-            let Ok(schemas) = session.discover_tools().await else {
+            let Ok(catalog) = session.discover_tools().await else {
                 let _ = session.close().await;
                 let _ = crate::close_mcp_sessions(&sessions).await;
                 return Err(OpenHostRuntimeError::Runtime(RuntimeError::McpSetup));
             };
-            let Ok(catalog_bytes) = serde_json::to_vec(&schemas) else {
-                let _ = session.close().await;
-                let _ = crate::close_mcp_sessions(&sessions).await;
-                return Err(OpenHostRuntimeError::Runtime(
-                    RuntimeError::InvalidToolRegistration,
-                ));
-            };
-            let revision = ContentHash::sha256(&catalog_bytes);
-            for schema in schemas {
-                let registration =
-                    ToolRegistration::mcp(project, session.clone(), revision.clone(), schema);
+            for schema in catalog.tools {
+                let registration = ToolRegistration::mcp(
+                    project,
+                    session.clone(),
+                    catalog.revision.clone(),
+                    schema,
+                );
                 let name = registration.schema().name.clone();
                 if self.inner.tools.contains_key(&(None, name.clone())) || tools.contains_key(&name)
                 {

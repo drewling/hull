@@ -113,16 +113,11 @@ impl RuntimeProjectData {
                         let _ = completion_tx.send(result);
                     }
                 });
-                let (run, attempt) = match started
+                let admitted = started
                     .await
                     .map_err(|_| "The queued message stopped before it could start.".to_owned())?
-                    .map_err(|error| format!("The queued message could not start: {error}"))?
-                {
-                    hull_runtime::QueuedSeatMessageStart::Started(admitted) => {
-                        (admitted.run, admitted.attempt)
-                    }
-                };
-                (run, attempt, completion)
+                    .map_err(|error| format!("The queued message could not start: {error}"))?;
+                (admitted.run, admitted.attempt, completion)
             }
         };
         Ok(SeatMessageResult::Started(StartedRun {

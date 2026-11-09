@@ -9,4 +9,4 @@ Shared domain values, with no SQL, network or GPUI dependency. Start at [src/lib
 
 A provider-native call ID is not a Hull tool-call or effect ID. Preserve the original native ID across tool proposals and results. Runtime joins it to the originating attempt and persisted effect, rejects conflicting or orphaned results, and never invents a replacement native ID. Incomplete argument fragments cannot dispatch.
 
-Domain meaning lives in [domain.md](../../docs/architecture/domain.md). Operational persistence belongs to Store, execution to Runtime, and presentation state to App. Add shared values here only when they cross those boundaries.
+Domain meaning follows GOAL.md and the relevant slice SPEC. Operational persistence belongs to Store, execution to Runtime, and presentation state to App. Add shared values here only when they cross those boundaries.

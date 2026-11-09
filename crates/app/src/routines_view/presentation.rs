@@ -8,11 +8,6 @@ pub(super) use editor::{
 };
 #[cfg(test)]
 pub(super) use editor::{editor_frequency_label, recurrence_zone_name};
-#[cfg(test)]
-pub(super) use labels::{
-    append_zone_label, last_run_display, local_zone_label, one_off_last_run_display,
-    short_zone_label,
-};
 use labels::{next_run_label, next_run_tooltip, recurrence_label, render_last_run};
 
 impl RoutinesView {
@@ -92,7 +87,7 @@ impl RoutinesView {
                     .child(if routine.enabled { "Active" } else { "Paused" }),
             )
             .into_any_element();
-        let next = self.render_next_run_cell(routine, theme, cx);
+        let next = self.render_next_run_cell(routine, theme);
         let result_last_run = last_run;
         let queued = accepted_run_is_queued(
             self.accepted_runs.get(&routine.id).copied(),
@@ -141,13 +136,7 @@ impl RoutinesView {
         item
     }
 
-    fn render_next_run_cell(
-        &self,
-        routine: &RoutineDefinition,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        let preview = self.state.previews.get(&routine.id);
+    fn render_next_run_cell(&self, routine: &RoutineDefinition, theme: &Theme) -> gpui::AnyElement {
         let already_ran = self
             .state
             .last_runs
@@ -156,10 +145,8 @@ impl RoutinesView {
         if matches!(routine.recurrence, hull_core::Recurrence::OneOff { .. }) && already_ran {
             return div().into_any_element();
         }
-        let next = next_run_label(routine, preview);
-        let next_tooltip = next_run_tooltip(routine, preview);
+        let next = next_run_label(routine);
         if routine.enabled {
-            let routine_id = routine.id;
             let label = div()
                 .id(format!("routine-next-{}", routine.id))
                 .flex_1()
@@ -168,7 +155,7 @@ impl RoutinesView {
                 .text_color(theme.text_muted)
                 .truncate()
                 .child(next)
-                .when_some(next_tooltip, |element, reason| {
+                .when_some(next_run_tooltip(routine), |element, reason| {
                     element
                         .tooltip(move |window, cx| Tooltip::new(reason.clone()).build(window, cx))
                 })
@@ -179,19 +166,6 @@ impl RoutinesView {
                 .items_center()
                 .gap(px(spacing::XS))
                 .child(label)
-                .when(matches!(preview, Some(Err(_))), |cell| {
-                    cell.child(
-                        Button::new(format!("routine-preview-retry-{routine_id}"))
-                            .icon(IconName::RefreshCw)
-                            .small()
-                            .ghost()
-                            .tooltip("Retry next-run preview")
-                            .accessibility_label("Retry next-run preview")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.retry_preview(routine_id, cx);
-                            })),
-                    )
-                })
                 .into_any_element()
         } else {
             div().flex_shrink_0().into_any_element()

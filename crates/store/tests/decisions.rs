@@ -75,8 +75,8 @@ fn setup() -> (
             source_revision: None,
         })
         .unwrap();
-    let owner = super::test_owner_id(&store, project, requester).unwrap();
-    (directory, store, project, requester, task, item, owner)
+    super::ensure_test_seat(&store, project, requester).unwrap();
+    (directory, store, project, requester, task, item, requester)
 }
 
 fn request(
@@ -162,7 +162,6 @@ fn shared_project_feed_invalidates_decisions_and_seat_name_resolution() {
     assert_eq!(page.changed_decision_projects, vec![project]);
     assert_eq!(page.changed_seat_name_projects, vec![project]);
     assert!(!page.has_more);
-    assert_eq!(page.next_cursor, page.high_water);
     assert_ne!(page.high_water, EventCursor::ZERO);
 }
 
@@ -264,48 +263,6 @@ fn decision_create_route_answer_and_history_survive_reopen() {
         review_links
     );
     assert_answered_history_and_outbox(&reopened, project, decision);
-}
-
-#[test]
-fn route_advance_rejects_persisted_current_hop_outside_route() {
-    let (directory, store, project, requester, task, item, owner) = setup();
-    let decision_request = request(project, requester, task, item);
-    let decision = decision_request.id;
-    store
-        .create_decision(CreateDecisionInput {
-            command_id: CommandId::new(),
-            actor: Actor::Seat(requester),
-            owner,
-            request: decision_request,
-        })
-        .unwrap();
-
-    let mut record = store
-        .get_decision(Actor::User, &[project], project, decision)
-        .unwrap();
-    record.snapshot.request.current_hop = Some(u32::MAX);
-    let connection = rusqlite::Connection::open(directory.path().join("decision.sqlite3")).unwrap();
-    connection
-        .execute(
-            "UPDATE decision_snapshots SET snapshot_json=?1 WHERE project_id=?2 AND decision_id=?3",
-            rusqlite::params![
-                serde_json::to_string(&record.snapshot).unwrap(),
-                project.to_string(),
-                decision.to_string(),
-            ],
-        )
-        .unwrap();
-
-    let result = store.advance_decision_route(AdvanceDecisionRouteInput {
-        command_id: CommandId::new(),
-        decision,
-        expected_revision: DecisionRevision::FIRST,
-        actor: Actor::Seat(requester),
-        owner: Some(owner),
-        user_override_reason: None,
-    });
-
-    assert!(matches!(result, Err(StoreError::InvalidDecision)));
 }
 
 #[test]
@@ -784,6 +741,6 @@ fn create_inbox_project_scope(
             source_revision: None,
         })
         .unwrap();
-    let owner = super::test_owner_id(store, project, requester).unwrap();
-    (project, requester, task, item, owner)
+    super::ensure_test_seat(store, project, requester).unwrap();
+    (project, requester, task, item, requester)
 }

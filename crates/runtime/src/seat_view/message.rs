@@ -37,8 +37,7 @@ pub enum SeatMessageDelivery {
         run: RunId,
         attempt: AttemptId,
         task: TaskId,
-        started:
-            tokio::sync::oneshot::Receiver<Result<crate::QueuedSeatMessageStart, RuntimeError>>,
+        started: tokio::sync::oneshot::Receiver<Result<crate::RunAdmitted, RuntimeError>>,
         completion: tokio::sync::oneshot::Receiver<Result<(), RuntimeError>>,
     },
 }
@@ -220,7 +219,7 @@ impl Runtime {
                 event = admitted.recv() => match event {
                     Ok(event) if event.run == run => {
                         if let Some(started) = started.take() {
-                            let _ = started.send(Ok(crate::QueuedSeatMessageStart::Started(event)));
+                            let _ = started.send(Ok(event));
                         }
                         start_notified = true;
                         break;
@@ -239,7 +238,7 @@ impl Runtime {
                 match admitted.try_recv() {
                     Ok(event) if event.run == run => {
                         if let Some(started) = started.take() {
-                            let _ = started.send(Ok(crate::QueuedSeatMessageStart::Started(event)));
+                            let _ = started.send(Ok(event));
                         }
                         start_notified = true;
                         break;

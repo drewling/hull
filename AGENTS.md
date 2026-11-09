@@ -6,7 +6,7 @@ This file is the rule book. If a skill, role guidance or the rig's CULTURE.md di
 
 - Build the running Hull app; Tayo judges the app, not documents.
 - Preserve `GOAL.md` and `GOAL-V2.md` goals. V2 includes reusable skills and commands, lifecycle hooks, sourced web research, agent-run teams, and one same-store operator.
-- Hull is alpha. Build plain: the simplest thing that works, with ordinary error handling, through existing seams. Add a lease, fence, journal, replay, cursor, hash, retry identity, coordinator or second variant of a function only in the PR that fixes a failure you saw, and name that failure. Before opening a PR, delete what the feature works without.
+- Hull is alpha. Build plain: the simplest thing that works, with ordinary error handling, through existing seams. If a doc asks for protective machinery that the product principle (a swarm just runs) doesn't need, the doc gets cut. Before opening a PR, delete what the feature works without.
 - No migrations in alpha: schema changes just start fresh data.
 - Work in minutes, not hours. Docs are 5 to 10 percent of the work; delete a doc that doesn't change what someone builds next.
 
@@ -17,7 +17,7 @@ Hull is a fast, lightweight Rust and GPUI desktop app for teams of AI agents. Ag
 - [GOAL.md](GOAL.md) is the V1 source of truth. [PRODUCT.md](PRODUCT.md) describes the product. The [hull-v1 notes](missions/hull-v1/NOTES.md) contain the current restart path, active priorities and open nits; current status is in [PROGRESS](missions/hull-v1/PROGRESS.md). Each active slice has a `SPEC.md` and `PROGRESS.md`.
 - [GOAL-V2.md](GOAL-V2.md) defines the V2 direction. The planned mission is in [SPEC](missions/hull-v2/SPEC.md), current status is in [PROGRESS](missions/hull-v2/PROGRESS.md), and slice plans are under [missions/hull-v2/slices](missions/hull-v2/slices/). Planned work is not shipped or accepted evidence.
 - `docs/design/ia.md` is the UX authority: every screen, its user job, its references, and the build order. `docs/design/references/` is the one UI reference set.
-- `docs/architecture/` holds the runtime contracts. `DECISIONS.md` holds calls made for Tayo. `docs/CONVENTIONS.md` holds naming.
+- ADRs and `DECISIONS.md` hold accepted architecture calls; crate READMEs map code boundaries, and slice SPEC/PROGRESS files own feature scope and acceptance. `docs/CONVENTIONS.md` holds naming.
 - Code is in `crates/`. The app is `crates/app` and uses only the Runtime facade for Store and provider APIs, never direct `hull_store` or `hull_providers` dependencies.
 
 ## How work flows

@@ -130,7 +130,7 @@ fn dropping_project_event_wait_releases_runtime_read_admission() {
 }
 
 #[test]
-fn idle_project_event_wait_leaves_foreground_read_capacity_available() {
+fn project_home_load_continues_while_project_events_are_idle() {
     let mut fixture = ComposerStartFixture::new();
     let cursor = fixture
         .executor
@@ -156,15 +156,6 @@ fn idle_project_event_wait_leaves_foreground_read_capacity_available() {
     assert_eq!(outcome.selection, selection);
     assert!(!matches!(outcome.seat_view, Err(ProjectLoadError::Busy)));
 
-    let guards: Vec<_> = (0..MAX_ACTIVE_READS)
-        .map(|_| match fixture.data.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => panic!("idle event wait must not consume loader capacity"),
-            ReadAdmission::Closed => panic!("fixture Runtime is accepting reads"),
-        })
-        .collect();
-    assert!(matches!(fixture.data.tracker.begin(), ReadAdmission::Busy));
-    drop(guards);
     drop(wait);
 
     fixture

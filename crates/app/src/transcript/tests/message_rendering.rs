@@ -94,18 +94,3 @@ fn transcript_truncation_notice_only_appears_when_more_entries_exist() {
         Some("More transcript entries are available.")
     );
 }
-
-#[test]
-fn active_run_mark_only_appears_before_output_during_an_active_run() {
-    assert!(should_show_active_run_waiting(
-        ActiveRunWaitingState::WaitingForOutput
-    ));
-    for state in [
-        ActiveRunWaitingState::NoRun,
-        ActiveRunWaitingState::NotWaiting,
-        ActiveRunWaitingState::HasOutput,
-        ActiveRunWaitingState::UsingTool,
-    ] {
-        assert!(!should_show_active_run_waiting(state));
-    }
-}

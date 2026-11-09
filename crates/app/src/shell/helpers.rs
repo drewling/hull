@@ -130,18 +130,6 @@ pub(super) fn sidebar_is_visible(
     }
 }
 
-pub(super) fn sidebar_shows_needs_you_rows(
-    narrow: bool,
-    sidebar_visible: bool,
-    sidebar_overlay: bool,
-) -> bool {
-    if narrow {
-        sidebar_overlay
-    } else {
-        sidebar_visible
-    }
-}
-
 pub(super) fn focus_roster_seat(
     roster: &mut RosterUiState,
     rail_index: &mut usize,
@@ -227,18 +215,6 @@ pub(super) fn wide_focus_target_is_visible(
     !narrow && target == Some(expected)
 }
 
-pub(super) fn detail_focus_is_visible(
-    narrow: bool,
-    narrow_detail_focus_active: bool,
-    wide_focus_target: Option<WideFocusTarget>,
-) -> bool {
-    if narrow {
-        narrow_detail_focus_active
-    } else {
-        wide_focus_target_is_visible(false, wide_focus_target, WideFocusTarget::Detail)
-    }
-}
-
 pub(super) fn focus_ring_visibility(roster: &RosterUiState, narrow: bool) -> (bool, bool, bool) {
     let keyboard_navigation_active = roster.keyboard_navigation_active;
     let project_switcher = keyboard_navigation_active
@@ -253,13 +229,7 @@ pub(super) fn focus_ring_visibility(roster: &RosterUiState, narrow: bool) -> (bo
         } else {
             roster.sidebar_overlay || roster.wide_focus_target == Some(WideFocusTarget::Roster)
         };
-    let detail = keyboard_navigation_active
-        && narrow
-        && detail_focus_is_visible(
-            narrow,
-            roster.narrow_detail_focus_active,
-            roster.wide_focus_target,
-        );
+    let detail = keyboard_navigation_active && narrow && roster.narrow_detail_focus_active;
     (project_switcher, roster_focused, detail)
 }
 

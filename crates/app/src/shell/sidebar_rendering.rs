@@ -3,9 +3,7 @@ use super::*;
 use gpui_component::menu::ContextMenuExt as _;
 
 mod missions;
-mod needs_you;
 use missions::mission_sidebar_section;
-use needs_you::needs_you_sidebar_section;
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub(super) fn project_list_rows(
@@ -390,12 +388,6 @@ fn project_sidebar_tree(
         .flex()
         .flex_col()
         .when_some(root_status, gpui::ParentElement::child)
-        .child(needs_you_sidebar_section(
-            home,
-            theme,
-            shell,
-            selection.destination == super::AppDestination::ProjectHome,
-        ))
         .child(mission_sidebar_section(
             window, cx, home, theme, selection, shell,
         ))

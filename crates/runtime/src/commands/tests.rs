@@ -221,58 +221,6 @@ fn command_discovery_includes_commands_beyond_the_previous_limit() {
 }
 
 #[test]
-fn bounded_discovery_warns_and_skips_lower_priority_sources() {
-    let temp = tempfile::tempdir().unwrap();
-    let project = temp.path().join("project");
-    let user = temp.path().join("user");
-    write(&project, ".agents/commands/alpha.md", "Project alpha.");
-    write(&project, ".agents/commands/beta.md", "Project beta.");
-    write(&user, ".agents/commands/user-only.md", "User command.");
-
-    let registry = CommandRegistry::discover_with_limits(
-        Some(&project),
-        Some(&user),
-        &SkillRegistry::default(),
-        CommandDiscoveryLimits {
-            max_custom_commands: 1,
-            max_entries_per_directory: 16,
-        },
-    );
-
-    assert!(registry.entries().iter().any(|entry| entry.name == "alpha"));
-    assert!(
-        !registry
-            .entries()
-            .iter()
-            .any(|entry| entry.name == "user-only")
-    );
-    assert!(registry.incomplete_discovery_warning().is_some());
-    let invocation = registry.parse("/alpha").unwrap().unwrap();
-    assert_eq!(invocation.entry.name, "alpha");
-}
-
-#[test]
-fn bounded_directory_scan_warns_when_entries_remain() {
-    let temp = tempfile::tempdir().unwrap();
-    let project = temp.path().join("project");
-    write(&project, ".agents/commands/alpha.md", "Alpha.");
-    write(&project, ".agents/commands/beta.md", "Beta.");
-
-    let registry = CommandRegistry::discover_with_limits(
-        Some(&project),
-        None,
-        &SkillRegistry::default(),
-        CommandDiscoveryLimits {
-            max_custom_commands: 16,
-            max_entries_per_directory: 1,
-        },
-    );
-
-    assert!(registry.incomplete_discovery_warning().is_some());
-    assert!(registry.entries().len() <= BUILT_INS.len() + 1);
-}
-
-#[test]
 fn invalid_skill_metadata_does_not_claim_discovery_was_incomplete() {
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");
@@ -319,12 +267,6 @@ fn skills_beyond_the_former_registry_limit_do_not_report_incomplete_discovery() 
             .any(|entry| entry.name == "skill-65")
     );
     assert_eq!(commands.incomplete_discovery_warning(), None);
-    assert!(
-        !commands
-            .diagnostics()
-            .iter()
-            .any(|diagnostic| diagnostic.message.contains("skill registry limit"))
-    );
 }
 
 #[test]

@@ -5,13 +5,7 @@ mod find;
 mod render;
 #[cfg(test)]
 mod send_tests;
-mod stream;
 mod turns;
-
-use stream::{
-    HistoryAction, StreamAction, StreamSnapshot, reduce_event, reduce_history, reduce_lag,
-    submission_error_needs_reconciliation,
-};
 
 use std::{
     collections::{HashMap, HashSet},
@@ -25,33 +19,32 @@ use gpui::{
 use gpui_component::{
     Disableable, IconName, Sizable,
     button::{Button, ButtonVariants},
-    input::{Input, InputEvent, InputState, Textarea, TextareaState},
+    input::{Input, InputEvent, InputState, TextareaState},
     tooltip::Tooltip,
 };
 use hull_core::CommandId;
 use hull_runtime::{
-    HostConversationStreamEvent, HostConversationSubmission, HostConversationTurn,
+    HostConversationStreamEvent, HostConversationStreamUpdate, HostConversationTurn,
     HostConversationTurnRecovery, HostConversationTurnState,
     commands::{CommandDiagnostic, CommandEntry, CommandKind},
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::composer_pill::{ComposerRecoveryAction, ComposerRecoveryNotice};
+use crate::composer_pill::{
+    ComposerFocusMode, ComposerPill, ComposerPillFocusHandles, ComposerPillHandlers,
+    ComposerPillProps, ComposerRecoveryAction, ComposerRecoveryNotice, ModelChipState,
+};
 use crate::shell::runtime_data::RuntimeHostData;
 use crate::shell::runtime_data::RuntimeProjectData;
 use crate::{
     components::error_state,
     shell::runtime_data::HullConversationController,
     theme::{
-        BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, COMPOSER_ACTION_SIZE, COMPOSER_INPUT_SIZE,
-        CONTROL_HEIGHT, HULL_CHAT_COMPOSER_LINE_HEIGHT, META_SIZE, SURFACE_RADIUS, TITLE_SIZE,
+        BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, CONTROL_HEIGHT, META_SIZE, SURFACE_RADIUS, TITLE_SIZE,
         Theme, spacing,
     },
 };
 
-const APPROX_CHARS_PER_LINE: usize = 72;
-const MIN_COMPOSER_LINES: usize = 3;
-const MAX_COMPOSER_LINES: usize = 10;
 const DRAFT_SAVE_WARNING: &str =
     "Hull could not save this draft. Keep a copy before closing the app.";
 const UNADMITTED_SEND_NOTICE: &str =
@@ -110,6 +103,13 @@ enum StreamDisposition {
     Timer,
 }
 
+enum HistoryAction {
+    Poll(HostConversationTurn),
+    Replace(HostConversationTurn),
+    Missing,
+    ShowUnavailable,
+}
+
 enum CommandSuggestionState {
     Idle,
     Loading,
@@ -125,6 +125,7 @@ enum CommandSuggestionState {
 pub(crate) struct HullConversationView {
     controller: HullConversationController,
     editor: Entity<TextareaState>,
+    composer_focus_handles: ComposerPillFocusHandles,
     _editor_subscription: Subscription,
     find_input: Entity<InputState>,
     _find_input_subscription: Subscription,
@@ -156,12 +157,11 @@ pub(crate) struct HullConversationView {
     stop_failure_for: Option<CommandId>,
     streaming_command: Option<CommandId>,
     streaming_text: String,
-    stream_sequence: u64,
     partial_text: HashMap<CommandId, String>,
     local_errors: HashMap<CommandId, String>,
     stream_unavailable: HashSet<CommandId>,
     stream_generation: u64,
-    stream_reconciling: HashSet<CommandId>,
+    stream_reconciling: Option<CommandId>,
     stream_task: Option<Task<()>>,
     reconcile_task: Option<Task<()>>,
     copied_command: Option<CommandId>,
@@ -179,6 +179,22 @@ impl HullConversationView {
         cx: &mut Context<Self>,
     ) -> Self {
         let editor = cx.new(|cx| TextareaState::new(window, cx).placeholder("Message Hull"));
+        let editor_focus = editor.read(cx).focus_handle(cx);
+        let composer_focus_handles = ComposerPillFocusHandles {
+            close: editor_focus.clone(),
+            project: cx.focus_handle(),
+            seat: cx.focus_handle(),
+            model: cx.focus_handle(),
+            provider_settings: cx.focus_handle(),
+            model_chip_state: std::rc::Rc::new(std::cell::Cell::new(ModelChipState::Quiet)),
+            voice: cx.focus_handle(),
+            voice_cancel: cx.focus_handle(),
+            voice_stop: cx.focus_handle(),
+            voice_discard: cx.focus_handle(),
+            send: cx.focus_handle(),
+            examples: Vec::new(),
+            recovery_actions: Vec::new(),
+        };
         let find_input = cx.new(|cx| InputState::new(window, cx).placeholder("Find in chat"));
         let focus = cx.focus_handle().tab_stop(true);
         let editor_subscription = cx.subscribe(&editor, move |this, _, event, cx| match event {
@@ -209,6 +225,7 @@ impl HullConversationView {
         let mut view = Self {
             controller,
             editor,
+            composer_focus_handles,
             _editor_subscription: editor_subscription,
             find_input,
             _find_input_subscription: find_input_subscription,
@@ -240,12 +257,11 @@ impl HullConversationView {
             stop_failure_for: None,
             streaming_command: None,
             streaming_text: String::new(),
-            stream_sequence: 0,
             partial_text: HashMap::new(),
             local_errors: HashMap::new(),
             stream_unavailable: HashSet::new(),
             stream_generation: 0,
-            stream_reconciling: HashSet::new(),
+            stream_reconciling: None,
             stream_task: None,
             reconcile_task: None,
             copied_command: None,
@@ -617,10 +633,9 @@ impl HullConversationView {
             state.set_response_active(true);
         }
         self.streaming_text.clear();
-        self.stream_sequence = 0;
         self.stream_generation = self.stream_generation.wrapping_add(1);
         let generation = self.stream_generation;
-        self.stream_reconciling.remove(&command);
+        self.stream_reconciling = None;
         self.stream_unavailable.remove(&command);
         self.local_errors.remove(&command);
         self.start_stream(command, events, generation, cx);
@@ -703,7 +718,7 @@ impl HullConversationView {
     fn response_text(&self, turn: &HostConversationTurn) -> Option<(String, bool)> {
         (turn.state == HostConversationTurnState::Pending
             && self.streaming_command == Some(turn.command_id)
-            && !self.stream_reconciling.contains(&turn.command_id)
+            && self.stream_reconciling != Some(turn.command_id)
             && !self.streaming_text.is_empty())
         .then(|| (self.streaming_text.clone(), false))
         .or_else(|| {
@@ -753,7 +768,7 @@ fn stream_needs_reconciliation(
     view.update(cx, |view, _| {
         view.streaming_command == Some(command)
             && view.stream_generation == generation
-            && view.stream_reconciling.contains(&command)
+            && view.stream_reconciling == Some(command)
     })
     .unwrap_or(false)
 }
@@ -766,15 +781,7 @@ fn mark_stream_reconciling(
 ) {
     let _ = view.update(cx, |view, cx| {
         if view.streaming_command == Some(command) && view.stream_generation == generation {
-            let snapshot = StreamSnapshot {
-                command,
-                generation,
-                last_sequence: view.stream_sequence,
-                reconciling: view.stream_reconciling.contains(&command),
-            };
-            let (snapshot, _) = reduce_lag(snapshot);
-            view.stream_reconciling = HashSet::from([command]);
-            view.stream_sequence = snapshot.last_sequence;
+            view.stream_reconciling = Some(command);
             view.streaming_text.clear();
             view.refresh_turn_row(command);
             cx.notify();
@@ -807,7 +814,12 @@ async fn reconcile_stream(
     match controller.load_turn_after_store_idle(command).await {
         Ok(Some(turn)) => view
             .update(cx, |view, cx| {
-                view.apply_history_action(command, generation, reduce_history(Ok(Some(turn))), cx)
+                let action = if turn.state == HostConversationTurnState::Pending {
+                    HistoryAction::Poll(turn)
+                } else {
+                    HistoryAction::Replace(turn)
+                };
+                view.apply_history_action(command, generation, action, cx)
             })
             .unwrap_or(ReconcileResult::Unavailable),
         Ok(None) => {

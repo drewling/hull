@@ -22,7 +22,7 @@ async fn stopped_decision(
         source_revision: source,
         credential_ref: None,
     };
-    let stop = crate::loop_stop::repeated_tool_failure(scope, run, attempt, seat);
+    let stop = crate::loop_stop::max_turns(scope, run, attempt, seat);
     let decision = stop.decision.id;
     runtime
         .store_call(move |store| {
@@ -41,42 +41,7 @@ async fn stopped_decision(
 }
 
 #[tokio::test]
-async fn stale_decision_retry_is_rejected_before_provider_dispatch() {
-    let root = tempfile::tempdir().unwrap();
-    let calls = Arc::new(AtomicUsize::new(0));
-    let runtime = test_runtime_with(
-        root.path(),
-        Arc::new(ScriptedProvider {
-            calls: Some(calls.clone()),
-        }),
-    );
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let pin = stopped_decision(&runtime, project, seat).await;
-    let request = RetryStoppedDecision {
-        command_id: CommandId::new(),
-        project,
-        pin,
-        attempt: AttemptId::new(),
-        messages: Vec::new(),
-        max_output_tokens: Some(16),
-        effort: None,
-    };
-    let mut stale_pin_request = request.clone();
-    stale_pin_request.pin.command_id = CommandId::new();
-    assert!(matches!(
-        runtime.retry_stopped_decision(stale_pin_request).await,
-        Err(RuntimeError::Store(StoreError::InvalidTransition))
-    ));
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
-
-    runtime.retry_stopped_decision(request).await.unwrap();
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn cli_inbox_answer_acknowledges_a_loop_stop_decision() {
+async fn cli_inbox_answer_acknowledges_a_turn_limit_stop() {
     let root = tempfile::tempdir().unwrap();
     let runtime = test_runtime(root.path());
     let project = ProjectId::new();

@@ -1,7 +1,7 @@
 use crate::format::relative_age;
 use hull_core::{
-    AttentionReason, ExecutionState, LastActivity, PodId, SeatAttention, SeatLifecycleState,
-    SeatTaskSummary, SeatView, SeatViewSnapshot, Timestamp, ViewAvailability,
+    AttentionReason, ExecutionState, LastActivity, SeatAttention, SeatLifecycleState, SeatView,
+    SeatViewSnapshot, Timestamp, ViewAvailability,
 };
 use std::collections::HashMap;
 
@@ -93,14 +93,21 @@ impl AppSnapshot {
                 let (age, activity_detail) = format_last_activity(seat.last_activity, observed_at);
                 let pod = match seat.pod {
                     ViewAvailability::Available(Some(pod)) => {
-                        Some(runtime_pod_label(pod, &mut pod_labels))
+                        let next = format!("Pod {}", pod_labels.len() + 1);
+                        Some(pod_labels.entry(pod).or_insert(next).clone())
                     }
                     _ => None,
                 };
                 AppSeat {
                     id: seat.seat.to_string(),
                     name: seat.display_name,
-                    current_task: current_task_title(seat.current_task),
+                    current_task: match seat.current_task {
+                        ViewAvailability::Available(Some(task)) => Some(task.title),
+                        ViewAvailability::Available(None)
+                        | ViewAvailability::Unavailable
+                        | ViewAvailability::Unsupported
+                        | ViewAvailability::Unknown => None,
+                    },
                     pod,
                     status,
                     age,
@@ -157,16 +164,6 @@ pub(crate) fn app_seat_status_for_view(seat: &SeatView) -> AppSeatStatus {
     }
 }
 
-fn current_task_title(current_task: ViewAvailability<Option<SeatTaskSummary>>) -> Option<String> {
-    match current_task {
-        ViewAvailability::Available(Some(task)) => Some(task.title),
-        ViewAvailability::Available(None)
-        | ViewAvailability::Unavailable
-        | ViewAvailability::Unsupported
-        | ViewAvailability::Unknown => None,
-    }
-}
-
 fn format_last_activity(activity: LastActivity, observed_at: Timestamp) -> (String, String) {
     match activity {
         LastActivity::NeverActive => ("Not started".to_owned(), "Never active".to_owned()),
@@ -184,19 +181,11 @@ fn format_last_activity(activity: LastActivity, observed_at: Timestamp) -> (Stri
     }
 }
 
-fn runtime_pod_label(pod: PodId, labels: &mut HashMap<PodId, String>) -> String {
-    let next = format!("Pod {}", labels.len() + 1);
-    labels.entry(pod).or_insert(next).clone()
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{
-        AppSeatStatus, app_seat_status_for_view, current_task_title, format_last_activity,
-        runtime_pod_label,
-    };
+    use super::{AppSeatStatus, app_seat_status_for_view, format_last_activity};
     use hull_core::{
-        DeliveryGuardState, DeliveryPolicy, ExecutionState, LastActivity, PodId, ProjectId,
+        DeliveryGuardState, DeliveryPolicy, ExecutionState, LastActivity, ProjectId,
         QuiescenceState, SeatAttention, SeatDeliveryControl, SeatId, SeatLifecycleState,
         SeatTaskSummary, SeatView, TaskId, Timestamp, ViewAvailability,
     };
@@ -264,25 +253,6 @@ mod tests {
     }
 
     #[test]
-    fn current_task_title_preserves_available_title_and_does_not_invent_unknown_work() {
-        assert_eq!(
-            current_task_title(ViewAvailability::Available(Some(SeatTaskSummary {
-                id: TaskId::new(),
-                title: "Ship the seat task projection".to_owned(),
-            }))),
-            Some("Ship the seat task projection".to_owned())
-        );
-        for unavailable in [
-            ViewAvailability::Available(None),
-            ViewAvailability::Unavailable,
-            ViewAvailability::Unsupported,
-            ViewAvailability::Unknown,
-        ] {
-            assert_eq!(current_task_title(unavailable), None);
-        }
-    }
-
-    #[test]
     fn activity_detail_keeps_full_timestamp_and_explicit_unknown_states() {
         let observed_at = Timestamp::now();
         let (age, detail) = format_last_activity(LastActivity::At(observed_at), observed_at);
@@ -300,17 +270,5 @@ mod tests {
             format_last_activity(LastActivity::Unknown, observed_at),
             (String::new(), "Activity time unavailable".to_owned())
         );
-    }
-
-    #[test]
-    fn runtime_pod_labels_are_short_stable_and_first_seen_ordered() {
-        let mut labels = std::collections::HashMap::new();
-        let first = PodId::new();
-        let second = PodId::new();
-
-        assert_eq!(runtime_pod_label(first, &mut labels), "Pod 1");
-        assert_eq!(runtime_pod_label(second, &mut labels), "Pod 2");
-        assert_eq!(runtime_pod_label(first, &mut labels), "Pod 1");
-        assert_eq!(runtime_pod_label(second, &mut labels), "Pod 2");
     }
 }

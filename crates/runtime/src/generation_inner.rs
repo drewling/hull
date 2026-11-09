@@ -1,12 +1,11 @@
 use super::{
-    ActiveRun, AttemptRouteSnapshot, AttemptState, CommandId, CommandReceipt, ContentBlock,
-    Message, MessageId, NativeSearchContext, PRICE_CATALOG_REVISION, ProviderError, Role, RunState,
-    Runtime, RuntimeError, SeatTurnLimit, StoreError, TerminalReason, ToolCallActivityStage,
+    ActiveRun, AttemptRouteSnapshot, AttemptState, CommandId, CommitReceipt, ContentBlock, Message,
+    MessageId, NativeSearchContext, PRICE_CATALOG_REVISION, ProviderError, Role, RunState, Runtime,
+    RuntimeError, SeatTurnLimit, StoreError, TerminalReason, ToolCallActivityStage,
     ToolDispatchMode, ToolOutcome, ToolResult, UsageRecord, UsageRoute, UsageStatus,
     calculate_usage_cost, context_compaction, generation_activation, generation_finalization,
     generation_payload, hook_runtime, hooks, is_route_fallback_error, loop_stop, merge_usage,
-    prompt_context, tool_call_activity_outcome, tool_failure_loop, turn_loop,
-    usage_counts_overflow,
+    prompt_context, tool_call_activity_outcome, turn_loop, usage_counts_overflow,
 };
 use std::sync::atomic::Ordering;
 
@@ -36,10 +35,8 @@ impl Runtime {
     pub(super) async fn generate_inner(
         &self,
         input: generation_payload::GenerateInnerInput,
-    ) -> Result<CommandReceipt, RuntimeError> {
-        let mut activation = match generation_activation::activate(self, input).await? {
-            generation_activation::ActivationResult::Started(activation) => *activation,
-        };
+    ) -> Result<CommitReceipt, RuntimeError> {
+        let mut activation = *generation_activation::activate(self, input).await?;
         let prompt_messages =
             prompt_context::prepare_generation_instructions(self, &mut activation).await?;
         let (prompt_veto, mut pre_dispatch_error) = setup::prepare(self, &mut activation).await?;
@@ -72,11 +69,7 @@ impl Runtime {
         } = activation;
         let operation_ref = scope.project();
 
-        // This guard belongs to the user message, not an individual provider route. Keep it
-        // outside the candidate loop so route fallback cannot reset repeated-failure counts.
-        let mut tool_failure_loop = tool_failure_loop::ToolFailureLoop::default();
         let mut pre_tool_use_retries = hook_runtime::PreToolUseRetryState::default();
-        let mut loop_stop_requested = false;
         let mut max_turns_stop_requested = false;
         for (route_index, (attempt, route, provider)) in candidate_routes.iter().enumerate() {
             let attempt = *attempt;
@@ -526,8 +519,6 @@ impl Runtime {
                             conversation: &mut conversation,
                             completed_work_landing: &mut completed_work_landing,
                             provider_error: &mut provider_error,
-                            tool_failure_loop: &mut tool_failure_loop,
-                            loop_stop_requested: &mut loop_stop_requested,
                             awaiting_user_answer: &mut awaiting_user_answer,
                             final_text: &mut final_text,
                             protected_context: &mut protected_context,
@@ -569,8 +560,7 @@ impl Runtime {
                 .is_some_and(crate::dispatch_certainty::is_pre_dispatch_failure);
             let takeover_finished = stopped_for_takeover && !cancelled && !provider_cancelled;
             let was_cancelled = cancelled || provider_cancelled || stopped_for_takeover;
-            let mut completed =
-                provider_error.is_none() && (!loop_stop_requested || awaiting_user_answer);
+            let mut completed = provider_error.is_none();
             let mut finalization_error = None;
             let mut final_assistant_message = None;
             let mut source_work_item = None;
@@ -735,10 +725,7 @@ impl Runtime {
 
             let terminal_reason = if was_cancelled {
                 TerminalReason::Cancelled
-            } else if effect_uncertain
-                || (loop_stop_requested && !awaiting_user_answer)
-                || predispatch_failure
-            {
+            } else if effect_uncertain || predispatch_failure {
                 TerminalReason::Interrupted
             } else if completed {
                 TerminalReason::Completed
@@ -784,7 +771,6 @@ impl Runtime {
                 && !was_cancelled
                 && !cancellation_committed
                 && !effect_uncertain
-                && !loop_stop_requested
                 && !max_turns_stop_requested
                 && !predispatch_failure
                 && !awaiting_user_answer
@@ -819,23 +805,7 @@ impl Runtime {
                 }
             }
 
-            if loop_stop_requested
-                && !awaiting_user_answer
-                && !was_cancelled
-                && !cancellation_committed
-                && !effect_uncertain
-            {
-                let stop = loop_stop::repeated_tool_failure(scope, run, attempt, owner);
-                match self
-                    .store_call(move |store| store.stop_run_with_decision(stop))
-                    .await
-                {
-                    Ok(()) => active_run.terminal_persisted.store(true, Ordering::Release),
-                    Err(error) => {
-                        finalization_error.get_or_insert(error);
-                    }
-                }
-            } else if max_turns_stop_requested
+            if max_turns_stop_requested
                 && !awaiting_user_answer
                 && !was_cancelled
                 && !cancellation_committed
@@ -915,7 +885,6 @@ impl Runtime {
                 && !was_cancelled
                 && !cancellation_committed
                 && !effect_uncertain
-                && !loop_stop_requested
                 && !max_turns_stop_requested
                 && !predispatch_failure
                 && !awaiting_user_answer

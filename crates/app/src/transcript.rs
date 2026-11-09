@@ -24,6 +24,7 @@ use hull_core::{
 };
 use hull_runtime::{
     RuntimeError, SeatTranscriptRun, TranscriptContentPage, TranscriptMessageBlock,
+    transcript_blocks_without_repeated_hook_configuration_diagnostics,
 };
 use std::{
     borrow::Cow,
@@ -66,8 +67,6 @@ pub(crate) struct TranscriptView {
     history_reload_pending: bool,
     list: ListState,
     load_task: Option<Task<()>>,
-    slow_load_task: Option<Task<()>>,
-    slow_load_state: SlowLoadState,
     request_generation: u64,
     error: Option<&'static str>,
     copied_target: Option<TranscriptCopyTarget>,
@@ -111,13 +110,6 @@ enum OlderRunLoadState {
     Loading(RunId),
     Pending,
     Retry,
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-enum SlowLoadState {
-    #[default]
-    Hidden,
-    Visible,
 }
 
 #[derive(Clone)]
@@ -344,29 +336,6 @@ fn is_internal_hook_system_message(message: &Message) -> bool {
         || text.starts_with("Hook configuration diagnostic from ")
 }
 
-fn transcript_blocks_without_repeated_hook_configuration_diagnostics(
-    run: RunId,
-    existing_rows: &[TranscriptRow],
-    blocks: Vec<TranscriptMessageBlock>,
-) -> Vec<TranscriptMessageBlock> {
-    let mut seen = existing_rows
-        .iter()
-        .filter(|row| row.run == run)
-        .filter_map(|row| match &row.kind {
-            TranscriptRowKind::Prompt { .. } => None,
-            TranscriptRowKind::Block(block) => hook_configuration_diagnostic(&block.message),
-        })
-        .collect::<HashSet<_>>();
-
-    blocks
-        .into_iter()
-        .filter(|block| {
-            hook_configuration_diagnostic(&block.message)
-                .is_none_or(|diagnostic| seen.insert(diagnostic))
-        })
-        .collect()
-}
-
 fn merge_run_descriptor(
     existing: &SeatTranscriptRun,
     refreshed: &SeatTranscriptRun,
@@ -392,16 +361,6 @@ fn run_metadata_with_authored_message(
             .into_iter()
             .collect(),
     }
-}
-
-fn hook_configuration_diagnostic(message: &Message) -> Option<String> {
-    if message.role() != Role::System {
-        return None;
-    }
-
-    let text = message_text(message);
-    text.starts_with("Hook configuration diagnostic from ")
-        .then_some(text)
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -512,8 +471,6 @@ impl TranscriptView {
             history_reload_pending: false,
             list: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW)),
             load_task: None,
-            slow_load_task: None,
-            slow_load_state: SlowLoadState::Hidden,
             request_generation: 0,
             error: (!selection_matches)
                 .then_some("Selected seat data does not match this transcript."),
@@ -574,7 +531,6 @@ impl TranscriptView {
 
         self.request_generation = self.request_generation.wrapping_add(1);
         self.load_task = None;
-        self.clear_slow_load();
         self.copied_target = None;
         self.copy_task = None;
         self.copy_generation = self.copy_generation.wrapping_add(1);
@@ -603,8 +559,6 @@ impl TranscriptView {
         self.provisional_attempt = None;
         self.provisional_sequence = 0;
         self.stream_task = None;
-        self.code_scroll_controls.clear();
-        self.summary_scroll_controls.clear();
         self.active_run_waiting = false;
         self.tool_activity = None;
         self.tool_activity_task = None;
@@ -674,7 +628,6 @@ impl TranscriptView {
     ) {
         self.request_generation = self.request_generation.wrapping_add(1);
         self.load_task = None;
-        self.clear_slow_load();
         self.run = Some(started.run);
         self.history_lookup_allowed = true;
         self.older_run_load_state = OlderRunLoadState::Idle;
@@ -771,8 +724,7 @@ impl TranscriptView {
                         break;
                     },
                 },
-                result = &mut completion => {
-                    let _result: Result<Result<(), RuntimeError>, _> = result;
+                _ = &mut completion => {
                     let _ = this.update(cx, |this, cx| {
                         this.finish_run_stream(target, run, cx);
                     });
@@ -858,18 +810,10 @@ impl TranscriptView {
     }
 
     fn run_waiting(&self) -> bool {
-        let state = if self.run.is_none() {
-            ActiveRunWaitingState::NoRun
-        } else if self.tool_activity_active() {
-            ActiveRunWaitingState::UsingTool
-        } else if !self.active_run_waiting {
-            ActiveRunWaitingState::NotWaiting
-        } else if self.provisional_text.is_empty() {
-            ActiveRunWaitingState::WaitingForOutput
-        } else {
-            ActiveRunWaitingState::HasOutput
-        };
-        should_show_active_run_waiting(state)
+        self.run.is_some()
+            && self.active_run_waiting
+            && self.provisional_text.is_empty()
+            && !self.tool_activity_active()
     }
 
     fn tool_activity_active(&self) -> bool {
@@ -908,19 +852,6 @@ fn current_run(seat: &RuntimeSeatView) -> Option<RunId> {
         | ViewAvailability::Unsupported
         | ViewAvailability::Unknown => None,
     }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ActiveRunWaitingState {
-    NoRun,
-    NotWaiting,
-    HasOutput,
-    UsingTool,
-    WaitingForOutput,
-}
-
-fn should_show_active_run_waiting(state: ActiveRunWaitingState) -> bool {
-    state == ActiveRunWaitingState::WaitingForOutput
 }
 
 enum ProvisionalStreamTransition {

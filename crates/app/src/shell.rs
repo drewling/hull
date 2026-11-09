@@ -68,8 +68,7 @@ use helpers::{
     focus_narrow_detail, focus_ring_visibility, focus_roster_seat, move_narrow_focus_for_tab,
     project_creation_from_root, roster_handles_vertical_navigation,
     schedule_composer_on_next_frame, selected_seat_position, set_keyboard_navigation_active,
-    sidebar_is_visible, sidebar_shows_needs_you_rows, step_wide_focus_target, toggle_sidebar_state,
-    watch_contrast_preference,
+    sidebar_is_visible, step_wide_focus_target, toggle_sidebar_state, watch_contrast_preference,
 };
 use widgets::{
     consume_palette_enter_key_up, fixture_appearance, palette_footer, palette_notice,
@@ -169,10 +168,6 @@ struct AwaySidebarSelection {
 #[cfg(test)]
 #[path = "shell/tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "shell/runtime_startup_tests.rs"]
-mod runtime_startup_tests;
 
 #[allow(
     clippy::struct_excessive_bools,

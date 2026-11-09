@@ -15,158 +15,24 @@ pub struct GenerateAdmission {
     pub attempt: AttemptId,
 }
 
-impl Store {
-    /// Verifies that a failed run admission left no partial attempt or staged install behind.
-    ///
-    /// Existing uncertain effects are deliberately preserved. They remain durable startup
-    /// blockers and are never rewritten as part of this rejected-admission cleanup.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::InvalidTransition`] if the rejected admission left partial run,
-    /// attempt, or effect state. Database and decoding failures are returned unchanged.
-    pub fn validate_rejected_run_admission(
-        &self,
-        project: ProjectId,
-        run: RunId,
-        attempt: AttemptId,
-    ) -> Result<(), StoreError> {
-        self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let other_project_run: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM runs WHERE id=?1 AND project_id<>?2)",
-                params![run.to_string(), project.to_string()],
-                |row| row.get(0),
-            )?;
-            if other_project_run {
-                return Err(StoreError::InvalidTransition);
-            }
-            let record: Option<(String, bool)> = transaction
-                .query_row(
-                    "SELECT r.state,
-                     EXISTS(SELECT 1 FROM attempts a WHERE a.run_id=r.id AND a.state='running')
-                     FROM runs r WHERE r.id=?1 AND r.project_id=?2",
-                    params![run.to_string(), project.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()?;
-            let requested_attempt_exists: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND attempt_id=?2)",
-                params![run.to_string(), attempt.to_string()],
-                |row| row.get(0),
-            )?;
-            if requested_attempt_exists {
-                return Err(StoreError::InvalidTransition);
-            }
-            if let Some((state, running_attempt)) = record {
-                if matches!(
-                    super::parse_run_state(&state)?,
-                    hull_core::RunState::Running | hull_core::RunState::Uncertain
-                ) || running_attempt
-                {
-                    return Err(StoreError::InvalidTransition);
-                }
-            } else {
-                let orphaned_state: bool = transaction.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1)
-                     OR EXISTS(SELECT 1 FROM effects WHERE run_id=?1)",
-                    [run.to_string()],
-                    |row| row.get(0),
-                )?;
-                if orphaned_state {
-                    return Err(StoreError::InvalidTransition);
-                }
-            }
-            transaction.commit()?;
-            Ok(())
-        })
-    }
-}
-
 /// Pinned wake input required to admit its linked work and consume the wake atomically.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct WakeGenerateAdmission {
     pub wake: WakeId,
-    pub wake_revision: u64,
-    pub input_revision: u64,
     pub input: ArtifactRef,
     pub expected_source_queue_item: Option<hull_core::QueueItemId>,
 }
 
-/// Optional controls persisted as part of the Generate admission transaction.
-#[derive(Clone, Copy, Debug)]
-pub struct GenerateSeatModelControl<'a> {
-    pub selection: &'a super::SeatModelAdmission,
+/// Optional inputs persisted as part of the Generate admission transaction.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct GenerateAdmissionOptions<'a> {
+    pub selection: Option<&'a super::SeatModelAdmission>,
     pub wake: Option<&'a WakeGenerateAdmission>,
     pub initial_user_turn: Option<&'a Message>,
 }
 
 impl Store {
-    /// Admits a Generate command and applies a pending seat route in the same transaction.
-    ///
-    /// Callers set `selection.apply_pending` to false for a one-command route override.
-    ///
-    /// # Errors
-    /// Returns an error when the selection revision or route pin is stale, the seat or operation
-    /// is invalid, or transactional admission fails.
-    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-    pub fn admit_generate_with_seat_model(
-        &self,
-        command_id: CommandId,
-        run: RunId,
-        attempt: AttemptId,
-        task: TaskId,
-        scope: &Scope,
-        sources: Vec<SourceRevision>,
-        owner: SeatId,
-        control: GenerateSeatModelControl<'_>,
-    ) -> Result<GenerateAdmission, StoreError> {
-        self.admit_generate_inner(
-            command_id,
-            run,
-            attempt,
-            task,
-            scope,
-            sources,
-            owner,
-            control.wake,
-            Some(control.selection),
-            control.initial_user_turn,
-        )
-    }
-
-    /// Admits a seat-message turn and commits its initial transcript with the run.
-    ///
-    /// # Errors
-    /// Returns an error if admission validation or any part of the transaction fails.
-    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-    pub fn admit_seat_message_generate(
-        &self,
-        command_id: CommandId,
-        run: RunId,
-        attempt: AttemptId,
-        task: TaskId,
-        scope: &Scope,
-        sources: Vec<SourceRevision>,
-        owner: SeatId,
-        initial_user_turn: &Message,
-    ) -> Result<GenerateAdmission, StoreError> {
-        self.admit_generate_inner(
-            command_id,
-            run,
-            attempt,
-            task,
-            scope,
-            sources,
-            owner,
-            None,
-            None,
-            Some(initial_user_turn),
-        )
-    }
-
-    /// Atomically admits a provider Generate command, pinning its source for the owning seat.
+    /// Atomically admits a Generate command with any applicable route, wake, or initial-turn data.
     ///
     /// # Errors
     /// Returns a typed validation/database error when the run cannot be admitted.
@@ -180,57 +46,14 @@ impl Store {
         scope: &Scope,
         sources: Vec<SourceRevision>,
         owner: SeatId,
+        options: GenerateAdmissionOptions<'_>,
     ) -> Result<GenerateAdmission, StoreError> {
-        self.admit_generate_inner(
-            command_id, run, attempt, task, scope, sources, owner, None, None, None,
-        )
-    }
+        let GenerateAdmissionOptions {
+            selection,
+            wake,
+            initial_user_turn,
+        } = options;
 
-    /// Admits generation and consumes the wake atomically with the run admission.
-    ///
-    /// # Errors
-    /// Returns an error if the wake, task input pin, project, or automatic admission
-    /// state is stale or ineligible, or persistence fails.
-    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-    pub fn admit_wake_generate(
-        &self,
-        command_id: CommandId,
-        run: RunId,
-        attempt: AttemptId,
-        task: TaskId,
-        scope: &Scope,
-        sources: Vec<SourceRevision>,
-        owner: SeatId,
-        held: &WakeGenerateAdmission,
-    ) -> Result<GenerateAdmission, StoreError> {
-        self.admit_generate_inner(
-            command_id,
-            run,
-            attempt,
-            task,
-            scope,
-            sources,
-            owner,
-            Some(held),
-            None,
-            None,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-    fn admit_generate_inner(
-        &self,
-        command_id: CommandId,
-        run: RunId,
-        attempt: AttemptId,
-        task: TaskId,
-        scope: &Scope,
-        sources: Vec<SourceRevision>,
-        owner: SeatId,
-        wake: Option<&WakeGenerateAdmission>,
-        seat_model_admission: Option<&super::SeatModelAdmission>,
-        initial_user_turn: Option<&Message>,
-    ) -> Result<GenerateAdmission, StoreError> {
         self.with_connection(|connection| {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let project_text: Option<String> = transaction
@@ -261,9 +84,9 @@ impl Store {
             current_human_control_revision(&transaction, scope.project(), owner)?;
         if let Some(wake) = wake {
             seat_view::ensure_project_active(&transaction, scope.project())?;
-            let wake_row: Option<(String, String, i64, String)> = transaction
+            let wake_row: Option<(String, String, String)> = transaction
                 .query_row(
-                    "SELECT task_id,target_seat,revision,state FROM wake_intents
+                    "SELECT task_id,target_seat,state FROM wake_intents
                      WHERE id=?1 AND project_id=?2 AND stop_reason IS NULL
                        AND (next_attempt_at IS NULL OR next_attempt_at<=?3)",
                     params![
@@ -271,36 +94,32 @@ impl Store {
                         scope.project().to_string(),
                         Timestamp::now().as_utc().to_rfc3339(),
                     ],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                 )
                 .optional()?;
-            let Some((wake_task, target, revision, state)) = wake_row else {
+            let Some((wake_task, target, state)) = wake_row else {
                 return Err(StoreError::WakeNotEligible);
             };
             if state != "pending"
                 || parse_id::<TaskId>(&wake_task)? != task
                 || parse_id::<SeatId>(&target)? != owner
-                || u64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
-                    != wake.wake_revision
                 || source_queue_item != wake.expected_source_queue_item
             {
                 return Err(StoreError::WakeNotEligible);
             }
-            let pin: Option<(i64, String)> = transaction
+            let pin: Option<String> = transaction
                 .query_row(
-                    "SELECT revision,artifact_json FROM work_execution_inputs
+                    "SELECT artifact_json FROM work_execution_inputs
                      WHERE task_id=?1 AND project_id=?2",
                     params![task.to_string(), scope.project().to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
+                    |row| row.get(0),
                 )
                 .optional()?;
-            let Some((pin_revision, artifact_json)) = pin else {
+            let Some(artifact_json) = pin else {
                 return Err(StoreError::WorkExecutionInputNotFound);
             };
             let artifact: ArtifactRef = serde_json::from_str(&artifact_json)?;
-            if u64::try_from(pin_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
-                != wake.input_revision
-                || artifact != wake.input
+            if artifact != wake.input
                 || !sources.iter().any(|source| {
                     source.path == artifact.path && source.content_hash == artifact.content_hash
                 })
@@ -317,7 +136,7 @@ impl Store {
             return Err(StoreError::InvalidTransition);
         }
 
-        if let Some(seat_model_admission) = seat_model_admission {
+        if let Some(seat_model_admission) = selection {
             super::seat_model::validate_admission(
                 &transaction,
                 scope.project(),
@@ -351,11 +170,10 @@ impl Store {
         if let Some(wake) = wake {
             let changed = transaction.execute(
                 "UPDATE wake_intents SET state='delivered', attempts=attempts+1
-                 WHERE id=?1 AND project_id=?2 AND state='pending' AND revision=?3",
+                 WHERE id=?1 AND project_id=?2 AND state='pending'",
                 params![
                     wake.wake.to_string(),
                     scope.project().to_string(),
-                    i64::try_from(wake.wake_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                 ],
             )?;
             if changed != 1 {

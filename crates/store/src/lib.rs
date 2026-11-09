@@ -80,7 +80,7 @@ pub use decision::{
 };
 pub(crate) use events::{append_event, append_event_with_scope, current_cursor};
 pub use generation_admission::{
-    GenerateAdmission, GenerateSeatModelControl, WakeGenerateAdmission,
+    GenerateAdmission, GenerateAdmissionOptions, WakeGenerateAdmission,
 };
 pub use host_conversation::{
     HostConversationDraft, HostConversationTurn, HostConversationTurnRecovery,
@@ -516,7 +516,6 @@ pub struct WakeIntent {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct LifecyclePreconditions {
     pub expected_snapshot_cursor: EventCursor,
-    pub expected_control_revision: u64,
     pub now: Timestamp,
 }
 
