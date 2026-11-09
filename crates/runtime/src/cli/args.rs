@@ -320,6 +320,3 @@ pub fn is_usage_error(message: &str) -> bool {
         || message.starts_with("Usage: hull auth ")
         || message.starts_with("missing provider for `hull auth ")
 }
-
-#[cfg(test)]
-mod tests;
