@@ -65,19 +65,14 @@ impl RuntimeProjectData {
                     max_output_tokens: route.defaults.max_output_tokens,
                     cancellation: CancellationToken::new(),
                 };
-                let result = runtime.compact_context(input).await;
-                result.map(|_| ()).map_err(|error| {
-                    format!(
-                        "Compaction did not return a checkpoint receipt for {command}: {error}. The provider may have received the request; check the conversation before retrying."
-                    )
-                })
+                runtime.compact_context(input).await.map(|_| ())
             })
             .await
             .map_err(|_| {
                 format!("Hull stopped before returning the compaction result for {command}. Check the conversation before retrying.")
             })?
             .map_err(|error| {
-                format!("Compaction failed for {command}: {error}. The summary may already be saved. Check the conversation before retrying.")
+                format!("Compaction failed for {command}: {error}. The provider may have received the request and the summary may already be saved. Check the conversation before retrying.")
             })?;
         Ok(())
     }
