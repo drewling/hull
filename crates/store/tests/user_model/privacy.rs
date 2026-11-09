@@ -136,7 +136,7 @@ fn forgetting_a_source_purges_dependent_content_before_restart_safe_rebuild() {
 }
 
 #[test]
-fn seat_evidence_uses_membership_without_owner_generation() {
+fn seat_evidence_rejects_nonmembers_without_mutating_snapshot() {
     let fixture = fixture();
     let project = match &fixture.scope {
         ModelScope::Project(project) => *project,
@@ -152,7 +152,7 @@ fn seat_evidence_uses_membership_without_owner_generation() {
     let origin_event = completed_attempt_event_for_seat(&fixture, seat);
     let seat_event_episode = seat_episode(&fixture, &source, Actor::Seat(seat), origin_event);
 
-    let accepted = fixture
+    fixture
         .store
         .record_evidence(RecordEvidenceInput {
             command_id: CommandId::new(),
@@ -164,7 +164,6 @@ fn seat_evidence_uses_membership_without_owner_generation() {
             episode: seat_event_episode,
         })
         .unwrap();
-    assert!(accepted.first_cursor.is_some());
     let accepted_snapshot = fixture
         .store
         .user_model_snapshot(fixture.model, fixture.scope.clone())
@@ -205,8 +204,16 @@ fn controls_noop_changes_do_not_advance_state_or_events() {
         expected_state: ModelStateRevision::new(0),
         controls: LearningControls::new(true, true),
     };
-    let enabled = fixture.store.set_learning_controls(enable.clone()).unwrap();
-    assert!(enabled.first_cursor.is_some());
+    let before_enable = fixture
+        .store
+        .user_model_snapshot(fixture.model, fixture.scope.clone())
+        .unwrap();
+    fixture.store.set_learning_controls(enable.clone()).unwrap();
+    let after_enable = fixture
+        .store
+        .user_model_snapshot(fixture.model, fixture.scope.clone())
+        .unwrap();
+    assert!(after_enable.event_cursor > before_enable.event_cursor);
 
     let no_op = SetLearningControlsInput {
         command_id: CommandId::new(),
@@ -216,14 +223,13 @@ fn controls_noop_changes_do_not_advance_state_or_events() {
         expected_state: ModelStateRevision::new(1),
         controls: LearningControls::new(true, true),
     };
-    let no_op_receipt = fixture.store.set_learning_controls(no_op.clone()).unwrap();
-    assert!(no_op_receipt.first_cursor.is_none());
+    fixture.store.set_learning_controls(no_op.clone()).unwrap();
     let after_no_op = fixture
         .store
         .user_model_snapshot(fixture.model, fixture.scope.clone())
         .unwrap();
     assert_eq!(after_no_op.state_revision, ModelStateRevision::new(1));
-    assert_eq!(after_no_op.event_cursor, enabled.last_cursor.unwrap());
+    assert_eq!(after_no_op.event_cursor, after_enable.event_cursor);
 
     let disable = SetLearningControlsInput {
         command_id: CommandId::new(),
@@ -233,8 +239,7 @@ fn controls_noop_changes_do_not_advance_state_or_events() {
         expected_state: ModelStateRevision::new(1),
         controls: LearningControls::default(),
     };
-    let disabled = fixture.store.set_learning_controls(disable).unwrap();
-    assert!(disabled.first_cursor.is_some());
+    fixture.store.set_learning_controls(disable).unwrap();
 
     let before_rejections = fixture
         .store
@@ -342,7 +347,7 @@ fn owner_global_model_bootstrap_uses_global_journal_without_project_scope() {
     assert!(!before.controls.learn_enabled());
     assert!(before.event_cursor.get() > 0);
 
-    let receipt = store
+    store
         .set_learning_controls(SetLearningControlsInput {
             command_id: CommandId::new(),
             actor: Actor::User,
@@ -352,7 +357,6 @@ fn owner_global_model_bootstrap_uses_global_journal_without_project_scope() {
             controls: LearningControls::new(true, false),
         })
         .unwrap();
-    assert!(receipt.first_cursor.is_some());
     let after = store.user_model_snapshot(model, scope).unwrap();
     assert_eq!(after.state_revision, ModelStateRevision::new(1));
     assert!(after.controls.learn_enabled());

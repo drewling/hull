@@ -406,10 +406,6 @@ fn project_home_header(
         .when_some(root_recovery, gpui::ParentElement::child)
 }
 
-fn home_seat_status(seat: &crate::project_home::ProjectHomeSeat) -> AppSeatStatus {
-    crate::fixtures::app_seat_status_for_view(&seat.view)
-}
-
 fn seat_has_recorded_unconfirmed_run(seat: &crate::project_home::ProjectHomeSeat) -> bool {
     matches!(
         seat.view.current_run,
@@ -428,7 +424,7 @@ fn project_seat_state_counts(
         if seat_has_recorded_unconfirmed_run(seat) {
             AppSeatStatus::Unknown
         } else {
-            home_seat_status(seat)
+            crate::fixtures::app_seat_status_for_view(&seat.view)
         }
     }))
 }
@@ -491,10 +487,6 @@ fn seat_state_summary(
                 .child("·")
                 .child(format!("{unknown} status unknown"))
         })
-}
-
-fn should_show_needs_you_empty_state(visible_row_count: usize, has_more: bool) -> bool {
-    visible_row_count == 0 && has_more
 }
 
 fn needs_you_heading(visible_count: usize, total_count: usize, expanded: bool) -> String {
@@ -592,7 +584,7 @@ fn project_home_sections(
             .copied()
             .collect();
         let has_more = needs_you.next.is_some();
-        if should_show_needs_you_empty_state(all_visible_rows.len(), has_more) {
+        if all_visible_rows.is_empty() && has_more {
             let weak = shell.clone();
             let empty = div()
                 .flex()

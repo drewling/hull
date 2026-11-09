@@ -3,17 +3,15 @@ use super::{
     ControlHolderId, Deserialize, DomainEvent, EventCursor, OptionalExtension, ProjectId, RunId,
     Scope, SeatId, Serialize, Store, StoreError, TaskId, Timestamp, Transaction,
     TransactionBehavior, append_event, lifecycle, params, parse_id, parse_seat_lifecycle_state,
-    parse_timestamp, payload_hash, replay_receipt, save_receipt,
+    parse_timestamp, replay_receipt, save_receipt,
 };
 use hull_core::{
-    DeliveryGuardState, DeliveryPolicy, ExecutionState, LastActivity, QuiescenceState,
-    SeatAttention, SeatControlOutcome, SeatControlReason, SeatDeliveryControl, SeatTaskSummary,
-    SeatView, SeatViewSnapshot, TranscriptCursor, TranscriptPage, TranscriptRecord,
-    ViewAvailability,
+    DeliveryGuardState, ExecutionState, LastActivity, QuiescenceState, SeatAttention,
+    SeatControlOutcome, SeatControlReason, SeatDeliveryControl, SeatTaskSummary, SeatView,
+    SeatViewSnapshot, TranscriptCursor, TranscriptPage, TranscriptRecord, ViewAvailability,
 };
 
 mod control;
-mod delivery;
 mod queries;
 mod run_queries;
 mod start;
@@ -171,9 +169,8 @@ fn current_event_cursor(
     )?))
 }
 
-fn empty_receipt(command_id: CommandId, cursor: EventCursor) -> CommitReceipt {
+fn empty_receipt(cursor: EventCursor) -> CommitReceipt {
     CommitReceipt {
-        command_id,
         first_cursor: Some(cursor),
         last_cursor: Some(cursor),
         task: None,
@@ -294,49 +291,13 @@ fn append_control_event(
         DomainEvent::SeatControlChanged {
             seat,
             request,
-            expected_generation: None,
             control_revision,
             holder,
             outcome,
             reason,
         },
     )?;
-    Ok(empty_receipt(command_id, cursor))
-}
-
-fn control_outcome_text(outcome: SeatControlOutcome) -> &'static str {
-    match outcome {
-        SeatControlOutcome::Pending => "pending",
-        SeatControlOutcome::Blocked => "blocked",
-        SeatControlOutcome::Acquired => "acquired",
-        SeatControlOutcome::Released => "released",
-    }
-}
-
-fn control_reason_text(reason: SeatControlReason) -> &'static str {
-    match reason {
-        SeatControlReason::DeliveryInFlight => "delivery_in_flight",
-        SeatControlReason::ExecutionInFlight => "execution_in_flight",
-        SeatControlReason::UncancellableOperation => "uncancellable_operation",
-        SeatControlReason::StaleGeneration => "stale_generation",
-        SeatControlReason::StoreUnavailable => "store_unavailable",
-        SeatControlReason::UnsupportedOperation => "unsupported_operation",
-    }
-}
-
-fn policy_text(policy: DeliveryPolicy) -> &'static str {
-    match policy {
-        DeliveryPolicy::Automatic => "automatic",
-        DeliveryPolicy::Paused => "paused",
-    }
-}
-
-fn parse_policy(value: &str) -> Result<DeliveryPolicy, StoreError> {
-    match value {
-        "automatic" => Ok(DeliveryPolicy::Automatic),
-        "paused" => Ok(DeliveryPolicy::Paused),
-        _ => Err(StoreError::MalformedRecord),
-    }
+    Ok(empty_receipt(cursor))
 }
 
 pub(super) fn timestamp_text(timestamp: Timestamp) -> String {
@@ -381,14 +342,6 @@ fn project_seat_view(
     let (attention, current_run, current_task, route_label) =
         run_projection(transaction, project, seat)?;
     let (usage, _) = aggregate_usage(transaction, project, seat, false)?;
-    let policy: Option<String> = transaction
-        .query_row(
-            "SELECT desired_policy FROM seat_delivery_controls WHERE project_id=?1 AND seat_id=?2",
-            params![project.to_string(), seat.to_string()],
-            |row| row.get(0),
-        )
-        .optional()?
-        .flatten();
     let control_revision = current_control_revision(transaction, project, seat)?;
     Ok(SeatView {
         project,
@@ -404,10 +357,6 @@ fn project_seat_view(
         last_activity,
         usage: ViewAvailability::Available(usage),
         delivery: SeatDeliveryControl {
-            desired_policy: policy
-                .map(|value| parse_policy(&value).map(ViewAvailability::Available))
-                .transpose()?
-                .unwrap_or(ViewAvailability::Unknown),
             effective_guard: DeliveryGuardState::Unknown,
             execution: ExecutionState::Unknown,
             quiescence: QuiescenceState::Unknown,

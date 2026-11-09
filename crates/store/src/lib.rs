@@ -1,5 +1,4 @@
 pub use hull_core::DecisionSnapshot;
-pub use hull_core::DeliveryPolicy;
 pub use hull_core::SeatLifecycleState;
 pub use hull_core::SeatModelTarget;
 pub use hull_core::SeatWorkingDirectory;
@@ -21,11 +20,9 @@ use thiserror::Error;
 
 mod attempt_start;
 mod away;
-use attempt_start::start_attempt_in_transaction;
 mod briefing;
 mod completed_outcome_landing;
 mod decision;
-mod dispatch_certainty;
 mod effect_outbox;
 mod events;
 mod execution;
@@ -106,12 +103,12 @@ pub use project_mutation::{
     ProjectMutationSnapshot, ProjectMutationSnapshotState, ReplaceLeadSeatInstruction,
     atomic_replace_project_file,
 };
-pub(crate) use receipts::{payload_hash, replay_receipt, save_receipt};
+pub(crate) use receipts::{replay_receipt, save_receipt};
 pub(crate) use run_state::{
     attempt_state_text, is_queue_less_execution_task, load_run_context, load_unsettled_effects,
     parse_attempt_state, parse_effect_state, parse_run_state, run_state_text,
     validate_completed_outcome_attempt_owner, validate_run_attempt_owner, validate_run_owner,
-    validate_run_owner_for_attempt_start, validate_run_recovery_owner, validate_run_terminal_owner,
+    validate_run_recovery_owner, validate_run_terminal_owner,
 };
 pub(crate) use work_validation::{
     increment_work_revision, insert_work_evidence, load_work_artifacts, parse_queue_item_state,
@@ -161,7 +158,7 @@ pub use work_outcome::{MAX_WORK_OUTCOME_BYTES, MAX_WORK_OUTCOME_EVIDENCE_REFS};
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 61;
+pub const CURRENT_SCHEMA_VERSION: i64 = 63;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -457,7 +454,6 @@ struct StoreInner {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CommitReceipt {
-    pub command_id: CommandId,
     pub first_cursor: Option<EventCursor>,
     pub last_cursor: Option<EventCursor>,
     pub task: Option<TaskId>,
@@ -642,12 +638,6 @@ pub enum WakeState {
     Stopped,
 }
 
-#[derive(Clone, Copy)]
-struct AttemptAdmission {
-    owner: SeatId,
-    initial_dispatch_certainty: Option<&'static str>,
-}
-
 impl Store {
     #[track_caller]
     fn with_connection<T>(
@@ -697,9 +687,8 @@ fn normalize_project_name(name: &str) -> Result<String, StoreError> {
     Ok(name.to_owned())
 }
 
-fn project_receipt(command_id: CommandId, cursor: Option<EventCursor>) -> CommitReceipt {
+fn project_receipt(cursor: Option<EventCursor>) -> CommitReceipt {
     CommitReceipt {
-        command_id,
         first_cursor: cursor,
         last_cursor: cursor,
         task: None,

@@ -141,26 +141,12 @@ impl AnthropicAdapter {
         )
     }
 
-    fn messages_url(base_url: &str, oauth: bool) -> String {
+    fn endpoint_url(base_url: &str, path: &str, oauth: bool) -> String {
         let base_url = base_url.trim_end_matches('/');
         let url = if base_url.ends_with("/v1") {
-            format!("{base_url}/messages")
+            format!("{base_url}/{path}")
         } else {
-            format!("{base_url}/v1/messages")
-        };
-        if oauth {
-            format!("{url}?beta=true")
-        } else {
-            url
-        }
-    }
-
-    fn count_tokens_url(base_url: &str, oauth: bool) -> String {
-        let base_url = base_url.trim_end_matches('/');
-        let url = if base_url.ends_with("/v1") {
-            format!("{base_url}/messages/count_tokens")
-        } else {
-            format!("{base_url}/v1/messages/count_tokens")
+            format!("{base_url}/v1/{path}")
         };
         if oauth {
             format!("{url}?beta=true")
@@ -262,7 +248,7 @@ impl Provider for AnthropicAdapter {
                 body["system"] = json!([{"type":"text", "text": CLAUDE_AGENT_SDK_SYSTEM_IDENTITY}]);
             }
             let request = client
-                .post(Self::messages_url(&base_url, oauth))
+                .post(Self::endpoint_url(&base_url, "messages", oauth))
                 .header("anthropic-version", "2023-06-01")
                 .header("content-type", "application/json");
             let request = if oauth {
@@ -377,7 +363,11 @@ impl Provider for AnthropicAdapter {
             }
 
             let request = client
-                .post(Self::count_tokens_url(&base_url, oauth))
+                .post(Self::endpoint_url(
+                    &base_url,
+                    "messages/count_tokens",
+                    oauth,
+                ))
                 .header("anthropic-version", "2023-06-01")
                 .header("content-type", "application/json");
             let request = if oauth {
@@ -457,7 +447,7 @@ impl Provider for AnthropicAdapter {
                     true,
                 ),
             };
-            let url = Self::messages_url(route.endpoint(), oauth);
+            let url = Self::endpoint_url(route.endpoint(), "messages", oauth);
             let max_output_tokens = effective_max_output_tokens(&request);
             let mut body = request_body(&request)?;
             if oauth {

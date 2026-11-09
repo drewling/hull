@@ -311,7 +311,6 @@ impl Store {
                 },
             )?;
             let receipt = CommitReceipt {
-                command_id,
                 first_cursor: Some(cursor),
                 last_cursor: Some(cursor),
                 task: None,
@@ -471,7 +470,7 @@ impl Store {
                 Actor::User,
                 DomainEvent::ProjectRenamed { name },
             )?;
-            let receipt = project_receipt(command_id, Some(cursor));
+            let receipt = project_receipt(Some(cursor));
             transaction.commit()?;
             Ok(receipt)
         })
@@ -502,7 +501,7 @@ impl Store {
                 return Err(StoreError::ProjectNotFound);
             };
             if current.is_some() == archived {
-                let receipt = project_receipt(command_id, None);
+                let receipt = project_receipt(None);
                 transaction.commit()?;
                 return Ok(receipt);
             }
@@ -530,7 +529,7 @@ impl Store {
                 Actor::User,
                 DomainEvent::ProjectArchived { archived_at },
             )?;
-            let receipt = project_receipt(command_id, Some(cursor));
+            let receipt = project_receipt(Some(cursor));
             transaction.commit()?;
             Ok(receipt)
         })
@@ -596,7 +595,7 @@ impl Store {
                 }
             }
             if unchanged {
-                let receipt = project_receipt(command_id, None);
+                let receipt = project_receipt(None);
                 transaction.commit()?;
                 return Ok(receipt);
             }
@@ -623,7 +622,7 @@ impl Store {
                 Actor::User,
                 DomainEvent::ProjectReordered { before },
             )?;
-            let receipt = project_receipt(command_id, Some(cursor));
+            let receipt = project_receipt(Some(cursor));
             transaction.commit()?;
             Ok(receipt)
         })

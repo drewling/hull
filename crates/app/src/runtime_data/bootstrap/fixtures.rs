@@ -94,7 +94,6 @@ impl Provider for StartProofProvider {
 pub(super) struct ComposerStartFixture {
     pub(super) executor: tokio::runtime::Runtime,
     pub(super) runtime: Runtime,
-    pub(super) store: Store,
     pub(super) data: RuntimeProjectData,
     pub(super) project: ProjectId,
     pub(super) root: std::path::PathBuf,
@@ -194,7 +193,6 @@ impl ComposerStartFixture {
         Self {
             executor,
             runtime,
-            store,
             data,
             project,
             root,

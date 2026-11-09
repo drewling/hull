@@ -126,7 +126,6 @@ impl Store {
                 created_at,
             )?;
             let receipt = CommitReceipt {
-                command_id: input.command_id,
                 first_cursor: Some(first_cursor),
                 last_cursor: Some(last_cursor),
                 task: None,
