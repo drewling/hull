@@ -932,20 +932,11 @@ impl Runtime {
         T: Send + 'static,
         F: FnOnce(Store) -> Result<T, StoreError> + Send + 'static,
     {
-        self.store_call_with_runtime_error(move |store| {
-            operation(store).map_err(RuntimeError::Store)
-        })
-        .await
-    }
-
-    async fn store_call_with_runtime_error<T, F>(&self, operation: F) -> Result<T, RuntimeError>
-    where
-        T: Send + 'static,
-        F: FnOnce(Store) -> Result<T, RuntimeError> + Send + 'static,
-    {
         self.inner
             .store_workers
-            .call(self.inner.store.clone(), operation)
+            .call(self.inner.store.clone(), move |store| {
+                operation(store).map_err(RuntimeError::Store)
+            })
             .await
     }
 
