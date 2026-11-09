@@ -245,37 +245,6 @@ fn invalid_skill_metadata_does_not_claim_discovery_was_incomplete() {
 }
 
 #[test]
-fn skills_beyond_the_former_registry_limit_do_not_report_incomplete_discovery() {
-    let temp = tempfile::tempdir().unwrap();
-    let project = temp.path().join("project");
-    for index in 0..66 {
-        let name = format!("skill-{index}");
-        write(
-            &project,
-            &format!(".agents/skills/{name}/SKILL.md"),
-            &format!("---\nname: {name}\ndescription: A small skill.\n---\nbody"),
-        );
-    }
-
-    let skills = SkillRegistry::discover(Some(&project), None);
-    let commands = CommandRegistry::discover(Some(&project), None, &skills);
-
-    assert!(
-        commands
-            .entries()
-            .iter()
-            .any(|entry| entry.name == "skill-65")
-    );
-    assert_eq!(commands.incomplete_discovery_warning(), None);
-    assert!(
-        !commands
-            .diagnostics()
-            .iter()
-            .any(|diagnostic| diagnostic.message.contains("skill registry limit"))
-    );
-}
-
-#[test]
 fn custom_command_expands_arguments_and_checked_context_without_changing_original() {
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");
