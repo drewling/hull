@@ -3,6 +3,7 @@
 Status: active.
 
 - [ ] Remove protective and over-wired machinery across the product, including leases, fences, receipts, payload digests, owner generations, queues other than the accepted Runtime busy-seat message queue, held-delivery, takeover, back-compat, and similar layers users would not notice missing. Remaining work includes verifying the installed alpha.2 flow (open project, start seat, send, reply); PR #2204's seat-control generation removal is now merged.
+  - [x] New Work planning cleanup (product-partner, 2026-11-09): removed the unimplemented mission-mode proposal from the New Work design docs and Slice 05 requirements. GOAL.md keeps missions and slices optional. Existing mission and slice behavior remains. [SPEC](SPEC.md).
   - [x] Store lifecycle (core-qa, 2026-11-08): removed the redundant control-revision echo and database check; the live blocker queries, per-seat lifecycle CAS, and snapshot cursor guard remain. The cursor guard rejects idle decisions based on stale activity snapshots. [SPEC](SPEC.md).
   - [ ] Host project delegation now resolves the provider's project argument against active Store state instead of re-scanning project names in the user's text. [Owner: ui-impl]
   - CLI result cleanup (core-impl): successful seat sends no longer report the obsolete `held: false` field. Paused sends still create no task; ControlLease and the Runtime busy-seat message queue are unchanged. The broader deletion item remains open.
