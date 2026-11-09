@@ -4,6 +4,7 @@
 - [x] Store seat-control schema (product-partner, 2026-11-09): removed the unused `expected_generation` column from the fresh schema. No Store reader or writer uses the field; control-revision CAS remains the active revision check. [SPEC](SPEC.md).
 - [x] Runtime CLI project listing (product-partner, 2026-11-09): inlined the sole three-line project-list helper into its command arm. The default page offset, limit, and JSON response are unchanged. [SPEC](SPEC.md).
 - [x] Runtime CLI parser tests (product-partner, 2026-11-09): removed the standalone parser-only assertion file. Runtime send, restart, and public CLI acceptance coverage remains; no production parser behavior changed. [SPEC](SPEC.md).
+- [x] Runtime project-list adapter (ui-impl-2, 2026-11-09): `load_projects` returns its tracked read result directly; removed the result-only outcome wrapper while keeping the New Work picker, Decisions view, and project-list behavior checks. [SPEC](SPEC.md).
 
 Status: active.
 

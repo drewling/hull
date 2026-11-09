@@ -46,9 +46,9 @@ impl NewWorkComposer {
     pub(super) fn load_projects(&mut self, cx: &mut Context<Self>) {
         let data = self.data.clone();
         cx.spawn(async move |this, cx| {
-            let outcome = data.load_projects(0, super::PROJECT_PAGE_SIZE).await;
+            let result = data.load_projects(0, super::PROJECT_PAGE_SIZE).await;
             let _ = this.update(cx, |this, cx| {
-                if let Ok(page) = outcome.result {
+                if let Ok(page) = result {
                     this.status.projects = page
                         .projects
                         .into_iter()
