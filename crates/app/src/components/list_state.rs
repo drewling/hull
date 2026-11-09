@@ -6,7 +6,6 @@ use gpui::{
     App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Window, div, px,
 };
-use gpui_component::spinner::Spinner;
 use gpui_component::{Disableable, Icon, IconName, Sizable, button::Button, h_flex};
 use gpui_kit::TestSupportExt;
 
@@ -19,18 +18,11 @@ pub(crate) fn loading_state(label: &'static str, theme: &Theme) -> impl IntoElem
         .gap(px(spacing::SM))
         .items_center()
         .text_color(theme.text_muted)
-        .child(
-            Spinner::new()
-                .with_size(gpui::px(crate::theme::HULL_SPINNER_INLINE_SIZE))
-                .color(
-                    (if theme.increase_contrast {
-                        theme.text
-                    } else {
-                        theme.text_muted
-                    })
-                    .into(),
-                ),
-        )
+        .child(crate::hull_spinner::hull_spinner(
+            crate::theme::HULL_SPINNER_INLINE_SIZE,
+            theme,
+            true,
+        ))
         .child(label)
 }
 

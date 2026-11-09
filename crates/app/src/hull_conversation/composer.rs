@@ -1,6 +1,5 @@
 use super::*;
 use gpui_component::Sizable;
-use gpui_component::spinner::Spinner;
 const MAX_COMMAND_SUGGESTION_HEIGHT: f32 = 8.0 * crate::theme::LIST_ROW_HEIGHT;
 
 impl HullConversationView {
@@ -186,11 +185,11 @@ impl HullConversationView {
                             .gap(px(spacing::XS))
                             .text_size(px(META_SIZE))
                             .text_color(theme.status_waiting)
-                            .child(
-                                Spinner::new()
-                                    .with_size(gpui::px(crate::theme::HULL_SPINNER_INLINE_SIZE))
-                                    .color(theme.text.into()),
-                            )
+                            .child(crate::hull_spinner::hull_spinner(
+                                crate::theme::HULL_SPINNER_INLINE_SIZE,
+                                theme,
+                                false,
+                            ))
                             .child("Stopping response…"),
                     )
                 })

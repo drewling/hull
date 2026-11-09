@@ -3,7 +3,6 @@ use std::collections::HashMap;
 use gpui::prelude::FluentBuilder;
 use gpui::{Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Styled, div, px};
 use gpui_component::button::Button;
-use gpui_component::spinner::Spinner;
 use gpui_component::{Disableable, Sizable, h_flex};
 
 use super::ShortcutsView;
@@ -736,11 +735,11 @@ fn render_profile_status_line(
         );
     }
     if row.busy {
-        line = line.child(
-            Spinner::new()
-                .with_size(gpui::px(crate::theme::HULL_SPINNER_INLINE_SIZE))
-                .color(theme.text.into()),
-        );
+        line = line.child(crate::hull_spinner::hull_spinner(
+            crate::theme::HULL_SPINNER_INLINE_SIZE,
+            theme,
+            false,
+        ));
     }
     line.child(label).into_any_element()
 }

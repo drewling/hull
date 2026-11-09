@@ -1,7 +1,6 @@
 use super::*;
 use crate::project_home::ProjectRootRecoveryFeedback;
 use gpui_component::Sizable;
-use gpui_component::spinner::Spinner;
 use std::path::Path;
 
 impl AppShell {
@@ -326,16 +325,7 @@ fn project_root_recovery_retry_button(
         .tab_stop(true)
         .disabled(checking)
         .children(checking.then(|| {
-            Spinner::new()
-                .with_size(gpui::px(crate::theme::HULL_SPINNER_INLINE_SIZE))
-                .color(
-                    (if theme.increase_contrast {
-                        theme.text
-                    } else {
-                        theme.text_muted
-                    })
-                    .into(),
-                )
+            crate::hull_spinner::hull_spinner(crate::theme::HULL_SPINNER_INLINE_SIZE, theme, true)
         }))
         .on_click({
             let weak = shell.clone();

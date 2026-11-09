@@ -1,7 +1,6 @@
 //! Stable conversation controls and truthful in-flight status.
 
 use gpui::{Context, div, prelude::*, px};
-use gpui_component::spinner::Spinner;
 use gpui_component::{
     Sizable,
     button::{Button, ButtonVariants},
@@ -78,18 +77,11 @@ impl TranscriptView {
                         .gap(px(crate::theme::spacing::ICON_GAP))
                         .text_size(px(12.))
                         .text_color(theme.text_muted)
-                        .child(
-                            Spinner::new()
-                                .with_size(gpui::px(crate::theme::HULL_SPINNER_INLINE_SIZE))
-                                .color(
-                                    (if theme.increase_contrast {
-                                        theme.text
-                                    } else {
-                                        theme.text_muted
-                                    })
-                                    .into(),
-                                ),
-                        )
+                        .child(crate::hull_spinner::hull_spinner(
+                            crate::theme::HULL_SPINNER_INLINE_SIZE,
+                            theme,
+                            true,
+                        ))
                         .child(label),
                 );
             }
