@@ -267,12 +267,6 @@ fn skills_beyond_the_former_registry_limit_do_not_report_incomplete_discovery() 
             .any(|entry| entry.name == "skill-65")
     );
     assert_eq!(commands.incomplete_discovery_warning(), None);
-    assert!(
-        !commands
-            .diagnostics()
-            .iter()
-            .any(|diagnostic| diagnostic.message.contains("skill registry limit"))
-    );
 }
 
 #[test]

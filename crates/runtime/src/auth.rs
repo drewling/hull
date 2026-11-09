@@ -41,7 +41,7 @@ impl AuthProvider {
     ///
     /// # Errors
     /// Returns `UnsupportedProvider` for all other names.
-    pub fn parse(value: &str) -> Result<Self, AuthError> {
+    fn parse(value: &str) -> Result<Self, AuthError> {
         match value {
             "openai" => Ok(Self::OpenAi),
             "anthropic" => Ok(Self::Anthropic),

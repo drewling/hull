@@ -140,9 +140,6 @@ impl AppShell {
             let project = briefing_project_destination(item.project, &self.project_items);
             content = content.child(briefing_item(item, theme, shell, long_reference, project));
         }
-        if let Some(notice) = self.render_away_incomplete_notice(theme, cx) {
-            content = content.child(notice);
-        }
         if self.away.briefing_error.is_some() {
             let message = if self.away.items.is_empty() {
                 BRIEFING_LOAD_ERROR
@@ -150,7 +147,7 @@ impl AppShell {
                 "Some items could not be loaded."
             };
             content = content.child(self.render_away_retry(message, theme, cx));
-        } else if self.away.page_loading {
+        } else if self.away.briefing_loading {
             content = content.child(loading_state(
                 "Loading what happened while you were away…",
                 theme,
@@ -164,48 +161,6 @@ impl AppShell {
             ));
         }
         content
-    }
-
-    fn render_away_incomplete_notice(
-        &mut self,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::Div> {
-        let incomplete = self.away.briefing_incomplete.as_ref()?;
-        let mut message = format!(
-            "One recorded event was too large to read, so some activity may be missing. {} projects were checked in full and {} were not.",
-            incomplete.fully_scanned_projects.len(),
-            incomplete.projects_not_fully_scanned.len(),
-        );
-        if incomplete.tool_activity_may_be_incomplete {
-            message.push_str(" Tool activity may be incomplete too.");
-        }
-        let mut notice = div()
-            .flex()
-            .flex_col()
-            .gap(px(spacing::XS))
-            .pt(px(spacing::MD))
-            .text_size(px(META_SIZE))
-            .text_color(theme.status_waiting)
-            .child("Briefing is incomplete.")
-            .child(message);
-        if self.away.briefing_error.is_none() {
-            notice = notice.child(
-                Button::new("away-briefing-retry-incomplete")
-                    .label(if self.away.page_loading {
-                        "Retrying…"
-                    } else {
-                        "Try again"
-                    })
-                    .small()
-                    .ghost()
-                    .disabled(self.away.page_loading)
-                    .on_click(cx.listener(|shell, _, _, cx| {
-                        shell.retry_away_briefing(cx);
-                    })),
-            );
-        }
-        Some(notice)
     }
 
     fn render_unloaded_away_content(
@@ -246,7 +201,7 @@ impl AppShell {
             error_state(
                 "away-briefing-retry",
                 message,
-                self.away.page_loading,
+                self.away.briefing_loading,
                 cx.listener(|shell, _, _, cx| shell.retry_away_briefing(cx)),
                 theme,
             )
