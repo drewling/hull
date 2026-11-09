@@ -280,7 +280,7 @@ fn project_home_metadata(
                     ProjectLoadError::Busy => "Project data is busy",
                     ProjectLoadError::ExecutorStopped => "Project data service stopped",
                     Runtime(_) | TaskFailed(_) => "Couldn't load project data",
-                })
+                });
             }
         }
         match &model.seats {
