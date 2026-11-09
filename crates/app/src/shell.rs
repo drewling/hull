@@ -94,7 +94,6 @@ use crate::routines_view::RoutinesView;
 use crate::seat_view::{SeatView as SeatViewEntity, SeatViewTarget};
 use crate::user_model_view::UserModelView;
 pub(in crate::shell) use destination_navigation::AppDestination;
-use destination_navigation::initial_destination;
 use runtime_data::new_work::NewWorkComposer;
 use runtime_data::{
     PortableProjectFolderOutcome, ProjectListSnapshotLoadOutcome, ProjectLoadError,
@@ -359,7 +358,14 @@ impl AppShell {
         };
         #[cfg(not(feature = "offscreen-capture"))]
         let project_items = Vec::new();
-        let destination = initial_destination(&launch);
+        #[cfg(any(test, feature = "offscreen-capture"))]
+        let destination = if launch.fixture.is_some() {
+            AppDestination::Seats
+        } else {
+            AppDestination::ProjectHome
+        };
+        #[cfg(not(any(test, feature = "offscreen-capture")))]
+        let destination = AppDestination::ProjectHome;
         let appearance_subscription =
             cx.observe_window_appearance(window, |_this, _window, cx| cx.notify());
         let activation_subscription = cx.observe_window_activation(window, |shell, window, cx| {
