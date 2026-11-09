@@ -781,6 +781,19 @@ pub(super) fn visible_results(
             "Seats".clone_into(&mut item.group);
             item
         }));
+        if is_no_project(items) {
+            results.extend(
+                items
+                    .iter()
+                    .filter(|item| {
+                        matches!(
+                            &item.availability,
+                            Availability::Unavailable(reason) if reason == NO_PROJECT_REASON
+                        )
+                    })
+                    .cloned(),
+            );
+        }
         append_registry_status_rows(&mut results, items);
         return results;
     }

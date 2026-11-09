@@ -640,6 +640,16 @@ mod tests {
     #[test]
     fn fresh_store_keeps_open_folder_first_and_explains_project_bound_commands() {
         const REASON: &str = "Open a project folder first.";
+        let project_bound_commands = [
+            PaletteCommandId::NewWork,
+            PaletteCommandId::ScheduleWork,
+            PaletteCommandId::StartWork,
+            PaletteCommandId::OpenRoutines,
+            PaletteCommandId::NextSeatNeedingYou,
+            PaletteCommandId::FocusSeatList,
+            PaletteCommandId::OpenSelectedSeat,
+            PaletteCommandId::StopWork,
+        ];
 
         let results = app_palette_results(&fixture_snapshot(AppScreen::NoProject), None, None);
         let open_folder = results
@@ -649,16 +659,7 @@ mod tests {
         assert_eq!(open_folder.label, "Open folder");
         assert_eq!(open_folder.availability, Availability::Available);
 
-        for command in [
-            PaletteCommandId::NewWork,
-            PaletteCommandId::ScheduleWork,
-            PaletteCommandId::StartWork,
-            PaletteCommandId::OpenRoutines,
-            PaletteCommandId::NextSeatNeedingYou,
-            PaletteCommandId::FocusSeatList,
-            PaletteCommandId::OpenSelectedSeat,
-            PaletteCommandId::StopWork,
-        ] {
+        for command in project_bound_commands {
             let item = results
                 .iter()
                 .find(|item| item.id == PaletteResultId::Command(command))
@@ -678,6 +679,15 @@ mod tests {
                 .first()
                 .is_some_and(|item| item.availability.is_available())
         );
+        for command in project_bound_commands {
+            assert!(
+                empty.iter().any(|item| {
+                    item.id == PaletteResultId::Command(command)
+                        && item.availability == Availability::Unavailable(REASON.to_owned())
+                }),
+                "{command:?} remains visible and unavailable on an empty query"
+            );
+        }
 
         for query in ["folder", "open", "project", "new"] {
             let visible = visible_results(&results, query, &[]);

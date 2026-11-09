@@ -38,9 +38,7 @@ fn command_palette_overlay(
 ) -> impl IntoElement {
     let (window_width, window_height) = window_size;
     let width = 560.0_f32.min((window_width - 32.0).max(0.0));
-    let top = window_height * 0.18;
-    let max_height = 420.0_f32.min((window_height - top - 16.0).max(0.0));
-    let left = (window_width - width) / 2.0;
+    let max_height = 420.0_f32.min((window_height - 32.0).max(0.0));
     // The diagnostic gets its own wrapping row, so reserve enough of the
     // palette's height for it while leaving results scrollable in short windows.
     let notice_height = if notice.is_some() {
@@ -56,9 +54,6 @@ fn command_palette_overlay(
         scroll_handle,
     );
     let mut palette_panel = div()
-        .absolute()
-        .top(px(top))
-        .left(px(left))
         .w(px(width))
         .max_h(px(max_height))
         .flex()
@@ -83,6 +78,10 @@ fn command_palette_overlay(
         .top(px(0.0))
         .left(px(0.0))
         .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(theme.overlay_scrim)
         .occlude()
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
             let _ = outside_shell.update(cx, |shell, cx| {
