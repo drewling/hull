@@ -263,6 +263,6 @@ async fn unattended_generation_runs_past_twenty_rounds_without_an_explicit_limit
         )
         .await
         .unwrap();
-    assert!(inbox.decisions.is_empty());
+    assert_eq!(inbox.decisions, Vec::new());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
