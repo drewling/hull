@@ -59,28 +59,6 @@ fn unusable_data_directory_prints_one_plain_error_and_exits_nonzero() {
     }
 }
 
-struct ReplyProvider(Arc<AtomicUsize>);
-
-impl Provider for ReplyProvider {
-    fn capabilities(&self, _: &Route) -> CapabilityAvailability {
-        [Capability::Streaming].into_iter().collect()
-    }
-
-    fn stream(
-        &self,
-        _: ProviderRequest,
-        _: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        self.0.fetch_add(1, Ordering::SeqCst);
-        Box::pin(async {
-            Ok(Box::pin(stream::iter([
-                Ok(ProviderEvent::TextDelta("CLI e2e response".into())),
-                Ok(ProviderEvent::Completed),
-            ])) as ProviderStream)
-        })
-    }
-}
-
 fn route() -> Route {
     Route::new(
         RouteId::from("cli-test-route"),
@@ -93,20 +71,6 @@ fn route() -> Route {
             available: CapabilityAvailability::from_iter([Capability::Streaming]),
         },
     )
-}
-
-fn new_runtime(root: &Path, calls: &Arc<AtomicUsize>) -> Runtime {
-    Runtime::new(
-        Store::open(root.join("hull.sqlite")).unwrap(),
-        root.join("artifacts"),
-        vec![route()],
-        vec![ProviderRegistration {
-            id: ProviderId::from("cli-test-provider"),
-            name: "CLI test provider".into(),
-            adapter: Arc::new(ReplyProvider(calls.clone())),
-        }],
-    )
-    .unwrap()
 }
 
 #[path = "cli_acceptance/auth.rs"]
