@@ -141,15 +141,6 @@ fn current_event_cursor(
     )?))
 }
 
-fn empty_receipt(cursor: EventCursor) -> CommitReceipt {
-    CommitReceipt {
-        first_cursor: Some(cursor),
-        last_cursor: Some(cursor),
-        task: None,
-        queue_item: None,
-    }
-}
-
 pub(super) fn ensure_delivery_paused(
     transaction: &Transaction<'_>,
     project: ProjectId,
@@ -260,7 +251,12 @@ fn append_control_event(
             reason,
         },
     )?;
-    Ok(empty_receipt(cursor))
+    Ok(CommitReceipt {
+        first_cursor: Some(cursor),
+        last_cursor: Some(cursor),
+        task: None,
+        queue_item: None,
+    })
 }
 
 pub(super) fn timestamp_text(timestamp: Timestamp) -> String {
@@ -405,7 +401,20 @@ fn create_native_assistant(
         .query_map([project.to_string()], |row| row.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;
     drop(statement);
-    let name = next_native_assistant_name(&existing_names);
+    let name = (0..=existing_names.len())
+        .map(|index| {
+            if index == 0 {
+                "Builder".to_owned()
+            } else {
+                format!("Builder {}", index.saturating_add(1))
+            }
+        })
+        .find(|candidate| {
+            !existing_names
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(candidate))
+        })
+        .unwrap_or_else(|| format!("Builder {}", existing_names.len().saturating_add(2)));
     let role = "assistant";
     let created_at = Timestamp::now();
     transaction.execute(
@@ -439,24 +448,6 @@ fn create_native_assistant(
         },
     )?;
     Ok(seat)
-}
-
-fn next_native_assistant_name(existing_names: &[String]) -> String {
-    let candidate = |index: usize| {
-        if index == 0 {
-            "Builder".to_owned()
-        } else {
-            format!("Builder {}", index.saturating_add(1))
-        }
-    };
-    (0..=existing_names.len())
-        .map(candidate)
-        .find(|candidate| {
-            !existing_names
-                .iter()
-                .any(|name| name.eq_ignore_ascii_case(candidate))
-        })
-        .unwrap_or_else(|| format!("Builder {}", existing_names.len().saturating_add(2)))
 }
 
 type RunProjection = (
