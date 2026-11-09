@@ -155,8 +155,8 @@ pub use tool_activity::{
     ToolCallActivityOutcome, ToolCallActivityStage,
 };
 pub use user_model::{
-    AnswerDecisionSubmission, BehaviorIngestionProgress, ManualAnswerLearningRegistration,
-    ManualAnswerLearningStatus, RewriteUserModelInput, RewriteUserModelOutcome,
+    BehaviorIngestionProgress, ManualAnswerLearningRegistration, ManualAnswerLearningStatus,
+    RewriteUserModelInput, RewriteUserModelOutcome,
 };
 #[cfg(target_os = "macos")]
 pub use voice::VoiceOperationError;
@@ -665,12 +665,12 @@ impl Runtime {
             | RuntimeCommand::SetSeatPod(_)
             | RuntimeCommand::CreateTask { .. }
             | RuntimeCommand::CreateTaskWithInput { .. }
-            | RuntimeCommand::SetWorkExecutionInput { .. }
-            | RuntimeCommand::CreateDecision(_)
-            | RuntimeCommand::AdvanceDecisionRoute(_)
-            | RuntimeCommand::CancelDecision(_)) => {
+            | RuntimeCommand::SetWorkExecutionInput { .. }) => {
                 self.submit_store_command(command).await.map(|_| ())
             }
+            command @ (RuntimeCommand::CreateDecision(_)
+            | RuntimeCommand::AdvanceDecisionRoute(_)
+            | RuntimeCommand::CancelDecision(_)) => self.submit_decision_command(command).await,
             RuntimeCommand::AnswerDecision(input) => {
                 self.submit_answer_decision_inner(input).await.map(|_| ())
             }
