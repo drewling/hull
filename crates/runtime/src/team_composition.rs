@@ -165,15 +165,16 @@ pub(super) async fn create_seat(
         return invalid_seat_arguments();
     }
 
-    let roster = match seat_creation_roster(
-        runtime,
-        project,
-        arguments.pod.is_some() || arguments.instructions_path.is_some(),
-    )
-    .await
-    {
-        Ok(roster) => roster,
-        Err(outcome) => return outcome,
+    let roster = if arguments.pod.is_some() || arguments.instructions_path.is_some() {
+        match runtime
+            .project_roster(project, PROJECT_SEAT_LOOKUP_LIMIT)
+            .await
+        {
+            Ok(roster) if roster.project.id == project => Some(roster),
+            Ok(_) | Err(_) => return project_roster_unavailable(),
+        }
+    } else {
+        None
     };
     if let Some(pod) = arguments.pod
         && !roster
@@ -255,23 +256,6 @@ pub(super) async fn create_seat(
     success(format!(
         "Created seat {seat} and sent its instructions as the first message in work {task}. The instructions are not stored as a reusable prompt."
     ))
-}
-
-async fn seat_creation_roster(
-    runtime: &Runtime,
-    project: ProjectId,
-    required: bool,
-) -> Result<Option<crate::ProjectRoster>, ToolOutcome> {
-    if !required {
-        return Ok(None);
-    }
-    match runtime
-        .project_roster(project, PROJECT_SEAT_LOOKUP_LIMIT)
-        .await
-    {
-        Ok(roster) if roster.project.id == project => Ok(Some(roster)),
-        Ok(_) | Err(_) => Err(project_roster_unavailable()),
-    }
 }
 
 async fn resolve_seat_instructions(
