@@ -61,11 +61,7 @@ pub(crate) fn render(
     on_open: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let checked = matches!(status, AwayFooterStatus::Away);
-    let disabled = busy
-        || matches!(
-            status,
-            AwayFooterStatus::Loading | AwayFooterStatus::Unavailable
-        );
+    let disabled = busy || !matches!(status, AwayFooterStatus::Present | AwayFooterStatus::Away);
     let label = status.accessible_label();
     let tooltip = status.tooltip();
     let briefing_error = briefing == AwayBriefingState::Failed;
