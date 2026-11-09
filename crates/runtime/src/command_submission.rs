@@ -335,8 +335,10 @@ impl Runtime {
                 name,
                 role,
             } => {
-                self.create_seat(command_id, project, seat, name, role)
-                    .await
+                self.store_call(move |store| {
+                    store.create_seat(command_id, project, seat, &name, &role)
+                })
+                .await
             }
             RuntimeCommand::CreatePod(_)
             | RuntimeCommand::RenamePod(_)
@@ -352,8 +354,10 @@ impl Runtime {
                 queue_item,
                 owner,
             } => {
-                self.create_task(command_id, project, task, title, queue_item, owner)
-                    .await
+                self.store_call(move |store| {
+                    store.create_task(command_id, project, task, &title, queue_item, owner)
+                })
+                .await
             }
             RuntimeCommand::SetWorkExecutionInput {
                 command_id,
@@ -455,33 +459,6 @@ impl Runtime {
         owner: SeatId,
     ) -> Result<CommitReceipt, RuntimeError> {
         self.store_call(move |store| store.set_seat_pod_for_lead(input, run, owner))
-            .await
-    }
-
-    async fn create_task(
-        &self,
-        command_id: CommandId,
-        project: ProjectId,
-        task: TaskId,
-        title: String,
-        queue_item: hull_core::QueueItemId,
-        owner: hull_core::SeatId,
-    ) -> Result<CommitReceipt, RuntimeError> {
-        self.store_call(move |store| {
-            store.create_task(command_id, project, task, &title, queue_item, owner)
-        })
-        .await
-    }
-
-    async fn create_seat(
-        &self,
-        command_id: CommandId,
-        project: ProjectId,
-        seat: hull_core::SeatId,
-        name: String,
-        role: String,
-    ) -> Result<CommitReceipt, RuntimeError> {
-        self.store_call(move |store| store.create_seat(command_id, project, seat, &name, &role))
             .await
     }
 
