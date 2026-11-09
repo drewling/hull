@@ -636,7 +636,6 @@ impl NewWorkComposer {
                 cx.listener(|this, _, window, cx| this.next_project(window, cx)),
             )),
             seat: Some(Rc::new(cx.listener(|this, _, _, cx| this.cycle_seat(cx)))),
-            model: None,
             model_choice: Some(Rc::new(cx.listener(
                 |this: &mut NewWorkComposer, target: &hull_core::SeatModelTarget, _, cx| {
                     this.select_model(target.clone(), cx);
@@ -651,13 +650,7 @@ impl NewWorkComposer {
             schedule: Some(Rc::new(
                 cx.listener(|this, _, _, cx| this.set_routine_intent(true, cx)),
             )),
-            schedule_key: Some(Rc::new(
-                cx.listener(|this, _, _, cx| this.set_routine_intent(true, cx)),
-            )),
             routine: Some(Rc::new(
-                cx.listener(|this, _, _, cx| this.set_routine_intent(false, cx)),
-            )),
-            routine_key: Some(Rc::new(
                 cx.listener(|this, _, _, cx| this.set_routine_intent(false, cx)),
             )),
             send: Some(Rc::new(cx.listener(|this, _, _, cx| this.begin_submit(cx)))),
@@ -783,7 +776,6 @@ impl NewWorkComposer {
             editor_disabled: self.status.submitting,
             progress: presentation.progress,
             sending: self.status.submitting,
-            model_picker_enabled: true,
             theme: *theme,
             schedule_focus: self.schedule_focus.clone(),
             routine_focus: self.routine_focus.clone(),
