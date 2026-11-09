@@ -548,7 +548,15 @@ async fn completed_host_response(
             Ok(ProviderEvent::Completed) => {
                 let completed = completed_host_provider_response(response, tool_call)?;
                 if !supports_delegation {
-                    publish_no_tool_text_response(runtime, command_id, &completed);
+                    if let HostProviderResponse::Text(text) = &completed {
+                        let safe_text = text.trim();
+                        if !safe_text.is_empty() {
+                            runtime.publish_host_conversation_update(
+                                command_id,
+                                HostConversationStreamUpdate::TextDelta(safe_text.to_owned()),
+                            );
+                        }
+                    }
                 }
                 return Some(completed);
             }
@@ -558,23 +566,6 @@ async fn completed_host_response(
         }
     }
     None
-}
-
-fn publish_no_tool_text_response(
-    runtime: &Runtime,
-    command_id: CommandId,
-    response: &HostProviderResponse,
-) {
-    let HostProviderResponse::Text(text) = response else {
-        return;
-    };
-    let safe_text = text.trim();
-    if !safe_text.is_empty() {
-        runtime.publish_host_conversation_update(
-            command_id,
-            HostConversationStreamUpdate::TextDelta(safe_text.to_owned()),
-        );
-    }
 }
 
 fn completed_host_provider_response(
