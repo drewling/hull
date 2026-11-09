@@ -45,7 +45,12 @@ pub(super) fn save_receipt<T: Serialize>(
     payload_hash: &ContentHash,
     receipt: &T,
 ) -> Result<(), StoreError> {
-    let command_id = receipt_command_id(receipt)?;
+    let value = serde_json::to_value(receipt)?;
+    let command = value
+        .get("command_id")
+        .and_then(serde_json::Value::as_str)
+        .ok_or(StoreError::MalformedRecord)?;
+    let command_id: CommandId = parse_id(command)?;
     transaction.execute(
         "INSERT INTO receipts(command_id,payload_hash,receipt_json) VALUES(?1,?2,?3)",
         params![
@@ -55,13 +60,4 @@ pub(super) fn save_receipt<T: Serialize>(
         ],
     )?;
     Ok(())
-}
-
-fn receipt_command_id<T: Serialize>(receipt: &T) -> Result<CommandId, StoreError> {
-    let value = serde_json::to_value(receipt)?;
-    let command = value
-        .get("command_id")
-        .and_then(serde_json::Value::as_str)
-        .ok_or(StoreError::MalformedRecord)?;
-    parse_id(command)
 }
