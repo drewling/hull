@@ -1,29 +1,8 @@
 use super::*;
 use hull_core::{DeliveryPolicy, SeatModelRoute, SeatModelTarget};
 
-fn assert_large_patch_file(path: &std::path::Path, content_len: usize) {
-    let contents = fs::read(path).unwrap();
-    assert_eq!(contents.len(), content_len + 1);
-    assert!(contents[..content_len].iter().all(|byte| *byte == b'x'));
-    assert_eq!(contents.get(content_len), Some(&b'\n'));
-}
-
 fn assert_file_contents(path: &std::path::Path, expected: &str) {
     assert_eq!(fs::read_to_string(path).unwrap(), expected);
-}
-
-fn assert_undo_paths(undo: &crate::ProjectUndoResult, expected: &[&str]) {
-    assert_eq!(
-        undo.restored_paths.len(),
-        expected.len(),
-        "undo result: {undo:?}"
-    );
-    for path in expected {
-        assert!(
-            undo.restored_paths
-                .contains(&ProjectRelativePath::new(*path).unwrap())
-        );
-    }
 }
 
 struct UndoAvailabilityProvider {
@@ -604,6 +583,10 @@ async fn public_project_read_returns_bounded_project_content_to_next_turn() {
 }
 
 #[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "This test exercises public patch installation and undo restoration."
+)]
 async fn public_project_apply_patch_dispatch_installs_validated_files_and_undo_restores_them() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
@@ -678,7 +661,14 @@ async fn public_project_apply_patch_dispatch_installs_validated_files_and_undo_r
         fs::read_to_string(project_root.join("second.txt")).unwrap(),
         "second patch\n"
     );
-    assert_large_patch_file(&project_root.join("large.txt"), large_line.len());
+    let large_file = fs::read(project_root.join("large.txt")).unwrap();
+    assert_eq!(large_file.len(), large_line.len() + 1);
+    assert!(
+        large_file[..large_line.len()]
+            .iter()
+            .all(|byte| *byte == b'x')
+    );
+    assert_eq!(large_file.get(large_line.len()), Some(&b'\n'));
     assert_file_contents(&project_root.join("updated.txt"), "after\n");
     assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
     assert!(saw_result.load(Ordering::SeqCst));
@@ -698,10 +688,13 @@ async fn public_project_apply_patch_dispatch_installs_validated_files_and_undo_r
     .await
     .unwrap();
     let undo: crate::ProjectUndoResult = serde_json::from_value(undo).unwrap();
-    assert_undo_paths(
-        &undo,
-        &["created.txt", "second.txt", "large.txt", "updated.txt"],
-    );
+    assert_eq!(undo.restored_paths.len(), 4, "undo result: {undo:?}");
+    for path in ["created.txt", "second.txt", "large.txt", "updated.txt"] {
+        assert!(
+            undo.restored_paths
+                .contains(&ProjectRelativePath::new(path).unwrap())
+        );
+    }
     assert_eq!(undo.seat, seat);
     assert!(!project_root.join("created.txt").exists());
     assert!(!project_root.join("second.txt").exists());
