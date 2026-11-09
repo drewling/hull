@@ -84,7 +84,7 @@ async fn oauth_usage_snapshot_never_reads_credentials_and_updates_observed_heade
             None,
             CancellationToken::new(),
             true,
-            crate::dispatch_certainty::ProviderDispatchContext::TestBypass,
+            crate::provider_dispatch::ProviderDispatchContext::TestBypass,
             false,
         )
         .await;

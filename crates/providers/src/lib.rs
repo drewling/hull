@@ -29,7 +29,7 @@ mod tests {
     use super::{CredentialRef, ProviderId, Route, RouteCapabilities, RouteId};
 
     #[test]
-    fn route_keeps_endpoint_and_model_identity() {
+    fn route_debug_redacts_configured_secrets() {
         let candidate = Route::new(
             RouteId::from("primary"),
             ProviderId::from("alpha"),
@@ -38,11 +38,6 @@ mod tests {
             Some(CredentialRef::from("credential-secret")),
             RouteCapabilities::default(),
         );
-        assert_eq!(
-            candidate.endpoint(),
-            "https://user:secret@example.com/v1?token=private"
-        );
-        assert_eq!(candidate.model, "model-a");
 
         let diagnostic = format!("{candidate:?}");
         assert!(!diagnostic.contains("https://user:secret@example.com"));

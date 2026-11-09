@@ -18,15 +18,14 @@ pub mod voice;
 pub mod workflows;
 
 pub use away::{
-    AwayInterval, AwayIntervalEnd, AwayPolicy, AwayPolicyEvent, AwayPolicyRevision,
-    BriefingIncomplete, BriefingItem, BriefingKind, BriefingPage, BriefingPageInput,
-    InvalidAwayPolicyRevision, PresenceMode, SetPresenceInput,
+    AwayBriefing, AwayBriefingInput, AwayInterval, AwayIntervalEnd, AwayPolicy, AwayPolicyEvent,
+    AwayPolicyRevision, BriefingItem, BriefingKind, InvalidAwayPolicyRevision, PresenceMode,
+    SetPresenceInput,
 };
 pub use context::{AttemptRouteSnapshot, HostRunContext, RunContext, RunScope};
 pub use events::{
-    Actor, AggregateId, AttemptState, CheckpointInvalidationReason, DecisionBlockerPin,
-    DecisionSnapshot, DomainEvent, EventEnvelope, JournalScope, QueueItemCloseReason, RunState,
-    RunStopReason,
+    Actor, AggregateId, AttemptState, DecisionBlockerPin, DecisionSnapshot, DomainEvent,
+    EventEnvelope, JournalScope, QueueItemCloseReason, RunState, RunStopReason,
 };
 pub use formatting::{LocalTimestampDisplay, format_local_timestamp};
 pub use ids::{
@@ -44,7 +43,7 @@ pub use paths::{
     ArtifactRef, ContentHash, InvalidContentHash, InvalidProjectRelativePath, ProjectRelativePath,
     SourceRevision,
 };
-pub use scope::{Scope, ScopeError, TaskContext};
+pub use scope::{Scope, ScopeError};
 pub use seat_model::{
     InvalidSeatModelRoute, MAX_SEAT_MODEL_ROUTE_ID_BYTES, SeatModelRoute, SeatModelSelection,
     SeatModelSelectionOutcome, SeatModelTarget,

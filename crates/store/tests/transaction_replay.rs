@@ -228,7 +228,7 @@ fn failed_task_input_creation_leaves_no_partial_task() {
     ));
 }
 
-fn loop_stop_input(
+fn max_turns_stop_input(
     project: ProjectId,
     owner: SeatId,
     run: RunId,
@@ -239,7 +239,7 @@ fn loop_stop_input(
         command_id: CommandId::new(),
         run,
         attempt,
-        reason: RunStopReason::LoopDetected,
+        reason: RunStopReason::MaxTurns,
         owner,
         decision: DecisionRequest {
             id: DecisionId::new(),
@@ -265,7 +265,7 @@ fn loop_stop_input(
                 summary: String::new(),
             },
             question_kind: DecisionQuestionKind::Choose,
-            question: "The run stopped after repeating a blocked tool call. Acknowledging does not resume it.".to_owned(),
+            question: "The seat is stuck after reaching its unattended turn limit. The run is interrupted. Review the transcript and provide guidance in a new turn.".to_owned(),
             response_options: vec![DecisionOption {
                 id: DecisionOptionId::new(),
                 response: DecisionResponseKind::Choose,
@@ -281,13 +281,13 @@ fn loop_stop_input(
 }
 
 #[test]
-fn loop_stop_atomically_interrupts_run_and_creates_one_user_inbox_item() {
+fn max_turns_stop_atomically_interrupts_run_and_creates_one_user_inbox_item() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
     let (run, attempt) = start_attempt(&store, project, owner);
-    let input = loop_stop_input(project, owner, run, attempt);
+    let input = max_turns_stop_input(project, owner, run, attempt);
     let command_id = input.command_id;
 
     let mut mismatched_scope = input.clone();
@@ -305,7 +305,7 @@ fn loop_stop_atomically_interrupts_run_and_creates_one_user_inbox_item() {
         .expect("the stop decision should resolve to its interrupted run");
     assert_eq!(link.run, run);
     assert_eq!(link.attempt, attempt);
-    assert_eq!(link.reason, RunStopReason::LoopDetected);
+    assert_eq!(link.reason, RunStopReason::MaxTurns);
     assert_eq!(link.command_id, command_id);
     assert!(
         store
@@ -352,7 +352,7 @@ fn loop_stop_atomically_interrupts_run_and_creates_one_user_inbox_item() {
                 &event.event,
                 hull_core::DomainEvent::RunStopRecorded {
                     run: event_run,
-                    reason: RunStopReason::LoopDetected,
+                    reason: RunStopReason::MaxTurns,
                     ..
                 } if *event_run == run
             ))

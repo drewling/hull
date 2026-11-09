@@ -44,12 +44,6 @@ pub(super) async fn run(
     input: ProviderCallInput<'_>,
     state: ProviderCallState<'_>,
 ) -> ProviderCallOutcome {
-    let dispatch_certainty = input.completed_landing.map_or(
-        crate::dispatch_certainty::DispatchCertainty::Track,
-        |outcome_revision| crate::dispatch_certainty::DispatchCertainty::CompletedWorkLanding {
-            outcome_revision,
-        },
-    );
     let turn = runtime
         .run_provider(
             input.run,
@@ -62,10 +56,10 @@ pub(super) async fn run(
             input.effort,
             input.cancellation.clone(),
             true,
-            crate::dispatch_certainty::ProviderDispatchContext::Store {
+            crate::provider_dispatch::ProviderDispatchContext::Store {
                 project: input.project,
                 owner: input.owner,
-                certainty: dispatch_certainty,
+                completed_landing: input.completed_landing,
             },
             input.call_kind != super::turn_loop::CallKind::Landing,
         )

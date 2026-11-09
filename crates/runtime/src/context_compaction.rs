@@ -473,7 +473,7 @@ pub(super) struct SummaryRequest {
     pub effort: Option<ProviderEffort>,
     pub what_to_keep: Option<String>,
     pub cancellation: CancellationToken,
-    pub dispatch_context: crate::dispatch_certainty::ProviderDispatchContext,
+    pub dispatch_context: crate::provider_dispatch::ProviderDispatchContext,
 }
 
 pub(super) struct SummaryFailure {
