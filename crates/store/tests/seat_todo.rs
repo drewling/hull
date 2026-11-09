@@ -89,7 +89,7 @@ fn seat_todo_plan_survives_reopen() {
         Err(error) if error.is_kind(&StoreError::InvalidTodoPlan)
     ));
     let mut oversized = vec![item(TodoStatus::InProgress)];
-    oversized.extend((0..12_000).map(|_| item(TodoStatus::Pending)));
+    oversized.extend((0..20_000).map(|_| item(TodoStatus::Pending)));
     assert!(matches!(
         replace(saved.revision, oversized),
         Err(StoreError::TodoPlanTooLarge)
