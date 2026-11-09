@@ -151,34 +151,6 @@ fn project_event_changes_mission_usage(
     })
 }
 
-fn home_projection_covers_page(
-    outcome: &crate::shell::runtime_data::ProjectHomeLoadOutcome,
-    project: ProjectId,
-    page_cursor: EventCursor,
-) -> bool {
-    outcome.selection.project() == project
-        && outcome.seat_view.as_ref().is_ok_and(|snapshot| {
-            snapshot.project == project
-                && snapshot.availability == ViewAvailability::Available(())
-                && snapshot.cursor >= page_cursor
-        })
-        && outcome
-            .roster
-            .as_ref()
-            .is_ok_and(|roster| roster.project.id == project && roster.cursor >= page_cursor)
-        && outcome
-            .mission_tree
-            .as_ref()
-            .is_ok_and(|snapshot| snapshot.project == project && snapshot.cursor >= page_cursor)
-        && outcome.active_work.as_ref().is_ok_and(|snapshot| {
-            snapshot.project == project && snapshot.work_cursor >= page_cursor
-        })
-        && outcome
-            .needs_you
-            .as_ref()
-            .is_ok_and(|page| page.high_water >= page_cursor)
-}
-
 impl AppShell {
     pub(super) fn request_project_home_load(&mut self, cx: &mut Context<Self>) {
         self.request_project_home_load_inner(false, cx);
@@ -327,7 +299,26 @@ impl AppShell {
                 let home_outcome = loop {
                     let selection = ProjectSelection::new(project, CommandId::new());
                     let outcome = data.load_project_home(selection).await;
-                    if home_projection_covers_page(&outcome, project, page.next_cursor) {
+                    let home_projection_covers_page = outcome.selection.project() == project
+                        && outcome.seat_view.as_ref().is_ok_and(|snapshot| {
+                            snapshot.project == project
+                                && snapshot.availability == ViewAvailability::Available(())
+                                && snapshot.cursor >= page.next_cursor
+                        })
+                        && outcome.roster.as_ref().is_ok_and(|roster| {
+                            roster.project.id == project && roster.cursor >= page.next_cursor
+                        })
+                        && outcome.mission_tree.as_ref().is_ok_and(|snapshot| {
+                            snapshot.project == project && snapshot.cursor >= page.next_cursor
+                        })
+                        && outcome.active_work.as_ref().is_ok_and(|snapshot| {
+                            snapshot.project == project && snapshot.work_cursor >= page.next_cursor
+                        })
+                        && outcome
+                            .needs_you
+                            .as_ref()
+                            .is_ok_and(|inbox_page| inbox_page.high_water >= page.next_cursor);
+                    if home_projection_covers_page {
                         break outcome;
                     }
                     if data.wait_for_project_event_retry().await.is_err() {
