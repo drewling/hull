@@ -274,7 +274,15 @@ fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> imp
         }
         match &model.seats {
             ProjectHomeSection::Ready(seats) => {
-                if project_seat_activity_recorded_but_unconfirmed(model, seats) {
+                if model.folder_issue.is_some()
+                    || model.recovery_issue.is_some()
+                    || seats.iter().any(|seat| {
+                        matches!(
+                            seat.view.current_run,
+                            hull_core::ViewAvailability::Available(Some(_))
+                        ) && seat.view.delivery.execution != hull_core::ExecutionState::Active
+                    })
+                {
                     metadata =
                         metadata.child("Seat activity is recorded. Live status is unconfirmed.");
                 } else if seats.iter().any(|seat| {
@@ -399,20 +407,6 @@ fn project_home_header(
         )
         .child(metadata)
         .when_some(root_recovery, gpui::ParentElement::child)
-}
-
-fn project_seat_activity_recorded_but_unconfirmed(
-    model: &ProjectHomeModel,
-    seats: &[crate::project_home::ProjectHomeSeat],
-) -> bool {
-    model.folder_issue.is_some()
-        || model.recovery_issue.is_some()
-        || seats.iter().any(|seat| {
-            matches!(
-                seat.view.current_run,
-                hull_core::ViewAvailability::Available(Some(_))
-            ) && seat.view.delivery.execution != hull_core::ExecutionState::Active
-        })
 }
 
 fn seat_state_summary(working: usize, idle: usize, theme: &Theme) -> impl IntoElement {
