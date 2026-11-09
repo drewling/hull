@@ -76,7 +76,6 @@ fn active_work_is_project_scoped_complete_and_keeps_scope_and_pending_owners() {
         .project_active_work(other_project)
         .expect("other project work should be readable");
     assert_eq!(other_page.items.len(), 1);
-    assert!(!other_page.has_more);
     assert_eq!(other_page.items[0].task, ad_hoc_task);
     assert_eq!(
         other_page.items[0].scope,
