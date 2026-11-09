@@ -109,7 +109,7 @@ fn project_lead_plan_read_requires_lead_and_hides_foreign_seats() {
         .get_seat_todo_plan_for_project_lead(lead_run, lead, project, worker)
         .unwrap();
     assert_eq!(plan.seat, worker);
-    assert!(plan.items.is_empty());
+    assert_eq!(plan.items, [] as [hull_core::TodoItem; 0]);
     assert!(matches!(
         store.get_seat_todo_plan_for_project_lead(lead_run, lead, project, foreign_seat),
         Err(StoreError::SeatNotFound)
