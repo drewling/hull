@@ -5,7 +5,7 @@ use super::{
     ToolOutcome, ToolResult, UsageRecord, UsageRoute, UsageStatus, calculate_usage_cost,
     context_compaction, generation_activation, generation_finalization, generation_payload,
     hook_runtime, hooks, is_route_fallback_error, loop_stop, merge_usage, prompt_context,
-    tool_call_activity_outcome, turn_loop, usage_counts_overflow,
+    turn_loop, usage_counts_overflow,
 };
 use std::sync::atomic::Ordering;
 

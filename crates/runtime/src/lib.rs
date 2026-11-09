@@ -64,7 +64,7 @@ mod runtime_error;
 mod runtime_lifecycle;
 use message_helpers::{
     close_mcp_sessions, has_hook_completion, hook_diagnostic_message, latest_user_prompt,
-    tool_call_activity_outcome, tool_outcome_class,
+    tool_outcome_class,
 };
 mod runtime_read;
 mod seat_credentials;
