@@ -1,14 +1,10 @@
 //! Runtime admission, cancellation, and shutdown lifecycle.
 
-#[cfg(test)]
-use super::RuntimeTestGate;
 use super::{
     ActiveRun, CommandId, CommitReceipt, RunId, RunState, Runtime, RuntimeError, RuntimeInner,
     ShutdownMode, close_mcp_sessions,
 };
 use hull_store::HostConversationTurn;
-#[cfg(test)]
-use std::sync::Mutex;
 use std::sync::{Arc, atomic::Ordering};
 
 pub(super) struct RuntimeOperationGuard {
@@ -229,9 +225,6 @@ impl Runtime {
                 .ok_or(RuntimeError::StoreWorkerFailed)?;
             drop(finalization_guard);
             wait_for_provider_stop(&initial_active).await;
-            #[cfg(test)]
-            self.hold_test_gate(&self.inner.cancel_after_provider_stop_hook)
-                .await;
             return Ok(receipt);
         }
         let active = {
@@ -260,19 +253,7 @@ impl Runtime {
         drop(finalization_guard);
         let receipt = result?;
         wait_for_provider_stop(&active).await;
-        #[cfg(test)]
-        self.hold_test_gate(&self.inner.cancel_after_provider_stop_hook)
-            .await;
         Ok(receipt)
-    }
-
-    #[cfg(test)]
-    pub(super) async fn hold_test_gate(&self, hook: &Mutex<Option<RuntimeTestGate>>) {
-        let hook = hook.lock().ok().and_then(|mut hook| hook.take());
-        if let Some((reached, release)) = hook {
-            let _ = reached.send(());
-            let _ = release.await;
-        }
     }
 
     async fn cancel_persisted(&self, run: RunId, active: &ActiveRun) -> Result<(), RuntimeError> {

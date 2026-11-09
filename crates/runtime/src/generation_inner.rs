@@ -539,9 +539,6 @@ impl Runtime {
             if cancellation.is_cancelled() || provider_cancelled {
                 active_run.provider_stopped.store(true, Ordering::Release);
                 active_run.provider_stopped_notify.notify_waiters();
-                #[cfg(test)]
-                self.hold_test_gate(&self.inner.generation_after_provider_stop_hook)
-                    .await;
             }
             let finalization_guard = finalization.lock().await;
 
