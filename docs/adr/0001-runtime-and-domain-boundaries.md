@@ -20,7 +20,7 @@ Adopt the workspace crate graph in Cargo.toml and the crate READMEs. Keep the do
 
 Every task/run has a project; mission and slice are optional with validated ancestry. Task captures the outcome, QueueItem the transferable owned obligation. Handoff preserves task identity and commits close/successor/wake together. Multiple subtasks use multiple tasks, not competing leaf owners. Decision inbox and routines later enter this same work contract.
 
-A seat persists across occupants. Generation fencing distinguishes a successor from a stale process. Resume joins authored files/checkpoints with typed operational state, not rendered chat. Initial models implement only foundation needs, while later entity relations remain documented.
+A seat persists across occupants. Resume joins authored files/checkpoints with typed operational state, not rendered chat. Initial models implement only foundation needs, while later entity relations remain documented.
 
 ## Alternatives and consequences
 
