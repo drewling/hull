@@ -516,6 +516,19 @@ fn record(
         .unwrap()
 }
 
+fn completed_generation(fixture: &Fixture) -> (RunId, AttemptId) {
+    let project = match &fixture.scope {
+        ModelScope::Project(project) => *project,
+        ModelScope::OwnerGlobal => unreachable!("fixture uses a project scope"),
+    };
+    let seat = SeatId::new();
+    fixture
+        .store
+        .create_seat(CommandId::new(), project, seat, "M1 generator", "worker")
+        .unwrap();
+    completed_generation_for_seat(fixture, seat)
+}
+
 #[allow(
     clippy::too_many_lines,
     reason = "One fixture helper constructs a completed generation with its persisted attempt and evidence."

@@ -656,7 +656,7 @@ impl Runtime {
                         })
                         .await
                     {
-                        Ok(_) => {
+                        Ok(()) => {
                             self.inner.tool_activity.set_attempt(run, next_attempt_id);
                             let next_active = ActiveRun {
                                 cancellation: cancellation.clone(),
