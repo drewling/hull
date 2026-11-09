@@ -142,8 +142,8 @@ impl DecisionsView {
             let result = data.answer_decision(input).await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(submission) => {
-                        this.finish_successful_answer(command, submission.learning, cx);
+                    Ok(learning) => {
+                        this.finish_successful_answer(command, learning, cx);
                     }
                     Err(AnswerSubmissionError::Rejected(reason)) => {
                         let finished = this.state.finish_rejected_answer(command, reason);
