@@ -215,14 +215,10 @@ use hull_providers::{
     PRICE_CATALOG_REVISION, ProviderEffort, ProviderRateLimitWindow, calculate_usage_cost,
 };
 #[cfg(test)]
-use hull_store::{HumanControlLease, SeatLifecycleState};
+use hull_store::HumanControlLease;
 use hull_store::{SnapshotWithCursor, StartupSnapshot, WakeState, WakeStopReason};
-#[cfg(test)]
-use lifecycle::{IdleDecision, IdlePolicy};
 use project_mutation::ProjectMutationContext;
 use project_shell::project_shell_environment;
-#[cfg(test)]
-use project_shell::{project_shell_timeout_seconds, validate_project_shell_arguments};
 use skills::SkillRegistry;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -232,8 +228,6 @@ use std::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
-#[cfg(test)]
-use std::{ffi::OsString, fs};
 use tokio::sync::{Mutex as AsyncMutex, Notify, broadcast, oneshot};
 use tokio_util::sync::CancellationToken;
 use tools::ToolBackend;
