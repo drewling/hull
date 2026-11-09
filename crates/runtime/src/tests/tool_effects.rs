@@ -519,6 +519,7 @@ async fn failed_start_attempt_is_terminalized_releases_owner_and_keeps_seat() {
                 &scope,
                 vec![source],
                 seat,
+                hull_store::GenerateAdmissionOptions::default(),
             )
         })
         .await;
