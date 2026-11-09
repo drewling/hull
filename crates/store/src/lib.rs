@@ -5,11 +5,11 @@ pub use hull_core::SeatWorkingDirectory;
 pub use hull_core::TranscriptRecord;
 use hull_core::{
     Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId,
-    ContentHash, ControlHolderId, DomainEvent, EffectId, EventCursor, EventEnvelope, Generation,
-    Message, MissionId, ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId,
-    RunContext, RunId, RunState, Scope, SeatId, SeatModelRoute, SeatModelSelection,
-    SeatModelSelectionOutcome, SliceId, SourceRevision, TaskId, Timestamp, ToolCallId, ToolOutcome,
-    UsageRecord, UsageStatus, WakeId,
+    ContentHash, ControlHolderId, DomainEvent, EffectId, EventCursor, EventEnvelope, Message,
+    MissionId, ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext,
+    RunId, RunState, Scope, SeatId, SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome,
+    SliceId, SourceRevision, TaskId, Timestamp, ToolCallId, ToolOutcome, UsageRecord, UsageStatus,
+    WakeId,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -518,15 +518,6 @@ pub struct SeatLifecycleRecord {
     pub last_activity_utc: Timestamp,
     pub source_revision: SourceRevision,
     pub revision: u64,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct HumanControlLease {
-    pub project: ProjectId,
-    pub seat: SeatId,
-    pub generation: Generation,
-    pub control_revision: u64,
-    pub expires_at: Timestamp,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
