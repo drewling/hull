@@ -165,34 +165,29 @@ pub(super) async fn create_seat(
         return invalid_seat_arguments();
     }
 
-    let roster = if arguments.pod.is_some() || arguments.instructions_path.is_some() {
-        match runtime
+    let project_root = if arguments.pod.is_some() || arguments.instructions_path.is_some() {
+        let roster = runtime
             .project_roster(project, PROJECT_SEAT_LOOKUP_LIMIT)
             .await
+            .ok();
+        let Some(roster) = roster.filter(|roster| roster.project.id == project) else {
+            return ToolOutcome::Error {
+                code: "project_roster_unavailable".into(),
+                message: "the current project roster is unavailable".into(),
+            };
+        };
+        if let Some(pod) = arguments.pod
+            && !roster.pods.iter().any(|row| row.id == pod)
         {
-            Ok(roster) if roster.project.id == project => Some(roster),
-            Ok(_) | Err(_) => {
-                return ToolOutcome::Error {
-                    code: "project_roster_unavailable".into(),
-                    message: "the current project roster is unavailable".into(),
-                };
-            }
+            return ToolOutcome::Error {
+                code: "invalid_team_command".into(),
+                message: "the requested pod was not found in this project".into(),
+            };
         }
+        roster.project.root
     } else {
         None
     };
-    if let Some(pod) = arguments.pod
-        && !roster
-            .as_ref()
-            .is_some_and(|roster| roster.pods.iter().any(|row| row.id == pod))
-    {
-        return ToolOutcome::Error {
-            code: "invalid_team_command".into(),
-            message: "the requested pod was not found in this project".into(),
-        };
-    }
-
-    let project_root = roster.and_then(|roster| roster.project.root);
     let instructions = match resolve_seat_instructions(
         arguments.instructions,
         arguments.instructions_path,
