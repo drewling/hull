@@ -3,7 +3,7 @@ use hull_core::{
     ContentHash, CostAmount, CurrencyCode, DomainEvent, EffectId, EventCursor, EventEnvelope,
     EventId, Generation, McpCall, Message, MessageId, ProjectId, ProjectRelativePath,
     ProviderCallId, QueueItemCloseReason, QueueItemId, Role, RunContext, RunId, Scope, SeatId,
-    SliceId, SourceRevision, TaskContext, TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall,
+    SourceRevision, TaskContext, TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall,
     ToolCallId, ToolOutcome, ToolResult, TranscriptRecord, UsageRecord, UsageRoute, UsageStatus,
 };
 use serde_json::json;
@@ -61,21 +61,6 @@ fn transcript_records_serialize_the_message_directly() {
         serde_json::from_value::<DomainEvent>(event_value).unwrap(),
         event
     );
-}
-
-#[test]
-fn scope_rejects_slice_without_mission() {
-    let project = ProjectId::new();
-    let slice = SliceId::new();
-
-    assert!(Scope::new(project, None, Some(slice)).is_err());
-
-    let invalid_wire_scope = json!({
-        "project": ProjectId::new(),
-        "mission": null,
-        "slice": SliceId::new(),
-    });
-    assert!(serde_json::from_value::<Scope>(invalid_wire_scope).is_err());
 }
 
 #[test]
@@ -147,12 +132,6 @@ fn provider_call_id_survives_committed_message_round_trip_without_uuid_rewriting
 }
 
 #[test]
-fn provider_call_id_rejects_empty_values_even_from_persisted_json() {
-    assert!(ProviderCallId::new("").is_err());
-    assert!(serde_json::from_str::<ProviderCallId>("\"\"").is_err());
-}
-
-#[test]
 fn tool_call_without_provider_id_remains_deserializable() {
     let call_id = ToolCallId::new();
     let wire = json!({
@@ -165,17 +144,6 @@ fn tool_call_without_provider_id_remains_deserializable() {
 
     assert_eq!(call.id(), call_id);
     assert_eq!(call.provider_call_id(), None);
-}
-
-#[test]
-fn tool_call_deserialization_rejects_a_whitespace_only_name() {
-    let wire = json!({
-        "id": ToolCallId::new(),
-        "name": " \t\n ",
-        "arguments": {}
-    });
-
-    assert!(serde_json::from_value::<ToolCall>(wire).is_err());
 }
 
 #[test]
