@@ -559,7 +559,16 @@ impl AppShell {
 
         self.refresh_inbox_for_project_events(*project, &page.events, window, cx);
 
-        self.refresh_model_pickers(&page.events, cx);
+        if let Some(view) = &self.seat_view {
+            view.update(cx, |view, cx| {
+                view.refresh_model_selection(&page.events, cx)
+            });
+        }
+        if let Some(composer) = &self.new_work {
+            composer.update(cx, |composer, cx| {
+                composer.refresh_model_selection(&page.events, cx);
+            });
+        }
         if page
             .events
             .iter()
@@ -651,19 +660,6 @@ impl AppShell {
             && target.project == project
         {
             view.update(cx, |view, cx| view.refresh_transcript_for(target, cx));
-        }
-    }
-
-    fn refresh_model_pickers(&self, events: &[hull_core::EventEnvelope], cx: &mut Context<Self>) {
-        if let Some(view) = &self.seat_view {
-            view.update(cx, |view, cx| {
-                view.refresh_model_selection(events, cx);
-            });
-        }
-        if let Some(composer) = &self.new_work {
-            composer.update(cx, |composer, cx| {
-                composer.refresh_model_selection(events, cx);
-            });
         }
     }
 
