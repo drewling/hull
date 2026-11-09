@@ -7,11 +7,12 @@ use hull_core::{CommandId, DecisionId, DecisionSnapshot, EventCursor, ProjectId}
 #[cfg(test)]
 use hull_runtime::RuntimeCommand;
 use hull_runtime::{
-    AnswerDecisionInput, AnswerDecisionSubmission, DecisionHistoryCursor, DecisionHistoryPage,
-    DecisionInboxCursor, DecisionInboxFilter, DecisionInboxPage, DecisionOutboxCursor,
-    DecisionOutboxPage,
+    AnswerDecisionInput, DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxCursor,
+    DecisionInboxFilter, DecisionInboxPage, DecisionOutboxCursor, DecisionOutboxPage,
 };
-use hull_runtime::{DecisionReadContext, ReviewLinkActivation, RuntimeError};
+use hull_runtime::{
+    DecisionReadContext, ManualAnswerLearningStatus, ReviewLinkActivation, RuntimeError,
+};
 use std::collections::HashSet;
 
 #[derive(Debug)]
@@ -52,36 +53,23 @@ pub struct InboxLoadOutcome {
     pub result: Result<DecisionInboxPage, ProjectLoadError>,
 }
 
-pub struct InboxCountOutcome {
-    pub result: Result<usize, ProjectLoadError>,
-}
-
 impl RuntimeHostData {
     /// Counts waiting decisions except snoozed IDs that are still present in the waiting view.
     pub async fn load_inbox_count_excluding(
         &self,
         projects: Vec<ProjectId>,
         excluded_decisions: HashSet<DecisionId>,
-    ) -> InboxCountOutcome {
+    ) -> Result<usize, ProjectLoadError> {
         if projects.is_empty() {
-            return InboxCountOutcome { result: Ok(0) };
+            return Ok(0);
         }
         let guard = match self.tracker.begin() {
             ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => {
-                return InboxCountOutcome {
-                    result: Err(ProjectLoadError::Busy),
-                };
-            }
-            ReadAdmission::Closed => {
-                return InboxCountOutcome {
-                    result: Err(ProjectLoadError::ExecutorStopped),
-                };
-            }
+            ReadAdmission::Busy => return Err(ProjectLoadError::Busy),
+            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped),
         };
         let runtime = self.runtime.clone();
-        let result = self
-            .executor
+        self.executor
             .spawn(async move {
                 let _guard = guard;
                 let context = DecisionReadContext::for_local_user(projects)?;
@@ -110,8 +98,7 @@ impl RuntimeHostData {
             })
             .await
             .map_err(super::map_join_error)
-            .and_then(|result| result.map_err(ProjectLoadError::from));
-        InboxCountOutcome { result }
+            .and_then(|result| result.map_err(ProjectLoadError::from))
     }
 
     pub async fn load_inbox(
@@ -261,7 +248,7 @@ impl RuntimeHostData {
     pub async fn answer_decision(
         &self,
         input: AnswerDecisionInput,
-    ) -> Result<AnswerDecisionSubmission, AnswerSubmissionError> {
+    ) -> Result<ManualAnswerLearningStatus, AnswerSubmissionError> {
         let guard = match self.tracker.begin() {
             ReadAdmission::Acquired(g) => g,
             ReadAdmission::Busy => {
@@ -479,7 +466,6 @@ pub(super) mod tests {
         assert_eq!(inbox.decisions[0].request.id, answer.answer.decision);
         assert_eq!(
             block_on_without_tokio(data.load_inbox_count_excluding(vec![project], HashSet::new()))
-                .result
                 .unwrap(),
             1
         );
@@ -513,7 +499,6 @@ pub(super) mod tests {
         );
         assert_eq!(
             block_on_without_tokio(data.load_inbox_count_excluding(vec![project], HashSet::new()))
-                .result
                 .unwrap(),
             0
         );
@@ -556,14 +541,12 @@ pub(super) mod tests {
             block_on_without_tokio(
                 data.load_inbox_count_excluding(vec![project], excluded.clone())
             )
-            .result
             .unwrap(),
             1
         );
         block_on_without_tokio(data.answer_decision(snoozed.clone())).unwrap();
         assert_eq!(
             block_on_without_tokio(data.load_inbox_count_excluding(vec![project], excluded))
-                .result
                 .unwrap(),
             1
         );
@@ -572,7 +555,6 @@ pub(super) mod tests {
                 vec![project],
                 HashSet::from([remaining.answer.decision]),
             ))
-            .result
             .unwrap(),
             0
         );
@@ -602,7 +584,6 @@ pub(super) mod tests {
             block_on_without_tokio(
                 data.load_inbox_count_excluding(projects.clone(), HashSet::new()),
             )
-            .result
             .unwrap(),
             0
         );

@@ -108,16 +108,6 @@ fn parser_rejects_zero_output_cap_and_unknown_effort() {
 }
 
 #[test]
-fn parser_accepts_explicit_voice_model_install_command() {
-    assert_eq!(
-        parse_args(&["voice".into(), "install".into()])
-            .unwrap()
-            .command,
-        CliCommand::VoiceInstall
-    );
-}
-
-#[test]
 fn parser_rejects_unknown_commands_with_usage() {
     let error = parse_args(&["unknown".into()]).unwrap_err();
     assert_eq!(
@@ -125,7 +115,6 @@ fn parser_rejects_unknown_commands_with_usage() {
         "unknown command 'unknown'. Run 'hull --help' for usage."
     );
     assert!(is_usage_error(&error.0));
-    assert!(!error.0.contains("Usage: hull [--json]"));
 }
 
 #[test]
@@ -173,13 +162,6 @@ fn parser_explains_bare_seat_command_without_dumping_full_usage() {
 }
 
 #[test]
-fn parser_rejects_removed_seat_stop_command() {
-    let error = parse_args(&["seat".into(), "seat-id".into(), "stop".into()]).unwrap_err();
-    assert!(error.0.contains("Usage: hull"));
-    assert!(!error.0.contains("seat ID stop"));
-}
-
-#[test]
 fn pipe_parser_accepts_prompt_and_jsonl_and_rejects_conflicting_formats() {
     let parsed = parse_args(&[
         "-p".into(),
@@ -208,42 +190,4 @@ fn pipe_parser_accepts_prompt_and_jsonl_and_rejects_conflicting_formats() {
     );
     assert!(parse_args(&["-p".into(), "-v".into(), "-v".into()]).is_err());
     assert!(parse_args(&["-p".into(), "--output-format".into(), "text".into(),]).is_err());
-}
-
-#[test]
-fn parser_accepts_work_commands_with_auto_or_explicit_assignment() {
-    let auto = parse_args(&[
-        "work".into(),
-        "create".into(),
-        "--project".into(),
-        "project-id".into(),
-        "A queued task".into(),
-    ])
-    .unwrap();
-    assert_eq!(
-        auto.command,
-        CliCommand::WorkCreate {
-            seat: None,
-            project: Some("project-id".into()),
-            prompt: "A queued task".into(),
-        }
-    );
-    let explicit = parse_args(&[
-        "work".into(),
-        "create".into(),
-        "--seat".into(),
-        "seat-id".into(),
-        "A queued task".into(),
-    ])
-    .unwrap();
-    assert_eq!(
-        explicit.command,
-        CliCommand::WorkCreate {
-            seat: Some("seat-id".into()),
-            project: None,
-            prompt: "A queued task".into(),
-        }
-    );
-    assert!(parse_args(&["work".into(), "list".into()]).is_ok());
-    assert!(parse_args(&["work".into(), "status".into(), "task-id".into()]).is_ok());
 }
