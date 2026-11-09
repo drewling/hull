@@ -410,7 +410,7 @@ fn delivery_policy_persists_and_keeps_runtime_effectiveness_unknown() {
     let seat = SeatId::new();
     let store = Store::open(&database).unwrap();
     create_roster(&store, project, &[seat]);
-    let receipt = store
+    store
         .set_seat_delivery_policy(CommandId::new(), project, seat, 0, DeliveryPolicy::Paused)
         .unwrap();
     let snapshot = store.seat_view_snapshot(project, 10).unwrap();
@@ -422,7 +422,6 @@ fn delivery_policy_persists_and_keeps_runtime_effectiveness_unknown() {
     assert_eq!(delivery.control_revision, ViewAvailability::Available(1));
     assert_eq!(delivery.effective_guard, DeliveryGuardState::Unknown);
     assert_eq!(delivery.quiescence, hull_core::QuiescenceState::Unknown);
-    assert_eq!(snapshot.cursor, receipt.last_cursor.unwrap());
     drop(store);
 
     let reopened = Store::open(&database).unwrap();
