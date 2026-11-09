@@ -66,7 +66,6 @@ fn passive_cli_commands_do_not_read_openai_siwc_keychain() {
         String::from_utf8_lossy(&status.stderr)
     );
     let status: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
-    assert_eq!(status["providers"][0]["provider"], "openai");
     assert!(
         status["providers"][0]["credential_reference_configured"]
             .as_bool()

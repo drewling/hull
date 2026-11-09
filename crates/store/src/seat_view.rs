@@ -294,7 +294,6 @@ fn append_control_event(
         DomainEvent::SeatControlChanged {
             seat,
             request,
-            expected_generation: None,
             control_revision,
             holder,
             outcome,
