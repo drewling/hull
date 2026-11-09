@@ -476,7 +476,23 @@ impl Runtime {
         let page = self
             .store_call(move |store| store.transcript_page(project, run, after, limit, max_bytes))
             .await?;
-        Ok(transcript_content_page_from_store(page))
+        let blocks = page
+            .records
+            .into_iter()
+            .map(|record| TranscriptMessageBlock {
+                sequence: record.sequence,
+                message: record.message,
+                committed_at: record.committed_at,
+            })
+            .collect();
+        Ok(TranscriptContentPage {
+            project: page.project,
+            run: page.run,
+            snapshot_cursor: page.snapshot_cursor,
+            high_water_sequence: page.high_water_sequence,
+            blocks,
+            next_cursor: page.next_cursor,
+        })
     }
 
     /// Reads the last non-empty assistant text from a run using bounded transcript pages.
@@ -651,26 +667,6 @@ impl Runtime {
                 (revision, guard, execution, quiescence, reason),
             );
         Ok(())
-    }
-}
-
-fn transcript_content_page_from_store(page: TranscriptPage) -> TranscriptContentPage {
-    let blocks = page
-        .records
-        .into_iter()
-        .map(|record| TranscriptMessageBlock {
-            sequence: record.sequence,
-            message: record.message,
-            committed_at: record.committed_at,
-        })
-        .collect();
-    TranscriptContentPage {
-        project: page.project,
-        run: page.run,
-        snapshot_cursor: page.snapshot_cursor,
-        high_water_sequence: page.high_water_sequence,
-        blocks,
-        next_cursor: page.next_cursor,
     }
 }
 
