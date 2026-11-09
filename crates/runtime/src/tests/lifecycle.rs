@@ -29,7 +29,6 @@ async fn public_startup_snapshot_human_lease_and_idle_lifecycle_are_coherent() {
     );
     runtime
         .set_human_control_lease(
-            CommandId::new(),
             project,
             seat,
             0,
@@ -71,7 +70,7 @@ async fn public_startup_snapshot_human_lease_and_idle_lifecycle_are_coherent() {
     }));
 
     runtime
-        .set_human_control_lease(CommandId::new(), project, seat, 1, None)
+        .set_human_control_lease(project, seat, 1, None)
         .await
         .unwrap();
     let unblocked = runtime
