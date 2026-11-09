@@ -390,23 +390,6 @@ async fn anthropic_provider_sends_bearer_and_subscription_beta_for_oauth_session
     assert_rate_limit_event(&events, 3, crate::RateLimitWindowKind::OutputTokens, 0.0);
     assert!(events.last().is_some_and(Result::is_err));
     let captured = server.join().unwrap();
-    assert_oauth_request(&captured);
-}
-
-fn assert_rate_limit_event(
-    events: &[Result<crate::ProviderEvent, crate::ProviderError>],
-    index: usize,
-    kind: crate::RateLimitWindowKind,
-    used_fraction: f32,
-) {
-    let Some(Ok(crate::ProviderEvent::RateLimitWindow(window))) = events.get(index) else {
-        panic!("expected rate-limit event at index {index}");
-    };
-    assert_eq!(window.kind, kind);
-    assert_eq!(window.used_fraction, Some(used_fraction));
-}
-
-fn assert_oauth_request(captured: &str) {
     let lower = captured.to_ascii_lowercase();
     assert!(lower.starts_with("post /v1/messages?beta=true http/1.1"));
     assert!(lower.contains("authorization: bearer adapter-access-test"));
@@ -420,6 +403,19 @@ fn assert_oauth_request(captured: &str) {
         "You are a Claude agent, built on Anthropic's Claude Agent SDK."
     );
     assert_eq!(body["system"][1]["text"], "Hull system instructions");
+}
+
+fn assert_rate_limit_event(
+    events: &[Result<crate::ProviderEvent, crate::ProviderError>],
+    index: usize,
+    kind: crate::RateLimitWindowKind,
+    used_fraction: f32,
+) {
+    let Some(Ok(crate::ProviderEvent::RateLimitWindow(window))) = events.get(index) else {
+        panic!("expected rate-limit event at index {index}");
+    };
+    assert_eq!(window.kind, kind);
+    assert_eq!(window.used_fraction, Some(used_fraction));
 }
 
 fn read_blocking_request(stream: &mut std::net::TcpStream) -> Vec<u8> {
