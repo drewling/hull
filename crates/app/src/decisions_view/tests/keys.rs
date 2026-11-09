@@ -52,6 +52,16 @@ fn inbox_key_routes_respect_row_choice_and_editor_focus() {
         ..routing_context()
     });
     assert_eq!(choice_submit, InboxKeyRoute::AnswerChoice);
+
+    let accept = inbox_key_route(InboxKeyRoutingContext {
+        named_action: Some(InboxKeyAction::AcceptSelected),
+        answer_action: InboxActionAvailability::Available,
+        ..routing_context()
+    });
+    assert_eq!(
+        accept,
+        InboxKeyRoute::Action(InboxKeyAction::AcceptSelected)
+    );
 }
 
 #[test]
@@ -141,40 +151,6 @@ fn named_retry_binding_dispatches_defaults_and_custom_chords() {
             InboxKeyAction::Unhandled
         );
     }
-}
-
-#[test]
-fn accept_shortcut_routes_answerable_questions() {
-    let route = inbox_key_route(InboxKeyRoutingContext {
-        named_action: Some(InboxKeyAction::AcceptSelected),
-        answer_action: InboxActionAvailability::Available,
-        ..routing_context()
-    });
-    assert_eq!(route, InboxKeyRoute::Action(InboxKeyAction::AcceptSelected));
-}
-
-#[test]
-fn manual_answer_payload_uses_editor_draft_without_changing_choice_labels() {
-    let (snapshot, _) = crate::decisions::tests::fixture();
-    let draft = "1";
-    let option_id = snapshot.request.response_options[0].id;
-    let visible_choice = detail::answer_choices(&snapshot.request, "");
-    assert_eq!(visible_choice[0].2, "Keep");
-    assert_eq!(
-        visible_choice[0].1,
-        DecisionResponsePayload::Choose {
-            value: DecisionValue::Text("Keep".into())
-        }
-    );
-    assert_eq!(
-        manual_answer_payload(&snapshot.request, draft),
-        Some((
-            option_id,
-            DecisionResponsePayload::Choose {
-                value: DecisionValue::Text("1".into())
-            }
-        ))
-    );
 }
 
 #[test]

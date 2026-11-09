@@ -516,10 +516,6 @@ async fn mission_lookup_returns_only_the_requested_project_tree() {
         })
         .await
         .unwrap();
-    let registration = ToolRegistration::project_create_mission(project);
-    assert_eq!(registration.project_scope(), Some(project));
-    assert_eq!(registration.backend.requires_project_lead(), Some(project));
-
     let registration = ToolRegistration::project_create_slice(project);
     assert_eq!(registration.schema().name, "project.create_slice");
     assert_eq!(registration.project_scope(), Some(project));

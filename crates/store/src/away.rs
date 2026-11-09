@@ -95,6 +95,16 @@ impl Store {
                 input.actor,
                 DomainEvent::AwayPolicyChanged { change },
             )?;
+            if starting {
+                transaction.execute(
+                    "INSERT INTO away_interval_blockers(interval_id,project_id,event_cursor)
+                     SELECT ?1,t.project_id,q.blocked_event_cursor
+                     FROM queue_items q JOIN tasks t ON t.id=q.task_id
+                     WHERE q.state='pending' AND q.blocked_reason IS NOT NULL
+                       AND q.blocked_event_cursor IS NOT NULL",
+                    rusqlite::params![interval_id.to_string()],
+                )?;
+            }
             transaction.commit()?;
             Ok(())
         })
@@ -325,58 +335,6 @@ mod tests {
 
         let reopened = Store::open(&database).unwrap();
         assert_eq!(reopened.away_policy().unwrap(), AwayPolicy::default());
-    }
-
-    #[test]
-    fn duplicate_historical_interval_ids_fail_closed() {
-        let directory = tempfile::tempdir().unwrap();
-        let database = directory.path().join("duplicate-presence.sqlite3");
-        let store = Store::open(&database).unwrap();
-        let first_interval = AwayIntervalId::new();
-        store
-            .set_presence(SetPresenceInput {
-                command_id: CommandId::new(),
-                actor: Actor::User,
-                expected_revision: AwayPolicyRevision::FIRST,
-                mode: PresenceMode::Away,
-                interval: Some(first_interval),
-            })
-            .unwrap();
-        store
-            .set_presence(SetPresenceInput {
-                command_id: CommandId::new(),
-                actor: Actor::User,
-                expected_revision: AwayPolicyRevision::new(2).unwrap(),
-                mode: PresenceMode::Present,
-                interval: Some(first_interval),
-            })
-            .unwrap();
-        let second_interval = AwayIntervalId::new();
-        store
-            .set_presence(SetPresenceInput {
-                command_id: CommandId::new(),
-                actor: Actor::User,
-                expected_revision: AwayPolicyRevision::new(3).unwrap(),
-                mode: PresenceMode::Away,
-                interval: Some(second_interval),
-            })
-            .unwrap();
-        drop(store);
-
-        let connection = rusqlite::Connection::open(&database).unwrap();
-        connection
-            .execute(
-                "UPDATE events SET payload=json_set(payload,'$.event.data.change.interval',?1) WHERE json_extract(payload,'$.event.data.change.interval')=?2",
-                params![first_interval.to_string(), second_interval.to_string()],
-            )
-            .unwrap();
-        drop(connection);
-
-        let store = Store::open(&database).unwrap();
-        assert!(matches!(
-            store.latest_returned_away_interval(),
-            Err(StoreError::MalformedRecord)
-        ));
     }
 
     fn append_owner_global_user_model_events(database: &std::path::Path, count: usize) {

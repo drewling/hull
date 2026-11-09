@@ -188,8 +188,6 @@ impl SearchState {
     }
 }
 
-mod client;
-
 impl WebSearchTool {
     async fn search(
         &self,
@@ -339,7 +337,14 @@ impl WebSearchTool {
                 } else {
                     state.attempts.push(SearchAttempt {
                         provider,
-                        reason: provider_error_reason(&error),
+                        reason: match error.failure_kind() {
+                            hull_providers::FailureKind::Authentication => "credential_unavailable",
+                            hull_providers::FailureKind::UnsupportedCapability => {
+                                "native_search_unsupported"
+                            }
+                            hull_providers::FailureKind::RateLimited => "rate_limited",
+                            _ => "provider_unavailable",
+                        },
                     });
                 }
             }
@@ -633,7 +638,26 @@ enum SearchFailure {
 }
 
 pub(crate) fn registration(data_dir: &Path) -> ToolRegistration {
-    ToolRegistration::new(Arc::new(WebSearchTool::from_data_dir(data_dir)))
+    let (providers, configuration_error) = load_providers(data_dir);
+    let schema = tool_schema();
+    let schema_json = schema.to_string();
+    ToolRegistration::new(Arc::new(WebSearchTool {
+        schema: ToolSchema {
+            name: "web_search".to_owned(),
+            version: 1,
+            schema,
+            schema_hash: ContentHash::sha256(schema_json.as_bytes()),
+        },
+        client: Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(8))
+            .timeout(REQUEST_DEADLINE)
+            .build(),
+        duckduckgo_endpoint: DUCKDUCKGO_ENDPOINT.to_owned(),
+        providers,
+        configuration_error,
+        cooldowns: Arc::new(Mutex::new(HashMap::new())),
+    }))
 }
 
 fn load_providers(data_dir: &Path) -> (Vec<SearchProvider>, bool) {
@@ -793,14 +817,5 @@ fn provider_rate_limit_delay(error: &ProviderError) -> Option<Duration> {
             Some(DEFAULT_COOLDOWN)
         }
         _ => None,
-    }
-}
-
-fn provider_error_reason(error: &ProviderError) -> &'static str {
-    match error.failure_kind() {
-        hull_providers::FailureKind::Authentication => "credential_unavailable",
-        hull_providers::FailureKind::UnsupportedCapability => "native_search_unsupported",
-        hull_providers::FailureKind::RateLimited => "rate_limited",
-        _ => "provider_unavailable",
     }
 }
