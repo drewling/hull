@@ -2,7 +2,7 @@
 
 User job: "Get things done across my projects by talking to Hull." Hull chat is Tayo's primary surface, the conversation he uses most. It is the Hull lead: his PM across every project, with the operator as its sidekick for staffing and repairs. It reads projects, seats, status and the Inbox, passes instructions to project leads and seats, and reports their results back in this chat. Inbox remains structured questions. Project leads and seats can also be talked to directly, and a message sent in a seat's chat is seen by that seat.
 
-Build target: Hull chat is a seat on the shared harness and renders through [seat-view chat](seat-view.md) without seat chrome. It is not a separate chat system. References are [plane-agent-chat](../references/plane-agent-chat.jpg), [hilos-team-chat](../references/hilos-team-chat.jpg) and [searchable-agent-home](../references/searchable-agent-home.jpg). The composer is the shared ComposerPill.
+Build target: Hull chat is a seat on the shared harness and renders through [seat-view chat](seat-view.md) without seat chrome. It is not a separate chat system. References are [Cursor chat](../references/mobbin/01-cursor-agent-chat.webp), [Langdock chat](../references/mobbin/04-langdock-agent-chat.webp) and [Gemini home](../references/mobbin/15-gemini-agent-home.webp). The composer is the shared ComposerPill.
 
 ## Layout and interaction
 
@@ -14,7 +14,7 @@ Build target: Hull chat is a seat on the shared harness and renders through [sea
 
 ## Conversation states
 
-Reference for a running chat: [plane-agent-chat](../references/plane-agent-chat.jpg). This is the target, not evidence of full acceptance. User-bubble and code-block Copy are implemented (`transcript/copy_tests.rs`).
+Reference for a running chat: [Cursor chat](../references/mobbin/01-cursor-agent-chat.webp). This is the target, not evidence of full acceptance. User-bubble and code-block Copy are implemented (`transcript/copy_tests.rs`).
 
 | State | Current target |
 |---|---|
@@ -39,7 +39,7 @@ Unsent drafts and transcript survive the supported restart path. Visual and live
 - Preserve ordinary text paste. Image paste is not specified or supported today. Do not set file types, size/count limits, metadata handling, attachment-only sending or provider availability in this screen spec; each follows the Runtime and product contract. Show an attachment as sent only after the durable turn confirms it.
 - Apply the target only to Hull or seat routes explicitly supported by Runtime. A route without attachment support keeps the text composer and exposes no dead control.
 - **References:** [Apple drag-and-drop guidance](https://developer.apple.com/design/human-interface-guidelines/drag-and-drop) and [AppKit open panel](https://developer.apple.com/documentation/appkit/nsopenpanel) for native interactions. Zed's GPUI drop surface and Zeron `crates/ui/src/composer/chip.rs` are pattern references only; confirm behavior against Hull's pinned GPUI version and Runtime contract. Do not copy reference code or product limits.
-- **Reference:** [searchable-agent-home](../references/searchable-agent-home.jpg) for the composer with attachments. It shows a pattern, not Hull support.
+- **Reference:** [Gemini home](../references/mobbin/15-gemini-agent-home.webp) for the composer with attachments. It shows a pattern, not Hull support.
 
 ## User journey acceptance
 

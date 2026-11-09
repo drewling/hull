@@ -1,6 +1,6 @@
 # Shared patterns
 
-Build screens with shared components in `crates/app/src/components/` and tokens in `theme.rs`. Compare with [Plane agent chat](references/plane-agent-chat.jpg) and [Snowflake agent edits](references/snowflake-agent-edits.jpg). Use gpui-component buttons, tags and icons where appropriate.
+Build screens with shared components in `crates/app/src/components/` and tokens in `theme.rs`. Compare with [Cursor agent chat](references/mobbin/01-cursor-agent-chat.webp) and [Devin agent chat](references/mobbin/03-devin-agent-chat.webp). Use gpui-component buttons, tags and icons where appropriate.
 
 - **Header:** title, optional status, one primary action and overflow. Put muted metadata below; omit unknown values. Use `page_title` for plain page titles.
 - **Status:** a non-clickable pill with dot or pending spinner, short label and explanatory tooltip.
