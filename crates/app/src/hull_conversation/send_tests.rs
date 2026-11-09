@@ -85,15 +85,12 @@ fn composer_keeps_draft_editable_and_stops_an_admitted_stream(test_cx: &mut gpui
             });
             view.list.splice(0..0, 1);
             view.apply_submission(
-                Ok(HostConversationSubmission {
-                    turn: HostConversationTurn {
-                        command_id: command,
-                        user_text: "hello".to_owned(),
-                        assistant_text: None,
-                        state: HostConversationTurnState::Pending,
-                        failure: None,
-                    },
-                    admitted_new: true,
+                Ok(HostConversationTurn {
+                    command_id: command,
+                    user_text: "hello".to_owned(),
+                    assistant_text: None,
+                    state: HostConversationTurnState::Pending,
+                    failure: None,
                 }),
                 command,
                 1,

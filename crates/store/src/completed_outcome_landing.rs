@@ -1,16 +1,14 @@
 use super::{
-    Actor, AggregateId, AttemptId, CommandId, DomainEvent, ProjectId, QueueItemId, RunId, SeatId,
-    Store, StoreError, TaskId, append_event, next_aggregate_version, parse_id,
+    Actor, AttemptId, ProjectId, QueueItemId, RunId, SeatId, Store, StoreError, TaskId, parse_id,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
 mod no_dispatch;
 
-/// Request context for admitting a follow-up after Runtime observes whole-work completion.
+/// Request context for validating a follow-up after Runtime observes whole-work completion.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CompletedOutcomeLandingInput {
-    pub command_id: CommandId,
     pub run: RunId,
     pub attempt: AttemptId,
     pub owner: SeatId,
@@ -20,59 +18,26 @@ pub struct CompletedOutcomeLandingInput {
 type RunRow = (String, String, String, Option<String>, Option<String>);
 
 impl Store {
-    /// Admits a landing dispatch for the current completed outcome.
+    /// Validates a landing dispatch against the current completed outcome.
     ///
     /// The completion must match the current work outcome and completed work item.
     ///
     /// # Errors
     ///
-    /// Returns an error when completion is stale or mismatched, or persistence fails.
-    pub fn admit_completed_outcome_landing(
+    /// Returns an error when completion is stale or mismatched, or database access fails.
+    pub fn validate_completed_outcome_landing(
         &self,
         input: &CompletedOutcomeLandingInput,
     ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            admit_landing_in_transaction(&transaction, input)?;
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            let context = super::load_run_context(&transaction, input.run)?;
+            validate_landing_binding(&transaction, input, context.scope.project())?;
             transaction.commit()?;
             Ok(())
         })
     }
-}
-
-fn admit_landing_in_transaction(
-    transaction: &Transaction<'_>,
-    input: &CompletedOutcomeLandingInput,
-) -> Result<(), StoreError> {
-    let context = super::load_run_context(transaction, input.run)?;
-    let project = context.scope.project();
-    validate_landing_binding(transaction, input, project)?;
-    let version = next_aggregate_version(transaction, "attempt", &input.attempt.to_string())?;
-    append_event(
-        transaction,
-        &context.scope,
-        AggregateId::Attempt(input.attempt),
-        version,
-        input.command_id,
-        Actor::Seat(input.owner),
-        DomainEvent::ProviderInvocationMayHaveDispatched {
-            run: input.run,
-            attempt: input.attempt,
-        },
-    )?;
-    let changed = transaction.execute(
-        "UPDATE attempts SET provider_dispatch_certainty='may_have_dispatched' WHERE run_id=?1 AND attempt_id=?2 AND state='running' AND owner_seat=?3 AND EXISTS(SELECT 1 FROM runs WHERE id=?1 AND state='running' AND current_attempt_id=?2)",
-        params![
-            input.run.to_string(),
-            input.attempt.to_string(),
-            input.owner.to_string(),
-        ],
-    )?;
-    if changed != 1 {
-        return Err(StoreError::WrongOwner);
-    }
-    Ok(())
 }
 
 fn validate_landing_binding(
@@ -177,6 +142,7 @@ mod tests {
     struct Fixture {
         _directory: TempDir,
         store: Store,
+        task: TaskId,
         run: RunId,
         attempt: AttemptId,
         owner: SeatId,
@@ -255,6 +221,7 @@ mod tests {
         Fixture {
             _directory: directory,
             store,
+            task,
             run,
             attempt,
             owner: seat,
@@ -262,9 +229,8 @@ mod tests {
         }
     }
 
-    fn input(fixture: &Fixture, command_id: CommandId) -> CompletedOutcomeLandingInput {
+    fn input(fixture: &Fixture) -> CompletedOutcomeLandingInput {
         CompletedOutcomeLandingInput {
-            command_id,
             run: fixture.run,
             attempt: fixture.attempt,
             owner: fixture.owner,
@@ -290,22 +256,47 @@ mod tests {
     }
 
     #[test]
-    fn landing_admission_records_dispatch() {
+    fn completed_outcome_validation_rejects_stale_revision_and_wrong_owner() {
         let fixture = completed_fixture();
-        let command_id = CommandId::new();
+        let rejects = |input: &CompletedOutcomeLandingInput| {
+            fixture
+                .store
+                .validate_completed_outcome_landing(input)
+                .is_err()
+        };
+        let mut stale = input(&fixture);
+        stale.outcome_revision -= 1;
+        assert!(rejects(&stale));
+
+        let mut wrong_owner = input(&fixture);
+        wrong_owner.owner = SeatId::new();
+        assert!(rejects(&wrong_owner));
+
         fixture
             .store
-            .admit_completed_outcome_landing(&input(&fixture, command_id))
+            .with_connection(|connection| {
+                connection.execute(
+                    "UPDATE work_intents SET revision=revision+1 WHERE task_id=?1",
+                    [fixture.task.to_string()],
+                )?;
+                Ok(())
+            })
             .unwrap();
-        fixture.store.with_connection(|connection| {
-            let certainty: String = connection.query_row(
-                "SELECT provider_dispatch_certainty FROM attempts WHERE run_id=?1 AND attempt_id=?2",
-                rusqlite::params![fixture.run.to_string(), fixture.attempt.to_string()],
-                |row| row.get(0),
-            )?;
-            assert_eq!(certainty, "may_have_dispatched");
-            Ok(())
-        }).unwrap();
+        assert!(rejects(&input(&fixture)));
+    }
+
+    #[test]
+    fn completed_outcome_validation_rejects_a_noncurrent_attempt() {
+        let fixture = completed_fixture();
+        let mut input = input(&fixture);
+        input.attempt = AttemptId::new();
+
+        assert!(
+            fixture
+                .store
+                .validate_completed_outcome_landing(&input)
+                .is_err()
+        );
     }
 
     #[test]
@@ -344,25 +335,24 @@ mod tests {
             );
         assert!(conflicting_outcome.is_err());
 
-        let (activity_rows, effect_rows, certainty) = fixture
+        let (activity_rows, effect_rows) = fixture
             .store
             .with_connection(|connection| {
                 connection
                     .query_row(
-                        "SELECT (SELECT COUNT(*) FROM tool_call_no_dispatch WHERE run_id=?1 AND attempt_id=?2 AND call_id=?3), (SELECT COUNT(*) FROM effects WHERE run_id=?1 AND attempt_id=?2 AND call_id=?3), (SELECT provider_dispatch_certainty FROM attempts WHERE run_id=?1 AND attempt_id=?2)",
+                        "SELECT (SELECT COUNT(*) FROM tool_call_no_dispatch WHERE run_id=?1 AND attempt_id=?2 AND call_id=?3), (SELECT COUNT(*) FROM effects WHERE run_id=?1 AND attempt_id=?2 AND call_id=?3)",
                         rusqlite::params![
                             fixture.run.to_string(),
                             fixture.attempt.to_string(),
                             call.to_string()
                         ],
-                        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, Option<String>>(2)?)),
+                        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
                     )
                     .map_err(Into::into)
             })
             .unwrap();
         assert_eq!(activity_rows, 1);
         assert_eq!(effect_rows, 0);
-        assert_eq!(certainty, None);
     }
 
     #[test]

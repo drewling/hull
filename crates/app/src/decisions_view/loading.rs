@@ -71,8 +71,7 @@ impl DecisionsView {
             } else {
                 Some(data.load_inbox_count_excluding(query_ids, snoozed).await)
             };
-            let load_succeeded = result.result.is_ok()
-                && count.as_ref().is_none_or(|outcome| outcome.result.is_ok());
+            let load_succeeded = result.result.is_ok() && count.as_ref().is_none_or(Result::is_ok);
             let applied = this.update(cx, |this, cx| {
                 let disconnected = matches!(&result.result, Err(ProjectLoadError::ExecutorStopped));
                 let selected_before_load = this.state.selected;
@@ -92,8 +91,8 @@ impl DecisionsView {
                     (!append).then_some(project_names),
                     (!append).then_some(ids),
                     seat_names,
-                    count.map(|count| {
-                        count.result.map_or(
+                    count.map(|result| {
+                        result.map_or(
                             crate::decisions::InboxCountState::Failed,
                             crate::decisions::InboxCountState::Ready,
                         )

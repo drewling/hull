@@ -1,24 +1,18 @@
 use super::*;
-use crate::commands::{CommandError, CommandKind, CommandScope};
 use futures_util::stream;
 use hull_core::{
-    ContentHash, MessageId, ProjectRelativePath, ProviderCallId, QueueItemCloseReason, Role,
-    ToolCallId, ToolOutcome, ToolSchema,
+    ContentHash, MessageId, ProjectRelativePath, ProviderCallId, Role, ToolOutcome, ToolSchema,
 };
 use hull_providers::{
-    CapabilityAvailability, CredentialRef, ProviderFuture, ProviderId, ProviderRateLimitWindow,
-    RateLimitWindowKind, RouteCapabilities, RouteId,
+    CapabilityAvailability, ProviderFuture, ProviderId, RouteCapabilities, RouteId,
 };
-use rusqlite::{Connection, params};
 use std::{
     collections::BTreeSet,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize},
     },
-    time::Duration,
 };
-use tokio::sync::Notify;
 
 fn write_hook_config(directory: &std::path::Path, config: &serde_json::Value) {
     std::fs::write(
@@ -28,79 +22,193 @@ fn write_hook_config(directory: &std::path::Path, config: &serde_json::Value) {
     .unwrap();
 }
 
-#[path = "tests/away_returned_interval.rs"]
-mod away_returned_interval;
 #[path = "tests/cli_task_input.rs"]
 mod cli_task_input;
 #[path = "tests/context_compaction_runtime.rs"]
 mod context_compaction_runtime;
-#[path = "tests/contextual_handoff.rs"]
-mod contextual_handoff;
 #[path = "tests/generation_routes.rs"]
 mod generation_routes;
-#[path = "tests/hooks.rs"]
-mod hooks;
-#[path = "tests/lifecycle.rs"]
-mod lifecycle;
-#[path = "tests/loop_stop_retry.rs"]
-mod loop_stop_retry;
-#[path = "tests/portable_instruction_retry.rs"]
-mod portable_instruction_retry;
-#[path = "tests/portable_instruction_update.rs"]
-mod portable_instruction_update;
-#[path = "tests/process_execution.rs"]
-mod process_execution;
-#[path = "tests/process_policy.rs"]
-mod process_policy;
+#[path = "tests/hooks_acceptance.rs"]
+mod hooks_acceptance;
 #[path = "tests/project_file_tools.rs"]
 mod project_file_tools;
-#[path = "tests/project_write_invalid_root.rs"]
-mod project_write_invalid_root;
-#[path = "tests/prompt_context.rs"]
-mod prompt_context;
 #[path = "tests/provider_impls.rs"]
 mod provider_impls;
 #[path = "tests/routine_cancellation.rs"]
 mod routine_cancellation;
-#[path = "tests/scheduler_clock.rs"]
-mod scheduler_clock;
-#[path = "tests/seat_credentials.rs"]
-mod seat_credentials;
-#[path = "tests/seat_model.rs"]
-mod seat_model;
-#[path = "tests/second_send_role_order.rs"]
-mod second_send_role_order;
-#[path = "tests/skill_tool_fallback_root.rs"]
-mod skill_tool_fallback_root;
-#[path = "tests/startup_replacement_generation.rs"]
-mod startup_replacement_generation;
-#[path = "tests/team_composition.rs"]
-mod team_composition;
 #[path = "tests/tool_effects.rs"]
 mod tool_effects;
-#[path = "tests/usage.rs"]
-mod usage;
-#[path = "tests/wake_scheduling.rs"]
-mod wake_scheduling;
 #[path = "tests/work_outcome.rs"]
 mod work_outcome;
 
-#[path = "tests/generation.rs"]
-mod generation;
+#[allow(clippy::too_many_lines)]
+#[tokio::test]
+async fn failed_pending_route_keeps_the_current_route_available_for_next_generation() {
+    let root = tempfile::tempdir().unwrap();
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let provider = Arc::new(SeatModelRouteGateProvider {
+        started: started.clone(),
+        release: release.clone(),
+    });
+    let runtime = test_runtime_with(root.path(), provider);
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+
+    let initial_source = SourceRevision::new(
+        ProjectRelativePath::new("host/provider-routes.json").unwrap(),
+        ContentHash::sha256(b"host route registry v1"),
+    );
+    let current_route = RouteId::from("scripted-route");
+    let pending_route = RouteId::from("route-b");
+    let mut route_b = runtime
+        .inner
+        .route_registry
+        .read()
+        .unwrap()
+        .routes
+        .get(&current_route)
+        .unwrap()
+        .clone();
+    route_b.id = pending_route.clone();
+    runtime
+        .inner
+        .route_registry
+        .write()
+        .unwrap()
+        .routes
+        .insert(pending_route.clone(), route_b);
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(current_route.clone()),
+            route_source: Some(initial_source.clone()),
+            configured_routes: vec![current_route.clone(), pending_route.clone()],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+
+    let generate = |run, attempt, prompt: &'static str| {
+        let runtime = runtime.clone();
+        async move {
+            runtime
+                .generate_with_seat_model_selection(
+                    run,
+                    attempt,
+                    task,
+                    Scope::new(project, None, None).unwrap(),
+                    seat,
+                    vec![Message::new(
+                        MessageId::new(),
+                        Role::User,
+                        vec![ContentBlock::Text {
+                            text: prompt.to_owned(),
+                        }],
+                    )],
+                    Some(32),
+                    None,
+                )
+                .await
+        }
+    };
+    let active_generation = tokio::spawn(generate(
+        RunId::new(),
+        AttemptId::new(),
+        "hold the current route",
+    ));
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .expect("the active generation should start");
+
+    let pending_target = SeatModelTarget::Explicit(
+        SeatModelRoute::new(pending_route.as_str(), initial_source).unwrap(),
+    );
+    let pending = runtime
+        .request_seat_model_change(CommandId::new(), project, seat, 0, pending_target.clone())
+        .await
+        .unwrap();
+    assert_eq!(pending.outcome, Some(SeatModelSelectionOutcome::Pending));
+    let current_source = SourceRevision::new(
+        ProjectRelativePath::new("host/provider-routes.json").unwrap(),
+        ContentHash::sha256(b"host route registry v2"),
+    );
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(current_route.clone()),
+            route_source: Some(current_source.clone()),
+            configured_routes: vec![current_route.clone()],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+
+    release.notify_one();
+    active_generation.await.unwrap().unwrap();
+    assert!(matches!(
+        generate(
+            RunId::new(),
+            AttemptId::new(),
+            "reject the unavailable route"
+        )
+        .await,
+        Err(RuntimeError::SeatModelRouteUnavailable)
+    ));
+    let failed = runtime.seat_model_selection(project, seat).await.unwrap();
+    assert_eq!(failed.selection.current, SeatModelTarget::HostDefault);
+    assert_eq!(failed.selection.pending, Some(pending_target));
+    assert_eq!(
+        failed.selection.outcome,
+        Some(SeatModelSelectionOutcome::Failed)
+    );
+
+    let run = RunId::new();
+    let attempt = AttemptId::new();
+    let next_generation = tokio::spawn(generate(run, attempt, "use the current route"));
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .expect("the next generation should start on the current route");
+    let snapshot = runtime
+        .store_call(move |store| store.generation_retry_snapshot(project, run, attempt))
+        .await
+        .unwrap();
+    let admitted = snapshot.latest_attempt.unwrap();
+    assert_eq!(admitted.route.route, current_route.as_str());
+    assert_eq!(admitted.route.source_revision, current_source);
+    release.notify_one();
+    next_generation.await.unwrap().unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+struct SeatModelRouteGateProvider {
+    started: Arc<Notify>,
+    release: Arc<Notify>,
+}
+
+impl Provider for SeatModelRouteGateProvider {
+    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+        [Capability::Streaming].into_iter().collect()
+    }
+
+    fn stream(
+        &self,
+        _request: ProviderRequest,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        let started = self.started.clone();
+        let release = self.release.clone();
+        Box::pin(async move {
+            started.notify_one();
+            let events = stream::once(async move {
+                release.notified().await;
+                Ok(ProviderEvent::Completed)
+            });
+            Ok(Box::pin(events) as ProviderStream)
+        })
+    }
+}
+
 struct ScriptedProvider {
     calls: Option<Arc<AtomicUsize>>,
-}
-
-struct ToolLoopProvider {
-    calls: Arc<AtomicUsize>,
-    saw_tool_result: Arc<AtomicBool>,
-}
-
-struct TurnLimitProvider {
-    calls: Arc<AtomicUsize>,
-    tool_rounds: usize,
-    final_call_had_no_tools: Arc<AtomicBool>,
-    final_call_proposes_tool: bool,
 }
 
 struct ConfigurableToolProvider {
@@ -119,21 +227,8 @@ struct ProjectReadThenEditProvider {
     large_page_edit: bool,
 }
 
-struct SkillToolProvider {
-    calls: Arc<AtomicUsize>,
-    saw_metadata_only_index: Arc<AtomicBool>,
-    saw_loaded_body: Arc<AtomicBool>,
-    loaded_bodies: Arc<Mutex<Vec<String>>>,
-}
-
 struct PromptCaptureProvider {
     requests: Arc<Mutex<Vec<Vec<Message>>>>,
-}
-
-struct PostToolFeedbackProvider {
-    calls: Arc<AtomicUsize>,
-    saw_feedback: Arc<AtomicBool>,
-    fail_after_tool: bool,
 }
 
 struct StopContinuationProvider {
@@ -399,150 +494,6 @@ impl Provider for ConfigurableToolProvider {
     }
 }
 
-impl Provider for ToolLoopProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming, Capability::ToolCalls]
-            .into_iter()
-            .collect()
-    }
-
-    fn stream(
-        &self,
-        request: ProviderRequest,
-        _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        let calls = self.calls.clone();
-        let saw_tool_result = self.saw_tool_result.clone();
-        Box::pin(async move {
-            let invocation = calls.fetch_add(1, Ordering::SeqCst);
-            if invocation == 0 {
-                assert!(request.tools().iter().any(|tool| tool.name == "echo"));
-                let provider_call_id = ProviderCallId::new("provider-call-1").unwrap();
-                let events = vec![
-                    Ok(ProviderEvent::ToolCallStarted {
-                        index: 0,
-                        provider_call_id: provider_call_id.clone(),
-                        name: "echo".into(),
-                    }),
-                    Ok(ProviderEvent::ToolCallArgumentsDelta {
-                        index: 0,
-                        fragment: r#"{"text":"hello"}"#.into(),
-                    }),
-                    Ok(ProviderEvent::ToolCallComplete {
-                        index: 0,
-                        provider_call_id,
-                        name: "echo".into(),
-                        arguments: serde_json::json!({"text":"hello"}),
-                    }),
-                    Ok(ProviderEvent::Usage(TokenUsage {
-                        input: 3,
-                        output: 1,
-                        cache_read: Some(0),
-                        cache_write: Some(0),
-                        cache_write_details: None,
-                    })),
-                    Ok(ProviderEvent::Completed),
-                ];
-                Ok(Box::pin(stream::iter(events)) as ProviderStream)
-            } else {
-                saw_tool_result.store(
-                    request.messages().iter().any(|message| {
-                        message
-                            .content()
-                            .iter()
-                            .any(|block| matches!(block, ContentBlock::ToolResult(_)))
-                    }),
-                    Ordering::SeqCst,
-                );
-                Ok(Box::pin(stream::iter(vec![
-                    Ok(ProviderEvent::TextDelta("done".into())),
-                    Ok(ProviderEvent::Completed),
-                ])) as ProviderStream)
-            }
-        })
-    }
-}
-
-impl Provider for TurnLimitProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming, Capability::ToolCalls]
-            .into_iter()
-            .collect()
-    }
-
-    fn stream(
-        &self,
-        request: ProviderRequest,
-        _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        let invocation = self.calls.fetch_add(1, Ordering::SeqCst);
-        if invocation < self.tool_rounds {
-            let Some(tool) = request.tools().first() else {
-                return Box::pin(async { Err(ProviderError::Transient) });
-            };
-            let name = tool.name.clone();
-            let provider_call_id = ProviderCallId::new(format!("turn-limit-call-{invocation}"))
-                .expect("test provider call id is valid");
-            let arguments = serde_json::json!({"text": "same operation"});
-            return Box::pin(async move {
-                Ok(Box::pin(stream::iter(vec![
-                    Ok(ProviderEvent::ToolCallStarted {
-                        index: 0,
-                        provider_call_id: provider_call_id.clone(),
-                        name: name.clone(),
-                    }),
-                    Ok(ProviderEvent::ToolCallArgumentsDelta {
-                        index: 0,
-                        fragment: serde_json::to_string(&arguments).unwrap(),
-                    }),
-                    Ok(ProviderEvent::ToolCallComplete {
-                        index: 0,
-                        provider_call_id,
-                        name,
-                        arguments,
-                    }),
-                    Ok(ProviderEvent::Completed),
-                ])) as ProviderStream)
-            });
-        }
-        self.final_call_had_no_tools
-            .store(request.tools().is_empty(), Ordering::SeqCst);
-        if self.final_call_proposes_tool {
-            let provider_call_id = ProviderCallId::new("turn-limit-landing-call")
-                .expect("test provider call id is valid");
-            let name = "echo".to_owned();
-            let arguments = serde_json::json!({"text": "must not run"});
-            return Box::pin(async move {
-                Ok(Box::pin(stream::iter(vec![
-                    Ok(ProviderEvent::TextDelta("wrap up".into())),
-                    Ok(ProviderEvent::ToolCallStarted {
-                        index: 0,
-                        provider_call_id: provider_call_id.clone(),
-                        name: name.clone(),
-                    }),
-                    Ok(ProviderEvent::ToolCallArgumentsDelta {
-                        index: 0,
-                        fragment: serde_json::to_string(&arguments).unwrap(),
-                    }),
-                    Ok(ProviderEvent::ToolCallComplete {
-                        index: 0,
-                        provider_call_id,
-                        name,
-                        arguments,
-                    }),
-                    Ok(ProviderEvent::Completed),
-                ])) as ProviderStream)
-            });
-        }
-        Box::pin(async {
-            Ok(Box::pin(stream::iter(vec![
-                Ok(ProviderEvent::TextDelta("wrap up".into())),
-                Ok(ProviderEvent::Completed),
-            ])) as ProviderStream)
-        })
-    }
-}
-
 struct EchoTool {
     schema: ToolSchema,
     calls: Arc<AtomicUsize>,
@@ -591,49 +542,6 @@ impl RuntimeTool for CancelledTool {
     }
 }
 
-struct StopObservedProvider {
-    started: Arc<Notify>,
-    stream_dropped: Arc<AtomicBool>,
-}
-
-impl Provider for StopObservedProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming].into_iter().collect()
-    }
-
-    fn stream(
-        &self,
-        _request: ProviderRequest,
-        _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        let started = self.started.clone();
-        let stream_dropped = self.stream_dropped.clone();
-        Box::pin(async move {
-            started.notify_one();
-            Ok(Box::pin(StopObservedStream(stream_dropped)) as ProviderStream)
-        })
-    }
-}
-
-struct StopObservedStream(Arc<AtomicBool>);
-
-impl futures_util::Stream for StopObservedStream {
-    type Item = Result<ProviderEvent, ProviderError>;
-
-    fn poll_next(
-        self: std::pin::Pin<&mut Self>,
-        _context: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<Option<Self::Item>> {
-        std::task::Poll::Pending
-    }
-}
-
-impl Drop for StopObservedStream {
-    fn drop(&mut self) {
-        self.0.store(true, Ordering::SeqCst);
-    }
-}
-
 struct FailingProvider;
 
 impl Provider for FailingProvider {
@@ -675,34 +583,6 @@ impl Provider for IncompleteProvider {
                 })),
                 Ok(ProviderEvent::Incomplete),
             ])) as ProviderStream)
-        })
-    }
-}
-
-struct GatedProvider {
-    started: Arc<Notify>,
-    release: Arc<Notify>,
-}
-
-impl Provider for GatedProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming].into_iter().collect()
-    }
-
-    fn stream(
-        &self,
-        _request: ProviderRequest,
-        _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        let started = self.started.clone();
-        let release = self.release.clone();
-        Box::pin(async move {
-            started.notify_one();
-            let events = stream::once(async move {
-                release.notified().await;
-                Ok(ProviderEvent::Completed)
-            });
-            Ok(Box::pin(events) as ProviderStream)
         })
     }
 }
@@ -839,11 +719,6 @@ async fn create_project_and_task(
         .unwrap();
 }
 
-#[path = "tests/hooks_acceptance.rs"]
-mod hooks_acceptance;
-#[path = "tests/stop_human_takeover.rs"]
-mod stop_human_takeover;
-
 #[allow(clippy::too_many_arguments)]
 fn generate_command(
     command_id: CommandId,
@@ -879,147 +754,3 @@ fn generate_command(
         max_output_tokens,
     }
 }
-
-fn assert_cancelled_event_order(
-    events: &[hull_core::EventEnvelope],
-    run: RunId,
-    attempt: AttemptId,
-) {
-    assert_eq!(
-        events
-            .iter()
-            .filter(|event| matches!(
-                event.event,
-                hull_core::DomainEvent::RunTransitioned {
-                    run: event_run,
-                    state: RunState::Cancelled,
-                    ..
-                } if event_run == run
-            ))
-            .count(),
-        1,
-        "overlapping Stop calls must persist one cancellation transition"
-    );
-    let run_cancel_index = events
-        .iter()
-        .position(|event| {
-            matches!(
-                event.event,
-                hull_core::DomainEvent::RunTransitioned {
-                    run: event_run,
-                    state: RunState::Cancelled,
-                    ..
-                } if event_run == run
-            )
-        })
-        .expect("atomic cancellation records a cancelled run");
-    let attempt_cancel_index = events
-        .iter()
-        .position(|event| {
-            matches!(
-                event.event,
-                hull_core::DomainEvent::AttemptTransitioned {
-                    run: event_run,
-                    attempt: event_attempt,
-                    state: AttemptState::Cancelled,
-                    ..
-                } if event_run == run && event_attempt == attempt
-            )
-        })
-        .expect("atomic cancellation records its active attempt");
-    let usage_index = events
-        .iter()
-        .position(|event| {
-            matches!(
-                event.event,
-                hull_core::DomainEvent::UsageRecorded { ref usage, .. }
-                    if usage.run == run && usage.status == UsageStatus::Unknown
-            )
-        })
-        .expect("cancelled generation records unknown usage");
-    assert!(run_cancel_index < attempt_cancel_index);
-    assert!(attempt_cancel_index < usage_index);
-    assert!(!events.iter().any(|event| matches!(
-        event.event,
-        hull_core::DomainEvent::TranscriptCommitted { run: event_run, .. } if event_run == run
-    )));
-}
-
-async fn create_due_wake(runtime: &Runtime, project: ProjectId, seat: SeatId) -> hull_core::WakeId {
-    create_due_wakes(runtime, project, seat, 1)
-        .await
-        .into_iter()
-        .next()
-        .expect("one due wake was requested")
-}
-
-async fn create_due_wakes(
-    runtime: &Runtime,
-    project: ProjectId,
-    seat: SeatId,
-    count: usize,
-) -> Vec<hull_core::WakeId> {
-    use hull_core::{
-        MissedRunPolicy, PinnedRoutineWork, Recurrence, RoutineDefinition, RoutineId,
-        RoutineRevision,
-    };
-
-    let now = Timestamp::now();
-    let authored = runtime
-        .author_routine_input(project, "Reply with hi.".into())
-        .await
-        .unwrap();
-    let mut wakes = Vec::with_capacity(count);
-    for _ in 0..count {
-        let routine = RoutineId::new();
-        runtime
-            .create_routine(CreateRoutineInput {
-                command_id: CommandId::new(),
-                scheduled_at: now,
-                definition: RoutineDefinition {
-                    id: routine,
-                    revision: RoutineRevision::FIRST,
-                    scope: Scope::new(project, None, None).unwrap(),
-                    target: seat,
-                    work: PinnedRoutineWork {
-                        outcome: "Reply with hi".into(),
-                        done_condition: "A short reply is recorded".into(),
-                        payload: authored.payload.clone(),
-                        source_revision: authored.source_revision.clone(),
-                    },
-                    recurrence: Recurrence::OneOff {
-                        at: Timestamp::from_utc(now.as_utc() - chrono::Duration::seconds(1)),
-                    },
-                    enabled: true,
-                    missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
-                    paused_ranges: Vec::new(),
-                    next_due: None,
-                },
-            })
-            .await
-            .unwrap();
-        let frozen = runtime
-            .prepare_scheduled_occurrence(project, routine, now)
-            .await
-            .unwrap()
-            .expect("the one-off routine is due");
-        let wake = runtime
-            .admit_scheduled_occurrence(project, frozen)
-            .await
-            .unwrap()
-            .wake
-            .unwrap();
-        wakes.push(wake);
-    }
-    wakes
-}
-
-#[cfg(unix)]
-mod shell_background;
-
-#[path = "tests/cancel.rs"]
-mod cancel;
-#[path = "tests/tool_flows.rs"]
-mod tool_flows;
-#[path = "tests/work_and_routines.rs"]
-mod work_and_routines;

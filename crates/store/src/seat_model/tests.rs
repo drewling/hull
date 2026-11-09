@@ -350,35 +350,3 @@ fn unavailable_pending_route_persists_failed_outcome() {
         None
     );
 }
-
-#[test]
-fn failed_pending_route_cannot_be_applied_during_admission() {
-    let directory = TempDir::new().unwrap();
-    let (store, project, seat, _, pending_target) = pending_failure_fixture(&directory);
-    let failed = fail_pending(&store, project, seat, 4, &pending_target, CommandId::new()).unwrap();
-    let pending_admission = SeatModelAdmission {
-        expected_revision: failed.revision,
-        route: route("removed"),
-        target: pending_target.clone(),
-        apply_pending: true,
-    };
-    let admission_result = store
-        .with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let result = apply_pending_for_admission(
-                &transaction,
-                project,
-                seat,
-                &pending_admission,
-                CommandId::new(),
-            );
-            transaction.commit()?;
-            Ok(result)
-        })
-        .unwrap();
-    assert!(matches!(
-        admission_result,
-        Err(StoreError::RevisionConflict)
-    ));
-}

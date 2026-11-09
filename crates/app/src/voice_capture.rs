@@ -18,7 +18,7 @@ use crate::{
     shell::runtime_data::{RuntimeProjectData, VoiceTaskError},
     voice_controls::{
         DictateKeyPhase, HOLD_TO_TALK_THRESHOLD, VoiceControlState, VoiceToggleAction,
-        capture_fixture_active, voice_error_message, voice_toggle_action,
+        capture_fixture_state, voice_error_message, voice_toggle_action,
     },
 };
 
@@ -233,7 +233,7 @@ pub(crate) trait VoiceHost: Sized + 'static {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = data
-                .begin_voice_capture(target, cancellation, capture_fixture_active())
+                .begin_voice_capture(target, cancellation, capture_fixture_state().is_some())
                 .await;
             match result {
                 Ok(session) => {

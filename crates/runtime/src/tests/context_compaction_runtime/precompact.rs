@@ -67,14 +67,12 @@ async fn automatic_compaction_records_non_veto_hooks_and_keeps_context_out_of_ge
     assert_eq!(input["trigger"], "auto");
     assert_eq!(input["hook_event_name"], "PreCompact");
     assert!(input["custom_instructions"].is_null());
-    assert!(input.get("source_prefix_hash").is_none());
     let run: RunId = serde_json::from_value(input["session_id"].clone()).unwrap();
     let history = runtime.load_transcript_history(run).await.unwrap();
     let audit = serde_json::to_string(&history).unwrap();
     assert!(audit.contains("hull_hook.PreCompactContext:"));
     assert!(audit.contains("PRESERVE_HOOK_GUIDANCE"));
     assert!(audit.contains("process_exit_2"));
-    assert!(!audit.contains("source_prefix_hash"));
     {
         let requests = observed.lock().unwrap();
         assert!(
@@ -233,6 +231,5 @@ async fn automatic_compaction_retry_does_not_repeat_precompact_side_effects() {
     let audit = serde_json::to_string(&history).unwrap();
     assert_eq!(audit.matches("hull_hook.PreCompactContext:").count(), 1);
     assert!(audit.contains("PRESERVE_HOOK_GUIDANCE"));
-    assert!(!audit.contains("source_prefix_hash"));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

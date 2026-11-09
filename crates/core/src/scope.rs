@@ -1,4 +1,4 @@
-use crate::{MissionId, ProjectId, SliceId, TaskId};
+use crate::{MissionId, ProjectId, SliceId};
 use serde::{Deserialize, Deserializer, Serialize};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -65,28 +65,5 @@ impl<'de> Deserialize<'de> for Scope {
     {
         let repr = ScopeRepr::deserialize(deserializer)?;
         Self::new(repr.project, repr.mission, repr.slice).map_err(serde::de::Error::custom)
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct TaskContext {
-    id: TaskId,
-    scope: Scope,
-}
-
-impl TaskContext {
-    #[must_use]
-    pub const fn new(id: TaskId, scope: Scope) -> Self {
-        Self { id, scope }
-    }
-
-    #[must_use]
-    pub const fn id(&self) -> TaskId {
-        self.id
-    }
-
-    #[must_use]
-    pub const fn scope(&self) -> &Scope {
-        &self.scope
     }
 }
