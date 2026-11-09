@@ -477,25 +477,35 @@ fn older_work_projection_cannot_regress_active_work_independent_of_seat_cursor()
         selection,
         snapshot(project, hull_core::EventCursor::new(30), Vec::new()),
     );
-    newer.active_work = Ok(empty_active_work(project, hull_core::EventCursor::new(12)));
+    newer.active_work = Ok(active_work_with_seats(
+        project,
+        hull_core::EventCursor::new(12),
+        ViewAvailability::Unknown,
+        hull_core::TaskId::new(),
+        "Newer work",
+        Vec::new(),
+    ));
     let mut older = home_outcome(
         selection,
         snapshot(project, hull_core::EventCursor::new(31), Vec::new()),
     );
-    older.active_work = Ok(empty_active_work(project, hull_core::EventCursor::new(11)));
+    older.active_work = Ok(active_work_with_seats(
+        project,
+        hull_core::EventCursor::new(11),
+        ViewAvailability::Unknown,
+        hull_core::TaskId::new(),
+        "Older work",
+        Vec::new(),
+    ));
 
     let mut home = ProjectHomeModel::new(selection, "Project");
     assert!(home.apply_event_sections(&newer, true));
     assert!(home.apply_event_sections(&older, true));
 
-    assert_eq!(
-        home.active_work_cursor,
-        Some(hull_core::EventCursor::new(12))
-    );
-    assert!(matches!(
-        &home.active_work,
-        ProjectHomeSection::Ready(snapshot) if snapshot.work_cursor == hull_core::EventCursor::new(12)
-    ));
+    let ProjectHomeSection::Ready(active_work) = &home.active_work else {
+        panic!("newer active work remains available");
+    };
+    assert_eq!(active_work.items[0].title, "Newer work");
 }
 
 #[test]
