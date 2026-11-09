@@ -3,7 +3,7 @@ use super::{
     FrequencyChange, RoutinePagingState, command_submission_allowed, edited_recurring_recurrence,
     parse_clock, run_now_blocked_reason, unchanged_one_off,
 };
-use gpui::{AppContext as _, prelude::*};
+use gpui::AppContext as _;
 use hull_core::{Recurrence, Timestamp};
 
 fn wait_for_routine_view_idle(
@@ -39,44 +39,6 @@ fn wait_for_routine_view_idle(
         assert!(
             std::time::Instant::now() < deadline,
             "routine view did not finish: {status}"
-        );
-    }
-}
-
-fn wait_for_routine_rows(
-    executor: &tokio::runtime::Runtime,
-    window: &mut gpui::VisualTestContext,
-    view: &gpui::Entity<super::RoutinesView>,
-    expected_rows: usize,
-    timeout: std::time::Duration,
-    page: &str,
-) {
-    let deadline = std::time::Instant::now() + timeout;
-    loop {
-        executor.block_on(async {
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        });
-        window.run_until_parked();
-        let (settled, status) = window.update(|_, cx| {
-            let view = view.read(cx);
-            let settled = view.state.rows.len() == expected_rows
-                && !view.state.loading
-                && view.state.paging_state == RoutinePagingState::Idle;
-            let status = format!(
-                "rows={}, loading={}, paging={:?}, error={}",
-                view.state.rows.len(),
-                view.state.loading,
-                view.state.paging_state,
-                view.state.error,
-            );
-            (settled, status)
-        });
-        if settled {
-            return;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "{page} routine rows did not settle: {status}"
         );
     }
 }
