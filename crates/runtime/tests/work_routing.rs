@@ -80,7 +80,7 @@ async fn attach_evidence(
             artifact,
         })
         .await
-        .map(|_| ())
+        .map(|()| ())
 }
 
 #[tokio::test]
@@ -356,6 +356,6 @@ async fn public_runtime_rejects_unscoped_or_unverified_work_artifacts_without_mu
 
     let after = runtime.work_snapshot(project, task, 16).await.unwrap();
     assert_eq!(after.revision, before.revision);
-    assert!(after.evidence.is_empty());
+    assert_eq!(after.evidence, Vec::new());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
