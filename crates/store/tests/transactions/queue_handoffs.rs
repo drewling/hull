@@ -160,7 +160,7 @@ fn wake_delivery_state_survives_store_reopen() {
             )
             .unwrap();
         wake_id = store.pending_wakes(project).unwrap()[0].id;
-        super::test_mark_wake_delivered(&store, wake_id, project).unwrap();
+        store.mark_wake_delivered(project, wake_id).unwrap();
         assert_eq!(store.pending_wakes(project).unwrap(), Vec::new());
     }
     let reopened = Store::open(&database).unwrap();
