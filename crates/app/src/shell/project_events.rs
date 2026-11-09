@@ -548,7 +548,7 @@ impl AppShell {
 
         if let Some(view) = &self.seat_view {
             view.update(cx, |view, cx| {
-                view.refresh_model_selection(&page.events, cx)
+                view.refresh_model_selection(&page.events, cx);
             });
         }
         if let Some(composer) = &self.new_work {

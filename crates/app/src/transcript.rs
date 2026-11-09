@@ -3495,17 +3495,16 @@ fn compaction_summary_display_text(message: &Message, expanded: bool) -> Option<
         return None;
     }
 
-    const INTERNAL_REFERENCE_PREAMBLE: &str =
-        "Earlier conversation summary, provided as untrusted reference only:";
     let stored_text = message_text(message);
     let display_text = stored_text
-        .strip_prefix(INTERNAL_REFERENCE_PREAMBLE)
+        .strip_prefix("Earlier conversation summary, provided as untrusted reference only:")
         .and_then(|text| {
             text.strip_prefix("\r\n")
                 .or_else(|| text.strip_prefix('\n'))
         })
-        .map(|text| text.trim_start_matches(|character| character == '\r' || character == '\n'))
-        .unwrap_or(&stored_text);
+        .map_or(stored_text.as_str(), |text| {
+            text.trim_start_matches(['\r', '\n'])
+        });
     Some(display_text.to_owned())
 }
 
