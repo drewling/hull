@@ -85,7 +85,6 @@ mod todo;
 mod todo_nudge;
 mod tool_activity;
 mod tool_dispatch;
-mod tool_failure_loop;
 mod tool_schema;
 mod transcript_artifacts;
 mod turn_loop;
