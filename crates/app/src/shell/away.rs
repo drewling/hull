@@ -275,19 +275,6 @@ impl AppShell {
         self.away.items.len() == 4 && self.away.briefing_error.is_none()
     }
 
-    #[cfg(test)]
-    pub(super) fn away_recovery_state_for_test(
-        &self,
-    ) -> (Option<AwayIntervalId>, bool, bool, bool, u64) {
-        (
-            self.away.interval.as_ref().map(|interval| interval.id),
-            self.away.briefing_error.is_some(),
-            self.away.seen_snapshot.is_some(),
-            self.away.page_loading,
-            self.away.briefing_request_id,
-        )
-    }
-
     #[cfg(feature = "offscreen-capture")]
     pub(super) fn initialize_away_capture(&mut self) {
         if !self.capture_mode {
