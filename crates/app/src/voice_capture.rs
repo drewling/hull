@@ -17,8 +17,8 @@ use crate::{
     keymap::{self, ActionId, KeymapState},
     shell::runtime_data::{RuntimeProjectData, VoiceTaskError},
     voice_controls::{
-        DictateKeyPhase, HOLD_TO_TALK_THRESHOLD, VoiceControlState, VoiceToggleAction,
-        capture_fixture_state, voice_error_message, voice_toggle_action,
+        DictateKeyPhase, HOLD_TO_TALK_THRESHOLD, VoiceControlState, capture_fixture_state,
+        voice_error_message,
     },
 };
 
@@ -194,11 +194,15 @@ pub(crate) trait VoiceHost: Sized + 'static {
     }
 
     fn toggle_voice_capture(&mut self, cx: &mut Context<Self>) {
-        match voice_toggle_action(self.voice_control_state()) {
-            VoiceToggleAction::Start => self.begin_voice_capture(cx),
-            VoiceToggleAction::Cancel => self.cancel_voice_capture(cx),
-            VoiceToggleAction::Stop => self.stop_voice_capture(cx),
-            VoiceToggleAction::Ignore => {}
+        match self.voice_control_state() {
+            VoiceControlState::Ready | VoiceControlState::Failed => self.begin_voice_capture(cx),
+            VoiceControlState::Starting => self.cancel_voice_capture(cx),
+            VoiceControlState::Recording => self.stop_voice_capture(cx),
+            VoiceControlState::Hidden
+            | VoiceControlState::Cancelling
+            | VoiceControlState::Transcribing
+            | VoiceControlState::Draft
+            | VoiceControlState::DraftEdited => {}
         }
     }
 
