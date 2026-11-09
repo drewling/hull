@@ -377,7 +377,7 @@ async fn saved_plan_ids_and_statuses_are_reloaded_after_compaction_and_restart()
 }
 
 #[tokio::test]
-async fn automatic_compaction_decline_preserves_generation_without_checkpoint() {
+async fn automatic_compaction_decline_preserves_generation() {
     let root = tempfile::tempdir().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
     let observed_requests = Arc::new(Mutex::new(Vec::new()));
