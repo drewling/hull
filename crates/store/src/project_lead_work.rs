@@ -413,10 +413,9 @@ mod tests {
         store
             .ensure_project_lead(CommandId::new(), other_project, other_lead)
             .unwrap();
-        let (turn, admitted) = store
+        let turn = store
             .begin_host_conversation_turn(command_id, source_text)
             .unwrap();
-        assert!(admitted);
         assert_eq!(turn.state, super::super::HostConversationTurnState::Pending);
 
         let task = TaskId::new();
