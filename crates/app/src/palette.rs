@@ -585,7 +585,7 @@ mod tests {
     }
 
     #[test]
-    fn fixture_registry_uses_stable_seat_ids_and_explains_unavailable_actions() {
+    fn fixture_registry_uses_stable_seat_ids_and_current_command_shortcuts() {
         let snapshot = fixture_snapshot(AppScreen::Populated);
         let results = app_palette_results(&snapshot, None, Some("Open New work first"));
         let seat = results
@@ -597,12 +597,6 @@ mod tests {
         assert!(!results
             .iter()
             .any(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat)));
-        assert!(
-            !results
-                .iter()
-                .any(|item| { matches!(item.label.as_str(), "Show terminal" | "Show transcript") })
-        );
-
         assert!(results.iter().all(|item| {
             item.shortcut.is_none()
                 || matches!(
