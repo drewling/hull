@@ -35,7 +35,7 @@ pub(super) async fn work_create(
         .map(|seat| parse_id::<SeatId>(seat, "seat"))
         .transpose()?;
     let seat = if start_route.is_some() {
-        let seat = runtime
+        runtime
             .ensure_native_seat_for_start(crate::EnsureNativeSeatForStart {
                 request_id: hull_core::CommandId::new(),
                 project,
@@ -43,8 +43,7 @@ pub(super) async fn work_create(
                 explicitly_selected_seat: requested_seat,
             })
             .await?
-            .seat;
-        seat
+            .seat
     } else {
         let roster = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
         queue_work_owner(&roster, requested_seat)?
