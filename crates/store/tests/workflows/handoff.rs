@@ -19,11 +19,9 @@ fn handoff_keeps_one_chain_and_writes_successor_wake_atomically() {
     let (task, item) = create_work(&store, project, owner);
     let successor = QueueItemId::new();
     let command = CommandId::new();
-    let receipt = store
+    store
         .handoff(command, task, item, successor, owner, next_owner, owner)
         .unwrap();
-    assert_eq!(receipt.task, Some(task));
-    assert_eq!(receipt.queue_item, Some(successor));
     let snapshot = store.work_snapshot(project, task, 10).unwrap();
     assert_eq!(snapshot.obligations.len(), 2);
     assert_eq!(snapshot.obligations[0].successor, Some(successor));

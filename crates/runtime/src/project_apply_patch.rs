@@ -434,21 +434,17 @@ fn patch_error(code: &str, message: &str) -> ToolOutcome {
     }
 }
 
-fn display_paths(paths: &[ProjectRelativePath]) -> String {
-    paths
-        .iter()
-        .map(ProjectRelativePath::as_str)
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
 fn partial_patch_message(reason: &str, applied: &[ProjectRelativePath]) -> String {
     if applied.is_empty() {
         format!("{reason}; no files changed")
     } else {
         format!(
             "{reason}; files changed before stopping: {}. Files not listed here were not installed; inspect the changed files before retrying",
-            display_paths(applied)
+            applied
+                .iter()
+                .map(ProjectRelativePath::as_str)
+                .collect::<Vec<_>>()
+                .join(", ")
         )
     }
 }

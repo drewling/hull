@@ -1,7 +1,8 @@
 use super::*;
 use hull_core::{
-    AwayIntervalId, AwayPolicyRevision, CommandId, ContentHash, PresenceMode, ProjectId,
-    ProjectRelativePath, QueueItemCloseReason, QueueItemId, Scope, SeatId, TaskId,
+    AwayIntervalId, AwayPolicyRevision, CommandId, ContentHash, DomainEvent, EventEnvelope,
+    PresenceMode, ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId, Scope, SeatId,
+    TaskId,
 };
 
 fn ensure_test_seat(store: &Store, project: ProjectId, seat: SeatId) {
@@ -14,23 +15,21 @@ fn ensure_test_seat(store: &Store, project: ProjectId, seat: SeatId) {
 }
 
 #[test]
-fn oversized_event_returns_newest_first_folded_prefix_and_explicit_incomplete_scope() {
+fn large_event_does_not_truncate_later_briefing_activity() {
+    const PREVIOUS_EVENT_SCAN_LIMIT_BYTES: usize = 1024 * 1024;
+
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("briefing-oversized-event.sqlite3");
+    let path = directory.path().join("briefing-large-event.sqlite3");
     let store = Store::open(&path).unwrap();
-    let mut projects = [ProjectId::new(), ProjectId::new()];
-    projects.sort_unstable();
-    let [blocked_project, unscanned_project] = projects;
-    for project in projects {
-        store
-            .create_project(CommandId::new(), project, "overflow test")
-            .unwrap();
-    }
+    let project = ProjectId::new();
+    store
+        .create_project(CommandId::new(), project, "large event test")
+        .unwrap();
 
     let owner = SeatId::new();
-    ensure_test_seat(&store, blocked_project, owner);
-    let (completed_task, completed_item) = create_work(&store, blocked_project, owner);
-    let (newer_completed_task, newer_completed_item) = create_work(&store, blocked_project, owner);
+    ensure_test_seat(&store, project, owner);
+    let (completed_task, completed_item) = create_work(&store, project, owner);
+    let (newer_completed_task, newer_completed_item) = create_work(&store, project, owner);
     let interval = AwayIntervalId::new();
     store
         .set_presence(hull_core::SetPresenceInput {
@@ -42,76 +41,63 @@ fn oversized_event_returns_newest_first_folded_prefix_and_explicit_incomplete_sc
         })
         .unwrap();
     complete_work(&store, completed_task, completed_item, owner);
-    complete_work(&store, newer_completed_task, newer_completed_item, owner);
-    let _later_work = create_work(&store, blocked_project, owner);
+    let (large_task, _) = create_work(&store, project, owner);
 
-    let oversized_bytes = MAX_EVENT_PAYLOAD_BYTES + 1;
-    let oversized_payload = format!("\"{}\"", "x".repeat(oversized_bytes - 2));
     let connection = rusqlite::Connection::open(&path).unwrap();
-    let blocked_cursor: i64 = connection
-        .query_row(
-            "SELECT cursor FROM events WHERE project_id=?1 ORDER BY cursor DESC LIMIT 1",
-            [blocked_project.to_string()],
-            |row| row.get(0),
-        )
+    let events = {
+        let mut statement = connection
+            .prepare("SELECT cursor,payload FROM events WHERE project_id=?1 ORDER BY cursor ASC")
+            .unwrap();
+        statement
+            .query_map([project.to_string()], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+    };
+    let (large_cursor, large_payload) = events
+        .into_iter()
+        .find_map(|(cursor, payload)| {
+            let mut envelope: EventEnvelope = serde_json::from_str(&payload).ok()?;
+            if !matches!(
+                &envelope.event,
+                DomainEvent::TaskCreated { task, .. } if *task == large_task
+            ) {
+                return None;
+            }
+            if let DomainEvent::TaskCreated { title, .. } = &mut envelope.event {
+                *title = "x".repeat(PREVIOUS_EVENT_SCAN_LIMIT_BYTES + 1);
+            }
+            Some((cursor, serde_json::to_string(&envelope).unwrap()))
+        })
         .unwrap();
+    assert!(large_payload.len() > PREVIOUS_EVENT_SCAN_LIMIT_BYTES);
     connection
         .execute_batch("PRAGMA ignore_check_constraints = ON;")
         .unwrap();
     connection
         .execute(
             "UPDATE events SET payload=?1 WHERE project_id=?2 AND cursor=?3",
-            params![
-                oversized_payload,
-                blocked_project.to_string(),
-                blocked_cursor
-            ],
+            params![large_payload, project.to_string(), large_cursor],
         )
         .unwrap();
     drop(connection);
 
-    let page = store
-        .briefing_page(BriefingPageInput {
+    complete_work(&store, newer_completed_task, newer_completed_item, owner);
+
+    let briefing = store
+        .away_briefing(AwayBriefingInput {
             interval,
             actor: Actor::User,
-            authorized_projects: projects.to_vec(),
+            authorized_projects: vec![project],
         })
         .unwrap();
 
-    assert!(page.items.iter().any(|item| {
-        item.kind == BriefingKind::WorkCompleted && item.task == Some(completed_task)
-    }));
-    assert_eq!(page.items.len(), 2);
-    assert_eq!(page.items[0].task, Some(newer_completed_task));
-    assert_eq!(page.items[1].task, Some(completed_task));
-    assert!(page.items[0].cursor > page.items[1].cursor);
-    let encoded = serde_json::to_value(&page).unwrap();
-    assert!(encoded["next"].is_null());
-    assert_eq!(
-        encoded["incomplete"]["blocked_project"],
-        blocked_project.to_string()
-    );
-    assert_eq!(encoded["incomplete"]["payload_bytes"], oversized_bytes);
-    let incomplete = page
-        .incomplete
-        .expect("oversized event marks the scan incomplete");
-    assert_eq!(incomplete.blocked_project, blocked_project);
-    assert_eq!(
-        incomplete.blocked_cursor.get(),
-        u64::try_from(blocked_cursor).unwrap()
-    );
-    assert_eq!(incomplete.payload_bytes, oversized_bytes);
-    assert_eq!(incomplete.payload_limit_bytes, MAX_EVENT_PAYLOAD_BYTES);
-    assert!(
-        incomplete
-            .blocker_project_scanned_through
-            .is_some_and(|cursor| { cursor < incomplete.blocked_cursor })
-    );
-    assert_eq!(incomplete.fully_scanned_projects, Vec::<ProjectId>::new());
-    assert_eq!(
-        incomplete.projects_not_fully_scanned,
-        vec![blocked_project, unscanned_project]
-    );
+    assert_eq!(briefing.items.len(), 2);
+    assert_eq!(briefing.items[0].task, Some(newer_completed_task));
+    assert_eq!(briefing.items[1].task, Some(completed_task));
+    assert!(briefing.items[0].cursor > briefing.items[1].cursor);
 }
 
 fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, QueueItemId) {
@@ -198,14 +184,14 @@ fn briefing_includes_pre_away_evidence_linked_to_the_completed_obligation() {
         )
         .unwrap();
 
-    let page = store
-        .briefing_page(BriefingPageInput {
+    let briefing = store
+        .away_briefing(AwayBriefingInput {
             interval,
             actor: Actor::User,
             authorized_projects: vec![project],
         })
         .unwrap();
-    let completed = page
+    let completed = briefing
         .items
         .iter()
         .find(|entry| entry.kind == BriefingKind::WorkCompleted)
@@ -289,20 +275,32 @@ fn briefing_includes_pre_interval_waiting_from_its_source_event() {
             Ok(interval.unwrap().start_cursor)
         })
         .unwrap();
-    let page = store
-        .briefing_page(BriefingPageInput {
+    let briefing = store
+        .away_briefing(AwayBriefingInput {
             interval,
             actor: Actor::User,
             authorized_projects: vec![project],
         })
         .unwrap();
-    assert_eq!(page.items.len(), 1);
-    assert_eq!(page.items[0].kind, BriefingKind::Waiting);
-    assert_eq!(page.items[0].task, Some(task));
-    assert_eq!(page.items[0].cursor, blocked_cursor);
-    assert_eq!(page.items[0].summary.as_deref(), Some("blocked task"));
-    assert_eq!(page.items[0].reason.as_deref(), Some("waiting again"));
-    assert_eq!(page.items[0].detail, None);
-    assert!(unblocked_cursor < page.items[0].cursor);
-    assert!(page.items[0].cursor < start_cursor);
+    assert_eq!(briefing.items.len(), 1);
+    assert_eq!(briefing.items[0].kind, BriefingKind::Waiting);
+    assert_eq!(briefing.items[0].task, Some(task));
+    assert_eq!(briefing.items[0].cursor, blocked_cursor);
+    assert_eq!(briefing.items[0].summary.as_deref(), Some("blocked task"));
+    assert_eq!(briefing.items[0].reason.as_deref(), Some("waiting again"));
+    assert_eq!(briefing.items[0].detail, None);
+    assert!(unblocked_cursor < briefing.items[0].cursor);
+    assert!(briefing.items[0].cursor < start_cursor);
+
+    store
+        .set_obligation_blocked(CommandId::new(), task, item, 4, owner, None)
+        .unwrap();
+    let after_unblock = store
+        .away_briefing(AwayBriefingInput {
+            interval,
+            actor: Actor::User,
+            authorized_projects: vec![project],
+        })
+        .unwrap();
+    assert_eq!(after_unblock.items, Vec::<BriefingItem>::new());
 }

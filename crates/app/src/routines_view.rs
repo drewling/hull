@@ -9,9 +9,6 @@ use presentation::{
     EditorKeyAction, edited_recurring_recurrence, editor_key_action, make_recurrence, parse_clock,
     recurrence_time, unchanged_one_off,
 };
-#[cfg(test)]
-use presentation::{append_zone_label, last_run_display, short_zone_label};
-
 use std::{collections::HashMap, rc::Rc};
 
 use gpui::{
