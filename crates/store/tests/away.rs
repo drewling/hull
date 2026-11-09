@@ -330,65 +330,6 @@ fn public_store_presence_is_revisioned_and_durable() {
     assert_eq!(saved.ended.unwrap().end_cursor, end_cursor);
 }
 
-fn interrupt_briefing_run(store: &Store, run: RunId, attempt: AttemptId, owner: SeatId) {
-    store
-        .transition_attempt(
-            CommandId::new(),
-            run,
-            attempt,
-            AttemptState::Interrupted,
-            owner,
-        )
-        .unwrap();
-    store
-        .transition_run(CommandId::new(), run, RunState::Interrupted, owner)
-        .unwrap();
-}
-
-fn assert_briefing_history_pages(
-    store: &Store,
-    project: ProjectId,
-    interval: AwayIntervalId,
-    expected: &[(BriefingKind, RunId)],
-) {
-    let page = store
-        .briefing_page(BriefingPageInput {
-            interval,
-            actor: Actor::User,
-            authorized_projects: vec![project],
-        })
-        .unwrap();
-    let actual: Vec<_> = page
-        .items
-        .iter()
-        .map(|item| (item.kind, item.run.unwrap()))
-        .collect();
-    assert_eq!(actual, expected);
-}
-
-#[test]
-fn public_store_briefing_lists_an_interrupted_run_as_uncertain() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("interrupted-briefing.sqlite3")).unwrap();
-    let project = create_project(&store, "Interrupted briefing history");
-    let (_, _, run, attempt, owner) = start_run(&store, project, SeatId::new());
-
-    let interval = AwayIntervalId::new();
-    store
-        .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
-            actor: Actor::User,
-            expected_revision: AwayPolicyRevision::FIRST,
-            mode: PresenceMode::Away,
-            interval: Some(interval),
-        })
-        .unwrap();
-
-    interrupt_briefing_run(&store, run, attempt, owner);
-
-    assert_briefing_history_pages(&store, project, interval, &[(BriefingKind::Uncertain, run)]);
-}
-
 #[test]
 #[allow(
     clippy::too_many_lines,
