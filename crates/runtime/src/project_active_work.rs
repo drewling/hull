@@ -301,7 +301,6 @@ mod tests {
             project,
             seat,
             pod: ViewAvailability::Unknown,
-            generation: ViewAvailability::Unknown,
             display_name: "Builder".to_owned(),
             lifecycle: ViewAvailability::Available(SeatLifecycleState::Awake),
             attention: SeatAttention::None,
