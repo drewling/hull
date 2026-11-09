@@ -1,6 +1,6 @@
 use crate::{Store, StoreError};
 use hull_core::CommandId;
-use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 pub const MAX_HOST_CONVERSATION_TEXT_BYTES: usize = 64 * 1024;
 
@@ -281,21 +281,21 @@ impl Store {
         })
     }
 
-    /// Marks provider work as uncertain after restart; it is never silently replayed.
+    /// Marks a pending provider turn uncertain and returns its persisted state.
     ///
     /// # Errors
-    /// Returns an error if Store access or the update fails.
+    /// Returns an error if Store access or the update fails, or the turn does not exist.
     pub fn mark_host_conversation_turn_uncertain(
         &self,
         command_id: CommandId,
-    ) -> Result<(), StoreError> {
+    ) -> Result<HostConversationTurn, StoreError> {
         self.with_connection(|connection| {
             connection.execute(
                 "UPDATE host_conversation_turns SET state='uncertain'
                   WHERE command_id=?1 AND state='pending'",
                 [command_id.to_string()],
             )?;
-            Ok(())
+            load_turn(connection, command_id)?.ok_or(StoreError::InvalidTransition)
         })
     }
 
@@ -334,10 +334,10 @@ impl Store {
 }
 
 fn load_turn(
-    transaction: &Transaction<'_>,
+    connection: &Connection,
     command_id: CommandId,
 ) -> Result<Option<HostConversationTurn>, StoreError> {
-    let prior: Option<(String, Option<String>, String, Option<String>)> = transaction
+    let prior: Option<(String, Option<String>, String, Option<String>)> = connection
         .query_row(
             "SELECT user_text,assistant_text,state,failure
                    FROM host_conversation_turns WHERE command_id=?1",
@@ -533,14 +533,8 @@ mod tests {
         store
             .begin_host_conversation_turn(uncertain_id, "uncertain")
             .unwrap();
-        store
-            .mark_host_conversation_turn_uncertain(uncertain_id)
-            .unwrap();
         let uncertain = store
-            .host_conversation_history()
-            .unwrap()
-            .into_iter()
-            .find(|turn| turn.command_id == uncertain_id)
+            .mark_host_conversation_turn_uncertain(uncertain_id)
             .unwrap();
 
         for expected in [pending, completed, failed, uncertain] {
