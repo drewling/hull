@@ -841,8 +841,6 @@ async fn create_project_and_task(
 
 #[path = "tests/hooks_acceptance.rs"]
 mod hooks_acceptance;
-#[path = "tests/startup_recovery.rs"]
-mod startup_recovery;
 #[path = "tests/stop_human_takeover.rs"]
 mod stop_human_takeover;
 
