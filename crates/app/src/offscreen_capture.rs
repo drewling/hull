@@ -215,21 +215,12 @@ fn parse_token(token: &str) -> Result<Step, String> {
             .map_err(|_| format!("invalid sleep token {token}"))?;
         return Ok(Step::Sleep(Duration::from_millis(ms)));
     }
-    let (modifiers, key) = if let Some(key) = token.strip_prefix("cmdshift+") {
-        ("cmd-shift-", key)
-    } else if let Some(key) = token.strip_prefix("cmd+") {
+    let (modifiers, key) = if let Some(key) = token.strip_prefix("cmd+") {
         ("cmd-", key)
     } else if let Some(key) = token.strip_prefix("shift+") {
         ("shift-", key)
     } else {
         ("", token)
-    };
-    let key = match key {
-        "esc" => "escape",
-        "bs" => "backspace",
-        "pgdn" => "pagedown",
-        "pgup" => "pageup",
-        key => key,
     };
     Keystroke::parse(&format!("{modifiers}{key}"))
         .map(Step::Key)
