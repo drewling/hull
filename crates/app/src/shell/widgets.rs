@@ -575,6 +575,7 @@ pub(super) fn detail_status_pill(
     label: &'static str,
     theme: &Theme,
 ) -> impl IntoElement {
+    let color = theme.status_mark_color(status, true);
     div()
         .h(px(24.))
         .px(px(8.))
@@ -584,19 +585,24 @@ pub(super) fn detail_status_pill(
         .rounded(px(CONTROL_RADIUS))
         .bg(theme.surface)
         .text_size(px(META_SIZE))
-        .text_color(theme.status_mark_color(status, true))
+        .text_color(color)
         .flex_shrink_0()
         .when(status != AppSeatStatus::Unknown, |pill| {
-            pill.child(status_mark(status, theme.status_mark_color(status, true)))
+            pill.child(
+                svg()
+                    .path(match status {
+                        AppSeatStatus::Running => "status/running.svg",
+                        AppSeatStatus::Waiting => "status/waiting.svg",
+                        AppSeatStatus::Idle | AppSeatStatus::Unknown => "status/idle.svg",
+                        AppSeatStatus::Failed => "status/failed.svg",
+                        AppSeatStatus::Stale => "status/stale.svg",
+                        AppSeatStatus::Human => "status/you.svg",
+                    })
+                    .size(px(16.))
+                    .text_color(color),
+            )
         })
         .child(label)
-}
-
-pub(super) fn status_mark(status: AppSeatStatus, color: gpui::Rgba) -> impl IntoElement {
-    svg()
-        .path(status_mark_path(status))
-        .size(px(16.))
-        .text_color(color)
 }
 
 pub(super) fn status_dot(status: AppSeatStatus, theme: &Theme) -> impl IntoElement {
@@ -605,17 +611,6 @@ pub(super) fn status_dot(status: AppSeatStatus, theme: &Theme) -> impl IntoEleme
         .flex_shrink_0()
         .rounded_full()
         .bg(theme.status_mark_color(status, theme.increase_contrast))
-}
-
-pub(super) fn status_mark_path(status: AppSeatStatus) -> &'static str {
-    match status {
-        AppSeatStatus::Running => "status/running.svg",
-        AppSeatStatus::Waiting => "status/waiting.svg",
-        AppSeatStatus::Idle | AppSeatStatus::Unknown => "status/idle.svg",
-        AppSeatStatus::Failed => "status/failed.svg",
-        AppSeatStatus::Stale => "status/stale.svg",
-        AppSeatStatus::Human => "status/you.svg",
-    }
 }
 
 pub(super) fn disabled_detail_action() -> impl IntoElement {

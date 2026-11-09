@@ -30,4 +30,4 @@ Reject resending an entire turn on every outage, provider-error-as-tool-failure 
 
 ## Acceptance
 
-Foundation must exercise real local tools plus deterministic provider fault fixtures: 429, invalid request, expired credential, outage, midstream disconnect, cancellation and restart after effect dispatch. Assert no duplicate local effect, preserved unknown outcome and non-duplicated usage. Later takeover QA adds races between automatic messages and human composition. These checks were planned, not implemented by this ADR.
+Foundation must exercise real local tools plus deterministic provider fault fixtures: 429, invalid request, expired credential, outage, midstream disconnect, cancellation and restart after effect dispatch. Assert no duplicate local effect, preserved unknown outcome and non-duplicated usage. These checks were planned, not implemented by this ADR.

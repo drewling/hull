@@ -2,36 +2,6 @@ use super::*;
 use crate::project_home::ProjectRootRecoveryFeedback;
 use std::path::Path;
 
-pub(super) fn project_home_recovery_focus_context_matches(
-    shell: &AppShell,
-    project: ProjectId,
-    selection: ProjectSelection,
-    destination_generation: u64,
-) -> bool {
-    shell.destination == AppDestination::ProjectHome
-        && shell.destination_generation == destination_generation
-        && shell
-            .project_home
-            .as_ref()
-            .is_some_and(|home| home.project == project && home.selection == selection)
-}
-
-pub(super) fn project_home_recovery_should_restore_focus(
-    shell: &AppShell,
-    project: ProjectId,
-    selection: ProjectSelection,
-    destination_generation: u64,
-    retry_still_owns_focus: bool,
-) -> bool {
-    retry_still_owns_focus
-        && project_home_recovery_focus_context_matches(
-            shell,
-            project,
-            selection,
-            destination_generation,
-        )
-}
-
 impl AppShell {
     pub(super) fn finish_project_root_recovery(
         &mut self,
@@ -59,13 +29,9 @@ impl AppShell {
             home.finish_root_recovery(outcome);
         }
         if outcome == runtime_data::ProjectRootRecoveryOutcome::Recovered {
-            let should_restore_focus = project_home_recovery_should_restore_focus(
-                self,
-                project,
-                selection,
-                destination_generation,
-                retry_still_owns_focus,
-            );
+            let should_restore_focus = retry_still_owns_focus
+                && self.destination == AppDestination::ProjectHome
+                && self.destination_generation == destination_generation;
             let title_focus = self.project_home_title_focus.clone();
             self.request_project_home_load(cx);
             should_restore_focus.then_some(title_focus)

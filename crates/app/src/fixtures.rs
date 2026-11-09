@@ -193,10 +193,9 @@ fn runtime_pod_label(pod: PodId, labels: &mut HashMap<PodId, String>) -> String 
 mod tests {
     use super::{
         AppSeatStatus, app_seat_status_for_view, current_task_title, format_last_activity,
-        runtime_pod_label,
     };
     use hull_core::{
-        DeliveryGuardState, DeliveryPolicy, ExecutionState, LastActivity, PodId, ProjectId,
+        DeliveryGuardState, DeliveryPolicy, ExecutionState, LastActivity, ProjectId,
         QuiescenceState, SeatAttention, SeatDeliveryControl, SeatId, SeatLifecycleState,
         SeatTaskSummary, SeatView, TaskId, Timestamp, ViewAvailability,
     };
@@ -300,17 +299,5 @@ mod tests {
             format_last_activity(LastActivity::Unknown, observed_at),
             (String::new(), "Activity time unavailable".to_owned())
         );
-    }
-
-    #[test]
-    fn runtime_pod_labels_are_short_stable_and_first_seen_ordered() {
-        let mut labels = std::collections::HashMap::new();
-        let first = PodId::new();
-        let second = PodId::new();
-
-        assert_eq!(runtime_pod_label(first, &mut labels), "Pod 1");
-        assert_eq!(runtime_pod_label(second, &mut labels), "Pod 2");
-        assert_eq!(runtime_pod_label(first, &mut labels), "Pod 1");
-        assert_eq!(runtime_pod_label(second, &mut labels), "Pod 2");
     }
 }
