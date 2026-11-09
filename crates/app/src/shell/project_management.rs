@@ -380,7 +380,9 @@ impl AppShell {
             self.start_runtime_host(cx);
             return;
         };
-        let selection = self.selection_epochs.select(data.project());
+        let selection = self
+            .selection_epochs
+            .select_with_scope(data.project(), None);
         drop(self.capacity_wait_task.take());
         if self.load_in_flight {
             self.load_pending = true;

@@ -42,10 +42,6 @@ pub struct ProjectSelectionEpoch {
 }
 
 impl ProjectSelectionEpoch {
-    pub fn select(&mut self, project: ProjectId) -> ProjectSelection {
-        self.select_with_scope(project, None)
-    }
-
     pub fn select_with_scope(
         &mut self,
         project: ProjectId,
