@@ -34,4 +34,3 @@ Read the section before building or judging the screen. If it does not cover the
 - One-tap answer: `docs/design/screens/inbox.md` "Detail", "States", "No default answer".
 - Routines and one-off schedules: `docs/design/screens/routines.md` "Row", "Other states".
 - Return briefing: `docs/design/screens/away.md` "States", "Narrow and long data".
-- Mission mode in New Work: `docs/design/screens/new-work.md` "The control", "Fields when a mission mode is chosen".
