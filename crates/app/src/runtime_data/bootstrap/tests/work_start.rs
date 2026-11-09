@@ -249,7 +249,6 @@ fn archive_after_project_selection_shows_unarchive_recovery_instead_of_retry() {
     let projects = fixture
         .executor
         .block_on(fixture.data.load_projects(0, 10))
-        .result
         .expect("the active project is available in the New Work picker")
         .projects;
     assert!(
