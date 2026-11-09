@@ -1,10 +1,9 @@
 use super::{
     AcquireSeatControlInput, AcquireSeatControlResult, CommandId, OptionalExtension,
     ReleaseSeatControlInput, RequestSeatControlInput, SeatControlOutcome, SeatControlReason,
-    SeatControlSessionRow, SeatControlStatus, SeatControlStatusReceipt, Store, StoreError,
-    Transaction, TransactionBehavior, append_control_event, current_control_revision,
-    ensure_delivery_paused, parse_id, replay_receipt, save_receipt, store_quiescence_blocker,
-    validate_project_seat,
+    SeatControlSessionRow, SeatControlStatus, Store, StoreError, Transaction, TransactionBehavior,
+    append_control_event, current_control_revision, ensure_delivery_paused, parse_id,
+    replay_receipt, save_receipt, store_quiescence_blocker, validate_project_seat,
 };
 use rusqlite::params;
 
@@ -83,7 +82,7 @@ impl Store {
                 None,
                 input.actor,
             )?;
-            save_receipt(&transaction, &receipt)?;
+            save_receipt(&transaction, command_id, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
@@ -240,10 +239,8 @@ impl Store {
             };
             save_receipt(
                 &transaction,
-                &SeatControlStatusReceipt {
-                    command_id,
-                    status: status.clone(),
-                },
+                command_id,
+                &status,
             )?;
             transaction.commit()?;
             Ok(AcquireSeatControlResult {
@@ -273,8 +270,8 @@ impl Store {
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             validate_project_seat(&transaction, input.project, input.seat)?;
-            if let Some(receipt) = replay_receipt::<SeatControlStatusReceipt>(&transaction, command_id)? {
-                return Ok(receipt.status);
+            if let Some(status) = replay_receipt::<SeatControlStatus>(&transaction, command_id)? {
+                return Ok(status);
             }
             if crate::startup_snapshot::project_has_recovery_blockers(
                 &transaction,
@@ -347,10 +344,8 @@ impl Store {
             };
             save_receipt(
                 &transaction,
-                &SeatControlStatusReceipt {
-                    command_id,
-                    status: status.clone(),
-                },
+                command_id,
+                &status,
             )?;
             transaction.commit()?;
             Ok(status)
@@ -363,10 +358,9 @@ fn replay_acquire_seat_control(
     command_id: CommandId,
     input: &AcquireSeatControlInput,
 ) -> Result<Option<AcquireSeatControlResult>, StoreError> {
-    let Some(receipt) = replay_receipt::<SeatControlStatusReceipt>(transaction, command_id)? else {
+    let Some(status) = replay_receipt::<SeatControlStatus>(transaction, command_id)? else {
         return Ok(None);
     };
-    let status = receipt.status;
     let lease_valid = transaction.query_row(
         "SELECT EXISTS(SELECT 1 FROM seat_control_sessions
          WHERE project_id=?1 AND seat_id=?2 AND request_id=?3
