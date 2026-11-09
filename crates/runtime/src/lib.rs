@@ -549,7 +549,6 @@ struct PreToolUseSpec<'a> {
     retry_state: &'a mut hook_runtime::PreToolUseRetryState,
 }
 
-#[derive(Clone)]
 struct UserModelRewriteDispatchPin {
     model: UserModelId,
     scope: hull_core::ModelScope,
