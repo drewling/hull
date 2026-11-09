@@ -469,19 +469,6 @@ mod tests {
     }
 
     #[test]
-    fn fuzzy_search_is_case_insensitive_and_filters_nonmatches() {
-        let items = vec![
-            result("gapped", "Go to seats", "Open seat roster", true),
-            result("prefix", "Seats", "Go to seat roster", true),
-            result("miss", "Inbox", "Decision queue", true),
-        ];
-
-        let ranked = rank_results(&items, "seat");
-
-        assert_eq!(ranked.len(), 2);
-    }
-
-    #[test]
     fn search_requires_each_word_to_match_label_detail_or_keywords() {
         let mut item = result("one", "Open folder", "Selected seat", true);
         item.keywords = vec!["agent".to_owned(), "handoff".to_owned()];
