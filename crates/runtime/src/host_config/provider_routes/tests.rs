@@ -500,65 +500,47 @@ fn connect_timeout_distinguishes_omitted_and_explicit_values() {
 }
 
 #[test]
-fn rejects_zero_and_unrepresentable_connect_timeouts() {
-    assert!(matches!(
-        configured_connect_timeout(0),
-        Err(HostProviderConfigError::Invalid)
-    ));
-    assert!(matches!(
-        configured_connect_timeout(u64::MAX),
-        Err(HostProviderConfigError::Invalid)
-    ));
+fn config_readers_reject_invalid_connect_timeouts() {
+    const ROUTE: &str = r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","connect_timeout_seconds":TIMEOUT}]}"#;
+    for timeout in [0_u64.to_string(), u64::MAX.to_string()] {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(
+            host_provider_routes_path(directory.path()),
+            ROUTE.replace("TIMEOUT", &timeout),
+        )
+        .unwrap();
+
+        assert!(matches!(
+            load_host_provider_routes(directory.path()),
+            Err(HostProviderConfigError::Invalid)
+        ));
+        assert!(matches!(
+            configured_oauth_profiles(directory.path()),
+            Err(HostProviderConfigError::Invalid)
+        ));
+    }
 }
 
 #[test]
-fn rejects_zero_connect_timeout_in_route_and_oauth_readers() {
-    let directory = tempfile::tempdir().unwrap();
-    fs::write(
-        host_provider_routes_path(directory.path()),
-        r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","connect_timeout_seconds":0}]}"#,
-    )
-    .unwrap();
+fn config_readers_reject_invalid_stream_idle_timeouts() {
+    const ROUTE: &str = r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","stream_idle_timeout_seconds":TIMEOUT}]}"#;
+    for timeout in [0_u64.to_string(), u64::MAX.to_string()] {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(
+            host_provider_routes_path(directory.path()),
+            ROUTE.replace("TIMEOUT", &timeout),
+        )
+        .unwrap();
 
-    assert!(matches!(
-        load_host_provider_routes(directory.path()),
-        Err(HostProviderConfigError::Invalid)
-    ));
-    assert!(matches!(
-        configured_oauth_profiles(directory.path()),
-        Err(HostProviderConfigError::Invalid)
-    ));
-}
-
-#[test]
-fn rejects_zero_and_unrepresentable_stream_idle_timeouts() {
-    assert!(matches!(
-        configured_stream_idle_timeout(Some(0)),
-        Err(HostProviderConfigError::Invalid)
-    ));
-    assert!(matches!(
-        configured_stream_idle_timeout(Some(u64::MAX)),
-        Err(HostProviderConfigError::Invalid)
-    ));
-}
-
-#[test]
-fn rejects_zero_stream_idle_timeout_in_route_and_oauth_readers() {
-    let directory = tempfile::tempdir().unwrap();
-    fs::write(
-        host_provider_routes_path(directory.path()),
-        r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","stream_idle_timeout_seconds":0}]}"#,
-    )
-    .unwrap();
-
-    assert!(matches!(
-        load_host_provider_routes(directory.path()),
-        Err(HostProviderConfigError::Invalid)
-    ));
-    assert!(matches!(
-        configured_oauth_profiles(directory.path()),
-        Err(HostProviderConfigError::Invalid)
-    ));
+        assert!(matches!(
+            load_host_provider_routes(directory.path()),
+            Err(HostProviderConfigError::Invalid)
+        ));
+        assert!(matches!(
+            configured_oauth_profiles(directory.path()),
+            Err(HostProviderConfigError::Invalid)
+        ));
+    }
 }
 
 #[test]
