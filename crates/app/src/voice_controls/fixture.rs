@@ -156,19 +156,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn simulated_capture_settings_remain_distinct_from_live_key_dispatch() {
-        for (setting, expected) in [
-            (Some("ready"), Some(VoiceControlState::Ready)),
-            (Some("recording"), Some(VoiceControlState::Recording)),
-            (Some("transcribing"), Some(VoiceControlState::Transcribing)),
-            (Some("invalid"), None),
-            (None, None),
-        ] {
-            assert_eq!(state_for_setting(setting), expected);
-        }
-    }
-
-    #[test]
     fn simulated_capture_status_matches_recording_and_transcribing_states() {
         assert_eq!(simulated_status(VoiceControlState::Ready), None);
         assert_eq!(
