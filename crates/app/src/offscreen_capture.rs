@@ -217,8 +217,6 @@ fn parse_token(token: &str) -> Result<Step, String> {
     }
     let (modifiers, key) = if let Some(key) = token.strip_prefix("cmd+") {
         ("cmd-", key)
-    } else if let Some(key) = token.strip_prefix("shift+") {
-        ("shift-", key)
     } else {
         ("", token)
     };
