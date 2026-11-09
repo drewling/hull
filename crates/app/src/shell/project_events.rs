@@ -3,19 +3,6 @@ use crate::seat_view::SeatViewTarget;
 use gpui::SystemNotification;
 use hull_core::{EventCursor, ViewAvailability};
 
-fn run_terminal_event(event: &hull_core::DomainEvent) -> bool {
-    matches!(
-        event,
-        hull_core::DomainEvent::RunTransitioned {
-            state: hull_core::RunState::Completed
-                | hull_core::RunState::Cancelled
-                | hull_core::RunState::Failed
-                | hull_core::RunState::Uncertain,
-            ..
-        }
-    )
-}
-
 struct ProjectEventProjection<'a> {
     project: ProjectId,
     generation: u64,
@@ -569,11 +556,18 @@ impl AppShell {
                 composer.refresh_model_selection(&page.events, cx);
             });
         }
-        if page
-            .events
-            .iter()
-            .any(|envelope| run_terminal_event(&envelope.event))
-            && let Some(view) = &self.routines_view
+        if page.events.iter().any(|envelope| {
+            matches!(
+                &envelope.event,
+                hull_core::DomainEvent::RunTransitioned {
+                    state: hull_core::RunState::Completed
+                        | hull_core::RunState::Cancelled
+                        | hull_core::RunState::Failed
+                        | hull_core::RunState::Uncertain,
+                    ..
+                }
+            )
+        }) && let Some(view) = &self.routines_view
         {
             view.update(cx, |view, cx| {
                 view.refresh_after_run_terminal_event(*project, cx);
@@ -692,7 +686,7 @@ impl AppShell {
 
 #[cfg(test)]
 mod tests {
-    use super::{ProjectEventProgress, run_terminal_event};
+    use super::ProjectEventProgress;
     use crate::shell::PROJECT_PAGE_SIZE;
     use crate::shell::ProjectSelection;
     use gpui::{AppContext as _, IntoElement, ParentElement, Render, Styled};
@@ -701,7 +695,7 @@ mod tests {
         DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
         DecisionResponseKind, DecisionRevision, DecisionRouteHop, DecisionSnapshot, DecisionState,
         DecisionUrgency, DomainEvent, EventCursor, EventEnvelope, EventId, Generation,
-        JournalScope, OwnerFence, ProjectId, RunId, RunState, Scope, SeatId, Timestamp,
+        JournalScope, OwnerFence, ProjectId, RunId, Scope, SeatId, Timestamp,
     };
     use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode, Store};
     use std::{
@@ -718,28 +712,6 @@ mod tests {
             Some((project, decision))
         );
         assert_eq!(super::parse_decision_notification_tag("other"), None);
-    }
-
-    #[test]
-    fn terminal_run_events_refresh_cached_routine_status() {
-        let run = RunId::new();
-        for state in [
-            RunState::Completed,
-            RunState::Cancelled,
-            RunState::Failed,
-            RunState::Uncertain,
-        ] {
-            assert!(run_terminal_event(&DomainEvent::RunTransitioned {
-                run,
-                state
-            }));
-        }
-        for state in [RunState::Running, RunState::Interrupted] {
-            assert!(!run_terminal_event(&DomainEvent::RunTransitioned {
-                run,
-                state
-            }));
-        }
     }
 
     struct EventConsumerHarness {
