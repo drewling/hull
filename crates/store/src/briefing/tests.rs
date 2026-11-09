@@ -19,7 +19,7 @@ fn ensure_test_seat(store: &Store, project: ProjectId, seat: SeatId) {
 }
 
 #[test]
-fn oversized_event_returns_folded_prefix_and_explicit_incomplete_scope() {
+fn oversized_event_returns_newest_first_folded_prefix_and_explicit_incomplete_scope() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("briefing-oversized-event.sqlite3");
     let store = Store::open(&path).unwrap();
@@ -35,6 +35,7 @@ fn oversized_event_returns_folded_prefix_and_explicit_incomplete_scope() {
     let owner = SeatId::new();
     ensure_test_seat(&store, blocked_project, owner);
     let (completed_task, completed_item) = create_work(&store, blocked_project, owner);
+    let (newer_completed_task, newer_completed_item) = create_work(&store, blocked_project, owner);
     let interval = AwayIntervalId::new();
     store
         .set_presence(hull_core::SetPresenceInput {
@@ -46,6 +47,7 @@ fn oversized_event_returns_folded_prefix_and_explicit_incomplete_scope() {
         })
         .unwrap();
     complete_work(&store, completed_task, completed_item, owner);
+    complete_work(&store, newer_completed_task, newer_completed_item, owner);
     let _later_work = create_work(&store, blocked_project, owner);
 
     let oversized_bytes = MAX_EVENT_PAYLOAD_BYTES + 1;
@@ -84,6 +86,10 @@ fn oversized_event_returns_folded_prefix_and_explicit_incomplete_scope() {
     assert!(page.items.iter().any(|item| {
         item.kind == BriefingKind::WorkCompleted && item.task == Some(completed_task)
     }));
+    assert_eq!(page.items.len(), 2);
+    assert_eq!(page.items[0].task, Some(newer_completed_task));
+    assert_eq!(page.items[1].task, Some(completed_task));
+    assert!(page.items[0].cursor > page.items[1].cursor);
     let encoded = serde_json::to_value(&page).unwrap();
     assert!(encoded["next"].is_null());
     assert_eq!(
