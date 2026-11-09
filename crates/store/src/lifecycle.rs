@@ -43,14 +43,6 @@ pub(super) fn parse_seat_lifecycle_state(value: &str) -> Result<SeatLifecycleSta
     }
 }
 
-pub(super) fn seat_lifecycle_state_text(state: SeatLifecycleState) -> &'static str {
-    match state {
-        SeatLifecycleState::Awake => "awake",
-        SeatLifecycleState::IdlePending => "idle_pending",
-        SeatLifecycleState::Dormant => "dormant",
-    }
-}
-
 pub(super) fn validate_hull_lead_seat(transaction: &Transaction<'_>) -> Result<(), StoreError> {
     let seat: Option<(Option<String>, String)> = transaction
         .query_row(
@@ -214,6 +206,11 @@ impl Store {
                 .checked_add(1)
                 .ok_or(StoreError::MalformedRecord)?;
             let source_revision = serde_json::to_string(&source_revision)?;
+            let state_text = match state {
+                SeatLifecycleState::Awake => "awake",
+                SeatLifecycleState::IdlePending => "idle_pending",
+                SeatLifecycleState::Dormant => "dormant",
+            };
             transaction.execute(
                 "INSERT INTO seat_lifecycle(project_id,seat_id,state,last_activity_utc,source_revision,revision)
                  VALUES(?1,?2,?3,?4,?5,?6)
@@ -223,7 +220,7 @@ impl Store {
                 params![
                     project.to_string(),
                     seat.to_string(),
-                    seat_lifecycle_state_text(state),
+                    state_text,
                     last_activity_utc.as_utc().to_rfc3339(),
                     source_revision,
                     i64::try_from(next_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
