@@ -27,13 +27,6 @@ impl AppDestination {
         matches!(self, Self::Inbox | Self::ProjectInbox(_))
     }
 
-    pub(super) const fn project_inbox_scope(self) -> Option<ProjectId> {
-        match self {
-            Self::ProjectInbox(project) => Some(project),
-            _ => None,
-        }
-    }
-
     pub(super) const fn scope(self) -> Option<Scope> {
         match self {
             Self::ProjectScope(scope) => Some(scope),
@@ -305,7 +298,10 @@ impl AppShell {
             && self.inbox.is_none()
             && let Some(data) = self.runtime_data.clone()
         {
-            let project_scope = self.destination.project_inbox_scope();
+            let project_scope = match self.destination {
+                AppDestination::ProjectInbox(project) => Some(project),
+                _ => None,
+            };
             let filter = hull_runtime::DecisionInboxFilter::WaitingOnYou;
             let inbox = cx.new(|cx| {
                 let mut view = match project_scope {
