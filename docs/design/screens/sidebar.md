@@ -74,7 +74,7 @@ The `...` button opens a popover menu, also available from the project row's con
 - **Rename** closes the menu and opens the existing rename dialog.
 - **Evidence.** Window-only light and dark frames from the shared dev build showing the two remaining menu actions, the Archive/Restore state, and keyboard focus on an item.
 
-Sources: the left rails in [unify-agent-home](../references/unify-agent-home.jpg) and [plane-project-overview](../references/plane-project-overview.jpg), and the gpui-component popover menu (read only). Code: `crates/app/src/shell/sidebar_project_menu.rs` (`project_actions_menu`), wired from `sidebar_rendering.rs`.
+Visual comparisons: [Writer agents](../references/mobbin/17-writer-agent-list.webp) and [Gorgias overview](../references/mobbin/13-gorgias-project-overview.webp), and the gpui-component popover menu (read only). Code: `crates/app/src/shell/sidebar_project_menu.rs` (`project_actions_menu`), wired from `sidebar_rendering.rs`.
 
 ## Data today
 
@@ -82,8 +82,8 @@ Sources: the left rails in [unify-agent-home](../references/unify-agent-home.jpg
 - Runtime projects missions and slices. Render the returned tree and confirmed working status only; do not infer missing ancestry or state. Only confirmed working seats get a status dot.
 - Keep loading, error, empty and keyboard states honest. If roster membership is unresolved, do not guess a pod assignment.
 
-## Polish picks from Tayo's Agents layout reference (2026-11-07)
+## Agent list polish
 
-Reference: [image](../references/tayo-agents-page-grid.png).
+Reference: [Writer agent list](../references/mobbin/17-writer-agent-list.webp).
 
 Inspiration only. Kept: small muted section labels for Missions and Seats. Not adopted: a "+" on every section label (New work is the one create action), a tab title row, sort and filter toolbar, and a card grid. A card grid with avatar, one-line description and a time, owner and tag footer is the model to try if Seats ever need a grid view, but Project home stays as decided (option B) and no grid is planned.
