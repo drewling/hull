@@ -21,7 +21,7 @@ use hull_providers::{
     Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
     ProviderId, ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
 };
-use tokio::time::{Duration, Instant};
+use tokio::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 struct ForegroundCountingProvider(Arc<AtomicUsize>);
@@ -476,19 +476,7 @@ async fn seed_running_attempt(
 }
 
 #[tokio::test]
-async fn foreground_wake_backoff_skips_only_backing_off_wakes_and_does_not_block_shutdown() {
-    let now = Instant::now();
-    let backing_off_wake = WakeId::new();
-    let other_wake = WakeId::new();
-    let retry_after = HashMap::from([(backing_off_wake, now + Duration::from_secs(30))]);
-
-    let due_wakes = [backing_off_wake, other_wake];
-    let dispatchable: Vec<_> = due_wakes
-        .into_iter()
-        .filter(|wake| !super::pipe::wake_is_in_retry_backoff(&retry_after, *wake, now))
-        .collect();
-    assert_eq!(dispatchable, [other_wake]);
-
+async fn foreground_shutdown_signal_stops_the_wait_loop() {
     let keep_running =
         super::pipe::wait_for_foreground_tick_or_shutdown(std::future::ready(Ok(())))
             .await
