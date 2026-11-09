@@ -78,12 +78,12 @@ fn configured_route_update_creates_exactly_one_rebuild_task() {
             )
             .await
             .unwrap();
-        let submission = fixture
+        let learning = fixture
             .runtime
             .answer_decision_with_learning(answer)
             .await
             .unwrap();
-        assert_eq!(submission.learning, ManualAnswerLearningStatus::Drained);
+        assert_eq!(learning, ManualAnswerLearningStatus::Drained);
         let snapshot = fixture
             .runtime
             .user_model_snapshot(model.model, scope.clone())

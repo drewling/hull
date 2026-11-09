@@ -17,7 +17,7 @@ use gpui::{
     Subscription, Task, Window, div, list, prelude::*, px,
 };
 use gpui_component::{
-    Disableable, IconName, Sizable,
+    Disableable, IconName,
     button::{Button, ButtonVariants},
     input::{Input, InputEvent, InputState, TextareaState},
     tooltip::Tooltip,
