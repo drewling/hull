@@ -514,7 +514,6 @@ pub enum DomainEvent {
 pub enum RunStopReason {
     MaxTurns,
     LoopDetected,
-    Budget,
 }
 
 fn initial_usage_revision() -> u32 {
