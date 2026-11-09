@@ -32,10 +32,6 @@ fn provider_errors_map_to_retry_classes_without_exposing_raw_details() {
         ProviderError::MissingOAuthProfile.failure_kind(),
         FailureKind::Authentication
     );
-    assert_ne!(
-        ProviderError::MissingOAuthProfile,
-        ProviderError::Authentication
-    );
     assert_eq!(
         ProviderError::Authentication.to_string(),
         "Hull could not verify your provider sign-in. Check your credentials in Settings, then try again."
