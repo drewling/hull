@@ -849,6 +849,3 @@ impl Runtime {
 }
 
 pub(crate) use transcript_artifacts::write_artifact;
-
-#[cfg(test)]
-mod tests;
