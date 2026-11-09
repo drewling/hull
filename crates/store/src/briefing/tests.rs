@@ -5,15 +5,6 @@ use hull_core::{
     TaskId,
 };
 
-fn ensure_test_seat(store: &Store, project: ProjectId, seat: SeatId) {
-    let snapshot = store.seat_view_snapshot(project, 500).unwrap();
-    if !snapshot.seats.iter().any(|record| record.seat == seat) {
-        store
-            .create_seat(CommandId::new(), project, seat, "Briefing seat", "Worker")
-            .unwrap();
-    }
-}
-
 #[test]
 fn large_event_does_not_truncate_later_briefing_activity() {
     const PREVIOUS_EVENT_SCAN_LIMIT_BYTES: usize = 1024 * 1024;
@@ -27,7 +18,9 @@ fn large_event_does_not_truncate_later_briefing_activity() {
         .unwrap();
 
     let owner = SeatId::new();
-    ensure_test_seat(&store, project, owner);
+    store
+        .create_seat(CommandId::new(), project, owner, "Briefing seat", "Worker")
+        .unwrap();
     let (completed_task, completed_item) = create_work(&store, project, owner);
     let (newer_completed_task, newer_completed_item) = create_work(&store, project, owner);
     let interval = AwayIntervalId::new();
