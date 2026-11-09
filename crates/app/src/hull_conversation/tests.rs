@@ -120,16 +120,6 @@ fn draft_typed_during_startup_load_survives_runtime_restart(test_cx: &mut gpui::
         .expect("reopened Runtime shuts down cleanly");
 }
 
-fn pending_turn(command_id: CommandId) -> HostConversationTurn {
-    HostConversationTurn {
-        command_id,
-        user_text: "hello".into(),
-        assistant_text: None,
-        state: HostConversationTurnState::Pending,
-        failure: None,
-    }
-}
-
 struct ConversationHost {
     view: Entity<HullConversationView>,
 }
@@ -157,7 +147,13 @@ fn send_while_reply_runs_keeps_draft_and_shows_notice(test_cx: &mut gpui::TestAp
             view.history_load = HistoryLoad::Ready;
             view.stream_generation = 1;
             view.streaming_command = Some(command);
-            view.turns.push(pending_turn(command));
+            view.turns.push(HostConversationTurn {
+                command_id: command,
+                user_text: "hello".into(),
+                assistant_text: None,
+                state: HostConversationTurnState::Pending,
+                failure: None,
+            });
             view.list.splice(0..0, 1);
             view.editor.update(cx, |editor, editor_cx| {
                 editor.set_value("second message", window, editor_cx);
