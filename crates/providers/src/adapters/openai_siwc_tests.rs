@@ -51,11 +51,31 @@ fn manager_with_jwks(
         .prefix("hull-openai-siwc-test-locks-")
         .tempdir()
         .expect("isolated OpenAI SIWC lock root");
+    let mut manager = manager_with_jwks_at_lock_root(
+        store,
+        token_endpoint,
+        discovery_endpoint,
+        jwks_endpoint,
+        temp_dir.path().to_path_buf(),
+    );
+    Arc::get_mut(&mut manager.inner)
+        .expect("manager is uniquely owned during test construction")
+        .test_lock_root = Some(Arc::new(temp_dir));
+    manager
+}
+
+fn manager_with_jwks_at_lock_root(
+    store: KeychainOpenAiSiwcStore,
+    token_endpoint: Url,
+    discovery_endpoint: Url,
+    jwks_endpoint: Url,
+    lock_root: std::path::PathBuf,
+) -> OpenAiSiwcSessionManager {
     let client = Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .expect("fixture client");
-    let mut manager = OpenAiSiwcSessionManager {
+    OpenAiSiwcSessionManager {
         inner: Arc::new(ManagerInner {
             client,
             store,
@@ -67,14 +87,10 @@ fn manager_with_jwks(
                 discovery: discovery_endpoint,
             },
             host_id_lock: AsyncMutex::new(()),
-            lock_root: temp_dir.path().to_path_buf(),
+            lock_root,
             test_lock_root: None,
         }),
-    };
-    Arc::get_mut(&mut manager.inner)
-        .expect("manager is uniquely owned during test construction")
-        .test_lock_root = Some(Arc::new(temp_dir));
-    manager
+    }
 }
 
 fn test_signing_key() -> EncodingKey {
