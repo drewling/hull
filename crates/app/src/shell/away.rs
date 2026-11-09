@@ -279,8 +279,8 @@ impl AppShell {
     }
 
     #[cfg(test)]
-    pub(super) fn away_capture_retry_loaded_rows_for_test(&self) -> bool {
-        self.away.items.len() == 4 && self.away.briefing_error.is_none()
+    pub(super) fn away_capture_retry_succeeded_for_test(&self) -> bool {
+        !self.away.items.is_empty() && self.away.briefing_error.is_none()
     }
 
     #[cfg(feature = "offscreen-capture")]

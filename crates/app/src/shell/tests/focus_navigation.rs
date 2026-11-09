@@ -182,11 +182,12 @@ fn wide_focus_rings_are_hidden_after_resizing_to_narrow_mode() {
         Some(WideFocusTarget::Detail),
         WideFocusTarget::Detail,
     ));
-    assert!(!detail_focus_is_visible(
-        true,
-        false,
-        Some(WideFocusTarget::Detail),
-    ));
+    let roster = RosterUiState {
+        keyboard_navigation_active: true,
+        wide_focus_target: Some(WideFocusTarget::Detail),
+        ..RosterUiState::default()
+    };
+    assert!(!focus_ring_visibility(&roster, true).2);
 }
 
 #[test]
@@ -199,19 +200,11 @@ fn narrow_roster_tab_focuses_detail_and_shift_tab_returns_to_roster() {
     assert!(move_narrow_focus_for_tab(&mut roster, false, true));
 
     assert!(roster.keyboard_navigation_active);
-    assert!(detail_focus_is_visible(
-        true,
-        roster.narrow_detail_focus_active,
-        roster.wide_focus_target,
-    ));
+    assert!(focus_ring_visibility(&roster, true).2);
     assert!(move_narrow_focus_for_tab(&mut roster, true, true));
 
     assert!(roster.keyboard_navigation_active);
-    assert!(!detail_focus_is_visible(
-        true,
-        roster.narrow_detail_focus_active,
-        roster.wide_focus_target,
-    ));
+    assert!(!focus_ring_visibility(&roster, true).2);
     assert!(!move_narrow_focus_for_tab(&mut roster, false, false));
 }
 
@@ -220,14 +213,7 @@ fn narrow_return_focus_enables_detail_shortcuts_without_revealing_stale_wide_rin
     let mut roster = RosterUiState::default();
     focus_narrow_detail(&mut roster);
 
-    assert!(detail_focus_is_visible(
-        true,
-        roster.narrow_detail_focus_active,
-        roster.wide_focus_target,
-    ));
-    assert!(!detail_focus_is_visible(
-        true,
-        false,
-        roster.wide_focus_target,
-    ));
+    assert!(focus_ring_visibility(&roster, true).2);
+    roster.narrow_detail_focus_active = false;
+    assert!(!focus_ring_visibility(&roster, true).2);
 }
