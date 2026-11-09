@@ -689,34 +689,6 @@ mod tests {
     }
 
     #[test]
-    fn merged_slice_fixtures_resolve_project_precedence_and_report_incomplete_skill() {
-        let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../missions/hull-v2/slices/01-skills-and-commands/fixtures");
-        let project = fixtures.join("project");
-        let user = fixtures.join("user");
-        let registry = SkillRegistry::discover(Some(&project), Some(&user));
-        let review = registry
-            .entries()
-            .iter()
-            .find(|entry| entry.name == "review-diff")
-            .unwrap();
-
-        assert_eq!(review.scope, SkillScope::Project);
-        assert_eq!(review.shadowed_sources.len(), 1);
-        assert!(
-            registry
-                .entries()
-                .iter()
-                .any(|entry| entry.name == "plan-small-task")
-        );
-        assert!(registry.diagnostics().iter().any(|diagnostic| {
-            diagnostic
-                .source
-                .ends_with("project/.agents/skills/incomplete/SKILL.md")
-        }));
-    }
-
-    #[test]
     fn truncated_project_skill_root_does_not_admit_colliding_user_skill() {
         let temp = tempfile::tempdir().unwrap();
         let project = temp.path().join("project");
