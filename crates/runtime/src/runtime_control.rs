@@ -1,46 +1,9 @@
 use super::lifecycle::{self, IdleBlockers, IdleDecision, IdlePolicy};
 use super::{Runtime, RuntimeError};
 use hull_core::{CommandId, ProjectId, SeatId, SourceRevision, Timestamp};
-use hull_store::{HumanControlLease, LifecyclePreconditions, SeatLifecycleState};
+use hull_store::{LifecyclePreconditions, SeatLifecycleState};
 
 impl Runtime {
-    /// Reads an unexpired human-control lease for display or policy calculation only.
-    ///
-    /// Dispatch authorization remains a transactional Store operation.
-    ///
-    /// # Errors
-    ///
-    /// Returns a Store or blocking-worker error if the lease cannot be read.
-    pub async fn human_control_lease(
-        &self,
-        project: ProjectId,
-        seat: SeatId,
-        now: Timestamp,
-    ) -> Result<Option<HumanControlLease>, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.human_control_lease(project, seat, now))
-            .await
-    }
-
-    /// Sets or revokes a human-control lease using Store's durable revision.
-    ///
-    /// # Errors
-    ///
-    /// Returns a Store or blocking-worker error if the lease is invalid or its revision is stale.
-    pub async fn set_human_control_lease(
-        &self,
-        project: ProjectId,
-        seat: SeatId,
-        expected_revision: u64,
-        lease: Option<HumanControlLease>,
-    ) -> Result<(), RuntimeError> {
-        self.store_call(move |store| {
-            store.set_human_control_lease(project, seat, expected_revision, lease)
-        })
-        .await
-        .map(|_| ())
-    }
-
     /// Evaluates and persists one seat idle transition from a complete seat-scoped projection.
     ///
     /// Caller-supplied activity time must come from an authoritative Runtime activity observation.

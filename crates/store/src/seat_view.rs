@@ -181,7 +181,7 @@ pub(super) fn ensure_automatic_admission(
     transaction: &Transaction<'_>,
     project: ProjectId,
     seat: SeatId,
-    now: Timestamp,
+    _now: Timestamp,
 ) -> Result<(), StoreError> {
     let paused: bool = transaction.query_row(
         "SELECT EXISTS(SELECT 1 FROM seat_delivery_controls WHERE project_id=?1 AND seat_id=?2 AND desired_policy='paused')",
@@ -195,14 +195,6 @@ pub(super) fn ensure_automatic_admission(
     )?;
     if paused || acquired {
         return Err(StoreError::ControlBlocked);
-    }
-    let human_controlled: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM human_control_state WHERE project_id=?1 AND seat_id=?2 AND expires_at>?3)",
-        params![project.to_string(), seat.to_string(), now.as_utc().to_rfc3339()],
-        |row| row.get(0),
-    )?;
-    if human_controlled {
-        return Err(StoreError::HumanControlActive);
     }
     Ok(())
 }

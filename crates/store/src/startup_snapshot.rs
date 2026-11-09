@@ -4,12 +4,12 @@ mod loaders;
 pub use idle::SeatIdleSnapshot;
 
 use self::loaders::{
-    load_attempts, load_effects, load_human_control_leases, load_obligations,
-    load_recovery_attempts, load_recovery_runs, load_runs, load_seats, load_unsettled_effect_runs,
+    load_attempts, load_effects, load_obligations, load_recovery_attempts, load_recovery_runs,
+    load_runs, load_seats, load_unsettled_effect_runs,
 };
 use super::{
-    AttemptId, AttemptRecord, Generation, GenerationRetrySnapshot, ProjectId, RunContext, RunId,
-    RunRecord, StartupRecoverySnapshot, StartupSnapshot, Store, StoreError, Timestamp, WakeIntent,
+    AttemptId, AttemptRecord, GenerationRetrySnapshot, ProjectId, RunContext, RunId, RunRecord,
+    StartupRecoverySnapshot, StartupSnapshot, Store, StoreError, Timestamp, WakeIntent,
     current_cursor, parse_attempt_state, parse_id, parse_run_state, parse_timestamp,
     parse_wake_failure, parse_wake_state, parse_wake_stop_reason,
 };
@@ -197,13 +197,6 @@ impl Store {
                 query_limit,
                 max_records,
             )?;
-            let human_control_leases = load_human_control_leases(
-                &transaction,
-                project,
-                &project_text,
-                query_limit,
-                max_records,
-            )?;
             enforce_combined_limit(
                 max_records,
                 [
@@ -213,7 +206,6 @@ impl Store {
                     obligations.len(),
                     wakes.len(),
                     seats.len(),
-                    human_control_leases.len(),
                 ],
             )?;
             transaction.commit()?;
@@ -226,7 +218,6 @@ impl Store {
                 obligations,
                 wakes,
                 seats,
-                human_control_leases,
             })
         })
     }
@@ -391,11 +382,6 @@ fn ensure_project_exists(
     } else {
         Err(StoreError::ProjectNotFound)
     }
-}
-
-fn parse_generation(value: i64) -> Result<Generation, StoreError> {
-    Generation::new(parse_unsigned(value)?)
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
 }
 
 fn parse_unsigned(value: i64) -> Result<u64, StoreError> {

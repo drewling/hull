@@ -4,7 +4,7 @@ use super::{
     AttemptId, CliError, CommandId, ContentBlock, ContentHash, Message, MessageId, Path, PathBuf,
     ProjectId, ProjectRelativePath, ProviderEffort, ProviderRequestDefaults, ROSTER_LIMIT, Role,
     RunId, Runtime, RuntimeCommand, Scope, SeatId, SeatModelRoute, SeatModelTarget, SourceRevision,
-    TaskId, Timestamp, parse_id, undo,
+    TaskId, parse_id, undo,
 };
 use serde_json::{Value, json};
 use std::{env, fs};
@@ -76,23 +76,7 @@ pub(super) async fn send(
         .iter()
         .find(|seat| seat.seat == seat_id)
         .ok_or_else(|| CliError("seat was not found in this project".into()))?;
-    let now = Timestamp::now();
-    let human_control = runtime
-        .human_control_lease(project, seat_id, now)
-        .await?
-        .is_some();
-    let blocked_reason = human_control.then_some("human control is active");
     let command = CommandId::new();
-    if compact.is_some() && blocked_reason.is_some() {
-        return Err(CliError(
-            "Cannot compact while human control is active.".into(),
-        ));
-    }
-    if let Some(reason) = blocked_reason {
-        return Err(CliError(format!(
-            "cannot send while {reason}; no task was created"
-        )));
-    }
     let explicit_route_override = route_id.is_some() || source_path.is_some();
     let operation_name = if compact.is_some() { "compact" } else { "send" };
     let route_config = if explicit_route_override || compact.is_some() {
