@@ -170,6 +170,16 @@ impl Runtime {
         })
     }
 
+    #[cfg(test)]
+    pub(super) async fn load_transcript_history(
+        &self,
+        run: RunId,
+    ) -> Result<Vec<Message>, RuntimeError> {
+        self.load_transcript_history_with_snapshot(run)
+            .await
+            .map(|(history, _)| history)
+    }
+
     pub(super) async fn load_transcript_history_with_snapshot(
         &self,
         run: RunId,
