@@ -395,7 +395,7 @@ impl Render for ShortcutsView {
             .flex()
             .flex_col()
             .gap(px(spacing::MD))
-            .child(render_shortcut_filter(&self.filter))
+            .child(Input::new(&self.filter).w_full())
             .when_some(keymap.file_error_line, |content, line| {
                 content.child(render_keymap_file_error(line, &theme, cx))
             })
@@ -639,10 +639,6 @@ fn render_keymap_file_error(
             "Your keymap file has an error on line {line}. Hull is using the default shortcuts."
         ))
         .child(open_keymap_file_button(cx, "open-keymap-file-error"))
-}
-
-fn render_shortcut_filter(filter: &gpui::Entity<InputState>) -> impl IntoElement {
-    Input::new(filter).w_full()
 }
 
 fn render_no_shortcut_matches(
