@@ -210,7 +210,6 @@ CREATE TABLE seat_control_sessions(
     expected_generation INTEGER CHECK(expected_generation IS NULL OR expected_generation > 0),
     control_revision INTEGER NOT NULL CHECK(control_revision >= 0),
     holder TEXT NOT NULL,
-    runtime_epoch TEXT NOT NULL,
     actor_json TEXT NOT NULL,
     outcome TEXT NOT NULL CHECK(outcome IN ('pending','blocked','acquired','released')),
     reason TEXT CHECK(reason IS NULL OR reason IN ('delivery_in_flight','execution_in_flight','uncancellable_operation','store_unavailable','unsupported_operation')),
