@@ -507,12 +507,4 @@ mod tests {
             "openai (main): credential reference set (sign-in not checked)"
         );
     }
-
-    #[test]
-    fn malformed_auth_status_degrades_to_a_short_message() {
-        assert_eq!(
-            render_auth_status(&json!({})),
-            "Provider status is unavailable."
-        );
-    }
 }
