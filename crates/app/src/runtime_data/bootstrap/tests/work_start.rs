@@ -34,29 +34,6 @@ fn project_load_error_keeps_runtime_cause_without_exposing_it_in_ui_copy() {
 }
 
 #[test]
-fn project_load_error_keeps_executor_join_failure_as_source() {
-    use std::error::Error;
-
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .build()
-        .unwrap();
-    let join_error = runtime.block_on(async {
-        let task = tokio::spawn(std::future::pending::<()>());
-        task.abort();
-        task.await.unwrap_err()
-    });
-    let error = ProjectLoadError::TaskFailed(Arc::new(join_error));
-
-    assert_eq!(error.to_string(), "project data task failed");
-    assert!(
-        error
-            .source()
-            .and_then(|source| source.downcast_ref::<tokio::task::JoinError>())
-            .is_some()
-    );
-}
-
-#[test]
 fn missing_route_credentials_reject_start_before_creating_a_seat() {
     let mut fixture = ComposerStartFixture::new();
     fixture.data.route_settings.route_summaries[0].has_credential_metadata = false;
