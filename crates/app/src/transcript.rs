@@ -823,18 +823,10 @@ impl TranscriptView {
     }
 
     fn run_waiting(&self) -> bool {
-        let state = if self.run.is_none() {
-            ActiveRunWaitingState::NoRun
-        } else if self.tool_activity_active() {
-            ActiveRunWaitingState::UsingTool
-        } else if !self.active_run_waiting {
-            ActiveRunWaitingState::NotWaiting
-        } else if self.provisional_text.is_empty() {
-            ActiveRunWaitingState::WaitingForOutput
-        } else {
-            ActiveRunWaitingState::HasOutput
-        };
-        should_show_active_run_waiting(state)
+        self.run.is_some()
+            && self.active_run_waiting
+            && self.provisional_text.is_empty()
+            && !self.tool_activity_active()
     }
 
     fn tool_activity_active(&self) -> bool {
@@ -873,19 +865,6 @@ fn current_run(seat: &RuntimeSeatView) -> Option<RunId> {
         | ViewAvailability::Unsupported
         | ViewAvailability::Unknown => None,
     }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ActiveRunWaitingState {
-    NoRun,
-    NotWaiting,
-    HasOutput,
-    UsingTool,
-    WaitingForOutput,
-}
-
-fn should_show_active_run_waiting(state: ActiveRunWaitingState) -> bool {
-    state == ActiveRunWaitingState::WaitingForOutput
 }
 
 enum ProvisionalStreamTransition {
