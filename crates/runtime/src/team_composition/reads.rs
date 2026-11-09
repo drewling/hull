@@ -143,6 +143,12 @@ pub(crate) async fn list_project_active_work(
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReadProjectTaskResultArguments {
+    task_id: TaskId,
+}
+
 pub(crate) async fn read_project_task_result(
     runtime: &Runtime,
     project: ProjectId,
@@ -151,15 +157,12 @@ pub(crate) async fn read_project_task_result(
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Arguments {
-        task_id: TaskId,
-    }
     if cancellation.is_cancelled() {
         return ToolOutcome::Cancelled;
     }
-    let Ok(arguments) = serde_json::from_value::<Arguments>(call.arguments().clone()) else {
+    let Ok(arguments) =
+        serde_json::from_value::<ReadProjectTaskResultArguments>(call.arguments().clone())
+    else {
         return ToolOutcome::Error {
             code: "invalid_arguments".into(),
             message: "pass a task_id from the current project".into(),
