@@ -319,6 +319,45 @@ fn decision_creation_rejects_unmatched_artifact_review_link_without_writing() {
 }
 
 #[test]
+fn decision_creation_rejects_foreign_project_route_holder_without_writing() {
+    let (_directory, store, project, requester, task, item, owner) = setup();
+    let foreign_project = ProjectId::new();
+    let foreign_seat = SeatId::new();
+    store
+        .create_project(CommandId::new(), foreign_project, "Foreign project")
+        .unwrap();
+    store
+        .create_seat(
+            CommandId::new(),
+            foreign_project,
+            foreign_seat,
+            "Foreign holder",
+            "worker",
+        )
+        .unwrap();
+    let mut request = request(project, requester, task, item);
+    request.route[1].holder = Actor::Seat(foreign_seat);
+    let before = store
+        .events_after(project, hull_core::EventCursor::ZERO, 100)
+        .unwrap();
+    let result = store.create_decision(CreateDecisionInput {
+        command_id: CommandId::new(),
+        actor: Actor::Seat(requester),
+        owner,
+        request: request.clone(),
+    });
+    assert!(matches!(result, Err(StoreError::SeatNotFound)));
+    assert!(matches!(
+        store.get_decision(Actor::User, &[project], project, request.id),
+        Err(StoreError::DecisionNotFound)
+    ));
+    let after = store
+        .events_after(project, hull_core::EventCursor::ZERO, 100)
+        .unwrap();
+    assert_eq!(after.events.len(), before.events.len());
+}
+
+#[test]
 fn duplicate_decision_id_cannot_reset_an_answered_decision() {
     let (_directory, store, project, requester, task, item, owner) = setup();
     let request = request(project, requester, task, item);
