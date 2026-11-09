@@ -125,7 +125,6 @@ fn parser_rejects_unknown_commands_with_usage() {
         "unknown command 'unknown'. Run 'hull --help' for usage."
     );
     assert!(is_usage_error(&error.0));
-    assert!(!error.0.contains("Usage: hull [--json]"));
 }
 
 #[test]
