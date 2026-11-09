@@ -1,4 +1,6 @@
 use super::*;
+use gpui_component::Sizable;
+use gpui_component::spinner::Spinner;
 
 impl HullConversationView {
     fn render_find_navigation(
@@ -694,7 +696,16 @@ fn render_turn_status(
                             .gap(px(spacing::XS))
                             .text_size(px(META_SIZE))
                             .text_color(theme.text_muted)
-                            .child(crate::hull_spinner::hull_spinner(crate::theme::HULL_SPINNER_INLINE_SIZE, theme, true))
+                            .child(
+                                Spinner::new()
+                                    .with_size(gpui::px(crate::theme::HULL_SPINNER_INLINE_SIZE))
+                                    .color((if theme.increase_contrast {
+                                        theme.text
+                                    } else {
+                                        theme.text_muted
+                                    })
+                                    .into()),
+                            )
                             .child("Waiting for a reply…"),
                     )
                 },
