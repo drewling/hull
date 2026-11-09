@@ -104,7 +104,7 @@ pub use project_mutation::{
     ProjectMutationSnapshot, ProjectMutationSnapshotState, ReplaceLeadSeatInstruction,
     atomic_replace_project_file,
 };
-pub(crate) use receipts::{payload_hash, replay_receipt, save_receipt};
+pub(crate) use receipts::{replay_receipt, save_receipt};
 pub(crate) use run_state::{
     attempt_state_text, is_queue_less_execution_task, load_run_context, load_unsettled_effects,
     parse_attempt_state, parse_effect_state, parse_run_state, run_state_text,
@@ -159,7 +159,7 @@ pub use work_outcome::{MAX_WORK_OUTCOME_BYTES, MAX_WORK_OUTCOME_EVIDENCE_REFS};
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 62;
+pub const CURRENT_SCHEMA_VERSION: i64 = 63;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
