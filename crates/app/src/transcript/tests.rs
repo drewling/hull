@@ -11,9 +11,8 @@ use super::{
     CompactionDivider, ProvisionalOutputEvent, TranscriptRow, TranscriptRowKind, TranscriptView,
     append_provisional_output, apply_activity_attempt_change, compaction_divider,
     is_duplicate_compaction_divider, merge_run_descriptor, run_metadata_with_authored_message,
-    transcript_blocks_without_repeated_hook_configuration_diagnostics, transcript_hook_call_ids,
-    transcript_message_for_display, transcript_message_without_paired_results,
-    transcript_tool_pairs,
+    transcript_hook_call_ids, transcript_message_for_display,
+    transcript_message_without_paired_results, transcript_tool_pairs,
 };
 use hull_core::{
     AttemptId, ContentBlock, Message, MessageId, Role, RunId, TaskId, ToolCall, ToolCallId,

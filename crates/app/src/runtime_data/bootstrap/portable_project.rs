@@ -2,7 +2,6 @@ use super::{ReadAdmission, RuntimeHostData};
 use hull_runtime::{ProjectFolderImport, ProjectFolderImportError};
 use std::path::PathBuf;
 
-#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum PortableProjectFolderOutcome {
     NotDefined,
     Imported(ProjectFolderImport),
@@ -91,21 +90,21 @@ mod tests {
             ));
 
             write_definition(folder.path(), project, lead, "Changed project name");
-            assert_eq!(
+            assert!(matches!(
                 data.import_project_folder(folder.path().to_path_buf())
                     .await,
                 PortableProjectFolderOutcome::Conflict
-            );
+            ));
 
             let malformed = tempfile::tempdir().expect("malformed folder");
             std::fs::create_dir_all(malformed.path().join(".hull")).expect("manifest directory");
             std::fs::write(malformed.path().join(".hull/project.json"), "{")
                 .expect("malformed manifest");
-            assert_eq!(
+            assert!(matches!(
                 data.import_project_folder(malformed.path().to_path_buf())
                     .await,
                 PortableProjectFolderOutcome::InvalidDefinition
-            );
+            ));
         });
     }
 

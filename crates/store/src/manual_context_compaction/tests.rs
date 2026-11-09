@@ -209,7 +209,6 @@ fn manual_compaction_source_rejects_a_human_controlled_seat() {
     fixture
         .store
         .set_human_control_lease(
-            CommandId::new(),
             fixture.project,
             fixture.seat,
             0,

@@ -17,15 +17,15 @@ use gpui::{
     Subscription, Task, Window, div, list, prelude::*, px,
 };
 use gpui_component::{
-    Disableable, IconName, Sizable,
+    Disableable, IconName,
     button::{Button, ButtonVariants},
     input::{Input, InputEvent, InputState, TextareaState},
     tooltip::Tooltip,
 };
 use hull_core::CommandId;
 use hull_runtime::{
-    HostConversationStreamEvent, HostConversationStreamUpdate, HostConversationSubmission,
-    HostConversationTurn, HostConversationTurnRecovery, HostConversationTurnState,
+    HostConversationStreamEvent, HostConversationStreamUpdate, HostConversationTurn,
+    HostConversationTurnRecovery, HostConversationTurnState,
     commands::{CommandDiagnostic, CommandEntry, CommandKind},
 };
 use tokio_util::sync::CancellationToken;

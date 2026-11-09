@@ -4,7 +4,6 @@ CREATE TABLE attempts(
     state TEXT NOT NULL CHECK(state IN ('running','completed','failed','cancelled','interrupted')),
     route_json TEXT NOT NULL,
     owner_seat TEXT NOT NULL,
-    provider_dispatch_certainty TEXT CHECK(provider_dispatch_certainty IS NULL OR provider_dispatch_certainty IN ('not_dispatched','may_have_dispatched')),
     PRIMARY KEY(run_id,attempt_id)
 );
 CREATE TABLE decision_snapshots(
@@ -138,11 +137,17 @@ CREATE TABLE queue_items(
     successor TEXT REFERENCES queue_items(id) DEFERRABLE INITIALLY DEFERRED,
     version INTEGER NOT NULL DEFAULT 1,
     blocked_reason TEXT,
+    blocked_event_cursor INTEGER REFERENCES events(cursor),
     handoff_context_json TEXT
+);
+CREATE TABLE away_interval_blockers(
+    interval_id TEXT NOT NULL,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    event_cursor INTEGER NOT NULL REFERENCES events(cursor),
+    PRIMARY KEY(interval_id,event_cursor)
 );
 CREATE TABLE receipts(
     command_id TEXT PRIMARY KEY,
-    payload_hash TEXT NOT NULL,
     receipt_json TEXT NOT NULL
 );
 CREATE TABLE routine_occurrences(
@@ -202,13 +207,12 @@ CREATE TABLE seat_control_sessions(
     project_id TEXT NOT NULL REFERENCES projects(id),
     seat_id TEXT NOT NULL REFERENCES seats(id),
     request_id TEXT NOT NULL,
-    expected_generation INTEGER CHECK(expected_generation IS NULL OR expected_generation > 0),
     control_revision INTEGER NOT NULL CHECK(control_revision >= 0),
     holder TEXT NOT NULL,
     runtime_epoch TEXT NOT NULL,
     actor_json TEXT NOT NULL,
     outcome TEXT NOT NULL CHECK(outcome IN ('pending','blocked','acquired','released')),
-    reason TEXT CHECK(reason IS NULL OR reason IN ('delivery_in_flight','execution_in_flight','uncancellable_operation','stale_generation','store_unavailable','unsupported_operation')),
+    reason TEXT CHECK(reason IS NULL OR reason IN ('delivery_in_flight','execution_in_flight','uncancellable_operation','store_unavailable','unsupported_operation')),
     lease_hash TEXT,
     PRIMARY KEY(project_id,seat_id),
     CHECK((outcome='acquired' AND lease_hash IS NOT NULL) OR (outcome!='acquired' AND lease_hash IS NULL))

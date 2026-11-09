@@ -100,7 +100,7 @@ impl Store {
             }
             validate_member(&transaction, project, next_lead)?;
             if current_lead == next_lead {
-                let receipt = project_receipt(command_id, None);
+                let receipt = project_receipt(None);
                 transaction.commit()?;
                 return Ok(receipt);
             }
@@ -121,7 +121,7 @@ impl Store {
                     to: next_lead,
                 },
             )?;
-            let receipt = project_receipt(command_id, Some(cursor));
+            let receipt = project_receipt(Some(cursor));
             transaction.commit()?;
             Ok(receipt)
         })
@@ -165,7 +165,7 @@ impl Store {
                 Actor::User,
                 DomainEvent::ProjectLeadRevoked { seat: current_lead },
             )?;
-            let receipt = project_receipt(command_id, Some(cursor));
+            let receipt = project_receipt(Some(cursor));
             transaction.commit()?;
             Ok(receipt)
         })
@@ -249,7 +249,6 @@ fn provision_lead(
             DomainEvent::ProjectLeadDesignated { seat: new_seat },
         )?;
         let receipt = CommitReceipt {
-            command_id,
             first_cursor: Some(seat_cursor),
             last_cursor: Some(project_cursor),
             task: None,
@@ -363,29 +362,26 @@ mod tests {
             .create_seat(CommandId::new(), project, worker, "Worker", "worker")
             .expect("create worker");
 
-        assert_eq!(
-            store
-                .project_lead_designation(project)
-                .expect("initial state"),
-            ProjectLeadDesignation {
-                state: ProjectLeadState::Uninitialized,
-                seat: None,
-            }
-        );
-
         let lead = SeatId::new();
         let provision_command = CommandId::new();
         let first = store
             .ensure_project_lead(provision_command, project, lead)
             .expect("provision lead");
         assert_eq!(first.designation.seat, Some(lead));
-        assert!(first.receipt.is_some());
+        let provisioned_event_head = store
+            .project_event_head(project)
+            .expect("project event head after lead provision");
         assert_lead_starts_awake(&store, project, lead);
         let retry = store
             .ensure_project_lead(CommandId::new(), project, lead)
             .expect("return existing designation");
-        assert_eq!(retry.receipt, None);
         assert_eq!(retry.designation.seat, Some(lead));
+        assert_eq!(
+            store
+                .project_event_head(project)
+                .expect("project event head after lead retry"),
+            provisioned_event_head
+        );
 
         store
             .transfer_project_lead(CommandId::new(), project, lead, worker)

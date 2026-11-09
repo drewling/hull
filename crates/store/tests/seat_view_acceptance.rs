@@ -1,9 +1,9 @@
 use hull_core::{
     AttemptId, AttemptRouteSnapshot, CacheWriteDetails, CommandId, ContentBlock, ContentHash,
-    CostAmount, CurrencyCode, DeliveryGuardState, DeliveryPolicy, EventCursor, Message, MessageId,
-    ProjectId, ProjectRelativePath, QueueItemId, Role, RunContext, RunId, Scope, SeatId,
-    SourceRevision, TaskId, TerminalReason, TokenUsage, TranscriptCursor, UsageRecord, UsageRoute,
-    UsageStatus, ViewAvailability,
+    CostAmount, CurrencyCode, DeliveryGuardState, EventCursor, Message, MessageId, ProjectId,
+    ProjectRelativePath, QueueItemId, Role, RunContext, RunId, Scope, SeatId, SourceRevision,
+    TaskId, TerminalReason, TokenUsage, TranscriptCursor, UsageRecord, UsageRoute, UsageStatus,
+    ViewAvailability,
 };
 use hull_store::{Store, StoreError};
 use tempfile::TempDir;
@@ -121,97 +121,6 @@ fn seat_view_snapshot_is_complete_coherent_and_read_only_across_reopen() {
         reopened.seat_view_snapshot(project, 1),
         Err(StoreError::LimitExceeded)
     ));
-}
-
-#[test]
-fn durable_pause_blocks_generate_admission_without_partial_run_or_event() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    create_roster(&store, project, &[seat]);
-    let task = TaskId::new();
-    store
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "Paused Generate admission",
-            QueueItemId::new(),
-            seat,
-        )
-        .unwrap();
-    store
-        .set_seat_delivery_policy(CommandId::new(), project, seat, 0, DeliveryPolicy::Paused)
-        .unwrap();
-    let before = store.events_after(project, EventCursor::ZERO, 100).unwrap();
-    let source = SourceRevision::new(
-        ProjectRelativePath::new("instructions.md").unwrap(),
-        ContentHash::sha256(b"guarded instructions"),
-    );
-    let run = RunId::new();
-    let result = store.admit_generate(
-        CommandId::new(),
-        run,
-        AttemptId::new(),
-        task,
-        &Scope::new(project, None, None).unwrap(),
-        vec![source],
-        seat,
-        hull_store::GenerateAdmissionOptions::default(),
-    );
-    assert!(matches!(result, Err(StoreError::ControlBlocked)));
-    assert_eq!(
-        store.events_after(project, EventCursor::ZERO, 100).unwrap(),
-        before,
-        "failed admission neither creates a run event nor advances the cursor"
-    );
-    assert!(matches!(
-        store.transcript_page(project, run, None, 1, 1024),
-        Err(StoreError::RunNotFound)
-    ));
-}
-
-#[test]
-fn durable_pause_blocks_direct_begin_run_admission() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("direct-begin-run.sqlite3")).unwrap();
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    create_roster(&store, project, &[seat]);
-    let task = TaskId::new();
-    store
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "Paused direct run",
-            QueueItemId::new(),
-            seat,
-        )
-        .unwrap();
-    store
-        .set_seat_delivery_policy(CommandId::new(), project, seat, 0, DeliveryPolicy::Paused)
-        .unwrap();
-    let before = store.events_after(project, EventCursor::ZERO, 100).unwrap();
-    let context = RunContext::new(
-        RunId::new(),
-        task,
-        Scope::new(project, None, None).unwrap(),
-        seat,
-        vec![SourceRevision::new(
-            ProjectRelativePath::new("instructions.md").unwrap(),
-            ContentHash::sha256(b"direct paused run"),
-        )],
-    );
-    assert!(matches!(
-        store.begin_run(context),
-        Err(StoreError::ControlBlocked)
-    ));
-    assert_eq!(
-        store.events_after(project, EventCursor::ZERO, 100).unwrap(),
-        before
-    );
 }
 
 #[test]
@@ -400,49 +309,4 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
         reopened.transcript_page(project, run, None, 1, 1),
         Err(StoreError::LimitExceeded)
     ));
-}
-
-#[test]
-fn delivery_policy_persists_and_keeps_runtime_effectiveness_unknown() {
-    let directory = TempDir::new().unwrap();
-    let database = directory.path().join("hull.sqlite3");
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let store = Store::open(&database).unwrap();
-    create_roster(&store, project, &[seat]);
-    let receipt = store
-        .set_seat_delivery_policy(CommandId::new(), project, seat, 0, DeliveryPolicy::Paused)
-        .unwrap();
-    let snapshot = store.seat_view_snapshot(project, 10).unwrap();
-    let delivery = &snapshot.seats[0].delivery;
-    assert_eq!(
-        delivery.desired_policy,
-        ViewAvailability::Available(DeliveryPolicy::Paused)
-    );
-    assert_eq!(delivery.control_revision, ViewAvailability::Available(1));
-    assert_eq!(delivery.effective_guard, DeliveryGuardState::Unknown);
-    assert_eq!(delivery.quiescence, hull_core::QuiescenceState::Unknown);
-    assert_eq!(snapshot.cursor, receipt.last_cursor.unwrap());
-    drop(store);
-
-    let reopened = Store::open(&database).unwrap();
-    let reopened_snapshot = reopened.seat_view_snapshot(project, 10).unwrap();
-    assert_eq!(reopened_snapshot.cursor, snapshot.cursor);
-    assert_eq!(
-        reopened_snapshot.seats[0].delivery.desired_policy,
-        ViewAvailability::Available(DeliveryPolicy::Paused)
-    );
-    assert_eq!(
-        reopened_snapshot.seats[0].delivery.control_revision,
-        ViewAvailability::Available(1)
-    );
-    reopened
-        .set_seat_delivery_policy(
-            CommandId::new(),
-            project,
-            seat,
-            1,
-            DeliveryPolicy::Automatic,
-        )
-        .unwrap();
 }

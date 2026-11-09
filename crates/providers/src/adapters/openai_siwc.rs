@@ -54,15 +54,6 @@ pub enum OpenAiSiwcError {
     OtherCause(#[source] Arc<dyn StdError + Send + Sync>),
 }
 
-impl PartialEq for OpenAiSiwcError {
-    fn eq(&self, other: &Self) -> bool {
-        self.is_keychain_denied() == other.is_keychain_denied()
-            && self.is_user_cancelled() == other.is_user_cancelled()
-    }
-}
-
-impl Eq for OpenAiSiwcError {}
-
 impl fmt::Debug for OpenAiSiwcError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("OpenAiSiwcError([REDACTED])")
