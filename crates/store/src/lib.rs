@@ -83,7 +83,7 @@ pub use host_conversation::{
     HostConversationDraft, HostConversationTurn, HostConversationTurnRecovery,
     HostConversationTurnState, MAX_HOST_CONVERSATION_TEXT_BYTES,
 };
-pub(crate) use human_control::{current_human_control_revision, ensure_no_project_human_control};
+pub(crate) use human_control::current_human_control_revision;
 pub(crate) use lifecycle::parse_seat_lifecycle_state;
 pub use manual_context_compaction::{ChatHistorySource, ManualCompactionSource};
 /// Complete project-scoped Active-work candidates and their durable read cursor.

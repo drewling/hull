@@ -1,11 +1,11 @@
 use super::{
     ActiveRun, AttemptRouteSnapshot, AttemptState, CommandId, CommitReceipt, ContentBlock, Message,
     MessageId, NativeSearchContext, PRICE_CATALOG_REVISION, ProviderError, Role, RunState, Runtime,
-    RuntimeError, SeatTurnLimit, StoreError, TerminalReason, ToolCallActivityStage,
-    ToolDispatchMode, ToolOutcome, ToolResult, UsageRecord, UsageRoute, UsageStatus,
-    calculate_usage_cost, context_compaction, generation_activation, generation_finalization,
-    generation_payload, hook_runtime, hooks, is_route_fallback_error, loop_stop, merge_usage,
-    prompt_context, tool_call_activity_outcome, turn_loop, usage_counts_overflow,
+    RuntimeError, SeatTurnLimit, TerminalReason, ToolCallActivityStage, ToolDispatchMode,
+    ToolOutcome, ToolResult, UsageRecord, UsageRoute, UsageStatus, calculate_usage_cost,
+    context_compaction, generation_activation, generation_finalization, generation_payload,
+    hook_runtime, hooks, is_route_fallback_error, loop_stop, merge_usage, prompt_context,
+    tool_call_activity_outcome, turn_loop, usage_counts_overflow,
 };
 use std::sync::atomic::Ordering;
 
@@ -127,7 +127,6 @@ impl Runtime {
             let mut committed_turn = false;
             let mut stop_continuation_used = false;
             let mut awaiting_user_answer = false;
-            let mut stopped_for_takeover = false;
             let mut todo_nudge_sent = false;
             let generation_result: Result<(), RuntimeError> = if let Some(error) =
                 pre_dispatch_error.take()
@@ -467,12 +466,10 @@ impl Runtime {
                                 call_kind,
                                 completed_work_landing_turn,
                                 tool_dispatch,
-                                project,
                                 scope_project: scope.project(),
                                 run,
                                 attempt,
                                 context: &context,
-                                owner,
                                 cancellation: &cancellation,
                             },
                             response::ProviderResponseState {
@@ -483,7 +480,6 @@ impl Runtime {
                                 provider_error: &mut provider_error,
                                 protected_context: &mut protected_context,
                                 stop_continuation_used: &mut stop_continuation_used,
-                                stopped_for_takeover: &mut stopped_for_takeover,
                                 turn_loop: &mut turn_loop,
                             },
                         )
@@ -556,8 +552,7 @@ impl Runtime {
             let predispatch_failure = provider_error
                 .as_ref()
                 .is_some_and(crate::provider_dispatch::is_pre_dispatch_failure);
-            let takeover_finished = stopped_for_takeover && !cancelled && !provider_cancelled;
-            let was_cancelled = cancelled || provider_cancelled || stopped_for_takeover;
+            let was_cancelled = cancelled || provider_cancelled;
             let mut completed = provider_error.is_none();
             let mut finalization_error = None;
             let mut final_assistant_message = None;
@@ -894,7 +889,7 @@ impl Runtime {
             {
                 finalization_error.get_or_insert(error);
             }
-            if was_cancelled && !takeover_finished {
+            if was_cancelled {
                 return Err(RuntimeError::Provider(ProviderError::Cancelled));
             }
             if let Some(error) = finalization_error {
