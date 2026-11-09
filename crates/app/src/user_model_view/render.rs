@@ -9,7 +9,6 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::scroll::ScrollableElement;
-use gpui_component::spinner::Spinner;
 use gpui_component::switch::Switch;
 use gpui_component::{Disableable, InteractiveElementExt as _, Selectable, Sizable, h_flex};
 use hull_core::ModelScope;
@@ -401,16 +400,11 @@ impl UserModelView {
             .tab_stop(false)
             .disabled(update_disabled)
             .children((self.activity == UserModelActivity::Updating).then(|| {
-                Spinner::new()
-                    .with_size(gpui::px(crate::theme::HULL_SPINNER_INLINE_SIZE))
-                    .color(
-                        (if theme.increase_contrast {
-                            theme.text
-                        } else {
-                            theme.text_muted
-                        })
-                        .into(),
-                    )
+                crate::hull_spinner::hull_spinner(
+                    crate::theme::HULL_SPINNER_INLINE_SIZE,
+                    theme,
+                    true,
+                )
             }))
             .tooltip(update_reason.unwrap_or("Rebuild the project model from active sources."))
             .on_click(move |_, _, cx| {

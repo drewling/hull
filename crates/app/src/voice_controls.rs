@@ -7,7 +7,6 @@ use std::{
 use gpui::{
     AnyElement, ClickEvent, FocusHandle, KeyDownEvent, Styled, Window, div, prelude::*, px,
 };
-use gpui_component::spinner::Spinner;
 use gpui_component::{
     Disableable, Icon, IconName, Sizable,
     button::{Button, ButtonVariants},
@@ -530,18 +529,11 @@ fn render_voice_controls_inner(props: &VoiceControlProps<'_>) -> Option<AnyEleme
                 .id(format!("{}.voice-transcribing-indicator", props.id_prefix))
                 .flex_shrink_0()
                 .text_color(props.theme.text_muted)
-                .child(
-                    Spinner::new()
-                        .with_size(gpui::px(HULL_SPINNER_INLINE_SIZE))
-                        .color(
-                            (if props.theme.increase_contrast {
-                                props.theme.text
-                            } else {
-                                props.theme.text_muted
-                            })
-                            .into(),
-                        ),
-                )
+                .child(crate::hull_spinner::hull_spinner(
+                    HULL_SPINNER_INLINE_SIZE,
+                    props.theme,
+                    true,
+                ))
                 .into_any_element(),
         );
     }

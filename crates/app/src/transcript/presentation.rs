@@ -1,6 +1,5 @@
 use super::*;
 use gpui_component::Sizable;
-use gpui_component::spinner::Spinner;
 
 mod message_content;
 mod research;
@@ -212,11 +211,11 @@ impl TranscriptView {
             .justify_center()
             .gap_2()
             .text_color(theme.text_muted)
-            .child(
-                Spinner::new()
-                    .with_size(gpui::px(crate::theme::HULL_SPINNER_HERO_SIZE))
-                    .color(theme.text.into()),
-            )
+            .child(crate::hull_spinner::hull_spinner(
+                crate::theme::HULL_SPINNER_HERO_SIZE,
+                theme,
+                false,
+            ))
             .child(
                 div()
                     .id("transcript-run-waiting-status")
@@ -257,11 +256,11 @@ impl TranscriptView {
             .justify_center()
             .gap_2()
             .text_color(theme.text_muted)
-            .child(
-                Spinner::new()
-                    .with_size(gpui::px(crate::theme::HULL_SPINNER_HERO_SIZE))
-                    .color(theme.text.into()),
-            )
+            .child(crate::hull_spinner::hull_spinner(
+                crate::theme::HULL_SPINNER_HERO_SIZE,
+                theme,
+                false,
+            ))
             .child(
                 div()
                     .id("transcript-tool-activity-status")

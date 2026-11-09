@@ -3,7 +3,6 @@ use super::*;
 use gpui_component::Selectable;
 use gpui_component::Sizable;
 use gpui_component::menu::DropdownMenu;
-use gpui_component::spinner::Spinner;
 
 #[derive(Clone, Copy)]
 pub(super) struct ProjectMenuPresentation<'a> {
@@ -62,16 +61,7 @@ pub(super) fn project_actions_button(
         .ghost()
         .rounded(px(CONTROL_RADIUS))
         .child(if command_busy {
-            Spinner::new()
-                .with_size(gpui::px(crate::theme::HULL_SPINNER_INLINE_SIZE))
-                .color(
-                    (if theme.increase_contrast {
-                        theme.text
-                    } else {
-                        theme.text_muted
-                    })
-                    .into(),
-                )
+            crate::hull_spinner::hull_spinner(crate::theme::HULL_SPINNER_INLINE_SIZE, theme, true)
                 .into_any_element()
         } else {
             Icon::new(IconName::Ellipsis).into_any_element()

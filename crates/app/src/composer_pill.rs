@@ -9,7 +9,6 @@ use gpui::{
     Animation, AnimationExt as _, App, ClickEvent, Entity, FocusHandle, Focusable, FontFeatures,
     RenderOnce, Styled, Window, div, prelude::*, px,
 };
-use gpui_component::spinner::Spinner;
 use gpui_component::{
     Disableable, Icon, IconName, Selectable, Sizable,
     button::{Button, ButtonVariants},
@@ -19,6 +18,7 @@ use gpui_component::{
 use gpui_kit::TestSupportExt;
 use hull_core::SeatModelTarget;
 
+use crate::hull_spinner::{hull_spinner, hull_spinner_inked};
 use crate::keymap::{self, ActionId, KeymapState};
 use crate::theme::{
     BODY_SIZE, COMPOSER_ACTION_SIZE, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS,
@@ -59,18 +59,7 @@ fn progress_indicator(progress: String, theme: &Theme) -> impl IntoElement {
         .gap(px(spacing::ICON_GAP))
         .text_size(px(META_SIZE))
         .text_color(theme.text_muted)
-        .child(
-            Spinner::new()
-                .with_size(gpui::px(HULL_SPINNER_INLINE_SIZE))
-                .color(
-                    (if theme.increase_contrast {
-                        theme.text
-                    } else {
-                        theme.text_muted
-                    })
-                    .into(),
-                ),
-        )
+        .child(hull_spinner(HULL_SPINNER_INLINE_SIZE, theme, true))
         .child(progress)
 }
 
@@ -731,10 +720,7 @@ impl ComposerPill {
             .child(if self.props.stop_active {
                 Icon::new(IconName::Square).into_any_element()
             } else if self.props.sending {
-                Spinner::new()
-                    .with_size(gpui::px(HULL_SPINNER_INLINE_SIZE))
-                    .color(send_text.into())
-                    .into_any_element()
+                hull_spinner_inked(HULL_SPINNER_INLINE_SIZE, theme, send_text, send_text)
             } else {
                 Icon::new(IconName::ArrowUp).into_any_element()
             })
@@ -1155,18 +1141,14 @@ impl ComposerPill {
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .when(loading_notice, |this| {
-                        this.flex().items_center().gap(px(spacing::SM)).child(
-                            Spinner::new()
-                                .with_size(gpui::px(crate::theme::HULL_SPINNER_INLINE_SIZE))
-                                .color(
-                                    (if theme.increase_contrast {
-                                        theme.text
-                                    } else {
-                                        theme.text_muted
-                                    })
-                                    .into(),
-                                ),
-                        )
+                        this.flex()
+                            .items_center()
+                            .gap(px(spacing::SM))
+                            .child(hull_spinner(
+                                crate::theme::HULL_SPINNER_INLINE_SIZE,
+                                theme,
+                                true,
+                            ))
                     })
                     .child(notice)
                     .into_any_element(),
