@@ -7,10 +7,6 @@ use std::{
 };
 use tokio::time::{sleep, timeout};
 
-async fn create_controlled_seat(runtime: &Runtime, project: ProjectId, seat: SeatId, task: TaskId) {
-    create_project_and_task(runtime, project, seat, task).await;
-}
-
 async fn wait_for_stop_hook(ready: &std::path::Path) {
     timeout(Duration::from_secs(5), async {
         while !ready.exists() {
@@ -53,7 +49,7 @@ async fn stop_hook_preserves_human_control_lease() {
     let seat = SeatId::new();
     let task = TaskId::new();
     let run = RunId::new();
-    create_controlled_seat(&runtime, project, seat, task).await;
+    create_project_and_task(&runtime, project, seat, task).await;
     let generation = {
         let runtime = runtime.clone();
         tokio::spawn(async move {
