@@ -2,7 +2,7 @@ use super::{
     AcquireSeatControlInput, CommandId, OptionalExtension, ReleaseSeatControlInput,
     RequestSeatControlInput, SeatControlOutcome, SeatControlReason, SeatControlSessionRow,
     SeatControlStatus, Store, StoreError, TransactionBehavior, append_control_event,
-    current_control_revision, ensure_delivery_paused, parse_id, replay_receipt, save_receipt,
+    current_control_revision, ensure_delivery_paused, parse_id,
     store_quiescence_blocker, validate_project_seat,
 };
 use rusqlite::params;
@@ -10,9 +10,8 @@ use rusqlite::params;
 impl Store {
     /// Persists the delivery guard before a Runtime takeover checks for quiescence.
     ///
-    /// The operation is replay-first and atomically changes the desired policy to `Paused` while
-    /// recording a pending request. It does not grant human control or imply that active work has
-    /// drained.
+    /// The operation atomically changes the desired policy to `Paused` while recording a pending
+    /// request. It does not grant human control or imply that active work has drained.
     ///
     /// # Errors
     /// Returns an error if the seat or control revision is stale, or the database cannot persist
@@ -24,9 +23,6 @@ impl Store {
     ) -> Result<super::CommitReceipt, StoreError> {
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, command_id)? {
-                return Ok(receipt);
-            }
             validate_project_seat(&transaction, input.project, input.seat)?;
             let revision = current_control_revision(&transaction, input.project, input.seat)?;
             if revision != input.expected_control_revision {
@@ -78,7 +74,6 @@ impl Store {
                 None,
                 input.actor,
             )?;
-            save_receipt(&transaction, command_id, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
@@ -91,13 +86,13 @@ impl Store {
     /// # Errors
     /// Returns an error if the request or control revision is
     /// stale, durable project work blocks the requested quiescent acquisition, or the database
-    /// cannot persist the outcome and receipt atomically.
+    /// cannot persist the outcome and event atomically.
     // Keep the established owned command-input API.
-    // The quiescence check, revision CAS, event, and receipt form one atomic transition.
+    // The quiescence check, revision CAS, and event form one atomic transition.
     #[allow(
         clippy::needless_pass_by_value,
         clippy::too_many_lines,
-        reason = "This established API consumes the owned input and keeps quiescence validation, revision CAS, event, and receipt atomic."
+        reason = "This established API consumes the owned input and keeps quiescence validation, revision CAS, and event atomic."
     )]
     pub fn acquire_seat_control(
         &self,
@@ -107,9 +102,6 @@ impl Store {
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             validate_project_seat(&transaction, input.project, input.seat)?;
-            if let Some(status) = replay_receipt::<SeatControlStatus>(&transaction, command_id)? {
-                return Ok(status);
-            }
             let row: Option<(String, i64, String, String, String)> = transaction
                 .query_row(
                     "SELECT request_id,control_revision,holder,actor_json,outcome FROM seat_control_sessions WHERE project_id=?1 AND seat_id=?2",
@@ -210,11 +202,6 @@ impl Store {
                 control_revision: next_revision,
                 reason,
             };
-            save_receipt(
-                &transaction,
-                command_id,
-                &status,
-            )?;
             transaction.commit()?;
             Ok(status)
         })
@@ -226,11 +213,11 @@ impl Store {
     /// Returns an error if durable project work blocks handback, the seat, request, actor, or
     /// control revision is stale, or persistence fails.
     // Keep the established owned command-input API.
-    // Admission reopening, event, and receipt form one atomic transition.
+    // Admission reopening and its event form one atomic transition.
     #[allow(
         clippy::needless_pass_by_value,
         clippy::too_many_lines,
-        reason = "The owned release command combines admission reopening, event, and receipt in one atomic transition."
+        reason = "The owned release command combines admission reopening and its event in one atomic transition."
     )]
     pub fn release_seat_control(
         &self,
@@ -240,9 +227,6 @@ impl Store {
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             validate_project_seat(&transaction, input.project, input.seat)?;
-            if let Some(status) = replay_receipt::<SeatControlStatus>(&transaction, command_id)? {
-                return Ok(status);
-            }
             if crate::startup_snapshot::project_has_recovery_blockers(
                 &transaction,
                 input.project,
@@ -311,11 +295,6 @@ impl Store {
                 control_revision: next_revision,
                 reason: None,
             };
-            save_receipt(
-                &transaction,
-                command_id,
-                &status,
-            )?;
             transaction.commit()?;
             Ok(status)
         })
