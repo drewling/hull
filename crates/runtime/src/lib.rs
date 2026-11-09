@@ -146,9 +146,9 @@ pub use seat_credentials::{
 };
 pub use seat_model::{SeatModelRouteStatus, SeatModelSelectionView, SeatModelUnavailableReason};
 pub use seat_view::{
-    ControlLease, DeliverSeatMessageInput, EnsureNativeSeatForStart, SeatControlAcquisition,
-    SeatMessageDelivery, SeatMessageExecution, SeatTranscriptRun, TranscriptContentPage,
-    TranscriptMessageBlock, transcript_blocks_without_repeated_hook_configuration_diagnostics,
+    DeliverSeatMessageInput, EnsureNativeSeatForStart, SeatMessageDelivery, SeatMessageExecution,
+    SeatTranscriptRun, TranscriptContentPage, TranscriptMessageBlock,
+    transcript_blocks_without_repeated_hook_configuration_diagnostics,
 };
 pub use tool_activity::{
     ToolActivityPhase, ToolActivitySnapshot, ToolActivitySubscription, ToolCallActivityEvent,
@@ -430,8 +430,6 @@ struct RuntimeInner {
     store_workers: Arc<store_workers::StoreWorkerPool>,
     active: Mutex<HashMap<RunId, ActiveRun>>,
     queued_seat_messages: Mutex<HashMap<SeatControlKey, QueuedSeatMessages>>,
-    runtime_epoch: CommandId,
-    issued_control_leases: Mutex<HashMap<CommandId, crate::seat_view::ControlLease>>,
     seat_control_observations: Mutex<HashMap<SeatControlKey, SeatControlObservation>>,
     reservations: Mutex<HashSet<RunId>>,
     user_model_rewrites: Mutex<HashSet<(UserModelId, ProjectId)>>,
