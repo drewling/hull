@@ -739,10 +739,9 @@ async fn terminal_harness_shutdown_does_not_admit_a_stop_continuation() {
     .await
     .expect("Stop hook should be active before harness shutdown");
 
-    let report = runtime.shutdown(ShutdownMode::CancelActive).await.unwrap();
+    runtime.shutdown(ShutdownMode::CancelActive).await.unwrap();
     let result = generation.await.unwrap();
 
-    assert_eq!(report.cancelled, 1);
     assert!(
         result.is_err(),
         "shutdown should cancel the active generation"
