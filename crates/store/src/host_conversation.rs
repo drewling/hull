@@ -112,26 +112,24 @@ impl Store {
     ) -> Result<(HostConversationTurn, bool), StoreError> {
         let user_text = validate_text(user_text)?;
         self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(turn) = load_turn(&transaction, command_id)? {
-                if turn.user_text != user_text {
-                    return Err(StoreError::CommandPayloadConflict);
-                }
-                transaction.commit()?;
-                return Ok((turn, false));
-            }
-            transaction.execute(
+            let inserted = connection.execute(
                 "INSERT INTO host_conversation_turns
                     (command_id,user_text,state,created_at)
-                 VALUES (?1,?2,'pending',?3)",
+                 VALUES (?1,?2,'pending',?3)
+                 ON CONFLICT(command_id) DO NOTHING",
                 params![
                     command_id.to_string(),
                     user_text,
                     chrono::Utc::now().to_rfc3339(),
                 ],
-            )?;
-            transaction.commit()?;
+            )? == 1;
+            if !inserted {
+                let turn = load_turn(connection, command_id)?.ok_or(StoreError::MalformedRecord)?;
+                if turn.user_text != user_text {
+                    return Err(StoreError::CommandPayloadConflict);
+                }
+                return Ok((turn, false));
+            }
             Ok((
                 HostConversationTurn {
                     command_id,
