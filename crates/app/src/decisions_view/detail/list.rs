@@ -180,7 +180,10 @@ impl DecisionsView {
                         .py_2()
                         .text_size(px(META_SIZE))
                         .text_color(theme.text_muted)
-                        .child(inbox_keyboard_hint(self, cx)),
+                        .child(inbox_keyboard_hint_for(
+                            cx.try_global::<crate::keymap::KeymapState>(),
+                            self.can_retry_selected(),
+                        )),
                 );
             }
         }

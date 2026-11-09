@@ -12,7 +12,7 @@ Synchronous SQLite authority for operational state. Start at [src/lib.rs](src/li
 | Transcript artifact commits and sequence queries | [transcript.rs](src/transcript.rs) |
 | Lifecycle and roster | [lifecycle.rs](src/lifecycle.rs), [seat_view.rs](src/seat_view.rs) |
 | Atomic project-file writes, mutation snapshots and undo | [project_paths.rs](src/project_paths.rs), [project_mutation.rs](src/project_mutation.rs) |
-| Fresh Store schema and version guard | [current_schema.sql](src/current_schema.sql), initialized by [persistence.rs](src/persistence.rs), which rejects older nonzero schema versions |
+| Fresh Store schema and version guard | [current_schema.sql](src/current_schema.sql), initialized by [persistence.rs](src/persistence.rs). A mismatched, identifiable Hull database in its data directory is reset; an unrecognized database is rejected. There are no alpha migrations. |
 | Decisions, routines and todos | [decision.rs](src/decision.rs), [routine.rs](src/routine.rs), [todo.rs](src/todo.rs) |
 | Return briefing query and event projection | [briefing.rs](src/briefing.rs), [briefing/projection.rs](src/briefing/projection.rs) |
 | Immutable routine occurrence inputs and replay hashes | [routine/occurrence_input.rs](src/routine/occurrence_input.rs) |
