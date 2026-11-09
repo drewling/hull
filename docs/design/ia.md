@@ -51,10 +51,6 @@ Data: project name, folder and roster count come from `project_roster`; cost and
 
 Keyboard: See [Project Home](screens/project-home.md) for focus and row navigation. Cmd-N opens New work for this project; Escape returns focus to the sidebar.
 
-## Conversational voice (future, not in current delivery)
-
-Conversational voice is intended as a mode of the same Hull conversation, not a new agent. The transcript remains the record, with clear listening, thinking and speaking states and visible stop and mute controls. It needs its own screen spec before implementation. The current Hull chat has no microphone control.
-
 ## Cut
 
 - Pods as the top level of the sidebar. Pods sit inside a project, under it.

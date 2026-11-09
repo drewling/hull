@@ -326,7 +326,7 @@ mod tests {
         let (new_attempt, new_session, new_target) = window.update(|window, cx| {
             view.update(cx, |view, cx| {
                 view.load_task = None;
-                let (mut snapshot, _) = crate::decisions::tests::fixture();
+                let (mut snapshot, _) = crate::decisions::test_support::fixture();
                 snapshot.request.scope =
                     hull_core::Scope::new(project, None, None).expect("project scope");
                 let decision = snapshot.request.id;
