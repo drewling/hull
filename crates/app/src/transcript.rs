@@ -67,8 +67,6 @@ pub(crate) struct TranscriptView {
     history_reload_pending: bool,
     list: ListState,
     load_task: Option<Task<()>>,
-    slow_load_task: Option<Task<()>>,
-    slow_load_state: SlowLoadState,
     request_generation: u64,
     error: Option<&'static str>,
     copied_target: Option<TranscriptCopyTarget>,
@@ -112,13 +110,6 @@ enum OlderRunLoadState {
     Loading(RunId),
     Pending,
     Retry,
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-enum SlowLoadState {
-    #[default]
-    Hidden,
-    Visible,
 }
 
 #[derive(Clone)]
@@ -480,8 +471,6 @@ impl TranscriptView {
             history_reload_pending: false,
             list: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW)),
             load_task: None,
-            slow_load_task: None,
-            slow_load_state: SlowLoadState::Hidden,
             request_generation: 0,
             error: (!selection_matches)
                 .then_some("Selected seat data does not match this transcript."),
@@ -542,7 +531,6 @@ impl TranscriptView {
 
         self.request_generation = self.request_generation.wrapping_add(1);
         self.load_task = None;
-        self.clear_slow_load();
         self.copied_target = None;
         self.copy_task = None;
         self.copy_generation = self.copy_generation.wrapping_add(1);
@@ -640,7 +628,6 @@ impl TranscriptView {
     ) {
         self.request_generation = self.request_generation.wrapping_add(1);
         self.load_task = None;
-        self.clear_slow_load();
         self.run = Some(started.run);
         self.history_lookup_allowed = true;
         self.older_run_load_state = OlderRunLoadState::Idle;
