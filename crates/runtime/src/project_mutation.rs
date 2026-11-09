@@ -221,18 +221,3 @@ impl Runtime {
             .await;
     }
 }
-
-pub(crate) fn project_write_outcome(result: &ProjectMutationWriteResult) -> hull_core::ToolOutcome {
-    hull_core::ToolOutcome::Success {
-        content: vec![hull_core::ContentBlock::Text {
-            text: if result.undo_unavailable {
-                format!(
-                    "installed {} {}; undo is unavailable for this tool round because a complete before-image was not retained",
-                    result.path, result.new_hash
-                )
-            } else {
-                format!("installed {} {}", result.path, result.new_hash)
-            },
-        }],
-    }
-}
