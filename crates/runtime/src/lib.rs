@@ -212,8 +212,6 @@ use hull_mcp::{McpError, McpSession};
 use hull_providers::{
     PRICE_CATALOG_REVISION, ProviderEffort, ProviderRateLimitWindow, calculate_usage_cost,
 };
-#[cfg(test)]
-use hull_store::HumanControlLease;
 use hull_store::{SnapshotWithCursor, StartupSnapshot, WakeState, WakeStopReason};
 use project_mutation::ProjectMutationContext;
 use project_shell::project_shell_environment;

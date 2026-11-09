@@ -383,6 +383,8 @@ fn scheduled_work_stays_linked_and_held_under_pending_or_acquired_seat_control()
 
         let now = Timestamp::now();
         let due = item.definition.next_due.unwrap();
+        let scheduled_for = due.resolved_at.unwrap();
+        let nominal = due.nominal.clone();
         let task = TaskId::new();
         let obligation = QueueItemId::new();
         let wake = WakeId::new();
@@ -396,12 +398,12 @@ fn scheduled_work_stays_linked_and_held_under_pending_or_acquired_seat_control()
                 scheduled_at: now,
                 occurrence: Occurrence {
                     id: OccurrenceId::new(),
-                    key: OccurrenceKey::Scheduled(due.nominal.clone()),
+                    key: OccurrenceKey::Scheduled(nominal),
                     routine: fixture.input.routine,
                     routine_revision: RoutineRevision::FIRST,
                     timing: OccurrenceTiming::Scheduled {
                         resolution: hull_core::OccurrenceResolution::Resolved {
-                            scheduled_for: due.resolved_at.unwrap(),
+                            scheduled_for,
                             offset_seconds: 0,
                         },
                     },
