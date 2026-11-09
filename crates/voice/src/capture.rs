@@ -2,7 +2,7 @@
 //!
 //! Creating a [`CaptureSession`] is the only operation that opens an input stream.
 //! Call it only from a user-initiated recording action. Samples remain in a bounded
-//! in-memory ring buffer and are discarded when the session is cancelled or dropped.
+//! in-memory ring buffer and are discarded when the session is dropped.
 
 use std::{
     fmt,
@@ -33,7 +33,7 @@ const MAX_CHANNELS: u16 = 8;
 /// Explicit resource limit selected by the capture caller before opening the microphone.
 ///
 /// The capture buffer is sized for this duration. A caller can stop sooner with
-/// [`CaptureSession::stop`] or discard the recording with [`CaptureSession::cancel`].
+/// [`CaptureSession::stop`] or drop the session to discard the recording.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CaptureOptions {
     max_duration: Duration,
@@ -288,9 +288,6 @@ impl CaptureSession {
             reached_duration_limit: self.limit_reached.load(Ordering::Acquire),
         })
     }
-
-    /// Cancels capture and discards all buffered audio.
-    pub fn cancel(self) {}
 
     fn stop_stream(&mut self) -> Result<(), CaptureError> {
         self.stop_requested.store(true, Ordering::Release);
