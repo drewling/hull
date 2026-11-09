@@ -410,7 +410,6 @@ fn late_stream_completion_after_send_error_preserves_newer_draft_and_sets_unread
                 1,
                 HostConversationStreamEvent {
                     command_id: command,
-                    sequence: 1,
                     update: hull_runtime::HostConversationStreamUpdate::TurnSettled(
                         HostConversationTurn {
                             command_id: command,

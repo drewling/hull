@@ -161,15 +161,13 @@ impl Runtime {
             return Ok(HostConversationSubmission { turn, admitted_new });
         }
 
-        let mut sequence = 0;
         let result = self
-            .run_admitted_host_conversation_turn(command_id, text, cancellation, &mut sequence)
+            .run_admitted_host_conversation_turn(command_id, text, cancellation)
             .await;
         match result {
             Ok(turn) => {
                 self.publish_host_conversation_update(
                     command_id,
-                    &mut sequence,
                     HostConversationStreamUpdate::TurnSettled(turn.clone()),
                 );
                 Ok(HostConversationSubmission { turn, admitted_new })
@@ -177,7 +175,6 @@ impl Runtime {
             Err(error) => {
                 self.publish_host_conversation_update(
                     command_id,
-                    &mut sequence,
                     HostConversationStreamUpdate::ReconcileRequired,
                 );
                 Err(error)
@@ -190,7 +187,6 @@ impl Runtime {
         command_id: CommandId,
         text: String,
         cancellation: CancellationToken,
-        sequence: &mut u64,
     ) -> Result<HostConversationTurn, RuntimeError> {
         let registry = self.route_registry_snapshot()?;
         let resolved = registry.host_settings.as_ref().and_then(|settings| {
@@ -264,15 +260,9 @@ impl Runtime {
         }) else {
             return mark_uncertain_and_load(self, command_id).await;
         };
-        let Some(response) = completed_host_response(
-            stream,
-            &cancellation,
-            self,
-            command_id,
-            sequence,
-            supports_delegation,
-        )
-        .await
+        let Some(response) =
+            completed_host_response(stream, &cancellation, self, command_id, supports_delegation)
+                .await
         else {
             return mark_uncertain_and_load(self, command_id).await;
         };
@@ -478,7 +468,6 @@ async fn completed_host_response(
     cancellation: &CancellationToken,
     runtime: &Runtime,
     command_id: CommandId,
-    sequence: &mut u64,
     supports_delegation: bool,
 ) -> Option<HostProviderResponse> {
     let mut response = String::new();
@@ -566,7 +555,7 @@ async fn completed_host_response(
             Ok(ProviderEvent::Completed) => {
                 let completed = completed_host_provider_response(response, tool_call)?;
                 if !supports_delegation {
-                    publish_no_tool_text_response(runtime, command_id, sequence, &completed);
+                    publish_no_tool_text_response(runtime, command_id, &completed);
                 }
                 return Some(completed);
             }
@@ -581,7 +570,6 @@ async fn completed_host_response(
 fn publish_no_tool_text_response(
     runtime: &Runtime,
     command_id: CommandId,
-    sequence: &mut u64,
     response: &HostProviderResponse,
 ) {
     let HostProviderResponse::Text(text) = response else {
@@ -591,7 +579,6 @@ fn publish_no_tool_text_response(
     if !safe_text.is_empty() {
         runtime.publish_host_conversation_update(
             command_id,
-            sequence,
             HostConversationStreamUpdate::TextDelta(safe_text.to_owned()),
         );
     }
