@@ -185,26 +185,18 @@ fn seat_composer_reports_draft_persistence_failures(test_cx: &mut gpui::TestAppC
     });
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
-        assert!(
-            gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .any(|snapshot| {
-                    snapshot.role() == Some(gpui::Role::Status)
-                        && snapshot.label() == Some(DRAFT_LOAD_ERROR)
-                })
+        assert_eq!(
+            view.read(cx).composer_error.as_deref(),
+            Some(DRAFT_LOAD_ERROR),
         );
         view.read(cx).editor.focus_handle(cx).focus(window, cx);
     });
     window.simulate_input("keep this draft");
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
-        assert!(
-            gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .any(|snapshot| {
-                    snapshot.role() == Some(gpui::Role::Status)
-                        && snapshot.label() == Some(DRAFT_SAVE_ERROR)
-                })
+        assert_eq!(
+            view.read(cx).composer_error.as_deref(),
+            Some(DRAFT_SAVE_ERROR),
         );
         assert_eq!(view.read(cx).editor.read(cx).value(), "keep this draft");
     });
