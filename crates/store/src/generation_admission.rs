@@ -1,8 +1,8 @@
 use super::{
     Actor, AggregateId, ArtifactRef, AttemptId, CommandId, CommitReceipt, DomainEvent, Message,
     ProjectId, RunContext, RunId, RunState, Scope, SeatId, SourceRevision, Store, StoreError,
-    TaskId, Timestamp, TransactionBehavior, WakeId, append_event, current_human_control_revision,
-    params, parse_id, routine, seat_view,
+    TaskId, Timestamp, TransactionBehavior, WakeId, append_event, params, parse_id, routine,
+    seat_view,
 };
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
@@ -79,8 +79,6 @@ impl Store {
             task,
             owner,
         )?;
-        let human_control_revision =
-            current_human_control_revision(&transaction, scope.project(), owner)?;
         if let Some(wake) = wake {
             seat_view::ensure_project_active(&transaction, scope.project())?;
             let wake_row: Option<(String, String, String)> = transaction
@@ -154,7 +152,7 @@ impl Store {
 
         let context = RunContext::new(run, task, *scope, owner, sources);
         transaction.execute(
-            "INSERT INTO runs(id,project_id,task_id,context_json,state,owner_seat,source_queue_item_id,human_control_revision) VALUES(?1,?2,?3,?4,'running',?5,?6,?7)",
+            "INSERT INTO runs(id,project_id,task_id,context_json,state,owner_seat,source_queue_item_id) VALUES(?1,?2,?3,?4,'running',?5,?6)",
             params![
                 run.to_string(),
                 scope.project().to_string(),
@@ -162,7 +160,6 @@ impl Store {
                 serde_json::to_string(&context)?,
                 owner.to_string(),
                 source_queue_item.map(|item| item.to_string()),
-                i64::try_from(human_control_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
             ],
         )?;
         routine::occurrence_started(&transaction, scope.project(), task, run, Timestamp::now())?;

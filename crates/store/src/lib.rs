@@ -28,7 +28,6 @@ mod events;
 mod execution;
 mod generation_admission;
 mod host_conversation;
-mod human_control;
 mod lifecycle;
 mod manual_context_compaction;
 mod mission_usage;
@@ -83,7 +82,6 @@ pub use host_conversation::{
     HostConversationDraft, HostConversationTurn, HostConversationTurnState,
     MAX_HOST_CONVERSATION_TEXT_BYTES,
 };
-pub(crate) use human_control::current_human_control_revision;
 pub(crate) use lifecycle::parse_seat_lifecycle_state;
 pub use manual_context_compaction::{ChatHistorySource, ManualCompactionSource};
 /// Complete project-scoped Active-work candidates and their durable read cursor.
@@ -157,7 +155,7 @@ pub use work_outcome::{MAX_WORK_OUTCOME_BYTES, MAX_WORK_OUTCOME_EVIDENCE_REFS};
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 64;
+pub const CURRENT_SCHEMA_VERSION: i64 = 65;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);

@@ -325,9 +325,6 @@ impl InboxState {
     pub fn undo_snooze(&mut self, id: DecisionId) -> bool {
         self.snoozed.remove(&id)
     }
-    pub fn displayed_waiting_count(&self, count: usize) -> usize {
-        count.saturating_sub(self.snoozed.len())
-    }
     pub fn apply_load_metadata(
         &mut self,
         request: CommandId,
