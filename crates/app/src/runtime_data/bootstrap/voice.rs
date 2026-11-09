@@ -11,12 +11,6 @@ pub(crate) enum VoiceTaskError {
     Operation(VoiceOperationError),
 }
 
-impl VoiceTaskError {
-    pub(crate) fn is_simulated_preview(&self) -> bool {
-        matches!(self, Self::SimulatedPreview)
-    }
-}
-
 impl RuntimeProjectData {
     pub(crate) async fn voice_model_assets_present(&self) -> Result<bool, VoiceTaskError> {
         let runtime = self.runtime.clone();

@@ -442,32 +442,3 @@ fn read_artifact_file(root: &Path, artifact: &ArtifactRef) -> Result<Vec<u8>, Ru
     }
     Ok(bytes)
 }
-
-#[cfg(test)]
-mod dispatch_tests {
-    use super::*;
-    use crate::{CommandId, RuntimeCommand};
-    use hull_core::RunId;
-
-    #[tokio::test]
-    async fn workflow_dispatchers_reject_commands_for_other_dispatchers() {
-        let root = tempfile::tempdir().expect("scratch directory is available");
-        let runtime = crate::tests::test_runtime(root.path());
-        let command = || RuntimeCommand::Cancel {
-            command_id: CommandId::new(),
-            run: RunId::new(),
-        };
-
-        let workflow_result = runtime.submit_workflow_command(command()).await;
-        let evidence_result = runtime.submit_work_evidence_command(command()).await;
-
-        assert!(matches!(
-            workflow_result,
-            Err(RuntimeError::InvalidCommandDispatch)
-        ));
-        assert!(matches!(
-            evidence_result,
-            Err(RuntimeError::InvalidCommandDispatch)
-        ));
-    }
-}

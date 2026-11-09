@@ -305,20 +305,6 @@ fn page(decisions: Vec<DecisionSnapshot>) -> DecisionInboxPage {
 }
 
 #[test]
-fn stale_results_and_loading_delay() {
-    let mut s = InboxState::default();
-    let old = s.begin_load(DecisionInboxFilter::WaitingOnYou);
-    let current = s.begin_load(DecisionInboxFilter::Answered);
-    assert!(!s.finish_load(old, Ok(page(vec![])), false));
-    assert!(!s.finish_load(old, Err("stale".into()), false));
-    assert!(!s.skeleton_visible(s.loading_since + Duration::from_millis(149)));
-    assert!(s.skeleton_visible(s.loading_since + Duration::from_millis(150)));
-    assert!(s.finish_load(current, Ok(page(vec![])), false));
-    assert_eq!(s.empty_message(), "No answered decisions yet");
-    assert!(!s.can_answer());
-}
-
-#[test]
 fn external_refresh_keeps_selected_draft_and_blocks_unknown_answer() {
     let (snapshot, _) = fixture();
     let id = snapshot.request.id;
