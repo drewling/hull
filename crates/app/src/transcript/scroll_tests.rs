@@ -174,6 +174,17 @@ fn compaction_summary_styles_standalone_and_markdown_headings() {
             CompactionSummaryPart::Body("Prior work.".to_owned()),
         ])
     );
+    assert_eq!(
+        compaction_summary_parts(
+            "Objective\nKeep the current task.\n\nDecisions\n- Preserve saved text.\n\nDone\n"
+        ),
+        Some(vec![
+            CompactionSummaryPart::Heading("Objective".to_owned()),
+            CompactionSummaryPart::Body("Keep the current task.".to_owned()),
+            CompactionSummaryPart::Heading("Decisions".to_owned()),
+            CompactionSummaryPart::ListItem("Preserve saved text.".to_owned()),
+        ])
+    );
     assert_eq!(compaction_summary_parts("# Context\nPrior work."), None);
     assert_eq!(
         compaction_summary_parts("## Objective\nKeep going.\n# Context\nPrior work."),
@@ -261,35 +272,6 @@ fn structured_summary_scope_label_does_not_change_saved_text() {
 
     assert_eq!(display.scope_label, "Summary up to this checkpoint");
     assert_eq!(stored_display_text, stored_text);
-}
-
-#[test]
-fn compaction_summary_hides_empty_done_heading_without_changing_saved_text() {
-    let stored_text =
-        "Objective\nKeep the current task.\n\nDecisions\n- Preserve saved text.\n\nDone\n";
-    let summary = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: stored_text.to_owned(),
-        }],
-    )
-    .with_covered_up_to(MessageId::new());
-
-    assert_eq!(
-        compaction_summary_display_text(&summary, true),
-        Some(stored_text.to_owned())
-    );
-    assert_eq!(message_text(&summary), stored_text);
-    assert_eq!(
-        compaction_summary_parts(stored_text),
-        Some(vec![
-            CompactionSummaryPart::Heading("Objective".to_owned()),
-            CompactionSummaryPart::Body("Keep the current task.".to_owned()),
-            CompactionSummaryPart::Heading("Decisions".to_owned()),
-            CompactionSummaryPart::ListItem("Preserve saved text.".to_owned()),
-        ])
-    );
 }
 
 #[test]
