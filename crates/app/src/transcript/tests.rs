@@ -8,7 +8,7 @@ use super::presentation::{
     transcript_truncation_notice,
 };
 use super::{
-    CompactionDivider, ProvisionalOutputEvent, TranscriptRow, TranscriptRowKind, TranscriptView,
+    CompactionDivider, ProvisionalOutputEvent, TranscriptRow, TranscriptRowKind,
     append_provisional_output, apply_activity_attempt_change, compaction_divider,
     is_duplicate_compaction_divider, merge_run_descriptor, run_metadata_with_authored_message,
     transcript_blocks_without_repeated_hook_configuration_diagnostics, transcript_hook_call_ids,
@@ -20,10 +20,6 @@ use hull_core::{
     ToolOutcome, ToolResult,
 };
 use hull_runtime::{SeatTranscriptRun, TranscriptMessageBlock};
-
-pub(crate) fn has_load_error(view: &TranscriptView) -> bool {
-    view.error.is_some()
-}
 
 fn transcript_block(sequence: u64, text: &str) -> TranscriptMessageBlock {
     TranscriptMessageBlock {
