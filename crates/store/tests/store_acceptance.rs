@@ -85,6 +85,25 @@ fn project_list_snapshot_reflects_cross_project_updates() {
     assert_eq!(changes.changed_projects, vec![third]);
     assert_eq!(changes.changed_seat_name_projects, vec![first]);
     assert!(changes.has_more);
+    let fourth = ProjectId::new();
+    store
+        .create_project(CommandId::new(), fourth, "Beyond captured horizon")
+        .unwrap();
+    let second_page = store
+        .project_list_changes_through(changes.next_cursor, changes.high_water, 2)
+        .unwrap();
+    assert_eq!(second_page.changed_projects, vec![second, first]);
+    assert!(second_page.has_more);
+    let final_page = store
+        .project_list_changes_through(second_page.next_cursor, changes.high_water, 2)
+        .unwrap();
+    assert_eq!(final_page.changed_projects, vec![second]);
+    assert!(!final_page.has_more);
+    assert_eq!(final_page.next_cursor, changes.high_water);
+    let later_page = store
+        .project_list_changes_after(final_page.next_cursor, 2)
+        .unwrap();
+    assert_eq!(later_page.changed_projects, vec![fourth]);
 
     let current = store.project_list_snapshot(0, 10).unwrap();
     let project_named = |id| {
