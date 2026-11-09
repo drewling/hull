@@ -55,10 +55,9 @@ pub(crate) struct HookHandler {
     pub(crate) timeout: Duration,
 }
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct HookSource {
     label: &'static str,
-    path: PathBuf,
 }
 
 impl HookSource {
@@ -86,33 +85,28 @@ pub(crate) struct HookConfigPaths {
 }
 
 pub(crate) fn load_hook_config(user_data_dir: &Path, project_root: &Path) -> HookConfig {
-    let mut files = vec![HookSource {
-        label: "user hooks.json",
-        path: user_data_dir.join("hooks.json"),
-    }];
+    let mut files = vec![("user hooks.json", user_data_dir.join("hooks.json"))];
     if let Some(home) = std::env::var_os("HOME") {
-        files.push(HookSource {
-            label: "user .claude/settings.json",
-            path: PathBuf::from(home).join(".claude/settings.json"),
-        });
+        files.push((
+            "user .claude/settings.json",
+            PathBuf::from(home).join(".claude/settings.json"),
+        ));
     }
-    files.push(HookSource {
-        label: "project hooks.json",
-        path: project_root.join("hooks.json"),
-    });
-    files.push(HookSource {
-        label: "project .claude/settings.json",
-        path: project_root.join(".claude/settings.json"),
-    });
+    files.push(("project hooks.json", project_root.join("hooks.json")));
+    files.push((
+        "project .claude/settings.json",
+        project_root.join(".claude/settings.json"),
+    ));
 
     load_hook_files(files)
 }
 
-fn load_hook_files(files: Vec<HookSource>) -> HookConfig {
+fn load_hook_files(files: Vec<(&'static str, PathBuf)>) -> HookConfig {
     let mut config = HookConfig::default();
     let mut seen = HashSet::new();
-    for source in files {
-        let contents = match fs::read(&source.path) {
+    for (label, path) in files {
+        let source = HookSource { label };
+        let contents = match fs::read(&path) {
             Ok(contents) => contents,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(_) => {
@@ -143,7 +137,7 @@ fn append_hook_value(
 ) {
     let Some(hooks) = parsed.get("hooks").and_then(Value::as_object) else {
         config.diagnostics.push(HookDiagnostic {
-            source: source.clone(),
+            source: *source,
             message: "hook configuration must contain a hooks object",
         });
         return;
@@ -252,7 +246,7 @@ fn append_handler(
         event,
         matcher,
         command: command.to_owned(),
-        source: source.clone(),
+        source: *source,
         order,
         timeout,
     });
@@ -260,7 +254,7 @@ fn append_handler(
 
 fn push_diagnostic(config: &mut HookConfig, source: &HookSource, message: &'static str) {
     config.diagnostics.push(HookDiagnostic {
-        source: source.clone(),
+        source: *source,
         message,
     });
 }
@@ -599,7 +593,7 @@ pub fn session_start_context_display_copy(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        BeforeDispatchDecision, DEFAULT_HOOK_TIMEOUT, HookEvent, HookSource, load_hook_files,
+        BeforeDispatchDecision, DEFAULT_HOOK_TIMEOUT, HookEvent, load_hook_files,
         post_tool_use_feedback, pre_tool_use_decision, redact_hook_outcome, redact_sensitive_text,
         session_start_context, stop_decision, user_prompt_submit_decision,
     };
@@ -622,14 +616,8 @@ mod tests {
         )
         .unwrap();
         let config = load_hook_files(vec![
-            HookSource {
-                label: "user hooks.json",
-                path: user_path,
-            },
-            HookSource {
-                label: "project hooks.json",
-                path: project_path,
-            },
+            ("user hooks.json", user_path),
+            ("project hooks.json", project_path),
         ]);
 
         assert_eq!(config.handlers.len(), 2);
@@ -667,14 +655,8 @@ mod tests {
         )
         .unwrap();
         let config = load_hook_files(vec![
-            HookSource {
-                label: "user hooks.json",
-                path: malformed,
-            },
-            HookSource {
-                label: "project hooks.json",
-                path: valid,
-            },
+            ("user hooks.json", malformed),
+            ("project hooks.json", valid),
         ]);
 
         assert_eq!(config.handlers.len(), 1);
