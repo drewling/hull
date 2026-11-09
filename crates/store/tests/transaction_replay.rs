@@ -394,7 +394,7 @@ fn generate_admission_returns_its_run_and_attempt() {
             attempt,
             task,
             &scope,
-            vec![source.clone()],
+            vec![source],
             owner,
             hull_store::GenerateAdmissionOptions::default(),
         )
