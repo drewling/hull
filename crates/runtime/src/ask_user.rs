@@ -191,11 +191,19 @@ impl RuntimeTool for AskUserTool {
                 ));
             };
             let run = context.run.run;
-            let Ok(run_artifacts) =
-                load_run_artifacts_for_run(store_workers.clone(), store.clone(), run).await
+            let Ok(records) = store_workers
+                .call(store.clone(), move |store| {
+                    store.transcripts_for_run(run).map_err(RuntimeError::Store)
+                })
+                .await
             else {
                 return Ok(unknown_outcome());
             };
+            let messages = records
+                .into_iter()
+                .map(|record| record.message)
+                .collect::<Vec<_>>();
+            let run_artifacts = crate::transcript_artifacts::image_artifacts(&messages);
             let Ok(request) =
                 build_decision_request(&context, call.id(), arguments, &run_artifacts)
             else {
@@ -381,24 +389,6 @@ fn build_decision_request(
     Ok(request)
 }
 
-async fn load_run_artifacts_for_run(
-    store_workers: Arc<crate::store_workers::StoreWorkerPool>,
-    store: Arc<Mutex<Option<Store>>>,
-    run: hull_core::RunId,
-) -> Result<Vec<ArtifactRef>, ()> {
-    let records = store_workers
-        .call(store, move |store| {
-            store.transcripts_for_run(run).map_err(RuntimeError::Store)
-        })
-        .await
-        .map_err(|_| ())?;
-    let messages = records
-        .into_iter()
-        .map(|record| record.message)
-        .collect::<Vec<_>>();
-    Ok(crate::transcript_artifacts::image_artifacts(&messages))
-}
-
 fn store_error(error: &StoreError) -> ToolOutcome {
     if error.is_kind(&StoreError::StaleFence)
         || error.is_kind(&StoreError::WrongOwner)
@@ -435,6 +425,3 @@ fn unknown_outcome() -> ToolOutcome {
         "The Inbox outcome is unknown. Check the Inbox before retrying this ask.",
     )
 }
-
-#[cfg(test)]
-mod tests;

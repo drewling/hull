@@ -1,14 +1,9 @@
-use super::presentation::{
-    editor_frequency_label, local_zone_label, one_off_last_run_display, recurrence_zone_name,
-};
+use super::presentation::{editor_frequency_label, recurrence_zone_name};
 use super::{
-    EditorKeyAction, FrequencyChange, RoutinePagingState, append_zone_label,
-    command_submission_allowed, edited_recurring_recurrence, last_run_display, parse_clock,
-    run_now_blocked_reason, short_zone_label, unchanged_one_off,
+    FrequencyChange, RoutinePagingState, command_submission_allowed, edited_recurring_recurrence,
+    parse_clock, run_now_blocked_reason, unchanged_one_off,
 };
-use chrono::{DateTime, FixedOffset};
-use gpui::{AppContext as _, FocusHandle, Focusable as _, IntoElement, Render, div, prelude::*};
-use gpui_component::input::{Textarea, TextareaState};
+use gpui::AppContext as _;
 use hull_core::{Recurrence, Timestamp};
 
 fn wait_for_routine_view_idle(
@@ -275,10 +270,7 @@ fn later_routine_page_loads_after_the_initial_page(test_cx: &mut gpui::TestAppCo
         std::time::Duration::from_secs(90),
         "initial page",
     );
-
-    window.update(|_, cx| {
-        view.update(cx, super::RoutinesView::load_more_routines);
-    });
+    window.update(|_, cx| view.update(cx, super::RoutinesView::load_more_routines));
     wait_for_routine_rows(
         &executor,
         window,
@@ -721,79 +713,6 @@ fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui::Test
     assert!(window.update(|_, cx| view.read(cx).editor_open));
 }
 
-struct FocusHarness {
-    group: FocusHandle,
-    name: FocusHandle,
-    instruction: gpui::Entity<TextareaState>,
-    instruction_focus: FocusHandle,
-    frequency: FocusHandle,
-    time: FocusHandle,
-    seat: FocusHandle,
-    cancel: FocusHandle,
-    save: FocusHandle,
-    handled_tabs: usize,
-}
-
-impl Render for FocusHarness {
-    fn render(&mut self, _: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
-        let control = |label: &'static str, focus: &FocusHandle| {
-            div().track_focus(focus).tab_stop(true).child(label)
-        };
-        div()
-            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                let action = super::editor_key_action(
-                    event.keystroke.key.as_str(),
-                    event.keystroke.modifiers.shift,
-                    event.keystroke.modifiers.control
-                        || event.keystroke.modifiers.alt
-                        || event.keystroke.modifiers.platform
-                        || event.keystroke.modifiers.function,
-                );
-                match action {
-                    EditorKeyAction::Next | EditorKeyAction::Previous => {
-                        this.handled_tabs += 1;
-                        crate::focus_trap::cycle_focus_within(
-                            &this.group,
-                            &this.name,
-                            action == EditorKeyAction::Previous,
-                            window,
-                            cx,
-                        );
-                        window.prevent_default();
-                        cx.stop_propagation();
-                    }
-                    EditorKeyAction::Close | EditorKeyAction::Unhandled => {}
-                }
-            }))
-            .child(
-                div()
-                    .key_context("RoutineEditor")
-                    .track_focus(&self.group)
-                    .tab_group()
-                    .tab_stop(false)
-                    .child(control("Name", &self.name))
-                    .child(Textarea::new(&self.instruction).h(gpui::px(80.)))
-                    .child(control("Frequency", &self.frequency))
-                    .child(control("Time", &self.time))
-                    .child(control("Seat", &self.seat))
-                    .child(control("Cancel", &self.cancel))
-                    .child(control("Save", &self.save)),
-            )
-    }
-}
-
-fn routine_editor_focus_stops(harness: &FocusHarness) -> [(&'static str, FocusHandle); 7] {
-    [
-        ("Name", harness.name.clone()),
-        ("Instruction", harness.instruction_focus.clone()),
-        ("Frequency", harness.frequency.clone()),
-        ("Time", harness.time.clone()),
-        ("Seat", harness.seat.clone()),
-        ("Cancel", harness.cancel.clone()),
-        ("Save", harness.save.clone()),
-    ]
-}
-
 #[test]
 fn clock_input_accepts_only_hours_and_minutes_in_range() {
     assert_eq!(parse_clock("09:05"), Some((9, 5)));
@@ -855,136 +774,6 @@ fn editing_a_one_off_keeps_its_timestamp_until_its_time_changes() {
             0
         ),
         None
-    );
-}
-
-#[test]
-fn schedule_labels_always_identify_their_time_zone() {
-    assert_eq!(
-        append_zone_label("Daily 9:00 AM", "America/Los_Angeles"),
-        "Daily 9:00 AM PT"
-    );
-    assert_eq!(short_zone_label("America/Los_Angeles"), "PT");
-    assert_eq!(short_zone_label("America/New_York"), "ET");
-}
-
-#[test]
-fn local_zone_labels_use_the_offset_when_the_zone_name_is_unavailable() {
-    assert_eq!(local_zone_label(None, -21_600), "UTC-6");
-    assert_eq!(local_zone_label(None, 19_800), "UTC+5:30");
-    assert_eq!(local_zone_label(Some("Australia/Sydney"), 36_000), "UTC+10");
-    assert_eq!(local_zone_label(Some("America/Chicago"), -18_000), "CT");
-}
-
-#[gpui::test]
-fn routine_editor_tab_moves_out_of_instruction_and_wraps_within_dialog(
-    test_cx: &mut gpui::TestAppContext,
-) {
-    test_cx.update(gpui_kit::init);
-    test_cx.update(|cx| cx.bind_keys(super::editor_tab_bindings()));
-    let (harness, window) = test_cx.add_window_view(|window, cx| {
-        let instruction =
-            cx.new(|cx| TextareaState::new(window, cx).default_value("Work instruction"));
-        let instruction_focus = instruction.read(cx).focus_handle(cx);
-        instruction.update(cx, |state, cx| state.focus(window, cx));
-        FocusHarness {
-            group: cx.focus_handle(),
-            name: cx.focus_handle().tab_stop(true),
-            instruction,
-            instruction_focus,
-            frequency: cx.focus_handle().tab_stop(true),
-            time: cx.focus_handle().tab_stop(true),
-            seat: cx.focus_handle().tab_stop(true),
-            cancel: cx.focus_handle().tab_stop(true),
-            save: cx.focus_handle().tab_stop(true),
-            handled_tabs: 0,
-        }
-    });
-    let stops = window.update(|_, cx| {
-        let harness = harness.read(cx);
-        routine_editor_focus_stops(harness)
-    });
-    crate::focus_test_support::assert_tab_cycle(window, &stops, 1);
-    window.update(|_, cx| {
-        assert_eq!(harness.read(cx).handled_tabs, 14);
-        let instruction = harness.read(cx).instruction.clone();
-        assert_eq!(instruction.read(cx).value(), "Work instruction");
-    });
-}
-
-#[test]
-fn last_run_uses_local_day_and_keeps_full_timestamp_for_tooltip() {
-    use hull_runtime::{RoutineLastRun, RoutineLastRunState};
-
-    let time_zone = FixedOffset::east_opt(2 * 60 * 60).expect("valid offset");
-    let now = Timestamp::from_utc(
-        DateTime::parse_from_rfc3339("2026-10-25T00:30:00Z")
-            .expect("valid current timestamp")
-            .to_utc(),
-    );
-    assert_eq!(
-        last_run_display(None, now, &time_zone),
-        ("Not run yet".to_owned(), None)
-    );
-    let run_identity = hull_runtime::RoutineLastRun {
-        project: hull_core::ProjectId::new(),
-        routine: hull_core::RoutineId::new(),
-        occurrence: hull_core::OccurrenceId::new(),
-        task: hull_core::TaskId::new(),
-        obligation: hull_core::QueueItemId::new(),
-        run: hull_core::RunId::new(),
-        state: RoutineLastRunState::Failed,
-        at: now,
-    };
-    let (failed, tooltip) = last_run_display(
-        Some(RoutineLastRun {
-            at: Timestamp::from_utc(
-                DateTime::parse_from_rfc3339("2026-10-24T23:15:00Z")
-                    .expect("valid last-run timestamp")
-                    .to_utc(),
-            ),
-            ..run_identity
-        }),
-        now,
-        &time_zone,
-    );
-    assert_eq!(failed, "Failed · 1:15 AM");
-    assert_eq!(
-        tooltip.as_deref(),
-        Some("Failed · October 25, 2026 at 1:15:00 AM +02:00")
-    );
-
-    let (older, _) = last_run_display(
-        Some(RoutineLastRun {
-            state: RoutineLastRunState::Ok,
-            at: Timestamp::from_utc(
-                DateTime::parse_from_rfc3339("2026-10-23T23:15:00Z")
-                    .expect("valid older timestamp")
-                    .to_utc(),
-            ),
-            ..run_identity
-        }),
-        now,
-        &time_zone,
-    );
-    assert_eq!(older, "Succeeded · Oct 24");
-    let (one_off, tooltip) = one_off_last_run_display(
-        Some(RoutineLastRun {
-            state: RoutineLastRunState::Ok,
-            at: Timestamp::from_utc(
-                DateTime::parse_from_rfc3339("2026-10-23T23:15:00Z")
-                    .expect("valid one-off timestamp")
-                    .to_utc(),
-            ),
-            ..run_identity
-        }),
-        now,
-        &time_zone,
-    );
-    assert_eq!(one_off, "Ran Oct 24");
-    assert_eq!(
-        tooltip.as_deref(),
-        Some("Succeeded · October 24, 2026 at 1:15:00 AM +02:00")
     );
 }
 

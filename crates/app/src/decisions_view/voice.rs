@@ -444,8 +444,7 @@ mod tests {
                 view.finish_transcription(
                     new_attempt,
                     new_session,
-                    Ok(VoiceUpdate::Draft {
-                        session: new_session,
+                    Ok(VoiceUpdate {
                         target: new_target,
                         text: transcript,
                         reached_duration_limit: true,

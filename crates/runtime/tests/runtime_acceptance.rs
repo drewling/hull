@@ -2,14 +2,10 @@
 mod automatic_answer_continuation;
 #[path = "away_bridge.rs"]
 mod away_bridge;
-#[path = "cli_acceptance.rs"]
-mod cli_acceptance;
 #[path = "decision_continuation.rs"]
 mod decision_continuation;
 #[path = "file_tool_acceptance.rs"]
 mod file_tool_acceptance;
-#[path = "mcp_stdio_acceptance.rs"]
-mod mcp_stdio_acceptance;
 #[path = "pipe_process.rs"]
 mod pipe_process;
 #[path = "pipe_start.rs"]
@@ -22,11 +18,7 @@ mod route_fallback;
 mod seat_view_facade;
 #[path = "user_model_facade.rs"]
 mod user_model_facade;
-#[path = "user_model_learning.rs"]
-mod user_model_learning;
 #[path = "wake_dispatch.rs"]
 mod wake_dispatch;
 #[path = "work_routing.rs"]
 mod work_routing;
-#[path = "work_routing_acceptance.rs"]
-mod work_routing_acceptance;

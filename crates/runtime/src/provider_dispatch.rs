@@ -1,23 +1,14 @@
 use crate::{Runtime, RuntimeError};
-use hull_core::{AttemptId, CommandId, Message, ProjectId, RunId, SeatId, TaskId};
+use hull_core::{AttemptId, Message, ProjectId, RunId, SeatId, TaskId};
 use hull_store::CompletedOutcomeLandingInput;
-
-#[derive(Clone, Copy)]
-pub(super) enum DispatchCertainty {
-    Track,
-    CompletedManualCompaction,
-    CompletedWorkLanding { outcome_revision: u64 },
-}
 
 #[derive(Clone)]
 pub(super) enum ProviderDispatchContext {
     Store {
         project: ProjectId,
         owner: SeatId,
-        certainty: DispatchCertainty,
+        completed_landing: Option<u64>,
     },
-    #[cfg(test)]
-    TestBypass,
 }
 
 pub(super) async fn completed_work_outcome_revision(
@@ -50,14 +41,12 @@ pub(super) async fn prepare_dispatch(
     context: &ProviderDispatchContext,
     include_plan: bool,
 ) -> Result<Vec<Message>, RuntimeError> {
-    let (project, owner, certainty) = match context {
+    let (project, owner, completed_landing) = match context {
         ProviderDispatchContext::Store {
             project,
             owner,
-            certainty,
-        } => (project, owner, certainty),
-        #[cfg(test)]
-        ProviderDispatchContext::TestBypass => return Ok(messages),
+            completed_landing,
+        } => (project, owner, completed_landing),
     };
 
     let nudge = if include_plan {
@@ -78,25 +67,15 @@ pub(super) async fn prepare_dispatch(
         messages.retain(|message| !crate::todo_nudge::is_saved_plan_nudge(message));
     }
 
-    if matches!(certainty, DispatchCertainty::Track) {
-        let command_id = CommandId::new();
-        let owner = *owner;
-        runtime
-            .store_call(move |store| {
-                store.mark_provider_dispatch_possible(command_id, run, attempt, owner)
-            })
-            .await
-            .map_err(|error| RuntimeError::DispatchCertaintyPersistFailed(Box::new(error)))?;
-    } else if let DispatchCertainty::CompletedWorkLanding { outcome_revision } = certainty {
+    if let Some(outcome_revision) = completed_landing {
         let input = CompletedOutcomeLandingInput {
-            command_id: CommandId::new(),
             run,
             attempt,
             owner: *owner,
             outcome_revision: *outcome_revision,
         };
         runtime
-            .store_call(move |store| store.admit_completed_outcome_landing(&input))
+            .store_call(move |store| store.validate_completed_outcome_landing(&input))
             .await?;
     }
 
@@ -104,8 +83,5 @@ pub(super) async fn prepare_dispatch(
 }
 
 pub(super) fn is_pre_dispatch_failure(error: &RuntimeError) -> bool {
-    matches!(
-        error,
-        RuntimeError::SavedPlanRefreshFailed(_) | RuntimeError::DispatchCertaintyPersistFailed(_)
-    )
+    matches!(error, RuntimeError::SavedPlanRefreshFailed(_))
 }

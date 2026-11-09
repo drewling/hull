@@ -12,31 +12,6 @@ pub(super) fn max_turns(
     attempt: AttemptId,
     owner: SeatId,
 ) -> StopRunWithDecisionInput {
-    stopped_run_with_decision(
-        scope,
-        run,
-        attempt,
-        owner,
-        StopDecision {
-            reason: RunStopReason::MaxTurns,
-            question: "The seat is stuck after reaching its unattended turn limit. The run is interrupted. Review the transcript and provide guidance in a new turn.",
-        },
-    )
-}
-
-#[derive(Clone, Copy)]
-struct StopDecision {
-    reason: RunStopReason,
-    question: &'static str,
-}
-
-fn stopped_run_with_decision(
-    scope: Scope,
-    run: RunId,
-    attempt: AttemptId,
-    owner: SeatId,
-    stop: StopDecision,
-) -> StopRunWithDecisionInput {
     let command_id = CommandId::from_uuid(attempt.as_uuid());
     let decision_id = DecisionId::from_uuid(attempt.as_uuid());
     let now = Timestamp::now();
@@ -64,7 +39,7 @@ fn stopped_run_with_decision(
             summary: String::new(),
         },
         question_kind: DecisionQuestionKind::Choose,
-        question: stop.question.to_owned(),
+        question: "The seat is stuck after reaching its unattended turn limit. The run is interrupted. Review the transcript and provide guidance in a new turn.".to_owned(),
         response_options: vec![DecisionOption {
             id: DecisionOptionId::from_uuid(attempt.as_uuid()),
             response: DecisionResponseKind::Choose,
@@ -81,7 +56,7 @@ fn stopped_run_with_decision(
         command_id,
         run,
         attempt,
-        reason: stop.reason,
+        reason: RunStopReason::MaxTurns,
         owner,
         decision,
     }
