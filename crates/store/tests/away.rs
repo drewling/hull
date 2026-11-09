@@ -1,6 +1,6 @@
 use hull_core::{
     Actor, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, AwayIntervalId, AwayPolicy,
-    AwayPolicyRevision, CommandId, ContentHash, EffectId, EventCursor, PresenceMode, ProjectId,
+    AwayPolicyRevision, CommandId, ContentHash, EffectId, PresenceMode, ProjectId,
     ProjectRelativePath, QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SetPresenceInput,
     SourceRevision, TaskId, ToolCallId,
 };
