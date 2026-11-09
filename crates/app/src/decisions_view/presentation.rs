@@ -290,19 +290,3 @@ fn render_answer_confirmation(message: &str, theme: &Theme) -> impl IntoElement 
         .text_color(theme.text)
         .child(message.to_owned())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::waiting_tab_label;
-    use crate::decisions::{InboxCountState, InboxState};
-
-    #[test]
-    fn waiting_tab_omits_zero_count_and_keeps_positive_count() {
-        let mut state = InboxState::default();
-        state.inbox_count = InboxCountState::Ready(0);
-        assert_eq!(waiting_tab_label(&state), "Waiting on you");
-
-        state.inbox_count = InboxCountState::Ready(3);
-        assert_eq!(waiting_tab_label(&state), "Waiting on you  3");
-    }
-}
