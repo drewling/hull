@@ -78,7 +78,12 @@ pub(crate) fn render(
     };
     let on_change = std::rc::Rc::new(on_change);
     let on_open = std::rc::Rc::new(on_open);
-    let icon = away_icon(layout);
+    let icon = Icon::default()
+        .path("icons/moon.svg")
+        .size(px(match layout {
+            AwayFooterLayout::Full => crate::theme::SIDEBAR_NAV_ICON_SIZE,
+            AwayFooterLayout::Compact => ICON_SIZE,
+        }));
     let switch_on_change = on_change.clone();
     let switch = Switch::new("away-mode")
         .checked(checked)
@@ -166,13 +171,4 @@ pub(crate) fn render(
         })
         .child(switch)
         .into_any_element()
-}
-
-fn away_icon(layout: AwayFooterLayout) -> Icon {
-    Icon::default()
-        .path("icons/moon.svg")
-        .size(px(match layout {
-            AwayFooterLayout::Full => crate::theme::SIDEBAR_NAV_ICON_SIZE,
-            AwayFooterLayout::Compact => ICON_SIZE,
-        }))
 }
