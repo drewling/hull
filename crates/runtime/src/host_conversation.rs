@@ -62,13 +62,6 @@ struct StartedHostToolCall {
     not_requested: bool,
 }
 
-/// Result of a host-conversation submission. `admitted_new` is false for a durable replay.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct HostConversationSubmission {
-    pub turn: HostConversationTurn,
-    pub admitted_new: bool,
-}
-
 impl Runtime {
     /// Loads the host draft without selecting a project.
     ///
@@ -149,7 +142,7 @@ impl Runtime {
         command_id: CommandId,
         text: String,
         cancellation: CancellationToken,
-    ) -> Result<HostConversationSubmission, RuntimeError> {
+    ) -> Result<HostConversationTurn, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let text_for_store = text.clone();
         let (turn, admitted_new) = self
@@ -158,7 +151,7 @@ impl Runtime {
             })
             .await?;
         if !admitted_new {
-            return Ok(HostConversationSubmission { turn, admitted_new });
+            return Ok(turn);
         }
 
         let result = self
@@ -170,7 +163,7 @@ impl Runtime {
                     command_id,
                     HostConversationStreamUpdate::TurnSettled(turn.clone()),
                 );
-                Ok(HostConversationSubmission { turn, admitted_new })
+                Ok(turn)
             }
             Err(error) => {
                 self.publish_host_conversation_update(
