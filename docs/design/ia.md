@@ -38,19 +38,18 @@ This is the current layout. Seats stay in the sidebar; plans stay with their sea
 
 Single column, max width 880 px, centered in the main area, 24 px side padding. This is a project overview body without a right rail, because progress charts and activity feeds do not answer "what's stuck". The page scrolls as one, with no nested scroll areas.
 
-1. **Header.** Row 1: the project name (title size, inline rename on double-click), then on the right the New work button (primary, Cmd-N). Row 2, a property line in muted text: the folder path (click opens Finder), "N seats", and the cost to date. Cost comes from summing `SeatView.usage.costs` per currency. When any seat's `cost_coverage` is Partial, show "at least $X". When it is Unknown, show "Cost unknown". Never show $0 for unknown. With more than one currency, list each.
-2. **Active work.** One row per mission or ad-hoc thread: status mark, title, one-line state ("Running, seat Builder", "Blocked on you", "Failed: tests"), and on the right the seats working it. Up to 8 rows, then "Show all N". It leads the page, as the Project home row above describes.
+1. **Header.** Row 1: the project name (title size, inline rename on double-click), then on the right the New work button (primary, Cmd-N). Row 2, a property line in muted text: the folder name (full path in a tooltip), "N seats", and cost to date. Use Open in Finder from the project menu. Cost comes from summing `SeatView.usage.costs` per currency. When any seat's `cost_coverage` is Partial, show "at least $X". When it is Unknown, show "Cost unknown". Never show $0 for unknown. With more than one currency, list each.
+2. **Active work.** One row per mission or ad-hoc thread, ordered first. It leads the page. See [Project Home](screens/project-home.md) for row anatomy and preview behavior.
 3. **Needs you.** Rows match the Inbox rows: who asks, what's blocked, and the waiting time in words. Enter opens the question in the Inbox. Hidden when empty. Supporting context under Active work. Row height is `PROJECT_HOME_DECISION_ROW_HEIGHT` (52 px), not the Inbox list row.
 4. **Seat and plan access.** Keep seats in the sidebar and plans in their relevant seat or work detail. Do not repeat them as separate lists on Project home.
-5. **Routines.** Name, schedule in words, and next run. Hidden when there are no routines. No placeholder card.
 
-Section headers use small-caps muted labels with a count, the same as the sidebar. 32 px between sections, 36 px rows, with the hover state from kit `ListItem`.
+Section headers use small-caps muted labels with a count, the same as the sidebar. Keep 32 px between sections. See [Project Home](screens/project-home.md) for row anatomy and interaction states.
 
-States: loading shows skeleton rows in each section, with the header name real and the counts as skeletons. Error shows an inline "Couldn't load this project" with Retry, in place of the sections, and the header stays. A project with no seats and no work shows a single empty line, "Nothing running here yet", and New work stays in the header. Agents add the seats the work needs. Partial data renders what is known and marks unknown counts as loading, never as 0.
+States: See [Project Home](screens/project-home.md) for loading, error, empty, partial, unknown, and long-list behavior. Unknown cost or status is labeled as unknown or unconfirmed, never as zero.
 
-Data: the header and cost come from `seat_view_snapshot`; seat access remains in the sidebar. Needs you comes from the Inbox load filtered by project. Runtime's `project_mission_snapshot` projects the mission/slice tree and its needs-you counts; it is not an Active work projection. Hide unavailable sections rather than inventing their contents.
+Data: project name, folder and roster count come from `project_roster`; cost and seat usage come from `seat_view_snapshot`; Active work comes from the project active-work snapshot; Needs you is the waiting-on-you Inbox read filtered to this project. Runtime's `project_mission_snapshot` projects the mission/slice tree and its needs-you counts, not Active work. Hide unavailable sections rather than inventing their contents.
 
-Keyboard: J and K move across all rows in page order, Enter opens, Cmd-N opens New work for this project, Escape returns focus to the sidebar.
+Keyboard: See [Project Home](screens/project-home.md) for focus and row navigation. Cmd-N opens New work for this project; Escape returns focus to the sidebar.
 
 ## Conversational voice (future, not in current delivery)
 
