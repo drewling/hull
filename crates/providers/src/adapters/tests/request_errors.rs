@@ -1,6 +1,10 @@
 use super::*;
 
 #[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One HTTP error scenario checks status mapping, source classification, and redaction together."
+)]
 async fn status_errors_are_mapped_without_exposing_response_body_or_key() {
     for (status_line, status_code, wire_error_type, retry_after, expected) in [
         (
