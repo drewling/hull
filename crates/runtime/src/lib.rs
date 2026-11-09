@@ -52,7 +52,6 @@ pub mod prompt_context;
 mod provider_connection;
 mod provider_error_class;
 mod provider_stream;
-mod provider_tool_call;
 mod provider_usage;
 mod route_access;
 mod routine_scheduler;
