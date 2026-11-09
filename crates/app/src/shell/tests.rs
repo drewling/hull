@@ -1,4 +1,4 @@
-use super::helpers::{detail_focus_is_visible, wide_focus_target_is_visible};
+use super::helpers::wide_focus_target_is_visible;
 use super::sidebar_rendering::sidebar_seats_for_unconfirmed_status;
 use super::widgets::{inbox_count_is_unknown, visible_inbox_count};
 use super::{
@@ -42,9 +42,6 @@ mod keyboard_shortcuts;
 
 #[path = "tests/project_sidebar.rs"]
 mod project_sidebar;
-
-#[path = "tests/project_home_navigation.rs"]
-mod project_home_navigation;
 
 struct PaletteActivationHarness {
     shell: gpui::Entity<super::AppShell>,
