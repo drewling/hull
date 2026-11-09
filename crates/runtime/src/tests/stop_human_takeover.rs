@@ -7,10 +7,6 @@ use std::{
 };
 use tokio::time::{sleep, timeout};
 
-fn write_hook_config(path: &std::path::Path, config: &serde_json::Value) {
-    fs::write(path.join("hooks.json"), serde_json::to_vec(config).unwrap()).unwrap();
-}
-
 async fn create_controlled_seat(runtime: &Runtime, project: ProjectId, seat: SeatId, task: TaskId) {
     create_project_and_task(runtime, project, seat, task).await;
 }
