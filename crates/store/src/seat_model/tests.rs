@@ -260,6 +260,7 @@ fn terminal_run_keeps_pending_route_for_validated_admission() {
         )
         .unwrap()
         .unwrap();
+    assert_eq!(failed.revision, pending.revision + 1);
     assert_eq!(failed.current, current_target);
     assert_eq!(failed.pending, Some(pending_target.clone()));
     assert_eq!(failed.outcome, Some(SeatModelSelectionOutcome::Failed));
