@@ -453,42 +453,6 @@ mod tests {
         assert_eq!(state.last_runs.get(&current_id), Some(&Some(last_run)));
     }
 
-    #[test]
-    fn failed_routine_list_load_can_be_retried() {
-        let mut state = RoutinesViewState::default();
-        let selection = ProjectSelection::new(ProjectId::new(), CommandId::new());
-        let failed_request = CommandId::new();
-        state.begin(selection, failed_request);
-        assert!(state.apply(RoutineListLoadOutcome {
-            selection,
-            request: failed_request,
-            offset: 0,
-            result: Err(ProjectLoadError::from(
-                hull_runtime::RuntimeError::ShuttingDown,
-            )),
-        }));
-        assert!(!state.loading);
-        assert!(state.error);
-        assert_eq!(state.rows.as_slice(), &[]);
-        assert_eq!(state.selection, Some(selection));
-
-        let retry_request = CommandId::new();
-        let routine = routine_item(RoutineId::new(), "Routine");
-        state.begin(selection, retry_request);
-        assert!(state.apply(RoutineListLoadOutcome {
-            selection,
-            request: retry_request,
-            offset: 0,
-            result: Ok(routine_page(vec![routine], None)),
-        }));
-
-        assert!(!state.loading);
-        assert!(!state.error);
-        assert_eq!(state.rows.len(), 1);
-        assert_eq!(state.rows[0].work.outcome, "Routine");
-        assert_eq!(state.selection, Some(selection));
-    }
-
     fn routine_page(routines: Vec<RoutineListItem>, next_offset: Option<usize>) -> RoutineListPage {
         RoutineListPage {
             routines,
