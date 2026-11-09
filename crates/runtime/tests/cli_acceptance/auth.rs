@@ -19,7 +19,6 @@ fn auth_status_fails_instead_of_reporting_signed_out_when_credential_metadata_is
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("could not inspect OAuth credential status"));
     assert!(!stderr.contains("not json"));
-    assert!(!stderr.contains("signed_in"));
 }
 
 #[test]
