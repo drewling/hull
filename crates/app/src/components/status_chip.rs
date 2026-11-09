@@ -24,17 +24,6 @@ pub(crate) fn status_chip(
         AppSeatStatus::Human => "You have control of this seat.",
         AppSeatStatus::Unknown => "Seat status is unavailable.",
     };
-    status_chip_with_label(status, status.label(), description, id, theme, false)
-}
-
-pub(crate) fn status_chip_with_label(
-    status: AppSeatStatus,
-    label: &'static str,
-    description: &'static str,
-    id: impl Into<ElementId>,
-    theme: &Theme,
-    accent: bool,
-) -> impl IntoElement {
     let mark_color = theme.status_mark_color(status, theme.increase_contrast);
     let chip = div()
         .id(id)
@@ -47,11 +36,7 @@ pub(crate) fn status_chip_with_label(
         .rounded_full()
         .bg(theme.surface)
         .text_size(px(META_SIZE))
-        .text_color(if accent {
-            theme.accent
-        } else {
-            theme.text_muted
-        })
+        .text_color(theme.text_muted)
         .child(
             div()
                 .size(px(STATUS_DOT_SIZE))
@@ -59,12 +44,13 @@ pub(crate) fn status_chip_with_label(
                 .rounded_full()
                 .bg(mark_color),
         )
-        .child(label)
+        .child(status.label())
         .role(gpui::Role::Status);
     let chip = if status == AppSeatStatus::Stale {
-        chip.aria_label(format!("{label}. {description}"))
+        chip.aria_label(format!("{}. {description}", status.label()))
     } else {
-        chip.aria_label(label).aria_description(description)
+        chip.aria_label(status.label())
+            .aria_description(description)
     };
     chip.tooltip(move |window, cx| Tooltip::new(description).build(window, cx))
 }
