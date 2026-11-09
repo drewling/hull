@@ -3,7 +3,7 @@ use super::{
     ToolOutcome, ToolResult, tool_call_activity_outcome,
 };
 use crate::provider_stream::ProviderTurn;
-use crate::{Provider, Route, tool_failure_loop, turn_loop};
+use crate::{Provider, Route, turn_loop};
 use hull_core::{
     AttemptId, ContentBlock, Message, MessageId, ProjectId, Role, RunContext, RunId, SeatId,
 };
@@ -31,8 +31,6 @@ pub(super) struct ToolTurnState<'a> {
     pub(super) conversation: &'a mut Vec<Message>,
     pub(super) completed_work_landing: &'a mut Option<u64>,
     pub(super) provider_error: &'a mut Option<RuntimeError>,
-    pub(super) tool_failure_loop: &'a mut tool_failure_loop::ToolFailureLoop,
-    pub(super) loop_stop_requested: &'a mut bool,
     pub(super) awaiting_user_answer: &'a mut bool,
     pub(super) final_text: &'a mut String,
     pub(super) protected_context: &'a mut Vec<Message>,
@@ -70,8 +68,6 @@ pub(super) async fn run(
         conversation,
         completed_work_landing,
         provider_error,
-        tool_failure_loop,
-        loop_stop_requested,
         awaiting_user_answer,
         final_text,
         protected_context,
@@ -110,10 +106,6 @@ pub(super) async fn run(
     let tool_round = turn_loop.current_tool_round();
     for call in turn.tool_calls {
         let completion_landing_already_pending = completed_work_landing.is_some();
-        let blocked_before_dispatch = tool_failure_loop.is_blocked(&call);
-        let blocked_after_feedback =
-            blocked_before_dispatch && tool_failure_loop.was_blocked_after_provider_feedback(&call);
-        let mut dispatched = false;
         let (effective_call, tool_result) = if let Some(outcome_revision) = *completed_work_landing
         {
             runtime
@@ -135,34 +127,7 @@ pub(super) async fn run(
                     },
                 ),
             )
-        } else if blocked_before_dispatch {
-            tool_failure_loop.record_blocked_feedback(&call);
-            *loop_stop_requested |= blocked_after_feedback;
-            runtime
-                .record_tool_call_not_dispatched(
-                    context,
-                    attempt,
-                    &call,
-                    hull_core::ToolCallNoDispatchOutcome::NotDispatched,
-                )
-                .await?;
-            let message = if blocked_after_feedback {
-                "Loop protection stopped this run because the same blocked tool call was requested again after the model received the loop_detected result. No further tool calls in this provider turn were dispatched."
-            } else {
-                "Loop protection blocked this exact tool call after repeated attempts. Change the arguments or use another approach."
-            };
-            (
-                call.clone(),
-                ToolResult::new(
-                    call.id(),
-                    None,
-                    ToolOutcome::Error {
-                        code: "loop_detected".to_owned(),
-                        message: message.to_owned(),
-                    },
-                ),
-            )
-        } else if *loop_stop_requested || *awaiting_user_answer {
+        } else if *awaiting_user_answer {
             runtime
                 .record_tool_call_not_dispatched(
                     context,
@@ -177,19 +142,9 @@ pub(super) async fn run(
                     call.id(),
                     None,
                     ToolOutcome::Error {
-                        code: if *awaiting_user_answer {
-                            "awaiting_user"
-                        } else {
-                            "run_stopped"
-                        }
-                        .to_owned(),
-                        message: if *awaiting_user_answer {
-                            "This tool call was not dispatched because the run is waiting for the user's answer."
-                                .to_owned()
-                        } else {
-                            "This tool call was not dispatched because loop protection stopped the run."
-                                .to_owned()
-                        },
+                        code: "awaiting_user".to_owned(),
+                        message: "This tool call was not dispatched because the run is waiting for the user's answer."
+                            .to_owned(),
                     },
                 ),
             )
@@ -241,10 +196,7 @@ pub(super) async fn run(
                 )
                 .await
             {
-                Ok(result) => {
-                    dispatched = true;
-                    result
-                }
+                Ok(result) => result,
                 Err(error) => {
                     runtime
                         .inner
@@ -297,14 +249,6 @@ pub(super) async fn run(
         *committed_turn = true;
         compaction_history.push(result_message.clone());
         conversation.push(result_message);
-        let repeated_call_blocked =
-            dispatched && tool_failure_loop.observe_dispatched_call(&effective_call);
-        if blocked_before_dispatch {
-            continue;
-        }
-        if *loop_stop_requested {
-            continue;
-        }
         if completion_landing_already_pending {
             continue;
         }
@@ -336,43 +280,6 @@ pub(super) async fn run(
             .await?;
         protected_context.extend(feedback.iter().cloned());
         conversation.extend(feedback);
-        let failure_action = tool_failure_loop.observe(&effective_call, &outcome);
-        if repeated_call_blocked {
-            let notice = Message::new(
-                MessageId::new(),
-                Role::System,
-                vec![ContentBlock::Text {
-                    text: "LOOP_PROTECTION_BLOCK: this exact tool name and arguments were dispatched twice consecutively and are blocked for the rest of this user request. Use different arguments or another approach.".to_owned(),
-                }],
-            );
-            protected_context.push(notice.clone());
-            conversation.push(notice);
-        }
-        match failure_action {
-            tool_failure_loop::FailureAction::None => {}
-            tool_failure_loop::FailureAction::Warn => {
-                let warning = Message::new(
-                    MessageId::new(),
-                    Role::System,
-                    vec![ContentBlock::Text {
-                        text: "LOOP_PROTECTION_WARNING: this exact tool call has failed three times with the same error. Diagnose the cause or change the call. Do not retry it unchanged.".to_owned(),
-                    }],
-                );
-                protected_context.push(warning.clone());
-                conversation.push(warning);
-            }
-            tool_failure_loop::FailureAction::Block => {
-                let notice = Message::new(
-                    MessageId::new(),
-                    Role::System,
-                    vec![ContentBlock::Text {
-                        text: "LOOP_PROTECTION_BLOCK: this exact tool name and arguments are blocked for the rest of this user request. Use different arguments or another approach.".to_owned(),
-                    }],
-                );
-                protected_context.push(notice.clone());
-                conversation.push(notice);
-            }
-        }
         if effective_call.name() == "project.ask_user"
             && matches!(outcome, ToolOutcome::Success { .. })
         {
@@ -381,9 +288,7 @@ pub(super) async fn run(
             final_text.push_str("Waiting for your answer before continuing this work.");
         }
     }
-    tool_failure_loop.finish_tool_round();
-    let should_stop_generation =
-        provider_error.is_some() || *loop_stop_requested || *awaiting_user_answer;
+    let should_stop_generation = provider_error.is_some() || *awaiting_user_answer;
     if !should_stop_generation {
         turn_loop.record_tool_round();
     }
