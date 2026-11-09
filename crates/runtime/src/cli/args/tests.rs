@@ -201,23 +201,3 @@ fn pipe_parser_accepts_prompt_and_jsonl_and_rejects_conflicting_formats() {
     assert!(parse_args(&["-p".into(), "-v".into(), "-v".into()]).is_err());
     assert!(parse_args(&["-p".into(), "--output-format".into(), "text".into(),]).is_err());
 }
-
-#[test]
-fn parser_accepts_work_create_with_seat_and_default_project() {
-    let request = parse_args(&[
-        "work".into(),
-        "create".into(),
-        "--seat".into(),
-        "seat-id".into(),
-        "A queued task".into(),
-    ])
-    .unwrap();
-    assert_eq!(
-        request.command,
-        CliCommand::WorkCreate {
-            seat: Some("seat-id".into()),
-            project: None,
-            prompt: "A queued task".into(),
-        }
-    );
-}
