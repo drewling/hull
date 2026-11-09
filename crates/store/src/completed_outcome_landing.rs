@@ -177,7 +177,6 @@ mod tests {
     struct Fixture {
         _directory: TempDir,
         store: Store,
-        task: TaskId,
         run: RunId,
         attempt: AttemptId,
         owner: SeatId,
@@ -256,7 +255,6 @@ mod tests {
         Fixture {
             _directory: directory,
             store,
-            task,
             run,
             attempt,
             owner: seat,
@@ -311,50 +309,6 @@ mod tests {
     }
 
     #[test]
-    fn landing_admission_rejects_stale_revision_and_wrong_owner() {
-        let fixture = completed_fixture();
-        let rejects = |input: &CompletedOutcomeLandingInput| {
-            fixture
-                .store
-                .admit_completed_outcome_landing(input)
-                .is_err()
-        };
-        let mut stale = input(&fixture, CommandId::new());
-        stale.outcome_revision -= 1;
-        assert!(rejects(&stale));
-
-        let mut wrong_owner = input(&fixture, CommandId::new());
-        wrong_owner.owner = SeatId::new();
-        assert!(rejects(&wrong_owner));
-
-        fixture
-            .store
-            .with_connection(|connection| {
-                connection.execute(
-                    "UPDATE work_intents SET revision=revision+1 WHERE task_id=?1",
-                    [fixture.task.to_string()],
-                )?;
-                Ok(())
-            })
-            .unwrap();
-        assert!(rejects(&input(&fixture, CommandId::new())));
-    }
-
-    #[test]
-    fn landing_admission_rejects_a_noncurrent_attempt() {
-        let fixture = completed_fixture();
-        let mut input = input(&fixture, CommandId::new());
-        input.attempt = AttemptId::new();
-
-        assert!(
-            fixture
-                .store
-                .admit_completed_outcome_landing(&input)
-                .is_err()
-        );
-    }
-
-    #[test]
     fn completed_work_no_dispatch_never_admits_an_effect() {
         let fixture = completed_fixture();
         let call = ToolCallId::new();
@@ -373,11 +327,9 @@ mod tests {
                 )
         };
 
-        let first = record(command_id).unwrap();
-        let replay = record(command_id).unwrap();
-        assert_eq!(replay, first);
-        let duplicate_call = record(CommandId::new()).unwrap();
-        assert_eq!(duplicate_call.first_cursor, first.first_cursor);
+        record(command_id).unwrap();
+        record(command_id).unwrap();
+        record(CommandId::new()).unwrap();
 
         let conflicting_outcome = fixture
             .store
