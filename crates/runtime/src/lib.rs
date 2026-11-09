@@ -653,7 +653,7 @@ impl Runtime {
     /// safely accepted or finalized.
     pub async fn submit(&self, command: RuntimeCommand) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        let result = match command {
+        match command {
             command @ (RuntimeCommand::CreateProject { .. }
             | RuntimeCommand::RenameProject { .. }
             | RuntimeCommand::ArchiveProject { .. }
@@ -747,11 +747,8 @@ impl Runtime {
             RuntimeCommand::Cancel { command_id, run } => {
                 self.cancel(command_id, run).await.map(|_| ())
             }
-        };
-        if result.is_ok() {
-            self.inner.routine_scheduler_changed.notify_one();
         }
-        result
+        .map(|()| self.inner.routine_scheduler_changed.notify_one())
     }
 
     /// Discovers the project's command and skill shortcuts from the shared on-disk registry.
