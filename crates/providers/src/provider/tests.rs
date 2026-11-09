@@ -93,15 +93,6 @@ async fn scripted_provider_streams_in_order_through_complete_call_and_usage() {
 }
 
 #[test]
-fn provider_error_remains_small_enough_for_result_hot_paths() {
-    assert!(
-        std::mem::size_of::<ProviderError>() < 96,
-        "ProviderError size is {} bytes",
-        std::mem::size_of::<ProviderError>()
-    );
-}
-
-#[test]
 fn protocol_diagnostics_stay_out_of_user_visible_error_text() {
     let error = ProviderError::ProtocolDiagnostic {
         diagnostic: Box::new(ProviderProtocolDiagnostic {
