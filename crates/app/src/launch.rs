@@ -31,7 +31,14 @@ impl AppLaunch {
                 #[cfg(any(test, feature = "offscreen-capture"))]
                 "--capture-fixture" => {
                     let state = next_value(&mut args, "--capture-fixture")?;
-                    fixture = Some(parse_screen(&state)?);
+                    fixture = Some(match state.as_str() {
+                        "populated" => AppScreen::Populated,
+                        "no-project" => AppScreen::NoProject,
+                        "no-seats" => AppScreen::NoSeats,
+                        "loading" => AppScreen::Loading,
+                        "error" => AppScreen::LoadError,
+                        _ => return Err(format!("invalid --capture-fixture state: {state}")),
+                    });
                 }
                 "--data-dir" => {
                     if data_dir.is_some() {
@@ -74,18 +81,6 @@ fn next_value(args: &mut impl Iterator<Item = OsString>, option: &str) -> Result
         .ok_or_else(|| format!("{option} requires a value"))?
         .into_string()
         .map_err(|_| format!("{option} value must be valid UTF-8"))
-}
-
-#[cfg(any(test, feature = "offscreen-capture"))]
-fn parse_screen(value: &str) -> Result<AppScreen, String> {
-    match value {
-        "populated" => Ok(AppScreen::Populated),
-        "no-project" => Ok(AppScreen::NoProject),
-        "no-seats" => Ok(AppScreen::NoSeats),
-        "loading" => Ok(AppScreen::Loading),
-        "error" => Ok(AppScreen::LoadError),
-        _ => Err(format!("invalid --capture-fixture state: {value}")),
-    }
 }
 
 fn validate_scratch_dir(path: &Path, fixture_mode: bool) -> Result<(), String> {
