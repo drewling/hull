@@ -1,13 +1,6 @@
 use super::*;
 use hull_core::{DeliveryPolicy, SeatModelRoute, SeatModelTarget};
 
-fn assert_large_patch_file(path: &std::path::Path, content_len: usize) {
-    let contents = fs::read(path).unwrap();
-    assert_eq!(contents.len(), content_len + 1);
-    assert!(contents[..content_len].iter().all(|byte| *byte == b'x'));
-    assert_eq!(contents.get(content_len), Some(&b'\n'));
-}
-
 fn assert_file_contents(path: &std::path::Path, expected: &str) {
     assert_eq!(fs::read_to_string(path).unwrap(), expected);
 }
@@ -668,7 +661,14 @@ async fn public_project_apply_patch_dispatch_installs_validated_files_and_undo_r
         fs::read_to_string(project_root.join("second.txt")).unwrap(),
         "second patch\n"
     );
-    assert_large_patch_file(&project_root.join("large.txt"), large_line.len());
+    let large_file = fs::read(project_root.join("large.txt")).unwrap();
+    assert_eq!(large_file.len(), large_line.len() + 1);
+    assert!(
+        large_file[..large_line.len()]
+            .iter()
+            .all(|byte| *byte == b'x')
+    );
+    assert_eq!(large_file.get(large_line.len()), Some(&b'\n'));
     assert_file_contents(&project_root.join("updated.txt"), "after\n");
     assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
     assert!(saw_result.load(Ordering::SeqCst));
