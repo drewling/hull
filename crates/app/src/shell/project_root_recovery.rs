@@ -1,5 +1,6 @@
 use super::*;
 use crate::project_home::ProjectRootRecoveryFeedback;
+use gpui_component::Sizable;
 use std::path::Path;
 
 impl AppShell {

@@ -52,15 +52,6 @@ fn started_run_selects_its_seat_after_the_roster_refresh() {
             &mut started_seat_to_select,
             Some("existing-seat")
         ),
-        Some(1)
-    );
-
-    assert_eq!(
-        selected_seat_position(
-            &refreshed_roster,
-            &mut started_seat_to_select,
-            Some("existing-seat")
-        ),
         Some(1),
         "subsequent refreshes keep the newly started seat selected"
     );

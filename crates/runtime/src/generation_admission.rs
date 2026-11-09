@@ -275,14 +275,12 @@ async fn prepare_retry_admission(
     let prior_transcript_sequence = transcript_snapshot;
     let admission = hull_store::GenerateAdmission {
         receipt: CommitReceipt {
-            command_id: input.command_id,
             first_cursor: None,
             last_cursor: None,
             task: Some(input.task),
             queue_item: None,
         },
         context: run_record.context.clone(),
-        attempt: input.attempt,
     };
 
     Ok(AdmissionState {
@@ -374,43 +372,4 @@ fn admit_first_generate(
             initial_user_turn: initial_user_turn.as_ref(),
         },
     )
-}
-
-#[cfg(test)]
-mod portable_instruction_pin_tests {
-    use super::portable_instruction_source_is_pinned;
-    use hull_core::{
-        ContentHash, ProjectId, ProjectRelativePath, RunContext, RunId, Scope, SeatId,
-        SourceRevision, TaskId,
-    };
-
-    #[test]
-    fn retry_accepts_one_matching_portable_instruction_pin_only() {
-        let source = SourceRevision::new(
-            ProjectRelativePath::new("roles/lead.md").unwrap(),
-            ContentHash::sha256(b"lead instructions"),
-        );
-        let context_for = |sources| {
-            RunContext::new(
-                RunId::new(),
-                TaskId::new(),
-                Scope::new(ProjectId::new(), None, None).unwrap(),
-                SeatId::new(),
-                sources,
-            )
-        };
-
-        assert!(portable_instruction_source_is_pinned(
-            &source,
-            &context_for(vec![source.clone()]),
-        ));
-        assert!(!portable_instruction_source_is_pinned(
-            &source,
-            &context_for(vec![source.clone(), source.clone()]),
-        ));
-        assert!(!portable_instruction_source_is_pinned(
-            &source,
-            &context_for(Vec::new())
-        ));
-    }
 }

@@ -386,15 +386,6 @@ pub enum ManualAnswerLearningStatus {
     Unavailable,
 }
 
-/// The durable answer receipt and its non-blocking learning outcome.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AnswerDecisionSubmission {
-    /// Receipt for the committed answer.
-    pub receipt: hull_store::CommitReceipt,
-    /// Best-effort status of the bounded learning work.
-    pub learning: ManualAnswerLearningStatus,
-}
-
 const MANUAL_ANSWER_SOURCE_NAMESPACE: uuid::Uuid =
     uuid::Uuid::from_u128(0x5e1f_a714_12bd_4c63_9c02_4014_6ed9_1a02);
 

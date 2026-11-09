@@ -2,7 +2,7 @@
 
 use crate::{ProviderRequestDefaults, SeatTurnLimit};
 use hull_core::{
-    AttemptId, CommandId, ContentBlock, ContentHash, DeliveryPolicy, Message, MessageId, ProjectId,
+    AttemptId, CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId,
     ProjectRelativePath, Role, RunId, Scope, SeatId, SeatModelRoute, SeatModelTarget,
     SourceRevision, TaskId, Timestamp, ViewAvailability,
 };
@@ -126,14 +126,6 @@ pub fn is_undo_request(text: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
 }
 
-/// Recognizes the reserved seat-scoped `/model` operation, including malformed argument forms.
-#[must_use]
-fn is_model_request(text: &str) -> bool {
-    text.trim_start()
-        .strip_prefix("/model")
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
-}
-
 mod headless_keychain;
 mod pipe;
 #[cfg(test)]
@@ -197,8 +189,12 @@ pub async fn execute_with_cancellation(
             "run requires the foreground command runner".into(),
         )),
         CliCommand::Status => status(runtime, project).await,
-        command @ (CliCommand::Seats | CliCommand::SeatTranscript { .. }) => {
-            execute_seat_read(runtime, project, command, cancellation).await
+        CliCommand::Seats => {
+            let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
+            serde_json::to_value(snapshot).map_err(json_error)
+        }
+        CliCommand::SeatTranscript { seat, cursor } => {
+            transcript::transcript(runtime, project, seat, *cursor, cancellation).await
         }
         CliCommand::SeatSend {
             seat,
@@ -248,27 +244,20 @@ pub async fn execute_with_cancellation(
             project: selected,
         } => work::work_status(runtime, project, selected.as_deref(), task).await,
         CliCommand::Inbox => inbox::inbox(runtime, project).await,
-        command @ CliCommand::InboxAnswer { .. } => {
-            inbox::execute_inbox_answer(runtime, project, command).await
+        CliCommand::InboxAnswer {
+            decision,
+            option,
+            response,
+        } => {
+            Box::pin(inbox::answer_inbox(
+                runtime,
+                project,
+                decision,
+                option,
+                response.as_deref(),
+            ))
+            .await
         }
-    }
-}
-
-async fn execute_seat_read(
-    runtime: &Runtime,
-    project: ProjectId,
-    command: &CliCommand,
-    cancellation: CancellationToken,
-) -> Result<Value, CliError> {
-    match command {
-        CliCommand::Seats => {
-            let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
-            serde_json::to_value(snapshot).map_err(json_error)
-        }
-        CliCommand::SeatTranscript { seat, cursor } => {
-            transcript::transcript(runtime, project, seat, *cursor, cancellation).await
-        }
-        _ => Err(CliError("invalid seat inspection command".into())),
     }
 }
 
@@ -356,25 +345,6 @@ fn parse_id<T: for<'de> Deserialize<'de>>(value: &str, label: &str) -> Result<T,
 #[allow(clippy::needless_pass_by_value)]
 fn json_error(error: serde_json::Error) -> CliError {
     CliError(format!("JSON encoding failed: {error}"))
-}
-
-fn provider_usage_events(snapshots: Vec<crate::ProviderUsageSnapshot>) -> Vec<Value> {
-    snapshots
-        .into_iter()
-        .map(|snapshot| {
-            json!({
-                "provider_id": snapshot.provider_id.as_str(),
-                "provider_name": snapshot.provider_name,
-                "route_id": snapshot.route_id.as_str(),
-                "plan_name": snapshot.plan_name,
-                "windows": snapshot.windows.into_iter().map(|window| json!({
-                    "label": window.label,
-                    "used_fraction": window.used_fraction,
-                    "resets_at_unix_seconds": window.resets_at_unix_seconds,
-                })).collect::<Vec<_>>(),
-            })
-        })
-        .collect()
 }
 
 #[cfg(test)]

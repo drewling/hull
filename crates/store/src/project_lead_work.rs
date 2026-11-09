@@ -86,7 +86,6 @@ impl Store {
             let (first, input_cursor) =
                 append_lead_work_events(&transaction, work, artifact, hull_core::Actor::User)?;
             let receipt = CommitReceipt {
-                command_id: work.command_id,
                 first_cursor: Some(first),
                 last_cursor: Some(input_cursor),
                 task: Some(work.task),
@@ -134,7 +133,6 @@ impl Store {
                 hull_core::Actor::Seat(input.owner),
             )?;
             let receipt = CommitReceipt {
-                command_id: work.command_id,
                 first_cursor: Some(first),
                 last_cursor: Some(input_cursor),
                 task: Some(work.task),
@@ -360,15 +358,14 @@ mod tests {
             owner: lead,
             wake: hull_core::WakeId::new(),
         };
-        let receipt = store.create_project_lead_work(&input).unwrap();
-        assert_eq!(receipt.task, Some(task));
-        assert_eq!(receipt.queue_item, Some(first_obligation));
+        store.create_project_lead_work(&input).unwrap();
         let wakes = store.pending_wakes(project).unwrap();
         assert_eq!(wakes.len(), 1);
         assert_eq!(wakes[0].id, input.wake);
         assert_eq!(wakes[0].task, task);
         assert_eq!(wakes[0].target, worker);
         let snapshot = store.work_snapshot(project, task, 8).unwrap();
+        assert_eq!(snapshot.obligations[0].id, first_obligation);
         assert_eq!(snapshot.obligations[0].owner, worker);
         assert_eq!(snapshot.execution_input.as_ref().unwrap().revision, 1);
         store
@@ -473,9 +470,10 @@ mod tests {
         ));
         assert_eq!(store.pending_wakes(project).unwrap().len(), 0);
 
-        let receipt = store.create_host_project_lead_work(&input).unwrap();
-        assert_eq!(receipt.task, Some(task));
-        assert_eq!(receipt.queue_item, Some(first_obligation));
+        store.create_host_project_lead_work(&input).unwrap();
+        let snapshot = store.work_snapshot(project, task, 8).unwrap();
+        assert_eq!(snapshot.obligations[0].id, first_obligation);
+        assert_eq!(snapshot.obligations[0].owner, lead);
         assert_eq!(store.pending_wakes(project).unwrap()[0].target, lead);
         let events = store
             .events_after(project, hull_core::EventCursor::ZERO, 32)

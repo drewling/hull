@@ -140,7 +140,6 @@ fn run_bound_decision_rejects_stale_control_after_takeover_and_handback() {
 
     store
         .set_human_control_lease(
-            CommandId::new(),
             project,
             owner,
             0,
@@ -159,7 +158,7 @@ fn run_bound_decision_rejects_stale_control_after_takeover_and_handback() {
     ));
 
     assert!(matches!(
-        store.set_human_control_lease(CommandId::new(), project, owner, 1, None),
+        store.set_human_control_lease(project, owner, 1, None),
         Err(StoreError::WorkBlocked)
     ));
 }
@@ -193,7 +192,6 @@ fn run_bound_decision_creation_serializes_with_human_control_takeover() {
     let takeover = std::thread::spawn(move || {
         takeover_barrier.wait();
         takeover_store.set_human_control_lease(
-            CommandId::new(),
             project,
             owner,
             0,

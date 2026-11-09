@@ -1,4 +1,4 @@
-use hull_core::{Actor, AwayInterval, AwayIntervalId, AwayPolicy, BriefingPage, SetPresenceInput};
+use hull_core::{Actor, AwayBriefing, AwayInterval, AwayIntervalId, AwayPolicy, SetPresenceInput};
 
 use crate::{DecisionReadContext, Runtime, RuntimeError};
 
@@ -51,18 +51,16 @@ impl Runtime {
     ///
     /// # Errors
     /// Returns [`RuntimeError::ShuttingDown`] if Runtime is shutting down, or [`RuntimeError::Store`]
-    /// if Store rejects the interval or cannot read the briefing. If the scan
-    /// stops at an oversized event, the briefing carries the readable projection and an explicit
-    /// incomplete-scope marker.
-    pub async fn briefing_page(
+    /// if Store rejects the interval or cannot read the briefing.
+    pub async fn away_briefing(
         &self,
         context: &DecisionReadContext,
         interval: AwayIntervalId,
-    ) -> Result<BriefingPage, RuntimeError> {
+    ) -> Result<AwayBriefing, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let projects = context.authorized_projects.clone();
         self.store_call(move |store| {
-            store.briefing_page(hull_core::BriefingPageInput {
+            store.away_briefing(hull_core::AwayBriefingInput {
                 interval,
                 actor: Actor::User,
                 authorized_projects: projects,

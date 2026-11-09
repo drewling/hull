@@ -210,7 +210,7 @@ impl Store {
                 Actor::Seat(owner),
                 DomainEvent::EffectIntent { run, attempt, effect, call, tool_name: tool_name.to_owned(), arguments_hash },
             )?;
-            let receipt = CommitReceipt { command_id, first_cursor: Some(cursor), last_cursor: Some(cursor), task: Some(context.task), queue_item: None };
+            let receipt = CommitReceipt { first_cursor: Some(cursor), last_cursor: Some(cursor), task: Some(context.task), queue_item: None };
             transaction.commit()?;
             Ok(receipt)
         })
@@ -284,7 +284,7 @@ impl Store {
                     effect,
                 },
             )?;
-            let receipt = CommitReceipt { command_id, first_cursor: Some(cursor), last_cursor: Some(cursor), task: Some(context.task), queue_item: None };
+            let receipt = CommitReceipt { first_cursor: Some(cursor), last_cursor: Some(cursor), task: Some(context.task), queue_item: None };
             transaction.commit()?;
             Ok(receipt)
         })
@@ -328,7 +328,7 @@ impl Store {
                     prior_outcome.as_deref().ok_or(StoreError::MalformedRecord)?,
                 )?;
                 if existing == outcome {
-                    let receipt = CommitReceipt { command_id, first_cursor: None, last_cursor: None, task: None, queue_item: None };
+                    let receipt = CommitReceipt { first_cursor: None, last_cursor: None, task: None, queue_item: None };
                     transaction.commit()?;
                     return Ok(receipt);
                 }
@@ -351,7 +351,7 @@ impl Store {
                     Actor::Seat(recorded_dispatch_seat),
                     DomainEvent::EffectSettled { effect, outcome },
                 )?;
-                let receipt = CommitReceipt { command_id, first_cursor: Some(cursor), last_cursor: Some(cursor), task: Some(context.task), queue_item: None };
+                let receipt = CommitReceipt { first_cursor: Some(cursor), last_cursor: Some(cursor), task: Some(context.task), queue_item: None };
                 transaction.commit()?;
                 return Ok(receipt);
             }
@@ -372,7 +372,7 @@ impl Store {
                 Actor::Seat(recorded_dispatch_seat),
                 DomainEvent::EffectSettled { effect, outcome },
             )?;
-            let receipt = CommitReceipt { command_id, first_cursor: Some(cursor), last_cursor: Some(cursor), task: Some(context.task), queue_item: None };
+            let receipt = CommitReceipt { first_cursor: Some(cursor), last_cursor: Some(cursor), task: Some(context.task), queue_item: None };
             transaction.commit()?;
             Ok(receipt)
         })

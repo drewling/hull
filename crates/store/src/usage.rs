@@ -66,7 +66,6 @@ impl Store {
                 let previous: UsageRecord = serde_json::from_str(&prior)?;
                 if previous == usage {
                     let receipt = CommitReceipt {
-                        command_id,
                         first_cursor: None,
                         last_cursor: None,
                         task: Some(context.task),
@@ -129,7 +128,6 @@ impl Store {
                 DomainEvent::UsageRecorded { usage, revision },
             )?;
             let receipt = CommitReceipt {
-                command_id,
                 first_cursor: Some(cursor),
                 last_cursor: Some(cursor),
                 task: Some(context.task),

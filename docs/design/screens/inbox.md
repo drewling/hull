@@ -23,6 +23,13 @@ Question, context and source, then the answer choice rows ("Choose an answer"), 
 
 **Answer stays with the question.** The primary action stays in the detail footer (I5), not inside the editor, and does not move. The footer is part of the same centred column: when the question, choices and editor are shorter than the pane, the footer sits directly under the editor (`spacing::LG` below it), so the answer and the button read as one group. Only when the content is taller than the pane does the footer pin to the bottom edge of the pane, with the content scrolling above it. It never floats at the bottom of a tall empty pane away from the choices.
 
+**Stopped-run retry lookup.**
+- Selecting a question checks whether it has an eligible stopped run. While the lookup is pending, show the muted, non-interactive line "Checking for a stopped run…" in the detail area where run-retry guidance appears.
+- When lookup succeeds, show the existing retry guidance and "Retry run" action if an eligible run is found. If no eligible run is found and there is no previously created retry request, hide the retry section.
+- When lookup fails, do not treat that as no stopped run. Show "Couldn't check for a stopped run." with a small "Check again" action that repeats only the eligibility lookup. Keep "Retry run" hidden if no retry request has already been created.
+- A retry request retained after an uncertain submission is separate from lookup state. Keep its existing "Retry run" action, saved request, and submission-status copy available even if a later lookup fails or finds no link. The lookup failure still shows its copy and "Check again" action. Retrying still submits that exact request, and Runtime rejects a changed stop. Never rebuild or replace the saved request.
+- Lookup status and recovery never submit an answer or change the answer draft or selected answer. Keep them separate from the answer editor and footer. Run-retry submission remains separate: it never answers the decision.
+
 ## Review links
 
 Shipped: an Inbox question may include an optional list of review links after its context and before the answer choices. Each clickable, keyboard-accessible row shows the asker's label and the destination for an HTTP(S) URL, project-root file or Hull-managed artifact. Hide the section when there are no links. Do not fetch, preview or open anything on render.
