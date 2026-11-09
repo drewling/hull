@@ -98,7 +98,21 @@ impl AppShell {
                 | PaletteCommandId::OpenInbox
                 | PaletteCommandId::OpenRoutines
                 | PaletteCommandId::OpenUserModel),
-            ) => self.open_navigation_destination(command, window, cx),
+            ) => {
+                self.close_palette(window, cx);
+                match command {
+                    PaletteCommandId::OpenHull => self.open_hull_conversation(window, cx),
+                    PaletteCommandId::OpenInbox => {
+                        self.enter_inbox(window, cx);
+                        if let Some(inbox) = &self.inbox {
+                            inbox.update(cx, |inbox, cx| inbox.focus(window, cx));
+                        }
+                    }
+                    PaletteCommandId::OpenRoutines => self.open_routines(window, cx),
+                    PaletteCommandId::OpenUserModel => self.open_user_model(window, cx),
+                    _ => {}
+                }
+            }
             PaletteResultId::Command(
                 PaletteCommandId::OpenSettings | PaletteCommandId::OpenShortcuts,
             ) => {
@@ -131,27 +145,6 @@ impl AppShell {
             PaletteResultId::Command(_) => {
                 self.palette_notice = Some("This action is not available yet.".to_owned());
             }
-        }
-    }
-
-    fn open_navigation_destination(
-        &mut self,
-        command: PaletteCommandId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.close_palette(window, cx);
-        match command {
-            PaletteCommandId::OpenHull => self.open_hull_conversation(window, cx),
-            PaletteCommandId::OpenInbox => {
-                self.enter_inbox(window, cx);
-                if let Some(inbox) = &self.inbox {
-                    inbox.update(cx, |inbox, cx| inbox.focus(window, cx));
-                }
-            }
-            PaletteCommandId::OpenRoutines => self.open_routines(window, cx),
-            PaletteCommandId::OpenUserModel => self.open_user_model(window, cx),
-            _ => {}
         }
     }
 
