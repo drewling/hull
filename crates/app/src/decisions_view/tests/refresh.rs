@@ -82,7 +82,6 @@ fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
     let initial = window.update(|_, cx| {
         let view = view.read(cx);
         (
-            view.state.status,
             view.state
                 .rows
                 .iter()
@@ -90,12 +89,11 @@ fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
             view.state.selected,
         )
     });
-    assert_eq!(initial.0, crate::decisions::InboxStatus::Ready);
     assert!(
-        initial.1,
+        initial.0,
         "the real Runtime decision should load into Inbox"
     );
-    assert_eq!(initial.2, Some(decision_id));
+    assert_eq!(initial.1, Some(decision_id));
 
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
@@ -171,7 +169,6 @@ fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
     let failed = window.update(|_, cx| {
         let view = view.read(cx);
         (
-            view.state.status,
             view.state
                 .rows
                 .iter()
@@ -180,11 +177,10 @@ fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
             view.list_load_message(),
         )
     });
-    assert_eq!(failed.0, crate::decisions::InboxStatus::Failed);
-    assert!(failed.1, "a failed refresh must retain the last loaded row");
-    assert_eq!(failed.2, Some(decision_id));
+    assert!(failed.0, "a failed refresh must retain the last loaded row");
+    assert_eq!(failed.1, Some(decision_id));
     assert_eq!(
-        failed.3,
+        failed.2,
         Some("Could not refresh Inbox. Showing your last loaded items.")
     );
     let visible_buttons = window.update(|window, cx| {

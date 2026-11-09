@@ -40,6 +40,173 @@ mod routine_cancellation;
 mod tool_effects;
 #[path = "tests/work_outcome.rs"]
 mod work_outcome;
+
+#[allow(clippy::too_many_lines)]
+#[tokio::test]
+async fn failed_pending_route_keeps_the_current_route_available_for_next_generation() {
+    let root = tempfile::tempdir().unwrap();
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let provider = Arc::new(SeatModelRouteGateProvider {
+        started: started.clone(),
+        release: release.clone(),
+    });
+    let runtime = test_runtime_with(root.path(), provider);
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+
+    let initial_source = SourceRevision::new(
+        ProjectRelativePath::new("host/provider-routes.json").unwrap(),
+        ContentHash::sha256(b"host route registry v1"),
+    );
+    let current_route = RouteId::from("scripted-route");
+    let pending_route = RouteId::from("route-b");
+    let mut route_b = runtime
+        .inner
+        .route_registry
+        .read()
+        .unwrap()
+        .routes
+        .get(&current_route)
+        .unwrap()
+        .clone();
+    route_b.id = pending_route.clone();
+    runtime
+        .inner
+        .route_registry
+        .write()
+        .unwrap()
+        .routes
+        .insert(pending_route.clone(), route_b);
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(current_route.clone()),
+            route_source: Some(initial_source.clone()),
+            configured_routes: vec![current_route.clone(), pending_route.clone()],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+
+    let generate = |run, attempt, prompt: &'static str| {
+        let runtime = runtime.clone();
+        async move {
+            runtime
+                .generate_with_seat_model_selection(
+                    run,
+                    attempt,
+                    task,
+                    Scope::new(project, None, None).unwrap(),
+                    seat,
+                    vec![Message::new(
+                        MessageId::new(),
+                        Role::User,
+                        vec![ContentBlock::Text {
+                            text: prompt.to_owned(),
+                        }],
+                    )],
+                    Some(32),
+                    None,
+                )
+                .await
+        }
+    };
+    let active_generation = tokio::spawn(generate(
+        RunId::new(),
+        AttemptId::new(),
+        "hold the current route",
+    ));
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .expect("the active generation should start");
+
+    let pending_target = SeatModelTarget::Explicit(
+        SeatModelRoute::new(pending_route.as_str(), initial_source).unwrap(),
+    );
+    let pending = runtime
+        .request_seat_model_change(CommandId::new(), project, seat, 0, pending_target.clone())
+        .await
+        .unwrap();
+    assert_eq!(pending.outcome, Some(SeatModelSelectionOutcome::Pending));
+    let current_source = SourceRevision::new(
+        ProjectRelativePath::new("host/provider-routes.json").unwrap(),
+        ContentHash::sha256(b"host route registry v2"),
+    );
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(current_route.clone()),
+            route_source: Some(current_source.clone()),
+            configured_routes: vec![current_route.clone()],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+
+    release.notify_one();
+    active_generation.await.unwrap().unwrap();
+    assert!(matches!(
+        generate(
+            RunId::new(),
+            AttemptId::new(),
+            "reject the unavailable route"
+        )
+        .await,
+        Err(RuntimeError::SeatModelRouteUnavailable)
+    ));
+    let failed = runtime.seat_model_selection(project, seat).await.unwrap();
+    assert_eq!(failed.selection.current, SeatModelTarget::HostDefault);
+    assert_eq!(failed.selection.pending, Some(pending_target));
+    assert_eq!(
+        failed.selection.outcome,
+        Some(SeatModelSelectionOutcome::Failed)
+    );
+
+    let run = RunId::new();
+    let attempt = AttemptId::new();
+    let next_generation = tokio::spawn(generate(run, attempt, "use the current route"));
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .expect("the next generation should start on the current route");
+    let snapshot = runtime
+        .store_call(move |store| store.generation_retry_snapshot(project, run, attempt))
+        .await
+        .unwrap();
+    let admitted = snapshot.latest_attempt.unwrap();
+    assert_eq!(admitted.route.route, current_route.as_str());
+    assert_eq!(admitted.route.source_revision, current_source);
+    release.notify_one();
+    next_generation.await.unwrap().unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+struct SeatModelRouteGateProvider {
+    started: Arc<Notify>,
+    release: Arc<Notify>,
+}
+
+impl Provider for SeatModelRouteGateProvider {
+    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+        [Capability::Streaming].into_iter().collect()
+    }
+
+    fn stream(
+        &self,
+        _request: ProviderRequest,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        let started = self.started.clone();
+        let release = self.release.clone();
+        Box::pin(async move {
+            started.notify_one();
+            let events = stream::once(async move {
+                release.notified().await;
+                Ok(ProviderEvent::Completed)
+            });
+            Ok(Box::pin(events) as ProviderStream)
+        })
+    }
+}
+
 struct ScriptedProvider {
     calls: Option<Arc<AtomicUsize>>,
 }
