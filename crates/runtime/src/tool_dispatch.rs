@@ -916,7 +916,18 @@ impl Runtime {
             )
             .await
         {
-            Ok(Some(result)) => project_mutation::project_write_outcome(&result),
+            Ok(Some(result)) => ToolOutcome::Success {
+                content: vec![hull_core::ContentBlock::Text {
+                    text: if result.undo_unavailable {
+                        format!(
+                            "installed {} {}; undo is unavailable for this tool round because a complete before-image was not retained",
+                            result.path, result.new_hash
+                        )
+                    } else {
+                        format!("installed {} {}", result.path, result.new_hash)
+                    },
+                }],
+            },
             Ok(None) => ToolOutcome::Error {
                 code: "write_conflict".into(),
                 message: "project file changed before the write could be installed".into(),
