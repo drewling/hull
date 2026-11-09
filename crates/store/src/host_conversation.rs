@@ -145,14 +145,14 @@ impl Store {
 
     /// Atomically records a not-admitted failure unless this command was already admitted.
     ///
-    /// Admission and recovery use the same immediate transaction and command primary key, so
-    /// either this failure row wins and a late admission replays it, or a prior admission wins
-    /// and its exact persisted state is returned unchanged. This method never changes the saved
-    /// draft and never dispatches provider work.
+    /// Admission and recovery compete on the command primary key. Whichever inserts first wins:
+    /// a failure row is replayed by a late admission, or the prior turn's persisted state is
+    /// returned unchanged. This method never changes the saved draft and never dispatches provider
+    /// work.
     ///
     /// # Errors
-    /// Rejects invalid user text, conflicting command payloads, invalid failure text when a new
-    /// row is needed, malformed existing records, or Store/SQL failure.
+    /// Rejects invalid user or failure text, conflicting command payloads, malformed existing
+    /// records, or Store/SQL failure.
     pub fn record_unadmitted_host_conversation_turn(
         &self,
         command_id: CommandId,
@@ -160,30 +160,27 @@ impl Store {
         failure: &str,
     ) -> Result<HostConversationTurnRecovery, StoreError> {
         let user_text = validate_text(user_text)?;
+        let failure = validate_text(failure)?;
         self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(turn) = load_turn(&transaction, command_id)? {
-                if turn.user_text != user_text {
-                    return Err(StoreError::CommandPayloadConflict);
-                }
-                transaction.commit()?;
-                return Ok(HostConversationTurnRecovery::Existing(turn));
-            }
-
-            let failure = validate_text(failure)?;
-            transaction.execute(
+            let inserted = connection.execute(
                 "INSERT INTO host_conversation_turns
                     (command_id,user_text,state,failure,created_at)
-                 VALUES (?1,?2,'failed',?3,?4)",
+                 VALUES (?1,?2,'failed',?3,?4)
+                 ON CONFLICT(command_id) DO NOTHING",
                 params![
                     command_id.to_string(),
                     user_text,
                     failure,
                     chrono::Utc::now().to_rfc3339(),
                 ],
-            )?;
-            transaction.commit()?;
+            )? == 1;
+            if !inserted {
+                let turn = load_turn(connection, command_id)?.ok_or(StoreError::MalformedRecord)?;
+                if turn.user_text != user_text {
+                    return Err(StoreError::CommandPayloadConflict);
+                }
+                return Ok(HostConversationTurnRecovery::Existing(turn));
+            }
             Ok(HostConversationTurnRecovery::InsertedFailed(
                 HostConversationTurn {
                     command_id,
