@@ -22,62 +22,23 @@ Hull is a fast, lightweight Rust and GPUI desktop app for teams of AI agents. Ag
 
 ## How work flows
 
-1. Own throughput, progress, and quality for the assigned outcome. Take the next step from the slice `PROGRESS.md`; keep independent work moving when blocked.
-2. Work in your own `.worktrees/<seat>` worktree. Your seat worktree is permanent.
-3. Merge feature branches into shared `dev` at any time without review or a gate (CI also merges green PR heads in). Each push to `dev` rebuilds the shared app; use it for UI review and screenshots and never build it by hand. Never merge `dev` into a feature branch. If `dev` conflicts, merge your branch into it by hand or reset `dev` to `staging`.
-4. Target `staging`, not `main`, for standalone PRs and the bottom of each stack. Owners self-merge on green.
-5. PR CI runs fmt and strict Clippy; staging pushes run full tests once (docs-only PRs skip Rust checks). Do not run workspace tests locally; run only `cargo fmt` and `cargo check -p <crate>`, plus one focused test to debug a failure. Only CI and `dev.sh` run full tests or full/release builds; limit each seat to one heavy cargo process and do not rerun CI work. On conflicts, rebase stacks with `gh stack rebase` and `gh stack push`, or merge `staging` into standalone PRs. Green staging promotes to `main`; red goes to main-lead. Staging PRs use merge commits.
-6. Every pushed branch ends as a merged PR or is deleted. Seats clean up their own merged branches.
-
-The queue is only for hand-offs: `rig queue handoff` transfers work to a successor, `rig queue create` routes an unrelated follow-on. Slice SPEC/PROGRESS remain the product record.
-
-### Stacked PRs
-
-- Use `gh stack` and `~/.jcode/skills/gh-stack` for dependent work. One slice is one stack; its PROGRESS links the stack, not a PR list.
-- Split mixed logic and screen changes into a logic layer and a UI layer. Once a layer is up, run `gh stack add <branch>` and start the next. Fix lower-layer review findings, then run `gh stack rebase --upstack`.
-- Owners merge bottom-up with `gh stack merge` or `gh api -X PUT repos/tayoonabule/hull/pulls/N/merge-async -f merge_method=squash`.
-- Force-push is allowed on any branch (Tayo, 2026-11-06). On `staging` and `main`, prefer a revert, since `main` promotes from green `staging`.
-- Push each layer as soon as it builds, at least hourly.
-
-### Worktrees
-
-- One worktree per seat, named for the seat. Never create others (no per-slice, per-task, scratch or /tmp ones).
-- Your own seat folder is permanent. Never remove it, even after a merge. Only remove extra folders you made beyond it, and only when they hold no uncommitted work.
-- After a merge, delete the merged remote branch and switch to a new branch inside your seat folder.
-- Never delete another seat's folder or anything with uncommitted work.
-
-### Building
-
-- Builds go to the fixed shared targets and rebuild in place: `~/.hull-target` for seats, `~/.hull-target-dev` and `~/.hull-target-staging` for CI. Never create your own target folder or a separate app per PR.
-- If a change breaks staging, revert or drop it from staging, then validate the new head.
-- Native launches and the shared dev build use the normal Hull data directory, so sign-ins and keys persist. A scratch `--data-dir` is optional for tests that need a clean state. Revisit this rule when Hull leaves alpha. Preserve scratch native data; close your own proof apps when capture finishes.
-- For auth checks, never run a new `hull` build on real data. Use shared `~/.hull-target-dev/release/hull` or set `HULL_DISABLE_OPENAI_SIWC_KEYCHAIN=1` with scratch `--data-dir`.
-- The task runner kills commands at 600 seconds. Start a long build detached with `nohup`, send its output to a log file, and poll the log.
+- Own your assigned area. Work on one long-lived branch off fresh `staging` in your seat worktree `.worktrees/<seat>` (permanent, one per seat).
+- Run only `cargo fmt` and `cargo check -p <crate>` locally. CI runs fmt and Clippy on PRs and the full tests on `staging`. Green `staging` promotes to `main`.
+- Open PRs against `staging` (`--base staging`). No stacks. Merge when CI is green and no secret leaks, and the owner merges it. Nothing else blocks. Review is optional and advisory.
+- Deletion PRs have no size cap. For new behavior aim for about 300 changed lines.
+- If a PR conflicts, merge `staging` in. If staging goes red, revert or delete the offending change and its stale tests.
+- Every pushed branch ends as a merged PR or is deleted. Delete the remote branch on merge.
+- Never merge `dev` into a feature branch. Merge to `dev` any time for UI review and screenshots.
+- Builds use the fixed shared targets `~/.hull-target-dev` and `~/.hull-target-staging`. Never create your own target folder. Never run a new `hull` build on real data for auth checks. Long builds go detached with `nohup` to a log.
+- PR title: conventional-commit prefix, then plain English for what the user can now do. Describe for Tayo. Tick the slice's `PROGRESS.md` box when you finish one. Out-of-scope findings are one line in the slice PROGRESS.
+- Replacement designs delete the old code, UI, tests and docs in the same PR.
 
 ### Tests
 
-- Name tests for the behavior they protect (`routine_wakes_dormant_seat`), never for a slice or work package (`slice05_*`, `f5a2_*`, `w2a_*`).
-- Write a test only when an architect would call it worth keeping: it guards behavior people rely on, a tricky edge, or a failure that would be costly or silent. Prefer a few meaningful tests over many shallow ones.
-- No tests for trivial getters, plumbing, one-line wrappers, or things the compiler already guarantees. No tests that mirror the implementation line by line.
-- For Runtime tool schema changes, check the supported keywords in `crates/runtime/src/tool_schema.rs` and run tool-registration tests; an unsupported keyword rejects the Runtime.
-- Slice acceptance runs are proof for the PR, not a permanent file. Keep one only if it would catch a real regression, and fold it into the feature's normal tests.
-- Any end-to-end test, acceptance test or demo that exercises a model path runs once against a real model with a tiny prompt ("hi" is enough). Use the cheapest: Claude Haiku 5.5 and GPT-6 Luna, both on low effort. Never use bigger models or long prompts. Keep fake providers for fast unit checks and failures a real model cannot reproduce. Show the real run's output in "Show it".
-
-### Pull requests
-
-- Keep each layer to one behavior change. For new behavior aim for about 300 changed lines. Deletion and simplification PRs have no size cap: one PR can remove a whole area, as large as it needs to be, so long as it keeps GOAL capabilities and send/persist/secret safety.
-- **Merge rule:** a PR merges when CI is green and it leaks no secret. Nothing else blocks. The owner merges it.
-- The bottom layer targets `staging`; upper layers target the layer below (`gh stack submit` sets this). Standalone PRs target `staging`. For any layer that changes visuals, attach one full-screen after frame from the shared `dev` build (add a before frame only when it replaces visible UI), and state honestly what still looks rough.
-- Label every PR with its conventional-commit type (`fix`, `feat`, `docs`, `refactor`, `test`, `perf`) and, when one applies, its area (`app`, `runtime`, `store`, `providers`, `voice`, `mcp`). The type and area come from the PR title prefix. Add the labels when you open the PR.
-- Include code, tests, and docs together when they deliver the same change. Owner-directed project or workflow guidance updates may be docs-only.
-- Findings outside the PR's scope go as a line in that screen's or area's slice PROGRESS, not into the PR and not the queue. Post-merge findings do the same within the hour. The queue is only for hand-offs.
-- Title: keep the type prefix, then plain English for what the user can now do (`feat(app): Projects now show their seats in the sidebar`, `fix(runtime): Answered questions now resume blocked work`). No ticket jargon or internal names after the colon.
-- Description: written for Tayo, not another engineer. Show what changed and, for non-visual work, the command or test that demonstrates it.
-- Attach UI screenshots from the terminal, never the browser: `gh pr comment <n> --body "..." --attach ./after.png#alt text` (also works on `gh pr create` and `gh pr edit`). Needs gh 2.99 or newer.
-- Tick the slice's `PROGRESS.md` box in the same PR when it finishes one. A slice is done when its SPEC boxes are ticked or cut.
-- Review is optional and advisory, one PR comment, never a gate.
-- Write new PR and review comments in concise plain English: lead with the finding or decision and its impact, include essential evidence and the next step, and link details when useful.
-- Replacement designs delete the old code, UI, tests and docs in the same PR.
+- Name tests for the behavior they protect, never for a slice or work package.
+- Write a test only when it guards behavior people rely on or a costly silent failure. No tests for trivial getters, plumbing, wrappers or implementation mirrors. Delete tests that guard machinery being removed.
+- For Runtime tool schema changes, check `crates/runtime/src/tool_schema.rs`.
+- Model-path end-to-end tests run once against a real model with a tiny prompt, using Claude Haiku 5.5 or GPT-6 Luna on low effort.
 
 ## UI work
 
