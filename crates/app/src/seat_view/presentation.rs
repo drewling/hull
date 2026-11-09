@@ -353,7 +353,6 @@ impl SeatView {
             }),
             progress: None,
             sending: self.composer_sending,
-            model_picker_enabled: true,
             theme: self.theme,
             schedule_focus: self.schedule_focus.clone(),
             routine_focus: self.schedule_focus.clone(),

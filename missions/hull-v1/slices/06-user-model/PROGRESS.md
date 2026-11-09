@@ -1,6 +1,6 @@
 # Progress: User model
 
-State: in progress. The user-model contract is in [docs/architecture/user-model.md](../../../../docs/architecture/user-model.md).
+State: in progress. The user-model contract is in [SPEC](SPEC.md).
 
 External import is out of scope. Learned has no import UI. The separate Runtime/Store file-import APIs and `ImportedAttributed` evidence-write path were removed, so no user-model import workflow is supported.
 

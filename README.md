@@ -137,7 +137,7 @@ Read [AGENTS.md](AGENTS.md) first. It covers how work flows, building, tests and
 | [`crates/mcp`](crates/mcp) | MCP client sessions, scoped to a project |
 | [`crates/voice`](crates/voice) | Local voice transcription adapter |
 
-Other folders include [`missions`](missions/), with mission and slice specs and progress; [`docs/architecture`](docs/architecture), with runtime contracts; [`DECISIONS.md`](DECISIONS.md), with calls already made; and [`scripts`](scripts), with the build gate, signing and UI capture tools.
+Other folders include [`missions`](missions/), with mission and slice specs and progress, and [`scripts`](scripts), with the build gate, signing and UI capture tools.
 
 ### Workflow
 
@@ -146,7 +146,6 @@ Take the next step from a slice's `PROGRESS.md` and use `cargo check -p <crate>`
 ## Docs
 
 - [Using Hull](docs/usage.md): command palette, prompt commands and skills, saved plans, project shell and Away-mode status
-- [Architecture](docs/architecture/README.md): runtime, durability, terminal, user model, autonomy, voice
 - [Decisions](DECISIONS.md) and [ADRs](docs/adr)
 - [Conventions](docs/CONVENTIONS.md)
 - [Third-party sources and licences](docs/PROVENANCE.md)
