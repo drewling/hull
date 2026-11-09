@@ -71,9 +71,13 @@ pub(super) fn succeeded(output: &Output) -> &str {
 }
 
 fn assert_seat_clear_help(value: &Value) {
-    let clear = value["commands"]
-        .as_array()
-        .unwrap()
+    let commands = value["commands"].as_array().unwrap();
+    let model = commands
+        .iter()
+        .find(|entry| entry["name"] == "model")
+        .unwrap();
+    assert_eq!(model["availability"], "operation");
+    let clear = commands
         .iter()
         .find(|entry| entry["name"] == "clear")
         .unwrap();
