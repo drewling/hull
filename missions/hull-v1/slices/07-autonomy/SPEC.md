@@ -13,7 +13,7 @@ depends_on: ["OPR.99.0.17.6"]
 
 ## Intent
 
-Phase 5 from GOAL.md, with Tayo's October 25 simplification in [Autonomy](../../../../docs/architecture/autonomy.md). Same slice and numeric order. This is a docs-only direction change, not completed runtime behavior.
+Phase 5 from GOAL.md, with Tayo's October 25 one-switch simplification. Same slice and numeric order. This is a docs-only direction change, not completed runtime behavior.
 
 ## Mini-requirements
 
@@ -25,6 +25,6 @@ Phase 5 from GOAL.md, with Tayo's October 25 simplification in [Autonomy](../../
 
 ## Proof contract
 
-- [ ] OPEN: one real away period, briefing matches history. Recorded away period: ordinary project work and automatic decisions proceed without approval prompts, no consequence category waits for user approval, and the transcript and return briefing match the actual event history. Existing CI is green.
+- [ ] OPEN: one real away period, briefing matches history. After a successful return, open the matching briefing once only when it has recorded activity or waiting; distinguish empty from failed reads; allow explicit reopen without losing project, draft or navigation. Ordinary project work and automatic decisions proceed without approval prompts, and the transcript and return briefing match the actual event history. Existing CI is green.
 
 Neither box is established by the presence/briefing storage alone. No acceptance evidence is added by this documentation change.

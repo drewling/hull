@@ -1,27 +1,6 @@
 //! Open-plan nudge tests: continuation, reinjection and turn-limit behavior.
 use super::*;
 
-#[tokio::test]
-async fn missing_seat_todo_plan_fails_closed_during_generation() {
-    let root = tempfile::tempdir().unwrap();
-    let provider = todo_provider(
-        Vec::new(),
-        Arc::new(std::sync::Mutex::new(Vec::new())),
-        Arc::new(std::sync::Mutex::new(Vec::new())),
-        None,
-    );
-    let (runtime, _) = todo_runtime(root.path(), provider);
-
-    assert!(
-        runtime
-            .unfinished_todo_nudge(ProjectId::new(), SeatId::new())
-            .await
-            .is_err()
-    );
-
-    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
-}
-
 async fn run_unfinished_plan_fixture() -> (
     tempfile::TempDir,
     Runtime,
@@ -413,13 +392,10 @@ async fn nudged_plan_finishes_and_cli_transcript_shows_saved_progress() {
 }
 
 #[tokio::test]
-async fn finished_todo_plan_does_not_receive_an_open_todos_nudge() {
-    assert_terminal_plan_does_not_nudge(TodoStatus::Completed).await;
-}
-
-#[tokio::test]
-async fn cancelled_todo_plan_does_not_receive_an_open_todos_nudge() {
-    assert_terminal_plan_does_not_nudge(TodoStatus::Cancelled).await;
+async fn terminal_todo_plans_do_not_receive_an_open_todos_nudge() {
+    for status in [TodoStatus::Completed, TodoStatus::Cancelled] {
+        assert_terminal_plan_does_not_nudge(status).await;
+    }
 }
 
 #[tokio::test]

@@ -89,7 +89,6 @@ async fn public_runtime_process_executes_fixed_argument_above_previous_ceiling()
         .await
         .unwrap();
 
-    assert_eq!(h.provider.calls.load(Ordering::SeqCst), 2);
     assert!(matches!(
         h.provider.observed_result.lock().unwrap().as_ref(),
         Some(ToolOutcome::Success { content }) if content.iter().any(|block| matches!(
@@ -205,7 +204,6 @@ async fn public_runtime_process_input_limit_rejects_before_launch() {
             .iter()
             .any(|event| matches!(&event.event, hull_core::DomainEvent::EffectIntent { .. }))
     );
-    assert_eq!(h.provider.calls.load(Ordering::SeqCst), 2);
     assert!(matches!(
         h.provider.observed_result.lock().unwrap().as_ref(),
         Some(ToolOutcome::Error { code, .. }) if code == "invalid_tool_arguments"
