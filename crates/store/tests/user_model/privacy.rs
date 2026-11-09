@@ -136,7 +136,7 @@ fn forgetting_a_source_purges_dependent_content_before_restart_safe_rebuild() {
 }
 
 #[test]
-fn seat_evidence_uses_membership_without_owner_generation() {
+fn seat_evidence_rejects_nonmembers_without_mutating_snapshot() {
     let fixture = fixture();
     let project = match &fixture.scope {
         ModelScope::Project(project) => *project,

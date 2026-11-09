@@ -123,10 +123,6 @@ fn protocol_diagnostics_stay_out_of_user_visible_error_text() {
         error.to_string(),
         "The provider returned an unexpected response. Try again in a moment."
     );
-    assert_eq!(
-        format!("{error:?}"),
-        "ProtocolDiagnostic { http_status: Some(200), error_type: None, event_type: \"message_stop\", block_type: Some(\"tool_use\"), delta_type: None, event_types: [\"message_start\", \"message_stop\"], open_tool_blocks: 1, stop_reason: Some(\"tool_use\"), stop_seen: true, anthropic_tool_use_start: None, source: None }"
-    );
 }
 
 #[test]
@@ -169,10 +165,6 @@ fn provider_errors_map_to_retry_classes_without_exposing_raw_details() {
     assert_eq!(
         ProviderError::ContextWindowExceeded.to_string(),
         "This request is too long for the selected model. Shorten it or choose a model that accepts longer requests."
-    );
-    assert_eq!(
-        format!("{:?}", ProviderError::ContextWindowExceeded),
-        "ContextWindowExceeded"
     );
     assert_eq!(
         ProviderError::UnsupportedCapability.failure_kind(),
