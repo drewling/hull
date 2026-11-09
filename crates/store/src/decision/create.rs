@@ -219,7 +219,7 @@ fn block_source_obligation(
     }
     let reason = format!("Waiting for an answer to decision {}", request.id);
     let changed = transaction.execute(
-        "UPDATE queue_items SET blocked_reason=?2,version=version+1 WHERE id=?1 AND task_id=?3 AND state='pending' AND blocked_reason IS NULL AND version=?4",
+        "UPDATE queue_items SET blocked_reason=?2,blocked_event_cursor=NULL,version=version+1 WHERE id=?1 AND task_id=?3 AND state='pending' AND blocked_reason IS NULL AND version=?4",
         rusqlite::params![item.to_string(), reason, task.to_string(), version],
     )?;
     if changed != 1 {
@@ -227,7 +227,7 @@ fn block_source_obligation(
     }
     let aggregate_version =
         crate::next_aggregate_version(transaction, "queue_item", &item.to_string())?;
-    crate::append_event(
+    let cursor = crate::append_event(
         transaction,
         &request.scope,
         AggregateId::QueueItem(item),
@@ -235,6 +235,14 @@ fn block_source_obligation(
         command_id,
         Actor::Seat(request.origin.requester),
         DomainEvent::ObligationBlocked { task, item, reason },
+    )?;
+    transaction.execute(
+        "UPDATE queue_items SET blocked_event_cursor=?2 WHERE id=?1",
+        rusqlite::params![
+            item.to_string(),
+            i64::try_from(cursor.get())
+                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
+        ],
     )?;
     load_blocker_pin(transaction, request, task, item)
 }

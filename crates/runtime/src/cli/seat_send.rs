@@ -1,10 +1,10 @@
 //! Seat-send requests and slash-command message expansion for the CLI.
 
 use super::{
-    AttemptId, CliError, CommandId, ContentBlock, ContentHash, DeliveryPolicy, Message, MessageId,
-    Path, PathBuf, ProjectId, ProjectRelativePath, ProviderEffort, ProviderRequestDefaults,
-    ROSTER_LIMIT, Role, RunId, Runtime, RuntimeCommand, Scope, SeatId, SeatModelRoute,
-    SeatModelTarget, SourceRevision, TaskId, Timestamp, ViewAvailability, parse_id, undo,
+    AttemptId, CliError, CommandId, ContentBlock, ContentHash, Message, MessageId, Path, PathBuf,
+    ProjectId, ProjectRelativePath, ProviderEffort, ProviderRequestDefaults, ROSTER_LIMIT, Role,
+    RunId, Runtime, RuntimeCommand, Scope, SeatId, SeatModelRoute, SeatModelTarget, SourceRevision,
+    TaskId, Timestamp, parse_id, undo,
 };
 use serde_json::{Value, json};
 use std::{env, fs};
@@ -40,7 +40,13 @@ pub(super) async fn send(
         }
         return undo(runtime, project, artifact_root, seat_id).await;
     }
-    if super::is_model_request(text) {
+    // Keep malformed /model forms on this path so they report selection errors instead of reaching
+    // generation.
+    if text
+        .trim_start()
+        .strip_prefix("/model")
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+    {
         return select_model(runtime, project, seat_id, text).await;
     }
     let clear =
@@ -65,7 +71,7 @@ pub(super) async fn send(
             .await?;
     }
     let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
-    let seat = snapshot
+    snapshot
         .seats
         .iter()
         .find(|seat| seat.seat == seat_id)
@@ -75,19 +81,11 @@ pub(super) async fn send(
         .human_control_lease(project, seat_id, now)
         .await?
         .is_some();
-    let blocked_reason = if human_control {
-        Some("human control is active")
-    } else {
-        match seat.delivery.desired_policy {
-            ViewAvailability::Available(DeliveryPolicy::Paused) => Some("delivery is paused"),
-            ViewAvailability::Available(DeliveryPolicy::Automatic) => None,
-            _ => Some("seat delivery state is unknown"),
-        }
-    };
+    let blocked_reason = human_control.then_some("human control is active");
     let command = CommandId::new();
     if compact.is_some() && blocked_reason.is_some() {
         return Err(CliError(
-            "Cannot compact while delivery is paused or human control is active.".into(),
+            "Cannot compact while human control is active.".into(),
         ));
     }
     if let Some(reason) = blocked_reason {
@@ -206,7 +204,7 @@ pub(super) async fn send(
         }
     }
     if let Some(compact) = compact {
-        return super::compact::start(
+        return super::compact::dispatch(
             runtime,
             crate::CompactContextInput {
                 command_id: command,
@@ -406,7 +404,8 @@ pub(super) async fn message_for_send(
     project: ProjectId,
     text: &str,
 ) -> Result<Message, CliError> {
-    if !text.trim_start().starts_with('/') {
+    let trimmed_text = text.trim_start();
+    if !trimmed_text.starts_with('/') {
         return Ok(Message::new(
             MessageId::new(),
             Role::User,
@@ -429,7 +428,9 @@ pub(super) async fn message_for_send(
         }
         Ok(None) => return Err(CliError("slash command could not be parsed".to_owned())),
         Err(crate::commands::CommandError::NotFound) => {
-            if let Some(name) = requested_command_name(text)
+            if let Some(name) = trimmed_text
+                .strip_prefix('/')
+                .and_then(|command| command.split_whitespace().next())
                 && let Some(diagnostic) = matching_command_diagnostic(&registry, name, None)
             {
                 return Err(command_diagnostic_error(name, diagnostic));
@@ -465,13 +466,6 @@ pub(super) async fn message_for_send(
             },
         ],
     ))
-}
-
-fn requested_command_name(text: &str) -> Option<&str> {
-    text.trim_start()
-        .strip_prefix('/')?
-        .split_whitespace()
-        .next()
 }
 
 fn matching_command_diagnostic<'a>(

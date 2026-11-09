@@ -118,7 +118,7 @@ fn is_hull_store(connection: &Connection, schema_version: i64) -> Result<bool, S
     let required_columns: &[(&str, &[&str])] = &[
         ("events", &["cursor", "event_id", "project_id", "payload"]),
         ("projects", &["id", "name"]),
-        ("receipts", &["command_id", "payload_hash", "receipt_json"]),
+        ("receipts", &["command_id", "receipt_json"]),
         ("seats", &["id", "project_id", "name", "role", "created_at"]),
     ];
     for &(table, required) in required_columns {
@@ -310,7 +310,7 @@ mod tests {
             .execute_batch(
                 "CREATE TABLE events(cursor INTEGER, event_id TEXT, project_id TEXT, payload TEXT);
                  CREATE TABLE projects(id TEXT, name TEXT);
-                 CREATE TABLE receipts(command_id TEXT, payload_hash TEXT, receipt_json TEXT);
+                 CREATE TABLE receipts(command_id TEXT, receipt_json TEXT);
                  CREATE TABLE seats(id TEXT, project_id TEXT, name TEXT, role TEXT, created_at TEXT);
                  CREATE TABLE preserved_data(value TEXT NOT NULL);
                  INSERT INTO preserved_data VALUES('keep');",

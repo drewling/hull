@@ -10,7 +10,6 @@ async fn runtime_seat_view_and_control_facade_reopen_without_waking() {
     let database = directory.path().join("hull.sqlite3");
     let project = ProjectId::new();
     let seat = SeatId::new();
-    let policy_command = CommandId::new();
 
     let runtime = make_runtime(&directory, &database);
     create_project_and_seat(&runtime, project, seat).await;
@@ -28,10 +27,6 @@ async fn runtime_seat_view_and_control_facade_reopen_without_waking() {
         before.seats[0].delivery.quiescence,
         QuiescenceState::Unknown
     );
-    assert_eq!(
-        before.seats[0].delivery.desired_policy,
-        ViewAvailability::Available(DeliveryPolicy::Automatic)
-    );
     assert!(matches!(
         runtime.seat_view_snapshot(project, 0).await,
         Err(hull_runtime::RuntimeError::Store(
@@ -45,68 +40,14 @@ async fn runtime_seat_view_and_control_facade_reopen_without_waking() {
         ))
     ));
 
-    runtime
-        .set_seat_delivery_policy(policy_command, project, seat, 0, DeliveryPolicy::Paused)
-        .await
-        .unwrap();
-    let paused = runtime.seat_view_snapshot(project, 10).await.unwrap();
-    assert_eq!(
-        paused.seats[0].delivery.desired_policy,
-        ViewAvailability::Available(DeliveryPolicy::Paused)
-    );
-    assert_eq!(
-        paused.seats[0].delivery.control_revision,
-        ViewAvailability::Available(1)
-    );
-    assert_eq!(
-        paused.seats[0].delivery.effective_guard,
-        DeliveryGuardState::Protected,
-        "successful policy commit is observed by this Runtime instance"
-    );
-    assert_eq!(
-        paused.seats[0].delivery.quiescence,
-        QuiescenceState::Unknown
-    );
-    assert_eq!(paused.cursor, EventCursor::new(3));
-
-    assert!(matches!(
-        runtime
-            .set_seat_delivery_policy(
-                CommandId::new(),
-                project,
-                seat,
-                0,
-                DeliveryPolicy::Automatic,
-            )
-            .await,
-        Err(hull_runtime::RuntimeError::Store(
-            hull_store::StoreError::RevisionConflict
-        ))
-    ));
-    assert_eq!(
-        runtime
-            .seat_view_snapshot(project, 10)
-            .await
-            .unwrap()
-            .cursor,
-        paused.cursor
-    );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
 
     let reopened = make_runtime(&directory, &database);
     let reopened_view = reopened.seat_view_snapshot(project, 10).await.unwrap();
-    assert_eq!(reopened_view.project, paused.project);
-    assert_eq!(reopened_view.cursor, paused.cursor);
-    assert_eq!(reopened_view.seats[0].seat, paused.seats[0].seat);
-    assert_eq!(
-        reopened_view.seats[0].delivery.desired_policy,
-        paused.seats[0].delivery.desired_policy
-    );
-    assert_eq!(
-        reopened_view.seats[0].delivery.control_revision,
-        paused.seats[0].delivery.control_revision
-    );
+    assert_eq!(reopened_view.project, before.project);
+    assert_eq!(reopened_view.cursor, before.cursor);
+    assert_eq!(reopened_view.seats[0].seat, before.seats[0].seat);
     assert_eq!(
         reopened_view.seats[0].delivery.effective_guard,
         DeliveryGuardState::Unknown

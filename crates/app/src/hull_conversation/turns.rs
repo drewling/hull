@@ -360,7 +360,7 @@ impl HullConversationView {
 
     pub(super) fn apply_submission(
         &mut self,
-        result: Result<HostConversationSubmission, hull_runtime::RuntimeError>,
+        result: Result<HostConversationTurn, hull_runtime::RuntimeError>,
         command: CommandId,
         generation: u64,
         cx: &mut Context<Self>,
@@ -372,8 +372,7 @@ impl HullConversationView {
         self.send_completed_for = Some(command);
         self.sending = false;
         match result {
-            Ok(submission) => {
-                let turn = submission.turn;
+            Ok(turn) => {
                 self.local_errors.remove(&command);
                 if turn.state == HostConversationTurnState::Pending {
                     self.replace_turn(turn);

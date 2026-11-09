@@ -123,6 +123,47 @@ fn run_bound_decision_rejects_an_unrelated_same_scope_work_origin() {
 }
 
 #[test]
+fn run_bound_decision_rejects_stale_control_after_takeover_and_handback() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (run, attempt, task, source_item) = start_attempt_with_source(&store, project, owner);
+    let input = CreateDecisionForRunInput {
+        command_id: CommandId::new(),
+        run,
+        attempt,
+        actor: Actor::Seat(owner),
+        owner,
+        request: run_decision_request(project, owner, task, source_item),
+    };
+
+    store
+        .set_human_control_lease(
+            project,
+            owner,
+            0,
+            Some(HumanControlLease {
+                project,
+                seat: owner,
+                generation: hull_core::Generation::FIRST,
+                control_revision: 1,
+                expires_at: Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+            }),
+        )
+        .unwrap();
+    assert!(matches!(
+        store.create_decision_for_run(input.clone()),
+        Err(StoreError::RevisionConflict)
+    ));
+
+    assert!(matches!(
+        store.set_human_control_lease(project, owner, 1, None),
+        Err(StoreError::WorkBlocked)
+    ));
+}
+
+#[test]
 fn run_bound_decision_creation_serializes_with_human_control_takeover() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
@@ -151,7 +192,6 @@ fn run_bound_decision_creation_serializes_with_human_control_takeover() {
     let takeover = std::thread::spawn(move || {
         takeover_barrier.wait();
         takeover_store.set_human_control_lease(
-            CommandId::new(),
             project,
             owner,
             0,

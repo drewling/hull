@@ -46,15 +46,6 @@ pub enum AnthropicOAuthError {
     OtherCause(#[source] Arc<dyn StdError + Send + Sync>),
 }
 
-impl PartialEq for AnthropicOAuthError {
-    fn eq(&self, other: &Self) -> bool {
-        self.is_keychain_denied() == other.is_keychain_denied()
-            && self.is_user_cancelled() == other.is_user_cancelled()
-    }
-}
-
-impl Eq for AnthropicOAuthError {}
-
 impl fmt::Debug for AnthropicOAuthError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("AnthropicOAuthError([REDACTED])")

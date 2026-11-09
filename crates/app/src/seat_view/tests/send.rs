@@ -459,25 +459,6 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
             owner: seat_id,
         }))
         .unwrap();
-    tokio_runtime
-        .block_on(runtime.set_seat_delivery_policy(
-            CommandId::new(),
-            project,
-            seat_id,
-            0,
-            DeliveryPolicy::Paused,
-        ))
-        .unwrap();
-    tokio_runtime
-        .block_on(runtime.set_seat_delivery_policy(
-            CommandId::new(),
-            project,
-            seat_id,
-            1,
-            DeliveryPolicy::Automatic,
-        ))
-        .unwrap();
-
     let run = RunId::new();
     let initial_generate = {
         let runtime = runtime.clone();

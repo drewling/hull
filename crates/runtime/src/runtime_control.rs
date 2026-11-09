@@ -29,14 +29,13 @@ impl Runtime {
     /// Returns a Store or blocking-worker error if the lease is invalid or its revision is stale.
     pub async fn set_human_control_lease(
         &self,
-        command_id: CommandId,
         project: ProjectId,
         seat: SeatId,
         expected_revision: u64,
         lease: Option<HumanControlLease>,
     ) -> Result<(), RuntimeError> {
         self.store_call(move |store| {
-            store.set_human_control_lease(command_id, project, seat, expected_revision, lease)
+            store.set_human_control_lease(project, seat, expected_revision, lease)
         })
         .await
         .map(|_| ())

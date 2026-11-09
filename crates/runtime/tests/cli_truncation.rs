@@ -63,21 +63,6 @@ async fn cli_send_reports_output_limit_without_publishing_partial_answer() {
         })
         .await
         .unwrap();
-    let snapshot = runtime.seat_view_snapshot(project, 10).await.unwrap();
-    let row = &snapshot.seats[0];
-    let ViewAvailability::Available(revision) = row.delivery.control_revision else {
-        panic!("fixture seat revision unavailable");
-    };
-    runtime
-        .set_seat_delivery_policy(
-            CommandId::new(),
-            project,
-            seat,
-            revision,
-            DeliveryPolicy::Automatic,
-        )
-        .await
-        .unwrap();
     let request = parse_args(&[
         "seat".into(),
         seat.to_string(),

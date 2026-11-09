@@ -10,10 +10,10 @@ use hull_providers::{
     RouteCapabilities, RouteId,
 };
 use hull_runtime::{
-    ProviderRegistration, Runtime, RuntimeCommand, RuntimeTool, ShutdownMode, ToolExecutionContext,
-    ToolFailure, ToolFuture, ToolRegistration,
+    ProviderRegistration, Runtime, RuntimeCommand, RuntimeError, RuntimeTool, ShutdownMode,
+    ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration,
 };
-use hull_store::Store;
+use hull_store::{Store, StoreError};
 use std::{
     env,
     fs::{self, OpenOptions},
@@ -283,6 +283,27 @@ fn generate_command(ids: Identity, command_id: CommandId, attempt: AttemptId) ->
     }
 }
 
+fn retry_interrupted_command(
+    ids: Identity,
+    command_id: CommandId,
+    attempt: AttemptId,
+) -> RuntimeCommand {
+    RuntimeCommand::RetryInterrupted {
+        command_id,
+        project: ids.project,
+        run: ids.run,
+        attempt,
+        messages: vec![Message::new(
+            ids.message,
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "record the effect once, then finish after explicit retry".to_owned(),
+            }],
+        )],
+        max_output_tokens: Some(64),
+    }
+}
+
 fn child_command(mode: &str, root: &Path, ids: Identity) -> Command {
     let mut command = Command::new(env::current_exe().expect("integration test executable"));
     command
@@ -380,12 +401,26 @@ async fn recover_and_retry(root: &Path, ids: Identity) {
             && record.state == hull_core::AttemptState::Interrupted
     }));
 
+    let implicit_retry = runtime
+        .submit(generate_command(ids, CommandId::new(), AttemptId::new()))
+        .await;
+    assert!(
+        matches!(
+            implicit_retry,
+            Err(RuntimeError::Store(StoreError::InvalidTransition))
+        ),
+        "ordinary Generate must not silently resume an interrupted run"
+    );
+
     let retry_attempt = AttemptId::new();
-    let retry_command_id = CommandId::new();
     runtime
-        .submit(generate_command(ids, retry_command_id, retry_attempt))
+        .submit(retry_interrupted_command(
+            ids,
+            CommandId::new(),
+            retry_attempt,
+        ))
         .await
-        .expect("fresh command and attempt explicitly retry the interrupted run");
+        .expect("explicit retry resumes the interrupted run");
 
     let completed = runtime.startup_snapshot(ids.project, 256).await.unwrap();
     assert!(completed.runs.iter().any(|record| {
