@@ -66,6 +66,44 @@ fn seat_todo_plan_survives_reopen() {
         })
         .unwrap()
         .plan;
+    let replace = |expected_revision, items| {
+        store.replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
+            command_id: CommandId::new(),
+            project,
+            seat,
+            run,
+            actor: Actor::Seat(seat),
+            owner: seat,
+            expected_revision,
+            content: TodoPlanContent { items },
+        })
+    };
+    let item = |status| TodoItem {
+        id: TodoItemId::new(),
+        title: "Work".into(),
+        status,
+        blocked_reason: None,
+    };
+    assert!(matches!(
+        replace(saved.revision, vec![item(TodoStatus::Pending)]),
+        Err(error) if error.is_kind(&StoreError::InvalidTodoPlan)
+    ));
+    let mut oversized = vec![item(TodoStatus::InProgress)];
+    oversized.extend((0..12_000).map(|_| item(TodoStatus::Pending)));
+    assert!(matches!(
+        replace(saved.revision, oversized),
+        Err(StoreError::TodoPlanTooLarge)
+    ));
+    assert!(matches!(
+        replace(0, vec![item(TodoStatus::InProgress)]),
+        Err(StoreError::RevisionConflict)
+    ));
+    assert_eq!(
+        store
+            .get_seat_todo_plan(Actor::Seat(seat), &[], project, seat)
+            .unwrap(),
+        saved
+    );
     drop(store);
     let reopened = Store::open(&database).unwrap();
     let restored = reopened
