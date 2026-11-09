@@ -61,13 +61,38 @@ fn persist_routine_work(
         params![wake.to_string(), project.to_string(), task.to_string(), definition.target.to_string()],
     )?;
 
+    append_routine_work_events(
+        transaction,
+        definition,
+        occurrence,
+        title,
+        command_id,
+        actor,
+    )
+}
+
+fn append_routine_work_events(
+    transaction: &Transaction<'_>,
+    definition: &RoutineDefinition,
+    occurrence: &Occurrence,
+    title: &str,
+    command_id: CommandId,
+    actor: Actor,
+) -> Result<(), StoreError> {
+    let task = occurrence.task.ok_or(StoreError::InvalidRoutine)?;
+    let obligation = occurrence.obligation.ok_or(StoreError::InvalidRoutine)?;
+    let wake = occurrence.wake.ok_or(StoreError::InvalidRoutine)?;
+    let scope = &definition.scope;
+    let work = &definition.work;
+    let payload = work.payload.clone();
+
     append_event(
         transaction,
         scope,
         AggregateId::Task(task),
         1,
         command_id,
-        actor.clone(),
+        actor,
         DomainEvent::TaskCreated {
             task,
             title: title.to_owned(),
@@ -79,7 +104,7 @@ fn persist_routine_work(
         AggregateId::QueueItem(obligation),
         1,
         command_id,
-        actor.clone(),
+        actor,
         DomainEvent::QueueItemCreated {
             task,
             item: obligation,
@@ -93,7 +118,7 @@ fn persist_routine_work(
         AggregateId::Task(task),
         2,
         command_id,
-        actor.clone(),
+        actor,
         DomainEvent::WorkIntentRecorded {
             task,
             outcome: work.outcome.clone(),
@@ -107,7 +132,7 @@ fn persist_routine_work(
         AggregateId::Task(task),
         3,
         command_id,
-        actor.clone(),
+        actor,
         DomainEvent::WorkExecutionInputPinned {
             task,
             revision: 1,
