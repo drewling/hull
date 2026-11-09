@@ -174,7 +174,6 @@ pub(super) fn ensure_automatic_admission(
     transaction: &Transaction<'_>,
     project: ProjectId,
     seat: SeatId,
-    _now: Timestamp,
 ) -> Result<(), StoreError> {
     let paused: bool = transaction.query_row(
         "SELECT EXISTS(SELECT 1 FROM seat_delivery_controls WHERE project_id=?1 AND seat_id=?2 AND desired_policy='paused')",

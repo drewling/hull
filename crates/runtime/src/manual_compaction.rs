@@ -158,8 +158,7 @@ impl Runtime {
     ) -> Result<ManualCompactionSource, RuntimeError> {
         let project = input.project;
         let seat = input.seat;
-        let now = hull_core::Timestamp::from_utc(chrono::Utc::now());
-        self.store_call(move |store| store.manual_compaction_source(project, seat, now))
+        self.store_call(move |store| store.manual_compaction_source(project, seat))
             .await
     }
 
