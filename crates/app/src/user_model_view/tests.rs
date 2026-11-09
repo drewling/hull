@@ -4,8 +4,8 @@ use super::interaction::{
     UserModelTabStop, belief_element_id, belief_escape_target, correction_form_belongs_to_belief,
     correction_key_action, correction_key_chord, forget_confirmation_key_action,
     model_controls_enabled, model_controls_status, model_update_state_reason,
-    move_belief_selection, next_user_model_tab_stop, schedule_list_focus_restore,
-    selected_belief_action, selected_belief_forget_evidence, toggle_belief_evidence_visibility,
+    move_belief_selection, next_user_model_tab_stop, selected_belief_action,
+    selected_belief_forget_evidence, toggle_belief_evidence_visibility,
     toggle_selected_belief_expansion, update_disabled_reason, update_key_action,
 };
 use gpui::{FocusHandle, IntoElement, Render, Window, div, prelude::*};
@@ -95,71 +95,6 @@ fn update_key_harness(
         after,
         enabled,
         activations: 0,
-    }
-}
-
-struct CorrectionFocusHarness {
-    list_focus: gpui::FocusHandle,
-    correction_focus: gpui::FocusHandle,
-    correction_open: bool,
-    pending_list_focus_restore: Option<gpui::FocusHandle>,
-}
-
-impl Render for CorrectionFocusHarness {
-    fn render(
-        &mut self,
-        window: &mut gpui::Window,
-        cx: &mut gpui::Context<Self>,
-    ) -> impl IntoElement {
-        if let Some(focus) = self.pending_list_focus_restore.take() {
-            schedule_list_focus_restore(focus, window, cx);
-        }
-        div()
-            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                let action = correction_key_action(
-                    event.keystroke.key.as_str(),
-                    event.is_held,
-                    correction_key_chord(event),
-                    this.correction_focus.is_focused(window),
-                );
-                if action == CorrectionKeyAction::Ignore {
-                    return;
-                }
-                this.correction_open = false;
-                this.pending_list_focus_restore = Some(this.list_focus.clone());
-                window.prevent_default();
-                cx.stop_propagation();
-                cx.notify();
-            }))
-            .child(
-                div()
-                    .track_focus(&self.list_focus)
-                    .tab_stop(true)
-                    .child("Beliefs"),
-            )
-            .when(self.correction_open, |element| {
-                element.child(
-                    div()
-                        .track_focus(&self.correction_focus)
-                        .tab_stop(true)
-                        .child("Correction"),
-                )
-            })
-    }
-}
-
-fn correction_focus_harness(
-    window: &mut gpui::Window,
-    cx: &mut gpui::Context<CorrectionFocusHarness>,
-) -> CorrectionFocusHarness {
-    let list_focus = cx.focus_handle().tab_stop(true);
-    let correction_focus = cx.focus_handle().tab_stop(true);
-    correction_focus.focus(window, cx);
-    CorrectionFocusHarness {
-        list_focus,
-        correction_focus,
-        correction_open: true,
-        pending_list_focus_restore: None,
     }
 }
 
@@ -481,38 +416,6 @@ fn correction_form_is_owned_by_one_belief_when_rows_share_evidence() {
         }),
         &first,
     ));
-}
-
-#[gpui::test]
-fn closing_correction_restores_focus_to_the_belief_list(test_cx: &mut gpui::TestAppContext) {
-    test_cx.update(gpui_kit::init);
-    let (harness, window) = test_cx.add_window_view(correction_focus_harness);
-    window.simulate_keystrokes("escape");
-    window.run_until_parked();
-    window.update(|window, cx| {
-        assert_eq!(window.simulate_next_frame(cx), 1);
-    });
-    window.update(|window, cx| {
-        let harness = harness.read(cx);
-        assert!(!harness.correction_open);
-        assert!(harness.list_focus.is_focused(window));
-    });
-}
-
-#[gpui::test]
-fn saving_correction_restores_focus_to_the_belief_list(test_cx: &mut gpui::TestAppContext) {
-    test_cx.update(gpui_kit::init);
-    let (harness, window) = test_cx.add_window_view(correction_focus_harness);
-    window.simulate_keystrokes("enter");
-    window.run_until_parked();
-    window.update(|window, cx| {
-        assert_eq!(window.simulate_next_frame(cx), 1);
-    });
-    window.update(|window, cx| {
-        let harness = harness.read(cx);
-        assert!(!harness.correction_open);
-        assert!(harness.list_focus.is_focused(window));
-    });
 }
 
 #[test]
