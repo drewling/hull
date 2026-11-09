@@ -85,21 +85,6 @@ async fn create_fixture(
         })
         .await
         .unwrap();
-    let snapshot = runtime.seat_view_snapshot(project, 10).await.unwrap();
-    let row = &snapshot.seats[0];
-    let ViewAvailability::Available(revision) = row.delivery.control_revision else {
-        panic!("seat revision unavailable")
-    };
-    runtime
-        .set_seat_delivery_policy(
-            CommandId::new(),
-            project,
-            seat,
-            revision,
-            DeliveryPolicy::Automatic,
-        )
-        .await
-        .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
     MissingProfileFixture {

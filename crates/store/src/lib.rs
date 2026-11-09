@@ -1,5 +1,4 @@
 pub use hull_core::DecisionSnapshot;
-pub use hull_core::DeliveryPolicy;
 pub use hull_core::SeatLifecycleState;
 pub use hull_core::SeatModelTarget;
 pub use hull_core::SeatWorkingDirectory;

@@ -1,8 +1,5 @@
 use hull_core::ids::EventCursor;
-use hull_core::seat_view::{
-    DeliveryGuardState, DeliveryPolicy, ExecutionState, QuiescenceState, SeatDeliveryControl,
-    SeatUsage, SeatViewSnapshot, UsageCoverage, ViewAvailability,
-};
+use hull_core::seat_view::{SeatUsage, SeatViewSnapshot, UsageCoverage, ViewAvailability};
 use hull_core::{CostAmount, CurrencyCode, ProjectId, Timestamp, UsageStatus};
 
 #[test]
@@ -28,24 +25,6 @@ fn empty_roster_is_distinct_from_unavailable_roster() {
 
     let decoded: SeatViewSnapshot = serde_json::from_value(available_json).unwrap();
     assert_eq!(decoded, available);
-}
-
-#[test]
-fn requested_pause_does_not_claim_effective_guard_or_execution_quiescence() {
-    let control = SeatDeliveryControl {
-        desired_policy: ViewAvailability::Available(DeliveryPolicy::Paused),
-        effective_guard: DeliveryGuardState::Unknown,
-        execution: ExecutionState::Active,
-        quiescence: QuiescenceState::Pending,
-        control_revision: ViewAvailability::Available(4),
-        reason: None,
-    };
-
-    let value = serde_json::to_value(&control).unwrap();
-    assert_eq!(value["desired_policy"]["value"], "paused");
-    assert_eq!(value["effective_guard"], "unknown");
-    assert_eq!(value["execution"], "active");
-    assert_eq!(value["quiescence"], "pending");
 }
 
 #[test]

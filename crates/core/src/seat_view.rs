@@ -89,13 +89,6 @@ pub struct SeatUsage {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum DeliveryPolicy {
-    Automatic,
-    Paused,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum DeliveryGuardState {
     Open,
     Protected,
@@ -144,11 +137,10 @@ pub enum SeatControlOutcome {
     Released,
 }
 
-/// Observed control state. Desired policy and revision are Store-owned; effectiveness and
-/// execution/quiescence are Runtime observations, not authority grants.
+/// Observed control state. Effectiveness and execution/quiescence are Runtime observations, not
+/// authority grants.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SeatDeliveryControl {
-    pub desired_policy: ViewAvailability<DeliveryPolicy>,
     pub effective_guard: DeliveryGuardState,
     pub execution: ExecutionState,
     pub quiescence: QuiescenceState,
