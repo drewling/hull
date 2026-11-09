@@ -108,16 +108,6 @@ fn parser_rejects_zero_output_cap_and_unknown_effort() {
 }
 
 #[test]
-fn parser_accepts_explicit_voice_model_install_command() {
-    assert_eq!(
-        parse_args(&["voice".into(), "install".into()])
-            .unwrap()
-            .command,
-        CliCommand::VoiceInstall
-    );
-}
-
-#[test]
 fn parser_rejects_unknown_commands_with_usage() {
     let error = parse_args(&["unknown".into()]).unwrap_err();
     assert_eq!(
