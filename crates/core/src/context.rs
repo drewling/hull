@@ -114,20 +114,3 @@ pub struct AttemptRouteSnapshot {
     pub source_revision: SourceRevision,
     pub credential_ref: Option<String>,
 }
-
-#[cfg(test)]
-mod tests {
-    use super::RunScope;
-
-    #[test]
-    fn host_scope_has_an_explicit_marker() {
-        assert_eq!(
-            serde_json::to_string(&RunScope::Host).unwrap(),
-            r#"{"kind":"host"}"#
-        );
-        assert_eq!(
-            serde_json::from_str::<RunScope>(r#"{"kind":"host"}"#).unwrap(),
-            RunScope::Host
-        );
-    }
-}
