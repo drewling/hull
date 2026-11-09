@@ -634,14 +634,7 @@ async fn mark_uncertain_and_load(
     command_id: CommandId,
 ) -> Result<HostConversationTurn, RuntimeError> {
     runtime
-        .store_call(move |store| {
-            store.mark_host_conversation_turn_uncertain(command_id)?;
-            store
-                .host_conversation_history()?
-                .into_iter()
-                .find(|turn| turn.command_id == command_id)
-                .ok_or(hull_store::StoreError::InvalidTransition)
-        })
+        .store_call(move |store| store.mark_host_conversation_turn_uncertain(command_id))
         .await
 }
 
