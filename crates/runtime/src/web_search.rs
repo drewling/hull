@@ -337,7 +337,14 @@ impl WebSearchTool {
                 } else {
                     state.attempts.push(SearchAttempt {
                         provider,
-                        reason: provider_error_reason(&error),
+                        reason: match error.failure_kind() {
+                            hull_providers::FailureKind::Authentication => "credential_unavailable",
+                            hull_providers::FailureKind::UnsupportedCapability => {
+                                "native_search_unsupported"
+                            }
+                            hull_providers::FailureKind::RateLimited => "rate_limited",
+                            _ => "provider_unavailable",
+                        },
                     });
                 }
             }
@@ -810,14 +817,5 @@ fn provider_rate_limit_delay(error: &ProviderError) -> Option<Duration> {
             Some(DEFAULT_COOLDOWN)
         }
         _ => None,
-    }
-}
-
-fn provider_error_reason(error: &ProviderError) -> &'static str {
-    match error.failure_kind() {
-        hull_providers::FailureKind::Authentication => "credential_unavailable",
-        hull_providers::FailureKind::UnsupportedCapability => "native_search_unsupported",
-        hull_providers::FailureKind::RateLimited => "rate_limited",
-        _ => "provider_unavailable",
     }
 }
