@@ -92,6 +92,51 @@ impl Runtime {
         .await
     }
 
+    pub(super) async fn submit_generate(
+        &self,
+        command: super::RuntimeCommand,
+    ) -> Result<CommitReceipt, RuntimeError> {
+        let super::RuntimeCommand::Generate {
+            command_id,
+            run,
+            attempt,
+            task,
+            scope,
+            owner,
+            route,
+            route_source,
+            messages,
+            max_output_tokens,
+            effort,
+        } = command
+        else {
+            return Err(RuntimeError::InvalidCommandDispatch);
+        };
+        self.generate(
+            command_id,
+            run,
+            attempt,
+            task,
+            scope,
+            owner,
+            route,
+            route_source,
+            messages,
+            max_output_tokens,
+            effort,
+            false,
+            None,
+            None,
+            ToolDispatchMode::Enabled,
+            None,
+            None,
+            false,
+            None,
+            false,
+        )
+        .await
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn generate_routes(
         &self,
