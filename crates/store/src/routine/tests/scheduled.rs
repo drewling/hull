@@ -330,6 +330,47 @@ fn completed_and_cancelled_runs_keep_distinct_occurrence_outcomes() {
     }
 }
 
+fn request_control(store: &Store, project: ProjectId, seat: SeatId, acquire_control: bool) {
+    let request = CommandId::new();
+    let holder = hull_core::ControlHolderId::new();
+    let runtime_epoch = CommandId::new();
+    store
+        .request_seat_control(
+            request,
+            RequestSeatControlInput {
+                project,
+                seat,
+                expected_control_revision: 0,
+                actor: hull_core::Actor::User,
+                holder,
+                runtime_epoch,
+            },
+        )
+        .unwrap();
+    if acquire_control {
+        let acquired = store
+            .acquire_seat_control(
+                CommandId::new(),
+                AcquireSeatControlInput {
+                    project,
+                    seat,
+                    request,
+                    expected_control_revision: 1,
+                    actor: hull_core::Actor::User,
+                    holder,
+                    runtime_epoch,
+                    lease_hash: ContentHash::sha256(b"routine control test lease"),
+                    runtime_quiescent: true,
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            acquired.status.outcome,
+            hull_core::SeatControlOutcome::Acquired
+        );
+    }
+}
+
 #[test]
 fn scheduled_work_stays_linked_and_held_under_pending_or_acquired_seat_control() {
     for acquire_control in [false, true] {
@@ -340,46 +381,7 @@ fn scheduled_work_stays_linked_and_held_under_pending_or_acquired_seat_control()
             .unwrap()
             .unwrap();
         let seat = item.definition.target;
-        let request = CommandId::new();
-        let holder = hull_core::ControlHolderId::new();
-        let runtime_epoch = CommandId::new();
-        fixture
-            .store
-            .request_seat_control(
-                request,
-                RequestSeatControlInput {
-                    project,
-                    seat,
-                    expected_control_revision: 0,
-                    actor: hull_core::Actor::User,
-                    holder,
-                    runtime_epoch,
-                },
-            )
-            .unwrap();
-        if acquire_control {
-            let acquired = fixture
-                .store
-                .acquire_seat_control(
-                    CommandId::new(),
-                    AcquireSeatControlInput {
-                        project,
-                        seat,
-                        request,
-                        expected_control_revision: 1,
-                        actor: hull_core::Actor::User,
-                        holder,
-                        runtime_epoch,
-                        lease_hash: ContentHash::sha256(b"routine control test lease"),
-                        runtime_quiescent: true,
-                    },
-                )
-                .unwrap();
-            assert_eq!(
-                acquired.status.outcome,
-                hull_core::SeatControlOutcome::Acquired
-            );
-        }
+        request_control(&fixture.store, project, seat, acquire_control);
 
         let now = Timestamp::now();
         let due = item.definition.next_due.unwrap();
