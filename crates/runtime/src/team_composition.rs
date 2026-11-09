@@ -96,7 +96,10 @@ pub(super) async fn create_mission(
         goal: arguments.goal,
         done_condition: arguments.done_condition,
     };
-    match runtime.create_mission_for_lead(input, run, owner).await {
+    match runtime
+        .store_call(move |store| store.create_mission_for_lead(input, run, owner))
+        .await
+    {
         Ok(_) => success(format!("Created mission {mission}.")),
         Err(error) => mission_command_failure(error),
     }
@@ -137,7 +140,10 @@ pub(super) async fn create_slice(
         slice,
         name: arguments.name,
     };
-    match runtime.create_slice_for_lead(input, run, owner).await {
+    match runtime
+        .store_call(move |store| store.create_slice_for_lead(input, run, owner))
+        .await
+    {
         Ok(_) => success(format!("Created slice {slice}.")),
         Err(error) => slice_command_failure(error),
     }
@@ -216,7 +222,7 @@ pub(super) async fn create_seat(
             actor: Actor::Seat(actor),
         };
         if runtime
-            .set_seat_pod_for_lead(assignment, run, owner)
+            .store_call(move |store| store.set_seat_pod_for_lead(assignment, run, owner))
             .await
             .is_err()
         {
@@ -415,18 +421,21 @@ pub(super) async fn create_pod(
     else {
         return invalid_arguments();
     };
+    let name = name.to_owned();
     match runtime
-        .create_pod_for_lead(
-            CreatePodInput {
-                command_id,
-                project,
-                pod,
-                name: name.to_owned(),
-                actor: Actor::Seat(actor),
-            },
-            run,
-            owner,
-        )
+        .store_call(move |store| {
+            store.create_pod_for_lead(
+                CreatePodInput {
+                    command_id,
+                    project,
+                    pod,
+                    name,
+                    actor: Actor::Seat(actor),
+                },
+                run,
+                owner,
+            )
+        })
         .await
     {
         Ok(_) => success(format!("Created pod {pod}.")),
@@ -457,17 +466,19 @@ pub(super) async fn set_seat_pod(
         .pod
         .map_or_else(|| "Ungrouped".to_owned(), |pod| pod.to_string());
     match runtime
-        .set_seat_pod_for_lead(
-            SetSeatPodInput {
-                command_id,
-                project,
-                seat: arguments.seat,
-                pod: arguments.pod,
-                actor: Actor::Seat(actor),
-            },
-            run,
-            owner,
-        )
+        .store_call(move |store| {
+            store.set_seat_pod_for_lead(
+                SetSeatPodInput {
+                    command_id,
+                    project,
+                    seat: arguments.seat,
+                    pod: arguments.pod,
+                    actor: Actor::Seat(actor),
+                },
+                run,
+                owner,
+            )
+        })
         .await
     {
         Ok(_) => success(format!("Seat {} is now in {assignment}.", arguments.seat)),
@@ -496,17 +507,19 @@ pub(super) async fn rename_pod(
     let command_id = CommandId::from_uuid(call.id().as_uuid());
     let pod = arguments.pod;
     match runtime
-        .rename_pod_for_lead(
-            RenamePodInput {
-                command_id,
-                project,
-                pod,
-                name: arguments.name,
-                actor: Actor::Seat(actor),
-            },
-            run,
-            owner,
-        )
+        .store_call(move |store| {
+            store.rename_pod_for_lead(
+                RenamePodInput {
+                    command_id,
+                    project,
+                    pod,
+                    name: arguments.name,
+                    actor: Actor::Seat(actor),
+                },
+                run,
+                owner,
+            )
+        })
         .await
     {
         Ok(_) => success(format!("Renamed pod {pod}.")),
@@ -535,17 +548,19 @@ pub(super) async fn rename_seat(
     let command_id = CommandId::from_uuid(call.id().as_uuid());
     let seat = arguments.seat;
     match runtime
-        .rename_seat_for_lead(
-            RenameSeatInput {
-                command_id,
-                project,
-                seat,
-                name: arguments.name,
-                actor: Actor::Seat(actor),
-            },
-            run,
-            owner,
-        )
+        .store_call(move |store| {
+            store.rename_seat_for_lead(
+                RenameSeatInput {
+                    command_id,
+                    project,
+                    seat,
+                    name: arguments.name,
+                    actor: Actor::Seat(actor),
+                },
+                run,
+                owner,
+            )
+        })
         .await
     {
         Ok(_) => success(format!("Renamed seat {seat}.")),
