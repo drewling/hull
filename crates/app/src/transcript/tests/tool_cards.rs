@@ -123,7 +123,6 @@ fn file_tool_card_preview_counts_complete_page_text_and_hides_partial_page_count
             "next_offset": if has_more { Some(end_offset) } else { None },
             "has_more": has_more,
             "complete": complete,
-            "edit_receipt": false,
             "consistency": "observed_content_not_atomic_snapshot"
         })
         .to_string()

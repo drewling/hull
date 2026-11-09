@@ -106,7 +106,6 @@ struct Page {
     next_offset: Option<u64>,
     has_more: bool,
     complete: bool,
-    edit_receipt: bool,
     consistency: &'static str,
 }
 
@@ -158,7 +157,6 @@ pub(super) fn read(
         next_offset: has_more.then_some(end_offset),
         has_more,
         complete: request.offset == 0 && !has_more,
-        edit_receipt: true,
         consistency: "observed_content_not_atomic_snapshot",
     };
     let text = serde_json::to_string(&page).map_err(|_| PageError::Read)?;
