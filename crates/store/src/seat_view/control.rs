@@ -83,7 +83,7 @@ impl Store {
                 None,
                 input.actor,
             )?;
-            save_receipt(&transaction, &receipt)?;
+            save_receipt(&transaction, command_id, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
@@ -240,6 +240,7 @@ impl Store {
             };
             save_receipt(
                 &transaction,
+                command_id,
                 &SeatControlStatusReceipt {
                     command_id,
                     status: status.clone(),
@@ -347,6 +348,7 @@ impl Store {
             };
             save_receipt(
                 &transaction,
+                command_id,
                 &SeatControlStatusReceipt {
                     command_id,
                     status: status.clone(),
