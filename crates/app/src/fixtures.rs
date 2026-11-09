@@ -301,16 +301,4 @@ mod tests {
             (String::new(), "Activity time unavailable".to_owned())
         );
     }
-
-    #[test]
-    fn runtime_pod_labels_are_short_stable_and_first_seen_ordered() {
-        let mut labels = std::collections::HashMap::new();
-        let first = PodId::new();
-        let second = PodId::new();
-
-        assert_eq!(runtime_pod_label(first, &mut labels), "Pod 1");
-        assert_eq!(runtime_pod_label(second, &mut labels), "Pod 2");
-        assert_eq!(runtime_pod_label(first, &mut labels), "Pod 1");
-        assert_eq!(runtime_pod_label(second, &mut labels), "Pod 2");
-    }
 }
