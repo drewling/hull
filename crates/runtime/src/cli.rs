@@ -189,8 +189,12 @@ pub async fn execute_with_cancellation(
             "run requires the foreground command runner".into(),
         )),
         CliCommand::Status => status(runtime, project).await,
-        command @ (CliCommand::Seats | CliCommand::SeatTranscript { .. }) => {
-            execute_seat_read(runtime, project, command, cancellation).await
+        CliCommand::Seats => {
+            let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
+            serde_json::to_value(snapshot).map_err(json_error)
+        }
+        CliCommand::SeatTranscript { seat, cursor } => {
+            transcript::transcript(runtime, project, seat, *cursor, cancellation).await
         }
         CliCommand::SeatSend {
             seat,
@@ -216,7 +220,10 @@ pub async fn execute_with_cancellation(
         CliCommand::SeatTurnLimit { seat, limit } => {
             set_seat_turn_limit(runtime, project, seat, *limit).await
         }
-        CliCommand::Projects => projects(runtime).await,
+        CliCommand::Projects => {
+            let page = runtime.list_projects(0, PROJECT_LIST_LIMIT).await?;
+            serde_json::to_value(page).map_err(json_error)
+        }
         CliCommand::WorkCreate {
             seat,
             project: selected,
@@ -257,24 +264,6 @@ pub async fn execute_with_cancellation(
     }
 }
 
-async fn execute_seat_read(
-    runtime: &Runtime,
-    project: ProjectId,
-    command: &CliCommand,
-    cancellation: CancellationToken,
-) -> Result<Value, CliError> {
-    match command {
-        CliCommand::Seats => {
-            let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
-            serde_json::to_value(snapshot).map_err(json_error)
-        }
-        CliCommand::SeatTranscript { seat, cursor } => {
-            transcript::transcript(runtime, project, seat, *cursor, cancellation).await
-        }
-        _ => Err(CliError("invalid seat inspection command".into())),
-    }
-}
-
 async fn status(runtime: &Runtime, project: ProjectId) -> Result<Value, CliError> {
     let snapshot = runtime.snapshot(project).await?;
     let seats = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
@@ -293,11 +282,6 @@ async fn status(runtime: &Runtime, project: ProjectId) -> Result<Value, CliError
         "awake_seats": seats.seats.iter().filter(|seat| matches!(seat.lifecycle, ViewAvailability::Available(hull_core::SeatLifecycleState::Awake))).count(),
         "due_wakes": wakes.len(),
     }))
-}
-
-async fn projects(runtime: &Runtime) -> Result<Value, CliError> {
-    let page = runtime.list_projects(0, PROJECT_LIST_LIMIT).await?;
-    serde_json::to_value(page).map_err(json_error)
 }
 
 async fn undo(

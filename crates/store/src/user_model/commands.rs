@@ -126,7 +126,7 @@ impl super::super::Store {
                 if episode_id != input.episode.id().to_string() || stored_json != episode_json {
                     return Err(super::StoreError::CommandPayloadConflict);
                 }
-                let receipt = empty_receipt(input.command_id);
+                let receipt = empty_receipt();
                 transaction.commit()?;
                 return Ok(receipt);
             }
@@ -249,7 +249,7 @@ impl super::super::Store {
                 if episode_id != input.episode.id().to_string() || stored_json != episode_json {
                     return Err(super::StoreError::CommandPayloadConflict);
                 }
-                let receipt = empty_receipt(input.command_id);
+                let receipt = empty_receipt();
                 transaction.commit()?;
                 return Ok(receipt);
             }
@@ -348,7 +348,7 @@ impl super::super::Store {
                 return Err(super::StoreError::RevisionConflict);
             }
             if controls == input.controls {
-                let receipt = empty_receipt(input.command_id);
+                let receipt = empty_receipt();
                 transaction.commit()?;
                 return Ok(receipt);
             }
@@ -527,13 +527,13 @@ impl super::super::Store {
                 )
                 .optional()?;
             let Some(stored_source) = stored_source else {
-                let receipt = empty_receipt(input.command_id);
+                let receipt = empty_receipt();
                 transaction.commit()?;
                 return Ok(receipt);
             };
             let source: ModelSource = serde_json::from_str(&stored_source)?;
             if source.status() == SourceStatus::Removed {
-                let receipt = empty_receipt(input.command_id);
+                let receipt = empty_receipt();
                 transaction.commit()?;
                 return Ok(receipt);
             }

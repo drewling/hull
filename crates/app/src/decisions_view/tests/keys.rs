@@ -195,7 +195,7 @@ fn confirmation_keys_cancel_and_confirm_once_but_ignore_held_enter() {
 
 #[test]
 fn resolve_block_requires_nonempty_editor_text_before_it_can_be_submitted() {
-    let (mut snapshot, _) = crate::decisions::tests::fixture();
+    let (mut snapshot, _) = crate::decisions::test_support::fixture();
     let resolve_option = &mut snapshot.request.response_options[0];
     resolve_option.response = DecisionResponseKind::ResolveBlock;
     resolve_option.constraints.clear();

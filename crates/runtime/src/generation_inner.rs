@@ -67,7 +67,6 @@ impl Runtime {
             active_run,
             _active_guard,
         } = activation;
-        let operation_ref = scope.project();
 
         let mut pre_tool_use_retries = hook_runtime::PreToolUseRetryState::default();
         let mut max_turns_stop_requested = false;
@@ -506,7 +505,6 @@ impl Runtime {
                             attempt,
                             context: &context,
                             owner,
-                            operation_ref,
                             provider_adapter: &provider.adapter,
                             route: &route,
                             request_tool_names: &request_tool_names,

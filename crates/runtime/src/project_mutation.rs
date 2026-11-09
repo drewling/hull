@@ -43,7 +43,7 @@ impl From<RuntimeError> for ProjectMutationWriteError {
 }
 
 impl ProjectMutationContext {
-    pub(crate) fn new(run: RunContext, tool_round: u64, _operation: ProjectId) -> Option<Self> {
+    pub(crate) fn new(run: RunContext, tool_round: u64) -> Option<Self> {
         (tool_round > 0).then_some(Self { run, tool_round })
     }
 }
@@ -219,20 +219,5 @@ impl Runtime {
                 store.discard_project_mutation_capture(project, run, seat, tool_round, &path)
             })
             .await;
-    }
-}
-
-pub(crate) fn project_write_outcome(result: &ProjectMutationWriteResult) -> hull_core::ToolOutcome {
-    hull_core::ToolOutcome::Success {
-        content: vec![hull_core::ContentBlock::Text {
-            text: if result.undo_unavailable {
-                format!(
-                    "installed {} {}; undo is unavailable for this tool round because a complete before-image was not retained",
-                    result.path, result.new_hash
-                )
-            } else {
-                format!("installed {} {}", result.path, result.new_hash)
-            },
-        }],
     }
 }

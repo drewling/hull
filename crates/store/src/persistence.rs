@@ -356,9 +356,6 @@ mod tests {
 
         let connection = Connection::open(&path).unwrap();
         connection
-            .execute_batch("ALTER TABLE receipts ADD COLUMN payload_hash TEXT NOT NULL DEFAULT '';")
-            .unwrap();
-        connection
             .pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION - 1)
             .unwrap();
         drop(connection);

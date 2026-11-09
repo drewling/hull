@@ -100,7 +100,7 @@ impl Store {
             }
             validate_member(&transaction, project, next_lead)?;
             if current_lead == next_lead {
-                let receipt = project_receipt(command_id, None);
+                let receipt = project_receipt(None);
                 transaction.commit()?;
                 return Ok(receipt);
             }
@@ -121,7 +121,7 @@ impl Store {
                     to: next_lead,
                 },
             )?;
-            let receipt = project_receipt(command_id, Some(cursor));
+            let receipt = project_receipt(Some(cursor));
             transaction.commit()?;
             Ok(receipt)
         })
@@ -165,7 +165,7 @@ impl Store {
                 Actor::User,
                 DomainEvent::ProjectLeadRevoked { seat: current_lead },
             )?;
-            let receipt = project_receipt(command_id, Some(cursor));
+            let receipt = project_receipt(Some(cursor));
             transaction.commit()?;
             Ok(receipt)
         })
@@ -249,7 +249,6 @@ fn provision_lead(
             DomainEvent::ProjectLeadDesignated { seat: new_seat },
         )?;
         let receipt = CommitReceipt {
-            command_id,
             first_cursor: Some(seat_cursor),
             last_cursor: Some(project_cursor),
             task: None,

@@ -95,7 +95,6 @@ impl Store {
                 let cursor = u64::try_from(cursor)
                     .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
                 let receipt = CommitReceipt {
-                    command_id: input.command_id,
                     first_cursor: Some(EventCursor::new(cursor)),
                     last_cursor: Some(EventCursor::new(cursor)),
                     task: Some(context.task),
@@ -132,7 +131,6 @@ impl Store {
                 ],
             )?;
             let receipt = CommitReceipt {
-                command_id: input.command_id,
                 first_cursor: Some(cursor),
                 last_cursor: Some(cursor),
                 task: Some(context.task),

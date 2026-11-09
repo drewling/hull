@@ -19,6 +19,7 @@ pub(crate) enum AnswerRejection {
     BlockerChanged,
     InvalidAnswer,
 }
+
 impl AnswerRejection {
     pub fn message(self) -> &'static str {
         match self {
@@ -709,4 +710,4 @@ fn choose_value_is_listed(option: &DecisionOption, value: &DecisionValue) -> boo
 }
 
 #[cfg(test)]
-pub(crate) mod tests;
+pub(crate) mod test_support;

@@ -377,27 +377,6 @@ impl Runtime {
         }
     }
 
-    pub(super) async fn submit_decision_command(
-        &self,
-        command: RuntimeCommand,
-    ) -> Result<(), RuntimeError> {
-        match command {
-            RuntimeCommand::CreateDecision(input) => {
-                self.store_call(move |store| store.create_decision(input))
-                    .await
-            }
-            RuntimeCommand::AdvanceDecisionRoute(input) => {
-                self.store_call(move |store| store.advance_decision_route(input))
-                    .await
-            }
-            RuntimeCommand::CancelDecision(input) => {
-                self.store_call(move |store| store.cancel_decision(input))
-                    .await
-            }
-            _ => Err(RuntimeError::InvalidCommandDispatch),
-        }
-    }
-
     async fn create_task_with_input(
         &self,
         creation: hull_store::CreateTaskWithInput,
