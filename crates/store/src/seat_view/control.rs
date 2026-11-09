@@ -2,9 +2,9 @@ use super::{
     AcquireSeatControlInput, AcquireSeatControlResult, CommandId, OptionalExtension,
     ReleaseSeatControlInput, RequestSeatControlInput, SeatControlOutcome, SeatControlReason,
     SeatControlSessionRow, SeatControlStatus, SeatControlStatusReceipt, Store, StoreError,
-    Transaction, TransactionBehavior, append_control_event, control_outcome_text,
-    control_reason_text, current_control_revision, ensure_delivery_paused, parse_id, payload_hash,
-    replay_receipt, save_receipt, store_quiescence_blocker, validate_project_seat,
+    Transaction, TransactionBehavior, append_control_event, current_control_revision,
+    ensure_delivery_paused, parse_id, payload_hash, replay_receipt, save_receipt,
+    store_quiescence_blocker, validate_project_seat,
 };
 use rusqlite::params;
 
@@ -216,13 +216,26 @@ impl Store {
             if changed != 1 {
                 return Err(StoreError::RevisionConflict);
             }
+            let outcome_text = match outcome {
+                SeatControlOutcome::Pending => "pending",
+                SeatControlOutcome::Blocked => "blocked",
+                SeatControlOutcome::Acquired => "acquired",
+                SeatControlOutcome::Released => "released",
+            };
+            let reason_text = reason.map(|reason| match reason {
+                SeatControlReason::DeliveryInFlight => "delivery_in_flight",
+                SeatControlReason::ExecutionInFlight => "execution_in_flight",
+                SeatControlReason::UncancellableOperation => "uncancellable_operation",
+                SeatControlReason::StoreUnavailable => "store_unavailable",
+                SeatControlReason::UnsupportedOperation => "unsupported_operation",
+            });
             let changed = transaction.execute(
                 "UPDATE seat_control_sessions SET outcome=?3,reason=?4,lease_hash=?5,control_revision=?8 WHERE project_id=?1 AND seat_id=?2 AND request_id=?6 AND control_revision=?7",
                 params![
                     input.project.to_string(),
                     input.seat.to_string(),
-                    control_outcome_text(outcome),
-                    reason.map(control_reason_text),
+                    outcome_text,
+                    reason_text,
                     lease_hash_text,
                     input.request.to_string(),
                     i64::try_from(input.expected_control_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,

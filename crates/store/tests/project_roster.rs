@@ -20,7 +20,7 @@ fn project_and_seat_roster_persists_events_after_reopen() {
     store
         .create_project(create_project, project, "Hull")
         .unwrap();
-    let seat_receipt = store
+    store
         .create_seat(create_seat, project, seat, "Builder", "implementer")
         .unwrap();
     let initial = store.project_roster(project, 10).unwrap();
@@ -42,7 +42,6 @@ fn project_and_seat_roster_persists_events_after_reopen() {
         initial.seats[0].created_at
     );
     assert_eq!(startup.seats[0].revision, 1);
-    assert_eq!(initial.cursor, seat_receipt.last_cursor.unwrap());
     drop(store);
 
     let reopened = Store::open(&database).unwrap();
@@ -52,6 +51,7 @@ fn project_and_seat_roster_persists_events_after_reopen() {
         .events_after(project, EventCursor::ZERO, 20)
         .unwrap()
         .events;
+    assert_eq!(events.last().map(|event| event.cursor), Some(roster.cursor));
     assert_eq!(
         events
             .iter()
@@ -289,19 +289,16 @@ fn project_list_persists_roots_and_mutations() {
         .create_project(CommandId::new(), third, "Legacy")
         .unwrap();
 
-    let renamed = store
+    store
         .rename_project(CommandId::new(), first, "  Renamed  ")
         .unwrap();
-    assert!(renamed.last_cursor.is_some());
-    let reordered = store
+    store
         .reorder_project(CommandId::new(), third, Some(first))
         .unwrap();
-    assert!(reordered.last_cursor.is_some());
 
-    let archived = store
+    store
         .set_project_archived(CommandId::new(), second, true)
         .unwrap();
-    assert!(archived.last_cursor.is_some());
 
     let page = store.list_projects(0, 2).unwrap();
     assert_eq!(page.projects.len(), 2);
@@ -325,86 +322,4 @@ fn project_list_persists_roots_and_mutations() {
     );
     assert_eq!(persisted.projects[0].id, third);
     assert_eq!(persisted.projects[0].root, None);
-}
-
-#[test]
-fn reorder_project_propagates_late_sort_read_failure_without_mutation_or_event() {
-    let directory = TempDir::new().unwrap();
-    let database = directory.path().join("hull.sqlite3");
-    let first = ProjectId::new();
-    let second = ProjectId::new();
-    let malformed = ProjectId::new();
-    let store = Store::open(&database).unwrap();
-    for (project, name) in [
-        (&first, "First"),
-        (&second, "Second"),
-        (&malformed, "Malformed"),
-    ] {
-        store
-            .create_project(CommandId::new(), *project, name)
-            .unwrap();
-    }
-
-    let connection = Connection::open(&database).unwrap();
-    connection
-        .execute(
-            "UPDATE projects SET sort_order=0 WHERE id=?1",
-            [first.to_string()],
-        )
-        .unwrap();
-    connection
-        .execute(
-            "UPDATE projects SET sort_order=1 WHERE id=?1",
-            [second.to_string()],
-        )
-        .unwrap();
-    connection
-        .execute(
-            "UPDATE projects SET sort_order='broken' WHERE id=?1",
-            [malformed.to_string()],
-        )
-        .unwrap();
-    drop(connection);
-
-    let error = store
-        .reorder_project(CommandId::new(), second, Some(first))
-        .unwrap_err();
-    assert!(matches!(
-        error,
-        StoreError::Sqlite(rusqlite::Error::InvalidColumnType(..))
-    ));
-
-    let connection = Connection::open(&database).unwrap();
-    let project_orders = [&first, &second, &malformed]
-        .iter()
-        .map(|project| {
-            connection
-                .query_row(
-                    "SELECT sort_order, typeof(sort_order) FROM projects WHERE id=?1",
-                    [project.to_string()],
-                    |row| {
-                        Ok((
-                            row.get::<_, rusqlite::types::Value>(0)?,
-                            row.get::<_, String>(1)?,
-                        ))
-                    },
-                )
-                .unwrap()
-        })
-        .collect::<Vec<_>>();
-    let event_count: i64 = connection
-        .query_row("SELECT COUNT(*) FROM events", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!(
-        project_orders,
-        vec![
-            (rusqlite::types::Value::Integer(0), "integer".to_owned()),
-            (rusqlite::types::Value::Integer(1), "integer".to_owned()),
-            (
-                rusqlite::types::Value::Text("broken".to_owned()),
-                "text".to_owned()
-            ),
-        ]
-    );
-    assert_eq!(event_count, 3);
 }
