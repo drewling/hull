@@ -1,10 +1,8 @@
 use super::{
-    Actor, AnswerDecisionInput, ArtifactRef, CommandId, CommitReceipt, CreateMissionInput,
-    CreatePodInput, CreateSliceInput, ManualAnswerLearningStatus, ModelScope, ProjectId,
-    RenamePodInput, RenameSeatInput, RunId, Runtime, RuntimeCommand, RuntimeError, SetSeatPodInput,
-    StoreError, TaskId, workflows,
+    Actor, AnswerDecisionInput, ArtifactRef, CommandId, CommitReceipt, ManualAnswerLearningStatus,
+    ModelScope, ProjectId, Runtime, RuntimeCommand, RuntimeError, StoreError, TaskId, workflows,
 };
-use hull_core::{AnswerOrigin, DecisionResponsePayload, DecisionValue, SeatId};
+use hull_core::{AnswerOrigin, DecisionResponsePayload, DecisionValue};
 use std::{fs, path::PathBuf};
 
 const MANUAL_ANSWER_LEARNING_PAGE_SIZE: usize = 100;
@@ -12,26 +10,6 @@ const MANUAL_ANSWER_LEARNING_PAGE_BUDGET: usize = 2;
 const MANUAL_ANSWER_LEARNING_CONFLICT_BUDGET: usize = 3;
 
 impl Runtime {
-    pub(super) async fn create_mission_for_lead(
-        &self,
-        input: CreateMissionInput,
-        run: RunId,
-        owner: SeatId,
-    ) -> Result<CommitReceipt, RuntimeError> {
-        self.store_call(move |store| store.create_mission_for_lead(input, run, owner))
-            .await
-    }
-
-    pub(super) async fn create_slice_for_lead(
-        &self,
-        input: CreateSliceInput,
-        run: RunId,
-        owner: SeatId,
-    ) -> Result<CommitReceipt, RuntimeError> {
-        self.store_call(move |store| store.create_slice_for_lead(input, run, owner))
-            .await
-    }
-
     /// Commits a decision answer and performs best-effort learning from its durable journal.
     ///
     /// Eligible manual text answers register their journal source before the answer command, then
@@ -420,46 +398,6 @@ impl Runtime {
             hook(task);
         }
         Ok(receipt)
-    }
-
-    pub(super) async fn create_pod_for_lead(
-        &self,
-        input: CreatePodInput,
-        run: RunId,
-        owner: SeatId,
-    ) -> Result<CommitReceipt, RuntimeError> {
-        self.store_call(move |store| store.create_pod_for_lead(input, run, owner))
-            .await
-    }
-
-    pub(super) async fn rename_pod_for_lead(
-        &self,
-        input: RenamePodInput,
-        run: RunId,
-        owner: SeatId,
-    ) -> Result<CommitReceipt, RuntimeError> {
-        self.store_call(move |store| store.rename_pod_for_lead(input, run, owner))
-            .await
-    }
-
-    pub(super) async fn rename_seat_for_lead(
-        &self,
-        input: RenameSeatInput,
-        run: RunId,
-        owner: SeatId,
-    ) -> Result<CommitReceipt, RuntimeError> {
-        self.store_call(move |store| store.rename_seat_for_lead(input, run, owner))
-            .await
-    }
-
-    pub(super) async fn set_seat_pod_for_lead(
-        &self,
-        input: SetSeatPodInput,
-        run: RunId,
-        owner: SeatId,
-    ) -> Result<CommitReceipt, RuntimeError> {
-        self.store_call(move |store| store.set_seat_pod_for_lead(input, run, owner))
-            .await
     }
 
     async fn set_work_execution_input(

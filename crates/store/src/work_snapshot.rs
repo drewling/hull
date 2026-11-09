@@ -318,35 +318,30 @@ fn load_completion(
     current_revision: i64,
     acceptance: Option<&WorkAcceptanceRecord>,
 ) -> Result<Option<super::project_work::WorkOutcomeRecord>, StoreError> {
-    type CompletionRow = (i64, String, String, String, String, String, String, String);
+    type CompletionRow = (i64, String, String, String, String, String);
     let row: Option<CompletionRow> = transaction
         .query_row(
-            "SELECT revision,result,actor_json,declared_at,source_item_id,source_run_id,source_attempt_id,evidence_json FROM work_outcomes WHERE task_id=?1",
+            "SELECT revision,result,actor_json,declared_at,source_item_id,evidence_json FROM work_outcomes WHERE task_id=?1",
             [task.to_string()],
-            |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?)),
+            |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?)),
         )
         .optional()?;
-    row.map(
-        |(revision, result, actor, declared_at, item, run, attempt, evidence)| {
-            let revision = u64::try_from(revision)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-            let accepted =
-                acceptance.is_some_and(|record| record.outcome_revision == Some(revision));
-            let current = i64::try_from(revision).ok() == Some(current_revision) || accepted;
-            Ok(super::project_work::WorkOutcomeRecord {
-                revision,
-                result,
-                actor: serde_json::from_str(&actor)?,
-                declared_at: parse_timestamp(&declared_at)?,
-                source_item: parse_id(&item)?,
-                source_run: parse_id(&run)?,
-                source_attempt: parse_id(&attempt)?,
-                evidence: serde_json::from_str(&evidence)?,
-                current,
-                accepted,
-            })
-        },
-    )
+    row.map(|(revision, result, actor, declared_at, item, evidence)| {
+        let revision = u64::try_from(revision)
+            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+        let accepted = acceptance.is_some_and(|record| record.outcome_revision == Some(revision));
+        let current = i64::try_from(revision).ok() == Some(current_revision) || accepted;
+        Ok(super::project_work::WorkOutcomeRecord {
+            revision,
+            result,
+            actor: serde_json::from_str(&actor)?,
+            declared_at: parse_timestamp(&declared_at)?,
+            source_item: parse_id(&item)?,
+            evidence: serde_json::from_str(&evidence)?,
+            current,
+            accepted,
+        })
+    })
     .transpose()
 }
 
