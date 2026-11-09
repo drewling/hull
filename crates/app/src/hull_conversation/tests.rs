@@ -184,15 +184,7 @@ fn stop_stays_pending_until_runtime_send_completion(test_cx: &mut gpui::TestAppC
         entity.update(cx, |view, cx| {
             let mut turn = pending_turn(command);
             turn.state = HostConversationTurnState::Uncertain;
-            view.apply_submission(
-                Ok(HostConversationSubmission {
-                    turn,
-                    admitted_new: true,
-                }),
-                command,
-                1,
-                cx,
-            );
+            view.apply_submission(Ok(turn), command, 1, cx);
         });
     });
     assert!(window.update(|_, cx| {
