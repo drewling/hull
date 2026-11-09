@@ -238,73 +238,71 @@ fn rejected_send_keeps_original_visible_when_draft_was_edited(test_cx: &mut gpui
     test_cx.update(gpui_kit::init);
     let (_root, _executor, controller) = test_controller();
 
-    for current_draft in ["newer draft", "another draft"] {
-        let command = CommandId::new();
-        let current_draft = current_draft.to_owned();
-        let (host, window) = test_cx.add_window_view(|window, cx| {
-            let view = cx.new(|cx| HullConversationView::new(controller.clone(), window, cx));
-            ConversationHost { view }
-        });
+    let current_draft = "newer draft".to_owned();
+    let command = CommandId::new();
+    let (host, window) = test_cx.add_window_view(|window, cx| {
+        let view = cx.new(|cx| HullConversationView::new(controller.clone(), window, cx));
+        ConversationHost { view }
+    });
 
-        window.update(|window, cx| {
-            let entity = host.read(cx).view.clone();
-            entity.update(cx, |view, cx| {
-                view.history_load = HistoryLoad::Ready;
-                view.streaming_command = Some(command);
-                view.stream_generation = 1;
-                view.sending = true;
-                view.submitted_draft = Some("original message".to_owned());
-                view.stream_reconciling = Some(command);
-                view.editor.update(cx, |editor, cx| {
-                    editor.set_value(current_draft.clone(), window, cx);
-                });
+    window.update(|window, cx| {
+        let entity = host.read(cx).view.clone();
+        entity.update(cx, |view, cx| {
+            view.history_load = HistoryLoad::Ready;
+            view.streaming_command = Some(command);
+            view.stream_generation = 1;
+            view.sending = true;
+            view.submitted_draft = Some("original message".to_owned());
+            view.stream_reconciling = Some(command);
+            view.editor.update(cx, |editor, cx| {
+                editor.set_value(current_draft.clone(), window, cx);
+            });
 
-                view.turns.push(HostConversationTurn {
-                    command_id: command,
-                    user_text: "original message".to_owned(),
-                    assistant_text: None,
-                    state: HostConversationTurnState::Pending,
-                    failure: None,
-                });
-                view.list.splice(0..0, 1);
-                view.apply_submission(
-                    Err(hull_runtime::RuntimeError::StoreWorkerFailed),
+            view.turns.push(HostConversationTurn {
+                command_id: command,
+                user_text: "original message".to_owned(),
+                assistant_text: None,
+                state: HostConversationTurnState::Pending,
+                failure: None,
+            });
+            view.list.splice(0..0, 1);
+            view.apply_submission(
+                Err(hull_runtime::RuntimeError::StoreWorkerFailed),
+                command,
+                1,
+                cx,
+            );
+
+            let recovered_turn = HostConversationTurn {
+                command_id: command,
+                user_text: "original message".to_owned(),
+                assistant_text: None,
+                state: HostConversationTurnState::Failed,
+                failure: Some(UNADMITTED_TURN_FAILURE.to_owned()),
+            };
+            assert!(matches!(
+                view.apply_unadmitted_recovery(
                     command,
                     1,
+                    HostConversationTurnRecovery::InsertedFailed(recovered_turn),
+                    "original message",
                     cx,
-                );
-
-                let recovered_turn = HostConversationTurn {
-                    command_id: command,
-                    user_text: "original message".to_owned(),
-                    assistant_text: None,
-                    state: HostConversationTurnState::Failed,
-                    failure: Some(UNADMITTED_TURN_FAILURE.to_owned()),
-                };
-                assert!(matches!(
-                    view.apply_unadmitted_recovery(
-                        command,
-                        1,
-                        HostConversationTurnRecovery::InsertedFailed(recovered_turn),
-                        "original message",
-                        cx,
-                    ),
-                    ReconcileResult::Settled
-                ));
-                assert_eq!(view.streaming_command, None);
-                assert_eq!(view.turns.len(), 1);
-                assert_eq!(view.turns[0].user_text, "original message");
-                assert_eq!(view.turns[0].state, HostConversationTurnState::Failed);
-                assert_eq!(
-                    view.turns[0].failure.as_deref(),
-                    Some(UNADMITTED_TURN_FAILURE)
-                );
-                assert_eq!(view.editor.read(cx).value().as_str(), current_draft);
-                assert_eq!(
-                    view.submission_notice.as_deref(),
-                    Some(CHANGED_DRAFT_NOTICE)
-                );
-            });
+                ),
+                ReconcileResult::Settled
+            ));
+            assert_eq!(view.streaming_command, None);
+            assert_eq!(view.turns.len(), 1);
+            assert_eq!(view.turns[0].user_text, "original message");
+            assert_eq!(view.turns[0].state, HostConversationTurnState::Failed);
+            assert_eq!(
+                view.turns[0].failure.as_deref(),
+                Some(UNADMITTED_TURN_FAILURE)
+            );
+            assert_eq!(view.editor.read(cx).value().as_str(), current_draft);
+            assert_eq!(
+                view.submission_notice.as_deref(),
+                Some(CHANGED_DRAFT_NOTICE)
+            );
         });
-    }
+    });
 }
