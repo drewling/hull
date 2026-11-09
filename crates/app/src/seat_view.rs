@@ -5,7 +5,7 @@ mod provider_recovery;
 mod send;
 mod voice;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::voice_capture::VoiceHost;
 
@@ -18,6 +18,29 @@ use crate::{
     shell::runtime_data::RuntimeProjectData,
     theme::Theme,
 };
+
+const DRAFT_LOAD_ERROR: &str = "Couldn't load the saved draft. The composer started empty.";
+const DRAFT_SAVE_ERROR: &str =
+    "Couldn't save this draft. Copy it before leaving this chat or closing Hull.";
+
+fn load_seat_composer_draft(
+    preferences_path: &Path,
+    data_dir: Option<&Path>,
+    target: SeatViewTarget,
+) -> (String, Option<String>) {
+    match crate::voice_preferences::load_seat_composer_draft(
+        preferences_path,
+        data_dir,
+        target.project,
+        target.seat,
+    ) {
+        Ok(draft) => (draft.unwrap_or_default(), None),
+        Err(error) => {
+            tracing::warn!(%error, project = %target.project, seat = %target.seat, "failed to load seat composer draft");
+            (String::new(), Some(DRAFT_LOAD_ERROR.to_owned()))
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct SeatViewTarget {
@@ -171,17 +194,8 @@ impl SeatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let initial_draft = crate::voice_preferences::load_seat_composer_draft(
-            &draft_preferences_path,
-            data.data_dir(),
-            target.project,
-            target.seat,
-        )
-        .unwrap_or_else(|error| {
-            tracing::warn!(%error, project = %target.project, seat = %target.seat, "failed to load seat composer draft");
-            None
-        })
-        .unwrap_or_default();
+        let (initial_draft, initial_draft_error) =
+            load_seat_composer_draft(&draft_preferences_path, data.data_dir(), target);
         let transcript_data = data.clone();
         let transcript_seat = seat.clone();
         let overflow_focus = cx.focus_handle().tab_stop(true);
@@ -235,6 +249,7 @@ impl SeatView {
                     &raw_text,
                 ) {
                     tracing::warn!(%error, project = %view.target.project, seat = %view.target.seat, "failed to save seat composer draft");
+                    view.composer_error = Some(DRAFT_SAVE_ERROR.to_owned());
                 }
                 cx.notify();
             }
@@ -294,7 +309,7 @@ impl SeatView {
             voice_model_availability: voice::VoiceModelAvailability::Available,
             voice_target_id: hull_core::VoiceTargetId::new(),
             voice_revision: 0,
-            composer_error: None,
+            composer_error: initial_draft_error,
             provider_recovery,
             provider_recovery_busy: false,
             provider_recovery_task: None,
@@ -339,17 +354,8 @@ impl SeatView {
             self.provider_recovery_busy = false;
             self.provider_recovery_task = None;
             self.composer_notice = None;
-            let draft = crate::voice_preferences::load_seat_composer_draft(
-                &self.draft_preferences_path,
-                data.data_dir(),
-                target.project,
-                target.seat,
-            )
-            .unwrap_or_else(|error| {
-                tracing::warn!(%error, project = %target.project, seat = %target.seat, "failed to load seat composer draft");
-                None
-            })
-            .unwrap_or_default();
+            let (draft, draft_error) =
+                load_seat_composer_draft(&self.draft_preferences_path, data.data_dir(), target);
             self.restoring_draft = Some(draft.clone());
             self.send_blocked_placeholder = false;
             let placeholder = format!("Message {}…", seat.display_name);
@@ -357,7 +363,7 @@ impl SeatView {
                 editor.set_placeholder(placeholder, window, editor_cx);
                 editor.set_value(draft, window, editor_cx);
             });
-            self.composer_error = None;
+            self.composer_error = draft_error;
         }
         self.data = data;
         if !target_changed && let ViewAvailability::Available(current_run) = &seat.current_run {
