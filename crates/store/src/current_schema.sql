@@ -148,7 +148,6 @@ CREATE TABLE away_interval_blockers(
 );
 CREATE TABLE receipts(
     command_id TEXT PRIMARY KEY,
-    payload_hash TEXT NOT NULL,
     receipt_json TEXT NOT NULL
 );
 CREATE TABLE routine_occurrences(

@@ -262,7 +262,7 @@ async fn prepare_rewrite_model(
         })
         .await
         .unwrap();
-    assert_eq!(answer.learning, ManualAnswerLearningStatus::Drained);
+    assert_eq!(answer, ManualAnswerLearningStatus::Drained);
     let sources = runtime
         .user_model_sources_page(model, scope.clone(), None, 10)
         .await
