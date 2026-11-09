@@ -1,5 +1,7 @@
 # Progress: Slice 14 Deletion pass
 
+- [x] Store seat-start test name (ui-impl-2, 2026-11-09): renamed the retained explicit-seat selection test after standalone DeliveryPolicy removal; its assertion still protects the selected-seat return contract. [SPEC](SPEC.md).
+
 - [x] Inbox answer tooltip (design-designer, 2026-11-09): inlined the single-caller tooltip-label wrapper at the answer footer; it still uses the shared keymap-aware shortcut formatter and preserves its fallback. [Inbox spec](../../../../docs/design/screens/inbox.md) · [Slice 14 SPEC](SPEC.md).
 - [x] Inbox answer option label (design-designer, 2026-11-09): inlined the one-use `DecisionValue` display projection into the shared option-label formatter and removed its detail-module adapter. Text, count and scope labels are unchanged; the formatter remains shared by Inbox detail and the Decisions list. [Inbox spec](../../../../docs/design/screens/inbox.md) · [Slice 14 SPEC](SPEC.md).
 - [x] Inbox answer rejection text (design-designer, 2026-11-09): inlined the one-use rejection-to-copy mapping at `finish_rejected_answer`; rejection categories, exact wording, draft retention and refresh behavior stay unchanged. [Inbox spec](../../../../docs/design/screens/inbox.md) · [Slice 14 SPEC](SPEC.md).
