@@ -731,7 +731,6 @@ async fn host_conversation_stream_orders_deltas_and_replay_emits_nothing() {
 
     let text = events.recv().await.unwrap();
     let terminal = events.recv().await.unwrap();
-    assert_eq!([text.sequence, terminal.sequence], [1, 2]);
     assert_eq!([text.command_id, terminal.command_id], [command_id; 2]);
     assert_eq!(
         text.update,
@@ -801,7 +800,6 @@ async fn cancelling_host_stream_settles_with_durable_uncertainty() {
         .unwrap()
         .unwrap();
     assert_eq!(terminal.command_id, command_id);
-    assert_eq!(terminal.sequence, 1);
     assert_eq!(
         terminal.update,
         HostConversationStreamUpdate::TurnSettled(submitted.turn.clone())
@@ -874,7 +872,6 @@ async fn failed_host_stream_does_not_publish_unfinished_text() {
 
     let terminal = events.recv().await.unwrap();
     assert_eq!(terminal.command_id, command_id);
-    assert_eq!(terminal.sequence, 1);
     assert_eq!(submitted.turn.state, HostConversationTurnState::Uncertain);
     assert_eq!(
         terminal.update,
@@ -905,16 +902,13 @@ async fn lagged_host_stream_reconciles_the_lost_terminal_from_history() {
         events.recv().await.unwrap();
     }
 
-    let mut sequence = 0;
     runtime.publish_host_conversation_update(
         command_id,
-        &mut sequence,
         HostConversationStreamUpdate::TurnSettled(submitted.turn.clone()),
     );
     for _ in 0..crate::PROVISIONAL_CAPACITY {
         runtime.publish_host_conversation_update(
             CommandId::new(),
-            &mut sequence,
             HostConversationStreamUpdate::TextDelta("later update".into()),
         );
     }
