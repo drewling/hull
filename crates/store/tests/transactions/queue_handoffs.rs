@@ -31,7 +31,10 @@ fn wake_delivery_state_survives_store_reopen() {
         store.mark_wake_delivered(project, wake).unwrap();
     }
     let reopened = Store::open(&database).unwrap();
-    assert!(reopened.pending_wakes(project).unwrap().is_empty());
+    assert_eq!(
+        reopened.pending_wakes(project).unwrap(),
+        [] as [hull_store::WakeIntent; 0]
+    );
 }
 
 #[test]
@@ -74,7 +77,10 @@ fn failed_handoff_preserves_source_and_does_not_send_wake() {
     let source_task = after.tasks.iter().find(|view| view.id == task).unwrap();
     assert_eq!(source_task.queue_items.len(), 1);
     assert_eq!(source_task.queue_items[0].state, "pending");
-    assert!(store.pending_wakes(project).unwrap().is_empty());
+    assert_eq!(
+        store.pending_wakes(project).unwrap(),
+        [] as [hull_store::WakeIntent; 0]
+    );
     store
         .handoff(
             CommandId::new(),
