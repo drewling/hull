@@ -89,16 +89,13 @@ impl Store {
     /// Converts any turn left pending by a process exit into an explicit uncertain outcome.
     ///
     /// # Errors
-    /// Returns an error if Store access or the recovery transaction fails.
+    /// Returns an error if Store access or the recovery update fails.
     pub fn recover_pending_host_conversation_turns(&self) -> Result<(), StoreError> {
         self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            transaction.execute(
+            connection.execute(
                 "UPDATE host_conversation_turns SET state='uncertain' WHERE state='pending'",
                 [],
             )?;
-            transaction.commit()?;
             Ok(())
         })
     }
