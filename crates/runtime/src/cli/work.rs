@@ -52,7 +52,6 @@ pub(super) async fn work_create(
     if prompt.lines().count() > 1 || first_line.chars().count() > 96 {
         title.push('…');
     }
-    let route_configured = start_route.is_some();
     let task = TaskId::new();
     let obligation = QueueItemId::new();
     runtime
