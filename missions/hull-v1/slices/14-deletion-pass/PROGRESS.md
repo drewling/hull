@@ -18,6 +18,7 @@ Done means all traces of over-machinery are gone, with decent code quality and a
   - [x] Area 17: Recently Done was removed by PR #1521 (merged 2026-11-04); shared accepted-work persistence/replay and return briefing remain. [SPEC](SPEC.md).
   - [x] Runtime command discovery no longer exposes a caller-tunable budget or hard-ceiling wrapper; fixed scan bounds and command precedence remain. Tool dispatch now builds its shared execution context once and moves the cancellation token into the selected backend, retaining the pre-hook clone and effect settlement (core-qa, 2026-11-09). [SPEC](SPEC.md).
   - [x] Runtime dispatcher tests: removed standalone Store and Generate checks for private wrong-dispatch error branches. Public command routing remains unchanged (core-impl-2, 2026-11-09). [SPEC](SPEC.md).
+  - [x] Runtime stop-hook test setup reuses the shared hook-config writer; removed the duplicate one-use helper without changing the stop-hook lease acceptance test (2026-11-09). [SPEC](SPEC.md).
   - [ ] Host conversation Store + Runtime subsystem pass [Owner: core-store-split]: map complete (2026-11-08), no code change.
     - Product-partner confirmed the first increment is one named active project, one delegation, and one result back. The current resolver/work/result path supports it; preserve prompts, tools, and delegation behavior.
     - Store admission/idempotency, restart-to-uncertain recovery, atomic delegated work creation, and App post-Store-idle reconciliation support required send and lost-outcome behavior.
