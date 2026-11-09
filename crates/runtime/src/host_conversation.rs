@@ -104,7 +104,7 @@ impl Runtime {
     ///
     /// # Errors
     /// Returns an error during shutdown or if the recovery transaction fails.
-    pub async fn recover_host_conversation_after_restart(&self) -> Result<usize, RuntimeError> {
+    pub async fn recover_host_conversation_after_restart(&self) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
         self.store_call(|store| store.recover_pending_host_conversation_turns())
             .await
@@ -196,17 +196,12 @@ impl Runtime {
                 .await?;
             return Ok(failed);
         };
+        let adapter_capabilities = provider.adapter.capabilities(&route);
         if !route
             .available_capabilities
             .contains(crate::Capability::Streaming)
-            || !provider
-                .adapter
-                .capabilities(&route)
-                .contains(crate::Capability::Streaming)
-            || !provider
-                .adapter
-                .capabilities(&route)
-                .supports(&route.required_capabilities)
+            || !adapter_capabilities.contains(crate::Capability::Streaming)
+            || !adapter_capabilities.supports(&route.required_capabilities)
         {
             let failure = NO_PROVIDER_FAILURE.to_owned();
             let failed = self
@@ -218,10 +213,7 @@ impl Runtime {
         let supports_delegation = route
             .available_capabilities
             .contains(crate::Capability::ToolCalls)
-            && provider
-                .adapter
-                .capabilities(&route)
-                .contains(crate::Capability::ToolCalls);
+            && adapter_capabilities.contains(crate::Capability::ToolCalls);
 
         let history = self
             .store_call(|store| store.host_conversation_history())
@@ -470,9 +462,7 @@ async fn completed_host_response(
         event = stream.next() => event,
     } {
         match event {
-            Ok(ProviderEvent::TextDelta(delta)) => {
-                response.push_str(&delta);
-            }
+            Ok(ProviderEvent::TextDelta(delta)) => response.push_str(&delta),
             Ok(ProviderEvent::ToolCallStarted {
                 index,
                 provider_call_id,
@@ -547,8 +537,14 @@ async fn completed_host_response(
             }
             Ok(ProviderEvent::Completed) => {
                 let completed = completed_host_provider_response(response, tool_call)?;
-                if !supports_delegation {
-                    publish_no_tool_text_response(runtime, command_id, &completed);
+                if !supports_delegation
+                    && let HostProviderResponse::Text(text) = &completed
+                    && !text.trim().is_empty()
+                {
+                    runtime.publish_host_conversation_update(
+                        command_id,
+                        HostConversationStreamUpdate::TextDelta(text.trim().to_owned()),
+                    );
                 }
                 return Some(completed);
             }
@@ -558,23 +554,6 @@ async fn completed_host_response(
         }
     }
     None
-}
-
-fn publish_no_tool_text_response(
-    runtime: &Runtime,
-    command_id: CommandId,
-    response: &HostProviderResponse,
-) {
-    let HostProviderResponse::Text(text) = response else {
-        return;
-    };
-    let safe_text = text.trim();
-    if !safe_text.is_empty() {
-        runtime.publish_host_conversation_update(
-            command_id,
-            HostConversationStreamUpdate::TextDelta(safe_text.to_owned()),
-        );
-    }
 }
 
 fn completed_host_provider_response(
@@ -655,14 +634,7 @@ async fn mark_uncertain_and_load(
     command_id: CommandId,
 ) -> Result<HostConversationTurn, RuntimeError> {
     runtime
-        .store_call(move |store| {
-            store.mark_host_conversation_turn_uncertain(command_id)?;
-            store
-                .host_conversation_history()?
-                .into_iter()
-                .find(|turn| turn.command_id == command_id)
-                .ok_or(hull_store::StoreError::InvalidTransition)
-        })
+        .store_call(move |store| store.mark_host_conversation_turn_uncertain(command_id))
         .await
 }
 

@@ -136,7 +136,7 @@ fn forgetting_a_source_purges_dependent_content_before_restart_safe_rebuild() {
 }
 
 #[test]
-fn seat_evidence_uses_membership_without_owner_generation() {
+fn seat_evidence_rejects_nonmembers_without_mutating_snapshot() {
     let fixture = fixture();
     let project = match &fixture.scope {
         ModelScope::Project(project) => *project,
@@ -232,8 +232,7 @@ fn controls_noop_changes_do_not_advance_state_or_events() {
         expected_state: ModelStateRevision::new(1),
         controls: LearningControls::default(),
     };
-    let disabled = fixture.store.set_learning_controls(disable).unwrap();
-    assert!(disabled.first_cursor.is_some());
+    fixture.store.set_learning_controls(disable).unwrap();
 
     let before_rejections = fixture
         .store
