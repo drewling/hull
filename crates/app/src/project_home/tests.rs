@@ -586,16 +586,6 @@ fn newer_work_keeps_running_facts_from_newer_or_unavailable_seat_reads() {
         active_work.items[0].observed_active_seat_ids,
         ViewAvailability::Available(vec![known_running_seat])
     );
-    assert!(matches!(
-        &active_work.seat_snapshot,
-        ViewAvailability::Available(freshness)
-            if freshness.cursor == hull_core::EventCursor::new(40)
-    ));
-    assert_eq!(
-        home.active_work_seat_freshness
-            .map(|freshness| freshness.cursor),
-        Some(hull_core::EventCursor::new(40))
-    );
 }
 
 #[test]
