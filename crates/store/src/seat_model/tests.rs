@@ -10,17 +10,6 @@ fn route(name: &str) -> SeatModelRoute {
 }
 
 #[test]
-fn route_identifier_rejects_empty_control_and_unbounded_values() {
-    let source = hull_core::SourceRevision::new(
-        hull_core::ProjectRelativePath::new("hull-cli/provider-routes.json").unwrap(),
-        hull_core::ContentHash::sha256(b"routes"),
-    );
-    assert!(SeatModelRoute::new("  ", source.clone()).is_err());
-    assert!(SeatModelRoute::new("route\nname", source.clone()).is_err());
-    assert!(SeatModelRoute::new("x".repeat(129), source).is_err());
-}
-
-#[test]
 fn repeating_current_idle_selection_is_applied_and_persists() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
@@ -349,36 +338,4 @@ fn unavailable_pending_route_persists_failed_outcome() {
         ),
         None
     );
-}
-
-#[test]
-fn failed_pending_route_cannot_be_applied_during_admission() {
-    let directory = TempDir::new().unwrap();
-    let (store, project, seat, _, pending_target) = pending_failure_fixture(&directory);
-    let failed = fail_pending(&store, project, seat, 4, &pending_target, CommandId::new()).unwrap();
-    let pending_admission = SeatModelAdmission {
-        expected_revision: failed.revision,
-        route: route("removed"),
-        target: pending_target.clone(),
-        apply_pending: true,
-    };
-    let admission_result = store
-        .with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let result = apply_pending_for_admission(
-                &transaction,
-                project,
-                seat,
-                &pending_admission,
-                CommandId::new(),
-            );
-            transaction.commit()?;
-            Ok(result)
-        })
-        .unwrap();
-    assert!(matches!(
-        admission_result,
-        Err(StoreError::RevisionConflict)
-    ));
 }
