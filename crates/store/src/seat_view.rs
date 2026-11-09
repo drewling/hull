@@ -294,7 +294,6 @@ fn append_control_event(
         DomainEvent::SeatControlChanged {
             seat,
             request,
-            expected_generation: None,
             control_revision,
             holder,
             outcome,
@@ -302,41 +301,6 @@ fn append_control_event(
         },
     )?;
     Ok(empty_receipt(command_id, cursor))
-}
-
-fn control_outcome_text(outcome: SeatControlOutcome) -> &'static str {
-    match outcome {
-        SeatControlOutcome::Pending => "pending",
-        SeatControlOutcome::Blocked => "blocked",
-        SeatControlOutcome::Acquired => "acquired",
-        SeatControlOutcome::Released => "released",
-    }
-}
-
-fn control_reason_text(reason: SeatControlReason) -> &'static str {
-    match reason {
-        SeatControlReason::DeliveryInFlight => "delivery_in_flight",
-        SeatControlReason::ExecutionInFlight => "execution_in_flight",
-        SeatControlReason::UncancellableOperation => "uncancellable_operation",
-        SeatControlReason::StaleGeneration => "stale_generation",
-        SeatControlReason::StoreUnavailable => "store_unavailable",
-        SeatControlReason::UnsupportedOperation => "unsupported_operation",
-    }
-}
-
-fn policy_text(policy: DeliveryPolicy) -> &'static str {
-    match policy {
-        DeliveryPolicy::Automatic => "automatic",
-        DeliveryPolicy::Paused => "paused",
-    }
-}
-
-fn parse_policy(value: &str) -> Result<DeliveryPolicy, StoreError> {
-    match value {
-        "automatic" => Ok(DeliveryPolicy::Automatic),
-        "paused" => Ok(DeliveryPolicy::Paused),
-        _ => Err(StoreError::MalformedRecord),
-    }
 }
 
 pub(super) fn timestamp_text(timestamp: Timestamp) -> String {
@@ -405,7 +369,14 @@ fn project_seat_view(
         usage: ViewAvailability::Available(usage),
         delivery: SeatDeliveryControl {
             desired_policy: policy
-                .map(|value| parse_policy(&value).map(ViewAvailability::Available))
+                .map(|value| {
+                    let policy = match value.as_str() {
+                        "automatic" => DeliveryPolicy::Automatic,
+                        "paused" => DeliveryPolicy::Paused,
+                        _ => return Err(StoreError::MalformedRecord),
+                    };
+                    Ok(ViewAvailability::Available(policy))
+                })
                 .transpose()?
                 .unwrap_or(ViewAvailability::Unknown),
             effective_guard: DeliveryGuardState::Unknown,

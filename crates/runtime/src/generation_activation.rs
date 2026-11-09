@@ -7,18 +7,14 @@ use crate::{
     generation_setup::PreparedGenerationRoutes,
 };
 use hull_core::{
-    AttemptId, AttemptRouteSnapshot, CommandId, ContentBlock, Message, MessageId, ProjectId, Role,
-    RunContext, RunId, Scope, SeatId, SourceRevision,
+    AttemptId, AttemptRouteSnapshot, ContentBlock, Message, MessageId, ProjectId, Role, RunContext,
+    RunId, Scope, SeatId, SourceRevision,
 };
 use hull_providers::ProviderEffort;
 use hull_store::{CommitReceipt, GenerateAdmission};
 use std::sync::Arc;
 use tokio::sync::Mutex as AsyncMutex;
 use tokio_util::sync::CancellationToken;
-
-pub(super) enum ActivationResult {
-    Started(Box<GenerationActivation>),
-}
 
 pub(super) struct GenerationActivation {
     pub(super) _tool_activity: crate::tool_activity::ToolActivityRunGuard,
@@ -51,7 +47,7 @@ pub(super) struct GenerationActivation {
 pub(super) async fn activate(
     runtime: &Runtime,
     input: GenerateInnerInput,
-) -> Result<ActivationResult, RuntimeError> {
+) -> Result<Box<GenerationActivation>, RuntimeError> {
     let prepared = *generation_admission::prepare(runtime, input).await?;
     activate_prepared(runtime, prepared).await
 }
@@ -60,7 +56,7 @@ pub(super) async fn activate(
 async fn activate_prepared(
     runtime: &Runtime,
     prepared: PreparedGenerationAdmission,
-) -> Result<ActivationResult, RuntimeError> {
+) -> Result<Box<GenerationActivation>, RuntimeError> {
     let PreparedGenerationAdmission {
         input,
         routes: prepared_routes,
@@ -115,7 +111,6 @@ async fn activate_prepared(
             run,
             attempt,
             route_snapshot,
-            retry_interrupted,
             decision_retry,
             owner,
             project: scope.project(),
@@ -134,7 +129,7 @@ async fn activate_prepared(
 
     let active = register_active_run(runtime, run, attempt, owner, reservation, scope.project())?;
 
-    Ok(ActivationResult::Started(Box::new(GenerationActivation {
+    Ok(Box::new(GenerationActivation {
         _tool_activity: tool_activity,
         run,
         attempt,
@@ -160,7 +155,7 @@ async fn activate_prepared(
         finalization: active.finalization,
         active_run: active.active_run,
         _active_guard: active.active_guard,
-    })))
+    }))
 }
 
 fn default_system_message(transcript_history: &[Message]) -> (Message, bool) {
@@ -226,7 +221,6 @@ struct AttemptStartInput {
     run: RunId,
     attempt: AttemptId,
     route_snapshot: AttemptRouteSnapshot,
-    retry_interrupted: bool,
     decision_retry: Option<hull_store::InterruptedRunDecisionLink>,
     owner: SeatId,
     project: hull_core::ProjectId,
@@ -237,27 +231,12 @@ async fn start_attempt(runtime: &Runtime, input: AttemptStartInput) -> Result<()
         run,
         attempt,
         route_snapshot,
-        retry_interrupted,
         decision_retry,
         owner,
         project,
     } = input;
     let start_attempt = runtime
-        .store_call(move |store| {
-            if retry_interrupted {
-                store.start_attempt(run, attempt, route_snapshot, decision_retry)
-            } else {
-                store
-                    .start_attempt_with_dispatch_tracking(
-                        CommandId::new(),
-                        run,
-                        attempt,
-                        route_snapshot,
-                        owner,
-                    )
-                    .map(|_| ())
-            }
-        })
+        .store_call(move |store| store.start_attempt(run, attempt, route_snapshot, decision_retry))
         .await;
     match start_attempt {
         Ok(()) => Ok(()),

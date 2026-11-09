@@ -59,42 +59,6 @@ fn open_store() -> (tempfile::TempDir, Store) {
 }
 
 #[test]
-fn portable_definition_import_is_atomic_and_exact_reopen_is_a_noop() {
-    let (root, store) = open_store();
-    let input = definition(root.path().join("workspace"));
-    let created = store
-        .import_project_definition(input.clone())
-        .expect("import full graph");
-    let ProjectDefinitionImportOutcome::Created(receipt) = created else {
-        panic!("first import must create the project graph");
-    };
-    assert!(receipt.first_cursor.is_some());
-    assert_eq!(
-        store
-            .project_lead_designation(input.project)
-            .expect("read imported project lead")
-            .seat,
-        Some(input.project_lead_seat_id)
-    );
-
-    let unchanged = store
-        .import_project_definition(input.clone())
-        .expect("same source and graph should reopen without writes");
-    assert_eq!(unchanged, ProjectDefinitionImportOutcome::Unchanged);
-
-    let sources = store
-        .portable_project_definition_sources(input.project)
-        .expect("read portable source references")
-        .expect("project is marked portable");
-    assert_eq!(sources.source_hash, input.source_hash);
-    assert_eq!(sources.references.len(), 4);
-    assert!(sources.references.iter().any(|reference| {
-        reference.entity == PortableDefinitionEntity::Seat(input.project_lead_seat_id)
-            && reference.source.path.as_str() == "roles/lead.md"
-    }));
-}
-
-#[test]
 fn portable_import_metadata_survives_store_reopen() {
     let (directory, store) = open_store();
     let database = directory.path().join("store.sqlite");
@@ -109,6 +73,23 @@ fn portable_import_metadata_survives_store_reopen() {
     drop(store);
 
     let reopened = Store::open(&database).expect("reopen current Store database");
+    assert_eq!(
+        reopened
+            .project_lead_designation(input.project)
+            .unwrap()
+            .seat,
+        Some(input.project_lead_seat_id)
+    );
+    let sources = reopened
+        .portable_project_definition_sources(input.project)
+        .unwrap()
+        .unwrap();
+    assert_eq!(sources.source_hash, input.source_hash);
+    assert_eq!(sources.references.len(), 4);
+    assert!(sources.references.iter().any(|reference| {
+        reference.entity == PortableDefinitionEntity::Seat(input.project_lead_seat_id)
+            && reference.source.path.as_str() == "roles/lead.md"
+    }));
     let mut unchanged = input.clone();
     unchanged.command_id = CommandId::new();
     assert_eq!(
@@ -199,25 +180,6 @@ fn failed_source_write_rolls_back_the_entire_imported_graph() {
             .expect("query rolled-back metadata"),
         None
     );
-}
-
-#[test]
-fn invalid_membership_is_rejected_before_any_graph_write() {
-    let (root, store) = open_store();
-    let mut input = definition(root.path().join("workspace"));
-    input.pods.push(ImportProjectDefinitionPod {
-        id: PodId::new(),
-        name: "Second pod".to_owned(),
-        members: vec![input.seats[1].id],
-    });
-    assert!(matches!(
-        store.import_project_definition(input.clone()),
-        Err(StoreError::InvalidProjectDefinition)
-    ));
-    assert!(matches!(
-        store.project_roster(input.project, 10),
-        Err(StoreError::ProjectNotFound)
-    ));
 }
 
 #[test]

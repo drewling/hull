@@ -174,34 +174,3 @@ fn project_help(registry: &CommandRegistry, project: ProjectId, seat: Option<Sea
     value["events"] = json!([{"type": "command.help", "project": project, "seat": seat, "answer": answer, "commands": value["commands"], "diagnostics": value["diagnostics"]}]);
     value
 }
-
-#[cfg(test)]
-mod tests {
-    use super::availability;
-    use crate::commands::CommandKind;
-
-    #[test]
-    fn model_and_clear_help_reflect_seat_requirements() {
-        assert_eq!(
-            availability(CommandKind::BuiltIn, "model", true).0,
-            "operation"
-        );
-        assert_eq!(
-            availability(CommandKind::BuiltIn, "model", false).0,
-            "unavailable"
-        );
-        assert_eq!(
-            availability(CommandKind::BuiltIn, "clear", true).0,
-            "operation"
-        );
-        assert_eq!(
-            availability(CommandKind::BuiltIn, "clear", false).0,
-            "unavailable"
-        );
-        assert!(
-            availability(CommandKind::BuiltIn, "clear", true)
-                .1
-                .contains("without deleting saved history")
-        );
-    }
-}

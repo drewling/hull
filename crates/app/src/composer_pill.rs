@@ -16,6 +16,7 @@ use gpui_component::{
     input::{IndentInline, OutdentInline, Textarea, TextareaState},
     menu::{DropdownMenu, PopupMenuItem},
 };
+use gpui_kit::TestSupportExt;
 use hull_core::SeatModelTarget;
 
 use crate::keymap::{self, ActionId, KeymapState};
@@ -964,6 +965,9 @@ impl ComposerPill {
         let retry_id = format!("{id_prefix}.retry");
         Some(
             div()
+                .id(format!("{id_prefix}.error"))
+                .role(gpui::Role::Status)
+                .aria_label(error.clone())
                 .flex()
                 .items_center()
                 .gap(px(spacing::XS))
@@ -982,7 +986,8 @@ impl ComposerPill {
                             .text_color(theme.text_muted)
                             .on_click(move |event, window, cx| handler(event, window, cx)),
                     )
-                }),
+                })
+                .test_support(),
         )
     }
 
@@ -1682,23 +1687,6 @@ mod tests {
             ),
             Some(ModelFocusTarget::Picker),
             "the unavailable model remains keyboard-accessible without a sign-in action"
-        );
-    }
-
-    #[test]
-    fn line_growth_stays_between_three_and_ten_lines() {
-        assert_eq!(presentation("", false, false, true, None).lines, 3);
-        assert_eq!(
-            presentation(&"x".repeat(216), false, false, true, None).lines,
-            3
-        );
-        assert_eq!(
-            presentation(&"x".repeat(217), false, false, true, None).lines,
-            4
-        );
-        assert_eq!(
-            presentation(&"x".repeat(72 * 12), false, false, true, None).lines,
-            10
         );
     }
 

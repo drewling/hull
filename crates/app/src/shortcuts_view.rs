@@ -105,13 +105,9 @@ impl ShortcutsView {
         cx.notify();
     }
 
-    #[cfg(test)]
-    pub(crate) fn chip_focus_handle(&self, id: ActionId) -> Option<FocusHandle> {
-        self.chip_focus.get(&id).cloned()
-    }
-
     pub(crate) fn focus_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        window_focus_filter(&self.filter, window, cx);
+        self.filter
+            .update(cx, |input, cx| input.focus_handle(cx).focus(window, cx));
     }
 
     pub(crate) fn is_recording(&self) -> bool {
@@ -372,14 +368,6 @@ pub(crate) fn reveal_file_in_file_manager(path: &std::path::Path) -> Result<(), 
         .arg(path.parent().unwrap_or(path))
         .spawn();
     result.map(|_| ()).map_err(|error| error.to_string())
-}
-
-fn window_focus_filter(
-    filter: &gpui::Entity<InputState>,
-    window: &mut Window,
-    cx: &mut Context<ShortcutsView>,
-) {
-    filter.update(cx, |input, cx| input.focus_handle(cx).focus(window, cx));
 }
 
 impl Render for ShortcutsView {

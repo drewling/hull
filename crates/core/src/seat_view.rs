@@ -131,7 +131,6 @@ pub enum SeatControlReason {
     DeliveryInFlight,
     ExecutionInFlight,
     UncancellableOperation,
-    StaleGeneration,
     StoreUnavailable,
     UnsupportedOperation,
 }
