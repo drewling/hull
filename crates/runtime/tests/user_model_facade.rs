@@ -2,8 +2,9 @@ use futures_util::stream;
 use hull_core::{
     Actor, AttemptId, CommandId, ContentHash, EvidenceEpisode, EvidenceEpisodeId,
     EvidenceEpisodeInput, EvidenceTrust, LearningControls, ModelScope, ModelSource, ModelSourceId,
-    ProjectId, ProjectRelativePath, QueueItemId, RunId, SeatId, SourcePermissions, SourceRevision,
-    SourceStatus, TaskId, Timestamp, UserModelId, UserModelRevisionId,
+    ModelStateRevision, ProjectId, ProjectRelativePath, QueueItemId, RunId, SeatId,
+    SourcePermissions, SourceRevision, SourceStatus, TaskId, Timestamp, UserModelId,
+    UserModelRevisionId,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, Provider, ProviderEffort, ProviderError, ProviderEvent,
@@ -61,18 +62,16 @@ impl Provider for RewriteProvider {
     }
 }
 
-#[tokio::test]
-async fn user_model_rewrite_uses_configured_route_without_disclosure_approval() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = Store::open(directory.path().join("user-model.sqlite3")).unwrap();
-    let saw_text_only_low_effort = Arc::new(AtomicBool::new(false));
-    let streams = Arc::new(AtomicUsize::new(0));
-    let route = RouteId::from(REWRITE_ROUTE);
-    let runtime = Runtime::new(
-        store,
-        directory.path().join("artifacts"),
+fn rewrite_runtime(
+    root: &std::path::Path,
+    saw_text_only_low_effort: Arc<AtomicBool>,
+    streams: Arc<AtomicUsize>,
+) -> Runtime {
+    Runtime::new(
+        Store::open(root.join("user-model.sqlite3")).unwrap(),
+        root.join("artifacts"),
         vec![Route::new(
-            route.clone(),
+            RouteId::from(REWRITE_ROUTE),
             ProviderId::from("rewrite-provider"),
             "https://example.invalid",
             "gpt-6-luna",
@@ -86,13 +85,18 @@ async fn user_model_rewrite_uses_configured_route_without_disclosure_approval() 
             id: ProviderId::from("rewrite-provider"),
             name: "rewrite-provider".into(),
             adapter: Arc::new(RewriteProvider {
-                saw_text_only_low_effort: saw_text_only_low_effort.clone(),
-                streams: streams.clone(),
+                saw_text_only_low_effort,
+                streams,
             }),
         }],
     )
-    .unwrap();
+    .unwrap()
+}
 
+async fn create_rewrite_task(
+    runtime: &Runtime,
+    root: &std::path::Path,
+) -> (ProjectId, SeatId, TaskId) {
     let project = ProjectId::new();
     let owner = SeatId::new();
     runtime
@@ -100,7 +104,7 @@ async fn user_model_rewrite_uses_configured_route_without_disclosure_approval() 
             command_id: CommandId::new(),
             project,
             name: "User model rewrite acceptance".into(),
-            root: Some(directory.path().to_path_buf()),
+            root: Some(root.to_path_buf()),
         })
         .await
         .unwrap();
@@ -126,7 +130,13 @@ async fn user_model_rewrite_uses_configured_route_without_disclosure_approval() 
         })
         .await
         .unwrap();
+    (project, owner, task)
+}
 
+async fn prepare_rewrite_model(
+    runtime: &Runtime,
+    project: ProjectId,
+) -> (UserModelId, ModelScope, ModelSourceId, ModelStateRevision) {
     let model = UserModelId::new();
     let scope = ModelScope::Project(project);
     let initial = runtime
@@ -210,6 +220,21 @@ async fn user_model_rewrite_uses_configured_route_without_disclosure_approval() 
         .user_model_snapshot(model, scope.clone())
         .await
         .unwrap();
+    (model, scope, source.id(), ready.state_revision)
+}
+
+#[tokio::test]
+async fn user_model_rewrite_uses_configured_route_without_disclosure_approval() {
+    let directory = tempfile::tempdir().unwrap();
+    let saw_text_only_low_effort = Arc::new(AtomicBool::new(false));
+    let streams = Arc::new(AtomicUsize::new(0));
+    let runtime = rewrite_runtime(
+        directory.path(),
+        saw_text_only_low_effort.clone(),
+        streams.clone(),
+    );
+    let (project, owner, task) = create_rewrite_task(&runtime, directory.path()).await;
+    let (model, scope, source, ready_state) = prepare_rewrite_model(&runtime, project).await;
     let route_source = SourceRevision::new(
         ProjectRelativePath::new("routes/user-model.toml").unwrap(),
         ContentHash::sha256(b"approved user-model rewrite route"),
@@ -222,13 +247,13 @@ async fn user_model_rewrite_uses_configured_route_without_disclosure_approval() 
             committed_at: Timestamp::now(),
             model,
             scope: scope.clone(),
-            expected_state: ready.state_revision,
-            sources: vec![source.id()],
+            expected_state: ready_state,
+            sources: vec![source],
             task,
             run: RunId::new(),
             attempt: AttemptId::new(),
             owner,
-            route,
+            route: RouteId::from(REWRITE_ROUTE),
             route_source,
         })
         .await
