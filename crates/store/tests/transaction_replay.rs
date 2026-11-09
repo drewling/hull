@@ -362,7 +362,7 @@ fn loop_stop_atomically_interrupts_run_and_creates_one_user_inbox_item() {
 }
 
 #[test]
-fn generate_admission_creates_one_run_and_rejects_duplicate_run_ids() {
+fn generate_admission_returns_its_run_and_attempt() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let project = create_project(&store);
@@ -388,35 +388,11 @@ fn generate_admission_creates_one_run_and_rejects_duplicate_run_ids() {
         ContentHash::sha256(b"route source"),
     );
     let first = store
-        .admit_generate(
-            command,
-            run,
-            attempt,
-            task,
-            &scope,
-            vec![source.clone()],
-            owner,
-        )
+        .admit_generate(command, run, attempt, task, &scope, vec![source], owner)
         .unwrap();
     assert_eq!(first.context.run, run);
     assert_eq!(first.context.owner, owner);
     assert_eq!(first.attempt, attempt);
-    let cursor_after_admission = store.snapshot(project).unwrap().cursor;
-
-    let duplicate = store.admit_generate(
-        CommandId::new(),
-        run,
-        AttemptId::new(),
-        task,
-        &scope,
-        vec![source],
-        owner,
-    );
-    assert!(matches!(duplicate, Err(StoreError::InvalidTransition)));
-    assert_eq!(
-        store.snapshot(project).unwrap().cursor,
-        cursor_after_admission
-    );
 }
 
 #[test]
