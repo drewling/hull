@@ -477,12 +477,12 @@ fn stream_sequence_gaps_reconcile_and_stale_deltas_are_ignored(test_cx: &mut gpu
             let gap = view.apply_stream_event(command, 2, text_delta(3, "gap"), cx);
             assert!(matches!(gap, StreamDisposition::Reconcile));
             assert_eq!(view.stream_reconciling, Some(command));
-            assert!(view.streaming_text.is_empty());
+            assert_eq!(view.streaming_text, "");
 
             let after_gap = view.apply_stream_event(command, 2, text_delta(4, "after gap"), cx);
             assert!(matches!(after_gap, StreamDisposition::Continue));
             assert_eq!(view.stream_sequence, 1);
-            assert!(view.streaming_text.is_empty());
+            assert_eq!(view.streaming_text, "");
         });
     });
 }
