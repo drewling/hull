@@ -57,11 +57,6 @@ impl HostRunContext {
             sources,
         }
     }
-
-    #[must_use]
-    pub const fn scope(&self) -> RunScope {
-        RunScope::Host
-    }
 }
 
 impl Serialize for HostRunContext {
