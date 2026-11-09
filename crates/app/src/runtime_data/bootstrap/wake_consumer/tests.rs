@@ -327,7 +327,7 @@ async fn host_consumer_pages_and_executes_lead_delegations() {
     )
     .await
     .unwrap();
-    assert_eq!(stopped, ScanOutcome::Stopping);
+    assert!(matches!(stopped, ScanOutcome::Stopping));
     assert_eq!(stopped_report.dispatched, 0);
     assert!(instruction_rx.try_recv().is_err());
     let (stop_tx, mut stop_rx) = oneshot::channel();
@@ -343,7 +343,7 @@ async fn host_consumer_pages_and_executes_lead_delegations() {
     )
     .await
     .unwrap();
-    assert_eq!(outcome, ScanOutcome::Complete);
+    assert!(matches!(outcome, ScanOutcome::Complete));
     assert_eq!(report.dispatched, 2, "both one-item pages were dispatched");
     drop(stop_tx);
 
