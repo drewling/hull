@@ -153,6 +153,44 @@ fn append_skill_diagnostics(skills: &SkillRegistry, diagnostics: &mut Vec<Comman
     }
 }
 
+fn merge_skill_entries(
+    skills: &SkillRegistry,
+    chosen: &mut BTreeMap<String, CommandEntry>,
+    diagnostics: &mut Vec<CommandDiagnostic>,
+) {
+    for skill in skills.entries() {
+        let name = skill.name.clone();
+        let skill_entry = CommandEntry {
+            name: name.clone(),
+            description: skill.description.clone(),
+            source: Some(skill.source.clone()),
+            kind: CommandKind::Skill,
+            scope: Some(match skill.scope {
+                SkillScope::Project => CommandScope::Project,
+                SkillScope::User => CommandScope::User,
+            }),
+            shadowed_sources: skill.shadowed_sources.clone(),
+        };
+        if let Some(winner) = chosen.get_mut(&name) {
+            if let Some(source) = skill_entry.source {
+                winner.shadowed_sources.push(source.clone());
+                push_diagnostic(
+                    diagnostics,
+                    CommandDiagnostic {
+                        source,
+                        message: format!(
+                            "skill shortcut `/{name}` is shadowed by a higher-priority command"
+                        ),
+                        kind: CommandDiagnosticKind::Definition,
+                    },
+                );
+            }
+        } else {
+            chosen.insert(name, skill_entry);
+        }
+    }
+}
+
 impl CommandRegistry {
     /// Discover prompt commands in precedence order and combine them with built-ins and skills.
     ///
@@ -232,37 +270,7 @@ impl CommandRegistry {
         // If a custom source was truncated, an unseen custom definition may shadow any skill.
         // Omitting skill shortcuts is conservative and preserves the documented precedence.
         if !discovery_truncated {
-            for skill in skills.entries() {
-                let name = skill.name.clone();
-                let skill_entry = CommandEntry {
-                    name: name.clone(),
-                    description: skill.description.clone(),
-                    source: Some(skill.source.clone()),
-                    kind: CommandKind::Skill,
-                    scope: Some(match skill.scope {
-                        SkillScope::Project => CommandScope::Project,
-                        SkillScope::User => CommandScope::User,
-                    }),
-                    shadowed_sources: skill.shadowed_sources.clone(),
-                };
-                if let Some(winner) = chosen.get_mut(&name) {
-                    if let Some(source) = skill_entry.source {
-                        winner.shadowed_sources.push(source.clone());
-                        push_diagnostic(
-                            &mut diagnostics,
-                            CommandDiagnostic {
-                                source,
-                                message: format!(
-                                    "skill shortcut `/{name}` is shadowed by a higher-priority command"
-                                ),
-                                kind: CommandDiagnosticKind::Definition,
-                            },
-                        );
-                    }
-                } else {
-                    chosen.insert(name, skill_entry);
-                }
-            }
+            merge_skill_entries(skills, &mut chosen, &mut diagnostics);
         }
 
         let entries = chosen.into_values().collect::<Vec<_>>();
