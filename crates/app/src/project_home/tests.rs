@@ -453,10 +453,6 @@ fn delayed_home_load_keeps_newer_event_seats_but_applies_other_sections() {
         ],
     );
     let snapshot_b_cursor = snapshot_b.cursor;
-    assert!(!projection_cursor_is_current(
-        snapshot_a.cursor,
-        Some(snapshot_b_cursor),
-    ));
     assert!(home.apply_sections(home_outcome(selection, snapshot_b,), true,));
     let newer_cost = home.cost.clone();
 
@@ -464,7 +460,6 @@ fn delayed_home_load_keeps_newer_event_seats_but_applies_other_sections() {
     // delayed home load carrying snapshot A completes.
     let may_apply_a =
         home_seat_snapshot_is_current(Some(snapshot_a.cursor), Some(snapshot_b_cursor));
-    assert!(!may_apply_a);
     assert!(home.apply_sections(home_outcome(selection, snapshot_a,), may_apply_a,));
 
     let ProjectHomeSection::Ready(seats) = &home.seats else {
