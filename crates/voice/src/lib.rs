@@ -1,9 +1,9 @@
 use std::{fmt, path::PathBuf, sync::Arc};
 
 use hull_core::{
-    AudioDisclosure, PcmChunk, PcmFormat, TranscribeError, Transcriber, TranscriberKind,
-    TranscriptText, TranscriptionRequest, TranscriptionSession, VoiceCancellation, VoiceFuture,
-    VoiceLimits, VoiceUnavailable,
+    AudioDisclosure, PcmChunk, PcmFormat, TranscribeError, Transcriber, TranscriptText,
+    TranscriptionRequest, TranscriptionSession, VoiceCancellation, VoiceFuture, VoiceLimits,
+    VoiceUnavailable,
 };
 use sherpa_onnx::{OfflineRecognizer, OfflineRecognizerConfig, OfflineTransducerModelConfig};
 
@@ -149,10 +149,6 @@ impl ParakeetTranscriber {
 }
 
 impl Transcriber for ParakeetTranscriber {
-    fn kind(&self) -> TranscriberKind {
-        TranscriberKind::LocalParakeet
-    }
-
     fn start(
         &self,
         request: TranscriptionRequest,
