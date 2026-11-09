@@ -11,7 +11,7 @@ fn empty_project_start_provisions_one_native_seat() {
         .create_project(CommandId::new(), project, "First project")
         .unwrap();
     let candidate = SeatId::new();
-    let created = store
+    let seat = store
         .ensure_native_seat_for_start(EnsureNativeSeatInput {
             command_id: CommandId::new(),
             project,
@@ -19,7 +19,7 @@ fn empty_project_start_provisions_one_native_seat() {
             explicitly_selected: None,
         })
         .unwrap();
-    assert!(created.created);
+    assert_eq!(seat, candidate);
     let snapshot = store.seat_view_snapshot(project, 500).unwrap();
     assert_eq!(snapshot.availability, ViewAvailability::Available(()));
     assert_eq!(snapshot.seats.len(), 1);
@@ -55,8 +55,7 @@ fn a_second_auto_start_reuses_the_newly_created_idle_seat() {
             explicitly_selected: None,
         })
         .unwrap();
-    assert_eq!(second.seat, first.seat);
-    assert!(!second.created);
+    assert_eq!(second, first);
     assert_eq!(
         store.seat_view_snapshot(project, 500).unwrap().seats.len(),
         1
@@ -83,6 +82,5 @@ fn ordinary_created_seat_is_startable_without_policy_repair() {
             explicitly_selected: Some(seat),
         })
         .unwrap();
-    assert_eq!(started.seat, seat);
-    assert!(!started.created);
+    assert_eq!(started, seat);
 }
