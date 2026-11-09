@@ -3,7 +3,7 @@ use super::{
     FrequencyChange, RoutinePagingState, command_submission_allowed, edited_recurring_recurrence,
     parse_clock, run_now_blocked_reason, unchanged_one_off,
 };
-use gpui::{AppContext as _, prelude::*};
+use gpui::AppContext as _;
 use hull_core::{Recurrence, Timestamp};
 
 fn wait_for_routine_view_idle(
