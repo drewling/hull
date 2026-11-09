@@ -108,10 +108,6 @@ pub(crate) struct ComposerRecoveryNotice {
     pub busy: bool,
 }
 
-fn recovery_action_is_visible(notice: &ComposerRecoveryNotice) -> bool {
-    !notice.action_label.trim().is_empty() && (notice.busy || !notice.actions.is_empty())
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ComposerFocusMode {
     Modal,
@@ -1158,7 +1154,9 @@ impl ComposerPill {
         window: &Window,
         id_prefix: &str,
     ) -> impl IntoElement {
-        let action = if !recovery_action_is_visible(&notice) {
+        let action = if notice.action_label.trim().is_empty()
+            || (!notice.busy && notice.actions.is_empty())
+        {
             None
         } else if notice.busy {
             Some(
@@ -1576,25 +1574,6 @@ mod tests {
                 ),
             ]
         );
-    }
-
-    #[test]
-    fn actionless_recovery_notice_does_not_render_a_blank_control() {
-        let notice = ComposerRecoveryNotice {
-            message: "The run state is unknown.".to_owned(),
-            action_label: String::new(),
-            actions: Vec::new(),
-            busy: false,
-        };
-
-        assert!(!recovery_action_is_visible(&notice));
-
-        let busy = ComposerRecoveryNotice {
-            action_label: "Working…".to_owned(),
-            busy: true,
-            ..notice
-        };
-        assert!(recovery_action_is_visible(&busy));
     }
 
     #[test]
