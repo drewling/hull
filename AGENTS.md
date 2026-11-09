@@ -24,7 +24,9 @@ Hull is a fast, lightweight Rust and GPUI desktop app for teams of AI agents. Ag
 
 - Own your assigned area. Work on one long-lived branch off fresh `staging` in your seat worktree `.worktrees/<seat>` (permanent, one per seat).
 - Run only `cargo fmt` and `cargo check -p <crate>` locally. CI runs fmt and Clippy on PRs and the full tests on `staging`. Green `staging` promotes to `main`.
-- Open PRs against `staging` (`--base staging`). No stacks. Merge when CI is green and no secret leaks, and the owner merges it. Nothing else blocks. Review is optional and advisory.
+- Open PRs against `staging` (`--base staging`). No stacks. Merge when CI is green, no secret leaks and, for UI PRs, the cold rubric score is 9+ on the whole touched screen. The owner merges it. Nothing else blocks. Code review is optional and advisory.
+- On UI PRs, design-researcher cold-scores the whole touched screen from the running dev build and the reference only, never PR text, self-score or earlier reviews, per [docs/design/ui-review-rubric.md](docs/design/ui-review-rubric.md). If it is busy, any seat untouched by the PR may score, never the author or the guiding designer. design-designer guides fixes but does not score. List every gap below 9 and re-score only after a new commit. A slice-named test file is a note, not a block.
+- Before opening a UI PR, score your own screen with the rubric and fix what you find. Try to break it with awkward data, sizes, states and themes.
 - Deletion PRs have no size cap. For new behavior aim for about 300 changed lines.
 - If a PR conflicts, merge `staging` in. If staging goes red, revert or delete the offending change and its stale tests.
 - Every pushed branch ends as a merged PR or is deleted. Delete the remote branch on merge.
@@ -71,7 +73,7 @@ For code, not screen design, ten reference apps are cloned in `~/.openrig/worksp
 - Fix the cause, not the symptom. Reproduce a problem with the one obvious command before investigating, and remove whatever caused it rather than adding a workaround. A workaround names the cause it could not remove. Verify the real outcome, preserve owner data, remove temporary scaffolding. Avoid duplicate processes, ledgers, gates or seats.
 - Never wait or end a turn waiting. If blocked, unblock it yourself (merge into `dev`, rebase, fix the conflict) or take other work. A red `dev` never stops pushes to PR branches. Report only a blocker nobody in the rig can clear.
 - The lead sets priorities. A seat with nothing assigned takes the top open box in its slice PROGRESS (or the nearest open slice), puts its name on that line in the same PR and starts, without asking. One message, one owner, one outcome.
-- Process is build, CI, merge. Adding a gate needs Tayo's say-so. No other gates, status PRs or proof files.
+- Process is build, CI, plus the cold rubric score on UI PRs, then merge. Adding a gate needs Tayo's say-so. No other gates, status PRs or proof files.
 - Perform routine reversible reloads and restarts with a simple recovery path, without permission loops or elaborate proofs. Slow down for irreversible actions, customer impact, secrets or real risk of unrecoverable work.
 
 ## Rules
