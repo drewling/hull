@@ -294,9 +294,7 @@ async fn local_redirect_can_change_origin_without_forwarding_ambient_headers() {
 
 #[tokio::test]
 async fn fetch_pins_connections_to_the_validated_dns_addresses() {
-    let listener = TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, 0))
-        .await
-        .unwrap();
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
         match tokio::time::timeout(Duration::from_millis(250), listener.accept()).await {
@@ -309,7 +307,7 @@ async fn fetch_pins_connections_to_the_validated_dns_addresses() {
     });
     let resolver = RecordingResolver {
         answers: vec![vec![SocketAddr::new(
-            "93.184.216.34".parse().unwrap(),
+            Ipv4Addr::new(127, 0, 0, 2).into(),
             address.port(),
         )]],
         urls: Mutex::new(Vec::new()),
