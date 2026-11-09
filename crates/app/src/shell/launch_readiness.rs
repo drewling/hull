@@ -150,7 +150,6 @@ mod tests {
             last_activity: hull_core::LastActivity::Unknown,
             usage: ViewAvailability::Unknown,
             delivery: hull_core::SeatDeliveryControl {
-                desired_policy: ViewAvailability::Unknown,
                 effective_guard: hull_core::DeliveryGuardState::Unknown,
                 execution: hull_core::ExecutionState::Unknown,
                 quiescence: hull_core::QuiescenceState::Unknown,

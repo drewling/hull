@@ -1,6 +1,5 @@
 use super::*;
 use crate::{HostProviderRouteSettings, SeatMessageDelivery};
-use hull_core::DeliveryPolicy;
 
 /// Rejects any prompt a real provider would reject: after the system messages the roles must
 /// alternate user, assistant, user, ... and end on a user message.
@@ -77,19 +76,6 @@ async fn second_seat_send_in_a_store_keeps_prior_turns_in_role_order() {
             ..HostProviderRouteSettings::default()
         })
         .unwrap();
-    runtime
-        .store_call(move |store| {
-            store.set_seat_delivery_policy(
-                CommandId::new(),
-                project,
-                seat,
-                0,
-                DeliveryPolicy::Automatic,
-            )
-        })
-        .await
-        .unwrap();
-
     for (index, text) in ["first question", "second question"]
         .into_iter()
         .enumerate()

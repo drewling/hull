@@ -219,8 +219,8 @@ fn snapshot(
     usages: Vec<ViewAvailability<SeatUsage>>,
 ) -> SeatViewSnapshot {
     use hull_core::{
-        DeliveryGuardState, DeliveryPolicy, ExecutionState, LastActivity, QuiescenceState,
-        SeatAttention, SeatDeliveryControl, SeatLifecycleState, ViewAvailability,
+        DeliveryGuardState, ExecutionState, LastActivity, QuiescenceState, SeatAttention,
+        SeatDeliveryControl, SeatLifecycleState, ViewAvailability,
     };
     SeatViewSnapshot {
         project,
@@ -244,7 +244,6 @@ fn snapshot(
                 last_activity: LastActivity::Unknown,
                 usage,
                 delivery: SeatDeliveryControl {
-                    desired_policy: ViewAvailability::Available(DeliveryPolicy::Automatic),
                     effective_guard: DeliveryGuardState::Unknown,
                     execution: ExecutionState::Unknown,
                     quiescence: QuiescenceState::Unknown,
