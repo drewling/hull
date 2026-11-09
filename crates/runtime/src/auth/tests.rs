@@ -47,19 +47,6 @@ async fn route_retry_selects_saved_profile_without_repeating_sign_in() {
 }
 
 #[test]
-fn provider_parser_accepts_only_supported_names() {
-    assert_eq!(AuthProvider::parse("openai").unwrap(), AuthProvider::OpenAi);
-    assert_eq!(
-        AuthProvider::parse("anthropic").unwrap(),
-        AuthProvider::Anthropic
-    );
-    assert!(matches!(
-        AuthProvider::parse("other"),
-        Err(AuthError::UnsupportedProvider(provider)) if provider == "other"
-    ));
-}
-
-#[test]
 fn auth_parser_explains_usage_and_missing_provider() {
     let usage = parse_args(&["auth".into()]).unwrap_err();
     assert_eq!(

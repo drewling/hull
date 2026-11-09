@@ -229,7 +229,16 @@ fn recovery_fixture() -> RecoveryFixture {
 
     let owner = seat;
     let running_attempt = AttemptId::new();
-    let route = fixture_route();
+    let route = AttemptRouteSnapshot {
+        provider: "fixture".into(),
+        route: "fixture-route".into(),
+        model: "fixture-model".into(),
+        source_revision: SourceRevision::new(
+            ProjectRelativePath::new("route.toml").unwrap(),
+            ContentHash::sha256(b"fixture route"),
+        ),
+        credential_ref: None,
+    };
     let running_context =
         seed_recovery_history(&store, project, seat, task, owner, running_attempt, &route);
     RecoveryFixture {
@@ -304,19 +313,6 @@ fn seed_recovery_history(
         transaction.commit().unwrap();
     }
     running_context.unwrap()
-}
-
-fn fixture_route() -> AttemptRouteSnapshot {
-    AttemptRouteSnapshot {
-        provider: "fixture".into(),
-        route: "fixture-route".into(),
-        model: "fixture-model".into(),
-        source_revision: SourceRevision::new(
-            ProjectRelativePath::new("route.toml").unwrap(),
-            ContentHash::sha256(b"fixture route"),
-        ),
-        credential_ref: None,
-    }
 }
 
 fn assert_clone_write_waits_for_snapshot(
