@@ -99,14 +99,6 @@ pub struct SeatControlStatus {
     pub reason: Option<SeatControlReason>,
 }
 
-/// Keeps the command identity required by the generic receipt table out of the public status.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub(super) struct SeatControlStatusReceipt {
-    pub command_id: CommandId,
-    #[serde(flatten)]
-    pub status: SeatControlStatus,
-}
-
 /// Result for takeover acquisition. `lease_valid` is true only when the caller's supplied digest
 /// matches the currently acquired lease, so replay after Runtime restart returns the recorded
 /// status without resurrecting the process-local capability.
