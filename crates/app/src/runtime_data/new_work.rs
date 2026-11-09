@@ -55,10 +55,6 @@ const PROJECT_PAGE_SIZE: usize = 500;
 const MAX_TITLE_CHARS: usize = 96;
 const MODEL_ROUTE_UNAVAILABLE_MESSAGE: &str = "Choose a model first.";
 
-fn unavailable_model_status(picker: &model_picker::ModelPicker) -> String {
-    unavailable_model_reason(picker.unavailable_reason()).to_owned()
-}
-
 fn unavailable_model_reason(reason: Option<SeatModelUnavailableReason>) -> &'static str {
     match reason {
         Some(SeatModelUnavailableReason::HostRouteSettingsUnavailable) => {
@@ -809,7 +805,7 @@ fn model_status(
     match picker.chip_state() {
         ModelChipState::Loading => None,
         ModelChipState::Unavailable => Some(auto_preview_seat_name.map_or_else(
-            || unavailable_model_status(picker),
+            || unavailable_model_reason(picker.unavailable_reason()).to_owned(),
             auto_unavailable_model_status,
         )),
         ModelChipState::Ready | ModelChipState::Quiet => picker.notice(seat_name),
