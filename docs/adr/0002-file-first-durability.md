@@ -41,4 +41,4 @@ Lead decision, 2026-10-21: closing windows leaves a lightweight coordinator runn
 
 ## Verification
 
-Recovery and file/effect boundaries need kill/restart, disk-full and cursor replay coverage through public Runtime APIs. Slice acceptance and current test results are tracked in the relevant slice, not implied by this decision.
+Recovery and transaction, file and effect boundaries need kill/restart, disk-full and cursor replay coverage through public Runtime APIs. Cover fresh-schema initialization and the recognized-store reset guard. Slice acceptance and current test results are tracked in the relevant slice, not implied by this decision.
