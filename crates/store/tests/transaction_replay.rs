@@ -11,9 +11,8 @@ use hull_core::{
 };
 use hull_store::{
     CancelDecisionInput, CreateDecisionForRunInput, CreateTaskWithInput, CreateWorkInput,
-    DecisionInboxFilter, HumanControlLease, StopRunWithDecisionInput, Store, StoreError,
+    DecisionInboxFilter, StopRunWithDecisionInput, Store, StoreError,
 };
-use std::sync::{Arc, Barrier};
 use tempfile::TempDir;
 
 use super::open_store;
