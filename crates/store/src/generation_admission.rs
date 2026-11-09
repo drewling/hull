@@ -215,7 +215,6 @@ impl Store {
             )?;
         }
         let receipt = CommitReceipt {
-            command_id,
             first_cursor: Some(cursor),
             last_cursor: Some(last_cursor),
             task: Some(task),

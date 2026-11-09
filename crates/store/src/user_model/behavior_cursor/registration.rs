@@ -48,7 +48,7 @@ fn register_model_source_in_transaction(
             |row| row.get(0),
         )?;
         if answer_already_committed {
-            let receipt = empty_receipt(input.command_id);
+            let receipt = empty_receipt();
             transaction.commit()?;
             return Ok(receipt);
         }
@@ -56,7 +56,7 @@ fn register_model_source_in_transaction(
     let (project, state, source_set) = validate_registration(&transaction, input)?;
     let existing = existing_registration(&transaction, project, input)?;
     if existing == ExistingRegistration::ActiveSame {
-        let receipt = empty_receipt(input.command_id);
+        let receipt = empty_receipt();
         transaction.commit()?;
         return Ok(receipt);
     }
