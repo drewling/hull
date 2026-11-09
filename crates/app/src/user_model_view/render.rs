@@ -352,18 +352,10 @@ impl UserModelView {
         ]
     }
 
-    fn render_update(
-        &self,
-        theme: &Theme,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let update_reason = self.update_reason();
-        let update_disabled = self.activity.is_busy() || update_reason.is_some();
-        let weak = cx.entity().downgrade();
+    fn render_update_summary(&self, theme: &Theme) -> impl IntoElement {
         let summary = self.choice_summary();
         let new_choices = self.new_choice_count();
-        let detail = div()
+        div()
             .flex()
             .flex_col()
             .gap(px(spacing::XXXS))
@@ -384,7 +376,19 @@ impl UserModelView {
                     "{count} new {} since the last update.",
                     choice_word(new_choices)
                 ))
-            });
+            })
+    }
+
+    fn render_update(
+        &self,
+        theme: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let update_reason = self.update_reason();
+        let update_disabled = self.activity.is_busy() || update_reason.is_some();
+        let weak = cx.entity().downgrade();
+        let detail = self.render_update_summary(theme);
         let update_button = Button::new("user-model-update")
             .label(if self.activity == UserModelActivity::Updating {
                 "Updating…"

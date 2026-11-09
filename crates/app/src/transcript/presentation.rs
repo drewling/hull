@@ -1,4 +1,5 @@
 use super::*;
+use gpui_component::Sizable;
 
 mod message_content;
 mod research;
