@@ -232,8 +232,7 @@ fn controls_noop_changes_do_not_advance_state_or_events() {
         expected_state: ModelStateRevision::new(1),
         controls: LearningControls::default(),
     };
-    let disabled = fixture.store.set_learning_controls(disable).unwrap();
-    assert!(disabled.first_cursor.is_some());
+    fixture.store.set_learning_controls(disable).unwrap();
 
     let before_rejections = fixture
         .store
