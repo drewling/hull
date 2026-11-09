@@ -680,7 +680,6 @@ async fn ambiguous_host_provider_failure_is_uncertain() {
     assert_eq!(first.state, HostConversationTurnState::Uncertain);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
 
