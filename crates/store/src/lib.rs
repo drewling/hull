@@ -134,8 +134,8 @@ pub use routine::{
 pub use seat_model::SeatModelAdmission;
 pub use seat_turn::SeatTurnLimit;
 pub use seat_view::{
-    AcquireSeatControlInput, AcquireSeatControlResult, EnsureNativeSeatInput,
-    ReleaseSeatControlInput, RequestSeatControlInput, SeatControlStatus, SeatTranscriptRunSource,
+    AcquireSeatControlInput, EnsureNativeSeatInput, ReleaseSeatControlInput,
+    RequestSeatControlInput, SeatControlStatus, SeatTranscriptRunSource,
 };
 use seat_view::{timestamp_text, validate_project_seat};
 pub use seat_working_directory::SetSeatWorkingDirectoryForRunInput;
@@ -157,7 +157,7 @@ pub use work_outcome::{MAX_WORK_OUTCOME_BYTES, MAX_WORK_OUTCOME_EVIDENCE_REFS};
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 63;
+pub const CURRENT_SCHEMA_VERSION: i64 = 64;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
