@@ -183,10 +183,6 @@ impl Runtime {
             high_water,
         ))
     }
-
-    pub(super) fn load_transcript_records(records: Vec<TranscriptRecord>) -> Vec<Message> {
-        records.into_iter().map(|record| record.message).collect()
-    }
 }
 
 pub(super) fn unique_messages_by_id(messages: Vec<Message>) -> Vec<Message> {
