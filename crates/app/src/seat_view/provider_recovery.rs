@@ -585,35 +585,24 @@ mod tests {
     }
 
     #[test]
-    fn configured_credentials_do_not_claim_live_provider_availability() {
-        assert!(
-            from_status(
-                &ProviderRecoveryStatus::Configured {
-                    route_id: RouteId::from("openai_siwc"),
-                    provider_name: "OpenAI",
-                    has_credential_metadata: true,
-                },
-                &[],
-                None,
-            )
-            .is_none()
-        );
-    }
-
-    #[test]
-    fn configured_route_without_hull_credential_metadata_is_not_assumed_blocked() {
-        assert!(
-            from_status(
-                &ProviderRecoveryStatus::Configured {
-                    route_id: RouteId::from("custom_api_key_route"),
-                    provider_name: "Custom provider",
-                    has_credential_metadata: false,
-                },
-                &[],
-                None,
-            )
-            .is_none()
-        );
+    fn configured_routes_do_not_claim_live_provider_availability() {
+        for (route_id, provider_name, has_credential_metadata) in [
+            ("openai_siwc", "OpenAI", true),
+            ("custom_api_key_route", "Custom provider", false),
+        ] {
+            assert!(
+                from_status(
+                    &ProviderRecoveryStatus::Configured {
+                        route_id: RouteId::from(route_id),
+                        provider_name,
+                        has_credential_metadata,
+                    },
+                    &[],
+                    None,
+                )
+                .is_none()
+            );
+        }
     }
 
     #[test]
