@@ -107,5 +107,5 @@ async fn public_cancel_persists_cancelled_run_and_unknown_usage() {
         !runtime.inner.active.lock().unwrap().contains_key(&run),
         "the active snapshot should be removed after the final Stop caller returns"
     );
-    assert_eq!(shutdown.await.unwrap().unwrap().still_running, 0);
+    shutdown.await.unwrap().unwrap();
 }

@@ -44,7 +44,7 @@ pub use paths::{
     ArtifactRef, ContentHash, InvalidContentHash, InvalidProjectRelativePath, ProjectRelativePath,
     SourceRevision,
 };
-pub use scope::{Scope, ScopeError, TaskContext};
+pub use scope::{Scope, ScopeError};
 pub use seat_model::{
     InvalidSeatModelRoute, MAX_SEAT_MODEL_ROUTE_ID_BYTES, SeatModelRoute, SeatModelSelection,
     SeatModelSelectionOutcome, SeatModelTarget,
@@ -75,8 +75,8 @@ pub use user_model::{
 pub use voice::{
     AudioDisclosure, DraftRevision, InvalidTranscriptText, PcmChunk, PcmFormat, TranscribeError,
     Transcriber, TranscriberKind, TranscriptText, TranscriptionRequest, TranscriptionSession,
-    VoiceCancellation, VoiceCapability, VoiceFailure, VoiceFuture, VoiceLimits, VoiceSession,
-    VoiceSessionId, VoiceTarget, VoiceTargetId, VoiceUnavailable, VoiceUpdate,
+    VoiceCancellation, VoiceFuture, VoiceLimits, VoiceSession, VoiceSessionId, VoiceTarget,
+    VoiceTargetId, VoiceUnavailable, VoiceUpdate,
 };
 pub use workflows::{
     AnswerOrigin, BlockedWorkContext, BlockedWorkItem, DecisionAnswer, DecisionConstraint,

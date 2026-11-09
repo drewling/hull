@@ -275,25 +275,15 @@ async fn execute_todo_action(
             ));
         }
     };
-    let result = match result {
-        TodoStoreCall::Cancelled => return Ok(ToolOutcome::Cancelled),
-        TodoStoreCall::Completed(result) => result,
-    };
-    todo_store_call_outcome(result, is_replace)
-}
-
-fn todo_store_call_outcome(
-    result: Result<TodoPlan, RuntimeError>,
-    is_replace: bool,
-) -> Result<ToolOutcome, ToolFailure> {
     match result {
-        Err(RuntimeError::ShuttingDown) => Ok(tool_error(
+        TodoStoreCall::Cancelled => Ok(ToolOutcome::Cancelled),
+        TodoStoreCall::Completed(Err(RuntimeError::ShuttingDown)) => Ok(tool_error(
             "runtime_unavailable",
             "The todo store is no longer available.",
         )),
-        Err(RuntimeError::Store(error)) => Ok(store_error(&error)),
-        Err(_) => Err(ToolFailure),
-        Ok(plan) => {
+        TodoStoreCall::Completed(Err(RuntimeError::Store(error))) => Ok(store_error(&error)),
+        TodoStoreCall::Completed(Err(_)) => Err(ToolFailure),
+        TodoStoreCall::Completed(Ok(plan)) => {
             let view = TodoPlanView {
                 plan: &plan,
                 saved: is_replace.then_some(true),

@@ -25,18 +25,6 @@ fn busy_read_keeps_the_original_selection_token() {
 }
 
 #[test]
-fn old_project_reads_are_stale_after_switch_and_reselect() {
-    let mut selections = ProjectSelectionEpoch::default();
-    let project = ProjectId::new();
-    let first = selections.select(project);
-    let other = selections.select(ProjectId::new());
-    let second = selections.select(project);
-    assert!(!selections.is_current(first));
-    assert!(!selections.is_current(other));
-    assert!(selections.is_current(second));
-}
-
-#[test]
 fn real_sqlite_snapshot_runs_from_a_non_tokio_executor_and_drains_on_shutdown() {
     let root = std::env::temp_dir().join(format!("hull-u2b-{}", Uuid::now_v7()));
     let mut host = RuntimeHost::start_at(root.clone()).expect("runtime host starts");
@@ -49,6 +37,7 @@ fn real_sqlite_snapshot_runs_from_a_non_tokio_executor_and_drains_on_shutdown() 
     let missing = ProjectSelection::new(ProjectId::new(), CommandId::new());
     let failed = block_on_without_tokio(data.load_project(missing));
     assert!(matches!(failed.result, Err(ProjectLoadError::Runtime(_))));
+    assert_eq!(failed.selection, missing);
 
     drop(data);
     host.shutdown_and_join();

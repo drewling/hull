@@ -1,7 +1,7 @@
 use super::{
     Actor, AggregateId, CommandId, CommitReceipt, DeliveryPolicy, DomainEvent, OptionalExtension,
     ProjectId, Scope, SeatId, Store, StoreError, TransactionBehavior, append_event,
-    current_control_revision, empty_receipt, policy_text, validate_project_seat,
+    current_control_revision, empty_receipt, validate_project_seat,
 };
 use rusqlite::params;
 
@@ -55,7 +55,15 @@ impl Store {
                 let revision_sql = i64::try_from(next_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
                 transaction.execute(
                     "INSERT INTO seat_delivery_controls(project_id,seat_id,desired_policy,control_revision) VALUES(?1,?2,?3,?4) ON CONFLICT(project_id,seat_id) DO UPDATE SET desired_policy=excluded.desired_policy,control_revision=excluded.control_revision",
-                    params![project.to_string(), seat.to_string(), policy_text(policy), revision_sql],
+                    params![
+                        project.to_string(),
+                        seat.to_string(),
+                        match policy {
+                            DeliveryPolicy::Automatic => "automatic",
+                            DeliveryPolicy::Paused => "paused",
+                        },
+                        revision_sql,
+                    ],
                 )?;
                 let scope = Scope::new(project, None, None).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
                 let cursor = append_event(

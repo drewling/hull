@@ -98,14 +98,30 @@ impl AppShell {
                 | PaletteCommandId::OpenInbox
                 | PaletteCommandId::OpenRoutines
                 | PaletteCommandId::OpenUserModel),
-            ) => self.open_navigation_destination(command, window, cx),
+            ) => {
+                self.close_palette(window, cx);
+                match command {
+                    PaletteCommandId::OpenHull => self.open_hull_conversation(window, cx),
+                    PaletteCommandId::OpenInbox => {
+                        self.enter_inbox(window, cx);
+                        if let Some(inbox) = &self.inbox {
+                            inbox.update(cx, |inbox, cx| inbox.focus(window, cx));
+                        }
+                    }
+                    PaletteCommandId::OpenRoutines => self.open_routines(window, cx),
+                    PaletteCommandId::OpenUserModel => self.open_user_model(window, cx),
+                    _ => {}
+                }
+            }
             PaletteResultId::Command(
                 PaletteCommandId::OpenSettings | PaletteCommandId::OpenShortcuts,
             ) => {
-                self.open_settings_from_palette(window, cx);
+                self.close_palette(window, cx);
+                self.open_settings_from_interaction(window, cx);
             }
             PaletteResultId::Command(PaletteCommandId::NewWork) => {
-                self.open_palette_destination(PaletteCommandId::NewWork, window, cx);
+                self.close_palette(window, cx);
+                self.open_new_work(window, cx);
             }
             PaletteResultId::Command(PaletteCommandId::ScheduleWork) => {
                 self.close_palette(window, cx);
@@ -132,32 +148,6 @@ impl AppShell {
         }
     }
 
-    fn open_settings_from_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_palette(window, cx);
-        self.open_settings_from_interaction(window, cx);
-    }
-
-    fn open_navigation_destination(
-        &mut self,
-        command: PaletteCommandId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.close_palette(window, cx);
-        match command {
-            PaletteCommandId::OpenHull => self.open_hull_conversation(window, cx),
-            PaletteCommandId::OpenInbox => {
-                self.enter_inbox(window, cx);
-                if let Some(inbox) = &self.inbox {
-                    inbox.update(cx, |inbox, cx| inbox.focus(window, cx));
-                }
-            }
-            PaletteCommandId::OpenRoutines => self.open_routines(window, cx),
-            PaletteCommandId::OpenUserModel => self.open_user_model(window, cx),
-            _ => {}
-        }
-    }
-
     fn execute_prompt_command(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         let arguments = prompt_command_arguments(self.palette.query(), name);
         self.close_palette(window, cx);
@@ -178,21 +168,6 @@ impl AppShell {
         } else {
             self.new_work_notice = Some("Connect Hull before using project commands".to_owned());
             cx.notify();
-        }
-    }
-
-    fn open_palette_destination(
-        &mut self,
-        command: PaletteCommandId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.close_palette(window, cx);
-        match command {
-            PaletteCommandId::OpenRoutines => self.open_routines(window, cx),
-            PaletteCommandId::OpenUserModel => self.open_user_model(window, cx),
-            PaletteCommandId::NewWork => self.open_new_work(window, cx),
-            _ => {}
         }
     }
 

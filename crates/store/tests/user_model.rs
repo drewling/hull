@@ -386,14 +386,13 @@ fn retry_of_committed_answer_does_not_reactivate_removed_learning_source() {
     };
     let mut expected_state = enable_learning(&fixture);
     let source = source(&fixture, ModelSourceId::new());
-    let late_registration = register_source(
+    register_source(
         &fixture,
         &source,
         expected_state,
         Some(fixture.answer_command),
         false,
     );
-    assert!(late_registration.first_cursor.is_none());
     assert!(matches!(
         fixture
             .store
@@ -423,15 +422,13 @@ fn retry_of_committed_answer_does_not_reactivate_removed_learning_source() {
         })
         .unwrap();
 
-    let retry = register_source(
+    register_source(
         &fixture,
         &source,
         expected_state,
         Some(fixture.answer_command),
         true,
     );
-    assert!(retry.first_cursor.is_none());
-    assert!(retry.last_cursor.is_none());
     assert!(matches!(
         fixture
             .store

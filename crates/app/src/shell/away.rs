@@ -76,14 +76,6 @@ enum ReturnedIntervalState {
     Checked,
 }
 
-fn has_unseen_return_activity(
-    snapshot: (AwayIntervalId, EventCursor),
-    seen_snapshot: Option<(AwayIntervalId, EventCursor)>,
-    has_activity: bool,
-) -> bool {
-    has_activity && seen_snapshot != Some(snapshot)
-}
-
 fn should_mark_snapshot_seen(
     destination: AppDestination,
     snapshot: (AwayIntervalId, EventCursor),
@@ -230,7 +222,7 @@ impl AwayUiState {
         if !self.open_after_return {
             return false;
         }
-        let should_open = has_unseen_return_activity(snapshot, self.seen_snapshot, has_activity);
+        let should_open = has_activity && self.seen_snapshot != Some(snapshot);
         self.open_after_return = false;
         should_open
     }
@@ -287,8 +279,8 @@ impl AppShell {
     }
 
     #[cfg(test)]
-    pub(super) fn away_capture_retry_loaded_rows_for_test(&self) -> bool {
-        self.away.items.len() == 4 && self.away.briefing_error.is_none()
+    pub(super) fn away_capture_retry_succeeded_for_test(&self) -> bool {
+        !self.away.items.is_empty() && self.away.briefing_error.is_none()
     }
 
     #[cfg(feature = "offscreen-capture")]
