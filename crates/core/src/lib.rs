@@ -44,7 +44,7 @@ pub use paths::{
     ArtifactRef, ContentHash, InvalidContentHash, InvalidProjectRelativePath, ProjectRelativePath,
     SourceRevision,
 };
-pub use scope::{Scope, ScopeError, TaskContext};
+pub use scope::{Scope, ScopeError};
 pub use seat_model::{
     InvalidSeatModelRoute, MAX_SEAT_MODEL_ROUTE_ID_BYTES, SeatModelRoute, SeatModelSelection,
     SeatModelSelectionOutcome, SeatModelTarget,
