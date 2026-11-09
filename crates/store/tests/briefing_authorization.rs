@@ -1,5 +1,5 @@
 use hull_core::{
-    Actor, AwayIntervalId, AwayPolicyRevision, BriefingPageInput, CommandId, PresenceMode,
+    Actor, AwayBriefingInput, AwayIntervalId, AwayPolicyRevision, CommandId, PresenceMode,
     ProjectId, SetPresenceInput,
 };
 use hull_store::{Store, StoreError};
@@ -30,7 +30,7 @@ fn public_briefing_accepts_large_authorization_and_rejects_empty_scope_without_m
         .unwrap();
 
     let policy_before = store.away_policy().unwrap();
-    let empty = store.briefing_page(BriefingPageInput {
+    let empty = store.away_briefing(AwayBriefingInput {
         interval,
         actor: Actor::User,
         authorized_projects: Vec::new(),
@@ -43,17 +43,17 @@ fn public_briefing_accepts_large_authorization_and_rejects_empty_scope_without_m
         projects[..128].to_vec(),
         projects.clone(),
     ] {
-        let page = store
-            .briefing_page(BriefingPageInput {
+        let briefing = store
+            .away_briefing(AwayBriefingInput {
                 interval,
                 actor: Actor::User,
                 authorized_projects,
             })
             .unwrap();
-        assert_eq!(page.items, Vec::new());
+        assert_eq!(briefing.items, Vec::new());
     }
 
-    let large_scope = store.briefing_page(BriefingPageInput {
+    let large_scope = store.away_briefing(AwayBriefingInput {
         interval,
         actor: Actor::User,
         authorized_projects: (0..10_001).map(|_| ProjectId::new()).collect(),
