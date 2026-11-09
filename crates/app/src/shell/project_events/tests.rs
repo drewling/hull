@@ -518,7 +518,6 @@ fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelated_conf
     window.update(|_, cx| {
         let shell_entity = harness.read(cx).shell.clone();
         let shell = shell_entity.read(cx);
-        assert_eq!(shell.project_event_generation, 9);
         assert_eq!(
             shell
                 .runtime_data

@@ -328,6 +328,6 @@ mod tests {
         let output = scan(temp.path(), None, 2, entries + 1).unwrap();
 
         assert_eq!(output.lines().count(), entries + 1);
-        assert!(!output.contains("traversal stopped"));
+        assert!(output.contains("entry-20000.txt"));
     }
 }
