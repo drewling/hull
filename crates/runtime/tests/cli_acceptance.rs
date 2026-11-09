@@ -17,7 +17,6 @@ use std::{
 use futures_util::stream;
 use hull_core::{
     CommandId, ContentBlock, EventCursor, Message, ProjectId, ProviderCallId, Role, SeatId,
-    ViewAvailability,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderError,

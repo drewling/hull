@@ -15,7 +15,7 @@ use hull_core::{
     DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
     DecisionResponsePayload, DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency,
     DecisionValue, Message, MessageId, ProjectId, ProjectRelativePath, ProviderCallId, QueueItemId,
-    Role, RunId, Scope, SeatId, SourceRevision, TaskId, Timestamp, ViewAvailability, WakeId,
+    Role, RunId, Scope, SeatId, SourceRevision, TaskId, Timestamp, WakeId,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderEffort,
