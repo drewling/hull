@@ -223,13 +223,14 @@ async fn unattended_generation_runs_past_twenty_rounds_without_an_explicit_limit
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
+    let run = RunId::new();
     create_project_and_task(&runtime, project, seat, task).await;
     assert_eq!(runtime.seat_turn_limit(seat).await.unwrap(), None);
 
     let result = runtime
         .submit(generate_command(
             CommandId::new(),
-            RunId::new(),
+            run,
             AttemptId::new(),
             task,
             Scope::new(project, None, None).unwrap(),
@@ -244,5 +245,19 @@ async fn unattended_generation_runs_past_twenty_rounds_without_an_explicit_limit
     assert_eq!(provider_calls.load(Ordering::SeqCst), 22);
     assert_eq!(tool_calls.load(Ordering::SeqCst), 21);
     assert!(!final_call_had_no_tools.load(Ordering::SeqCst));
+    assert_eq!(
+        runtime.run_record(project, run).await.unwrap().unwrap().state,
+        RunState::Completed
+    );
+    let inbox = runtime
+        .decision_inbox_page(
+            &DecisionReadContext::for_local_user(vec![project]).unwrap(),
+            DecisionInboxFilter::WaitingOnYou,
+            None,
+            100,
+        )
+        .await
+        .unwrap();
+    assert!(inbox.decisions.is_empty());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
