@@ -5,11 +5,11 @@ pub use hull_core::SeatWorkingDirectory;
 pub use hull_core::TranscriptRecord;
 use hull_core::{
     Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId,
-    ContentHash, ControlHolderId, DomainEvent, EffectId, EventCursor, EventEnvelope, Generation,
-    Message, MissionId, ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId,
-    RunContext, RunId, RunState, Scope, SeatId, SeatModelRoute, SeatModelSelection,
-    SeatModelSelectionOutcome, SliceId, SourceRevision, TaskId, Timestamp, ToolCallId, ToolOutcome,
-    UsageRecord, UsageStatus, WakeId,
+    ContentHash, ControlHolderId, DomainEvent, EffectId, EventCursor, EventEnvelope, Message,
+    MissionId, ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext,
+    RunId, RunState, Scope, SeatId, SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome,
+    SliceId, SourceRevision, TaskId, Timestamp, ToolCallId, ToolOutcome, UsageRecord, UsageStatus,
+    WakeId,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -28,7 +28,6 @@ mod events;
 mod execution;
 mod generation_admission;
 mod host_conversation;
-mod human_control;
 mod lifecycle;
 mod manual_context_compaction;
 mod mission_usage;
@@ -343,8 +342,6 @@ pub enum StoreError {
     WakeNotEligible,
     #[error("stored revision does not match the caller's expected revision")]
     RevisionConflict,
-    #[error("a human control lease is active")]
-    HumanControlActive,
     #[error("automatic admission is blocked by seat control")]
     ControlBlocked,
     #[error("seat has active work, a pending obligation, reconciliation, or live control claim")]
@@ -522,26 +519,6 @@ pub struct SeatLifecycleRecord {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct HumanControlLease {
-    pub project: ProjectId,
-    pub seat: SeatId,
-    pub generation: Generation,
-    pub control_revision: u64,
-    pub expires_at: Timestamp,
-}
-
-/// Durable human-control revision, including revoked or expired lease tombstones.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct HumanControlLeaseRecord {
-    pub project: ProjectId,
-    pub seat: SeatId,
-    pub generation: Option<Generation>,
-    pub control_revision: u64,
-    pub expires_at: Option<Timestamp>,
-    pub revoked: bool,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RunRecord {
     pub context: RunContext,
     pub state: RunState,
@@ -597,7 +574,6 @@ pub struct StartupSnapshot {
     pub obligations: Vec<QueueItemSnapshot>,
     pub wakes: Vec<WakeIntent>,
     pub seats: Vec<SeatLifecycleRecord>,
-    pub human_control_leases: Vec<HumanControlLeaseRecord>,
 }
 
 /// Retry-only state needed to distinguish a new generation from a replay or interrupted run.
@@ -715,11 +691,6 @@ fn next_aggregate_version(
             .ok_or(StoreError::MalformedRecord)?,
     )
     .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
-}
-
-fn is_unexpired(expiry: &str, now: chrono::DateTime<chrono::Utc>) -> bool {
-    chrono::DateTime::parse_from_rfc3339(expiry)
-        .is_ok_and(|expiry| expiry.with_timezone(&chrono::Utc) > now)
 }
 
 fn parse_wake_state(value: &str) -> Result<WakeState, StoreError> {

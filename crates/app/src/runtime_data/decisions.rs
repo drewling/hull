@@ -8,7 +8,7 @@ use hull_core::{CommandId, DecisionId, DecisionSnapshot, EventCursor, ProjectId}
 use hull_runtime::RuntimeCommand;
 use hull_runtime::{
     AnswerDecisionInput, DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxCursor,
-    DecisionInboxFilter, DecisionInboxPage, DecisionOutboxCursor, DecisionOutboxPage,
+    DecisionInboxFilter, DecisionInboxPage,
 };
 use hull_runtime::{
     DecisionReadContext, ManualAnswerLearningStatus, ReviewLinkActivation, RuntimeError,
@@ -218,27 +218,6 @@ impl RuntimeHostData {
                 runtime
                     .decision_history_page(&context, project, decision, cursor, 100)
                     .await
-            })
-            .await
-            .map_err(super::map_join_error)?
-            .map_err(ProjectLoadError::from)
-    }
-    pub async fn load_decision_notifications(
-        &self,
-        projects: Vec<ProjectId>,
-        cursor: Option<DecisionOutboxCursor>,
-    ) -> Result<DecisionOutboxPage, ProjectLoadError> {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(g) => g,
-            ReadAdmission::Busy => return Err(ProjectLoadError::Busy),
-            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped),
-        };
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                let context = DecisionReadContext::for_local_user(projects)?;
-                runtime.decision_outbox_page(&context, cursor, 100).await
             })
             .await
             .map_err(super::map_join_error)?
@@ -514,13 +493,6 @@ pub(super) mod tests {
             .len(),
             0
         );
-        assert_ne!(
-            block_on_without_tokio(data.load_decision_notifications(vec![project], None))
-                .unwrap()
-                .notifications
-                .len(),
-            0
-        );
         drop(data);
         host.shutdown_and_join();
         drop(host);
@@ -594,13 +566,6 @@ pub(super) mod tests {
             None,
         ));
         assert_eq!(invalid.result.unwrap().decisions, Vec::default());
-        assert_eq!(
-            block_on_without_tokio(data.load_decision_notifications(projects.clone(), None))
-                .unwrap()
-                .notifications
-                .len(),
-            0
-        );
         assert_eq!(
             block_on_without_tokio(data.load_decision_history(
                 projects.clone(),

@@ -74,7 +74,6 @@ impl Store {
                 &transaction,
                 project,
                 context.owner,
-                Timestamp::now(),
             )?;
             let source_queue_item = execution_source_queue_item_id(
                 &transaction,

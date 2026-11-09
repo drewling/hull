@@ -1,8 +1,8 @@
 use super::run_state::execution_source_queue_item_id;
 use super::{
     Actor, AggregateId, AttemptId, CommandId, CommitReceipt, ContentHash, DomainEvent, EffectId,
-    EffectSettlementProgress, ProjectId, RunContext, RunId, SeatId, Store, StoreError, Timestamp,
-    ToolCallId, ToolOutcome, append_event, load_run_context, next_aggregate_version, parse_id,
+    EffectSettlementProgress, ProjectId, RunContext, RunId, SeatId, Store, StoreError, ToolCallId,
+    ToolOutcome, append_event, load_run_context, next_aggregate_version, parse_id,
     validate_run_owner,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -169,7 +169,6 @@ impl Store {
                 &transaction,
                 project,
                 owner,
-                Timestamp::now(),
             )?;
             let _source_queue_item = execution_source_queue_item_id(&transaction, task, owner)?;
             let attempt_text = attempt.to_string();
@@ -252,7 +251,6 @@ impl Store {
                 &transaction,
                 project,
                 owner,
-                Timestamp::now(),
             )?;
             let task = context.task;
             let _source_queue_item = execution_source_queue_item_id(&transaction, task, owner)?;

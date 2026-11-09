@@ -274,9 +274,8 @@ impl DecisionsView {
         let data = self.data.clone();
         self.history_task = Some(cx.spawn(async move |this, cx| {
             let history = data
-                .load_decision_history(projects.clone(), project, id, None)
+                .load_decision_history(projects, project, id, None)
                 .await;
-            let outbox = data.load_decision_notifications(projects, None).await;
             let _ = this.update(cx, |this, cx| {
                 if this.state.selected != Some(id) || this.history_for != Some(id) {
                     return;
@@ -326,16 +325,6 @@ impl DecisionsView {
                         this.notices.error =
                             Some(format!("Couldn't load history. {}", read_error(&error)));
                     }
-                }
-                if let Ok(page) = outbox
-                    && page.notifications.iter().any(|notification| {
-                        notification.decision == id
-                            && notification.eligibility
-                                == hull_runtime::DecisionNotificationEligibility::HeldByHumanControl
-                    })
-                {
-                    this.history
-                        .push("Notification held by human control".into());
                 }
                 cx.notify();
             });

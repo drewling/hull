@@ -220,7 +220,6 @@ fn snapshot(
                 project,
                 seat: SeatId::new(),
                 pod: ViewAvailability::Unknown,
-                generation: ViewAvailability::Unknown,
                 display_name: format!("Seat {index}"),
                 lifecycle: ViewAvailability::Available(SeatLifecycleState::Awake),
                 attention: SeatAttention::None,

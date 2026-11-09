@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
-    AttemptState, CommandId, ContentHash, CreateTaskWithInput, HumanControlLease,
-    ProjectRelativePath, RunContext, RunState, Scope, SourceRevision,
+    AttemptState, CommandId, ContentHash, CreateTaskWithInput, ProjectRelativePath, RunContext,
+    RunState, Scope, SourceRevision,
 };
 use hull_core::{ContentBlock, Message, MessageId, Role};
 use tempfile::TempDir;
@@ -161,7 +161,7 @@ fn manual_compaction_source_returns_completed_messages_and_queue_less_chat_histo
 
     let source = fixture
         .store
-        .manual_compaction_source(fixture.project, fixture.seat, Timestamp::now())
+        .manual_compaction_source(fixture.project, fixture.seat)
         .unwrap();
 
     assert_eq!(source.source_run(), fixture.run);
@@ -197,35 +197,7 @@ fn manual_compaction_source_rejects_an_active_run() {
     assert!(matches!(
         fixture
             .store
-            .manual_compaction_source(fixture.project, fixture.seat, Timestamp::now()),
+            .manual_compaction_source(fixture.project, fixture.seat),
         Err(StoreError::InvalidTransition)
-    ));
-}
-
-#[test]
-fn manual_compaction_source_rejects_a_human_controlled_seat() {
-    let fixture = source_fixture(true);
-    let expires_at = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5));
-    fixture
-        .store
-        .set_human_control_lease(
-            fixture.project,
-            fixture.seat,
-            0,
-            Some(HumanControlLease {
-                project: fixture.project,
-                seat: fixture.seat,
-                generation: hull_core::Generation::FIRST,
-                control_revision: 1,
-                expires_at,
-            }),
-        )
-        .unwrap();
-
-    assert!(matches!(
-        fixture
-            .store
-            .manual_compaction_source(fixture.project, fixture.seat, Timestamp::now()),
-        Err(StoreError::HumanControlActive)
     ));
 }
