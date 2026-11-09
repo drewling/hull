@@ -466,8 +466,7 @@ async fn pipe_start_ensures_native_seat_for_one_shot_delivery() {
             explicitly_selected_seat: None,
         })
         .await
-        .unwrap()
-        .seat;
+        .unwrap();
     let snapshot = runtime
         .seat_view_snapshot(project, ROSTER_LIMIT)
         .await
