@@ -308,12 +308,7 @@ impl AppShell {
             ));
         }
 
-        let sidebar_has_needs_you_rows = sidebar_shows_needs_you_rows(
-            layout.narrow,
-            layout.sidebar_visible,
-            self.ui.roster.sidebar_overlay,
-        );
-        let content = self.render_main_content(sidebar_has_needs_you_rows, theme, window, cx);
+        let content = self.render_main_content(theme, window, cx);
         let mut main_panel = div()
             .relative()
             .flex_1()
@@ -443,7 +438,6 @@ impl AppShell {
 
     fn render_project_home_content(
         &self,
-        sidebar_has_needs_you_rows: bool,
         theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -452,7 +446,6 @@ impl AppShell {
             &ProjectHomeViewInput {
                 model: self.project_home.as_ref(),
                 fallback_project_name: self.snapshot.project_name.as_deref(),
-                sidebar_has_needs_you_rows,
                 project_id: self
                     .runtime_data
                     .as_ref()
@@ -522,7 +515,6 @@ impl AppShell {
 
     fn render_main_content(
         &mut self,
-        sidebar_has_needs_you_rows: bool,
         theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -562,7 +554,7 @@ impl AppShell {
         if self.destination == AppDestination::ProjectHome
             && self.snapshot.screen != AppScreen::NoProject
         {
-            return self.render_project_home_content(sidebar_has_needs_you_rows, theme, window, cx);
+            return self.render_project_home_content(theme, window, cx);
         }
         if let AppDestination::ProjectScope(scope) = self.destination {
             return project_scope_view(
