@@ -71,6 +71,7 @@ mod tests {
                 pending: None,
                 outcome: None,
             },
+            route_settings: Some(HostProviderRouteSettings::default()),
             current_route: SeatModelRouteStatus::Unavailable {
                 reason: SeatModelUnavailableReason::NoHostDefault,
             },

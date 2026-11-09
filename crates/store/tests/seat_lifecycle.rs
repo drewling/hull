@@ -123,7 +123,8 @@ fn wake_defer_is_revision_checked_due_filtered_and_survives_reopen() {
             .handoff(CommandId::new(), task, source, successor, from, to, from)
             .unwrap();
         wake = store.pending_wakes(project).unwrap()[0].id;
-        super::test_defer_wake(&store, project, wake, to, 0, due_at, WakeFailure::Transient)
+        store
+            .defer_wake(project, wake, to, 0, due_at, WakeFailure::Transient)
             .unwrap();
         assert_eq!(
             store
@@ -138,7 +139,7 @@ fn wake_defer_is_revision_checked_due_filtered_and_survives_reopen() {
         assert_eq!(pending[0].next_attempt_at, Some(due_at));
         assert_eq!(pending[0].last_failure, Some(WakeFailure::Transient));
         assert!(matches!(
-            super::test_defer_wake(&store, project, wake, to, 0, due_at, WakeFailure::Transient,),
+            store.defer_wake(project, wake, to, 0, due_at, WakeFailure::Transient,),
             Err(StoreError::RevisionConflict)
         ));
         assert_eq!(store.pending_wakes(project).unwrap()[0].revision, 1);

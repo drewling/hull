@@ -404,7 +404,7 @@ impl Runtime {
                 reason: "Sign-in completed, but model options could not be refreshed. Try again.",
             });
         };
-        if !same_model_settings(&before, &after) {
+        if before.route_source != after.route_source {
             return Ok(
                 ProviderReconnectOutcome::SignInCompletedButSettingsChanged {
                     route_id,
@@ -591,16 +591,6 @@ impl Runtime {
         *current = registry;
         Ok(settings)
     }
-}
-
-fn same_model_settings(
-    before: &HostProviderRouteSettings,
-    after: &HostProviderRouteSettings,
-) -> bool {
-    before.default_route == after.default_route
-        && before.route_source == after.route_source
-        && before.request_defaults == after.request_defaults
-        && before.configured_routes == after.configured_routes
 }
 
 fn profiles_for_connection(

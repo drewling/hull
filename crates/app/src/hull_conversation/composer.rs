@@ -79,7 +79,6 @@ impl HullConversationView {
                     editor_disabled: false,
                     progress: None,
                     sending: self.sending,
-                    model_picker_enabled: false,
                     theme: *theme,
                     schedule_focus: self.composer_focus_handles.close.clone(),
                     routine_focus: self.composer_focus_handles.close.clone(),

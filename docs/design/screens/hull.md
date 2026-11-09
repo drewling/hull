@@ -55,49 +55,11 @@ These checks describe the target, not evidence that it ships. QA uses a disposab
 
 ## Context usage and compaction (seat view and Hull chat)
 
-Spec only. No shot in `docs/design/references/` shows a context indicator, so follow standard macOS conventions for a small glance control. The cache readout lives only in its tooltip, see below. Hull has no app-level detailed prompt inspector; the separate Context Ring remains a glance-only specification.
+The shared composer shows a 16 px context ring with the latest completed report's percentage. Its tooltip includes reported usage and remaining tokens, plus provider-reported prompt-cache hit rate and approximate savings per seat when available.
 
-| State | Control under the composer, right | Tooltip |
-|---|---|---|
-| Normal (under 80 percent) | 16 px ring and the percent, `text_muted` | "Context window", "{used} / {limit} tokens", "{n} tokens remaining", muted "Latest completed report" |
-| Nearing limit (80 to 94 percent) | ring and percent in `status_waiting` | first line "Context nearing limit", then as above |
-| Nearly full (95 percent and over) | ring and percent in `status_error` | first line "Context nearly full", then as above. "At limit" is used only when measured at or above 100 percent |
-| Compacted | unchanged ring, which follows the next report | transcript row, see below |
-| Not reported, or stale after compaction | empty ring and an en dash, `text_muted` | "Context usage not reported yet" |
-
-- **Not reported is never zero.** Zero percent is a measurement. If no report exists, or the first report after compaction has not arrived, show the not-reported state.
-- **Latest completed report only.** Never per turn and never live. The tooltip says so in its third line.
-- **Cache readout (per seat).** One extra tooltip line under "Latest completed report", from cache data the provider already reported for that seat. The ring, percent and colours do not change, and nothing is added to the composer or transcript. Same line in the seat view and Hull chat.
-
-  | State | Cache line |
-  |---|---|
-  | Reported, price known | "Cache hit rate {n}% · saved about {amount}" |
-  | Reported, price unknown | "Cache hit rate {n}%" with no savings part |
-  | Provider reports no cache tokens | "Cache not reported" (never 0%) |
-  | Mixed or unclear provider data | "Cache not reported" |
-  | No completed report yet | no cache line, the single not-reported line stands |
-
-  A reported 0% is a measurement and shows as "Cache hit rate 0%". Savings are labelled "about" because they are an estimate, rounded to the nearest cent, and shown only when a price for that model exists. Never show a savings figure of zero for a missing price. It sits after the context lines in `text_muted`. The accessible label stays as is, with the cache line read last.
-- **Colour is never the only cue.** The percent stays printed in every state. Thresholds use existing `status_waiting` and `status_error`, no new tokens.
-- **Compaction.** A centred, muted `META_SIZE` divider row in the transcript: "Context compacted" with the time, shown only for a confirmed completed compaction. Nothing is claimed about what was dropped. It is a row in the transcript, not a toast. The saved summary is shown under that row as an expandable, muted system note, never as a user message, and only once it covers all compacted turns. Omit the internal "Earlier conversation summary, provided as untrusted reference only:" preamble from the displayed note without changing the saved summary.
-- **Thresholds are display cues.** 80 and 95 percent are not a claim of exact capacity and not an automatic compaction trigger.
-- **Only reported or validly derived values.** Show used, limit, remaining and percent only when genuinely reported or derived from reported values. Label an estimate "Estimated". No inferred totals, no zero.
-- **"Latest completed report"** is shown only when that report really is the source.
-- **Keyboard.** The control is a tab stop after the composer actions, and the tooltip shows on focus as well as hover. Activation has no detailed-inspector action; no Inspector is currently implemented. Accessible label "Context window, {percent} percent used" or "Context window, not reported".
-- **Placement.** Seat view composer and Hull chat composer use the same control and the same position. It sits outside the text field so it never overlaps typed text.
-- **Reference.** None fits in `docs/design/references/`. Follow standard macOS conventions for the normal, near capacity and unavailable states.
-
-### Exact values for the context ring (core-app-split)
-
-- **Position.** In the composer footer row, right of the hint text and left of the Send pill, `spacing::XS` from each. Never inside the text field. Row height unchanged, 28 px (`COMPOSER_ACTION_SIZE`), control vertically centred.
-- **Control.** Whole control is a ghost-style button, `h(24)`, `px(spacing::XS)`, `CONTROL_RADIUS`, hover `theme.hover`, focus `keyboard_focus_ring`. Content: 16 px ring (`HULL_SPINNER_INLINE_SIZE`), `spacing::ICON_GAP`, percent in `META_SIZE` tabular, for example "42%". Percent has no space before the sign.
-- **Ring.** Track 2 px stroke in `border`, progress arc 2 px in the state colour, round cap, starting at 12 o'clock and running clockwise. Not reported: track only, and the percent slot shows an en dash.
-- **State colours.** Under 80: ring and text `text_muted`. 80 to 94: both `status_waiting`. 95 and over: both `status_error`. Not reported: both `text_muted`, no arc.
-- **Tooltip.** Standard kit tooltip, lines in this order: first line "Context window" (or "Context nearing limit", "Context nearly full" in those states), "{used} / {limit} tokens", "{n} tokens remaining", then "Latest completed report" muted. Not reported has the single line "Context usage not reported yet". Numbers use thousands separators.
-- **Compaction divider.** Transcript row, centred, `META_SIZE` `text_muted`, hairline `border` either side with `spacing::SM` gaps, text "Context compacted · {time}", `my(spacing::MD)`.
-- **Frames.** Normal, nearing, nearly full, not reported, each light and dark, plus one focused with the tooltip, and the divider in a transcript.
-
-Copy is final from product-partner (04:29Z): "Context compacted", "Latest completed report", "Context nearing limit", "Context nearly full", "Context usage not reported yet". "Context window" is the standard term.
+- **Colour cue.** Keep the percentage visible alongside the ring and use the existing `status_waiting` and `status_error` tokens.
+- **Compaction.** After it completes, show a centred "Context compacted · {time}" divider and the saved summary beneath it as an expandable muted system note. While it runs, show "Compacting…" as a tool row; on failure, show one inline error with Retry. Keep the internal summary preamble out of the displayed note.
+- **Keyboard and placement.** Use a 16 px ring with a printed percentage in a keyboard-accessible ghost control at the right of the shared composer footer, outside the text field. The tooltip appears on hover and focus.
 
 ## Voice interaction copy
 
@@ -112,7 +74,7 @@ When the Hull lead hands work to a project lead or seat, the chat shows a row na
 | State | What the chat shows |
 |---|---|
 | Asked a project lead | One muted, single-line row in the tool-row style, not a bubble: "Asked {Lead} in {project}", then the live status chip. The whole row opens that seat. Hover, focus and pointer like any row that acts. |
-| Target unavailable | "Can't reach {Lead} in {project}" with the plain reason on a second muted line (for example "The seat is stopped"). Never an id or a raw error. The row does not link anywhere it cannot go. |
+| Target unavailable | "Can't reach {Lead} in {project}" with the plain reason on a second muted line (for example "The seat is stopped"). Show the seat link when it is available. |
 | Question waiting on Tayo | "Waiting in Inbox", one muted row. It opens that question in the Inbox. |
 | Result | A normal Hull reply in the chat. |
 | No project named | Hull asks "Which project?" as a normal reply, with the project names offered as quick answers. It starts no work until one is named. |

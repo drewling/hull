@@ -155,7 +155,6 @@ impl Render for NewWorkRecordingFixture {
             editor_disabled: false,
             progress: None,
             sending: false,
-            model_picker_enabled: true,
             theme,
             schedule_focus: focus.clone(),
             routine_focus: focus,

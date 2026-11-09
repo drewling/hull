@@ -75,8 +75,8 @@ fn setup() -> (
             source_revision: None,
         })
         .unwrap();
-    let owner = super::test_owner_id(&store, project, requester).unwrap();
-    (directory, store, project, requester, task, item, owner)
+    super::ensure_test_seat(&store, project, requester).unwrap();
+    (directory, store, project, requester, task, item, requester)
 }
 
 fn request(
@@ -784,6 +784,6 @@ fn create_inbox_project_scope(
             source_revision: None,
         })
         .unwrap();
-    let owner = super::test_owner_id(store, project, requester).unwrap();
-    (project, requester, task, item, owner)
+    super::ensure_test_seat(store, project, requester).unwrap();
+    (project, requester, task, item, requester)
 }

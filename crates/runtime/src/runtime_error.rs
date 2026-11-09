@@ -131,9 +131,9 @@ pub enum RuntimeError {
     InvalidWorkExecutionInput,
     #[error("user-model input or scope is invalid")]
     InvalidUserModelInput,
-    #[error("user-model rewrite is unavailable for this provider route or policy")]
+    #[error("user-model rewrite has no eligible evidence or another rewrite is already active")]
     UserModelRewriteUnavailable,
-    #[error("user-model rewrite input exceeds the bounded evidence or token limit")]
+    #[error("user-model rewrite input exceeds the bounded evidence limit")]
     UserModelRewriteLimitExceeded,
     #[error("user-model rewrite output is invalid or does not match its evidence")]
     InvalidUserModelRewriteOutput,

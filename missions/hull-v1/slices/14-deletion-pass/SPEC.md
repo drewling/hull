@@ -14,9 +14,9 @@ Tayo's direction (2026-11-03): 50 to 100k lines can go without changing function
 
 ## Keep
 
-GOAL and GOAL-V2 capabilities. Preserve send, draft, persistence and data-loss safety, and secret redaction with only the tests needed to protect them. Everything else is a candidate.
+GOAL and GOAL-V2 capabilities. Preserve send, draft, persistence and data-loss safety, and secret redaction with only the tests needed to protect them. Hull runs long-lived agent teams. Keep a swarm running: restart, handoff and many seats must just work. Anything that gets in the way of that is cut.
 
-Tayo's 6 Nov send-path goal remains: keep caller-created work and seat messages on the existing Runtime/Store Generate admission seams without adding a public API or persistence machinery. App seat chat uses `Runtime::deliver_seat_message`; work generation uses the existing Generate path. Store admission persists an admitted initial user turn directly as a transcript message; the obsolete test-only transcript-file reader and its error variants are removed. Messages sent while a seat is running wait in Runtime memory and are delivered on the next turn while the process remains running. This in-memory queue is accepted alpha behavior, not a deletion target or a promise of restart durability. Preserve human `ControlLease` semantics, policy CAS, send, draft, restart, and secret safety. See [seat view integration](../../../../docs/architecture/seat-view-ui.md).
+Tayo's 6 Nov send-path goal remains: keep caller-created work and seat messages on the existing Runtime/Store Generate admission seams without adding a public API or persistence machinery. App seat chat uses `Runtime::deliver_seat_message`; work generation uses the existing Generate path. Store admission persists an admitted initial user turn directly as a transcript message; the obsolete test-only transcript-file reader and its error variants are removed. Messages sent while a seat is running wait in Runtime memory and are delivered on the next turn while the process remains running. This in-memory queue is accepted alpha behavior, not a deletion target or a promise of restart durability. Preserve human `ControlLease` semantics, policy CAS, send, draft, restart, and secret safety.
 
 ## Delete bias
 
@@ -66,7 +66,7 @@ Dead-code scan: only 2 traits have one impl (`Transcriber`, `TranscriptionSessio
 
 | # | Area | Measured | Est. removed | Owner |
 |---|------|----------|--------------|-------|
-| 17 | Recently Done (approved for deletion 2026-11-04; remove Project Home list/detail and its projection APIs, retaining shared accepted-work persistence/replay and return briefing) | ~2.2k | ~2.2k | core-impl |
+| 17 | Recently Done (removed by PR #1521, merged 2026-11-04; shared accepted-work persistence/replay and return briefing remain) | ~2.2k | ~2.2k | core-impl (complete) |
 | 18 | Schema migrations (audited 2026-11-08: the named migration modules are already absent on current staging; `current_schema.sql` is the sole schema definition, with the current one-version initializer and mismatch reset path retained) | already absent | 0 | core-impl-2 (audit complete) |
 | 19 | Generation admission and activation (store 1167, runtime 1017, `generation_activation` 528, `generation_commands` 563). V2 names it once, check | ~3.4k | 2k | core-runtime-split |
 | 20 | Staged write, blocked run, completed outcome landing, effect outbox (1448, 1342, 765, 350), unless item 5 removed them | ~3.9k | 2.5k | core-impl |
