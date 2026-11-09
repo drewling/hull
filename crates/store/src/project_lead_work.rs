@@ -160,37 +160,47 @@ fn validate_unique_active_project_match(
     let mut statement = transaction
         .prepare("SELECT id,name FROM projects WHERE archived_at IS NULL ORDER BY id")?;
     let mut rows = statement.query([])?;
-    let use_full_name = expected_name.split_whitespace().count() > 1
-        && literal_project_name_match(source_user_text, expected_name);
     let short_name = expected_name
         .split_whitespace()
         .next()
         .unwrap_or(expected_name);
     let expected_name_lowercase = expected_name.to_lowercase();
     let short_name_lowercase = short_name.to_lowercase();
+    let use_full_name = literal_project_name_match(source_user_text, expected_name);
     if !use_full_name && !literal_project_name_match(source_user_text, short_name) {
         return Err(StoreError::InvalidWorkExecutionInput);
     }
-    let mut match_found: Option<(String, String)> = None;
+    let mut exact_match: Option<(String, String)> = None;
+    let mut exact_matches = 0;
+    let mut short_match: Option<(String, String)> = None;
+    let mut short_matches = 0;
     while let Some(row) = rows.next()? {
         let id: String = row.get(0)?;
         let name: String = row.get(1)?;
-        let matches = if use_full_name {
-            name.to_lowercase() == expected_name_lowercase
-        } else {
-            name.split_whitespace()
-                .next()
-                .unwrap_or(&name)
-                .to_lowercase()
-                == short_name_lowercase
-        };
-        if matches {
-            if match_found.is_some() {
-                return Err(StoreError::InvalidWorkExecutionInput);
-            }
-            match_found = Some((id, name));
+        if name.to_lowercase() == expected_name_lowercase {
+            exact_matches += 1;
+            exact_match = Some((id.clone(), name.clone()));
+        }
+        if name
+            .split_whitespace()
+            .next()
+            .unwrap_or(&name)
+            .to_lowercase()
+            == short_name_lowercase
+        {
+            short_matches += 1;
+            short_match = Some((id, name));
         }
     }
+    let match_found = if use_full_name && exact_matches == 1 {
+        exact_match
+    } else if exact_matches > 1 || use_full_name {
+        None
+    } else if short_matches == 1 {
+        short_match
+    } else {
+        None
+    };
     let Some((id, name)) = match_found else {
         return Err(StoreError::InvalidWorkExecutionInput);
     };
@@ -570,6 +580,10 @@ mod tests {
         store
             .create_project(CommandId::new(), overlapping_project, "Atlas")
             .unwrap();
+        let overlapping_lead = SeatId::new();
+        store
+            .ensure_project_lead(CommandId::new(), overlapping_project, overlapping_lead)
+            .unwrap();
         let ambiguous_command = CommandId::new();
         store
             .begin_host_conversation_turn(ambiguous_command, source_text)
@@ -590,6 +604,35 @@ mod tests {
             Err(StoreError::InvalidWorkExecutionInput)
         ));
         assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
+
+        let exact_short_name_source = "Please delegate a release review to Atlas.";
+        let exact_short_name_command = CommandId::new();
+        store
+            .begin_host_conversation_turn(exact_short_name_command, exact_short_name_source)
+            .unwrap();
+        let mut exact_short_name_input = input.clone();
+        exact_short_name_input.work.command_id = exact_short_name_command;
+        exact_short_name_input.work.task = TaskId::new();
+        exact_short_name_input.work.first_obligation = hull_core::QueueItemId::new();
+        exact_short_name_input.work.scope = Scope::new(overlapping_project, None, None).unwrap();
+        exact_short_name_input.work.owner = overlapping_lead;
+        exact_short_name_input.work.outcome = exact_short_name_source.into();
+        exact_short_name_input.source_user_text = exact_short_name_source.into();
+        exact_short_name_input.project_name = "Atlas".into();
+        exact_short_name_input.execution_input.path = ProjectRelativePath::new(format!(
+            "{overlapping_project}/work-execution-inputs/{}/exact-short-name.json",
+            exact_short_name_input.work.task
+        ))
+        .unwrap();
+        exact_short_name_input.execution_input.content_hash =
+            ContentHash::sha256(b"exact short-name input");
+        exact_short_name_input.wake = hull_core::WakeId::new();
+        assert!(
+            store
+                .create_host_project_lead_work(&exact_short_name_input)
+                .is_ok()
+        );
+        assert_eq!(store.pending_wakes(overlapping_project).unwrap().len(), 1);
 
         let full_name_source = "Please delegate a release review to atlas project.";
         let full_name_command = CommandId::new();

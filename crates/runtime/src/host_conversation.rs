@@ -483,38 +483,52 @@ impl Runtime {
         {
             return Ok(None);
         }
-        let full_name_reference = project_reference.chars().any(char::is_whitespace);
         let project_reference_lowercase = project_reference.to_lowercase();
         let mut offset = 0;
-        let mut target = None;
+        let mut exact_target = None;
+        let mut exact_matches = 0;
+        let mut short_target = None;
+        let mut short_matches = 0;
         loop {
             let page = self.list_projects(offset, HOST_PROJECT_PAGE_SIZE).await?;
             for project in page.projects {
                 if project.archived_at.is_some() {
                     continue;
                 }
-                let matches = if full_name_reference {
-                    project.name.to_lowercase() == project_reference_lowercase
-                } else {
-                    project_short_name(&project.name).to_lowercase() == project_reference_lowercase
-                };
-                if !matches {
-                    continue;
+                if project.name.to_lowercase() == project_reference_lowercase {
+                    exact_matches += 1;
+                    exact_target = Some(HostProjectTarget {
+                        project: project.id,
+                        name: project.name.clone(),
+                    });
                 }
-                if target.is_some() {
-                    return Ok(None);
+                if !project_reference.chars().any(char::is_whitespace)
+                    && project_short_name(&project.name).to_lowercase()
+                        == project_reference_lowercase
+                {
+                    short_matches += 1;
+                    short_target = Some(HostProjectTarget {
+                        project: project.id,
+                        name: project.name,
+                    });
                 }
-                target = Some(HostProjectTarget {
-                    project: project.id,
-                    name: project.name,
-                });
             }
             let Some(next_offset) = page.next_offset else {
                 break;
             };
             offset = next_offset;
         }
-        Ok(target)
+        if exact_matches == 1 {
+            return Ok(exact_target);
+        }
+        if exact_matches > 1 || project_reference.chars().any(char::is_whitespace) {
+            return Ok(None);
+        }
+        if short_matches == 1 {
+            Ok(short_target)
+        } else {
+            Ok(None)
+        }
     }
 
     async fn resolve_host_delegation_target(
