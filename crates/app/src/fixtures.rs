@@ -193,10 +193,9 @@ fn runtime_pod_label(pod: PodId, labels: &mut HashMap<PodId, String>) -> String 
 mod tests {
     use super::{
         AppSeatStatus, app_seat_status_for_view, current_task_title, format_last_activity,
-        runtime_pod_label,
     };
     use hull_core::{
-        DeliveryGuardState, DeliveryPolicy, ExecutionState, LastActivity, PodId, ProjectId,
+        DeliveryGuardState, DeliveryPolicy, ExecutionState, LastActivity, ProjectId,
         QuiescenceState, SeatAttention, SeatDeliveryControl, SeatId, SeatLifecycleState,
         SeatTaskSummary, SeatView, TaskId, Timestamp, ViewAvailability,
     };
