@@ -247,7 +247,7 @@ impl VoiceRuntime {
             ..
         }) = active_voice
         {
-            tokio::task::spawn_blocking(move || capture.cancel())
+            tokio::task::spawn_blocking(move || drop(capture))
                 .await
                 .map_err(|_| VoiceOperationError::WorkerFailed)?;
         }
@@ -267,7 +267,7 @@ impl VoiceRuntime {
             ..
         }) = active_voice
         {
-            let _ = tokio::task::spawn_blocking(move || capture.cancel()).await;
+            let _ = tokio::task::spawn_blocking(move || drop(capture)).await;
         }
     }
 
