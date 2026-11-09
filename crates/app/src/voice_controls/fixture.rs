@@ -52,10 +52,6 @@ pub(crate) fn capture_fixture_state() -> Option<VoiceControlState> {
     }
 }
 
-pub(crate) fn capture_fixture_active() -> bool {
-    capture_fixture_state().is_some()
-}
-
 #[cfg(any(test, debug_assertions, feature = "offscreen-capture"))]
 fn elapsed_seconds_for_setting(setting: Option<&str>) -> u64 {
     setting

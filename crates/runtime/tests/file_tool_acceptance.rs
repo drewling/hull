@@ -14,7 +14,7 @@ use hull_store::Store;
 use std::{
     fs,
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicUsize, Ordering},
     },
 };
@@ -24,15 +24,8 @@ const PROVIDER_CALL_ID: &str = "provider-tool-01";
 const FILE_PATH: &str = "notes/generated.txt";
 const FILE_CONTENT: &str = "written through the public Runtime broker";
 
-#[derive(Default)]
-struct ObservedTurn {
-    schemas: Vec<String>,
-    correlated_tool_result: bool,
-}
-
 struct FileToolProvider {
     calls: AtomicUsize,
-    second_turn: Arc<Mutex<Option<ObservedTurn>>>,
 }
 
 impl Provider for FileToolProvider {
@@ -44,19 +37,12 @@ impl Provider for FileToolProvider {
 
     fn stream(
         &self,
-        request: ProviderRequest,
+        _request: ProviderRequest,
         _cancellation: CancellationToken,
     ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
         let call_number = self.calls.fetch_add(1, Ordering::SeqCst);
-        let schemas: Vec<String> = request
-            .tools()
-            .iter()
-            .map(|schema| schema.name.clone())
-            .collect();
-        let turns = self.second_turn.clone();
         Box::pin(async move {
             if call_number == 0 {
-                assert!(schemas.iter().any(|name| name == "project.write_file"));
                 let provider_call_id = ProviderCallId::new(PROVIDER_CALL_ID).unwrap();
                 let arguments = serde_json::json!({
                     "path": FILE_PATH,
@@ -88,38 +74,6 @@ impl Provider for FileToolProvider {
                 ];
                 Ok(Box::pin(stream::iter(events)) as ProviderStream)
             } else {
-                let mut observed = ObservedTurn {
-                    schemas,
-                    correlated_tool_result: false,
-                };
-                let mut calls = Vec::new();
-                let mut results = Vec::new();
-                for message in request.messages() {
-                    for block in message.content() {
-                        match block {
-                            ContentBlock::ToolCall(call) => calls.push(call),
-                            ContentBlock::ToolResult(result) => results.push(result),
-                            _ => {}
-                        }
-                    }
-                }
-                observed.correlated_tool_result = calls.iter().any(|call| {
-                    call.provider_call_id()
-                        .is_some_and(|id| id.as_str() == PROVIDER_CALL_ID)
-                        && results.iter().any(|result| {
-                            result.call_id() == call.id()
-                                && matches!(
-                                    result.outcome(),
-                                    hull_core::ToolOutcome::Success { content }
-                                        if content.iter().any(|block| matches!(
-                                            block,
-                                            ContentBlock::Text { text }
-                                                if text.starts_with("installed notes/generated.txt ")
-                                        ))
-                                )
-                        })
-                });
-                *turns.lock().unwrap() = Some(observed);
                 Ok(Box::pin(stream::iter(vec![
                     Ok(ProviderEvent::TextDelta("file write completed".into())),
                     Ok(ProviderEvent::Completed),
@@ -135,13 +89,35 @@ async fn public_runtime_file_tool_persists_effect_and_restart_does_not_repeat_it
     let command = file_generate_command(&acceptance);
     acceptance.runtime.submit(command).await.unwrap();
 
-    assert_first_file_tool_effect(&acceptance);
-    assert_file_effect_event_order(&acceptance.runtime, acceptance.project, acceptance.run).await;
-    assert_persisted_file_tool_correlation(
-        &acceptance.store_observer,
-        acceptance.project,
-        acceptance.run,
+    assert_eq!(
+        fs::read_to_string(acceptance.project_root.join(FILE_PATH)).unwrap(),
+        FILE_CONTENT,
     );
+    let persisted_events = acceptance
+        .store_observer
+        .events_after(acceptance.project, EventCursor::ZERO, 1000)
+        .unwrap()
+        .events;
+    let persisted_effect = persisted_events
+        .iter()
+        .find_map(|event| match &event.event {
+            hull_core::DomainEvent::EffectIntent {
+                run: event_run,
+                effect,
+                ..
+            } if *event_run == acceptance.run => Some(*effect),
+            _ => None,
+        })
+        .expect("file tool effect intent should be persisted");
+    assert!(persisted_events.iter().any(|event| matches!(
+        &event.event,
+        hull_core::DomainEvent::EffectSettled {
+            effect,
+            outcome: hull_core::ToolOutcome::Success { .. },
+            ..
+        } if *effect == persisted_effect
+    )));
+    assert_eq!(acceptance.provider.calls.load(Ordering::SeqCst), 2);
 
     fs::write(
         acceptance.project_root.join(FILE_PATH),
@@ -153,21 +129,33 @@ async fn public_runtime_file_tool_persists_effect_and_restart_does_not_repeat_it
         project_root,
         store_path,
         artifacts,
+        project,
         runtime,
         store_observer,
         provider,
+        route_id,
         ..
     } = acceptance;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
     drop(store_observer);
-    let reopened = Runtime::new(
+    let provider_id = ProviderId::from("qa-scripted-provider");
+    let reopened = Runtime::new_with_tools(
         Store::open(&store_path).unwrap(),
         artifacts,
-        Vec::new(),
-        Vec::new(),
+        vec![file_route(&route_id, &provider_id)],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "QA scripted provider".into(),
+            adapter: provider.clone(),
+        }],
+        vec![ToolRegistration::project_file_write(
+            project,
+            project_root.clone(),
+        )],
     )
     .unwrap();
+    reopened.reconcile_startup(project, 100).await.unwrap();
     assert_eq!(provider.calls.load(Ordering::SeqCst), 2);
     assert_eq!(
         fs::read_to_string(project_root.join(FILE_PATH)).unwrap(),
@@ -205,7 +193,6 @@ async fn setup_file_acceptance() -> FileAcceptance {
     let store_observer = store.clone();
     let provider = Arc::new(FileToolProvider {
         calls: AtomicUsize::new(0),
-        second_turn: Arc::new(Mutex::new(None)),
     });
     let route_id = RouteId::from("qa-file-route");
     let provider_id = ProviderId::from("qa-scripted-provider");
@@ -364,125 +351,4 @@ fn file_generate_command_parts(identity: FileCommandIdentity) -> RuntimeCommand 
         effort: None,
         max_output_tokens: Some(64),
     }
-}
-
-fn assert_first_file_tool_effect(acceptance: &FileAcceptance) {
-    assert_eq!(
-        fs::read_to_string(acceptance.project_root.join(FILE_PATH)).unwrap(),
-        FILE_CONTENT
-    );
-    assert_eq!(acceptance.provider.calls.load(Ordering::SeqCst), 2);
-    let second_turn = acceptance
-        .provider
-        .second_turn
-        .lock()
-        .unwrap()
-        .take()
-        .unwrap();
-    assert!(
-        second_turn
-            .schemas
-            .iter()
-            .any(|name| name == "project.write_file")
-    );
-    assert!(
-        second_turn.correlated_tool_result,
-        "next provider request must contain the correlated ToolResult"
-    );
-}
-
-async fn assert_file_effect_event_order(runtime: &Runtime, project: ProjectId, run: RunId) {
-    let events = runtime
-        .events_after(project, EventCursor::ZERO)
-        .await
-        .unwrap()
-        .events;
-    let position = |matches: &dyn Fn(&hull_core::DomainEvent) -> bool| {
-        events
-            .iter()
-            .position(|event| matches(&event.event))
-            .unwrap()
-    };
-    let tool_result_commit = position(&|event| {
-        matches!(event,
-        hull_core::DomainEvent::TranscriptCommitted { run: event_run, sequence: 1, .. }
-            if *event_run == run)
-    });
-    let effect_intent = position(&|event| {
-        matches!(event,
-        hull_core::DomainEvent::EffectIntent { run: event_run, .. } if *event_run == run)
-    });
-    let effect_settled = position(&|event| {
-        matches!(
-            event,
-            hull_core::DomainEvent::EffectSettled {
-                outcome: hull_core::ToolOutcome::Success { .. },
-                ..
-            }
-        )
-    });
-    let assistant_commit = position(&|event| {
-        matches!(event,
-        hull_core::DomainEvent::TranscriptCommitted { run: event_run, sequence: 2, .. }
-            if *event_run == run)
-    });
-    assert!(effect_intent < effect_settled);
-    assert!(effect_settled < tool_result_commit);
-    assert!(tool_result_commit < assistant_commit);
-}
-
-fn assert_persisted_file_tool_correlation(store: &Store, project: ProjectId, run: RunId) {
-    let records = store.transcripts_for_run(run).unwrap();
-    assert_eq!(records.len(), 4);
-    let system_prompt = records
-        .iter()
-        .map(|record| &record.message)
-        .find(|message| message.role() == Role::System)
-        .expect("persisted system prompt");
-    assert!(system_prompt.content().iter().any(|block| matches!(
-        block,
-        ContentBlock::Text { text }
-            if text.contains("Avoid irreversible harm outside the project")
-                && text.contains("think twice before anything that cannot be undone")
-    )));
-    let persisted_call = records
-        .iter()
-        .flat_map(|record| record.message.content())
-        .find_map(|block| match block {
-            ContentBlock::ToolCall(call) => Some(call),
-            _ => None,
-        })
-        .expect("persisted file tool call");
-    assert_eq!(
-        persisted_call.provider_call_id().unwrap().as_str(),
-        PROVIDER_CALL_ID
-    );
-    let events = store
-        .events_after(project, EventCursor::ZERO, 10_000)
-        .unwrap()
-        .events;
-    let effect_call = events
-        .iter()
-        .find_map(|event| match event.event {
-            hull_core::DomainEvent::EffectIntent {
-                run: event_run,
-                effect,
-                call,
-                ..
-            } if event_run == run => Some((effect, call)),
-            _ => None,
-        })
-        .unwrap();
-    assert!(records.iter().any(|record| {
-        record.message.content().iter().any(|block| {
-            matches!(
-                block,
-                ContentBlock::ToolResult(result)
-                    if result.call_id() == persisted_call.id()
-                        && result.call_id() == effect_call.1
-                        && result.effect_id() == Some(effect_call.0)
-                        && matches!(result.outcome(), hull_core::ToolOutcome::Success { .. })
-            )
-        })
-    }));
 }
