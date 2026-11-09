@@ -31,19 +31,19 @@ fn public_store_bootstraps_records_and_deduplicates_across_reopen() {
         .store
         .user_model_snapshot(fixture.model, fixture.scope.clone())
         .unwrap();
+    assert!(after_record.event_cursor > initial.event_cursor);
     assert_eq!(after_record.state_revision, ModelStateRevision::new(2));
     assert_eq!(after_record.evidence_cursor.get(), 1);
     assert_eq!(after_record.source_set_revision, 1);
     assert_eq!(after_record.last_actor, Some(Actor::User));
 
-    let duplicate = record(
+    record(
         &fixture,
         after_record.state_revision,
         source.clone(),
         first_episode.clone(),
         CommandId::new(),
     );
-    assert!(duplicate.first_cursor.is_none());
     let after_dedup = fixture
         .store
         .user_model_snapshot(fixture.model, fixture.scope.clone())

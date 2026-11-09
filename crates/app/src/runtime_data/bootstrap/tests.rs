@@ -6,14 +6,13 @@ use super::{
 };
 use hull_core::{
     CommandId, ContentBlock, DeliveryPolicy, EventCursor, LearningControls, ModelScope,
-    ModelStateRevision, ProjectId, RunId, RunState, Scope, SeatId, TaskId, Timestamp, UserModelId,
+    ModelStateRevision, ProjectId, RunId, RunState, Scope, SeatId, TaskId, UserModelId,
     ViewAvailability,
 };
 use hull_runtime::{CreateWorkInput, ManualAnswerLearningStatus, RuntimeCommand, ShutdownMode};
 use std::{
     fs,
     future::Future,
-    sync::Arc,
     task::{Context, Poll, Waker},
     thread,
     time::Duration,
