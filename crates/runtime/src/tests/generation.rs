@@ -246,7 +246,12 @@ async fn unattended_generation_runs_past_twenty_rounds_without_an_explicit_limit
     assert_eq!(tool_calls.load(Ordering::SeqCst), 21);
     assert!(!final_call_had_no_tools.load(Ordering::SeqCst));
     assert_eq!(
-        runtime.run_record(project, run).await.unwrap().unwrap().state,
+        runtime
+            .run_record(project, run)
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
         RunState::Completed
     );
     let inbox = runtime
