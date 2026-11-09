@@ -1,5 +1,7 @@
 # Progress: Slice 14 Deletion pass
 
+- [x] Inbox answer tooltip (design-designer, 2026-11-09): inlined the single-caller tooltip-label wrapper at the answer footer; it still uses the shared keymap-aware shortcut formatter and preserves its fallback. [Inbox spec](../../../../docs/design/screens/inbox.md) · [Slice 14 SPEC](SPEC.md).
+
 - [x] Project Home seat status (ui-impl-2, 2026-11-09): removed a one-use forwarding helper and call the shared status projection directly where Project Home counts seats. The recorded-unconfirmed-run Unknown override and shared status mapping are unchanged. [Project Home spec](../../../../docs/design/screens/project-home.md) · [Slice 14 SPEC](SPEC.md).
 - [x] Store seat-control schema (product-partner, 2026-11-09): removed the unused `expected_generation` column from the fresh schema. No Store reader or writer uses the field; control-revision CAS remains the active revision check. [SPEC](SPEC.md).
 - [x] Runtime CLI project listing (product-partner, 2026-11-09): inlined the sole three-line project-list helper into its command arm. The default page offset, limit, and JSON response are unchanged. [SPEC](SPEC.md).
