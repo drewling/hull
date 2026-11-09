@@ -81,7 +81,3 @@ pub(super) async fn prepare_dispatch(
 
     Ok(messages)
 }
-
-pub(super) fn is_pre_dispatch_failure(error: &RuntimeError) -> bool {
-    matches!(error, RuntimeError::SavedPlanRefreshFailed(_))
-}

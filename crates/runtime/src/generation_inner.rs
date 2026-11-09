@@ -548,7 +548,7 @@ impl Runtime {
                 matches!(provider_error, Some(RuntimeError::EffectOutcomeUncertain));
             let predispatch_failure = provider_error
                 .as_ref()
-                .is_some_and(crate::provider_dispatch::is_pre_dispatch_failure);
+                .is_some_and(|error| matches!(error, RuntimeError::SavedPlanRefreshFailed(_)));
             let was_cancelled = cancelled || provider_cancelled;
             let mut completed = provider_error.is_none();
             let mut finalization_error = None;
