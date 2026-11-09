@@ -201,4 +201,3 @@ fn manual_compaction_source_rejects_an_active_run() {
         Err(StoreError::InvalidTransition)
     ));
 }
-
