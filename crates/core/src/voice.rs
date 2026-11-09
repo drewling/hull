@@ -224,20 +224,6 @@ pub enum VoiceUnavailable {
     Unsupported,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum VoiceFailure {
-    DeviceDisconnected,
-    CaptureFailed,
-    LimitExceeded,
-    TranscriptionFailed,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum VoiceCapability {
-    Ready,
-    Unavailable(VoiceUnavailable),
-}
-
 #[derive(Clone, Eq, PartialEq)]
 pub struct TranscriptText(String);
 
@@ -284,31 +270,11 @@ impl fmt::Debug for TranscriptText {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum VoiceUpdate {
-    Recording {
-        session: VoiceSessionId,
-    },
-    Transcribing {
-        session: VoiceSessionId,
-    },
-    Partial {
-        session: VoiceSessionId,
-        text: TranscriptText,
-    },
-    Draft {
-        session: VoiceSessionId,
-        target: VoiceTarget,
-        text: TranscriptText,
-        /// True when capture automatically stopped at its selected duration limit.
-        reached_duration_limit: bool,
-    },
-    Cancelled {
-        session: VoiceSessionId,
-    },
-    Failed {
-        session: VoiceSessionId,
-        reason: VoiceFailure,
-    },
+pub struct VoiceUpdate {
+    pub target: VoiceTarget,
+    pub text: TranscriptText,
+    /// True when capture automatically stopped at its selected duration limit.
+    pub reached_duration_limit: bool,
 }
 
 /// PCM sample layout passed from an app-owned capture boundary to a transcriber.
@@ -681,35 +647,6 @@ mod tests {
     }
 
     #[test]
-    fn decision_answer_target_can_pin_a_human_owned_input() {
-        let target = VoiceTarget::decision_answer(
-            ProjectId::new(),
-            None,
-            VoiceTargetId::new(),
-            DraftRevision::new(0),
-            DecisionId::new(),
-            DecisionRevision::FIRST,
-        );
-
-        assert_eq!(target.seat(), None);
-        assert!(target.decision().is_some());
-    }
-
-    #[test]
-    fn composer_target_keeps_seat_and_draft_identity() {
-        let target = VoiceTarget::composer(
-            ProjectId::new(),
-            SeatId::new(),
-            VoiceTargetId::new(),
-            DraftRevision::new(0),
-        );
-
-        assert!(target.seat().is_some());
-        assert_eq!(target.draft_revision(), DraftRevision::new(0));
-        assert!(target.decision().is_none());
-    }
-
-    #[test]
     fn new_work_target_pins_project_auto_or_seat_mode_and_draft_revision() {
         let project = ProjectId::new();
         let target_id = VoiceTargetId::new();
@@ -765,9 +702,15 @@ mod tests {
 
     #[test]
     fn transcript_debug_redaction_propagates_through_updates() {
-        let update = super::VoiceUpdate::Partial {
-            session: crate::VoiceSessionId::new(),
+        let update = super::VoiceUpdate {
+            target: VoiceTarget::new_work(
+                ProjectId::new(),
+                Some(SeatId::new()),
+                VoiceTargetId::new(),
+                DraftRevision::new(0),
+            ),
             text: TranscriptText::new("do not leak this", 32).unwrap(),
+            reached_duration_limit: false,
         };
         let debug = format!("{update:?}");
         assert!(debug.contains("[REDACTED]"));

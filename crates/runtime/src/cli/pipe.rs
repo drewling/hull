@@ -15,16 +15,6 @@ use std::{
     time::Duration,
 };
 
-pub(super) fn wake_is_in_retry_backoff(
-    wake_retry_after: &HashMap<crate::WakeId, tokio::time::Instant>,
-    wake: crate::WakeId,
-    now: tokio::time::Instant,
-) -> bool {
-    wake_retry_after
-        .get(&wake)
-        .is_some_and(|retry_after| *retry_after > now)
-}
-
 pub(super) async fn wait_for_foreground_tick_or_shutdown(
     shutdown: impl Future<Output = io::Result<()>>,
 ) -> Result<bool, CliError> {
@@ -336,7 +326,10 @@ async fn dispatch_due_foreground_wakes(
     for wake in due_wakes {
         let wake_id = wake.id;
         let retry_deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-        if wake_is_in_retry_backoff(wake_retry_after, wake_id, tokio::time::Instant::now()) {
+        if wake_retry_after
+            .get(&wake_id)
+            .is_some_and(|retry_after| *retry_after > tokio::time::Instant::now())
+        {
             continue;
         }
         wake_retry_after.remove(&wake_id);
