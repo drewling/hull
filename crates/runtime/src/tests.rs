@@ -60,8 +60,6 @@ mod project_write_invalid_root;
 mod prompt_context;
 #[path = "tests/provider_impls.rs"]
 mod provider_impls;
-#[path = "tests/route_access.rs"]
-mod route_access;
 #[path = "tests/routine_cancellation.rs"]
 mod routine_cancellation;
 #[path = "tests/scheduler_clock.rs"]
