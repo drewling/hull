@@ -1,6 +1,7 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 use gpui_component::Selectable;
+use gpui_component::Sizable;
 use gpui_component::menu::DropdownMenu;
 
 #[derive(Clone, Copy)]

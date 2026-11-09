@@ -3,8 +3,8 @@ use super::{
     ReleaseSeatControlInput, RequestSeatControlInput, SeatControlOutcome, SeatControlReason,
     SeatControlSessionRow, SeatControlStatus, SeatControlStatusReceipt, Store, StoreError,
     Transaction, TransactionBehavior, append_control_event, current_control_revision,
-    ensure_delivery_paused, parse_id, payload_hash, replay_receipt, save_receipt,
-    store_quiescence_blocker, validate_project_seat,
+    ensure_delivery_paused, parse_id, replay_receipt, save_receipt, store_quiescence_blocker,
+    validate_project_seat,
 };
 use rusqlite::params;
 
@@ -16,28 +16,16 @@ impl Store {
     /// drained.
     ///
     /// # Errors
-    /// Returns an error if the command conflicts with a prior receipt, the seat or
-    /// control revision is stale, or the database cannot persist the policy and event atomically.
+    /// Returns an error if the seat or control revision is stale, or the database cannot persist
+    /// the policy and event atomically.
     pub fn request_seat_control(
         &self,
         command_id: CommandId,
         input: RequestSeatControlInput,
     ) -> Result<super::CommitReceipt, StoreError> {
-        // Runtime epoch is process-local invalidation context, not part of the caller's durable
-        // command payload. Keeping it out of the hash preserves receipt replay after restart.
-        let payload_hash = payload_hash(
-            "request_seat_control",
-            &(
-                input.project,
-                input.seat,
-                input.expected_control_revision,
-                input.actor,
-                input.holder,
-            ),
-        )?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
+            if let Some(receipt) = replay_receipt(&transaction, command_id)? {
                 return Ok(receipt);
             }
             validate_project_seat(&transaction, input.project, input.seat)?;
@@ -95,7 +83,7 @@ impl Store {
                 None,
                 input.actor,
             )?;
-            save_receipt(&transaction, &payload_hash, &receipt)?;
+            save_receipt(&transaction, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
@@ -114,30 +102,18 @@ impl Store {
     #[allow(
         clippy::needless_pass_by_value,
         clippy::too_many_lines,
-        reason = "This replay-first transition hashes its owned input and keeps lease/quiescence validation, revision CAS, event, and receipt atomic."
+        reason = "This established API consumes the owned input and keeps lease/quiescence validation, revision CAS, event, and receipt atomic."
     )]
     pub fn acquire_seat_control(
         &self,
         command_id: CommandId,
         input: AcquireSeatControlInput,
     ) -> Result<AcquireSeatControlResult, StoreError> {
-        let payload_hash = payload_hash(
-            "acquire_seat_control",
-            &(
-                input.project,
-                input.seat,
-                input.request,
-                input.expected_control_revision,
-                input.actor,
-                input.holder,
-            ),
-        )?;
         let replay = self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             validate_project_seat(&transaction, input.project, input.seat)?;
-            let mut replay =
-                replay_acquire_seat_control(&transaction, command_id, &payload_hash, &input)?;
+            let mut replay = replay_acquire_seat_control(&transaction, command_id, &input)?;
             if let Some(result) = replay.as_mut() {
                 result.lease_valid &= !crate::startup_snapshot::project_has_recovery_blockers(
                     &transaction,
@@ -156,7 +132,6 @@ impl Store {
             if let Some(replay) = replay_acquire_seat_control(
                 &transaction,
                 command_id,
-                &payload_hash,
                 &input,
             )? {
                 transaction.commit()?;
@@ -265,7 +240,6 @@ impl Store {
             };
             save_receipt(
                 &transaction,
-                &payload_hash,
                 &SeatControlStatusReceipt {
                     command_id,
                     status: status.clone(),
@@ -282,28 +256,24 @@ impl Store {
     /// Commits explicit handback, revoking the lease and reopening automatic admission atomically.
     ///
     /// # Errors
-    /// Returns an error if the command conflicts with a prior receipt, durable project work blocks
-    /// handback, the seat, request, lease, or control revision is stale, or persistence
-    /// fails.
+    /// Returns an error if durable project work blocks handback, the seat, request, lease, or
+    /// control revision is stale, or persistence fails.
     // Keep the established owned command-input API.
     // Lease revocation, admission reopening, event, and receipt form one atomic transition.
     #[allow(
         clippy::needless_pass_by_value,
         clippy::too_many_lines,
-        reason = "The owned release command feeds replay hashing and combines lease revocation, admission reopening, event, and receipt in one atomic transition."
+        reason = "The owned release command combines lease revocation, admission reopening, event, and receipt in one atomic transition."
     )]
     pub fn release_seat_control(
         &self,
         command_id: CommandId,
         input: ReleaseSeatControlInput,
     ) -> Result<SeatControlStatus, StoreError> {
-        let payload_hash = payload_hash("release_seat_control", &input)?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             validate_project_seat(&transaction, input.project, input.seat)?;
-            if let Some(receipt) =
-                replay_receipt::<SeatControlStatusReceipt>(&transaction, command_id, &payload_hash)?
-            {
+            if let Some(receipt) = replay_receipt::<SeatControlStatusReceipt>(&transaction, command_id)? {
                 return Ok(receipt.status);
             }
             if crate::startup_snapshot::project_has_recovery_blockers(
@@ -377,7 +347,6 @@ impl Store {
             };
             save_receipt(
                 &transaction,
-                &payload_hash,
                 &SeatControlStatusReceipt {
                     command_id,
                     status: status.clone(),
@@ -392,12 +361,9 @@ impl Store {
 fn replay_acquire_seat_control(
     transaction: &Transaction<'_>,
     command_id: CommandId,
-    payload_hash: &hull_core::ContentHash,
     input: &AcquireSeatControlInput,
 ) -> Result<Option<AcquireSeatControlResult>, StoreError> {
-    let Some(receipt) =
-        replay_receipt::<SeatControlStatusReceipt>(transaction, command_id, payload_hash)?
-    else {
+    let Some(receipt) = replay_receipt::<SeatControlStatusReceipt>(transaction, command_id)? else {
         return Ok(None);
     };
     let status = receipt.status;
