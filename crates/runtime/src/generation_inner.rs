@@ -36,9 +36,7 @@ impl Runtime {
         &self,
         input: generation_payload::GenerateInnerInput,
     ) -> Result<CommitReceipt, RuntimeError> {
-        let mut activation = match generation_activation::activate(self, input).await? {
-            generation_activation::ActivationResult::Started(activation) => *activation,
-        };
+        let mut activation = *generation_activation::activate(self, input).await?;
         let prompt_messages =
             prompt_context::prepare_generation_instructions(self, &mut activation).await?;
         let (prompt_veto, mut pre_dispatch_error) = setup::prepare(self, &mut activation).await?;

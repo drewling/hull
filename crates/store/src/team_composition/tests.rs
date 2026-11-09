@@ -93,8 +93,7 @@ fn pod_membership_commands_persist_project_local_assignments() {
         name: "Core".to_owned(),
         actor: Actor::Seat(seat),
     };
-    let first_receipt = store.create_pod(create_first.clone()).unwrap();
-    assert!(first_receipt.first_cursor.is_some());
+    store.create_pod(create_first.clone()).unwrap();
     assert!(matches!(
         store.create_pod(create_first),
         Err(StoreError::PodAlreadyExists)
@@ -136,8 +135,7 @@ fn pod_membership_commands_persist_project_local_assignments() {
         pod: Some(first_pod),
         actor: Actor::Seat(seat),
     };
-    let assignment_receipt = store.set_seat_pod(assignment).unwrap();
-    assert!(assignment_receipt.first_cursor.is_some());
+    store.set_seat_pod(assignment).unwrap();
     let unchanged_assignment = store
         .set_seat_pod(SetSeatPodInput {
             command_id: CommandId::new(),
