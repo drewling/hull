@@ -220,7 +220,10 @@ pub async fn execute_with_cancellation(
         CliCommand::SeatTurnLimit { seat, limit } => {
             set_seat_turn_limit(runtime, project, seat, *limit).await
         }
-        CliCommand::Projects => projects(runtime).await,
+        CliCommand::Projects => {
+            let page = runtime.list_projects(0, PROJECT_LIST_LIMIT).await?;
+            serde_json::to_value(page).map_err(json_error)
+        }
         CliCommand::WorkCreate {
             seat,
             project: selected,
@@ -279,11 +282,6 @@ async fn status(runtime: &Runtime, project: ProjectId) -> Result<Value, CliError
         "awake_seats": seats.seats.iter().filter(|seat| matches!(seat.lifecycle, ViewAvailability::Available(hull_core::SeatLifecycleState::Awake))).count(),
         "due_wakes": wakes.len(),
     }))
-}
-
-async fn projects(runtime: &Runtime) -> Result<Value, CliError> {
-    let page = runtime.list_projects(0, PROJECT_LIST_LIMIT).await?;
-    serde_json::to_value(page).map_err(json_error)
 }
 
 async fn undo(
