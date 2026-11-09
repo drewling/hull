@@ -256,7 +256,7 @@ pub(super) async fn run(
         if completed_work_tool_succeeded {
             let task = context.task;
             let Some(outcome_revision) = crate::provider_dispatch::completed_work_outcome_revision(
-                runtime, project, task, run, attempt, owner,
+                runtime, project, task, owner,
             )
             .await?
             else {
