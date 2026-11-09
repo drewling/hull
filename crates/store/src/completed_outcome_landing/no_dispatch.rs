@@ -12,8 +12,7 @@ impl Store {
     /// Persists a pre-intent tool result for the current completed work.
     ///
     /// The completed outcome must match the supplied run, attempt, owner, and revision.
-    /// This path records only the no-dispatch outcome and never marks a provider invocation as
-    /// potentially dispatched.
+    /// This path records only the no-dispatch outcome.
     ///
     /// # Errors
     /// Returns an error for stale or mismatched completion evidence, an existing effect intent,
@@ -32,7 +31,6 @@ impl Store {
             let context = load_run_context(&transaction, input.run)?;
             let project = context.scope.project();
             let completion = CompletedOutcomeLandingInput {
-                command_id: input.command_id,
                 run: input.run,
                 attempt: input.attempt,
                 owner: input.owner,

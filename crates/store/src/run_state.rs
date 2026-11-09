@@ -582,61 +582,6 @@ fn task_has_handoff(transaction: &Transaction<'_>, task: TaskId) -> Result<bool,
     )?)
 }
 
-pub(super) fn validate_run_owner_for_attempt_start(
-    transaction: &Transaction<'_>,
-    run: RunId,
-    owner: SeatId,
-) -> Result<(ProjectId, bool), StoreError> {
-    let row: Option<(String, String, String, Option<String>, String)> = transaction
-        .query_row(
-            "SELECT project_id,state,task_id,source_queue_item_id,owner_seat FROM runs WHERE id=?1",
-            [run.to_string()],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
-            },
-        )
-        .optional()?;
-    let Some((project, state, task, source_item, run_owner)) = row else {
-        return Err(StoreError::RunNotFound);
-    };
-    if parse_id::<SeatId>(&run_owner)? != owner {
-        return Err(StoreError::WrongOwner);
-    }
-    let interrupted = match state.as_str() {
-        "running" => false,
-        "interrupted" => true,
-        _ => return Err(StoreError::InvalidTransition),
-    };
-    let current_item: Option<(String, String)> = transaction
-        .query_row(
-            "SELECT id,owner FROM queue_items WHERE task_id=?1 AND state='pending'",
-            [task.as_str()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    let current_item =
-        current_item.filter(|(_, current_owner)| current_owner == &owner.to_string());
-    let current_item_matches = if let Some(source_item) = source_item.as_deref() {
-        current_item
-            .as_ref()
-            .is_some_and(|(id, _)| id == source_item)
-    } else {
-        let task_id = parse_id(&task)?;
-        (!task_has_handoff(transaction, task_id)? && current_item.is_some())
-            || (current_item.is_none() && is_queue_less_execution_task(transaction, task_id)?)
-    };
-    if !current_item_matches {
-        return Err(StoreError::WrongOwner);
-    }
-    Ok((parse_id(&project)?, interrupted))
-}
-
 pub(super) fn load_run_context(
     transaction: &Transaction<'_>,
     run: RunId,
