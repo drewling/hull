@@ -1,7 +1,6 @@
 use super::{
-    CommandId, CommitReceipt, Generation, HumanControlLease, OptionalExtension, ProjectId, SeatId,
-    Store, StoreError, Timestamp, Transaction, TransactionBehavior, params, parse_id,
-    parse_timestamp,
+    CommitReceipt, Generation, HumanControlLease, OptionalExtension, ProjectId, SeatId, Store,
+    StoreError, Timestamp, Transaction, TransactionBehavior, params, parse_id, parse_timestamp,
 };
 
 impl Store {
@@ -21,7 +20,6 @@ impl Store {
     #[allow(clippy::needless_pass_by_value, clippy::too_many_lines)]
     pub fn set_human_control_lease(
         &self,
-        command_id: CommandId,
         project: ProjectId,
         seat: SeatId,
         expected_revision: u64,
@@ -124,7 +122,6 @@ impl Store {
                 }
             }
             let receipt = CommitReceipt {
-                command_id,
                 first_cursor: None,
                 last_cursor: None,
                 task: None,

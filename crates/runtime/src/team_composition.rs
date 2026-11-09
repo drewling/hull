@@ -165,29 +165,17 @@ pub(super) async fn create_seat(
         return invalid_seat_arguments();
     }
 
-    let roster = if arguments.pod.is_some() || arguments.instructions_path.is_some() {
-        match runtime
-            .project_roster(project, PROJECT_SEAT_LOOKUP_LIMIT)
-            .await
-        {
-            Ok(roster) if roster.project.id == project => Some(roster),
-            Ok(_) | Err(_) => return project_roster_unavailable(),
-        }
-    } else {
-        None
-    };
-    if let Some(pod) = arguments.pod
-        && !roster
-            .as_ref()
-            .is_some_and(|roster| roster.pods.iter().any(|row| row.id == pod))
+    let project_root = match project_root_for_seat_creation(
+        runtime,
+        project,
+        arguments.pod.as_ref(),
+        arguments.instructions_path.is_some(),
+    )
+    .await
     {
-        return ToolOutcome::Error {
-            code: "invalid_team_command".into(),
-            message: "the requested pod was not found in this project".into(),
-        };
-    }
-
-    let project_root = roster.and_then(|roster| roster.project.root);
+        Ok(root) => root,
+        Err(outcome) => return outcome,
+    };
     let instructions = match resolve_seat_instructions(
         arguments.instructions,
         arguments.instructions_path,
@@ -256,6 +244,37 @@ pub(super) async fn create_seat(
     success(format!(
         "Created seat {seat} and sent its instructions as the first message in work {task}. The instructions are not stored as a reusable prompt."
     ))
+}
+
+async fn project_root_for_seat_creation(
+    runtime: &Runtime,
+    project: ProjectId,
+    pod: Option<&PodId>,
+    instructions_path: bool,
+) -> Result<Option<std::path::PathBuf>, ToolOutcome> {
+    if pod.is_none() && !instructions_path {
+        return Ok(None);
+    }
+    let Some(roster) = runtime
+        .project_roster(project, PROJECT_SEAT_LOOKUP_LIMIT)
+        .await
+        .ok()
+        .filter(|roster| roster.project.id == project)
+    else {
+        return Err(ToolOutcome::Error {
+            code: "project_roster_unavailable".into(),
+            message: "the current project roster is unavailable".into(),
+        });
+    };
+    if let Some(pod) = pod
+        && !roster.pods.iter().any(|row| row.id == *pod)
+    {
+        return Err(ToolOutcome::Error {
+            code: "invalid_team_command".into(),
+            message: "the requested pod was not found in this project".into(),
+        });
+    }
+    Ok(roster.project.root)
 }
 
 async fn resolve_seat_instructions(
@@ -566,13 +585,6 @@ fn invalid_seat_arguments() -> ToolOutcome {
     ToolOutcome::Error {
         code: "invalid_seat_command".into(),
         message: "seat creation requires a nonempty name and exactly one nonempty instruction source within the project file limit".into(),
-    }
-}
-
-fn project_roster_unavailable() -> ToolOutcome {
-    ToolOutcome::Error {
-        code: "project_roster_unavailable".into(),
-        message: "the current project roster is unavailable".into(),
     }
 }
 

@@ -254,7 +254,7 @@ fn compaction_failure_keeps_uncertain_outcome_guidance() {
         Err(error) => assert!(
             error.contains("Compaction failed for")
                 && error.contains("The provider may have received the request")
-                && error.contains("The summary may already be saved")
+                && error.contains("the summary may already be saved")
                 && !error.contains("checkpoint receipt"),
             "unexpected compaction error: {error}"
         ),
