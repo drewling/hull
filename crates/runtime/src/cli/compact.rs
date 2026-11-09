@@ -4,14 +4,10 @@ use super::{CliError, Runtime};
 use crate::CompactContextInput;
 use serde_json::{Value, json};
 
-pub(super) async fn start(
+pub(super) async fn dispatch(
     runtime: &Runtime,
     input: CompactContextInput,
 ) -> Result<Value, CliError> {
-    dispatch(runtime, input).await
-}
-
-async fn dispatch(runtime: &Runtime, input: CompactContextInput) -> Result<Value, CliError> {
     let command = input.command_id;
     let seat = input.seat;
     let covered_messages = runtime.compact_context(input).await.map_err(|error| {
