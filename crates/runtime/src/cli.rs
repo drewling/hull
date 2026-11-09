@@ -126,14 +126,6 @@ pub fn is_undo_request(text: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
 }
 
-/// Recognizes the reserved seat-scoped `/model` operation, including malformed argument forms.
-#[must_use]
-fn is_model_request(text: &str) -> bool {
-    text.trim_start()
-        .strip_prefix("/model")
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
-}
-
 mod headless_keychain;
 mod pipe;
 #[cfg(test)]
