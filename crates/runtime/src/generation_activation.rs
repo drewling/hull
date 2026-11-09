@@ -16,10 +16,6 @@ use std::sync::Arc;
 use tokio::sync::Mutex as AsyncMutex;
 use tokio_util::sync::CancellationToken;
 
-pub(super) enum ActivationResult {
-    Started(Box<GenerationActivation>),
-}
-
 pub(super) struct GenerationActivation {
     pub(super) _tool_activity: crate::tool_activity::ToolActivityRunGuard,
     pub(super) run: RunId,
@@ -51,7 +47,7 @@ pub(super) struct GenerationActivation {
 pub(super) async fn activate(
     runtime: &Runtime,
     input: GenerateInnerInput,
-) -> Result<ActivationResult, RuntimeError> {
+) -> Result<Box<GenerationActivation>, RuntimeError> {
     let prepared = *generation_admission::prepare(runtime, input).await?;
     activate_prepared(runtime, prepared).await
 }
@@ -60,7 +56,7 @@ pub(super) async fn activate(
 async fn activate_prepared(
     runtime: &Runtime,
     prepared: PreparedGenerationAdmission,
-) -> Result<ActivationResult, RuntimeError> {
+) -> Result<Box<GenerationActivation>, RuntimeError> {
     let PreparedGenerationAdmission {
         input,
         routes: prepared_routes,
@@ -134,7 +130,7 @@ async fn activate_prepared(
 
     let active = register_active_run(runtime, run, attempt, owner, reservation, scope.project())?;
 
-    Ok(ActivationResult::Started(Box::new(GenerationActivation {
+    Ok(Box::new(GenerationActivation {
         _tool_activity: tool_activity,
         run,
         attempt,
@@ -160,7 +156,7 @@ async fn activate_prepared(
         finalization: active.finalization,
         active_run: active.active_run,
         _active_guard: active.active_guard,
-    })))
+    }))
 }
 
 fn default_system_message(transcript_history: &[Message]) -> (Message, bool) {

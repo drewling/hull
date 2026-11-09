@@ -138,7 +138,14 @@ CREATE TABLE queue_items(
     successor TEXT REFERENCES queue_items(id) DEFERRABLE INITIALLY DEFERRED,
     version INTEGER NOT NULL DEFAULT 1,
     blocked_reason TEXT,
+    blocked_event_cursor INTEGER REFERENCES events(cursor),
     handoff_context_json TEXT
+);
+CREATE TABLE away_interval_blockers(
+    interval_id TEXT NOT NULL,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    event_cursor INTEGER NOT NULL REFERENCES events(cursor),
+    PRIMARY KEY(interval_id,event_cursor)
 );
 CREATE TABLE receipts(
     command_id TEXT PRIMARY KEY,
@@ -208,7 +215,7 @@ CREATE TABLE seat_control_sessions(
     runtime_epoch TEXT NOT NULL,
     actor_json TEXT NOT NULL,
     outcome TEXT NOT NULL CHECK(outcome IN ('pending','blocked','acquired','released')),
-    reason TEXT CHECK(reason IS NULL OR reason IN ('delivery_in_flight','execution_in_flight','uncancellable_operation','stale_generation','store_unavailable','unsupported_operation')),
+    reason TEXT CHECK(reason IS NULL OR reason IN ('delivery_in_flight','execution_in_flight','uncancellable_operation','store_unavailable','unsupported_operation')),
     lease_hash TEXT,
     PRIMARY KEY(project_id,seat_id),
     CHECK((outcome='acquired' AND lease_hash IS NOT NULL) OR (outcome!='acquired' AND lease_hash IS NULL))
