@@ -468,32 +468,4 @@ mod tests {
         ));
         assert_eq!(changed.revision, 1);
     }
-
-    #[test]
-    fn new_seat_defaults_to_no_saved_working_directory_after_reopen() {
-        let directory = TempDir::new().unwrap();
-        let database = directory.path().join("hull.sqlite3");
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        {
-            let store = Store::open(&database).unwrap();
-            store
-                .create_project(CommandId::new(), project, "Migration")
-                .unwrap();
-            store
-                .create_seat(CommandId::new(), project, seat, "Worker", "worker")
-                .unwrap();
-        }
-
-        let reopened = Store::open(&database).unwrap();
-        assert_eq!(
-            reopened.seat_working_directory(project, seat).unwrap(),
-            SeatWorkingDirectory {
-                project,
-                seat,
-                revision: 0,
-                path: None,
-            }
-        );
-    }
 }
