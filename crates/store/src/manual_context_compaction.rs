@@ -158,7 +158,7 @@ impl Store {
     }
 
     /// Captures the latest completed source and related chat history for plain summarization.
-    /// Human control and idle-seat admission are checked in the same read snapshot.
+    /// Seat-control and idle-seat admission are checked in the same read snapshot.
     ///
     /// # Errors
     /// Returns an error when the seat is controlled, has an active run, has no completed source,

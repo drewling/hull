@@ -874,7 +874,6 @@ impl RuntimeProjectData {
                             &error,
                             hull_runtime::RuntimeError::Store(
                                 hull_runtime::StoreError::ControlBlocked
-                                    | hull_runtime::StoreError::HumanControlActive
                             )
                         ) => return Ok(WorkStartOutcome::Queued { project, owner }),
                         Err(_) => return Err(WorkStartError::new(
