@@ -538,13 +538,6 @@ impl TranscriptView {
         }
     }
 
-    pub(super) fn initial_load_is_active(&self) -> bool {
-        self.rows.is_empty()
-            && self.provisional_text.is_empty()
-            && (self.history_load_state == TranscriptHistoryLoadState::Loading
-                || self.current_page_state() == TranscriptPageLoadState::LoadingFirstPage)
-    }
-
     fn accept_page(
         &mut self,
         requested_run: RunId,
