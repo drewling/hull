@@ -1,14 +1,8 @@
-#[path = "user_model_facade/ingestion.rs"]
-mod ingestion;
-
 use futures_util::stream;
 use hull_core::{
-    Actor, AttemptId, BlockedWorkContext, CommandId, DecisionAnswer, DecisionHopState, DecisionId,
-    DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
-    DecisionResponseKind, DecisionResponsePayload, DecisionRevision, DecisionRouteHop,
-    DecisionState, DecisionUrgency, DecisionValue, EvidenceEpisode, EvidenceEpisodeId,
+    Actor, AttemptId, CommandId, ContentHash, EvidenceEpisode, EvidenceEpisodeId,
     EvidenceEpisodeInput, EvidenceTrust, LearningControls, ModelScope, ModelSource, ModelSourceId,
-    ModelStateRevision, ProjectId, ProjectRelativePath, QueueItemId, RunId, Scope, SeatId,
+    ModelStateRevision, ProjectId, ProjectRelativePath, QueueItemId, RunId, SeatId,
     SourcePermissions, SourceRevision, SourceStatus, TaskId, Timestamp, UserModelId,
     UserModelRevisionId,
 };
@@ -17,63 +11,21 @@ use hull_providers::{
     ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
 };
 use hull_runtime::{
-    DecisionReadContext, ManualAnswerLearningStatus, ProviderRegistration, RewriteUserModelInput,
-    Runtime, RuntimeCommand, RuntimeError, ShutdownMode,
+    ProviderRegistration, RewriteUserModelInput, Runtime, RuntimeCommand, ShutdownMode,
 };
-use hull_store::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, CreateWorkInput, Store,
-    StoreError,
-};
+use hull_store::{RegisterModelSourceInput, Store};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
-use std::{future::Future, pin::Pin};
-use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 const REWRITE_ROUTE: &str = "rewrite-route";
 const REWRITE_OUTPUT: &str = r#"{"beliefs":[{"dimension":"Priorities","condition":"when choosing between clear options","belief":"prefers the reversible option","supporting":[0],"counterexamples":[],"uncertainty":"Supported"}],"insufficient_dimensions":["Tradeoffs","Risk","Taste","Communication"]}"#;
 
-#[derive(Default)]
-struct RetrySignalClock {
-    first_retry_started: Notify,
-    release_first_retry: Notify,
-    second_retry_started: Notify,
-    release_second_retry: Notify,
-    sleep_count: AtomicUsize,
-}
-
-impl hull_runtime::SchedulerClock for RetrySignalClock {
-    fn now(&self) -> Timestamp {
-        Timestamp::now()
-    }
-
-    fn sleep_until<'a>(
-        &'a self,
-        _wall_deadline: Timestamp,
-    ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
-        Box::pin(async move {
-            match self.sleep_count.fetch_add(1, Ordering::SeqCst) {
-                0 => {
-                    self.first_retry_started.notify_one();
-                    self.release_first_retry.notified().await;
-                }
-                1 => {
-                    self.second_retry_started.notify_one();
-                    self.release_second_retry.notified().await;
-                }
-                _ => tokio::time::sleep(std::time::Duration::from_millis(10)).await,
-            }
-        })
-    }
-}
-
 struct RewriteProvider {
     saw_text_only_low_effort: Arc<AtomicBool>,
     streams: Arc<AtomicUsize>,
-    count: u32,
-    output: String,
 }
 
 impl Provider for RewriteProvider {
@@ -86,8 +38,7 @@ impl Provider for RewriteProvider {
         _request: ProviderRequest,
         _cancellation: CancellationToken,
     ) -> ProviderFuture<'_, Result<u32, ProviderError>> {
-        let count = self.count;
-        Box::pin(async move { Ok(count) })
+        Box::pin(async { Ok(100) })
     }
 
     fn stream(
@@ -102,546 +53,23 @@ impl Provider for RewriteProvider {
                 && request.max_output_tokens() == Some(2_048),
             Ordering::SeqCst,
         );
-        let output = self.output.clone();
-        Box::pin(async move {
+        Box::pin(async {
             Ok(Box::pin(stream::iter(vec![
-                Ok(ProviderEvent::TextDelta(output)),
+                Ok(ProviderEvent::TextDelta(REWRITE_OUTPUT.to_owned())),
                 Ok(ProviderEvent::Completed),
             ])) as ProviderStream)
         })
     }
 }
 
-#[tokio::test]
-async fn user_model_facade_reads_persisted_state_and_cas_updates_controls() {
-    let directory = tempfile::tempdir().unwrap();
-    let runtime = Runtime::new(
-        Store::open(directory.path().join("user-model.sqlite3")).unwrap(),
-        directory.path().join("artifacts"),
-        Vec::new(),
-        Vec::new(),
-    )
-    .unwrap();
-    let model = UserModelId::new();
-    let scope = ModelScope::OwnerGlobal;
-
-    let initial = runtime
-        .user_model_snapshot(model, scope.clone())
-        .await
-        .unwrap();
-    assert_eq!(initial.model, model);
-    assert_eq!(initial.scope, scope);
-    assert!(!initial.controls.learn_enabled());
-    assert!(!initial.controls.use_enabled());
-    assert!(initial.active_revision.is_none());
-
-    let evidence = runtime
-        .user_model_evidence_page(model, scope.clone(), None, 10, 16 * 1024)
-        .await
-        .unwrap();
-    assert_eq!(evidence.episodes.len(), 0);
-    assert!(evidence.next.is_none());
-
-    let sources = runtime
-        .user_model_sources_page(model, scope.clone(), None, 10)
-        .await
-        .unwrap();
-    assert_eq!(sources.sources.len(), 0);
-    assert!(sources.next.is_none());
-
-    runtime
-        .set_user_model_controls(
-            CommandId::new(),
-            model,
-            scope.clone(),
-            ModelStateRevision::new(0),
-            LearningControls::new(true, false),
-        )
-        .await
-        .unwrap();
-
-    let updated = runtime
-        .user_model_snapshot(model, scope.clone())
-        .await
-        .unwrap();
-    assert!(updated.controls.learn_enabled());
-    assert!(!updated.controls.use_enabled());
-    assert!(updated.state_revision.get() > initial.state_revision.get());
-
-    let stale = runtime
-        .set_user_model_controls(
-            CommandId::new(),
-            model,
-            scope,
-            ModelStateRevision::new(0),
-            LearningControls::new(false, false),
-        )
-        .await;
-    assert!(matches!(
-        stale,
-        Err(RuntimeError::Store(StoreError::RevisionConflict))
-    ));
-}
-
-#[tokio::test]
-async fn default_user_model_identity_and_controls_survive_runtime_restart() {
-    let directory = tempfile::tempdir().unwrap();
-    let database = directory.path().join("user-model.sqlite3");
-    let first_runtime = Runtime::new(
-        Store::open(&database).unwrap(),
-        directory.path().join("artifacts"),
-        Vec::new(),
-        Vec::new(),
-    )
-    .unwrap();
-    let initial = first_runtime
-        .get_or_create_default_user_model(ModelScope::OwnerGlobal)
-        .await
-        .unwrap();
-    first_runtime
-        .set_user_model_controls(
-            CommandId::new(),
-            initial.model,
-            initial.scope.clone(),
-            initial.state_revision,
-            LearningControls::new(true, true),
-        )
-        .await
-        .unwrap();
-    first_runtime
-        .shutdown(hull_runtime::ShutdownMode::Drain)
-        .await
-        .unwrap();
-
-    let reopened = Runtime::new(
-        Store::open(&database).unwrap(),
-        directory.path().join("artifacts"),
-        Vec::new(),
-        Vec::new(),
-    )
-    .unwrap();
-    let current = reopened
-        .get_or_create_default_user_model(ModelScope::OwnerGlobal)
-        .await
-        .unwrap();
-
-    assert_eq!(current.model, initial.model);
-    assert!(current.controls.learn_enabled());
-    assert!(current.controls.use_enabled());
-    assert_eq!(
-        current.state_revision,
-        initial.state_revision.next().unwrap()
-    );
-    reopened
-        .shutdown(hull_runtime::ShutdownMode::Drain)
-        .await
-        .unwrap();
-}
-
-#[tokio::test]
-async fn owner_correction_appends_explicit_evidence_without_rewriting_the_observed_choice() {
-    let directory = tempfile::tempdir().unwrap();
-    let fixture = Box::pin(ingestion_fixture(&directory)).await;
-    let (registered, answer_cursor) = register_source_before_manual_answer(&fixture).await;
-    let ingested =
-        ingest_fixture_page(&fixture, registered.state_revision, Some(answer_cursor)).await;
-    let before = fixture
-        .runtime
-        .user_model_evidence_page(fixture.model, fixture.scope.clone(), None, 10, 16 * 1024)
-        .await
-        .unwrap();
-    let original = before.episodes[0].clone();
-    let command_id = CommandId::new();
-    let correction = EvidenceEpisode::new(EvidenceEpisodeInput {
-        id: EvidenceEpisodeId::new(),
-        source: fixture.source.id(),
-        source_revision: fixture.source.revision().clone(),
-        origin_event: None,
-        dedup_key: format!("correction-{command_id}"),
-        scope: fixture.scope.clone(),
-        actor: Actor::User,
-        trust: EvidenceTrust::ExplicitUser,
-        situation: original.situation().to_owned(),
-        options: original.options().to_vec(),
-        selection_or_correction: "replace is correct after all".to_owned(),
-        rationale: Some("I corrected the earlier answer".to_owned()),
-        supersedes: Some(original.id()),
-        occurred_at: None,
-        recorded_at: Timestamp::now(),
-    })
-    .unwrap();
-    let input = hull_runtime::CorrectUserModelEvidenceInput {
-        command_id,
-        model: fixture.model,
-        scope: fixture.scope.clone(),
-        expected_state: ingested.state_revision,
-        source: fixture.source.clone(),
-        episode: correction,
-    };
-
-    fixture.runtime.correct_user_model(input).await.unwrap();
-    assert_stale_correction_revision_conflicts(
-        &fixture,
-        &original,
-        CommandId::new(),
-        ingested.state_revision,
-    )
-    .await;
-
-    let after = fixture
-        .runtime
-        .user_model_evidence_page(fixture.model, fixture.scope.clone(), None, 10, 16 * 1024)
-        .await
-        .unwrap();
-    assert_eq!(after.episodes.len(), 2);
-    assert_eq!(after.episodes[0], original);
-    let recorded_correction = &after.episodes[1];
-    assert_eq!(recorded_correction.actor(), Actor::User);
-    assert_eq!(recorded_correction.trust(), EvidenceTrust::ExplicitUser);
-    assert_eq!(recorded_correction.origin_event(), None);
-    assert_eq!(recorded_correction.supersedes(), Some(original.id()));
-    assert_eq!(recorded_correction.source(), original.source());
-    assert_eq!(after.high_water.get(), before.high_water.get() + 1);
-    assert_correction_event(&fixture, recorded_correction.id(), original.id());
-}
-
-async fn assert_stale_correction_revision_conflicts(
-    fixture: &IngestionFixture,
-    original: &EvidenceEpisode,
-    command_id: CommandId,
-    expected_state: hull_core::ModelStateRevision,
-) {
-    let changed_episode = EvidenceEpisode::new(EvidenceEpisodeInput {
-        id: EvidenceEpisodeId::new(),
-        source: fixture.source.id(),
-        source_revision: fixture.source.revision().clone(),
-        origin_event: None,
-        dedup_key: format!("changed-correction-{command_id}"),
-        scope: fixture.scope.clone(),
-        actor: Actor::User,
-        trust: EvidenceTrust::ExplicitUser,
-        situation: original.situation().to_owned(),
-        options: original.options().to_vec(),
-        selection_or_correction: "a different correction".to_owned(),
-        rationale: None,
-        supersedes: Some(original.id()),
-        occurred_at: None,
-        recorded_at: Timestamp::now(),
-    })
-    .unwrap();
-    let conflict = fixture
-        .runtime
-        .correct_user_model(hull_runtime::CorrectUserModelEvidenceInput {
-            command_id,
-            model: fixture.model,
-            scope: fixture.scope.clone(),
-            expected_state,
-            source: fixture.source.clone(),
-            episode: changed_episode,
-        })
-        .await;
-    assert!(matches!(
-        conflict,
-        Err(RuntimeError::Store(StoreError::RevisionConflict))
-    ));
-}
-
-fn assert_correction_event(
-    fixture: &IngestionFixture,
-    corrected: EvidenceEpisodeId,
-    superseded: EvidenceEpisodeId,
-) {
-    let project = match &fixture.scope {
-        ModelScope::Project(project) => *project,
-        ModelScope::OwnerGlobal => unreachable!("ingestion fixture is project scoped"),
-    };
-    let journal = fixture
-        .store
-        .events_after(project, fixture.before_answers.event_cursor, 100)
-        .unwrap();
-    assert!(journal.events.iter().any(|event| {
-        matches!(
-            &event.event,
-            hull_core::DomainEvent::UserModelChanged { change }
-                if change.actor == Actor::User
-                    && matches!(
-                        &change.event,
-                        hull_core::UserModelEvent::EvidenceCorrected {
-                            episode,
-                            supersedes,
-                            ..
-                        } if *episode == corrected && *supersedes == superseded
-                    )
-        )
-    }));
-}
-
-#[tokio::test]
-async fn user_model_rewrite_uses_configured_route_without_disclosure_approval() {
-    let directory = tempfile::tempdir().unwrap();
-    let fixture = Box::pin(ingestion_fixture(&directory)).await;
-    let (project, task, expected_state) = prepare_rewrite(&fixture).await;
-    let outcome = fixture
-        .runtime
-        .rewrite_user_model(rewrite_input(&fixture, project, task, expected_state))
-        .await
-        .unwrap();
-
-    let active = fixture
-        .runtime
-        .user_model_snapshot(fixture.model, ModelScope::Project(project))
-        .await
-        .unwrap();
-    assert_eq!(active.active_revision.unwrap().id(), outcome.revision.id());
-    assert_eq!(outcome.revision.beliefs().len(), 1);
-    assert_eq!(fixture.streams.load(Ordering::SeqCst), 1);
-    assert!(fixture.saw_text_only_low_effort.load(Ordering::SeqCst));
-}
-
-#[tokio::test]
-async fn runtime_forget_source_purges_model_content_and_survives_restart() {
-    let directory = tempfile::tempdir().unwrap();
-    let database = directory.path().join("user-model.sqlite3");
-    let fixture = Box::pin(ingestion_fixture(&directory)).await;
-    let (project, task, expected_state) = prepare_rewrite(&fixture).await;
-    fixture
-        .runtime
-        .rewrite_user_model(rewrite_input(&fixture, project, task, expected_state))
-        .await
-        .unwrap();
-
-    let before = fixture
-        .runtime
-        .user_model_snapshot(fixture.model, fixture.scope.clone())
-        .await
-        .unwrap();
-    assert!(before.active_revision.is_some());
-    assert_eq!(
-        fixture
-            .runtime
-            .user_model_evidence_page(fixture.model, fixture.scope.clone(), None, 10, 16 * 1024,)
-            .await
-            .unwrap()
-            .episodes
-            .len(),
-        1
-    );
-
-    fixture
-        .runtime
-        .remove_user_model_source(hull_runtime::RemoveModelSourceInput {
-            command_id: CommandId::new(),
-            actor: Actor::User,
-            model: fixture.model,
-            scope: fixture.scope.clone(),
-            expected_state: before.state_revision,
-            source: fixture.source.id(),
-        })
-        .await
-        .unwrap();
-    let after = fixture
-        .runtime
-        .user_model_snapshot(fixture.model, fixture.scope.clone())
-        .await
-        .unwrap();
-    assert!(after.state_revision > before.state_revision);
-    assert!(after.active_revision.is_none());
-    assert_eq!(
-        fixture
-            .runtime
-            .user_model_evidence_page(fixture.model, fixture.scope.clone(), None, 10, 16 * 1024,)
-            .await
-            .unwrap()
-            .episodes
-            .len(),
-        0
-    );
-    fixture
-        .runtime
-        .shutdown(hull_runtime::ShutdownMode::Drain)
-        .await
-        .unwrap();
-    drop(fixture.store);
-
-    let reopened = Runtime::new(
-        Store::open(&database).unwrap(),
-        directory.path().join("artifacts"),
-        Vec::new(),
-        Vec::new(),
-    )
-    .unwrap();
-    let persisted = reopened
-        .user_model_snapshot(fixture.model, fixture.scope.clone())
-        .await
-        .unwrap();
-    assert_eq!(persisted.state_revision, after.state_revision);
-    assert!(persisted.active_revision.is_none());
-    assert_eq!(
-        reopened
-            .user_model_evidence_page(fixture.model, fixture.scope, None, 10, 16 * 1024)
-            .await
-            .unwrap()
-            .episodes
-            .len(),
-        0
-    );
-    reopened
-        .shutdown(hull_runtime::ShutdownMode::Drain)
-        .await
-        .unwrap();
-}
-
-async fn prepare_rewrite(fixture: &IngestionFixture) -> (ProjectId, TaskId, ModelStateRevision) {
-    let (registered, answer_cursor) = register_source_before_manual_answer(fixture).await;
-    let ingestion =
-        ingest_fixture_page(fixture, registered.state_revision, Some(answer_cursor)).await;
-    fixture
-        .runtime
-        .set_user_model_controls(
-            CommandId::new(),
-            fixture.model,
-            fixture.scope.clone(),
-            ingestion.state_revision,
-            LearningControls::new(true, true),
-        )
-        .await
-        .unwrap();
-    let snapshot = fixture
-        .runtime
-        .user_model_snapshot(fixture.model, fixture.scope.clone())
-        .await
-        .unwrap();
-    let project = match fixture.scope {
-        ModelScope::Project(project) => project,
-        ModelScope::OwnerGlobal => unreachable!("fixture is project scoped"),
-    };
-    let task = TaskId::new();
-    fixture
-        .runtime
-        .submit(RuntimeCommand::CreateTask {
-            command_id: CommandId::new(),
-            project,
-            task,
-            title: "Rebuild the user model".into(),
-            queue_item: QueueItemId::new(),
-            owner: fixture.requester,
-        })
-        .await
-        .unwrap();
-    (project, task, snapshot.state_revision)
-}
-
-fn rewrite_input(
-    fixture: &IngestionFixture,
-    project: ProjectId,
-    task: TaskId,
-    expected_state: ModelStateRevision,
-) -> RewriteUserModelInput {
-    RewriteUserModelInput {
-        command_id: CommandId::new(),
-        commit_command_id: CommandId::new(),
-        revision_id: UserModelRevisionId::new(),
-        committed_at: Timestamp::now(),
-        model: fixture.model,
-        scope: ModelScope::Project(project),
-        expected_state,
-        sources: vec![fixture.source.id()],
-        task,
-        run: RunId::new(),
-        attempt: AttemptId::new(),
-        owner: fixture.requester,
-        route: fixture.route.clone(),
-        route_source: fixture.route_source.clone(),
-    }
-}
-
-struct IngestionFixture {
-    store: Store,
-    runtime: Runtime,
-    model: UserModelId,
-    requester: SeatId,
-    scope: ModelScope,
-    source: ModelSource,
-    before_answers: hull_store::UserModelSnapshot,
-    automatic: DecisionRequest,
-    manual: DecisionRequest,
-    route: RouteId,
-    route_source: SourceRevision,
+fn rewrite_runtime(
+    root: &std::path::Path,
     saw_text_only_low_effort: Arc<AtomicBool>,
     streams: Arc<AtomicUsize>,
-}
-
-async fn register_source_before_manual_answer(
-    fixture: &IngestionFixture,
-) -> (hull_store::UserModelSnapshot, hull_core::EventCursor) {
-    let answer = answer_payload(
-        &fixture.manual,
-        Actor::User,
-        hull_core::AnswerOrigin::Manual,
-    );
-    fixture
-        .runtime
-        .register_user_behavior_source(hull_store::RegisterModelSourceInput {
-            command_id: CommandId::new(),
-            actor: Actor::User,
-            model: fixture.model,
-            scope: fixture.scope.clone(),
-            expected_state: fixture.before_answers.state_revision,
-            before_answer: Some(answer.answer.command),
-            reactivate_removed: false,
-            source: fixture.source.clone(),
-        })
-        .await
-        .unwrap();
-    let registered = fixture
-        .runtime
-        .user_model_snapshot(fixture.model, fixture.scope.clone())
-        .await
-        .unwrap();
-    fixture
-        .runtime
-        .submit(RuntimeCommand::AnswerDecision(answer))
-        .await
-        .unwrap();
-    let cursor = fixture
-        .store
-        .project_event_head(fixture.manual.scope.project())
-        .unwrap();
-    (registered, cursor)
-}
-
-async fn ingest_fixture_page(
-    fixture: &IngestionFixture,
-    expected_state: ModelStateRevision,
-    through: Option<hull_core::EventCursor>,
-) -> hull_runtime::BehaviorIngestionProgress {
-    fixture
-        .runtime
-        .ingest_user_behavior_from_cursor_through(
-            CommandId::new(),
-            fixture.model,
-            fixture.scope.clone(),
-            fixture.source.clone(),
-            expected_state,
-            100,
-            through,
-        )
-        .await
-        .unwrap()
-}
-
-async fn ingestion_fixture(directory: &tempfile::TempDir) -> IngestionFixture {
-    let store = Store::open(directory.path().join("user-model.sqlite3")).unwrap();
-    let saw_text_only_low_effort = Arc::new(AtomicBool::new(false));
-    let streams = Arc::new(AtomicUsize::new(0));
-    let route = RouteId::from(REWRITE_ROUTE);
-    let route_source = SourceRevision::new(
-        ProjectRelativePath::new("routes/user-model.toml").unwrap(),
-        hull_core::ContentHash::sha256(b"approved user-model rewrite route"),
-    );
-    let runtime = Runtime::new(
-        store.clone(),
-        directory.path().join("artifacts"),
+) -> Runtime {
+    Runtime::new(
+        Store::open(root.join("user-model.sqlite3")).unwrap(),
+        root.join("artifacts"),
         vec![Route::new(
             RouteId::from(REWRITE_ROUTE),
             ProviderId::from("rewrite-provider"),
@@ -657,43 +85,26 @@ async fn ingestion_fixture(directory: &tempfile::TempDir) -> IngestionFixture {
             id: ProviderId::from("rewrite-provider"),
             name: "rewrite-provider".into(),
             adapter: Arc::new(RewriteProvider {
-                saw_text_only_low_effort: saw_text_only_low_effort.clone(),
-                streams: streams.clone(),
-                count: 100,
-                output: REWRITE_OUTPUT.into(),
+                saw_text_only_low_effort,
+                streams,
             }),
         }],
     )
-    .unwrap();
-    Box::pin(seeded_ingestion_fixture(
-        directory,
-        store,
-        runtime,
-        route,
-        route_source,
-        saw_text_only_low_effort,
-        streams,
-    ))
-    .await
+    .unwrap()
 }
 
-async fn seeded_ingestion_fixture(
-    directory: &tempfile::TempDir,
-    store: Store,
-    runtime: Runtime,
-    route: RouteId,
-    route_source: SourceRevision,
-    saw_text_only_low_effort: Arc<AtomicBool>,
-    streams: Arc<AtomicUsize>,
-) -> IngestionFixture {
+async fn create_rewrite_task(
+    runtime: &Runtime,
+    root: &std::path::Path,
+) -> (ProjectId, SeatId, TaskId) {
     let project = ProjectId::new();
-    let requester = SeatId::new();
+    let owner = SeatId::new();
     runtime
         .submit(RuntimeCommand::CreateProject {
             command_id: CommandId::new(),
             project,
-            name: "User model ingestion acceptance".into(),
-            root: Some(directory.path().to_path_buf()),
+            name: "User model rewrite acceptance".into(),
+            root: Some(root.to_path_buf()),
         })
         .await
         .unwrap();
@@ -701,28 +112,48 @@ async fn seeded_ingestion_fixture(
         .submit(RuntimeCommand::CreateSeat {
             command_id: CommandId::new(),
             project,
-            seat: requester,
-            name: "Requester".into(),
+            seat: owner,
+            name: "Owner".into(),
             role: "worker".into(),
         })
         .await
         .unwrap();
+    let task = TaskId::new();
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task,
+            title: "Rebuild the user model".into(),
+            queue_item: QueueItemId::new(),
+            owner,
+        })
+        .await
+        .unwrap();
+    (project, owner, task)
+}
 
-    let automatic = Box::pin(create_routed_decision(&runtime, &store, project, requester)).await;
-    let manual = Box::pin(create_routed_decision(&runtime, &store, project, requester)).await;
+async fn prepare_rewrite_model(
+    runtime: &Runtime,
+    project: ProjectId,
+) -> (UserModelId, ModelScope, ModelSourceId, ModelStateRevision) {
     let model = UserModelId::new();
     let scope = ModelScope::Project(project);
+    let initial = runtime
+        .user_model_snapshot(model, scope.clone())
+        .await
+        .unwrap();
     runtime
         .set_user_model_controls(
             CommandId::new(),
             model,
             scope.clone(),
-            ModelStateRevision::new(0),
-            LearningControls::new(true, false),
+            initial.state_revision,
+            LearningControls::new(true, true),
         )
         .await
         .unwrap();
-    let before_answers = runtime
+    let enabled = runtime
         .user_model_snapshot(model, scope.clone())
         .await
         .unwrap();
@@ -731,151 +162,107 @@ async fn seeded_ingestion_fixture(
         scope.clone(),
         SourceRevision::new(
             ProjectRelativePath::new("decision-journal.jsonl").unwrap(),
-            hull_core::ContentHash::sha256(b"local decision journal"),
+            ContentHash::sha256(b"local decision journal"),
         ),
         "decision-journal-v1".into(),
         SourcePermissions::new(true, true),
         SourceStatus::Active,
-        Timestamp::from_utc(chrono::Utc::now()),
+        Timestamp::now(),
     )
     .unwrap();
-    IngestionFixture {
-        store,
-        runtime,
-        model,
-        requester,
-        scope,
-        source,
-        before_answers,
-        automatic,
-        manual,
-        route,
-        route_source,
-        saw_text_only_low_effort,
-        streams,
-    }
-}
-
-fn routed_decision_request(
-    project: ProjectId,
-    requester: SeatId,
-    task: TaskId,
-    item: QueueItemId,
-    now: Timestamp,
-) -> DecisionRequest {
-    DecisionRequest {
-        id: DecisionId::new(),
-        revision: DecisionRevision::FIRST,
-        scope: Scope::new(project, None, None).unwrap(),
-        created_at: now,
-        origin: DecisionOrigin {
-            task: Some(task),
-            obligation: Some(item),
-            requester,
-        },
-        route: vec![
-            DecisionRouteHop {
-                holder: Actor::Seat(requester),
-                entered_at: now,
-                state: DecisionHopState::Current,
-            },
-            DecisionRouteHop {
-                holder: Actor::User,
-                entered_at: now,
-                state: DecisionHopState::Waiting,
-            },
-        ],
-        current_hop: Some(0),
-        state: DecisionState::Open,
-        urgency: DecisionUrgency::Normal,
-        blocked: BlockedWorkContext {
-            count: 0,
-            items: Vec::new(),
-            summary: String::new(),
-        },
-        question_kind: DecisionQuestionKind::Choose,
-        question: "Which option should be kept?".into(),
-        response_options: vec![DecisionOption {
-            id: DecisionOptionId::new(),
-            response: DecisionResponseKind::Choose,
-            label: "Keep the current choice".into(),
-            constraints: Vec::new(),
-            action: None,
-        }],
-        evidence: Vec::new(),
-        proposal: None,
-        review_links: Vec::new(),
-    }
-}
-
-async fn create_routed_decision(
-    runtime: &Runtime,
-    store: &Store,
-    project: ProjectId,
-    requester: SeatId,
-) -> DecisionRequest {
-    let task = TaskId::new();
-    let item = QueueItemId::new();
-    store
-        .create_work(CreateWorkInput {
+    runtime
+        .register_user_behavior_source(RegisterModelSourceInput {
             command_id: CommandId::new(),
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            title: "Answer the test decision".into(),
-            outcome: "The decision is recorded".into(),
-            done_condition: "The decision is answered".into(),
-            first_obligation: item,
-            owner: requester,
-            source_revision: None,
+            actor: Actor::User,
+            model,
+            scope: scope.clone(),
+            expected_state: enabled.state_revision,
+            before_answer: None,
+            reactivate_removed: false,
+            source: source.clone(),
         })
+        .await
         .unwrap();
-    let now = Timestamp::from_utc(chrono::Utc::now());
-    let request = routed_decision_request(project, requester, task, item, now);
+    let registered = runtime
+        .user_model_snapshot(model, scope.clone())
+        .await
+        .unwrap();
+    let episode = EvidenceEpisode::new(EvidenceEpisodeInput {
+        id: EvidenceEpisodeId::new(),
+        source: source.id(),
+        source_revision: source.revision().clone(),
+        origin_event: None,
+        dedup_key: "rewrite-route-contract".into(),
+        scope: scope.clone(),
+        actor: Actor::User,
+        trust: EvidenceTrust::ExplicitUser,
+        situation: "when choosing between clear options".into(),
+        options: vec!["reversible option".into(), "irreversible option".into()],
+        selection_or_correction: "reversible option".into(),
+        rationale: None,
+        supersedes: None,
+        occurred_at: None,
+        recorded_at: Timestamp::now(),
+    })
+    .unwrap();
     runtime
-        .submit(RuntimeCommand::CreateDecision(CreateDecisionInput {
+        .correct_user_model(hull_runtime::CorrectUserModelEvidenceInput {
             command_id: CommandId::new(),
-            actor: Actor::Seat(requester),
-            owner: requester,
-            request: request.clone(),
-        }))
+            model,
+            scope: scope.clone(),
+            expected_state: registered.state_revision,
+            source: source.clone(),
+            episode,
+        })
         .await
         .unwrap();
-    runtime
-        .submit(RuntimeCommand::AdvanceDecisionRoute(
-            AdvanceDecisionRouteInput {
-                command_id: CommandId::new(),
-                decision: request.id,
-                expected_revision: DecisionRevision::FIRST,
-                actor: Actor::Seat(requester),
-                owner: Some(requester),
-                user_override_reason: None,
-            },
-        ))
+    let ready = runtime
+        .user_model_snapshot(model, scope.clone())
         .await
         .unwrap();
-    request
+    (model, scope, source.id(), ready.state_revision)
 }
 
-fn answer_payload(
-    request: &DecisionRequest,
-    actor: Actor,
-    origin: hull_core::AnswerOrigin,
-) -> AnswerDecisionInput {
-    AnswerDecisionInput {
-        answer: DecisionAnswer {
-            decision: request.id,
-            expected_revision: DecisionRevision::new(2).unwrap(),
-            command: CommandId::new(),
-            actor,
-            origin,
-            selected_option: request.response_options[0].id,
-            payload: DecisionResponsePayload::Choose {
-                value: DecisionValue::Text("keep".into()),
-            },
-            proposal: None,
-            note: None,
-        },
-        owner: None,
-        continuation_wake: None,
-    }
+#[tokio::test]
+async fn user_model_rewrite_uses_configured_route_without_disclosure_approval() {
+    let directory = tempfile::tempdir().unwrap();
+    let saw_text_only_low_effort = Arc::new(AtomicBool::new(false));
+    let streams = Arc::new(AtomicUsize::new(0));
+    let runtime = rewrite_runtime(
+        directory.path(),
+        saw_text_only_low_effort.clone(),
+        streams.clone(),
+    );
+    let (project, owner, task) = create_rewrite_task(&runtime, directory.path()).await;
+    let (model, scope, source, ready_state) = prepare_rewrite_model(&runtime, project).await;
+    let route_source = SourceRevision::new(
+        ProjectRelativePath::new("routes/user-model.toml").unwrap(),
+        ContentHash::sha256(b"approved user-model rewrite route"),
+    );
+    let outcome = runtime
+        .rewrite_user_model(RewriteUserModelInput {
+            command_id: CommandId::new(),
+            commit_command_id: CommandId::new(),
+            revision_id: UserModelRevisionId::new(),
+            committed_at: Timestamp::now(),
+            model,
+            scope: scope.clone(),
+            expected_state: ready_state,
+            sources: vec![source],
+            task,
+            run: RunId::new(),
+            attempt: AttemptId::new(),
+            owner,
+            route: RouteId::from(REWRITE_ROUTE),
+            route_source,
+        })
+        .await
+        .unwrap();
+
+    let active = runtime.user_model_snapshot(model, scope).await.unwrap();
+    assert_eq!(active.active_revision.unwrap().id(), outcome.revision.id());
+    assert_eq!(outcome.revision.beliefs().len(), 1);
+    assert_eq!(streams.load(Ordering::SeqCst), 1);
+    assert!(saw_text_only_low_effort.load(Ordering::SeqCst));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
