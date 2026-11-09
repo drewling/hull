@@ -1,8 +1,8 @@
 use futures_util::stream;
 use hull_core::{
-    ArtifactRef, AttemptId, CommandId, ContentBlock, ContentHash, Message, MessageId, MissionId,
-    ProjectId, ProjectRelativePath, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision,
-    TaskId,
+    Actor, ArtifactRef, AttemptId, CommandId, ContentBlock, ContentHash, Message, MessageId,
+    MissionId, ProjectId, ProjectRelativePath, QueueItemId, Role, RunId, Scope, SeatId,
+    SourceRevision, TaskId,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderError,
@@ -80,6 +80,124 @@ async fn attach_evidence(
             artifact,
         })
         .await
+}
+
+#[tokio::test]
+async fn public_runtime_persists_user_acceptance_after_evidence_completion() {
+    let root = tempfile::tempdir().unwrap();
+    let database = root.path().join("hull.sqlite");
+    let artifacts = root.path().join("artifacts");
+    fs::create_dir_all(&artifacts).unwrap();
+    let runtime = Runtime::new(
+        Store::open(&database).unwrap(),
+        &artifacts,
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let item = QueueItemId::new();
+
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "Evidence acceptance".into(),
+            root: Some(root.path().to_path_buf()),
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat,
+            name: "Builder".into(),
+            role: "worker".into(),
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateWork {
+            input: CreateWorkInput {
+                command_id: CommandId::new(),
+                task,
+                scope: Scope::new(project, None, None).unwrap(),
+                title: "Produce verified evidence".into(),
+                outcome: "A persisted result".into(),
+                done_condition: "The user accepts the evidence".into(),
+                first_obligation: item,
+                owner: seat,
+                source_revision: None,
+            },
+        })
+        .await
+        .unwrap();
+
+    let bytes = b"verified work result";
+    let artifact = evidence(project, "work/result.txt", bytes);
+    write_artifact(&artifacts, &artifact, bytes);
+    runtime
+        .submit(RuntimeCommand::CompleteWorkWithEvidence {
+            command_id: CommandId::new(),
+            project,
+            task,
+            item,
+            expected_work_revision: 1,
+            seat,
+            evidence: vec![artifact.clone()],
+        })
+        .await
+        .unwrap();
+    let completed = runtime.work_snapshot(project, task, 8).await.unwrap();
+    assert_eq!(completed.evidence, vec![artifact.clone()]);
+    assert_eq!(
+        completed.obligations[0].state,
+        hull_store::QueueItemState::Completed
+    );
+
+    assert!(
+        runtime
+            .submit(RuntimeCommand::AcceptWork {
+                command_id: CommandId::new(),
+                task,
+                actor: Actor::Seat(seat),
+                expected_work_revision: completed.revision,
+                evidence: vec![artifact.clone()],
+            })
+            .await
+            .is_err()
+    );
+    runtime
+        .submit(RuntimeCommand::AcceptWork {
+            command_id: CommandId::new(),
+            task,
+            actor: Actor::User,
+            expected_work_revision: completed.revision,
+            evidence: vec![artifact],
+        })
+        .await
+        .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+
+    let reopened = Runtime::new(
+        Store::open(database).unwrap(),
+        &artifacts,
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    let accepted = reopened.work_snapshot(project, task, 8).await.unwrap();
+    assert!(accepted.acceptance.is_some());
+    assert_eq!(accepted.evidence.len(), 1);
+    assert_eq!(
+        accepted.obligations[0].state,
+        hull_store::QueueItemState::Completed
+    );
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
