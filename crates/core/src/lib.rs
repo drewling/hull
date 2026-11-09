@@ -75,8 +75,8 @@ pub use user_model::{
 pub use voice::{
     AudioDisclosure, DraftRevision, InvalidTranscriptText, PcmChunk, PcmFormat, TranscribeError,
     Transcriber, TranscriberKind, TranscriptText, TranscriptionRequest, TranscriptionSession,
-    VoiceCancellation, VoiceCapability, VoiceFailure, VoiceFuture, VoiceLimits, VoiceSession,
-    VoiceSessionId, VoiceTarget, VoiceTargetId, VoiceUnavailable, VoiceUpdate,
+    VoiceCancellation, VoiceFuture, VoiceLimits, VoiceSession, VoiceSessionId, VoiceTarget,
+    VoiceTargetId, VoiceUnavailable, VoiceUpdate,
 };
 pub use workflows::{
     AnswerOrigin, BlockedWorkContext, BlockedWorkItem, DecisionAnswer, DecisionConstraint,

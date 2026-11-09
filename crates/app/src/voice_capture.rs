@@ -409,7 +409,7 @@ pub(crate) trait VoiceHost: Sized + 'static {
             return;
         }
         match result {
-            Ok(VoiceUpdate::Draft {
+            Ok(VoiceUpdate {
                 target,
                 text,
                 reached_duration_limit,
