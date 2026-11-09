@@ -668,9 +668,18 @@ impl Runtime {
             | RuntimeCommand::SetWorkExecutionInput { .. }) => {
                 self.submit_store_command(command).await.map(|_| ())
             }
-            command @ (RuntimeCommand::CreateDecision(_)
-            | RuntimeCommand::AdvanceDecisionRoute(_)
-            | RuntimeCommand::CancelDecision(_)) => self.submit_decision_command(command).await,
+            RuntimeCommand::CreateDecision(input) => {
+                self.store_call(move |store| store.create_decision(input))
+                    .await
+            }
+            RuntimeCommand::AdvanceDecisionRoute(input) => {
+                self.store_call(move |store| store.advance_decision_route(input))
+                    .await
+            }
+            RuntimeCommand::CancelDecision(input) => {
+                self.store_call(move |store| store.cancel_decision(input))
+                    .await
+            }
             RuntimeCommand::AnswerDecision(input) => {
                 self.submit_answer_decision_inner(input).await.map(|_| ())
             }
