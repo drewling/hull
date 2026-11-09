@@ -196,17 +196,12 @@ impl Runtime {
                 .await?;
             return Ok(failed);
         };
+        let adapter_capabilities = provider.adapter.capabilities(&route);
         if !route
             .available_capabilities
             .contains(crate::Capability::Streaming)
-            || !provider
-                .adapter
-                .capabilities(&route)
-                .contains(crate::Capability::Streaming)
-            || !provider
-                .adapter
-                .capabilities(&route)
-                .supports(&route.required_capabilities)
+            || !adapter_capabilities.contains(crate::Capability::Streaming)
+            || !adapter_capabilities.supports(&route.required_capabilities)
         {
             let failure = NO_PROVIDER_FAILURE.to_owned();
             let failed = self
@@ -218,10 +213,7 @@ impl Runtime {
         let supports_delegation = route
             .available_capabilities
             .contains(crate::Capability::ToolCalls)
-            && provider
-                .adapter
-                .capabilities(&route)
-                .contains(crate::Capability::ToolCalls);
+            && adapter_capabilities.contains(crate::Capability::ToolCalls);
 
         let history = self
             .store_call(|store| store.host_conversation_history())
