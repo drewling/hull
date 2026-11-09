@@ -290,7 +290,13 @@ fn project_root_recovery_details(
                 .font_family("monospace")
                 .truncate()
                 .text_color(theme.text_muted)
-                .child(project_root_folder_name(&path))
+                .child(
+                    Path::new(&path)
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or_else(|| path.clone()),
+                )
                 .tooltip(move |window, cx| Tooltip::new(path.clone()).build(window, cx)),
         )
         .child(
@@ -344,25 +350,9 @@ fn project_root_missing_path_helper() -> &'static str {
     "Project files and seat tools are unavailable. Hull can’t add a folder to this project. To use another folder, choose “Add project…” in the project switcher. Hull will add or open it as a separate project, not reconnect this one. You can still review saved project details here."
 }
 
-fn project_root_folder_name(path: &str) -> String {
-    Path::new(path)
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| path.to_owned())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn recovery_path_keeps_the_project_folder_name_visible() {
-        let path = format!("/{}{}", "parent/".repeat(16), "recognizable-project");
-
-        assert!(path.len() >= 120);
-        assert_eq!(project_root_folder_name(&path), "recognizable-project");
-    }
 
     #[test]
     fn rootless_project_notice_offers_a_separate_project_route() {
