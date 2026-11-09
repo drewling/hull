@@ -304,14 +304,6 @@ fn append_control_event(
     Ok(empty_receipt(command_id, cursor))
 }
 
-fn parse_policy(value: &str) -> Result<DeliveryPolicy, StoreError> {
-    match value {
-        "automatic" => Ok(DeliveryPolicy::Automatic),
-        "paused" => Ok(DeliveryPolicy::Paused),
-        _ => Err(StoreError::MalformedRecord),
-    }
-}
-
 pub(super) fn timestamp_text(timestamp: Timestamp) -> String {
     timestamp
         .as_utc()
@@ -378,7 +370,14 @@ fn project_seat_view(
         usage: ViewAvailability::Available(usage),
         delivery: SeatDeliveryControl {
             desired_policy: policy
-                .map(|value| parse_policy(&value).map(ViewAvailability::Available))
+                .map(|value| {
+                    let policy = match value.as_str() {
+                        "automatic" => DeliveryPolicy::Automatic,
+                        "paused" => DeliveryPolicy::Paused,
+                        _ => return Err(StoreError::MalformedRecord),
+                    };
+                    Ok(ViewAvailability::Available(policy))
+                })
                 .transpose()?
                 .unwrap_or(ViewAvailability::Unknown),
             effective_guard: DeliveryGuardState::Unknown,
