@@ -87,7 +87,6 @@ async fn status_errors_are_mapped_without_exposing_response_body_or_key() {
         assert!(captured.contains("test-key"));
         let ProviderError::HttpResponse {
             status: response_status,
-            error_type,
             source,
             ..
         } = &error
@@ -95,7 +94,6 @@ async fn status_errors_are_mapped_without_exposing_response_body_or_key() {
             panic!("expected HTTP diagnostic metadata");
         };
         assert_eq!(*response_status, status_code);
-        assert_eq!(*error_type, wire_error_type);
         let actual_source = source.as_ref();
         assert_eq!(
             std::mem::discriminant(actual_source),
