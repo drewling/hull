@@ -92,7 +92,6 @@ fn persist_create_work(
         },
     )?;
     let receipt = CommitReceipt {
-        command_id: input.command_id,
         first_cursor: Some(first),
         last_cursor: Some(last),
         task: Some(input.task),
@@ -174,7 +173,6 @@ impl Store {
                 },
             )?;
             let receipt = CommitReceipt {
-                command_id: input.command_id,
                 first_cursor: Some(cursor),
                 last_cursor: Some(cursor),
                 task: None,
@@ -260,7 +258,6 @@ impl Store {
                 },
             )?;
             let receipt = CommitReceipt {
-                command_id: input.command_id,
                 first_cursor: Some(cursor),
                 last_cursor: Some(cursor),
                 task: None,
@@ -354,7 +351,6 @@ impl Store {
                 },
             )?;
             let receipt = CommitReceipt {
-                command_id,
                 first_cursor: Some(start),
                 last_cursor: Some(last),
                 task: Some(task),
@@ -456,7 +452,6 @@ impl Store {
                 },
             )?;
             let receipt = CommitReceipt {
-                command_id,
                 first_cursor: Some(created),
                 last_cursor: Some(pinned),
                 task: Some(task),

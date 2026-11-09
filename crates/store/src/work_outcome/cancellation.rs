@@ -188,7 +188,6 @@ fn persist_declaration(
         },
     )?;
     let receipt = CommitReceipt {
-        command_id: declaration.command_id,
         first_cursor: Some(cursor),
         last_cursor: Some(cursor),
         task: Some(declaration.task),

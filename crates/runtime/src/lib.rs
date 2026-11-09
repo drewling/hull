@@ -682,35 +682,9 @@ impl Runtime {
             | RuntimeCommand::AcceptWork { .. }) => {
                 self.submit_workflow_command(command).await.map(|_| ())
             }
-            RuntimeCommand::Generate {
-                command_id,
-                run,
-                attempt,
-                task,
-                scope,
-                owner,
-                route,
-                route_source,
-                messages,
-                max_output_tokens,
-                effort,
-            } => self
-                .generate_or_retry_interrupted(
-                    command_id,
-                    run,
-                    attempt,
-                    task,
-                    scope,
-                    owner,
-                    route,
-                    route_source,
-                    messages,
-                    max_output_tokens,
-                    effort,
-                    ToolDispatchMode::Enabled,
-                )
-                .await
-                .map(|_| ()),
+            command @ RuntimeCommand::Generate { .. } => {
+                self.submit_generate(command).await.map(|_| ())
+            }
             command @ RuntimeCommand::GenerateRoutes { .. } => {
                 self.submit_generate_routes(command).await.map(|_| ())
             }
