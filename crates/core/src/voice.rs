@@ -546,8 +546,6 @@ pub trait TranscriptionSession: Send {
     fn push(&mut self, chunk: PcmChunk) -> VoiceFuture<'_, Result<(), TranscribeError>>;
 
     fn finish(&mut self) -> VoiceFuture<'_, Result<TranscriptText, TranscribeError>>;
-
-    fn cancel(&mut self) -> VoiceFuture<'_, ()>;
 }
 
 #[cfg(test)]
