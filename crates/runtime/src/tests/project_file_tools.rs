@@ -590,6 +590,10 @@ async fn public_project_read_returns_bounded_project_content_to_next_turn() {
 }
 
 #[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "This test exercises public patch installation and undo restoration."
+)]
 async fn public_project_apply_patch_dispatch_installs_validated_files_and_undo_restores_them() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
