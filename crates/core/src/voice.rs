@@ -270,27 +270,11 @@ impl fmt::Debug for TranscriptText {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum VoiceUpdate {
-    Recording {
-        session: VoiceSessionId,
-    },
-    Transcribing {
-        session: VoiceSessionId,
-    },
-    Partial {
-        session: VoiceSessionId,
-        text: TranscriptText,
-    },
-    Draft {
-        session: VoiceSessionId,
-        target: VoiceTarget,
-        text: TranscriptText,
-        /// True when capture automatically stopped at its selected duration limit.
-        reached_duration_limit: bool,
-    },
-    Cancelled {
-        session: VoiceSessionId,
-    },
+pub struct VoiceUpdate {
+    pub target: VoiceTarget,
+    pub text: TranscriptText,
+    /// True when capture automatically stopped at its selected duration limit.
+    pub reached_duration_limit: bool,
 }
 
 /// PCM sample layout passed from an app-owned capture boundary to a transcriber.
@@ -747,9 +731,15 @@ mod tests {
 
     #[test]
     fn transcript_debug_redaction_propagates_through_updates() {
-        let update = super::VoiceUpdate::Partial {
-            session: crate::VoiceSessionId::new(),
+        let update = super::VoiceUpdate {
+            target: VoiceTarget::new_work(
+                ProjectId::new(),
+                Some(SeatId::new()),
+                VoiceTargetId::new(),
+                DraftRevision::new(0),
+            ),
             text: TranscriptText::new("do not leak this", 32).unwrap(),
+            reached_duration_limit: false,
         };
         let debug = format!("{update:?}");
         assert!(debug.contains("[REDACTED]"));
