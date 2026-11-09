@@ -333,7 +333,6 @@ fn completed_and_cancelled_runs_keep_distinct_occurrence_outcomes() {
 fn request_control(store: &Store, project: ProjectId, seat: SeatId, acquire_control: bool) {
     let request = CommandId::new();
     let holder = hull_core::ControlHolderId::new();
-    let runtime_epoch = CommandId::new();
     store
         .request_seat_control(
             request,
@@ -343,7 +342,6 @@ fn request_control(store: &Store, project: ProjectId, seat: SeatId, acquire_cont
                 expected_control_revision: 0,
                 actor: hull_core::Actor::User,
                 holder,
-                runtime_epoch,
             },
         )
         .unwrap();
@@ -358,16 +356,11 @@ fn request_control(store: &Store, project: ProjectId, seat: SeatId, acquire_cont
                     expected_control_revision: 1,
                     actor: hull_core::Actor::User,
                     holder,
-                    runtime_epoch,
-                    lease_hash: ContentHash::sha256(b"routine control test lease"),
                     runtime_quiescent: true,
                 },
             )
             .unwrap();
-        assert_eq!(
-            acquired.status.outcome,
-            hull_core::SeatControlOutcome::Acquired
-        );
+        assert_eq!(acquired.outcome, hull_core::SeatControlOutcome::Acquired);
     }
 }
 

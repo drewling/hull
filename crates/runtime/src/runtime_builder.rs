@@ -247,8 +247,6 @@ impl Runtime {
                 store_workers,
                 active: Mutex::new(HashMap::new()),
                 queued_seat_messages: Mutex::new(HashMap::new()),
-                runtime_epoch: super::CommandId::new(),
-                issued_control_leases: Mutex::new(HashMap::new()),
                 seat_control_observations: Mutex::new(HashMap::new()),
                 reservations: Mutex::new(HashSet::new()),
                 user_model_rewrites: Mutex::new(HashSet::new()),
@@ -272,10 +270,6 @@ impl Runtime {
                 wake_before_admission_hook: Mutex::new(None),
                 #[cfg(test)]
                 cli_task_created_hook: Mutex::new(None),
-                #[cfg(test)]
-                cancel_after_provider_stop_hook: Mutex::new(None),
-                #[cfg(test)]
-                generation_after_provider_stop_hook: Mutex::new(None),
             }),
         })
     }
