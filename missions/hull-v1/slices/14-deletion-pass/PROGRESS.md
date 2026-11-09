@@ -1,5 +1,7 @@
 # Progress: Slice 14 Deletion pass
 
+- [x] Store seat-start test name (ui-impl-2, 2026-11-09): renamed the retained explicit-seat selection test after standalone DeliveryPolicy removal; its assertion still protects the selected-seat return contract. [SPEC](SPEC.md).
+
 - [x] Inbox answer tooltip (design-designer, 2026-11-09): inlined the single-caller tooltip-label wrapper at the answer footer; it still uses the shared keymap-aware shortcut formatter and preserves its fallback. [Inbox spec](../../../../docs/design/screens/inbox.md) · [Slice 14 SPEC](SPEC.md).
 
 - [x] Project Home seat status (ui-impl-2, 2026-11-09): removed a one-use forwarding helper and call the shared status projection directly where Project Home counts seats. The recorded-unconfirmed-run Unknown override and shared status mapping are unchanged. [Project Home spec](../../../../docs/design/screens/project-home.md) · [Slice 14 SPEC](SPEC.md).
