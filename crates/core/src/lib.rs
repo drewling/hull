@@ -22,7 +22,7 @@ pub use away::{
     BriefingIncomplete, BriefingItem, BriefingKind, BriefingPage, BriefingPageInput,
     InvalidAwayPolicyRevision, PresenceMode, SetPresenceInput,
 };
-pub use context::{AttemptRouteSnapshot, HostRunContext, RunContext, RunScope};
+pub use context::{AttemptRouteSnapshot, HostRunContext, RunContext};
 pub use events::{
     Actor, AggregateId, AttemptState, CheckpointInvalidationReason, DecisionBlockerPin,
     DecisionSnapshot, DomainEvent, EventEnvelope, JournalScope, QueueItemCloseReason, RunState,
