@@ -721,7 +721,6 @@ impl ComposerPill {
                 Icon::new(IconName::Square).into_any_element()
             } else if self.props.sending {
                 hull_spinner_inked(HULL_SPINNER_INLINE_SIZE, theme, send_text, send_text)
-                    .into_any_element()
             } else {
                 Icon::new(IconName::ArrowUp).into_any_element()
             })
@@ -1142,13 +1141,14 @@ impl ComposerPill {
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .when(loading_notice, |this| {
-                        this.flex().items_center().gap(px(spacing::SM)).child(
-                            crate::hull_spinner::hull_spinner(
+                        this.flex()
+                            .items_center()
+                            .gap(px(spacing::SM))
+                            .child(hull_spinner(
                                 crate::theme::HULL_SPINNER_INLINE_SIZE,
                                 theme,
                                 true,
-                            ),
-                        )
+                            ))
                     })
                     .child(notice)
                     .into_any_element(),
