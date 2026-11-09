@@ -45,6 +45,7 @@ impl AppShell {
                 .usable_shell_ready_signpost
                 .finish_scheduled_frame(ready)
             {
+                #[cfg(target_os = "macos")]
                 emit_usable_shell_ready();
             }
         });
@@ -97,9 +98,6 @@ fn emit_usable_shell_ready() {
     // SAFETY: the C shim emits one fixed, identifier-free Points of Interest event.
     unsafe { hull_emit_usable_shell_ready() };
 }
-
-#[cfg(not(target_os = "macos"))]
-fn emit_usable_shell_ready() {}
 
 #[cfg(test)]
 mod tests {
