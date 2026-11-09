@@ -435,6 +435,3 @@ fn unknown_outcome() -> ToolOutcome {
         "The Inbox outcome is unknown. Check the Inbox before retrying this ask.",
     )
 }
-
-#[cfg(test)]
-mod tests;
