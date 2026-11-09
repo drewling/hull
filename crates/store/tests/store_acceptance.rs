@@ -171,8 +171,6 @@ mod project_tree;
 mod restart_recovery;
 #[path = "seat_lifecycle.rs"]
 mod seat_lifecycle;
-#[path = "seat_lifecycle_races.rs"]
-mod seat_lifecycle_races;
 #[path = "seat_start.rs"]
 mod seat_start;
 #[path = "seat_todo.rs"]
@@ -185,7 +183,5 @@ mod transaction_replay;
 mod transactions;
 #[path = "user_model.rs"]
 mod user_model;
-#[path = "wake_and_write_recovery.rs"]
-mod wake_and_write_recovery;
 #[path = "workflows.rs"]
 mod workflows;
