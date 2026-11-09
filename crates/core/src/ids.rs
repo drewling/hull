@@ -130,7 +130,7 @@ pub struct InvalidGeneration;
 impl Generation {
     pub const FIRST: Self = Self(1);
 
-    /// Creates a positive human-control lease generation.
+    /// Creates a positive generation counter.
     ///
     /// # Errors
     ///
