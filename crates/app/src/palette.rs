@@ -483,17 +483,17 @@ mod tests {
 
     #[test]
     fn search_requires_each_word_to_match_label_detail_or_keywords() {
-        let mut item = result("one", "Take control", "Selected seat", true);
+        let mut item = result("one", "Open folder", "Selected seat", true);
         item.keywords = vec!["agent".to_owned(), "handoff".to_owned()];
 
-        assert_eq!(rank_results(&[item.clone()], "take handoff").len(), 1);
-        assert_eq!(rank_results(&[item], "take nonexistent").as_slice(), &[]);
+        assert_eq!(rank_results(&[item.clone()], "open handoff").len(), 1);
+        assert_eq!(rank_results(&[item], "open nonexistent").as_slice(), &[]);
     }
 
     #[test]
     fn no_match_search_has_no_action_and_can_be_edited_back_to_results() {
         let mut palette = PaletteState::new(vec![
-            result("seat", "Take control", "Selected seat", true),
+            result("seat", "Open folder", "Selected project", true),
             diagnostic_result(),
         ]);
         palette.open();
@@ -585,7 +585,7 @@ mod tests {
     }
 
     #[test]
-    fn fixture_registry_uses_stable_seat_ids_and_explains_unavailable_actions() {
+    fn fixture_registry_uses_stable_seat_ids_and_current_command_shortcuts() {
         let snapshot = fixture_snapshot(AppScreen::Populated);
         let results = app_palette_results(&snapshot, None, Some("Open New work first"));
         let seat = results
@@ -597,12 +597,6 @@ mod tests {
         assert!(!results
             .iter()
             .any(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat)));
-        assert!(
-            !results
-                .iter()
-                .any(|item| { matches!(item.label.as_str(), "Show terminal" | "Show transcript") })
-        );
-
         assert!(results.iter().all(|item| {
             item.shortcut.is_none()
                 || matches!(

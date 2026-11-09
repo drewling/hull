@@ -525,7 +525,7 @@ fn render_profile_row(
         .child(action)
         .when_some(
             row.feedback
-                .filter(|feedback| offers_route_refresh_retry(Some(*feedback)) && !row.busy)
+                .filter(|feedback| feedback.retry_route_refresh && !row.busy)
                 .map(|_| render_route_retry_action(index, &row_id, &route_retry_focus, cx)),
             gpui::ParentElement::child,
         );
@@ -879,10 +879,6 @@ fn reconnect_completion(outcome: &ProviderReconnectOutcome) -> ActionCompletion 
         return_to_context: matches!(outcome, ProviderReconnectOutcome::SignInCompleted { .. }),
         observe_status: true,
     }
-}
-
-fn offers_route_refresh_retry(feedback: Option<ProfileFeedback>) -> bool {
-    feedback.is_some_and(|feedback| feedback.retry_route_refresh)
 }
 
 /// A saved session reads as signed in. The provider adapters renew access tokens on use,

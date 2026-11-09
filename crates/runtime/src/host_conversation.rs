@@ -62,13 +62,6 @@ struct StartedHostToolCall {
     not_requested: bool,
 }
 
-/// Result of a host-conversation submission. `admitted_new` is false for a durable replay.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct HostConversationSubmission {
-    pub turn: HostConversationTurn,
-    pub admitted_new: bool,
-}
-
 impl Runtime {
     /// Loads the host draft without selecting a project.
     ///
@@ -111,7 +104,7 @@ impl Runtime {
     ///
     /// # Errors
     /// Returns an error during shutdown or if the recovery transaction fails.
-    pub async fn recover_host_conversation_after_restart(&self) -> Result<usize, RuntimeError> {
+    pub async fn recover_host_conversation_after_restart(&self) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
         self.store_call(|store| store.recover_pending_host_conversation_turns())
             .await
@@ -149,7 +142,7 @@ impl Runtime {
         command_id: CommandId,
         text: String,
         cancellation: CancellationToken,
-    ) -> Result<HostConversationSubmission, RuntimeError> {
+    ) -> Result<HostConversationTurn, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let text_for_store = text.clone();
         let (turn, admitted_new) = self
@@ -158,26 +151,23 @@ impl Runtime {
             })
             .await?;
         if !admitted_new {
-            return Ok(HostConversationSubmission { turn, admitted_new });
+            return Ok(turn);
         }
 
-        let mut sequence = 0;
         let result = self
-            .run_admitted_host_conversation_turn(command_id, text, cancellation, &mut sequence)
+            .run_admitted_host_conversation_turn(command_id, text, cancellation)
             .await;
         match result {
             Ok(turn) => {
                 self.publish_host_conversation_update(
                     command_id,
-                    &mut sequence,
                     HostConversationStreamUpdate::TurnSettled(turn.clone()),
                 );
-                Ok(HostConversationSubmission { turn, admitted_new })
+                Ok(turn)
             }
             Err(error) => {
                 self.publish_host_conversation_update(
                     command_id,
-                    &mut sequence,
                     HostConversationStreamUpdate::ReconcileRequired,
                 );
                 Err(error)
@@ -190,7 +180,6 @@ impl Runtime {
         command_id: CommandId,
         text: String,
         cancellation: CancellationToken,
-        sequence: &mut u64,
     ) -> Result<HostConversationTurn, RuntimeError> {
         let registry = self.route_registry_snapshot()?;
         let resolved = registry.host_settings.as_ref().and_then(|settings| {
@@ -207,17 +196,12 @@ impl Runtime {
                 .await?;
             return Ok(failed);
         };
+        let adapter_capabilities = provider.adapter.capabilities(&route);
         if !route
             .available_capabilities
             .contains(crate::Capability::Streaming)
-            || !provider
-                .adapter
-                .capabilities(&route)
-                .contains(crate::Capability::Streaming)
-            || !provider
-                .adapter
-                .capabilities(&route)
-                .supports(&route.required_capabilities)
+            || !adapter_capabilities.contains(crate::Capability::Streaming)
+            || !adapter_capabilities.supports(&route.required_capabilities)
         {
             let failure = NO_PROVIDER_FAILURE.to_owned();
             let failed = self
@@ -229,10 +213,7 @@ impl Runtime {
         let supports_delegation = route
             .available_capabilities
             .contains(crate::Capability::ToolCalls)
-            && provider
-                .adapter
-                .capabilities(&route)
-                .contains(crate::Capability::ToolCalls);
+            && adapter_capabilities.contains(crate::Capability::ToolCalls);
 
         let history = self
             .store_call(|store| store.host_conversation_history())
@@ -264,15 +245,9 @@ impl Runtime {
         }) else {
             return mark_uncertain_and_load(self, command_id).await;
         };
-        let Some(response) = completed_host_response(
-            stream,
-            &cancellation,
-            self,
-            command_id,
-            sequence,
-            supports_delegation,
-        )
-        .await
+        let Some(response) =
+            completed_host_response(stream, &cancellation, self, command_id, supports_delegation)
+                .await
         else {
             return mark_uncertain_and_load(self, command_id).await;
         };
@@ -372,7 +347,6 @@ impl Runtime {
             Some(name) => {
                 let mut matches = projects
                     .into_iter()
-                    .filter(|project| project.archived_at.is_none())
                     .filter(|project| project.name.eq_ignore_ascii_case(name.trim()))
                     .collect::<Vec<_>>();
                 (matches.len() == 1).then(|| matches.pop()).flatten()
@@ -478,7 +452,6 @@ async fn completed_host_response(
     cancellation: &CancellationToken,
     runtime: &Runtime,
     command_id: CommandId,
-    sequence: &mut u64,
     supports_delegation: bool,
 ) -> Option<HostProviderResponse> {
     let mut response = String::new();
@@ -488,9 +461,7 @@ async fn completed_host_response(
         event = stream.next() => event,
     } {
         match event {
-            Ok(ProviderEvent::TextDelta(delta)) => {
-                response.push_str(&delta);
-            }
+            Ok(ProviderEvent::TextDelta(delta)) => response.push_str(&delta),
             Ok(ProviderEvent::ToolCallStarted {
                 index,
                 provider_call_id,
@@ -565,8 +536,14 @@ async fn completed_host_response(
             }
             Ok(ProviderEvent::Completed) => {
                 let completed = completed_host_provider_response(response, tool_call)?;
-                if !supports_delegation {
-                    publish_no_tool_text_response(runtime, command_id, sequence, &completed);
+                if !supports_delegation
+                    && let HostProviderResponse::Text(text) = &completed
+                    && !text.trim().is_empty()
+                {
+                    runtime.publish_host_conversation_update(
+                        command_id,
+                        HostConversationStreamUpdate::TextDelta(text.trim().to_owned()),
+                    );
                 }
                 return Some(completed);
             }
@@ -576,25 +553,6 @@ async fn completed_host_response(
         }
     }
     None
-}
-
-fn publish_no_tool_text_response(
-    runtime: &Runtime,
-    command_id: CommandId,
-    sequence: &mut u64,
-    response: &HostProviderResponse,
-) {
-    let HostProviderResponse::Text(text) = response else {
-        return;
-    };
-    let safe_text = text.trim();
-    if !safe_text.is_empty() {
-        runtime.publish_host_conversation_update(
-            command_id,
-            sequence,
-            HostConversationStreamUpdate::TextDelta(safe_text.to_owned()),
-        );
-    }
 }
 
 fn completed_host_provider_response(
@@ -675,14 +633,7 @@ async fn mark_uncertain_and_load(
     command_id: CommandId,
 ) -> Result<HostConversationTurn, RuntimeError> {
     runtime
-        .store_call(move |store| {
-            store.mark_host_conversation_turn_uncertain(command_id)?;
-            store
-                .host_conversation_history()?
-                .into_iter()
-                .find(|turn| turn.command_id == command_id)
-                .ok_or(hull_store::StoreError::InvalidTransition)
-        })
+        .store_call(move |store| store.mark_host_conversation_turn_uncertain(command_id))
         .await
 }
 

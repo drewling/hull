@@ -1,20 +1,7 @@
 use super::*;
 use crate::seat_view::SeatViewTarget;
 use gpui::SystemNotification;
-use hull_core::{EventCursor, ViewAvailability};
-
-fn run_terminal_event(event: &hull_core::DomainEvent) -> bool {
-    matches!(
-        event,
-        hull_core::DomainEvent::RunTransitioned {
-            state: hull_core::RunState::Completed
-                | hull_core::RunState::Cancelled
-                | hull_core::RunState::Failed
-                | hull_core::RunState::Uncertain,
-            ..
-        }
-    )
-}
+use hull_core::{DomainEvent, EventCursor, RunState, ViewAvailability};
 
 struct ProjectEventProjection<'a> {
     project: ProjectId,
@@ -162,15 +149,6 @@ fn project_event_changes_mission_usage(
             _ => false,
         }
     })
-}
-
-fn project_event_selection_is_current(
-    current_project: Option<ProjectId>,
-    current_generation: u64,
-    event_project: ProjectId,
-    event_generation: u64,
-) -> bool {
-    current_project == Some(event_project) && current_generation == event_generation
 }
 
 fn home_projection_covers_page(
@@ -519,12 +497,9 @@ impl AppShell {
             page,
         } = projection;
         let current_project = self.runtime_data.as_ref().map(RuntimeProjectData::project);
-        if !project_event_selection_is_current(
-            current_project,
-            self.project_event_generation,
-            *project,
-            *generation,
-        ) || snapshot.project != *project
+        if current_project != Some(*project)
+            || self.project_event_generation != *generation
+            || snapshot.project != *project
             || snapshot.cursor < page.next_cursor
             || snapshot.seats.iter().any(|seat| seat.project != *project)
         {
@@ -560,11 +535,18 @@ impl AppShell {
         self.refresh_inbox_for_project_events(*project, &page.events, window, cx);
 
         self.refresh_model_pickers(&page.events, cx);
-        if page
-            .events
-            .iter()
-            .any(|envelope| run_terminal_event(&envelope.event))
-            && let Some(view) = &self.routines_view
+        if page.events.iter().any(|envelope| {
+            matches!(
+                &envelope.event,
+                DomainEvent::RunTransitioned {
+                    state: RunState::Completed
+                        | RunState::Cancelled
+                        | RunState::Failed
+                        | RunState::Uncertain,
+                    ..
+                }
+            )
+        }) && let Some(view) = &self.routines_view
         {
             view.update(cx, |view, cx| {
                 view.refresh_after_run_terminal_event(*project, cx);

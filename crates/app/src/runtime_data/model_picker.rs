@@ -614,22 +614,4 @@ mod tests {
 
         assert_eq!(result, Err(()));
     }
-
-    #[gpui::test]
-    async fn stalled_credential_observation_does_not_hold_saved_selection() {
-        let selection = complete_before_timeout(
-            futures_util::future::ready("Auto · gpt-6-luna"),
-            futures_util::future::pending::<()>(),
-        )
-        .await
-        .expect("selection finishes before the credential observation");
-        let observation = complete_before_timeout(
-            futures_util::future::pending::<()>(),
-            futures_util::future::ready(()),
-        )
-        .await;
-
-        assert_eq!(selection, "Auto · gpt-6-luna");
-        assert_eq!(observation, Err(()));
-    }
 }

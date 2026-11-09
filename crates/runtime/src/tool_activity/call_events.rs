@@ -9,7 +9,7 @@ pub(super) const TOOL_CALL_EVENT_CAPACITY: usize = 128;
 pub enum ToolCallActivityStage {
     /// The complete assistant tool call was persisted, but dispatch was not yet admitted.
     Proposed,
-    /// Store admitted dispatch under the current owner fence. This does not prove remote execution.
+    /// Store admitted dispatch for the recorded seat. This does not prove remote execution.
     DispatchAdmitted,
     /// Store admission was attempted but its result was ambiguous. This does not prove dispatch.
     AdmissionUncertain,
