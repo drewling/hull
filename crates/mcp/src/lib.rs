@@ -20,7 +20,7 @@ use hull_core::{
 };
 use rmcp::{
     ClientLifecycleMode, ClientServiceExt, RoleClient,
-    model::{CallToolRequestParams, ProtocolVersion, Tool as RemoteTool},
+    model::{CallToolRequestParams, ProtocolVersion},
     service::RunningService,
     transport::{StreamableHttpClientTransport, TokioChildProcess, TransportAdapterIdentity},
 };
@@ -437,7 +437,26 @@ impl McpSession {
         };
         let mut schemas = tools
             .into_iter()
-            .map(to_tool_schema)
+            .map(|tool| {
+                let schema = serde_json::to_value(tool.input_schema).map_err(|source| {
+                    McpError::caused(
+                        McpError::Discovery("MCP tool schema serialization failed".into()),
+                        source,
+                    )
+                })?;
+                let bytes = serde_json::to_vec(&schema).map_err(|source| {
+                    McpError::caused(
+                        McpError::Discovery("MCP tool schema serialization failed".into()),
+                        source,
+                    )
+                })?;
+                Ok(ToolSchema {
+                    name: tool.name.into_owned(),
+                    version: 1,
+                    schema_hash: ContentHash::sha256(&bytes),
+                    schema,
+                })
+            })
             .collect::<Result<Vec<_>, _>>()?;
         schemas.sort_by(|left, right| left.name.cmp(&right.name));
         if let Some(duplicate) = schemas.windows(2).find(|pair| pair[0].name == pair[1].name) {
@@ -635,27 +654,6 @@ impl McpSession {
                 )
             })
     }
-}
-
-fn to_tool_schema(tool: RemoteTool) -> Result<ToolSchema, McpError> {
-    let schema = serde_json::to_value(tool.input_schema).map_err(|source| {
-        McpError::caused(
-            McpError::Discovery("MCP tool schema serialization failed".into()),
-            source,
-        )
-    })?;
-    let bytes = serde_json::to_vec(&schema).map_err(|source| {
-        McpError::caused(
-            McpError::Discovery("MCP tool schema serialization failed".into()),
-            source,
-        )
-    })?;
-    Ok(ToolSchema {
-        name: tool.name.into_owned(),
-        version: 1,
-        schema_hash: ContentHash::sha256(&bytes),
-        schema,
-    })
 }
 
 #[cfg(test)]
