@@ -155,7 +155,7 @@ fn ipv6_in_prefix(address: u128, network: u128, prefix: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{AddressClass, TargetError, TargetScope, classify_address};
-    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
     #[test]
     fn classifies_special_and_mapped_addresses() {

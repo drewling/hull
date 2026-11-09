@@ -3,7 +3,7 @@ use super::{
 };
 use std::{
     future::Future,
-    net::{IpAddr, Ipv4Addr, SocketAddr},
+    net::{Ipv4Addr, SocketAddr},
     pin::Pin,
     sync::{
         Mutex,
