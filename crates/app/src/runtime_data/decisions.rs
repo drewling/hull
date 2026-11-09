@@ -331,7 +331,7 @@ pub(super) mod tests {
         let seat = SeatId::new();
         let task = TaskId::new();
         let item = QueueItemId::new();
-        let (mut snapshot, mut answer) = crate::decisions::tests::fixture();
+        let (mut snapshot, mut answer) = crate::decisions::test_support::fixture();
         let setup = data.executor.spawn(async move {
             runtime
                 .submit(RuntimeCommand::CreateSeat {
@@ -613,7 +613,7 @@ pub(super) mod tests {
             .len(),
             0
         );
-        let (_, input) = crate::decisions::tests::fixture();
+        let (_, input) = crate::decisions::test_support::fixture();
         assert!(matches!(
             block_on_without_tokio(data.answer_decision(input.clone())),
             Err(AnswerSubmissionError::Rejected(

@@ -3,7 +3,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use super::{StoreError, parse_id};
+use super::StoreError;
 
 pub(super) fn replay_receipt<T: DeserializeOwned>(
     connection: &Connection,
@@ -24,14 +24,9 @@ pub(super) fn replay_receipt<T: DeserializeOwned>(
 
 pub(super) fn save_receipt<T: Serialize>(
     transaction: &Transaction<'_>,
+    command_id: CommandId,
     receipt: &T,
 ) -> Result<(), StoreError> {
-    let value = serde_json::to_value(receipt)?;
-    let command = value
-        .get("command_id")
-        .and_then(serde_json::Value::as_str)
-        .ok_or(StoreError::MalformedRecord)?;
-    let command_id: CommandId = parse_id(command)?;
     transaction.execute(
         "INSERT INTO receipts(command_id,receipt_json) VALUES(?1,?2)",
         params![command_id.to_string(), serde_json::to_string(receipt)?],

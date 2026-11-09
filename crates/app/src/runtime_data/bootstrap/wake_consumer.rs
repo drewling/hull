@@ -19,7 +19,6 @@ struct ScanReport {
     dispatched: usize,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ScanOutcome {
     Complete,
     Stopping,

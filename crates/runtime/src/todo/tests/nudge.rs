@@ -288,7 +288,6 @@ async fn held_human_control_prevents_an_open_todo_nudge_dispatch() {
         hull_core::Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(300));
     runtime
         .set_human_control_lease(
-            CommandId::new(),
             project,
             seat,
             0,

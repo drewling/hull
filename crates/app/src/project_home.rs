@@ -519,7 +519,7 @@ impl ProjectHomeModel {
     }
 
     pub(crate) fn finish_root_recovery(&mut self, outcome: ProjectRootRecoveryOutcome) {
-        if outcome == ProjectRootRecoveryOutcome::Recovered {
+        if matches!(outcome, ProjectRootRecoveryOutcome::Recovered) {
             self.root_recovery_issue = None;
             self.root_recovery_path = None;
         }

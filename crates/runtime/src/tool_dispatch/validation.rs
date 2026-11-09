@@ -108,9 +108,6 @@ pub(super) fn validate_tool_backend(
             Err(RuntimeError::InvalidToolArguments)
         };
     }
-    if matches!(backend, ToolBackend::ProjectShell) {
-        return validate_project_shell_arguments(call.arguments());
-    }
     if let ToolBackend::ProjectApplyPatch { project, root } = backend {
         return if context.scope.project() == *project
             && root.is_dir()
@@ -127,7 +124,7 @@ pub(super) fn validate_tool_backend(
     }
     let (project, is_write) = match backend {
         ToolBackend::Host(_) | ToolBackend::Skill { .. } => return Ok(()),
-        ToolBackend::ProjectShell => return Err(RuntimeError::InvalidToolArguments),
+        ToolBackend::ProjectShell => return validate_project_shell_arguments(call.arguments()),
         ToolBackend::Mcp { project, .. } => {
             return if context.scope.project() == *project {
                 Ok(())

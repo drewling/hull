@@ -61,10 +61,10 @@ fn focused_row_enter_shows_approval_confirmation_before_submission(
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.load_task = None;
-            let (mut snapshot, _) = crate::decisions::tests::fixture();
+            let (mut snapshot, _) = crate::decisions::test_support::fixture();
             snapshot.request.scope =
                 hull_core::Scope::new(project, None, None).expect("project scope");
-            let (mut other, _) = crate::decisions::tests::fixture();
+            let (mut other, _) = crate::decisions::test_support::fixture();
             other.request.scope = snapshot.request.scope;
             other.request.question = "Another pending question".into();
             snapshot.request.question_kind = DecisionQuestionKind::ApproveAction;
@@ -283,7 +283,7 @@ fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
     let (decision, option) = window.update(|window, cx| {
         let decision = view.update(cx, |view, cx| {
             view.load_task = None;
-            let (mut snapshot, _) = crate::decisions::tests::fixture();
+            let (mut snapshot, _) = crate::decisions::test_support::fixture();
             snapshot.request.response_options.truncate(1);
             snapshot.request.scope =
                 hull_core::Scope::new(project, None, None).expect("project scope");
