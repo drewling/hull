@@ -122,7 +122,6 @@ impl Store {
                 last_cursor = Some(cursor);
             }
             let receipt = CommitReceipt {
-                command_id,
                 first_cursor,
                 last_cursor,
                 task: Some(task),
@@ -165,7 +164,6 @@ impl Store {
             )?;
             increment_work_revision(&transaction, task, expected_work_revision)?;
             let receipt = CommitReceipt {
-                command_id,
                 first_cursor: Some(cursor),
                 last_cursor: Some(cursor),
                 task: Some(task),
@@ -242,7 +240,6 @@ impl Store {
             )?;
             first_cursor.get_or_insert(close_cursor);
             let receipt = CommitReceipt {
-                command_id,
                 first_cursor,
                 last_cursor: Some(close_cursor),
                 task: Some(task),
@@ -345,7 +342,6 @@ impl Store {
                 },
             )?;
             let receipt = CommitReceipt {
-                command_id,
                 first_cursor: Some(cursor),
                 last_cursor: Some(cursor),
                 task: Some(task),
@@ -460,7 +456,6 @@ impl Store {
                 },
             )?;
             let receipt = CommitReceipt {
-                command_id,
                 first_cursor: Some(cursor),
                 last_cursor: Some(cursor),
                 task: Some(task),
@@ -549,7 +544,6 @@ impl Store {
                 },
             )?;
             let receipt = CommitReceipt {
-                command_id,
                 first_cursor: Some(cursor),
                 last_cursor: Some(cursor),
                 task: Some(task),
