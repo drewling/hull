@@ -135,8 +135,7 @@ pub use seat_model::SeatModelAdmission;
 pub use seat_turn::SeatTurnLimit;
 pub use seat_view::{
     AcquireSeatControlInput, AcquireSeatControlResult, EnsureNativeSeatInput,
-    EnsureNativeSeatReceipt, ReleaseSeatControlInput, RequestSeatControlInput, SeatControlStatus,
-    SeatTranscriptRunSource,
+    ReleaseSeatControlInput, RequestSeatControlInput, SeatControlStatus, SeatTranscriptRunSource,
 };
 use seat_view::{timestamp_text, validate_project_seat};
 pub use seat_working_directory::SetSeatWorkingDirectoryForRunInput;

@@ -5,7 +5,7 @@ use hull_core::{
 };
 use hull_store::{
     AcquireSeatControlInput, EnsureNativeSeatInput as StoreEnsureNativeSeatInput,
-    EnsureNativeSeatReceipt, ReleaseSeatControlInput, RequestSeatControlInput, SeatControlStatus,
+    ReleaseSeatControlInput, RequestSeatControlInput, SeatControlStatus,
 };
 use std::collections::HashSet;
 
@@ -415,8 +415,8 @@ impl Runtime {
     /// Reuses an eligible seat or ensures one native assistant for a Start request.
     ///
     /// Callers must preflight the configured route and sign-in state before invoking this method.
-    /// Store returns the chosen seat and whether it was created. Seat eligibility and project
-    /// state are read atomically in the same transaction that selects or provisions the seat.
+    /// Seat eligibility and project state are read atomically in the same transaction that selects
+    /// or provisions the seat.
     ///
     /// # Errors
     /// Returns an error when the authoritative roster is unavailable, no seat is safely eligible,
@@ -424,7 +424,7 @@ impl Runtime {
     pub async fn ensure_native_seat_for_start(
         &self,
         input: EnsureNativeSeatForStart,
-    ) -> Result<EnsureNativeSeatReceipt, RuntimeError> {
+    ) -> Result<SeatId, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let store_input = StoreEnsureNativeSeatInput {
             command_id: input.request_id,

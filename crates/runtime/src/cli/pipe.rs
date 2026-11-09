@@ -87,7 +87,7 @@ pub async fn run_pipe_prompt(
             "send needs a default route source in provider-routes.json or --source FILE".into(),
         ));
     }
-    let receipt = runtime
+    let seat = runtime
         .ensure_native_seat_for_start(crate::EnsureNativeSeatForStart {
             request_id: CommandId::new(),
             project,
@@ -95,7 +95,6 @@ pub async fn run_pipe_prompt(
             explicitly_selected_seat: None,
         })
         .await?;
-    let seat = receipt.seat;
     let before_usage = pipe_seat_usage(runtime, project, seat).await?;
     let submitted = Box::pin(send(
         runtime,
