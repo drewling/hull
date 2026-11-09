@@ -205,7 +205,16 @@ fn controls_noop_changes_do_not_advance_state_or_events() {
         expected_state: ModelStateRevision::new(0),
         controls: LearningControls::new(true, true),
     };
-    let enabled = fixture.store.set_learning_controls(enable.clone()).unwrap();
+    let before_enable = fixture
+        .store
+        .user_model_snapshot(fixture.model, fixture.scope.clone())
+        .unwrap();
+    fixture.store.set_learning_controls(enable.clone()).unwrap();
+    let after_enable = fixture
+        .store
+        .user_model_snapshot(fixture.model, fixture.scope.clone())
+        .unwrap();
+    assert!(after_enable.event_cursor > before_enable.event_cursor);
 
     let no_op = SetLearningControlsInput {
         command_id: CommandId::new(),
@@ -215,14 +224,13 @@ fn controls_noop_changes_do_not_advance_state_or_events() {
         expected_state: ModelStateRevision::new(1),
         controls: LearningControls::new(true, true),
     };
-    let no_op_receipt = fixture.store.set_learning_controls(no_op.clone()).unwrap();
-    assert!(no_op_receipt.first_cursor.is_none());
+    fixture.store.set_learning_controls(no_op.clone()).unwrap();
     let after_no_op = fixture
         .store
         .user_model_snapshot(fixture.model, fixture.scope.clone())
         .unwrap();
     assert_eq!(after_no_op.state_revision, ModelStateRevision::new(1));
-    assert_eq!(after_no_op.event_cursor, enabled.last_cursor.unwrap());
+    assert_eq!(after_no_op.event_cursor, after_enable.event_cursor);
 
     let disable = SetLearningControlsInput {
         command_id: CommandId::new(),
