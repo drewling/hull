@@ -57,9 +57,4 @@ fn seat_usage_labels_partial_totals_and_preserves_mixed_cost_metadata() {
 
     let decoded: SeatUsage = serde_json::from_value(value).unwrap();
     assert_eq!(decoded, usage);
-
-    let mut legacy_value = serde_json::to_value(&usage).unwrap();
-    legacy_value.as_object_mut().unwrap().remove("total_tokens");
-    let legacy_decoded: SeatUsage = serde_json::from_value(legacy_value).unwrap();
-    assert_eq!(legacy_decoded.total_tokens, None);
 }

@@ -80,7 +80,7 @@ pub struct SeatUsage {
     pub token_coverage: UsageCoverage,
     pub tokens: Option<TokenUsage>,
     /// Provider-aware input-plus-output total, or `None` when the total is ambiguous.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub total_tokens: Option<u64>,
     pub cost_coverage: UsageCoverage,
     pub costs: Vec<CostAmount>,
