@@ -1,10 +1,10 @@
 //! Seat-send requests and slash-command message expansion for the CLI.
 
 use super::{
-    AttemptId, CliError, CommandId, ContentBlock, ContentHash, DeliveryPolicy, Message, MessageId,
-    Path, PathBuf, ProjectId, ProjectRelativePath, ProviderEffort, ProviderRequestDefaults,
-    ROSTER_LIMIT, Role, RunId, Runtime, RuntimeCommand, Scope, SeatId, SeatModelRoute,
-    SeatModelTarget, SourceRevision, TaskId, Timestamp, ViewAvailability, parse_id, undo,
+    AttemptId, CliError, CommandId, ContentBlock, ContentHash, Message, MessageId, Path, PathBuf,
+    ProjectId, ProjectRelativePath, ProviderEffort, ProviderRequestDefaults, ROSTER_LIMIT, Role,
+    RunId, Runtime, RuntimeCommand, Scope, SeatId, SeatModelRoute, SeatModelTarget, SourceRevision,
+    TaskId, Timestamp, parse_id, undo,
 };
 use serde_json::{Value, json};
 use std::{env, fs};
@@ -71,7 +71,7 @@ pub(super) async fn send(
             .await?;
     }
     let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
-    let seat = snapshot
+    snapshot
         .seats
         .iter()
         .find(|seat| seat.seat == seat_id)
@@ -81,19 +81,11 @@ pub(super) async fn send(
         .human_control_lease(project, seat_id, now)
         .await?
         .is_some();
-    let blocked_reason = if human_control {
-        Some("human control is active")
-    } else {
-        match seat.delivery.desired_policy {
-            ViewAvailability::Available(DeliveryPolicy::Paused) => Some("delivery is paused"),
-            ViewAvailability::Available(DeliveryPolicy::Automatic) => None,
-            _ => Some("seat delivery state is unknown"),
-        }
-    };
+    let blocked_reason = human_control.then_some("human control is active");
     let command = CommandId::new();
     if compact.is_some() && blocked_reason.is_some() {
         return Err(CliError(
-            "Cannot compact while delivery is paused or human control is active.".into(),
+            "Cannot compact while human control is active.".into(),
         ));
     }
     if let Some(reason) = blocked_reason {

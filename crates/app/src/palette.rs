@@ -657,8 +657,6 @@ mod tests {
             PaletteCommandId::NextSeatNeedingYou,
             PaletteCommandId::FocusSeatList,
             PaletteCommandId::OpenSelectedSeat,
-            PaletteCommandId::PauseDelivery,
-            PaletteCommandId::ResumeDelivery,
             PaletteCommandId::StopWork,
         ] {
             let item = results

@@ -1,8 +1,8 @@
 use crate::{
     ArtifactRef, AttemptId, AwayPolicyEvent, CommandId, ControlHolderId, DecisionAnswer,
-    DecisionId, DecisionRequest, DeliveryPolicy, EffectId, EventCursor, EventId, Message,
-    ProjectId, ProjectRelativePath, QueueItemId, RoutineDefinition, RoutineId, RoutineRevision,
-    RunId, Scope, SeatId, TaskId, Timestamp, TodoPlan, ToolActivityCategory, ToolCallId,
+    DecisionId, DecisionRequest, EffectId, EventCursor, EventId, Message, ProjectId,
+    ProjectRelativePath, QueueItemId, RoutineDefinition, RoutineId, RoutineRevision, RunId, Scope,
+    SeatId, TaskId, Timestamp, TodoPlan, ToolActivityCategory, ToolCallId,
     ToolCallNoDispatchOutcome, UserModelChange, UserModelId,
 };
 use serde::de::{MapAccess, Visitor};
@@ -266,11 +266,6 @@ pub enum DomainEvent {
         seat: SeatId,
         revision: u64,
         path: Option<ProjectRelativePath>,
-    },
-    SeatDeliveryPolicyChanged {
-        seat: SeatId,
-        policy: DeliveryPolicy,
-        control_revision: u64,
     },
     SeatControlChanged {
         seat: SeatId,

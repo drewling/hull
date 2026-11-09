@@ -1,8 +1,7 @@
 use hull_core::{
-    Actor, CommandId, ContentBlock, ContentHash, ControlHolderId, DeliveryGuardState,
-    DeliveryPolicy, EventCursor, ExecutionState, Message, ProjectId, QuiescenceState, Role, RunId,
-    SeatControlOutcome, SeatId, SeatViewSnapshot, TaskId, Timestamp, TranscriptCursor,
-    TranscriptPage, ViewAvailability,
+    Actor, CommandId, ContentBlock, ContentHash, ControlHolderId, DeliveryGuardState, EventCursor,
+    ExecutionState, Message, ProjectId, QuiescenceState, Role, RunId, SeatControlOutcome, SeatId,
+    SeatViewSnapshot, TaskId, Timestamp, TranscriptCursor, TranscriptPage, ViewAvailability,
 };
 use hull_store::{
     AcquireSeatControlInput, EnsureNativeSeatInput as StoreEnsureNativeSeatInput,
@@ -606,45 +605,6 @@ impl Runtime {
             }
         }
         Ok(snapshot)
-    }
-
-    /// Changes the desired delivery policy using the caller's control revision. This is a durable
-    /// preference, not proof that the effective runtime guard changed.
-    ///
-    /// # Errors
-    /// Returns a Store error if membership, revision, or command validation fails.
-    pub async fn set_seat_delivery_policy(
-        &self,
-        command_id: CommandId,
-        project: ProjectId,
-        seat: SeatId,
-        expected_control_revision: u64,
-        policy: DeliveryPolicy,
-    ) -> Result<(), RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| {
-            store.set_seat_delivery_policy(
-                command_id,
-                project,
-                seat,
-                expected_control_revision,
-                policy,
-            )
-        })
-        .await?;
-        self.observe_control(
-            project,
-            seat,
-            expected_control_revision + 1,
-            match policy {
-                DeliveryPolicy::Paused => DeliveryGuardState::Protected,
-                DeliveryPolicy::Automatic => DeliveryGuardState::Open,
-            },
-            ExecutionState::Unknown,
-            QuiescenceState::Unknown,
-            None,
-        )?;
-        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
