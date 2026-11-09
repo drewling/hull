@@ -41,7 +41,7 @@ impl AuthProvider {
     ///
     /// # Errors
     /// Returns `UnsupportedProvider` for all other names.
-    pub fn parse(value: &str) -> Result<Self, AuthError> {
+    fn parse(value: &str) -> Result<Self, AuthError> {
         match value {
             "openai" => Ok(Self::OpenAi),
             "anthropic" => Ok(Self::Anthropic),
@@ -55,13 +55,6 @@ impl AuthProvider {
             Self::Anthropic => "anthropic",
         }
     }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AuthStatus {
-    pub provider: AuthProvider,
-    pub signed_in: bool,
-    pub expires_at_unix_seconds: Option<u64>,
 }
 
 /// Safe outcome of inspecting one configured OAuth route's local credential state.
@@ -589,42 +582,6 @@ pub async fn login(
         &credential,
     )
     .await
-}
-
-/// Read local session expiry without refreshing or printing account/token data.
-///
-/// # Errors
-/// Returns a redacted error for Keychain, provider, profile, or metadata failures.
-pub async fn status(
-    data_dir: &Path,
-    provider: AuthProvider,
-    route_profile: &str,
-) -> Result<AuthStatus, AuthError> {
-    let credential = credential_for_async(data_dir, provider, route_profile).await?;
-    let expires_at_unix_seconds = match (provider, credential.as_ref()) {
-        (AuthProvider::OpenAi, Some(reference)) => Some(
-            OpenAiSiwcSessionManager::new_with_lock_root(data_dir.join("oauth-refresh-locks"))
-                .map_err(|_| AuthError::Provider)?
-                .session_expires_at(reference)
-                .await
-                .map_err(|_| AuthError::Provider)?,
-        )
-        .flatten(),
-        (AuthProvider::Anthropic, Some(reference)) => Some(
-            AnthropicOAuthSessionManager::new_with_lock_root(data_dir.join("oauth-refresh-locks"))
-                .map_err(|_| AuthError::Provider)?
-                .session_expires_at(reference)
-                .await
-                .map_err(|_| AuthError::Provider)?,
-        )
-        .flatten(),
-        (_, None) => None,
-    };
-    Ok(AuthStatus {
-        provider,
-        signed_in: expires_at_unix_seconds.is_some(),
-        expires_at_unix_seconds,
-    })
 }
 
 /// Observe local credential state for one explicitly identified OAuth route.

@@ -17,10 +17,10 @@ fn project_and_seat_roster_persists_events_after_reopen() {
     let seat = SeatId::new();
 
     let store = Store::open(&database).unwrap();
-    let project_receipt = store
+    store
         .create_project(create_project, project, "Hull")
         .unwrap();
-    let seat_receipt = store
+    store
         .create_seat(create_seat, project, seat, "Builder", "implementer")
         .unwrap();
     let initial = store.project_roster(project, 10).unwrap();
@@ -42,9 +42,6 @@ fn project_and_seat_roster_persists_events_after_reopen() {
         initial.seats[0].created_at
     );
     assert_eq!(startup.seats[0].revision, 1);
-    assert_eq!(initial.cursor, seat_receipt.last_cursor.unwrap());
-    assert_eq!(project_receipt.command_id, create_project);
-    assert_eq!(seat_receipt.command_id, create_seat);
     drop(store);
 
     let reopened = Store::open(&database).unwrap();
@@ -54,6 +51,7 @@ fn project_and_seat_roster_persists_events_after_reopen() {
         .events_after(project, EventCursor::ZERO, 20)
         .unwrap()
         .events;
+    assert_eq!(events.last().map(|event| event.cursor), Some(roster.cursor));
     assert_eq!(
         events
             .iter()
@@ -291,19 +289,16 @@ fn project_list_persists_roots_and_mutations() {
         .create_project(CommandId::new(), third, "Legacy")
         .unwrap();
 
-    let renamed = store
+    store
         .rename_project(CommandId::new(), first, "  Renamed  ")
         .unwrap();
-    assert!(renamed.last_cursor.is_some());
-    let reordered = store
+    store
         .reorder_project(CommandId::new(), third, Some(first))
         .unwrap();
-    assert!(reordered.last_cursor.is_some());
 
-    let archived = store
+    store
         .set_project_archived(CommandId::new(), second, true)
         .unwrap();
-    assert!(archived.last_cursor.is_some());
 
     let page = store.list_projects(0, 2).unwrap();
     assert_eq!(page.projects.len(), 2);

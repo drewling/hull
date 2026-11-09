@@ -4,7 +4,7 @@
 use super::RuntimeTestGate;
 use super::{
     ActiveRun, CommandId, CommitReceipt, RunId, RunState, Runtime, RuntimeError, RuntimeInner,
-    ShutdownMode, ShutdownReport, close_mcp_sessions,
+    ShutdownMode, close_mcp_sessions,
 };
 use hull_store::HostConversationTurn;
 #[cfg(test)]
@@ -89,7 +89,7 @@ impl Runtime {
     ///
     /// Returns a Store or blocking-worker error if cancellation persistence or active-run
     /// bookkeeping fails, or an MCP shutdown error if a session cannot close.
-    pub async fn shutdown(&self, mode: ShutdownMode) -> Result<ShutdownReport, RuntimeError> {
+    pub async fn shutdown(&self, mode: ShutdownMode) -> Result<(), RuntimeError> {
         {
             let _admission = self
                 .inner
@@ -101,7 +101,6 @@ impl Runtime {
         #[cfg(target_os = "macos")]
         self.inner.voice.cancel_active().await;
         self.stop_routine_scheduler().await?;
-        let mut cancelled = 0;
         loop {
             let changed = self.inner.changed.notified();
             tokio::pin!(changed);
@@ -144,7 +143,6 @@ impl Runtime {
                         self.wait_for_store_calls().await;
                         return Err(error);
                     }
-                    cancelled += 1;
                 }
             }
 
@@ -167,12 +165,6 @@ impl Runtime {
             }
             changed.await;
         }
-        let still_running = self
-            .inner
-            .active
-            .lock()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?
-            .len();
         self.wait_for_store_calls().await;
         self.inner.shell_tasks.shutdown().await;
         self.close_host_mcp_sessions().await?;
@@ -183,10 +175,7 @@ impl Runtime {
             .map_err(|_| RuntimeError::StoreWorkerFailed)?
             .take();
         drop(store);
-        Ok(ShutdownReport {
-            cancelled,
-            still_running,
-        })
+        Ok(())
     }
 
     async fn close_host_mcp_sessions(&self) -> Result<(), RuntimeError> {
