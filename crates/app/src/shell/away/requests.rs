@@ -202,7 +202,6 @@ impl AppShell {
                         shell.away.interval = None;
                         shell.away.context = None;
                         shell.away.items.clear();
-                        shell.away.briefing_incomplete = None;
                         shell.away.clear_return_intent();
                     }
                     Err(_error) => {
@@ -233,15 +232,14 @@ impl AppShell {
         cx.spawn(async move |_, cx| {
             let result = match context {
                 Some(context) => data
-                    .load_away_briefing_page(context, interval)
+                    .load_away_briefing(context, interval)
                     .await
-                    .map(|page| (None, page)),
+                    .map(|briefing| (None, briefing)),
                 None => match data.load_away_decision_context().await {
                     Ok(context) => {
-                        let page_result = data
-                            .load_away_briefing_page(context.clone(), interval)
-                            .await;
-                        page_result.map(|page| (Some(context), page))
+                        let briefing_result =
+                            data.load_away_briefing(context.clone(), interval).await;
+                        briefing_result.map(|briefing| (Some(context), briefing))
                     }
                     Err(error) => Err(error),
                 },
@@ -259,19 +257,17 @@ impl AppShell {
                 {
                     return;
                 }
-                shell.away.page_loading = false;
+                shell.away.briefing_loading = false;
                 match result {
-                    Ok((context, page)) => {
-                        let snapshot = (page.interval, page.high_water);
-                        let has_activity = !page.items.is_empty() || page.incomplete.is_some();
-                        let incomplete = page.incomplete;
+                    Ok((context, briefing)) => {
+                        let snapshot = (briefing.interval, briefing.high_water);
+                        let has_activity = !briefing.items.is_empty();
                         if let Some(context) = context {
                             shell.away.context = Some(context);
                         }
                         shell.away.items.clear();
                         shell.away.snapshot_high_water = Some(snapshot);
-                        shell.away.items.extend(page.items);
-                        shell.away.briefing_incomplete = incomplete;
+                        shell.away.items.extend(briefing.items);
                         shell.away.briefing_error = None;
                         if shell
                             .away
@@ -282,7 +278,7 @@ impl AppShell {
                     }
                     Err(_error) => {
                         shell.away.clear_return_intent();
-                        tracing::warn!("could not load Away briefing page");
+                        tracing::warn!("could not load Away briefing");
                         shell.away.briefing_error = Some(BRIEFING_LOAD_ERROR.to_owned());
                     }
                 }

@@ -70,7 +70,7 @@ pub(crate) fn start_attempt_direct_in_transaction(
     if retrying_interrupted_run {
         restart_interrupted_run(transaction, command_id, run, &context, project, owner)?;
     }
-    insert_running_attempt_for_seat(transaction, run, attempt, route, owner, None)?;
+    insert_running_attempt_for_seat(transaction, run, attempt, route, owner)?;
     let pinned = transaction.execute(
         "UPDATE runs SET current_attempt_id=?2 WHERE id=?1 AND state='running'",
         params![run.to_string(), attempt.to_string()],
@@ -93,80 +93,6 @@ pub(crate) fn start_attempt_direct_in_transaction(
         },
     )?;
     Ok(())
-}
-
-pub(crate) fn start_attempt_in_transaction(
-    transaction: &rusqlite::Transaction<'_>,
-    command_id: CommandId,
-    run: RunId,
-    attempt: AttemptId,
-    route: &AttemptRouteSnapshot,
-    admission: AttemptAdmission,
-) -> Result<(CommitReceipt, RunContext), StoreError> {
-    let AttemptAdmission {
-        owner,
-        initial_dispatch_certainty,
-    } = admission;
-    let (project, retrying_interrupted_run) =
-        validate_run_owner_for_attempt_start(transaction, run, owner)?;
-    seat_view::ensure_automatic_admission(transaction, project, owner, Timestamp::now())?;
-    let context = load_run_context(transaction, run)?;
-    let task = context.task;
-    if !is_queue_less_execution_task(transaction, task)? {
-        validate_unblocked_pending_obligation(transaction, task, owner)?;
-    }
-    if !context.sources.contains(&route.source_revision) {
-        return Err(StoreError::UnpinnedRouteRevision);
-    }
-    ensure_attempt_start_available(transaction, run, attempt)?;
-    let mut first_cursor = None;
-    if retrying_interrupted_run {
-        first_cursor = Some(restart_interrupted_run(
-            transaction,
-            command_id,
-            run,
-            &context,
-            project,
-            owner,
-        )?);
-    }
-    insert_running_attempt(
-        transaction,
-        run,
-        attempt,
-        route,
-        owner,
-        initial_dispatch_certainty,
-    )?;
-    let pinned = transaction.execute(
-        "UPDATE runs SET current_attempt_id=?2 WHERE id=?1 AND state='running'",
-        params![run.to_string(), attempt.to_string()],
-    )?;
-    if pinned != 1 {
-        return Err(StoreError::InvalidTransition);
-    }
-    let cursor = append_event(
-        transaction,
-        &context.scope,
-        AggregateId::Attempt(attempt),
-        1,
-        command_id,
-        Actor::Seat(owner),
-        DomainEvent::AttemptTransitioned {
-            run,
-            attempt,
-            state: AttemptState::Running,
-            failure_detail: None,
-        },
-    )?;
-    let receipt = CommitReceipt {
-        command_id,
-        first_cursor: Some(first_cursor.unwrap_or(cursor)),
-        last_cursor: Some(cursor),
-        task: Some(context.task),
-        queue_item: None,
-    };
-    Ok((receipt, context))
 }
 
 fn restart_interrupted_run(
@@ -208,33 +134,20 @@ fn restart_interrupted_run(
     )
 }
 
-fn insert_running_attempt(
-    transaction: &rusqlite::Transaction<'_>,
-    run: RunId,
-    attempt: AttemptId,
-    route: &AttemptRouteSnapshot,
-    owner: SeatId,
-    dispatch_certainty: Option<&'static str>,
-) -> Result<(), StoreError> {
-    insert_running_attempt_for_seat(transaction, run, attempt, route, owner, dispatch_certainty)
-}
-
 fn insert_running_attempt_for_seat(
     transaction: &rusqlite::Transaction<'_>,
     run: RunId,
     attempt: AttemptId,
     route: &AttemptRouteSnapshot,
     seat: SeatId,
-    dispatch_certainty: Option<&'static str>,
 ) -> Result<(), StoreError> {
     transaction.execute(
-        "INSERT INTO attempts(run_id,attempt_id,state,route_json,owner_seat,provider_dispatch_certainty) VALUES(?1,?2,'running',?3,?4,?5)",
+        "INSERT INTO attempts(run_id,attempt_id,state,route_json,owner_seat) VALUES(?1,?2,'running',?3,?4)",
         params![
             run.to_string(),
             attempt.to_string(),
             serde_json::to_string(route)?,
             seat.to_string(),
-            dispatch_certainty,
         ],
     )?;
     Ok(())

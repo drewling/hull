@@ -83,7 +83,7 @@ impl Store {
             let mut last_cursor = None;
             if old_reason != reason {
                 transaction.execute(
-                    "UPDATE queue_items SET blocked_reason=?2,version=version+1 WHERE id=?1 AND version=?3",
+                    "UPDATE queue_items SET blocked_reason=?2,blocked_event_cursor=CASE WHEN ?2 IS NULL THEN NULL ELSE blocked_event_cursor END,version=version+1 WHERE id=?1 AND version=?3",
                     params![item.to_string(), reason, version],
                 )?;
                 let aggregate_version = next_aggregate_version(
@@ -108,11 +108,20 @@ impl Store {
                     Actor::Seat(owner),
                     event,
                 )?;
+                if reason.is_some() {
+                    transaction.execute(
+                        "UPDATE queue_items SET blocked_event_cursor=?2 WHERE id=?1",
+                        params![
+                            item.to_string(),
+                            i64::try_from(cursor.get())
+                                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
+                        ],
+                    )?;
+                }
                 first_cursor = Some(cursor);
                 last_cursor = Some(cursor);
             }
             let receipt = CommitReceipt {
-                command_id,
                 first_cursor,
                 last_cursor,
                 task: Some(task),
@@ -155,7 +164,6 @@ impl Store {
             )?;
             increment_work_revision(&transaction, task, expected_work_revision)?;
             let receipt = CommitReceipt {
-                command_id,
                 first_cursor: Some(cursor),
                 last_cursor: Some(cursor),
                 task: Some(task),
@@ -232,7 +240,6 @@ impl Store {
             )?;
             first_cursor.get_or_insert(close_cursor);
             let receipt = CommitReceipt {
-                command_id,
                 first_cursor,
                 last_cursor: Some(close_cursor),
                 task: Some(task),
@@ -335,7 +342,6 @@ impl Store {
                 },
             )?;
             let receipt = CommitReceipt {
-                command_id,
                 first_cursor: Some(cursor),
                 last_cursor: Some(cursor),
                 task: Some(task),
@@ -450,7 +456,6 @@ impl Store {
                 },
             )?;
             let receipt = CommitReceipt {
-                command_id,
                 first_cursor: Some(cursor),
                 last_cursor: Some(cursor),
                 task: Some(task),
@@ -539,7 +544,6 @@ impl Store {
                 },
             )?;
             let receipt = CommitReceipt {
-                command_id,
                 first_cursor: Some(cursor),
                 last_cursor: Some(cursor),
                 task: Some(task),

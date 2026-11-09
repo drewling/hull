@@ -457,8 +457,12 @@ impl DecisionsView {
         let can_answer = self.state.selected().is_some_and(|snapshot| {
             super::footer_can_answer(&snapshot.request, &self.state.draft, choice_selected)
         });
-        let answer_action_tooltip =
-            inbox_action_tooltip(crate::keymap::ActionId::AnswerInbox, "⌘↵", cx);
+        let answer_action_tooltip = inbox_shortcut_label(
+            cx.try_global::<crate::keymap::KeymapState>(),
+            crate::keymap::ActionId::AnswerInbox,
+            "⌘↵",
+            "Answer",
+        );
         let answer_tooltip = if can_answer {
             answer_action_tooltip
         } else {
@@ -483,7 +487,10 @@ impl DecisionsView {
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .truncate()
-                    .child(inbox_keyboard_hint(self, cx)),
+                    .child(inbox_keyboard_hint_for(
+                        cx.try_global::<crate::keymap::KeymapState>(),
+                        self.can_retry_selected(),
+                    )),
             )
             .child(
                 Button::new("snooze-decision-footer")
@@ -628,13 +635,6 @@ impl DecisionsView {
     }
 }
 
-fn inbox_keyboard_hint(view: &DecisionsView, cx: &Context<DecisionsView>) -> String {
-    inbox_keyboard_hint_for(
-        cx.try_global::<crate::keymap::KeymapState>(),
-        view.can_retry_selected(),
-    )
-}
-
 fn inbox_keyboard_hint_for(
     keymap: Option<&crate::keymap::KeymapState>,
     retry_available: bool,
@@ -660,19 +660,6 @@ fn inbox_keyboard_hint_for(
         hints.extend(chord(ActionId::RetryInbox, "R").map(|action| format!("{action} retry")));
     }
     hints.join(" · ")
-}
-
-fn inbox_action_tooltip(
-    action: crate::keymap::ActionId,
-    fallback: &str,
-    cx: &Context<DecisionsView>,
-) -> String {
-    inbox_shortcut_label(
-        cx.try_global::<crate::keymap::KeymapState>(),
-        action,
-        fallback,
-        "Answer",
-    )
 }
 
 fn inbox_action_label(

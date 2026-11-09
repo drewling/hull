@@ -3,7 +3,7 @@
 use super::{
     CliError, CommandId, ContentHash, Path, ProjectId, ProjectRelativePath, ROSTER_LIMIT, RunId,
     Runtime, STARTUP_LIMIT, SeatId, ShutdownMode, SourceRevision, Timestamp, json_error, parse_id,
-    provider_usage_events, send, transcript,
+    send, transcript,
 };
 use serde_json::{Value, json};
 use std::{
@@ -87,7 +87,7 @@ pub async fn run_pipe_prompt(
             "send needs a default route source in provider-routes.json or --source FILE".into(),
         ));
     }
-    let receipt = runtime
+    let seat = runtime
         .ensure_native_seat_for_start(crate::EnsureNativeSeatForStart {
             request_id: CommandId::new(),
             project,
@@ -95,7 +95,6 @@ pub async fn run_pipe_prompt(
             explicitly_selected_seat: None,
         })
         .await?;
-    let seat = receipt.seat;
     let before_usage = pipe_seat_usage(runtime, project, seat).await?;
     let submitted = Box::pin(send(
         runtime,
@@ -119,7 +118,23 @@ pub async fn run_pipe_prompt(
         transcript::pipe_assistant_transcript(runtime, project, run).await?;
     let after_usage = pipe_seat_usage(runtime, project, seat).await?;
     let usage = usage_delta(&before_usage, &after_usage);
-    let provider_usage = provider_usage_events(runtime.provider_usage_snapshot()?);
+    let provider_usage = runtime
+        .provider_usage_snapshot()?
+        .into_iter()
+        .map(|snapshot| {
+            json!({
+                "provider_id": snapshot.provider_id.as_str(),
+                "provider_name": snapshot.provider_name,
+                "route_id": snapshot.route_id.as_str(),
+                "plan_name": snapshot.plan_name,
+                "windows": snapshot.windows.into_iter().map(|window| json!({
+                    "label": window.label,
+                    "used_fraction": window.used_fraction,
+                    "resets_at_unix_seconds": window.resets_at_unix_seconds,
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect::<Vec<_>>();
     let mut events = vec![json!({"type": "turn.started", "run": run})];
     events.extend(assistant_messages);
     events.push(json!({

@@ -1,67 +1,35 @@
-use hull_core::{CommandId, ContentHash};
+use hull_core::CommandId;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use super::{StoreError, parse_id};
-
-#[derive(Serialize)]
-struct CommandPayload<T> {
-    kind: &'static str,
-    data: T,
-}
-
-pub(super) fn payload_hash<T: Serialize>(
-    kind: &'static str,
-    data: &T,
-) -> Result<ContentHash, StoreError> {
-    let encoded = serde_json::to_vec(&CommandPayload { kind, data })?;
-    Ok(ContentHash::sha256(&encoded))
-}
+use super::StoreError;
 
 pub(super) fn replay_receipt<T: DeserializeOwned>(
     connection: &Connection,
     command_id: CommandId,
-    payload_hash: &ContentHash,
 ) -> Result<Option<T>, StoreError> {
-    let stored: Option<(String, String)> = connection
+    let receipt: Option<String> = connection
         .query_row(
-            "SELECT payload_hash,receipt_json FROM receipts WHERE command_id=?1",
+            "SELECT receipt_json FROM receipts WHERE command_id=?1",
             [command_id.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.get(0),
         )
         .optional()?;
-    match stored {
-        Some((hash, receipt)) if hash == payload_hash.as_str() => {
-            Ok(Some(serde_json::from_str(&receipt)?))
-        }
-        Some(_) => Err(StoreError::CommandPayloadConflict),
-        None => Ok(None),
-    }
+    receipt
+        .map(|receipt| serde_json::from_str(&receipt))
+        .transpose()
+        .map_err(StoreError::from)
 }
 
 pub(super) fn save_receipt<T: Serialize>(
     transaction: &Transaction<'_>,
-    payload_hash: &ContentHash,
+    command_id: CommandId,
     receipt: &T,
 ) -> Result<(), StoreError> {
-    let command_id = receipt_command_id(receipt)?;
     transaction.execute(
-        "INSERT INTO receipts(command_id,payload_hash,receipt_json) VALUES(?1,?2,?3)",
-        params![
-            command_id.to_string(),
-            payload_hash.as_str(),
-            serde_json::to_string(receipt)?
-        ],
+        "INSERT INTO receipts(command_id,receipt_json) VALUES(?1,?2)",
+        params![command_id.to_string(), serde_json::to_string(receipt)?],
     )?;
     Ok(())
-}
-
-fn receipt_command_id<T: Serialize>(receipt: &T) -> Result<CommandId, StoreError> {
-    let value = serde_json::to_value(receipt)?;
-    let command = value
-        .get("command_id")
-        .and_then(serde_json::Value::as_str)
-        .ok_or(StoreError::MalformedRecord)?;
-    parse_id(command)
 }

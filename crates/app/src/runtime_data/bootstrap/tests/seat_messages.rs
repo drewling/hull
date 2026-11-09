@@ -217,7 +217,7 @@ fn app_accepts_followup_and_compacts_completed_new_work() {
 }
 
 #[test]
-fn compact_reports_checkpoint_failure_for_unavailable_generation_snapshot() {
+fn compaction_failure_keeps_uncertain_outcome_guidance() {
     let fixture = ComposerStartFixture::new();
     fixture
         .executor
@@ -252,40 +252,14 @@ fn compact_reports_checkpoint_failure_for_unavailable_generation_snapshot() {
 
     match result {
         Err(error) => assert!(
-            error.contains("Compaction did not return a checkpoint receipt")
-                && error.contains("run does not exist.")
-                && error.contains(
-                    "The provider may have received the request; check the conversation before retrying."
-                )
-                && error.contains(
-                    "The summary may already be saved. Check the conversation before retrying."
-                ),
+            error.contains("Compaction failed for")
+                && error.contains("The provider may have received the request")
+                && error.contains("the summary may already be saved")
+                && !error.contains("checkpoint receipt"),
             "unexpected compaction error: {error}"
         ),
         Ok(_) => panic!("/compact should reach the local compaction handler"),
     }
-}
-
-#[test]
-fn project_home_selection_identity_includes_mission_and_slice_scope() {
-    let project = ProjectId::new();
-    let mission = hull_core::MissionId::new();
-    let slice = hull_core::SliceId::new();
-    let request_id = CommandId::new();
-    let project_selection = ProjectSelection::new(project, request_id);
-    let mission_selection = ProjectSelection::new_with_scope(
-        project,
-        Some(Scope::new(project, Some(mission), None).unwrap()),
-        request_id,
-    );
-    let slice_selection = ProjectSelection::new_with_scope(
-        project,
-        Some(Scope::new(project, Some(mission), Some(slice)).unwrap()),
-        request_id,
-    );
-
-    assert_ne!(project_selection, mission_selection);
-    assert_ne!(mission_selection, slice_selection);
 }
 
 #[test]

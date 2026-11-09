@@ -17,7 +17,7 @@ use gpui::{
     Subscription, Task, Window, div, list, prelude::*, px,
 };
 use gpui_component::{
-    Disableable, IconName, Sizable,
+    Disableable, IconName,
     button::{Button, ButtonVariants},
     input::{Input, InputEvent, InputState, TextareaState},
     tooltip::Tooltip,
@@ -25,7 +25,7 @@ use gpui_component::{
 use hull_core::CommandId;
 use hull_runtime::{
     HostConversationStreamEvent, HostConversationStreamUpdate, HostConversationTurn,
-    HostConversationTurnRecovery, HostConversationTurnState,
+    HostConversationTurnState,
     commands::{CommandDiagnostic, CommandEntry, CommandKind},
 };
 use tokio_util::sync::CancellationToken;
@@ -845,12 +845,12 @@ async fn reconcile_stream(
                 )
                 .await
             {
-                Ok(outcome) => view
+                Ok(turn) => view
                     .update(cx, |view, cx| {
                         view.apply_unadmitted_recovery(
                             command,
                             generation,
-                            outcome,
+                            turn,
                             &submitted_draft,
                             cx,
                         )

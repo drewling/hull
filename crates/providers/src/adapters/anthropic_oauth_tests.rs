@@ -1,4 +1,3 @@
-use super::super::oauth_callback::parse_callback;
 use super::*;
 use futures_util::StreamExt;
 use keyring_core::{api::CredentialStore, mock};
@@ -68,30 +67,6 @@ fn manager_with_lock_root(
     )
 }
 
-#[tokio::test]
-async fn session_expiry_reports_saved_tokens_without_refreshing() {
-    let store = Arc::new(MemoryStore::default());
-    let sessions = manager(Arc::clone(&store), Url::parse(TOKEN_URL).unwrap());
-    let reference = CredentialRef::from("anthropic-status-test");
-    let expiry = unix_now().saturating_add(600);
-    store
-        .save(
-            &reference,
-            &StoredTokens {
-                access_token: "synthetic-access".to_owned(),
-                refresh_token: "synthetic-refresh".to_owned(),
-                expires_at: expiry,
-                scopes: vec!["user:inference".to_owned()],
-            },
-        )
-        .unwrap();
-
-    assert_eq!(
-        sessions.session_expires_at(&reference).await.unwrap(),
-        Some(expiry)
-    );
-}
-
 async fn complete_with_callback(
     sessions: AnthropicOAuthSessionManager,
     attempt: AnthropicOAuthSignInAttempt,
@@ -111,62 +86,6 @@ async fn complete_with_callback(
 }
 
 #[tokio::test]
-async fn begin_sign_in_builds_pkce_authorization_for_localhost_callback() {
-    let store = Arc::new(MemoryStore::default());
-    let sessions = manager(store, Url::parse(TOKEN_URL).unwrap());
-    let attempt = sessions
-        .begin_sign_in(CredentialRef::from("anthropic-account-start-flow"))
-        .await
-        .expect("start sign-in");
-    let query: HashMap<_, _> = attempt
-        .authorization_url()
-        .query_pairs()
-        .into_owned()
-        .collect();
-    assert_eq!(attempt.authorization_url().host_str(), Some("claude.com"));
-    assert_eq!(attempt.authorization_url().path(), "/cai/oauth/authorize");
-    let redirect = query.get("redirect_uri").expect("redirect URI");
-    assert!(redirect.starts_with("http://localhost:"));
-    assert!(redirect.ends_with(CALLBACK_PATH));
-    assert_eq!(query.get("response_type").map(String::as_str), Some("code"));
-    assert_eq!(query.get("code").map(String::as_str), Some("true"));
-    assert_eq!(query.get("client_id").map(String::as_str), Some(CLIENT_ID));
-    assert_eq!(
-        query.get("code_challenge_method").map(String::as_str),
-        Some("S256")
-    );
-    assert_eq!(query.get("scope").map(String::as_str), Some(OAUTH_SCOPE));
-    assert!(
-        query
-            .get("code_challenge")
-            .is_some_and(|challenge| !challenge.is_empty())
-    );
-}
-
-#[tokio::test]
-async fn callback_rejects_wrong_host_and_ambiguous_content_length() {
-    for headers in [
-        "Host: example.test:{port}\r\nContent-Length: 0\r\n",
-        "Host: localhost:{port}\r\nContent-Length: 0\r\nContent-Length: 0\r\n",
-    ] {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let redirect_uri = format!("http://localhost:{port}/callback");
-        let server = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.unwrap();
-            parse_callback(stream, &redirect_uri).await
-        });
-        let mut client = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-        let request = format!(
-            "GET /callback?state=callback-test HTTP/1.1\r\n{}\r\n",
-            headers.replace("{port}", &port.to_string())
-        );
-        client.write_all(request.as_bytes()).await.unwrap();
-        assert!(server.await.unwrap().is_err());
-    }
-}
-
-#[tokio::test]
 async fn complete_sign_in_exchanges_bound_callback_and_saves_valid_inference_tokens() {
     let token_listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let token_address = token_listener.local_addr().unwrap();
@@ -183,6 +102,22 @@ async fn complete_sign_in_exchanges_bound_callback_and_saves_valid_inference_tok
     let state = query.get("state").unwrap().clone();
     let redirect = Url::parse(query.get("redirect_uri").unwrap()).unwrap();
     let port = redirect.port().unwrap();
+    assert_eq!(attempt.authorization_url().host_str(), Some("claude.com"));
+    assert_eq!(attempt.authorization_url().path(), "/cai/oauth/authorize");
+    assert!(redirect.path().ends_with(CALLBACK_PATH));
+    assert_eq!(query.get("response_type").map(String::as_str), Some("code"));
+    assert_eq!(query.get("code").map(String::as_str), Some("true"));
+    assert_eq!(query.get("client_id").map(String::as_str), Some(CLIENT_ID));
+    assert_eq!(
+        query.get("code_challenge_method").map(String::as_str),
+        Some("S256")
+    );
+    assert_eq!(query.get("scope").map(String::as_str), Some(OAUTH_SCOPE));
+    assert!(
+        query
+            .get("code_challenge")
+            .is_some_and(|value| !value.is_empty())
+    );
     let expected_state = state.clone();
     let manager_task = tokio::spawn({
         let sessions = sessions.clone();
@@ -236,16 +171,35 @@ async fn complete_sign_in_exchanges_bound_callback_and_saves_valid_inference_tok
     assert_eq!(saved.access_token, "access-live-test");
     assert_eq!(saved.refresh_token, "refresh-live-test");
     assert!(saved.scopes.iter().any(|scope| scope == "user:inference"));
+    assert_eq!(
+        sessions.session_expires_at(&reference).await.unwrap(),
+        Some(saved.expires_at)
+    );
 }
 
 #[tokio::test]
-async fn complete_sign_in_rejects_wrong_state() {
+async fn wrong_state_and_sign_out_never_save_pending_authorizations() {
     let store = Arc::new(MemoryStore::default());
     let sessions = manager(Arc::clone(&store), Url::parse(TOKEN_URL).unwrap());
     let reference = CredentialRef::from("anthropic-account-invalid-callback");
     let attempt = sessions.begin_sign_in(reference.clone()).await.unwrap();
     assert!(
-        complete_with_callback(sessions, attempt, "code=unused&state=wrong-state")
+        complete_with_callback(sessions.clone(), attempt, "code=unused&state=wrong-state")
+            .await
+            .is_err()
+    );
+    assert!(store.load(&reference).unwrap().is_none());
+
+    let attempt = sessions.begin_sign_in(reference.clone()).await.unwrap();
+    sessions.sign_out(&reference).await.unwrap();
+    let query: HashMap<_, _> = attempt
+        .authorization_url()
+        .query_pairs()
+        .into_owned()
+        .collect();
+    let state = query.get("state").unwrap();
+    assert!(
+        complete_with_callback(sessions, attempt, &format!("code=unused&state={state}"))
             .await
             .is_err()
     );
@@ -352,85 +306,6 @@ async fn refresh_uses_oauth_beta_and_retains_unrotated_refresh_token() {
 }
 
 #[tokio::test]
-async fn refresh_waiter_uses_keychain_tokens_rotated_by_another_process() {
-    use super::super::oauth_file_lock::OAuthFileLock;
-
-    let root = tempfile::tempdir().expect("temporary lock root");
-    let reference = CredentialRef::from("anthropic-cross-process-refresh-test");
-    let store = Arc::new(MemoryStore::default());
-    store
-        .save(
-            &reference,
-            &StoredTokens {
-                access_token: "stale-access-test".to_owned(),
-                refresh_token: "stale-refresh-test".to_owned(),
-                expires_at: 1,
-                scopes: vec!["user:inference".to_owned()],
-            },
-        )
-        .expect("save expired tokens");
-    let no_network = Url::parse("http://127.0.0.1:1/oauth/token").expect("unused token endpoint");
-    let sessions =
-        manager_with_lock_root(Arc::clone(&store), no_network, root.path().to_path_buf());
-    let process_a_lock = OAuthFileLock::acquire(root.path(), "anthropic", reference.as_str())
-        .await
-        .expect("hold the other process lock");
-    let waiting_sessions = sessions.clone();
-    let waiting_reference = reference.clone();
-    let waiter = tokio::spawn(async move {
-        waiting_sessions
-            .valid_access_token(&waiting_reference)
-            .await
-    });
-    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
-    assert!(
-        !waiter.is_finished(),
-        "refresh waits for the other process lock"
-    );
-
-    store
-        .save(
-            &reference,
-            &StoredTokens {
-                access_token: "rotated-access-test".to_owned(),
-                refresh_token: "rotated-refresh-test".to_owned(),
-                expires_at: unix_now().saturating_add(3600),
-                scopes: vec!["user:inference".to_owned()],
-            },
-        )
-        .expect("save tokens rotated by the other process");
-    drop(process_a_lock);
-
-    let access_token = waiter
-        .await
-        .expect("refresh task")
-        .expect("fresh access token");
-    assert_eq!(access_token.expose(), "rotated-access-test");
-}
-
-#[tokio::test]
-async fn sign_out_invalidates_a_pending_authorization_attempt() {
-    let store = Arc::new(MemoryStore::default());
-    let sessions = manager(Arc::clone(&store), Url::parse(TOKEN_URL).unwrap());
-    let reference = CredentialRef::from("anthropic-account-stale-flow");
-    let attempt = sessions.begin_sign_in(reference.clone()).await.unwrap();
-    sessions.sign_out(&reference).await.unwrap();
-    let query: HashMap<_, _> = attempt
-        .authorization_url()
-        .query_pairs()
-        .into_owned()
-        .collect();
-    let state = query.get("state").unwrap();
-
-    assert!(
-        complete_with_callback(sessions, attempt, &format!("code=unused&state={state}"))
-            .await
-            .is_err()
-    );
-    assert!(store.load(&reference).unwrap().is_none());
-}
-
-#[tokio::test]
 async fn anthropic_provider_sends_bearer_and_subscription_beta_for_oauth_sessions() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
@@ -515,23 +390,6 @@ async fn anthropic_provider_sends_bearer_and_subscription_beta_for_oauth_session
     assert_rate_limit_event(&events, 3, crate::RateLimitWindowKind::OutputTokens, 0.0);
     assert!(events.last().is_some_and(Result::is_err));
     let captured = server.join().unwrap();
-    assert_oauth_request(&captured);
-}
-
-fn assert_rate_limit_event(
-    events: &[Result<crate::ProviderEvent, crate::ProviderError>],
-    index: usize,
-    kind: crate::RateLimitWindowKind,
-    used_fraction: f32,
-) {
-    let Some(Ok(crate::ProviderEvent::RateLimitWindow(window))) = events.get(index) else {
-        panic!("expected rate-limit event at index {index}");
-    };
-    assert_eq!(window.kind, kind);
-    assert_eq!(window.used_fraction, Some(used_fraction));
-}
-
-fn assert_oauth_request(captured: &str) {
     let lower = captured.to_ascii_lowercase();
     assert!(lower.starts_with("post /v1/messages?beta=true http/1.1"));
     assert!(lower.contains("authorization: bearer adapter-access-test"));
@@ -545,6 +403,19 @@ fn assert_oauth_request(captured: &str) {
         "You are a Claude agent, built on Anthropic's Claude Agent SDK."
     );
     assert_eq!(body["system"][1]["text"], "Hull system instructions");
+}
+
+fn assert_rate_limit_event(
+    events: &[Result<crate::ProviderEvent, crate::ProviderError>],
+    index: usize,
+    kind: crate::RateLimitWindowKind,
+    used_fraction: f32,
+) {
+    let Some(Ok(crate::ProviderEvent::RateLimitWindow(window))) = events.get(index) else {
+        panic!("expected rate-limit event at index {index}");
+    };
+    assert_eq!(window.kind, kind);
+    assert_eq!(window.used_fraction, Some(used_fraction));
 }
 
 fn read_blocking_request(stream: &mut std::net::TcpStream) -> Vec<u8> {

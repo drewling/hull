@@ -215,7 +215,7 @@ impl HullConversationView {
         &mut self,
         command: CommandId,
         generation: u64,
-        outcome: HostConversationTurnRecovery,
+        turn: HostConversationTurn,
         submitted_draft: &str,
         cx: &mut Context<Self>,
     ) -> ReconcileResult {
@@ -231,45 +231,33 @@ impl HullConversationView {
             );
         }
 
-        match outcome {
-            HostConversationTurnRecovery::InsertedFailed(turn) => {
-                if turn.command_id != command
-                    || turn.state != HostConversationTurnState::Failed
-                    || turn.failure.as_deref() != Some(UNADMITTED_TURN_FAILURE)
-                {
-                    return self.apply_history_action(
-                        command,
-                        generation,
-                        HistoryAction::ShowUnavailable,
-                        cx,
-                    );
-                }
-                // The composer was cleared on send. An empty composer gets the message
-                // back so the text is never lost. A newer draft is left alone.
-                let editor_text = self.editor.read(cx).value().to_string();
-                let draft_unchanged = editor_text == submitted_draft || editor_text.is_empty();
-                if editor_text.is_empty() {
-                    self.restore_composer_text(submitted_draft, cx);
-                }
-                self.submission_notice = Some(
-                    if draft_unchanged {
-                        UNADMITTED_SEND_NOTICE
-                    } else {
-                        CHANGED_DRAFT_NOTICE
-                    }
-                    .to_owned(),
-                );
-                self.apply_history_action(command, generation, HistoryAction::Replace(turn), cx)
-            }
-            HostConversationTurnRecovery::Existing(turn) => {
-                let action = if turn.state == HostConversationTurnState::Pending {
-                    HistoryAction::Poll(turn)
-                } else {
-                    HistoryAction::Replace(turn)
-                };
-                self.apply_history_action(command, generation, action, cx)
-            }
+        if turn.command_id != command
+            || turn.state != HostConversationTurnState::Failed
+            || turn.failure.as_deref() != Some(UNADMITTED_TURN_FAILURE)
+        {
+            return self.apply_history_action(
+                command,
+                generation,
+                HistoryAction::ShowUnavailable,
+                cx,
+            );
         }
+        // The composer was cleared on send. An empty composer gets the message
+        // back so the text is never lost. A newer draft is left alone.
+        let editor_text = self.editor.read(cx).value().to_string();
+        let draft_unchanged = editor_text == submitted_draft || editor_text.is_empty();
+        if editor_text.is_empty() {
+            self.restore_composer_text(submitted_draft, cx);
+        }
+        self.submission_notice = Some(
+            if draft_unchanged {
+                UNADMITTED_SEND_NOTICE
+            } else {
+                CHANGED_DRAFT_NOTICE
+            }
+            .to_owned(),
+        );
+        self.apply_history_action(command, generation, HistoryAction::Replace(turn), cx)
     }
 
     pub(super) fn restore_composer_text(&self, text: &str, cx: &mut Context<Self>) {

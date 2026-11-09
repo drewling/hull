@@ -34,29 +34,6 @@ fn project_load_error_keeps_runtime_cause_without_exposing_it_in_ui_copy() {
 }
 
 #[test]
-fn project_load_error_keeps_executor_join_failure_as_source() {
-    use std::error::Error;
-
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .build()
-        .unwrap();
-    let join_error = runtime.block_on(async {
-        let task = tokio::spawn(std::future::pending::<()>());
-        task.abort();
-        task.await.unwrap_err()
-    });
-    let error = ProjectLoadError::TaskFailed(Arc::new(join_error));
-
-    assert_eq!(error.to_string(), "project data task failed");
-    assert!(
-        error
-            .source()
-            .and_then(|source| source.downcast_ref::<tokio::task::JoinError>())
-            .is_some()
-    );
-}
-
-#[test]
 fn missing_route_credentials_reject_start_before_creating_a_seat() {
     let mut fixture = ComposerStartFixture::new();
     fixture.data.route_settings.route_summaries[0].has_credential_metadata = false;
@@ -84,87 +61,6 @@ fn missing_route_credentials_reject_start_before_creating_a_seat() {
     drop(fixture.data);
     drop(fixture.runtime);
     drop(fixture.executor);
-}
-
-#[test]
-fn paused_new_work_returns_queued_without_dispatching_provider() {
-    let fixture = ComposerStartFixture::new();
-    fixture
-        .executor
-        .block_on(fixture.runtime.submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
-            project: fixture.project,
-            seat: fixture.owner,
-            name: "Builder".into(),
-            role: "implementer".into(),
-        }))
-        .unwrap();
-    fixture
-        .store
-        .set_seat_delivery_policy(
-            CommandId::new(),
-            fixture.project,
-            fixture.owner,
-            0,
-            DeliveryPolicy::Paused,
-        )
-        .unwrap();
-
-    let authored = "Do not dispatch while paused";
-    let plan = fixture.plan(authored);
-    let task = plan.create.task;
-    let outcome = fixture
-        .executor
-        .block_on(fixture.data.start_work_with_outcome(plan, None));
-
-    assert!(matches!(
-        outcome,
-        Ok(super::super::WorkStartOutcome::Queued { project, owner })
-            if project == fixture.project && owner == fixture.owner
-    ));
-    assert!(fixture.requested.lock().unwrap().is_none());
-
-    let snapshot = fixture
-        .executor
-        .block_on(
-            fixture
-                .runtime
-                .project_active_work_snapshot(fixture.project),
-        )
-        .unwrap();
-    let saved_work = snapshot
-        .items
-        .iter()
-        .find(|item| item.task == task)
-        .expect("queued New Work remains visible in Project Home Active Work");
-    assert!(matches!(
-        &saved_work.pending_obligations,
-        ViewAvailability::Available(pending)
-            if pending.count == 1 && pending.owner_seat_ids == vec![fixture.owner]
-    ));
-
-    let input = fixture
-        .executor
-        .block_on(fixture.runtime.task_execution_input(fixture.project, task))
-        .unwrap();
-    assert_eq!(
-        input.messages[0].content(),
-        &[ContentBlock::Text {
-            text: authored.to_owned(),
-        }]
-    );
-    assert!(
-        fixture
-            .executor
-            .block_on(fixture.runtime.latest_run_for_task(fixture.project, task))
-            .unwrap()
-            .is_none()
-    );
-
-    fixture
-        .executor
-        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
-        .unwrap();
 }
 
 #[test]
@@ -353,7 +249,6 @@ fn archive_after_project_selection_shows_unarchive_recovery_instead_of_retry() {
     let projects = fixture
         .executor
         .block_on(fixture.data.load_projects(0, 10))
-        .result
         .expect("the active project is available in the New Work picker")
         .projects;
     assert!(

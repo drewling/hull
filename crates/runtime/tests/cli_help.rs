@@ -258,7 +258,7 @@ fn slash_help_rejects_corrupt_project_identity_without_fallback() {
 }
 
 #[tokio::test]
-async fn slash_help_seat_requires_project_ownership_but_not_model_or_delivery() {
+async fn slash_help_seat_requires_project_ownership_without_model_configuration() {
     let root = fixture();
     // Bootstrap through the real binary so the durable project root is the fixture, not test cwd.
     succeeded(&command(root.path()).args(["-p", "/help"]).output().unwrap());
@@ -283,7 +283,7 @@ async fn slash_help_seat_requires_project_ownership_but_not_model_or_delivery() 
                 command_id: CommandId::new(),
                 project,
                 seat,
-                name: "Paused seat".into(),
+                name: "Worker seat".into(),
                 role: "worker".into(),
             })
             .await

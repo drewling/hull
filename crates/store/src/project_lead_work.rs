@@ -86,7 +86,6 @@ impl Store {
             let (first, input_cursor) =
                 append_lead_work_events(&transaction, work, artifact, hull_core::Actor::User)?;
             let receipt = CommitReceipt {
-                command_id: work.command_id,
                 first_cursor: Some(first),
                 last_cursor: Some(input_cursor),
                 task: Some(work.task),
@@ -134,7 +133,6 @@ impl Store {
                 hull_core::Actor::Seat(input.owner),
             )?;
             let receipt = CommitReceipt {
-                command_id: work.command_id,
                 first_cursor: Some(first),
                 last_cursor: Some(input_cursor),
                 task: Some(work.task),
@@ -415,10 +413,9 @@ mod tests {
         store
             .ensure_project_lead(CommandId::new(), other_project, other_lead)
             .unwrap();
-        let (turn, admitted) = store
+        let turn = store
             .begin_host_conversation_turn(command_id, source_text)
             .unwrap();
-        assert!(admitted);
         assert_eq!(turn.state, super::super::HostConversationTurnState::Pending);
 
         let task = TaskId::new();

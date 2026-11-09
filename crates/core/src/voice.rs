@@ -417,14 +417,6 @@ pub enum AudioDisclosure {
     ExplicitCloudConsent,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TranscriberKind {
-    LocalParakeet,
-    AppleSpeechAnalyzer,
-    CloudRealtime,
-    SamplePreview,
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum TranscribeError {
     #[error("transcriber is unavailable: {0:?}")]
@@ -578,8 +570,6 @@ impl TranscriptionRequest {
 pub type VoiceFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 pub trait Transcriber: Send + Sync {
-    fn kind(&self) -> TranscriberKind;
-
     fn start(
         &self,
         request: TranscriptionRequest,
@@ -644,35 +634,6 @@ mod tests {
         assert_eq!(target.decision(), Some((decision, DecisionRevision::FIRST)));
         assert_ne!(session.id(), VoiceSession::new(target).id());
         assert_eq!(session.id().as_uuid().get_version_num(), 7);
-    }
-
-    #[test]
-    fn decision_answer_target_can_pin_a_human_owned_input() {
-        let target = VoiceTarget::decision_answer(
-            ProjectId::new(),
-            None,
-            VoiceTargetId::new(),
-            DraftRevision::new(0),
-            DecisionId::new(),
-            DecisionRevision::FIRST,
-        );
-
-        assert_eq!(target.seat(), None);
-        assert!(target.decision().is_some());
-    }
-
-    #[test]
-    fn composer_target_keeps_seat_and_draft_identity() {
-        let target = VoiceTarget::composer(
-            ProjectId::new(),
-            SeatId::new(),
-            VoiceTargetId::new(),
-            DraftRevision::new(0),
-        );
-
-        assert!(target.seat().is_some());
-        assert_eq!(target.draft_revision(), DraftRevision::new(0));
-        assert!(target.decision().is_none());
     }
 
     #[test]

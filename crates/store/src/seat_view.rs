@@ -1,19 +1,17 @@
 use super::{
-    Actor, AggregateId, ArtifactRef, AttemptRouteSnapshot, CommandId, CommitReceipt, ContentHash,
+    Actor, AggregateId, ArtifactRef, AttemptRouteSnapshot, CommandId, CommitReceipt,
     ControlHolderId, Deserialize, DomainEvent, EventCursor, OptionalExtension, ProjectId, RunId,
     Scope, SeatId, Serialize, Store, StoreError, TaskId, Timestamp, Transaction,
     TransactionBehavior, append_event, lifecycle, params, parse_id, parse_seat_lifecycle_state,
-    parse_timestamp, payload_hash, replay_receipt, save_receipt,
+    parse_timestamp, replay_receipt, save_receipt,
 };
 use hull_core::{
-    DeliveryGuardState, DeliveryPolicy, ExecutionState, LastActivity, QuiescenceState,
-    SeatAttention, SeatControlOutcome, SeatControlReason, SeatDeliveryControl, SeatTaskSummary,
-    SeatView, SeatViewSnapshot, TranscriptCursor, TranscriptPage, TranscriptRecord,
-    ViewAvailability,
+    DeliveryGuardState, ExecutionState, LastActivity, QuiescenceState, SeatAttention,
+    SeatControlOutcome, SeatControlReason, SeatDeliveryControl, SeatTaskSummary, SeatView,
+    SeatViewSnapshot, TranscriptCursor, TranscriptPage, TranscriptRecord, ViewAvailability,
 };
 
 mod control;
-mod delivery;
 mod queries;
 mod run_queries;
 mod start;
@@ -35,13 +33,6 @@ const MAX_SEAT_VIEW_LIMIT: usize = 500;
 const MAX_TRANSCRIPT_PAGE_LIMIT: usize = 100;
 const MAX_TRANSCRIPT_PAGE_BYTES: usize = 1_048_576;
 
-/// Result of ensuring an eligible native seat for a Start request.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct EnsureNativeSeatReceipt {
-    pub seat: SeatId,
-    pub created: bool,
-}
-
 /// Input for project-scoped native seat selection or creation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct EnsureNativeSeatInput {
@@ -53,7 +44,7 @@ pub struct EnsureNativeSeatInput {
     pub explicitly_selected: Option<SeatId>,
 }
 
-type SeatControlSessionRow = (String, i64, String, String, String, Option<String>);
+type SeatControlSessionRow = (String, i64, String, String, String);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RequestSeatControlInput {
@@ -62,7 +53,6 @@ pub struct RequestSeatControlInput {
     pub expected_control_revision: u64,
     pub actor: Actor,
     pub holder: ControlHolderId,
-    pub runtime_epoch: CommandId,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -73,8 +63,6 @@ pub struct AcquireSeatControlInput {
     pub expected_control_revision: u64,
     pub actor: Actor,
     pub holder: ControlHolderId,
-    pub runtime_epoch: CommandId,
-    pub lease_hash: ContentHash,
     /// Runtime-observed drain state captured after the durable guard was paused. Store still
     /// checks persisted runs/effects in this transaction; this additional bit prevents a local
     /// provider/tool finalizer from being mistaken for quiescence after its durable row settles.
@@ -89,8 +77,6 @@ pub struct ReleaseSeatControlInput {
     pub expected_control_revision: u64,
     pub actor: Actor,
     pub holder: ControlHolderId,
-    pub runtime_epoch: CommandId,
-    pub lease_hash: ContentHash,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -99,22 +85,6 @@ pub struct SeatControlStatus {
     pub outcome: SeatControlOutcome,
     pub control_revision: u64,
     pub reason: Option<SeatControlReason>,
-}
-
-/// Keeps the command identity required by the generic receipt table out of the public status.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub(super) struct SeatControlStatusReceipt {
-    pub command_id: CommandId,
-    #[serde(flatten)]
-    pub status: SeatControlStatus,
-}
-
-/// Result for takeover acquisition. `lease_valid` is true only when the caller's supplied digest
-/// matches the currently acquired lease, so replay after Runtime restart returns the recorded
-/// status without resurrecting the process-local capability.
-pub struct AcquireSeatControlResult {
-    pub status: SeatControlStatus,
-    pub lease_valid: bool,
 }
 
 pub(super) fn validate_project_seat(
@@ -171,9 +141,8 @@ fn current_event_cursor(
     )?))
 }
 
-fn empty_receipt(command_id: CommandId, cursor: EventCursor) -> CommitReceipt {
+fn empty_receipt(cursor: EventCursor) -> CommitReceipt {
     CommitReceipt {
-        command_id,
         first_cursor: Some(cursor),
         last_cursor: Some(cursor),
         task: None,
@@ -294,49 +263,13 @@ fn append_control_event(
         DomainEvent::SeatControlChanged {
             seat,
             request,
-            expected_generation: None,
             control_revision,
             holder,
             outcome,
             reason,
         },
     )?;
-    Ok(empty_receipt(command_id, cursor))
-}
-
-fn control_outcome_text(outcome: SeatControlOutcome) -> &'static str {
-    match outcome {
-        SeatControlOutcome::Pending => "pending",
-        SeatControlOutcome::Blocked => "blocked",
-        SeatControlOutcome::Acquired => "acquired",
-        SeatControlOutcome::Released => "released",
-    }
-}
-
-fn control_reason_text(reason: SeatControlReason) -> &'static str {
-    match reason {
-        SeatControlReason::DeliveryInFlight => "delivery_in_flight",
-        SeatControlReason::ExecutionInFlight => "execution_in_flight",
-        SeatControlReason::UncancellableOperation => "uncancellable_operation",
-        SeatControlReason::StaleGeneration => "stale_generation",
-        SeatControlReason::StoreUnavailable => "store_unavailable",
-        SeatControlReason::UnsupportedOperation => "unsupported_operation",
-    }
-}
-
-fn policy_text(policy: DeliveryPolicy) -> &'static str {
-    match policy {
-        DeliveryPolicy::Automatic => "automatic",
-        DeliveryPolicy::Paused => "paused",
-    }
-}
-
-fn parse_policy(value: &str) -> Result<DeliveryPolicy, StoreError> {
-    match value {
-        "automatic" => Ok(DeliveryPolicy::Automatic),
-        "paused" => Ok(DeliveryPolicy::Paused),
-        _ => Err(StoreError::MalformedRecord),
-    }
+    Ok(empty_receipt(cursor))
 }
 
 pub(super) fn timestamp_text(timestamp: Timestamp) -> String {
@@ -381,14 +314,6 @@ fn project_seat_view(
     let (attention, current_run, current_task, route_label) =
         run_projection(transaction, project, seat)?;
     let (usage, _) = aggregate_usage(transaction, project, seat, false)?;
-    let policy: Option<String> = transaction
-        .query_row(
-            "SELECT desired_policy FROM seat_delivery_controls WHERE project_id=?1 AND seat_id=?2",
-            params![project.to_string(), seat.to_string()],
-            |row| row.get(0),
-        )
-        .optional()?
-        .flatten();
     let control_revision = current_control_revision(transaction, project, seat)?;
     Ok(SeatView {
         project,
@@ -404,10 +329,6 @@ fn project_seat_view(
         last_activity,
         usage: ViewAvailability::Available(usage),
         delivery: SeatDeliveryControl {
-            desired_policy: policy
-                .map(|value| parse_policy(&value).map(ViewAvailability::Available))
-                .transpose()?
-                .unwrap_or(ViewAvailability::Unknown),
             effective_guard: DeliveryGuardState::Unknown,
             execution: ExecutionState::Unknown,
             quiescence: QuiescenceState::Unknown,
@@ -488,7 +409,7 @@ fn create_native_assistant(
     project: ProjectId,
     seat: SeatId,
     command_id: CommandId,
-) -> Result<(SeatId, bool), StoreError> {
+) -> Result<SeatId, StoreError> {
     let mut statement = transaction.prepare("SELECT name FROM seats WHERE project_id=?1")?;
     let existing_names = statement
         .query_map([project.to_string()], |row| row.get::<_, String>(0))?
@@ -527,7 +448,7 @@ fn create_native_assistant(
             role: role.to_owned(),
         },
     )?;
-    Ok((seat, true))
+    Ok(seat)
 }
 
 fn next_native_assistant_name(existing_names: &[String]) -> String {

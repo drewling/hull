@@ -120,17 +120,6 @@ async fn cli_compact_runs_the_normal_compaction_command() {
         })
         .await
         .unwrap();
-    runtime
-        .set_seat_delivery_policy(
-            CommandId::new(),
-            project,
-            seat,
-            0,
-            DeliveryPolicy::Automatic,
-        )
-        .await
-        .unwrap();
-
     send(
         &runtime,
         project,

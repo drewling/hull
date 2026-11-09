@@ -297,11 +297,15 @@ fn project_home_metadata(
                 properties = properties.child("Seat count unavailable");
             }
         }
+        let no_active_work = matches!(
+            &model.active_work,
+            ProjectHomeSection::Ready(snapshot) if snapshot.items.is_empty() && !snapshot.has_more
+        );
         properties = properties.child(
             h_flex()
                 .gap(px(spacing::XXXS))
                 .child(Icon::new(IconName::ChartPie).size(px(ICON_SIZE)))
-                .child(project_cost_label(model)),
+                .child(project_cost_label_for(&model.cost, no_active_work)),
         );
     }
     let notice = if root_recovery_visible {
@@ -406,10 +410,6 @@ fn project_home_header(
         .when_some(root_recovery, gpui::ParentElement::child)
 }
 
-fn home_seat_status(seat: &crate::project_home::ProjectHomeSeat) -> AppSeatStatus {
-    crate::fixtures::app_seat_status_for_view(&seat.view)
-}
-
 fn seat_has_recorded_unconfirmed_run(seat: &crate::project_home::ProjectHomeSeat) -> bool {
     matches!(
         seat.view.current_run,
@@ -428,7 +428,7 @@ fn project_seat_state_counts(
         if seat_has_recorded_unconfirmed_run(seat) {
             AppSeatStatus::Unknown
         } else {
-            home_seat_status(seat)
+            crate::fixtures::app_seat_status_for_view(&seat.view)
         }
     }))
 }
@@ -914,14 +914,6 @@ fn project_load_error_label(error: &ProjectLoadError) -> &'static str {
         }
         ProjectLoadError::ExecutorStopped => "Project data service stopped",
     }
-}
-
-fn project_cost_label(model: &ProjectHomeModel) -> String {
-    let no_active_work = matches!(
-        &model.active_work,
-        ProjectHomeSection::Ready(snapshot) if snapshot.items.is_empty() && !snapshot.has_more
-    );
-    project_cost_label_for(&model.cost, no_active_work)
 }
 
 fn project_cost_label_for(cost: &ProjectCostSummary, no_active_work: bool) -> String {

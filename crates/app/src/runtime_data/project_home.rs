@@ -444,10 +444,10 @@ mod tests {
                 .await
                 .is_err()
         );
-        assert_eq!(
+        assert!(matches!(
             secondary.retry_project_root_recovery().await,
             ProjectRootRecoveryOutcome::StillMissing
-        );
+        ));
         assert_eq!(
             data.project_contexts
                 .recovery_issue(secondary_project)
@@ -456,10 +456,10 @@ mod tests {
         );
         fs::write(&secondary_root, "not a directory")
             .expect("a file at the registered root is unavailable as a project folder");
-        assert_eq!(
+        assert!(matches!(
             secondary.retry_project_root_recovery().await,
             ProjectRootRecoveryOutcome::StillUnavailable
-        );
+        ));
         assert_eq!(
             data.project_contexts
                 .recovery_issue(secondary_project)
@@ -468,9 +468,11 @@ mod tests {
         );
         fs::remove_file(&secondary_root).expect("the invalid root fixture is removed");
         fs::create_dir_all(&secondary_root).expect("original project root is restored");
-        assert_eq!(
-            secondary.retry_project_root_recovery().await,
-            ProjectRootRecoveryOutcome::Recovered,
+        assert!(
+            matches!(
+                secondary.retry_project_root_recovery().await,
+                ProjectRootRecoveryOutcome::Recovered
+            ),
             "retry completes only after context opening and startup reconciliation"
         );
         let recovered_roster = data

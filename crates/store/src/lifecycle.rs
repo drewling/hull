@@ -43,14 +43,6 @@ pub(super) fn parse_seat_lifecycle_state(value: &str) -> Result<SeatLifecycleSta
     }
 }
 
-pub(super) fn seat_lifecycle_state_text(state: SeatLifecycleState) -> &'static str {
-    match state {
-        SeatLifecycleState::Awake => "awake",
-        SeatLifecycleState::IdlePending => "idle_pending",
-        SeatLifecycleState::Dormant => "dormant",
-    }
-}
-
 pub(super) fn validate_hull_lead_seat(transaction: &Transaction<'_>) -> Result<(), StoreError> {
     let seat: Option<(Option<String>, String)> = transaction
         .query_row(
@@ -71,7 +63,7 @@ pub(super) fn has_lifecycle_blockers(
     seat: SeatId,
     now: Timestamp,
 ) -> Result<bool, StoreError> {
-    // Active work and live human control block the transition to dormancy.
+    // Active work and pending or acquired seat control block dormancy.
     let now_text = now.as_utc().to_rfc3339();
     let seat_text = seat.to_string();
     let project_text = project.to_string();
@@ -105,10 +97,10 @@ pub(super) fn has_lifecycle_blockers(
         params![project_text, seat_text, now_text],
         |row| row.get(0),
     )?;
-    let human_control: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM human_control_state
-         WHERE project_id=?1 AND seat_id=?2 AND expires_at>?3)",
-        params![project_text, seat_text, now_text],
+    let active_control_session: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM seat_control_sessions
+         WHERE project_id=?1 AND seat_id=?2 AND outcome IN ('pending','acquired'))",
+        params![project_text, seat_text],
         |row| row.get(0),
     )?;
     Ok(active_run
@@ -116,7 +108,7 @@ pub(super) fn has_lifecycle_blockers(
         || unsettled_effect
         || pending_obligation
         || pending_wake
-        || human_control)
+        || active_control_session)
 }
 
 impl Store {
@@ -214,6 +206,11 @@ impl Store {
                 .checked_add(1)
                 .ok_or(StoreError::MalformedRecord)?;
             let source_revision = serde_json::to_string(&source_revision)?;
+            let state_text = match state {
+                SeatLifecycleState::Awake => "awake",
+                SeatLifecycleState::IdlePending => "idle_pending",
+                SeatLifecycleState::Dormant => "dormant",
+            };
             transaction.execute(
                 "INSERT INTO seat_lifecycle(project_id,seat_id,state,last_activity_utc,source_revision,revision)
                  VALUES(?1,?2,?3,?4,?5,?6)
@@ -223,7 +220,7 @@ impl Store {
                 params![
                     project.to_string(),
                     seat.to_string(),
-                    seat_lifecycle_state_text(state),
+                    state_text,
                     last_activity_utc.as_utc().to_rfc3339(),
                     source_revision,
                     i64::try_from(next_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,

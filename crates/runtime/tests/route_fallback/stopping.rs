@@ -9,7 +9,6 @@ async fn public_runtime_does_not_fallback_after_authentication_failure() {
     let secondary = Arc::new(FallbackProvider {
         calls: AtomicUsize::new(0),
         failure: false,
-        rate_limited: false,
     });
     let (runtime, project, task, owner) = setup_runtime(
         &root,
@@ -53,7 +52,6 @@ async fn public_runtime_does_not_fallback_after_committing_a_tool_effect() {
     let secondary = Arc::new(FallbackProvider {
         calls: AtomicUsize::new(0),
         failure: false,
-        rate_limited: false,
     });
     let runtime = Runtime::new_with_tools(
         Store::open(root.path().join("store.sqlite")).unwrap(),
@@ -147,7 +145,6 @@ async fn public_runtime_cancellation_prevents_the_next_fallback_route() {
     let primary = Arc::new(FallbackProvider {
         calls: AtomicUsize::new(0),
         failure: true,
-        rate_limited: false,
     });
     let second_started = Arc::new(Notify::new());
     let second = Arc::new(WaitingProvider {
@@ -157,7 +154,6 @@ async fn public_runtime_cancellation_prevents_the_next_fallback_route() {
     let third = Arc::new(FallbackProvider {
         calls: AtomicUsize::new(0),
         failure: false,
-        rate_limited: false,
     });
     let runtime = Runtime::new(
         store,

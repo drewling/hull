@@ -10,8 +10,7 @@ use hull_core::{
     ProviderCallId, Role, RunState, SeatId, TaskId, ToolSchema,
 };
 use hull_store::{
-    HostConversationDraft, HostConversationTurn, HostConversationTurnRecovery,
-    HostConversationTurnState, ProjectListItem,
+    HostConversationDraft, HostConversationTurn, HostConversationTurnState, ProjectListItem,
 };
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
@@ -104,16 +103,13 @@ impl Runtime {
     ///
     /// # Errors
     /// Returns an error during shutdown or if the recovery transaction fails.
-    pub async fn recover_host_conversation_after_restart(&self) -> Result<usize, RuntimeError> {
+    pub async fn recover_host_conversation_after_restart(&self) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
         self.store_call(|store| store.recover_pending_host_conversation_turns())
             .await
     }
 
-    /// Records a local send failure only if the command has not already been persisted.
-    ///
-    /// Call after the send future completes and the post-Store-idle command lookup returns
-    /// `None`. Store performs this insert-or-existing check atomically with normal admission.
+    /// Records a local send failure after the post-Store-idle command lookup returns `None`.
     /// This method never dispatches a provider request or mutates the saved draft.
     ///
     /// # Errors
@@ -123,7 +119,7 @@ impl Runtime {
         command_id: CommandId,
         user_text: String,
         failure: String,
-    ) -> Result<HostConversationTurnRecovery, RuntimeError> {
+    ) -> Result<HostConversationTurn, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         self.store_call(move |store| {
             store.record_unadmitted_host_conversation_turn(command_id, &user_text, &failure)
@@ -131,7 +127,8 @@ impl Runtime {
         .await
     }
 
-    /// Persists a host-only turn before dispatch. Replayed commands never dispatch a second time.
+    /// Persists a new host-only turn before provider dispatch for durable history and delegation
+    /// attribution. This does not provide idempotent replay behavior.
     ///
     /// # Errors
     /// Returns an error for invalid or conflicting input, shutdown, registry access, or Store
@@ -145,14 +142,10 @@ impl Runtime {
     ) -> Result<HostConversationTurn, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let text_for_store = text.clone();
-        let (turn, admitted_new) = self
-            .store_call(move |store| {
-                store.begin_host_conversation_turn(command_id, &text_for_store)
-            })
-            .await?;
-        if !admitted_new {
-            return Ok(turn);
-        }
+        self.store_call(move |store| {
+            store.begin_host_conversation_turn(command_id, &text_for_store)
+        })
+        .await?;
 
         let result = self
             .run_admitted_host_conversation_turn(command_id, text, cancellation)
@@ -196,17 +189,12 @@ impl Runtime {
                 .await?;
             return Ok(failed);
         };
+        let adapter_capabilities = provider.adapter.capabilities(&route);
         if !route
             .available_capabilities
             .contains(crate::Capability::Streaming)
-            || !provider
-                .adapter
-                .capabilities(&route)
-                .contains(crate::Capability::Streaming)
-            || !provider
-                .adapter
-                .capabilities(&route)
-                .supports(&route.required_capabilities)
+            || !adapter_capabilities.contains(crate::Capability::Streaming)
+            || !adapter_capabilities.supports(&route.required_capabilities)
         {
             let failure = NO_PROVIDER_FAILURE.to_owned();
             let failed = self
@@ -218,10 +206,7 @@ impl Runtime {
         let supports_delegation = route
             .available_capabilities
             .contains(crate::Capability::ToolCalls)
-            && provider
-                .adapter
-                .capabilities(&route)
-                .contains(crate::Capability::ToolCalls);
+            && adapter_capabilities.contains(crate::Capability::ToolCalls);
 
         let history = self
             .store_call(|store| store.host_conversation_history())
@@ -355,7 +340,6 @@ impl Runtime {
             Some(name) => {
                 let mut matches = projects
                     .into_iter()
-                    .filter(|project| project.archived_at.is_none())
                     .filter(|project| project.name.eq_ignore_ascii_case(name.trim()))
                     .collect::<Vec<_>>();
                 (matches.len() == 1).then(|| matches.pop()).flatten()
@@ -642,14 +626,7 @@ async fn mark_uncertain_and_load(
     command_id: CommandId,
 ) -> Result<HostConversationTurn, RuntimeError> {
     runtime
-        .store_call(move |store| {
-            store.mark_host_conversation_turn_uncertain(command_id)?;
-            store
-                .host_conversation_history()?
-                .into_iter()
-                .find(|turn| turn.command_id == command_id)
-                .ok_or(hull_store::StoreError::InvalidTransition)
-        })
+        .store_call(move |store| store.mark_host_conversation_turn_uncertain(command_id))
         .await
 }
 

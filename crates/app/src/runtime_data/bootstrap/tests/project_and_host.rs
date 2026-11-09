@@ -1,103 +1,6 @@
 use super::*;
 
 #[test]
-fn stale_routine_mutation_surfaces_revision_conflict_for_refresh() {
-    use hull_core::{
-        MissedRunPolicy, PinnedRoutineWork, Recurrence, RoutineDefinition, RoutineRevision,
-    };
-    use hull_runtime::{CreateRoutineInput, EditRoutineInput, SetRoutinePausedInput};
-
-    let fixture = ComposerStartFixture::new();
-    fixture.executor.block_on(async {
-        let seat = SeatId::new();
-        fixture
-            .runtime
-            .submit(RuntimeCommand::CreateSeat {
-                command_id: CommandId::new(),
-                project: fixture.project,
-                seat,
-                name: "Routine worker".to_owned(),
-                role: "worker".to_owned(),
-            })
-            .await
-            .expect("routine target is created");
-        let authored = fixture
-            .runtime
-            .author_routine_input(fixture.project, "Complete the scheduled task".to_owned())
-            .await
-            .expect("routine input is authored");
-        let now = Timestamp::now();
-        let routine = hull_core::RoutineId::new();
-        let definition = RoutineDefinition {
-            id: routine,
-            revision: RoutineRevision::FIRST,
-            scope: Scope::new(fixture.project, None, None).unwrap(),
-            target: seat,
-            work: PinnedRoutineWork {
-                outcome: "Complete the task".into(),
-                done_condition: "The result is recorded".into(),
-                payload: authored.payload,
-                source_revision: authored.source_revision,
-            },
-            recurrence: Recurrence::OneOff { at: now },
-            enabled: true,
-            missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
-            paused_ranges: Vec::new(),
-            next_due: None,
-        };
-        fixture
-            .runtime
-            .create_routine(CreateRoutineInput {
-                command_id: CommandId::new(),
-                scheduled_at: now,
-                definition: definition.clone(),
-            })
-            .await
-            .expect("routine is created");
-
-        let mut newer_definition = definition;
-        newer_definition.revision = RoutineRevision::FIRST.next().unwrap();
-        newer_definition.work.outcome = "Complete the revised task".into();
-        fixture
-            .runtime
-            .edit_routine(EditRoutineInput {
-                command_id: CommandId::new(),
-                routine,
-                expected_revision: RoutineRevision::FIRST,
-                scheduled_at: Timestamp::now(),
-                definition: newer_definition,
-            })
-            .await
-            .expect("another surface saves a newer revision");
-
-        let outcome = fixture
-            .data
-            .set_routine_paused(
-                ProjectSelection::new(fixture.project, CommandId::new()),
-                SetRoutinePausedInput {
-                    command_id: CommandId::new(),
-                    routine,
-                    expected_revision: RoutineRevision::FIRST,
-                    paused_at: Timestamp::now(),
-                    paused: true,
-                },
-            )
-            .await;
-        let error = outcome
-            .result
-            .expect_err("a mutation based on an old revision is rejected");
-        let runtime_error = match &error {
-            super::super::ProjectCommandError::Runtime(error) => error,
-            super::super::ProjectCommandError::ExecutorStopped => {
-                panic!("fixture executor is running")
-            }
-        };
-        assert!(runtime_error.is_revision_conflict());
-        assert!(crate::routines_view::is_routine_revision_conflict(&error));
-    });
-}
-
-#[test]
 fn unavailable_model_update_is_project_only_and_creates_no_task() {
     let mut fixture = ComposerStartFixture::new();
     let model = UserModelId::new();
@@ -175,12 +78,12 @@ fn configured_route_update_creates_exactly_one_rebuild_task() {
             )
             .await
             .unwrap();
-        let submission = fixture
+        let learning = fixture
             .runtime
             .answer_decision_with_learning(answer)
             .await
             .unwrap();
-        assert_eq!(submission.learning, ManualAnswerLearningStatus::Drained);
+        assert_eq!(learning, ManualAnswerLearningStatus::Drained);
         let snapshot = fixture
             .runtime
             .user_model_snapshot(model.model, scope.clone())
@@ -319,9 +222,9 @@ fn project_adapter_lists_creates_and_rebinds_without_another_host() {
     .expect("project command exists");
     let mut host = RuntimeHost::start_at(root.clone()).expect("runtime host starts");
     let data = host.data();
-    let listed = block_on_without_tokio(data.load_projects(0, 10));
-    assert_eq!(listed.offset, 0);
-    let initial = listed.result.unwrap().projects;
+    let initial = block_on_without_tokio(data.load_projects(0, 10))
+        .unwrap()
+        .projects;
     assert_eq!(initial.len(), 0);
     assert!(host.selected_project_data().is_none());
     assert!(!root.join("project-id").exists());
@@ -335,8 +238,9 @@ fn project_adapter_lists_creates_and_rebinds_without_another_host() {
     };
     block_on_without_tokio(data.submit_project_command(command))
         .expect("project creation succeeds");
-    let listed: ProjectListLoadOutcome = block_on_without_tokio(data.load_projects(0, 10));
-    let projects = listed.result.unwrap().projects;
+    let projects = block_on_without_tokio(data.load_projects(0, 10))
+        .unwrap()
+        .projects;
     let selected_item = projects.iter().find(|item| item.id == project).unwrap();
     assert_eq!(projects.len(), 1);
     assert_eq!(
@@ -382,8 +286,8 @@ fn empty_host_preserves_chat_draft_without_creating_a_project() {
     assert!(host.selected_project_data().is_none());
     assert!(!root.path().join("project-id").exists());
     let data = host.data();
-    let projects = block_on_without_tokio(data.load_projects(0, 10));
-    assert_eq!(projects.result.unwrap().projects.len(), 0);
+    let projects = block_on_without_tokio(data.load_projects(0, 10)).unwrap();
+    assert_eq!(projects.projects.len(), 0);
     let chat = host.hull_conversation_controller();
     assert_eq!(block_on_without_tokio(chat.load()).unwrap().len(), 0);
     block_on_without_tokio(chat.save_draft(1, "Independent host draft".into())).unwrap();
@@ -400,8 +304,8 @@ fn empty_host_preserves_chat_draft_without_creating_a_project() {
         block_on_without_tokio(chat.load_draft()).unwrap().text,
         "Independent host draft"
     );
-    let projects = block_on_without_tokio(reopened.data().load_projects(0, 10));
-    assert_eq!(projects.result.unwrap().projects.len(), 0);
+    let projects = block_on_without_tokio(reopened.data().load_projects(0, 10)).unwrap();
+    assert_eq!(projects.projects.len(), 0);
     assert!(!root.path().join("project-id").exists());
     drop(chat);
     reopened.shutdown_and_join();

@@ -95,7 +95,7 @@ impl Store {
                 return Err(StoreError::SeatNotFound);
             };
             if current_name == input.name {
-                let receipt = project_receipt(input.command_id, None);
+                let receipt = project_receipt(None);
                 transaction.commit()?;
                 return Ok(receipt);
             }
@@ -117,7 +117,7 @@ impl Store {
                     name: input.name,
                 },
             )?;
-            let receipt = project_receipt(input.command_id, Some(cursor));
+            let receipt = project_receipt(Some(cursor));
             transaction.commit()?;
             Ok(receipt)
         })
@@ -210,7 +210,7 @@ impl Store {
                     name: input.name,
                 },
             )?;
-            let receipt = project_receipt(input.command_id, Some(cursor));
+            let receipt = project_receipt(Some(cursor));
             transaction.commit()?;
             Ok(receipt)
         })
@@ -268,7 +268,7 @@ impl Store {
                 return Err(StoreError::PodNotFound);
             };
             if current_name == input.name {
-                let receipt = project_receipt(input.command_id, None);
+                let receipt = project_receipt(None);
                 transaction.commit()?;
                 return Ok(receipt);
             }
@@ -298,7 +298,7 @@ impl Store {
                     name: input.name,
                 },
             )?;
-            let receipt = project_receipt(input.command_id, Some(cursor));
+            let receipt = project_receipt(Some(cursor));
             transaction.commit()?;
             Ok(receipt)
         })
@@ -369,7 +369,7 @@ impl Store {
             )?;
             let new_pod = input.pod.map(|pod| pod.to_string());
             if current_pod == new_pod {
-                let receipt = project_receipt(input.command_id, None);
+                let receipt = project_receipt(None);
                 transaction.commit()?;
                 return Ok(receipt);
             }
@@ -391,7 +391,7 @@ impl Store {
                     pod: input.pod,
                 },
             )?;
-            let receipt = project_receipt(input.command_id, Some(cursor));
+            let receipt = project_receipt(Some(cursor));
             transaction.commit()?;
             Ok(receipt)
         })

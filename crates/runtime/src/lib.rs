@@ -13,7 +13,6 @@ pub mod commands;
 mod context_compaction;
 mod delegation;
 pub mod diagnostics;
-mod dispatch_certainty;
 mod generation_activation;
 mod generation_admission;
 mod generation_commands;
@@ -28,6 +27,7 @@ mod host_conversation;
 pub mod lifecycle;
 mod loop_stop;
 mod loop_stop_retry;
+mod provider_dispatch;
 pub use loop_stop_retry::{InterruptedRunDecisionLink, RetryStoppedDecision};
 mod manual_compaction;
 mod message_helpers;
@@ -52,7 +52,6 @@ pub mod prompt_context;
 mod provider_connection;
 mod provider_error_class;
 mod provider_stream;
-mod provider_tool_call;
 mod provider_usage;
 mod route_access;
 mod routine_scheduler;
@@ -70,7 +69,6 @@ use message_helpers::{
 mod runtime_read;
 mod seat_credentials;
 pub mod seat_model;
-pub mod seat_usage;
 mod seat_view;
 mod seat_working_directory_tool;
 mod shell;
@@ -106,7 +104,7 @@ pub use host_config::{
 };
 pub use host_conversation::{HostConversationStreamEvent, HostConversationStreamUpdate};
 pub use hull_core::{
-    AwayIntervalId, AwayPolicy, AwayPolicyRevision, BriefingPage, CommandId, EventCursor,
+    AwayBriefing, AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId, EventCursor,
     LearningControls, ModelScope, ModelStateRevision, PodId, PresenceMode, SeatModelRoute,
     SeatModelSelection, SeatModelSelectionOutcome, SeatModelTarget, SetPresenceInput, UserModelId,
     WorkExecutionInputPin, WorkExecutionInputV1,
@@ -136,7 +134,7 @@ pub use provider_connection::{
 };
 pub use provider_usage::{ProviderUsageSnapshot, ProviderUsageWindow};
 pub(crate) use provider_usage::{merge_usage, usage_counts_overflow};
-pub use routine_scheduler_task::SchedulerClock;
+pub(crate) use routine_scheduler_task::SchedulerClock;
 pub use routines::AuthoredRoutineInput;
 pub use runtime_command::RuntimeCommand;
 pub use runtime_error::{ContextSourceCause, RuntimeError};
@@ -148,17 +146,17 @@ pub use seat_credentials::{
 };
 pub use seat_model::{SeatModelRouteStatus, SeatModelSelectionView, SeatModelUnavailableReason};
 pub use seat_view::{
-    ControlLease, DeliverSeatMessageInput, EnsureNativeSeatForStart, SeatControlAcquisition,
-    SeatMessageDelivery, SeatMessageExecution, SeatTranscriptRun, TranscriptContentPage,
-    TranscriptMessageBlock, transcript_blocks_without_repeated_hook_configuration_diagnostics,
+    DeliverSeatMessageInput, EnsureNativeSeatForStart, SeatMessageDelivery, SeatMessageExecution,
+    SeatTranscriptRun, TranscriptContentPage, TranscriptMessageBlock,
+    transcript_blocks_without_repeated_hook_configuration_diagnostics,
 };
 pub use tool_activity::{
     ToolActivityPhase, ToolActivitySnapshot, ToolActivitySubscription, ToolCallActivityEvent,
     ToolCallActivityOutcome, ToolCallActivityStage,
 };
 pub use user_model::{
-    AnswerDecisionSubmission, BehaviorIngestionProgress, ManualAnswerLearningRegistration,
-    ManualAnswerLearningStatus, RewriteUserModelInput, RewriteUserModelOutcome,
+    BehaviorIngestionProgress, ManualAnswerLearningRegistration, ManualAnswerLearningStatus,
+    RewriteUserModelInput, RewriteUserModelOutcome,
 };
 #[cfg(target_os = "macos")]
 pub use voice::VoiceOperationError;
@@ -178,15 +176,14 @@ pub use hull_store::{
     DecisionHistoryPage, DecisionInboxAfter, DecisionInboxCursor, DecisionInboxFilter,
     DecisionInboxPage, DecisionNotification, DecisionNotificationEligibility,
     DecisionNotificationKind, DecisionOutboxCursor, DecisionOutboxPage, DeleteRoutineInput,
-    DueWakePage, EditRoutineInput, EnsureNativeSeatReceipt, EventPage, EvidenceEpisodePage,
-    EvidencePageCursor, HostConversationDraft, HostConversationTurn, HostConversationTurnRecovery,
-    HostConversationTurnState, MAX_DUE_WAKE_PAGE_SIZE, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE,
-    ModelSourcePage, ModelSourcePageCursor, PendingWorkObligations, PodRecord,
-    ProjectActiveWorkCandidate, ProjectActiveWorkPage, ProjectLeadDesignation,
-    ProjectLeadProvision, ProjectLeadState, ProjectListChangePage, ProjectListItem,
-    ProjectListPage, ProjectListSnapshot, ProjectMissionSnapshot, ProjectRecord, ProjectRoster,
-    ProjectSeatCursor, ProjectSeatPage, QueueItemState, RemoveModelSourceInput, RenamePodInput,
-    RenameSeatInput, ReplaceSeatTodoPlanInput, RoutineLastRun, RoutineLastRunState,
+    DueWakePage, EditRoutineInput, EventPage, EvidenceEpisodePage, EvidencePageCursor,
+    HostConversationDraft, HostConversationTurn, HostConversationTurnState, MAX_DUE_WAKE_PAGE_SIZE,
+    MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, ModelSourcePage, ModelSourcePageCursor,
+    PendingWorkObligations, PodRecord, ProjectActiveWorkCandidate, ProjectActiveWorkPage,
+    ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState, ProjectListChangePage,
+    ProjectListItem, ProjectListPage, ProjectListSnapshot, ProjectMissionSnapshot, ProjectRecord,
+    ProjectRoster, ProjectSeatCursor, ProjectSeatPage, QueueItemState, RemoveModelSourceInput,
+    RenamePodInput, RenameSeatInput, ReplaceSeatTodoPlanInput, RoutineLastRun, RoutineLastRunState,
     RoutineListItem, RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput,
     RunRoutineNowOutcome, SeatRecord, SeatTurnLimit, SetRoutinePausedInput, SetSeatPodInput, Store,
     StoreError, UserModelSnapshot, WakeFailure, WakeIntent, WorkCancellationRecord, WorkSnapshot,
@@ -214,16 +211,12 @@ use hull_mcp::{McpError, McpSession};
 use hull_providers::{
     PRICE_CATALOG_REVISION, ProviderEffort, ProviderRateLimitWindow, calculate_usage_cost,
 };
-#[cfg(test)]
-use hull_store::{HumanControlLease, SeatLifecycleState};
 use hull_store::{SnapshotWithCursor, StartupSnapshot, WakeState, WakeStopReason};
-#[cfg(test)]
-use lifecycle::{IdleDecision, IdlePolicy};
 use project_mutation::ProjectMutationContext;
 use project_shell::project_shell_environment;
-#[cfg(test)]
-use project_shell::{project_shell_timeout_seconds, validate_project_shell_arguments};
 use skills::SkillRegistry;
+#[cfg(test)]
+use std::fs;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
@@ -232,8 +225,6 @@ use std::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
-#[cfg(test)]
-use std::{ffi::OsString, fs};
 use tokio::sync::{Mutex as AsyncMutex, Notify, broadcast, oneshot};
 use tokio_util::sync::CancellationToken;
 use tools::ToolBackend;
@@ -436,8 +427,6 @@ struct RuntimeInner {
     store_workers: Arc<store_workers::StoreWorkerPool>,
     active: Mutex<HashMap<RunId, ActiveRun>>,
     queued_seat_messages: Mutex<HashMap<SeatControlKey, QueuedSeatMessages>>,
-    runtime_epoch: CommandId,
-    issued_control_leases: Mutex<HashMap<CommandId, crate::seat_view::ControlLease>>,
     seat_control_observations: Mutex<HashMap<SeatControlKey, SeatControlObservation>>,
     reservations: Mutex<HashSet<RunId>>,
     user_model_rewrites: Mutex<HashSet<(UserModelId, ProjectId)>>,
@@ -460,10 +449,6 @@ struct RuntimeInner {
     wake_before_admission_hook: Mutex<Option<WakeBeforeAdmissionHook>>,
     #[cfg(test)]
     cli_task_created_hook: Mutex<Option<CliTaskCreatedHook>>,
-    #[cfg(test)]
-    cancel_after_provider_stop_hook: Mutex<Option<RuntimeTestGate>>,
-    #[cfg(test)]
-    generation_after_provider_stop_hook: Mutex<Option<RuntimeTestGate>>,
 }
 
 impl RuntimeInner {
@@ -475,12 +460,6 @@ impl RuntimeInner {
         }
     }
 }
-
-#[cfg(test)]
-type RuntimeTestGate = (
-    tokio::sync::oneshot::Sender<()>,
-    tokio::sync::oneshot::Receiver<()>,
-);
 
 #[cfg(test)]
 type WakeBeforeAdmissionHook =
@@ -657,9 +636,10 @@ impl Runtime {
     ///
     /// Returns a Store, provider, routing, shutdown, or artifact error when the command cannot be
     /// safely accepted or finalized.
+    #[allow(clippy::too_many_lines)] // Keep exhaustive command routing together for auditability.
     pub async fn submit(&self, command: RuntimeCommand) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        let result = match command {
+        match command {
             command @ (RuntimeCommand::CreateProject { .. }
             | RuntimeCommand::RenameProject { .. }
             | RuntimeCommand::ArchiveProject { .. }
@@ -671,25 +651,131 @@ impl Runtime {
             | RuntimeCommand::SetSeatPod(_)
             | RuntimeCommand::CreateTask { .. }
             | RuntimeCommand::CreateTaskWithInput { .. }
-            | RuntimeCommand::SetWorkExecutionInput { .. }
-            | RuntimeCommand::CreateDecision(_)
-            | RuntimeCommand::AdvanceDecisionRoute(_)
-            | RuntimeCommand::CancelDecision(_)) => {
+            | RuntimeCommand::SetWorkExecutionInput { .. }) => {
                 self.submit_store_command(command).await.map(|_| ())
+            }
+            RuntimeCommand::CreateDecision(input) => {
+                self.store_call(move |store| store.create_decision(input))
+                    .await
+            }
+            RuntimeCommand::AdvanceDecisionRoute(input) => {
+                self.store_call(move |store| store.advance_decision_route(input))
+                    .await
+            }
+            RuntimeCommand::CancelDecision(input) => {
+                self.store_call(move |store| store.cancel_decision(input))
+                    .await
             }
             RuntimeCommand::AnswerDecision(input) => {
                 self.submit_answer_decision_inner(input).await.map(|_| ())
             }
-            command @ (RuntimeCommand::CreateMission { .. }
-            | RuntimeCommand::CreateSlice { .. }
-            | RuntimeCommand::CreateWork { .. }
-            | RuntimeCommand::HandoffWork { .. }
-            | RuntimeCommand::SetObligationBlocked { .. }
-            | RuntimeCommand::AttachWorkEvidence { .. }
-            | RuntimeCommand::CompleteWorkWithEvidence { .. }
-            | RuntimeCommand::AcceptWork { .. }) => {
-                self.submit_workflow_command(command).await.map(|_| ())
+            RuntimeCommand::CreateMission { input } => self
+                .store_call(move |store| store.create_mission(input))
+                .await
+                .map(|_| ()),
+            RuntimeCommand::CreateSlice { input } => self
+                .store_call(move |store| store.create_slice(input))
+                .await
+                .map(|_| ()),
+            RuntimeCommand::CreateWork { input } => self
+                .store_call(move |store| store.create_work(input))
+                .await
+                .map(|_| ()),
+            RuntimeCommand::HandoffWork {
+                command_id,
+                task,
+                source,
+                successor,
+                from_owner,
+                to_owner,
+                seat,
+                context,
+            } => {
+                let project = self
+                    .store_call(move |store| store.project_for_queue_item(source))
+                    .await?;
+                self.reconcile_project_startup(project, crate::DEFAULT_STARTUP_RECOVERY_LIMIT)
+                    .await?;
+                self.store_call(move |store| {
+                    store.handoff_with_context(
+                        command_id, task, source, successor, from_owner, to_owner, seat, &context,
+                    )
+                })
+                .await
+                .map(|_| ())
             }
+            RuntimeCommand::SetObligationBlocked {
+                command_id,
+                task,
+                item,
+                expected_queue_version,
+                seat,
+                reason,
+            } => self
+                .store_call(move |store| {
+                    store.set_obligation_blocked(
+                        command_id,
+                        task,
+                        item,
+                        expected_queue_version,
+                        seat,
+                        reason,
+                    )
+                })
+                .await
+                .map(|_| ()),
+            RuntimeCommand::AttachWorkEvidence {
+                command_id,
+                project,
+                task,
+                item,
+                expected_work_revision,
+                seat,
+                artifact,
+            } => self
+                .attach_work_evidence(
+                    command_id,
+                    project,
+                    task,
+                    item,
+                    expected_work_revision,
+                    seat,
+                    artifact,
+                )
+                .await
+                .map(|_| ()),
+            RuntimeCommand::CompleteWorkWithEvidence {
+                command_id,
+                project,
+                task,
+                item,
+                expected_work_revision,
+                seat,
+                evidence,
+            } => self
+                .complete_work_with_evidence(
+                    command_id,
+                    project,
+                    task,
+                    item,
+                    expected_work_revision,
+                    seat,
+                    evidence,
+                )
+                .await
+                .map(|_| ()),
+            RuntimeCommand::AcceptWork {
+                command_id,
+                task,
+                actor,
+                expected_work_revision,
+                evidence,
+            } => self
+                .store_call(move |store| {
+                    store.accept_work(command_id, task, actor, expected_work_revision, evidence)
+                })
+                .await
+                .map(|_| ()),
             RuntimeCommand::Generate {
                 command_id,
                 run,
@@ -703,7 +789,7 @@ impl Runtime {
                 max_output_tokens,
                 effort,
             } => self
-                .generate_or_retry_interrupted(
+                .generate(
                     command_id,
                     run,
                     attempt,
@@ -715,13 +801,42 @@ impl Runtime {
                     messages,
                     max_output_tokens,
                     effort,
+                    false,
+                    None,
+                    None,
                     ToolDispatchMode::Enabled,
+                    None,
+                    None,
+                    false,
+                    None,
+                    false,
                 )
                 .await
                 .map(|_| ()),
-            command @ RuntimeCommand::GenerateRoutes { .. } => {
-                self.submit_generate_routes(command).await.map(|_| ())
-            }
+            RuntimeCommand::GenerateRoutes {
+                command_id,
+                run,
+                task,
+                scope,
+                owner,
+                routes,
+                route_source,
+                messages,
+                max_output_tokens,
+            } => self
+                .generate_routes(
+                    command_id,
+                    run,
+                    task,
+                    scope,
+                    owner,
+                    routes,
+                    route_source,
+                    messages,
+                    max_output_tokens,
+                )
+                .await
+                .map(|_| ()),
             RuntimeCommand::RetryInterrupted {
                 command_id,
                 project,
@@ -744,11 +859,8 @@ impl Runtime {
             RuntimeCommand::Cancel { command_id, run } => {
                 self.cancel(command_id, run).await.map(|_| ())
             }
-        };
-        if result.is_ok() {
-            self.inner.routine_scheduler_changed.notify_one();
         }
-        result
+        .map(|()| self.inner.routine_scheduler_changed.notify_one())
     }
 
     /// Discovers the project's command and skill shortcuts from the shared on-disk registry.
@@ -819,20 +931,11 @@ impl Runtime {
         T: Send + 'static,
         F: FnOnce(Store) -> Result<T, StoreError> + Send + 'static,
     {
-        self.store_call_with_runtime_error(move |store| {
-            operation(store).map_err(RuntimeError::Store)
-        })
-        .await
-    }
-
-    async fn store_call_with_runtime_error<T, F>(&self, operation: F) -> Result<T, RuntimeError>
-    where
-        T: Send + 'static,
-        F: FnOnce(Store) -> Result<T, RuntimeError> + Send + 'static,
-    {
         self.inner
             .store_workers
-            .call(self.inner.store.clone(), operation)
+            .call(self.inner.store.clone(), move |store| {
+                operation(store).map_err(RuntimeError::Store)
+            })
             .await
     }
 

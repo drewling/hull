@@ -427,64 +427,6 @@ async fn seat_send_error(
 }
 
 #[tokio::test]
-async fn cli_send_rejects_paused_seat_without_creating_task() {
-    let data_dir = tempfile::tempdir().unwrap();
-    let (runtime, project) = open_runtime(data_dir.path()).await.unwrap();
-    let seat = SeatId::new();
-    runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
-            project,
-            seat,
-            name: "Builder".into(),
-            role: "implementer".into(),
-        })
-        .await
-        .unwrap();
-    runtime
-        .store_call(move |store| {
-            store.set_seat_delivery_policy(
-                CommandId::new(),
-                project,
-                seat,
-                0,
-                DeliveryPolicy::Paused,
-            )
-        })
-        .await
-        .unwrap();
-
-    let artifact_root = data_dir.path().join("artifacts");
-    let error = send(
-        &runtime,
-        project,
-        &artifact_root,
-        &seat.to_string(),
-        "No task should be created while delivery is paused",
-        None,
-        None,
-        None,
-        None,
-    )
-    .await
-    .expect_err("paused sends must be rejected");
-
-    assert!(error.to_string().contains("delivery is paused"));
-    let events = runtime
-        .events_after(project, EventCursor::ZERO)
-        .await
-        .unwrap();
-    assert!(
-        !events
-            .events
-            .iter()
-            .any(|event| matches!(event.event, DomainEvent::TaskCreated { .. }))
-    );
-
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
 async fn open_runtime_loads_host_provider_routes_without_credentials() {
     let directory = tempfile::tempdir().unwrap();
     fs::write(
@@ -524,21 +466,12 @@ async fn pipe_start_ensures_native_seat_for_one_shot_delivery() {
             explicitly_selected_seat: None,
         })
         .await
-        .unwrap()
-        .seat;
+        .unwrap();
     let snapshot = runtime
         .seat_view_snapshot(project, ROSTER_LIMIT)
         .await
         .unwrap();
-    let view = snapshot
-        .seats
-        .iter()
-        .find(|item| item.seat == seat)
-        .unwrap();
-    assert_eq!(
-        view.delivery.desired_policy,
-        ViewAvailability::Available(DeliveryPolicy::Automatic)
-    );
+    assert!(snapshot.seats.iter().any(|item| item.seat == seat));
 
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

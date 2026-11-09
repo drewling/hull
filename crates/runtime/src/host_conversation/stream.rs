@@ -24,9 +24,8 @@ pub enum HostConversationStreamUpdate {
 
 impl Runtime {
     /// Receives bounded provisional host-conversation updates. Subscribe before admission and
-    /// filter by `command_id`. Updates are not persisted or replayed. A replay or a second caller
-    /// observing an in-flight `Pending` turn receives no events, so read history and poll while it
-    /// remains pending. On `RecvError::Lagged`, reconcile from
+    /// filter by `command_id`. Updates are not persisted or backfilled for later subscribers, so
+    /// read history and poll while a turn remains pending. On `RecvError::Lagged`, reconcile from
     /// [`Self::host_conversation_history`] because the terminal event may have been lost. Replace
     /// provisional text with a `TurnSettled` answer rather than appending it. `Uncertain` does not
     /// prove that the provider received the message, including when cancellation wins before
