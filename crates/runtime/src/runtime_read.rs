@@ -287,7 +287,10 @@ impl Runtime {
                     let records = self
                         .store_call(move |store| store.transcripts_for_run(run))
                         .await?;
-                    let messages = Self::load_transcript_records(records);
+                    let messages = records
+                        .into_iter()
+                        .map(|record| record.message)
+                        .collect::<Vec<_>>();
                     let is_run_artifact = crate::transcript_artifacts::image_artifacts(&messages)
                         .iter()
                         .any(|artifact| {
