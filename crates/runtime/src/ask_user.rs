@@ -381,14 +381,6 @@ fn build_decision_request(
     Ok(request)
 }
 
-fn load_run_artifacts(records: Vec<hull_core::TranscriptRecord>) -> Vec<ArtifactRef> {
-    let messages = records
-        .into_iter()
-        .map(|record| record.message)
-        .collect::<Vec<_>>();
-    crate::transcript_artifacts::image_artifacts(&messages)
-}
-
 async fn load_run_artifacts_for_run(
     store_workers: Arc<crate::store_workers::StoreWorkerPool>,
     store: Arc<Mutex<Option<Store>>>,
@@ -400,7 +392,11 @@ async fn load_run_artifacts_for_run(
         })
         .await
         .map_err(|_| ())?;
-    Ok(load_run_artifacts(records))
+    let messages = records
+        .into_iter()
+        .map(|record| record.message)
+        .collect::<Vec<_>>();
+    Ok(crate::transcript_artifacts::image_artifacts(&messages))
 }
 
 fn store_error(error: &StoreError) -> ToolOutcome {
@@ -439,6 +435,3 @@ fn unknown_outcome() -> ToolOutcome {
         "The Inbox outcome is unknown. Check the Inbox before retrying this ask.",
     )
 }
-
-#[cfg(test)]
-mod tests;

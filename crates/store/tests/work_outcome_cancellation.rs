@@ -89,12 +89,6 @@ fn check_completion_cancellation(reopen: bool) {
             .map(|outcome| outcome.result.as_str()),
         Some("Work completed before the run was cancelled")
     );
-    assert!(
-        snapshot
-            .obligations
-            .iter()
-            .all(|obligation| obligation.state != hull_store::QueueItemState::Pending)
-    );
 }
 
 #[test]

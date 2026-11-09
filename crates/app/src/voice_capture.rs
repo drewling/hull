@@ -305,7 +305,7 @@ pub(crate) trait VoiceHost: Sized + 'static {
         match self.voice().state {
             VoiceState::CancellingStart => self.finish_cancelled_voice_start(attempt, cx),
             VoiceState::Starting => {
-                let simulated = error.is_simulated_preview();
+                let simulated = matches!(error, &VoiceTaskError::SimulatedPreview);
                 let voice = self.voice_mut();
                 voice.context = None;
                 voice.state = if simulated {
@@ -409,7 +409,7 @@ pub(crate) trait VoiceHost: Sized + 'static {
             return;
         }
         match result {
-            Ok(VoiceUpdate::Draft {
+            Ok(VoiceUpdate {
                 target,
                 text,
                 reached_duration_limit,

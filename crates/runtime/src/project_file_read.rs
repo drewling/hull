@@ -7,7 +7,6 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
 };
-use tokio::task::JoinError;
 use tokio_util::sync::CancellationToken;
 
 mod open;
@@ -62,7 +61,7 @@ impl Runtime {
                 paging::read(&root, &page_path, &request, &cancellation)
             })
             .await
-            .map_err(project_read_worker_failure)?;
+            .map_err(RuntimeError::StoreWorkerFailedCause)?;
             let page = match page {
                 Ok(page) => page,
                 Err(error) => return Ok(error.outcome()),
@@ -87,7 +86,7 @@ impl Runtime {
             read_project_text_or_first_page(&root, &read_path, &read_cancellation)
         })
         .await
-        .map_err(project_read_worker_failure)??;
+        .map_err(RuntimeError::StoreWorkerFailedCause)??;
         let text = match result {
             DefaultProjectRead::Full(text) => text,
             DefaultProjectRead::Page(page) => {
@@ -185,10 +184,6 @@ fn project_read_cause(error: impl std::error::Error + Send + Sync + 'static) -> 
     RuntimeError::ArtifactWriteCause(Box::new(error))
 }
 
-fn project_read_worker_failure(error: JoinError) -> RuntimeError {
-    RuntimeError::StoreWorkerFailedCause(error)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -254,22 +249,5 @@ mod tests {
         );
 
         assert!(serde_json::to_vec(&message).unwrap().len() <= 1_048_576);
-    }
-
-    #[tokio::test]
-    async fn project_file_read_worker_failure_retains_join_cause_and_public_message() {
-        let join_error = tokio::task::spawn_blocking(|| panic!("worker failure sentinel"))
-            .await
-            .unwrap_err();
-
-        let error = project_read_worker_failure(join_error);
-
-        assert_eq!(error.to_string(), "blocking Store worker failed");
-        assert!(
-            error
-                .source()
-                .and_then(|cause| cause.downcast_ref::<JoinError>())
-                .is_some()
-        );
     }
 }

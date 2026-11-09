@@ -198,6 +198,12 @@ pub struct StdioServer {
     pub environment: Vec<(OsString, OsString)>,
 }
 
+/// The tools returned by one discovery and the exact revision used to guard dispatch.
+pub struct McpToolCatalog {
+    pub revision: ContentHash,
+    pub tools: Vec<ToolSchema>,
+}
+
 /// An MCP server connection managed by RMCP.
 pub struct McpSession {
     key: SessionKey,
@@ -408,22 +414,12 @@ impl McpSession {
         &self.key
     }
 
-    /// Reports whether the RMCP-managed local transport is still open.
-    ///
-    /// This observes completion of RMCP's local service cleanup, not remote
-    /// server health. The service mutex is shared with requests and close, so
-    /// this check waits for any operation currently holding that mutex.
-    pub async fn is_transport_open(&self) -> bool {
-        let service = self.service.lock().await;
-        !service.peer().is_transport_closed()
-    }
-
     /// List every tool, including all server-provided pages, and refresh the
     /// catalog revision used to guard later dispatch.
     ///
     /// # Errors
     /// Returns an error if discovery fails or the server exposes duplicate tools.
-    pub async fn discover_tools(&self) -> Result<Vec<ToolSchema>, McpError> {
+    pub async fn discover_tools(&self) -> Result<McpToolCatalog, McpError> {
         let tools = {
             let service = self.service.lock().await;
             tokio::select! {
@@ -459,10 +455,13 @@ impl McpSession {
             .map(|tool| (tool.name.clone(), tool.schema_hash.clone()))
             .collect();
         *self.catalog.write().await = Catalog {
-            revision: Some(revision),
+            revision: Some(revision.clone()),
             tools: tool_hashes,
         };
-        Ok(schemas)
+        Ok(McpToolCatalog {
+            revision,
+            tools: schemas,
+        })
     }
 
     /// Invokes a validated tool after the broker authorizes it, creating `dispatch_guard`
@@ -544,28 +543,26 @@ impl McpSession {
         let content = response
             .content
             .iter()
-            .map(|block| ContentBlock::Text {
-                text: block
+            .map(|block| {
+                block
                     .as_text()
                     .map(|text| text.text.clone())
                     .or_else(|| serde_json::to_string(block).ok())
-                    .unwrap_or_else(|| "[unserializable MCP content]".into()),
+                    .unwrap_or_else(|| "[unserializable MCP content]".into())
             })
             .collect::<Vec<_>>();
         let outcome = if response.is_error.unwrap_or(false) {
             ToolOutcome::Error {
                 code: "mcp_tool_error".into(),
-                message: content
-                    .iter()
-                    .filter_map(|block| match block {
-                        ContentBlock::Text { text } => Some(text.as_str()),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n"),
+                message: content.join("\n"),
             }
         } else {
-            ToolOutcome::Success { content }
+            ToolOutcome::Success {
+                content: content
+                    .into_iter()
+                    .map(|text| ContentBlock::Text { text })
+                    .collect(),
+            }
         };
         Ok(ToolResult::new(call_id, Some(effect_id), outcome))
     }
@@ -663,6 +660,3 @@ fn to_tool_schema(tool: RemoteTool) -> Result<ToolSchema, McpError> {
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod lifecycle_tests;

@@ -39,7 +39,7 @@ impl PreToolUseRetryState {
             .iter()
             .map(|handler| {
                 serde_json::json!({
-                    "source": handler.source.label(),
+                    "source": handler.source,
                     "order": handler.order,
                     "matcher": handler.matcher,
                     "command": handler.command,
@@ -172,7 +172,7 @@ impl Runtime {
         } = spec;
         let config = self.load_hook_config(paths, cancellation.clone()).await?;
         for diagnostic in config.diagnostics {
-            let message = hook_diagnostic_message(diagnostic.source.label(), diagnostic.message);
+            let message = hook_diagnostic_message(diagnostic.source, diagnostic.message);
             self.persist_transcript(context.run, attempt, message)
                 .await?;
         }
@@ -299,7 +299,7 @@ impl Runtime {
         let config = self.load_hook_config(&paths, cancellation.clone()).await?;
         let mut transcript = Vec::new();
         for diagnostic in config.diagnostics {
-            let message = hook_diagnostic_message(diagnostic.source.label(), diagnostic.message);
+            let message = hook_diagnostic_message(diagnostic.source, diagnostic.message);
             self.persist_transcript(context.run, attempt, message.clone())
                 .await?;
             transcript.push(message);
@@ -346,7 +346,7 @@ impl Runtime {
                 }
                 Err(reason) => {
                     let failure = hook_failure_detail(&handler, &outcome, reason);
-                    let diagnostic = hook_diagnostic_message(handler.source.label(), &failure);
+                    let diagnostic = hook_diagnostic_message(handler.source, &failure);
                     self.persist_transcript(context.run, attempt, diagnostic.clone())
                         .await?;
                     transcript.push(diagnostic);
@@ -385,7 +385,7 @@ impl Runtime {
             self.persist_hook_diagnostic(
                 context,
                 attempt,
-                diagnostic.source.label(),
+                diagnostic.source,
                 diagnostic.message,
                 &mut visible_messages,
             )
@@ -440,7 +440,7 @@ impl Runtime {
                     self.persist_hook_diagnostic(
                         context,
                         attempt,
-                        handler.source.label(),
+                        handler.source,
                         reason,
                         &mut visible_messages,
                     )
@@ -465,7 +465,7 @@ impl Runtime {
             self.persist_hook_diagnostic(
                 context,
                 attempt,
-                diagnostic.source.label(),
+                diagnostic.source,
                 diagnostic.message,
                 &mut visible_messages,
             )
@@ -498,7 +498,7 @@ impl Runtime {
                     self.persist_hook_diagnostic(
                         context,
                         attempt,
-                        handler.source.label(),
+                        handler.source,
                         reason,
                         &mut visible_messages,
                     )
@@ -546,7 +546,7 @@ impl Runtime {
             run_id = %spec.context.run,
             attempt_id = %spec.attempt,
             hook_event = %spec.handler.event.as_str(),
-            hook_source = %spec.handler.source.label(),
+            hook_source = %spec.handler.source,
             hook_order = spec.handler.order,
         )
     )]
@@ -657,7 +657,7 @@ impl Runtime {
         );
         object.insert(
             "source".into(),
-            serde_json::Value::String(handler.source.label().to_owned()),
+            serde_json::Value::String(handler.source.to_owned()),
         );
         object.insert("order".into(), serde_json::json!(handler.order));
         let stdin = serde_json::to_string(&event_input)
@@ -666,7 +666,7 @@ impl Runtime {
         let effect_id = EffectId::new();
         let command_hash = ContentHash::sha256(handler.command.as_bytes());
         let mut arguments = serde_json::json!({
-            "event": handler.event.as_str(), "source": handler.source.label(),
+            "event": handler.event.as_str(), "source": handler.source,
             "order": handler.order, "effect_id": effect_id.to_string(),
             "arguments_hash": command_hash.as_str(),
         });
@@ -777,8 +777,7 @@ impl Runtime {
                 vec![ContentBlock::Text {
                     text: format!(
                         "Hook configuration diagnostic from {}: {}",
-                        diagnostic.source.label(),
-                        diagnostic.message
+                        diagnostic.source, diagnostic.message
                     ),
                 }],
             );
@@ -826,7 +825,7 @@ impl Runtime {
                     vec![ContentBlock::Text {
                         text: format!(
                             "SessionStart hook output from {}: {message}",
-                            handler.source.label()
+                            handler.source
                         ),
                     }],
                 );

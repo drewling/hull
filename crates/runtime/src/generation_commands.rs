@@ -52,7 +52,6 @@ impl Runtime {
             ToolDispatchMode::Enabled,
             None,
             None,
-            None,
             true,
             None,
             false,
@@ -120,7 +119,6 @@ impl Runtime {
                         tool_dispatch,
                         None,
                         None,
-                        None,
                         false,
                         None,
                         false,
@@ -174,7 +172,6 @@ impl Runtime {
             None,
             None,
             tool_dispatch,
-            None,
             None,
             None,
             false,
@@ -253,7 +250,6 @@ impl Runtime {
             ToolDispatchMode::Enabled,
             None,
             None,
-            None,
             false,
             None,
             false,
@@ -309,7 +305,6 @@ impl Runtime {
             ToolDispatchMode::Enabled,
             None,
             None,
-            None,
             false,
             None,
             false,
@@ -336,7 +331,6 @@ impl Runtime {
         wake_admission: Option<WakeGenerateAdmission>,
         tool_dispatch: ToolDispatchMode,
         rewrite_pin: Option<super::UserModelRewriteDispatchPin>,
-        operation: Option<ProjectId>,
         route_registry: Option<super::RouteRegistry>,
         use_seat_model_selection: bool,
         seat_model_admission: Option<hull_store::SeatModelAdmission>,
@@ -361,7 +355,6 @@ impl Runtime {
             wake_admission,
             tool_dispatch,
             rewrite_pin,
-            operation,
             route_registry,
             use_seat_model_selection,
             seat_model_admission,
@@ -396,34 +389,11 @@ impl Runtime {
             ToolDispatchMode::Enabled,
             None,
             None,
-            None,
             use_seat_model_selection,
             None,
             true,
         )
         .await
         .map(|_| ())
-    }
-}
-
-#[cfg(test)]
-mod dispatch_tests {
-    use super::*;
-    use crate::RuntimeCommand;
-    use hull_core::{CommandId, RunId};
-
-    #[tokio::test]
-    async fn generation_dispatch_rejects_a_command_for_another_dispatcher() {
-        let root = tempfile::tempdir().expect("scratch directory is available");
-        let runtime = crate::tests::test_runtime(root.path());
-
-        let result = runtime
-            .submit_generate_routes(RuntimeCommand::Cancel {
-                command_id: CommandId::new(),
-                run: RunId::new(),
-            })
-            .await;
-
-        assert!(matches!(result, Err(RuntimeError::InvalidCommandDispatch)));
     }
 }

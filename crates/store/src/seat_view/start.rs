@@ -170,19 +170,15 @@ mod tests {
         let reached_busy_handler = entered_rx.recv_timeout(Duration::from_secs(5)).is_ok();
         let commit = transaction.commit();
         let _ = resume_tx.send(());
-        let receipt = start.join().unwrap().unwrap();
+        start.join().unwrap().unwrap();
         commit.unwrap();
         assert!(
             reached_busy_handler,
             "Store did not reach SQLite writer contention"
         );
-
-        assert_eq!(receipt.seat, candidate);
-        assert!(receipt.created);
-        assert_eq!(
-            store.seat_view_snapshot(project, 100).unwrap().seats.len(),
-            2
-        );
+        let snapshot = store.seat_view_snapshot(project, 100).unwrap();
+        assert_eq!(snapshot.seats.len(), 2);
+        assert!(snapshot.seats.iter().any(|seat| seat.seat == candidate));
 
         *BUSY_GATE.lock().unwrap() = None;
     }

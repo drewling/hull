@@ -76,14 +76,6 @@ enum ReturnedIntervalState {
     Checked,
 }
 
-fn has_unseen_return_activity(
-    snapshot: (AwayIntervalId, EventCursor),
-    seen_snapshot: Option<(AwayIntervalId, EventCursor)>,
-    has_activity: bool,
-) -> bool {
-    has_activity && seen_snapshot != Some(snapshot)
-}
-
 fn should_mark_snapshot_seen(
     destination: AppDestination,
     snapshot: (AwayIntervalId, EventCursor),
@@ -230,7 +222,7 @@ impl AwayUiState {
         if !self.open_after_return {
             return false;
         }
-        let should_open = has_unseen_return_activity(snapshot, self.seen_snapshot, has_activity);
+        let should_open = has_activity && self.seen_snapshot != Some(snapshot);
         self.open_after_return = false;
         should_open
     }
@@ -247,6 +239,22 @@ impl AwayUiState {
             }
         } else {
             AwayFooterStatus::Unavailable
+        }
+    }
+
+    pub(super) fn sidebar_selection(&self) -> super::AwaySidebarSelection {
+        let briefing = if self.briefing_error.is_some() {
+            crate::away_footer::AwayBriefingState::Failed
+        } else if self.interval.is_some() {
+            crate::away_footer::AwayBriefingState::Available
+        } else {
+            crate::away_footer::AwayBriefingState::Hidden
+        };
+
+        super::AwaySidebarSelection {
+            status: self.footer_status(),
+            busy: self.presence_work != PresenceWorkState::Idle,
+            briefing,
         }
     }
 }
@@ -271,21 +279,8 @@ impl AppShell {
     }
 
     #[cfg(test)]
-    pub(super) fn away_capture_retry_loaded_rows_for_test(&self) -> bool {
-        self.away.items.len() == 4 && self.away.briefing_error.is_none()
-    }
-
-    #[cfg(test)]
-    pub(super) fn away_recovery_state_for_test(
-        &self,
-    ) -> (Option<AwayIntervalId>, bool, bool, bool, u64) {
-        (
-            self.away.interval.as_ref().map(|interval| interval.id),
-            self.away.briefing_error.is_some(),
-            self.away.seen_snapshot.is_some(),
-            self.away.page_loading,
-            self.away.briefing_request_id,
-        )
+    pub(super) fn away_capture_retry_succeeded_for_test(&self) -> bool {
+        !self.away.items.is_empty() && self.away.briefing_error.is_none()
     }
 
     #[cfg(feature = "offscreen-capture")]
@@ -360,34 +355,6 @@ impl AppShell {
                 return_focus.focus(window, cx);
             }
         });
-    }
-
-    pub(crate) fn away_footer_status(&self) -> AwayFooterStatus {
-        self.away.footer_status()
-    }
-
-    pub(crate) fn away_footer_busy(&self) -> bool {
-        self.away.presence_work != PresenceWorkState::Idle
-    }
-
-    pub(crate) fn away_briefing_available(&self) -> bool {
-        self.away.interval.is_some()
-            || self.away.returned_interval == ReturnedIntervalState::Checked
-                && self.away.briefing_error.is_some()
-    }
-
-    pub(crate) fn away_briefing_failed(&self) -> bool {
-        self.away.briefing_error.is_some()
-    }
-
-    pub(crate) fn away_footer_briefing_state(&self) -> crate::away_footer::AwayBriefingState {
-        if self.away_briefing_failed() {
-            crate::away_footer::AwayBriefingState::Failed
-        } else if self.away_briefing_available() {
-            crate::away_footer::AwayBriefingState::Available
-        } else {
-            crate::away_footer::AwayBriefingState::Hidden
-        }
     }
 
     pub(crate) fn open_away_briefing(&mut self, window: &mut Window, cx: &mut Context<Self>) {

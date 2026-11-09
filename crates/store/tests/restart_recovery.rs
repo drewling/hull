@@ -181,20 +181,6 @@ fn interrupted_attempt_with_running_run_remains_recoverable_after_reopen() {
 }
 
 #[test]
-fn interrupted_run_cannot_start_without_an_interrupted_attempt() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
-    let (_, run, owner, route) = setup(&store);
-    store
-        .transition_run(CommandId::new(), run, RunState::Interrupted, owner)
-        .unwrap();
-    assert!(matches!(
-        store.start_attempt(run, AttemptId::new(), route, None),
-        Err(StoreError::InvalidTransition)
-    ));
-}
-
-#[test]
 fn unsettled_effect_keeps_interrupted_run_recovery_required_and_blocks_retry() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");

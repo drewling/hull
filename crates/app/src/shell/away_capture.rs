@@ -3,6 +3,13 @@ use hull_core::{
     BriefingKind, ContentHash, EventCursor, EventId, ProjectId, ProjectRelativePath, Timestamp,
 };
 
+#[cfg_attr(
+    not(feature = "offscreen-capture"),
+    allow(
+        dead_code,
+        reason = "Additional Away scenarios are constructed by the offscreen capture feature."
+    )
+)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum AwayCaptureScenario {
     Rows,
@@ -29,6 +36,13 @@ impl AwayCaptureScenario {
         }
     }
 
+    #[cfg_attr(
+        not(feature = "offscreen-capture"),
+        allow(
+            dead_code,
+            reason = "Only offscreen capture uses interval availability to seed the fixture."
+        )
+    )]
     pub(super) const fn has_interval(self) -> bool {
         !matches!(self, Self::Loading | Self::None | Self::Failed)
     }
@@ -41,6 +55,13 @@ impl AwayCaptureScenario {
 pub(super) struct AwayCaptureData {
     pub(super) interval: AwayInterval,
     pub(super) project: ProjectId,
+    #[cfg_attr(
+        not(feature = "offscreen-capture"),
+        allow(
+            dead_code,
+            reason = "Only offscreen capture consumes seeded Away briefing rows."
+        )
+    )]
     pub(super) items: Vec<BriefingItem>,
 }
 
@@ -141,50 +162,5 @@ fn capture_item(index: usize, project: ProjectId) -> BriefingItem {
             }
             _ => None,
         },
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{AwayCaptureData, AwayCaptureScenario};
-    use hull_core::BriefingKind;
-
-    #[test]
-    fn away_capture_rows_cover_the_review_states_without_runtime_data() {
-        let rows = AwayCaptureData::new(AwayCaptureScenario::Rows)
-            .map_or_else(Vec::new, |fixture| fixture.items);
-        assert_eq!(rows.len(), 5);
-        assert!(rows.iter().any(|item| item.kind == BriefingKind::Failure));
-        assert!(
-            rows.iter()
-                .any(|item| { item.kind == BriefingKind::Blocked && item.run.is_some() })
-        );
-        assert!(rows.iter().any(|item| item.kind == BriefingKind::Uncertain));
-        assert!(rows.iter().any(|item| item.decision.is_some()));
-        assert!(
-            rows.iter()
-                .any(|item| item.kind == BriefingKind::WorkCompleted)
-        );
-        assert!(rows.iter().any(|item| item.evidence.len() == 1));
-        assert!(rows.iter().any(|item| item.evidence.len() == 2));
-
-        let long = AwayCaptureData::new(AwayCaptureScenario::Long)
-            .map_or(0, |fixture| fixture.items.len());
-        assert_eq!(long, 30);
-
-        let empty = AwayCaptureData::new(AwayCaptureScenario::Empty)
-            .map_or(usize::MAX, |fixture| fixture.items.len());
-        assert_eq!(empty, 0);
-        assert!(!AwayCaptureScenario::Failed.has_interval());
-    }
-
-    #[test]
-    fn away_capture_scenarios_cover_loading_empty_and_partial_states() {
-        for scenario in [AwayCaptureScenario::Loading, AwayCaptureScenario::None] {
-            assert!(!scenario.has_interval());
-            assert!(AwayCaptureData::new(scenario).is_some());
-        }
-        assert!(AwayCaptureScenario::Partial.has_interval());
-        assert!(AwayCaptureData::new(AwayCaptureScenario::Partial).is_some());
     }
 }

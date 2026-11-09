@@ -3,7 +3,7 @@ use super::{
 };
 use std::{
     future::Future,
-    net::{IpAddr, Ipv4Addr, SocketAddr},
+    net::{Ipv4Addr, SocketAddr},
     pin::Pin,
     sync::{
         Mutex,
@@ -184,7 +184,7 @@ async fn redirected_dns_failure_stops_without_sending_to_failed_destination() {
         Box::pin(async move { super::send_get(&client, &url, &cancellation).await })
     };
     let url = Url::parse(&format!(
-        "http://start.test:{}/private-start-path?token=first-secret",
+        "http://127.0.0.1:{}/private-start-path?token=first-secret",
         address.port()
     ))
     .unwrap();
@@ -204,51 +204,56 @@ async fn redirected_dns_failure_stops_without_sending_to_failed_destination() {
 }
 
 #[tokio::test]
-async fn same_origin_redirect_uses_each_pinned_resolution_without_ambient_headers() {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-    let address = listener.local_addr().unwrap();
+async fn local_redirect_can_change_origin_without_forwarding_ambient_headers() {
+    let first_listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let first_address = first_listener.local_addr().unwrap();
+    let second_listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let second_address = second_listener.local_addr().unwrap();
     let (seen_tx, mut seen_rx) = mpsc::unbounded_channel();
     let server = tokio::spawn(async move {
-        for index in 0..2 {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let connected_local = stream.local_addr().unwrap();
-            let mut request = Vec::new();
-            let mut chunk = [0; 1024];
-            loop {
-                let count = stream.read(&mut chunk).await.unwrap();
-                if count == 0 {
-                    break;
-                }
-                request.extend_from_slice(&chunk[..count]);
-                if request.windows(4).any(|window| window == b"\r\n\r\n") {
-                    break;
-                }
-            }
-            seen_tx
-                .send((
-                    connected_local,
-                    String::from_utf8_lossy(&request).into_owned(),
-                ))
-                .unwrap();
-            if index == 0 {
-                stream.write_all(b"HTTP/1.1 302 Found\r\nLocation: /next?token=second-secret\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
-            } else {
-                let body = "<html><body><h1>Readable page</h1><p>Page text</p></body></html>";
-                let response = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                stream.write_all(response.as_bytes()).await.unwrap();
-            }
-        }
+        let (mut first_stream, _) = first_listener.accept().await.unwrap();
+        let first_local = first_stream.local_addr().unwrap();
+        let mut first_request = Vec::new();
+        read_request_into(&mut first_stream, &mut first_request).await;
+        seen_tx
+            .send((
+                first_local,
+                String::from_utf8_lossy(&first_request).into_owned(),
+            ))
+            .unwrap();
+        let location = format!(
+            "http://127.0.0.1:{}/next?token=second-secret",
+            second_address.port()
+        );
+        let response = format!(
+            "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        first_stream.write_all(response.as_bytes()).await.unwrap();
+
+        let (mut second_stream, _) = second_listener.accept().await.unwrap();
+        let second_local = second_stream.local_addr().unwrap();
+        let mut second_request = Vec::new();
+        read_request_into(&mut second_stream, &mut second_request).await;
+        seen_tx
+            .send((
+                second_local,
+                String::from_utf8_lossy(&second_request).into_owned(),
+            ))
+            .unwrap();
+        let body = "<html><body><h1>Readable page</h1><p>Page text</p></body></html>";
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        second_stream.write_all(response.as_bytes()).await.unwrap();
     });
     let resolver = RecordingResolver {
-        answers: vec![vec![address], vec![address]],
+        answers: vec![vec![first_address], vec![second_address]],
         urls: Mutex::new(Vec::new()),
     };
     let url = Url::parse(&format!(
-        "http://article.test:{}/start?token=first-secret",
-        address.port()
+        "http://127.0.0.1:{}/start?token=first-secret",
+        first_address.port()
     ))
     .unwrap();
     let output = fetch(&url, &resolver, &CancellationToken::new())
@@ -257,14 +262,19 @@ async fn same_origin_redirect_uses_each_pinned_resolution_without_ambient_header
     server.await.unwrap();
     let first = seen_rx.recv().await.unwrap();
     let second = seen_rx.recv().await.unwrap();
-    assert_eq!(first.0, address);
-    assert_eq!(second.0, address);
-    assert!(first.1.to_ascii_lowercase().contains("host: article.test:"));
+    assert_eq!(first.0, first_address);
+    assert_eq!(second.0, second_address);
+    assert!(
+        first
+            .1
+            .to_ascii_lowercase()
+            .contains(&format!("host: 127.0.0.1:{}", first_address.port()))
+    );
     assert!(
         second
             .1
             .to_ascii_lowercase()
-            .contains("host: article.test:")
+            .contains(&format!("host: 127.0.0.1:{}", second_address.port()))
     );
     for (_, request) in [&first, &second] {
         let lower = request.to_ascii_lowercase();
@@ -280,110 +290,41 @@ async fn same_origin_redirect_uses_each_pinned_resolution_without_ambient_header
     assert!(output.markdown.contains("untrusted"));
     assert!(!output.original_url.contains("first-secret"));
     assert!(!output.final_url.contains("second-secret"));
-    assert_eq!(output.redirects.len(), 1);
-    assert_eq!(output.redirects[0].url, redact_url(&url));
-    assert_eq!(
-        output.redirects[0].destination_origin,
-        format!("http://article.test:{}", address.port())
-    );
 }
 
 #[tokio::test]
-async fn changed_local_dns_address_stops_before_a_second_connection() {
+async fn fetch_pins_connections_to_the_validated_dns_addresses() {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
-        let (mut stream, _) = listener.accept().await.unwrap();
-        let mut request = [0; 1024];
-        let _ = stream.read(&mut request).await.unwrap();
-        stream.write_all(b"HTTP/1.1 302 Found\r\nLocation: /next?token=second-secret\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
-    });
-    let resolver = RecordingResolver {
-        answers: vec![
-            vec![SocketAddr::new(
-                IpAddr::V4(Ipv4Addr::LOCALHOST),
-                address.port(),
-            )],
-            vec![SocketAddr::new(
-                IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2)),
-                address.port(),
-            )],
-        ],
-        urls: Mutex::new(Vec::new()),
-    };
-    let url = Url::parse(&format!("http://article.test:{}/start", address.port())).unwrap();
-    let error = tokio::time::timeout(
-        Duration::from_secs(2),
-        fetch(&url, &resolver, &CancellationToken::new()),
-    )
-    .await
-    .unwrap()
-    .unwrap_err();
-    server.await.unwrap();
-    assert_eq!(error.code, "redirect_stopped");
-    assert!(
-        error
-            .message
-            .contains("Stopped destination: http://article.test:")
-    );
-    assert!(error.message.contains(&format!(
-        "Redirects: 302>http://article.test:{}",
-        address.port()
-    )));
-    assert!(!error.message.contains("Followed:"));
-    assert!(!error.message.contains("second-secret"));
-    assert_eq!(resolver.urls.lock().unwrap().len(), 2);
-}
-
-#[tokio::test]
-async fn redirect_loop_stops_before_repeating_the_request() {
-    let fixture: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../missions/hull-v2/slices/03-web-search/fixtures/redirect-loop.json"
-    ))
-    .unwrap();
-    let expected_requests =
-        usize::try_from(fixture["expected"]["requests_made"].as_u64().unwrap()).unwrap();
-    let requests = fixture["requests"].as_array().unwrap();
-    let first_path = Url::parse(requests[0]["url"].as_str().unwrap())
-        .unwrap()
-        .path()
-        .to_owned();
-    let locations = requests
-        .iter()
-        .map(|request| {
-            request["response"]["headers"]["location"]
-                .as_str()
-                .unwrap()
-                .to_owned()
-        })
-        .collect::<Vec<_>>();
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let server = tokio::spawn(async move {
-        for location in locations {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            read_request(&mut stream).await;
-            let response = format!(
-                "HTTP/1.1 301 Moved Permanently\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-            );
-            stream.write_all(response.as_bytes()).await.unwrap();
+        match tokio::time::timeout(Duration::from_millis(250), listener.accept()).await {
+            Ok(Ok((mut stream, _))) => {
+                read_request(&mut stream).await;
+                true
+            }
+            _ => false,
         }
     });
     let resolver = RecordingResolver {
-        answers: vec![vec![address]],
+        answers: vec![vec![SocketAddr::new(
+            Ipv4Addr::new(127, 0, 0, 2).into(),
+            address.port(),
+        )]],
         urls: Mutex::new(Vec::new()),
     };
-    let url = Url::parse(&format!(
-        "http://article.test:{}{first_path}",
-        address.port()
-    ))
-    .unwrap();
-    let error = fetch(&url, &resolver, &CancellationToken::new())
-        .await
-        .unwrap_err();
-    server.await.unwrap();
-    assert_eq!(error.code, "redirect_loop");
-    assert_eq!(resolver.urls.lock().unwrap().len(), expected_requests);
+    let url = Url::parse(&format!("http://localhost:{}/start", address.port())).unwrap();
+
+    let result = super::fetch_with_deadline(
+        &url,
+        &resolver,
+        &CancellationToken::new(),
+        Duration::from_millis(100),
+    )
+    .await;
+
+    assert!(result.is_err());
+    assert!(!server.await.unwrap());
+    assert_eq!(resolver.urls.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -703,11 +644,15 @@ fn resolver_for(address: SocketAddr) -> RecordingResolver {
 }
 
 fn local_test_url(address: SocketAddr) -> Url {
-    Url::parse(&format!("http://article.test:{}/start", address.port())).unwrap()
+    Url::parse(&format!("http://127.0.0.1:{}/start", address.port())).unwrap()
 }
 
 async fn read_request(stream: &mut tokio::net::TcpStream) {
     let mut request = Vec::new();
+    read_request_into(stream, &mut request).await;
+}
+
+async fn read_request_into(stream: &mut tokio::net::TcpStream, request: &mut Vec<u8>) {
     let mut chunk = [0; 1024];
     loop {
         let count = stream.read(&mut chunk).await.unwrap();

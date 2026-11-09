@@ -1,7 +1,7 @@
 use super::bootstrap::{ReadGuard, ReadTracker};
 use hull_runtime::{
-    CommandId, HostConversationDraft, HostConversationStreamEvent, HostConversationSubmission,
-    HostConversationTurn, HostConversationTurnRecovery, Runtime, RuntimeError,
+    CommandId, HostConversationDraft, HostConversationStreamEvent, HostConversationTurn,
+    HostConversationTurnRecovery, Runtime, RuntimeError,
 };
 use std::sync::Arc;
 use tokio::runtime::Handle;
@@ -132,7 +132,7 @@ impl HullConversationController {
         command_id: CommandId,
         text: String,
         cancellation: CancellationToken,
-    ) -> Result<HostConversationSubmission, RuntimeError> {
+    ) -> Result<HostConversationTurn, RuntimeError> {
         let runtime = self.runtime.clone();
         let guard = self
             .tracker
