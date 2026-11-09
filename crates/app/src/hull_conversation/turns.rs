@@ -75,10 +75,8 @@ impl HullConversationView {
             return StreamDisposition::Continue;
         }
 
-        let sequence = event.sequence;
         match event.update {
             HostConversationStreamUpdate::TurnSettled(turn) if turn.command_id == command => {
-                self.stream_sequence = self.stream_sequence.max(sequence);
                 self.accept_settled_turn(command, turn, cx);
                 cx.notify();
                 StreamDisposition::Settled
@@ -92,21 +90,11 @@ impl HullConversationView {
                 StreamDisposition::Reconcile
             }
             HostConversationStreamUpdate::TextDelta(_)
-                if self.stream_reconciling == Some(command) || sequence <= self.stream_sequence =>
+                if self.stream_reconciling == Some(command) =>
             {
                 StreamDisposition::Continue
             }
-            HostConversationStreamUpdate::TextDelta(_)
-                if sequence != self.stream_sequence.saturating_add(1) =>
-            {
-                self.stream_reconciling = Some(command);
-                self.streaming_text.clear();
-                self.refresh_turn_row(command);
-                cx.notify();
-                StreamDisposition::Reconcile
-            }
             HostConversationStreamUpdate::TextDelta(text) => {
-                self.stream_sequence = sequence;
                 self.streaming_text.push_str(&text);
                 self.refresh_turn_row(command);
                 cx.notify();
@@ -147,7 +135,6 @@ impl HullConversationView {
                 state.set_response_active(false);
             }
             self.streaming_command = None;
-            self.stream_sequence = 0;
             self.stop_requested_for = None;
             self.stop_failure_for = None;
         }
