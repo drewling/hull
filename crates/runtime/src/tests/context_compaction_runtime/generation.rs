@@ -12,7 +12,6 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
         observed_requests.clone(),
         None,
         None,
-        false,
     );
     let project = ProjectId::new();
     let seat = SeatId::new();
@@ -116,14 +115,8 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
     }));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 
-    let (reopened, _, _) = compaction_runtime_with_tool(
-        root.path(),
-        calls,
-        observed_requests.clone(),
-        None,
-        None,
-        false,
-    );
+    let (reopened, _, _) =
+        compaction_runtime_with_tool(root.path(), calls, observed_requests.clone(), None, None);
     let followup_task = TaskId::new();
     let followup_input = reopened
         .write_task_execution_input_artifact(
@@ -232,7 +225,6 @@ async fn saved_plan_ids_and_statuses_are_reloaded_after_compaction_and_restart()
             context_window_call: None,
             transient_summary_call: None,
             fixed_input_tokens: None,
-            context_window_after_tool_start: false,
             saved_plan: Some(items.clone()),
             plan_read_started: plan_read_started.clone(),
         },
@@ -264,7 +256,6 @@ async fn saved_plan_ids_and_statuses_are_reloaded_after_compaction_and_restart()
             context_window_call: None,
             transient_summary_call: None,
             fixed_input_tokens: None,
-            context_window_after_tool_start: false,
             saved_plan: Some(items.clone()),
             plan_read_started,
         },
@@ -390,14 +381,8 @@ async fn automatic_compaction_decline_preserves_generation_without_checkpoint() 
     let root = tempfile::tempdir().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
     let observed_requests = Arc::new(Mutex::new(Vec::new()));
-    let (runtime, tool_calls, _count_mode) = compaction_runtime_with_tool(
-        root.path(),
-        calls.clone(),
-        observed_requests,
-        None,
-        None,
-        false,
-    );
+    let (runtime, tool_calls, _count_mode) =
+        compaction_runtime_with_tool(root.path(), calls.clone(), observed_requests, None, None);
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
