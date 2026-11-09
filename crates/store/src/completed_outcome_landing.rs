@@ -89,21 +89,18 @@ fn validate_landing_binding(
 
     let revision = i64::try_from(input.outcome_revision)
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-    let outcome: Option<(i64, String, String, String, String)> = transaction
+    let outcome: Option<(i64, String, String)> = transaction
         .query_row(
-            "SELECT o.revision,o.source_item_id,o.source_run_id,o.source_attempt_id,o.actor_json FROM work_outcomes o WHERE o.task_id=?1",
+            "SELECT o.revision,o.source_item_id,o.actor_json FROM work_outcomes o WHERE o.task_id=?1",
             [task.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
-    let Some((stored_revision, outcome_item, outcome_run, outcome_attempt, actor_json)) = outcome
-    else {
+    let Some((stored_revision, outcome_item, actor_json)) = outcome else {
         return Err(StoreError::WrongOwner);
     };
     if stored_revision != revision
         || outcome_item != item.to_string()
-        || outcome_run != input.run.to_string()
-        || outcome_attempt != input.attempt.to_string()
         || serde_json::from_str::<Actor>(&actor_json)? != Actor::Seat(input.owner)
     {
         return Err(StoreError::WrongOwner);
@@ -145,8 +142,45 @@ mod tests {
         task: TaskId,
         run: RunId,
         attempt: AttemptId,
+        sibling_run: RunId,
+        sibling_attempt: AttemptId,
         owner: SeatId,
         outcome_revision: u64,
+    }
+
+    fn begin_fixture_attempt(
+        store: &Store,
+        task: TaskId,
+        scope: Scope,
+        owner: SeatId,
+        source_revision: &SourceRevision,
+    ) -> (RunId, AttemptId) {
+        let run = RunId::new();
+        store
+            .begin_run(RunContext::new(
+                run,
+                task,
+                scope,
+                owner,
+                vec![source_revision.clone()],
+            ))
+            .unwrap();
+        let attempt = AttemptId::new();
+        store
+            .start_attempt(
+                run,
+                attempt,
+                AttemptRouteSnapshot {
+                    provider: "fixture".into(),
+                    route: "fixture-route".into(),
+                    model: "fixture-model".into(),
+                    source_revision: source_revision.clone(),
+                    credential_ref: None,
+                },
+                None,
+            )
+            .unwrap();
+        (run, attempt)
     }
 
     fn completed_fixture() -> Fixture {
@@ -180,31 +214,9 @@ mod tests {
                 source_revision: Some(source_revision.clone()),
             })
             .unwrap();
-        let run = RunId::new();
-        store
-            .begin_run(RunContext::new(
-                run,
-                task,
-                scope,
-                seat,
-                vec![source_revision.clone()],
-            ))
-            .unwrap();
-        let attempt = AttemptId::new();
-        store
-            .start_attempt(
-                run,
-                attempt,
-                AttemptRouteSnapshot {
-                    provider: "fixture".into(),
-                    route: "fixture-route".into(),
-                    model: "fixture-model".into(),
-                    source_revision,
-                    credential_ref: None,
-                },
-                None,
-            )
-            .unwrap();
+        let (run, attempt) = begin_fixture_attempt(&store, task, scope, seat, &source_revision);
+        let (sibling_run, sibling_attempt) =
+            begin_fixture_attempt(&store, task, scope, seat, &source_revision);
         store
             .declare_work_completed(
                 CommandId::new(),
@@ -224,6 +236,8 @@ mod tests {
             task,
             run,
             attempt,
+            sibling_run,
+            sibling_attempt,
             owner: seat,
             outcome_revision: 2,
         }
@@ -286,7 +300,25 @@ mod tests {
     }
 
     #[test]
-    fn completed_outcome_validation_rejects_a_noncurrent_attempt() {
+    fn latest_outcome_can_be_landed_by_a_sibling_run_attempt() {
+        let fixture = completed_fixture();
+        let sibling = CompletedOutcomeLandingInput {
+            run: fixture.sibling_run,
+            attempt: fixture.sibling_attempt,
+            owner: fixture.owner,
+            outcome_revision: fixture.outcome_revision,
+        };
+
+        assert!(
+            fixture
+                .store
+                .validate_completed_outcome_landing(&sibling)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn completed_outcome_landing_requires_the_current_attempt() {
         let fixture = completed_fixture();
         let mut input = input(&fixture);
         input.attempt = AttemptId::new();

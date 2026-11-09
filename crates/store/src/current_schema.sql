@@ -57,14 +57,6 @@ CREATE TABLE host_conversation_turns(
     created_at TEXT NOT NULL,
     CHECK((state='completed' AND assistant_text IS NOT NULL AND failure IS NULL) OR (state='failed' AND assistant_text IS NULL AND failure IS NOT NULL) OR (state IN ('pending','uncertain') AND assistant_text IS NULL AND failure IS NULL))
 );
-CREATE TABLE human_control_state(
-    project_id TEXT NOT NULL REFERENCES projects(id),
-    seat_id TEXT NOT NULL,
-    generation INTEGER CHECK(generation IS NULL OR generation > 0),
-    control_revision INTEGER NOT NULL CHECK(control_revision >= 0),
-    expires_at TEXT,
-    PRIMARY KEY(project_id,seat_id)
-);
 CREATE TABLE missions(
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id),
@@ -182,7 +174,6 @@ CREATE TABLE runs(
     owner_seat TEXT NOT NULL,
     source_queue_item_id TEXT REFERENCES queue_items(id),
     current_attempt_id TEXT,
-    human_control_revision INTEGER NOT NULL DEFAULT 0 CHECK(human_control_revision >= 0),
     UNIQUE(project_id,id),
     CHECK(
         (project_id IS NULL AND task_id IS NULL AND source_queue_item_id IS NULL
@@ -413,14 +404,11 @@ CREATE TABLE work_intents(
 CREATE TABLE work_outcomes(
     task_id TEXT PRIMARY KEY REFERENCES work_intents(task_id),
     source_item_id TEXT NOT NULL REFERENCES queue_items(id),
-    source_run_id TEXT NOT NULL REFERENCES runs(id),
-    source_attempt_id TEXT NOT NULL,
     revision INTEGER NOT NULL CHECK(revision > 0),
     result TEXT NOT NULL,
     actor_json TEXT NOT NULL,
     declared_at TEXT NOT NULL,
-    evidence_json TEXT NOT NULL,
-    FOREIGN KEY(source_run_id,source_attempt_id) REFERENCES attempts(run_id,attempt_id)
+    evidence_json TEXT NOT NULL
 );
 CREATE INDEX decision_snapshots_by_inbox ON decision_snapshots(project_id,state,urgency,created_at,decision_id,cursor);
 CREATE INDEX decision_snapshots_by_project_cursor ON decision_snapshots(project_id,cursor,decision_id);
