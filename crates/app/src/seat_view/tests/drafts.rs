@@ -185,6 +185,10 @@ fn seat_composer_reports_draft_persistence_failures(test_cx: &mut gpui::TestAppC
     });
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
+        assert_eq!(
+            view.read(cx).composer_error.as_deref(),
+            Some(DRAFT_LOAD_ERROR),
+        );
         assert!(
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
@@ -198,6 +202,10 @@ fn seat_composer_reports_draft_persistence_failures(test_cx: &mut gpui::TestAppC
     window.simulate_input("keep this draft");
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
+        assert_eq!(
+            view.read(cx).composer_error.as_deref(),
+            Some(DRAFT_SAVE_ERROR),
+        );
         assert!(
             gpui_kit::base::test_support::snapshots(window)
                 .iter()

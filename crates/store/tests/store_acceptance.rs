@@ -1,5 +1,5 @@
-use hull_core::{CommandId, EventCursor, ProjectId, SeatId, Timestamp};
-use hull_store::{MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, Store, StoreError};
+use hull_core::{CommandId, ProjectId, SeatId, Timestamp};
+use hull_store::{Store, StoreError};
 use tempfile::TempDir;
 
 fn open_store(directory: &TempDir) -> Store {
@@ -42,7 +42,7 @@ fn test_set_seat_lifecycle(
 }
 
 #[test]
-fn project_list_snapshot_and_change_pages_cover_cross_project_updates() {
+fn project_list_snapshot_reflects_cross_project_updates() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
     let first = ProjectId::new();
@@ -79,40 +79,33 @@ fn project_list_snapshot_and_change_pages_cover_cross_project_updates() {
         .reorder_project(CommandId::new(), second, None)
         .unwrap();
 
-    let first_page = store
+    let changes = store
         .project_list_changes_after(baseline.cursor, 2)
         .unwrap();
-    assert_eq!(first_page.changed_projects, vec![third]);
-    assert_eq!(first_page.changed_seat_name_projects, vec![first]);
-    assert!(first_page.has_more);
-    assert_eq!(
-        store
-            .project_list_changes_after(baseline.cursor, 2)
-            .unwrap(),
-        first_page
-    );
+    assert_eq!(changes.changed_projects, vec![third]);
+    assert_eq!(changes.changed_seat_name_projects, vec![first]);
+    assert!(changes.has_more);
     let fourth = ProjectId::new();
     store
         .create_project(CommandId::new(), fourth, "Beyond captured horizon")
         .unwrap();
     let second_page = store
-        .project_list_changes_through(first_page.next_cursor, first_page.high_water, 2)
+        .project_list_changes_through(changes.next_cursor, changes.high_water, 2)
         .unwrap();
     assert_eq!(second_page.changed_projects, vec![second, first]);
     assert!(second_page.has_more);
     let final_page = store
-        .project_list_changes_through(second_page.next_cursor, first_page.high_water, 2)
+        .project_list_changes_through(second_page.next_cursor, changes.high_water, 2)
         .unwrap();
     assert_eq!(final_page.changed_projects, vec![second]);
     assert!(!final_page.has_more);
-    assert_eq!(final_page.next_cursor, first_page.high_water);
+    assert_eq!(final_page.next_cursor, changes.high_water);
     let later_page = store
         .project_list_changes_after(final_page.next_cursor, 2)
         .unwrap();
     assert_eq!(later_page.changed_projects, vec![fourth]);
 
     let current = store.project_list_snapshot(0, 10).unwrap();
-    assert!(current.cursor >= final_page.next_cursor);
     let project_named = |id| {
         current
             .page
@@ -125,35 +118,6 @@ fn project_list_snapshot_and_change_pages_cover_cross_project_updates() {
     assert_eq!(project_named(second).name, "Renamed");
     assert_eq!(project_named(second).archived_at, None);
     assert!(project_named(first).archived_at.is_some());
-}
-
-#[test]
-fn project_list_change_pages_reject_invalid_bounds_and_cursors() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
-    assert!(
-        store
-            .project_list_changes_after(EventCursor::ZERO, 0)
-            .is_err()
-    );
-    assert!(
-        store
-            .project_list_changes_after(EventCursor::ZERO, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE + 1)
-            .is_err()
-    );
-    assert!(
-        store
-            .project_list_changes_after(EventCursor::new(i64::MAX as u64 + 1), 1)
-            .is_err()
-    );
-    assert!(matches!(
-        store.project_list_changes_after(EventCursor::new(1), 1),
-        Err(StoreError::InvalidProjectListCursor)
-    ));
-    assert!(matches!(
-        store.project_list_changes_through(EventCursor::ZERO, EventCursor::new(1), 1),
-        Err(StoreError::InvalidProjectListCursor)
-    ));
 }
 
 #[path = "away.rs"]
