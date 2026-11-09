@@ -207,7 +207,7 @@ impl BriefingProjection {
                 .chain(self.decisions.into_values())
                 .map(|candidate| (candidate.envelope.cursor, candidate)),
         );
-        candidates.into_values().collect()
+        candidates.into_values().rev().collect()
     }
 
     fn push_terminal(&mut self, candidate: Candidate) {
