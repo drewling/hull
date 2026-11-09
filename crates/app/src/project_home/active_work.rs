@@ -30,55 +30,39 @@ pub(super) fn carry_active_work_seat_facts(
     incoming: &mut ProjectActiveWorkSnapshot,
     current: &ProjectActiveWorkSnapshot,
 ) {
-    for item in &mut incoming.items {
-        let current_item = current
-            .items
-            .iter()
-            .find(|current_item| current_item.task == item.task);
-        item.observed_active_seat_ids = current_item.map_or(ViewAvailability::Unknown, |current| {
-            current.observed_active_seat_ids.clone()
-        });
-        item.observed_active_seat_ids_coverage = current_item
-            .map_or(ViewAvailability::Unknown, |current| {
-                current.observed_active_seat_ids_coverage.clone()
-            });
-        item.recorded_running_seat_ids = current_item
-            .map_or(ViewAvailability::Unknown, |current| {
-                current.recorded_running_seat_ids.clone()
-            });
-        item.recorded_running_seat_ids_coverage = current_item
-            .map_or(ViewAvailability::Unknown, |current| {
-                current.recorded_running_seat_ids_coverage.clone()
-            });
-    }
-    incoming.seat_snapshot = current.seat_snapshot.clone();
+    copy_active_work_seat_facts(incoming, current);
 }
 
 pub(super) fn update_active_work_seat_facts(
     current: &mut ProjectActiveWorkSnapshot,
     incoming: &ProjectActiveWorkSnapshot,
 ) {
-    for item in &mut current.items {
-        let incoming_item = incoming
+    copy_active_work_seat_facts(current, incoming);
+}
+
+fn copy_active_work_seat_facts(
+    target: &mut ProjectActiveWorkSnapshot,
+    source: &ProjectActiveWorkSnapshot,
+) {
+    for item in &mut target.items {
+        let source_item = source
             .items
             .iter()
-            .find(|incoming_item| incoming_item.task == item.task);
-        item.observed_active_seat_ids = incoming_item
-            .map_or(ViewAvailability::Unknown, |incoming| {
-                incoming.observed_active_seat_ids.clone()
+            .find(|source_item| source_item.task == item.task);
+        item.observed_active_seat_ids = source_item.map_or(ViewAvailability::Unknown, |source| {
+            source.observed_active_seat_ids.clone()
+        });
+        item.observed_active_seat_ids_coverage = source_item
+            .map_or(ViewAvailability::Unknown, |source| {
+                source.observed_active_seat_ids_coverage.clone()
             });
-        item.observed_active_seat_ids_coverage = incoming_item
-            .map_or(ViewAvailability::Unknown, |incoming| {
-                incoming.observed_active_seat_ids_coverage.clone()
-            });
-        item.recorded_running_seat_ids = incoming_item
-            .map_or(ViewAvailability::Unknown, |incoming| {
-                incoming.recorded_running_seat_ids.clone()
-            });
-        item.recorded_running_seat_ids_coverage = incoming_item
-            .map_or(ViewAvailability::Unknown, |incoming| {
-                incoming.recorded_running_seat_ids_coverage.clone()
+        item.recorded_running_seat_ids = source_item.map_or(ViewAvailability::Unknown, |source| {
+            source.recorded_running_seat_ids.clone()
+        });
+        item.recorded_running_seat_ids_coverage = source_item
+            .map_or(ViewAvailability::Unknown, |source| {
+                source.recorded_running_seat_ids_coverage.clone()
             });
     }
-    current.seat_snapshot = incoming.seat_snapshot.clone();
+    target.seat_snapshot = source.seat_snapshot.clone();
 }

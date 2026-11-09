@@ -410,13 +410,6 @@ fn project_home_header(
         .when_some(root_recovery, gpui::ParentElement::child)
 }
 
-fn seat_has_recorded_unconfirmed_run(seat: &crate::project_home::ProjectHomeSeat) -> bool {
-    matches!(
-        seat.view.current_run,
-        hull_core::ViewAvailability::Available(Some(_))
-    ) && seat.view.delivery.execution != hull_core::ExecutionState::Active
-}
-
 fn project_seat_state_counts(
     model: &ProjectHomeModel,
     seats: &[crate::project_home::ProjectHomeSeat],
@@ -425,7 +418,11 @@ fn project_seat_state_counts(
         return None;
     }
     seat_state_counts(seats.iter().map(|seat| {
-        if seat_has_recorded_unconfirmed_run(seat) {
+        if matches!(
+            seat.view.current_run,
+            hull_core::ViewAvailability::Available(Some(_))
+        ) && seat.view.delivery.execution != hull_core::ExecutionState::Active
+        {
             AppSeatStatus::Unknown
         } else {
             crate::fixtures::app_seat_status_for_view(&seat.view)
