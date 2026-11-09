@@ -158,11 +158,10 @@ impl Store {
         })
     }
 
-    /// Commits a provider response once. An identical retry is harmless; conflicting responses
-    /// or completion after a recorded failure are rejected.
+    /// Commits a provider response once for a pending turn.
     ///
     /// # Errors
-    /// Rejects invalid text, absent or conflicting turns, malformed state, or Store/SQL failure.
+    /// Rejects invalid text, absent or non-pending turns, or Store/SQL failure.
     pub fn complete_host_conversation_turn(
         &self,
         command_id: CommandId,
@@ -172,37 +171,25 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let Some(prior) = load_turn(&transaction, command_id)? else {
+            let updated = transaction.execute(
+                "UPDATE host_conversation_turns
+                    SET assistant_text=?2,state='completed'
+                  WHERE command_id=?1 AND state='pending'",
+                params![command_id.to_string(), assistant_text],
+            )?;
+            if updated == 0 {
                 return Err(StoreError::InvalidTransition);
-            };
-            match prior.state {
-                HostConversationTurnState::Pending => {
-                    transaction.execute(
-                        "UPDATE host_conversation_turns
-                            SET assistant_text=?2,state='completed'
-                          WHERE command_id=?1 AND state='pending'",
-                        params![command_id.to_string(), assistant_text],
-                    )?;
-                }
-                HostConversationTurnState::Completed
-                    if prior.assistant_text.as_deref() == Some(assistant_text.as_str()) => {}
-                _ => return Err(StoreError::InvalidTransition),
             }
+            let turn = load_turn(&transaction, command_id)?.ok_or(StoreError::InvalidTransition)?;
             transaction.commit()?;
-            Ok(HostConversationTurn {
-                command_id,
-                user_text: prior.user_text,
-                assistant_text: Some(assistant_text),
-                state: HostConversationTurnState::Completed,
-                failure: prior.failure,
-            })
+            Ok(turn)
         })
     }
 
-    /// Records a bounded, user-safe provider failure for an admitted host turn.
+    /// Records a bounded, user-safe provider failure for a pending host turn.
     ///
     /// # Errors
-    /// Rejects invalid failure text, absent or conflicting turns, or Store/SQL failure.
+    /// Rejects invalid failure text, absent or non-pending turns, or Store/SQL failure.
     pub fn fail_host_conversation_turn(
         &self,
         command_id: CommandId,
@@ -212,29 +199,17 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let Some(prior) = load_turn(&transaction, command_id)? else {
+            let updated = transaction.execute(
+                "UPDATE host_conversation_turns SET state='failed',failure=?2
+                  WHERE command_id=?1 AND state='pending'",
+                params![command_id.to_string(), failure],
+            )?;
+            if updated == 0 {
                 return Err(StoreError::InvalidTransition);
-            };
-            match prior.state {
-                HostConversationTurnState::Pending => {
-                    transaction.execute(
-                        "UPDATE host_conversation_turns SET state='failed',failure=?2
-                          WHERE command_id=?1 AND state='pending'",
-                        params![command_id.to_string(), failure],
-                    )?;
-                }
-                HostConversationTurnState::Failed
-                    if prior.failure.as_deref() == Some(failure.as_str()) => {}
-                _ => return Err(StoreError::InvalidTransition),
             }
+            let turn = load_turn(&transaction, command_id)?.ok_or(StoreError::InvalidTransition)?;
             transaction.commit()?;
-            Ok(HostConversationTurn {
-                command_id,
-                user_text: prior.user_text,
-                assistant_text: prior.assistant_text,
-                state: HostConversationTurnState::Failed,
-                failure: Some(failure),
-            })
+            Ok(turn)
         })
     }
 
