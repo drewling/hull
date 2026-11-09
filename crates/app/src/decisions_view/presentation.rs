@@ -263,7 +263,17 @@ impl Render for DecisionsView {
             .child(Self::render_header(cx))
             .child(tabs)
             .when_some(self.state.answer_confirmation.as_ref(), |root, message| {
-                root.child(render_answer_confirmation(message, &theme))
+                root.child(
+                    div()
+                        .id("inbox-accepted-confirmation")
+                        .role(gpui::Role::Status)
+                        .w_full()
+                        .px_4()
+                        .py_2()
+                        .bg(theme.raised)
+                        .text_color(theme.text)
+                        .child(message.to_owned()),
+                )
             })
             .child(content);
         if let Some(toast_view) = self.render_snooze_toast(&theme, cx) {
@@ -279,14 +289,18 @@ impl Render for DecisionsView {
     }
 }
 
-fn render_answer_confirmation(message: &str, theme: &Theme) -> impl IntoElement {
-    div()
-        .id("inbox-accepted-confirmation")
-        .role(gpui::Role::Status)
-        .w_full()
-        .px_4()
-        .py_2()
-        .bg(theme.raised)
-        .text_color(theme.text)
-        .child(message.to_owned())
+#[cfg(test)]
+mod tests {
+    use super::waiting_tab_label;
+    use crate::decisions::{InboxCountState, InboxState};
+
+    #[test]
+    fn waiting_tab_omits_zero_count_and_keeps_positive_count() {
+        let mut state = InboxState::default();
+        state.inbox_count = InboxCountState::Ready(0);
+        assert_eq!(waiting_tab_label(&state), "Waiting on you");
+
+        state.inbox_count = InboxCountState::Ready(3);
+        assert_eq!(waiting_tab_label(&state), "Waiting on you  3");
+    }
 }
