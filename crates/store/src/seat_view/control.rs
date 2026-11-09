@@ -2,8 +2,8 @@ use super::{
     AcquireSeatControlInput, CommandId, OptionalExtension, ReleaseSeatControlInput,
     RequestSeatControlInput, SeatControlOutcome, SeatControlReason, SeatControlSessionRow,
     SeatControlStatus, Store, StoreError, TransactionBehavior, append_control_event,
-    current_control_revision, ensure_delivery_paused, parse_id,
-    store_quiescence_blocker, validate_project_seat,
+    current_control_revision, ensure_delivery_paused, parse_id, store_quiescence_blocker,
+    validate_project_seat,
 };
 use rusqlite::params;
 
