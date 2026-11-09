@@ -374,18 +374,37 @@ mod tests {
         );
 
         let lead = SeatId::new();
+        let event_head_before_provision = store
+            .project_event_head(project)
+            .expect("project event head before lead provision");
         let provision_command = CommandId::new();
         let first = store
             .ensure_project_lead(provision_command, project, lead)
             .expect("provision lead");
         assert_eq!(first.designation.seat, Some(lead));
-        assert!(first.receipt.is_some());
+        let provisioned_event_head = store
+            .project_event_head(project)
+            .expect("project event head after lead provision");
+        assert!(provisioned_event_head > event_head_before_provision);
         assert_lead_starts_awake(&store, project, lead);
         let retry = store
             .ensure_project_lead(CommandId::new(), project, lead)
             .expect("return existing designation");
-        assert_eq!(retry.receipt, None);
         assert_eq!(retry.designation.seat, Some(lead));
+        assert_eq!(
+            store
+                .project_event_head(project)
+                .expect("project event head after lead retry"),
+            provisioned_event_head
+        );
+        assert_eq!(
+            store
+                .project_roster(project, 10)
+                .expect("lead roster")
+                .seats
+                .len(),
+            2
+        );
 
         store
             .transfer_project_lead(CommandId::new(), project, lead, worker)
