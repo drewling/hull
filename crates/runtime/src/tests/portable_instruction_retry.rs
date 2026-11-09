@@ -266,13 +266,7 @@ async fn recovery_rejects_portable_source_mutation(mutation: PortableSourceMutat
                 seat,
                 hull_store::GenerateAdmissionOptions::default(),
             )?;
-            store.start_attempt_with_dispatch_tracking(
-                CommandId::new(),
-                run,
-                attempt,
-                route,
-                seat,
-            )?;
+            store.start_attempt(run, attempt, route, None)?;
             Ok(admission.context.owner)
         })
         .await
