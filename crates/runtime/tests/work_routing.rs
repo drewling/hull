@@ -152,7 +152,14 @@ async fn public_runtime_persists_user_acceptance_after_evidence_completion() {
         .await
         .unwrap();
     let completed = runtime.work_snapshot(project, task, 8).await.unwrap();
-    assert_eq!(completed.evidence, vec![artifact.clone()]);
+    assert_eq!(
+        completed
+            .evidence
+            .iter()
+            .map(|record| &record.artifact)
+            .collect::<Vec<_>>(),
+        vec![&artifact]
+    );
     assert_eq!(
         completed.obligations[0].state,
         hull_store::QueueItemState::Completed
