@@ -293,6 +293,43 @@ async fn local_redirect_can_change_origin_without_forwarding_ambient_headers() {
 }
 
 #[tokio::test]
+async fn fetch_pins_connections_to_the_validated_dns_addresses() {
+    let listener = TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        match tokio::time::timeout(Duration::from_millis(250), listener.accept()).await {
+            Ok(Ok((mut stream, _))) => {
+                read_request(&mut stream).await;
+                true
+            }
+            _ => false,
+        }
+    });
+    let resolver = RecordingResolver {
+        answers: vec![vec![SocketAddr::new(
+            "93.184.216.34".parse().unwrap(),
+            address.port(),
+        )]],
+        urls: Mutex::new(Vec::new()),
+    };
+    let url = Url::parse(&format!("http://localhost:{}/start", address.port())).unwrap();
+
+    let result = super::fetch_with_deadline(
+        &url,
+        &resolver,
+        &CancellationToken::new(),
+        Duration::from_millis(100),
+    )
+    .await;
+
+    assert!(result.is_err());
+    assert!(!server.await.unwrap());
+    assert_eq!(resolver.urls.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn fetch_applies_fixture_content_type_and_http_error_outcomes() {
     let unsupported: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../missions/hull-v2/slices/03-web-search/fixtures/non-text-content-type.json"

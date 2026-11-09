@@ -236,7 +236,7 @@ where
     let initial_addresses = resolver.resolve(&current).await?;
     let scope = TargetScope::initial(&initial_addresses)
         .map_err(|error| FetchFailure::target_stopped(error, original, &current))?;
-    let client = request_client()?;
+    let mut client = request_client(&current, &initial_addresses)?;
     let mut redirect_count = 0;
     loop {
         if cancellation.is_cancelled() {
@@ -261,6 +261,7 @@ where
         scope
             .validate_hop(&addresses)
             .map_err(|error| FetchFailure::target_stopped(error, original, &next))?;
+        client = request_client(&next, &addresses)?;
         redirect_count += 1;
         current = next;
     }
@@ -392,11 +393,13 @@ fn validate_html_nesting(source: &str) -> Result<(), FetchFailure> {
     Ok(())
 }
 
-fn request_client() -> Result<reqwest::Client, FetchFailure> {
+fn request_client(url: &Url, addresses: &[SocketAddr]) -> Result<reqwest::Client, FetchFailure> {
+    let host = url.host_str().ok_or_else(FetchFailure::invalid_url)?;
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .referer(false)
         .no_proxy()
+        .resolve_to_addrs(host, addresses)
         .build()
         .map_err(|_| FetchFailure::client_failed())
 }
@@ -468,7 +471,7 @@ fn map_target_error(error: TargetError) -> FetchFailure {
         },
         TargetError::ScopeChanged => FetchFailure {
             code: "redirect_stopped",
-            message: "A public page cannot redirect to a local address.".to_owned(),
+            message: "The target changed its allowed network scope.".to_owned(),
         },
     }
 }
