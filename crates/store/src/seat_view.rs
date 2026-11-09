@@ -1,5 +1,5 @@
 use super::{
-    Actor, AggregateId, ArtifactRef, AttemptRouteSnapshot, CommandId, CommitReceipt, ContentHash,
+    Actor, AggregateId, ArtifactRef, AttemptRouteSnapshot, CommandId, CommitReceipt,
     ControlHolderId, Deserialize, DomainEvent, EventCursor, OptionalExtension, ProjectId, RunId,
     Scope, SeatId, Serialize, Store, StoreError, TaskId, Timestamp, Transaction,
     TransactionBehavior, append_event, lifecycle, params, parse_id, parse_seat_lifecycle_state,
@@ -51,7 +51,7 @@ pub struct EnsureNativeSeatInput {
     pub explicitly_selected: Option<SeatId>,
 }
 
-type SeatControlSessionRow = (String, i64, String, String, String, Option<String>);
+type SeatControlSessionRow = (String, i64, String, String, String);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RequestSeatControlInput {
@@ -60,7 +60,6 @@ pub struct RequestSeatControlInput {
     pub expected_control_revision: u64,
     pub actor: Actor,
     pub holder: ControlHolderId,
-    pub runtime_epoch: CommandId,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -71,8 +70,6 @@ pub struct AcquireSeatControlInput {
     pub expected_control_revision: u64,
     pub actor: Actor,
     pub holder: ControlHolderId,
-    pub runtime_epoch: CommandId,
-    pub lease_hash: ContentHash,
     /// Runtime-observed drain state captured after the durable guard was paused. Store still
     /// checks persisted runs/effects in this transaction; this additional bit prevents a local
     /// provider/tool finalizer from being mistaken for quiescence after its durable row settles.
@@ -87,8 +84,6 @@ pub struct ReleaseSeatControlInput {
     pub expected_control_revision: u64,
     pub actor: Actor,
     pub holder: ControlHolderId,
-    pub runtime_epoch: CommandId,
-    pub lease_hash: ContentHash,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -97,14 +92,6 @@ pub struct SeatControlStatus {
     pub outcome: SeatControlOutcome,
     pub control_revision: u64,
     pub reason: Option<SeatControlReason>,
-}
-
-/// Result for takeover acquisition. `lease_valid` is true only when the caller's supplied digest
-/// matches the currently acquired lease, so replay after Runtime restart returns the recorded
-/// status without resurrecting the process-local capability.
-pub struct AcquireSeatControlResult {
-    pub status: SeatControlStatus,
-    pub lease_valid: bool,
 }
 
 pub(super) fn validate_project_seat(

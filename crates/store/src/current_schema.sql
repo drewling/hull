@@ -209,13 +209,10 @@ CREATE TABLE seat_control_sessions(
     request_id TEXT NOT NULL,
     control_revision INTEGER NOT NULL CHECK(control_revision >= 0),
     holder TEXT NOT NULL,
-    runtime_epoch TEXT NOT NULL,
     actor_json TEXT NOT NULL,
     outcome TEXT NOT NULL CHECK(outcome IN ('pending','blocked','acquired','released')),
     reason TEXT CHECK(reason IS NULL OR reason IN ('delivery_in_flight','execution_in_flight','uncancellable_operation','store_unavailable','unsupported_operation')),
-    lease_hash TEXT,
-    PRIMARY KEY(project_id,seat_id),
-    CHECK((outcome='acquired' AND lease_hash IS NOT NULL) OR (outcome!='acquired' AND lease_hash IS NULL))
+    PRIMARY KEY(project_id,seat_id)
 );
 CREATE TABLE seat_delivery_controls(
     project_id TEXT NOT NULL REFERENCES projects(id),
