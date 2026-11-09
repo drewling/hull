@@ -562,47 +562,28 @@ pub(super) fn detail_header(
         )
         // This fallback header appears without a live Runtime seat view, so a
         // persisted status such as Running is not evidence of current activity.
-        .child(detail_status_pill(
-            AppSeatStatus::Unknown,
-            "Unavailable",
-            theme,
-        ))
-        .child(disabled_detail_action())
-}
-
-pub(super) fn detail_status_pill(
-    status: AppSeatStatus,
-    label: &'static str,
-    theme: &Theme,
-) -> impl IntoElement {
-    let color = theme.status_mark_color(status, true);
-    div()
-        .h(px(24.))
-        .px(px(8.))
-        .flex()
-        .items_center()
-        .gap(px(4.))
-        .rounded(px(CONTROL_RADIUS))
-        .bg(theme.surface)
-        .text_size(px(META_SIZE))
-        .text_color(color)
-        .flex_shrink_0()
-        .when(status != AppSeatStatus::Unknown, |pill| {
-            pill.child(
-                svg()
-                    .path(match status {
-                        AppSeatStatus::Running => "status/running.svg",
-                        AppSeatStatus::Waiting => "status/waiting.svg",
-                        AppSeatStatus::Idle | AppSeatStatus::Unknown => "status/idle.svg",
-                        AppSeatStatus::Failed => "status/failed.svg",
-                        AppSeatStatus::Stale => "status/stale.svg",
-                        AppSeatStatus::Human => "status/you.svg",
-                    })
-                    .size(px(16.))
-                    .text_color(color),
-            )
-        })
-        .child(label)
+        .child(
+            div()
+                .h(px(24.))
+                .px(px(8.))
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .rounded(px(CONTROL_RADIUS))
+                .bg(theme.surface)
+                .text_size(px(META_SIZE))
+                .text_color(theme.status_mark_color(AppSeatStatus::Unknown, true))
+                .flex_shrink_0()
+                .child("Unavailable"),
+        )
+        .child(
+            Button::new("seat-control-unavailable")
+                .label("Control")
+                .small()
+                .outline()
+                .disabled(true)
+                .accessibility_label("Control unavailable without a live seat"),
+        )
 }
 
 pub(super) fn status_dot(status: AppSeatStatus, theme: &Theme) -> impl IntoElement {
@@ -611,15 +592,6 @@ pub(super) fn status_dot(status: AppSeatStatus, theme: &Theme) -> impl IntoEleme
         .flex_shrink_0()
         .rounded_full()
         .bg(theme.status_mark_color(status, theme.increase_contrast))
-}
-
-pub(super) fn disabled_detail_action() -> impl IntoElement {
-    Button::new("seat-control-unavailable")
-        .label("Control")
-        .small()
-        .outline()
-        .disabled(true)
-        .accessibility_label("Control unavailable without a live seat")
 }
 
 pub(super) fn empty_state(title: &'static str, body: &'static str, theme: &Theme) -> gpui::Div {
