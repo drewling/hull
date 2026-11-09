@@ -433,7 +433,7 @@ impl Render for ShortcutsView {
                     .flex()
                     .flex_col()
                     .gap(px(spacing::MD))
-                    .child(render_settings_title(&theme))
+                    .child(page_title("Settings").text_color(theme.text))
                     .child(
                         self.provider_profiles
                             .render(&theme, self.runtime_starting, cx),
@@ -599,10 +599,6 @@ fn ordered_shortcut_sections() -> Vec<(&'static str, Vec<&'static ActionBinding>
 
 /// `show_open_file` is false while the keymap file is malformed, because the
 /// error banner below already offers the same action next to the problem.
-fn render_settings_title(theme: &Theme) -> impl IntoElement {
-    page_title("Settings").text_color(theme.text)
-}
-
 fn open_keymap_file_button(cx: &mut Context<ShortcutsView>, id: &'static str) -> impl IntoElement {
     Button::new(id)
         .label("Open keymap file")
