@@ -2,13 +2,13 @@ use super::InterruptedRunDecisionLink;
 use super::attempt_start::start_attempt_direct_in_transaction;
 use super::run_state::execution_source_queue_item_id;
 use super::{
-    Actor, AggregateId, AttemptAdmission, AttemptId, AttemptRecord, AttemptRouteSnapshot,
-    AttemptState, CommandId, CommitReceipt, DomainEvent, ProjectId, QueueItemId, RecoverySnapshot,
-    RunContext, RunId, RunRecord, RunState, Store, StoreError, Timestamp, append_event,
-    append_event_with_scope, current_cursor, load_run_context, load_unsettled_effects,
-    next_aggregate_version, parse_attempt_state, parse_id, parse_run_state, run_state_text,
-    start_attempt_in_transaction, validate_completed_outcome_attempt_owner,
-    validate_run_attempt_owner, validate_run_recovery_owner, validate_run_terminal_owner,
+    Actor, AggregateId, AttemptId, AttemptRecord, AttemptRouteSnapshot, AttemptState, CommandId,
+    CommitReceipt, DomainEvent, ProjectId, QueueItemId, RecoverySnapshot, RunContext, RunId,
+    RunRecord, RunState, Store, StoreError, Timestamp, append_event, append_event_with_scope,
+    current_cursor, load_run_context, load_unsettled_effects, next_aggregate_version,
+    parse_attempt_state, parse_id, parse_run_state, run_state_text,
+    validate_completed_outcome_attempt_owner, validate_run_attempt_owner,
+    validate_run_recovery_owner, validate_run_terminal_owner,
 };
 use hull_core::{HostRunContext, JournalScope, SeatId};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -275,65 +275,6 @@ impl Store {
             )?;
             transaction.commit()?;
             Ok(())
-        })
-    }
-
-    /// Starts an attempt whose provider dispatch is instrumented by Runtime.
-    ///
-    /// The `not_dispatched` fact is inserted in the same transaction as the attempt. Runtime must
-    /// use this only when it will durably mark possible dispatch before every provider invocation.
-    /// Generic and legacy callers must keep using [`Self::start_attempt`], which leaves certainty
-    /// unknown and therefore cannot authorize same-run continuation.
-    ///
-    /// # Errors
-    /// Returns the same run, owner, route, and persistence errors as
-    /// [`Self::start_attempt`].
-    #[allow(clippy::needless_pass_by_value)]
-    pub fn start_attempt_with_dispatch_tracking(
-        &self,
-        command_id: CommandId,
-        run: RunId,
-        attempt: AttemptId,
-        route: AttemptRouteSnapshot,
-        owner: SeatId,
-    ) -> Result<CommitReceipt, StoreError> {
-        self.start_attempt_with_initial_dispatch_certainty(
-            command_id,
-            run,
-            attempt,
-            &route,
-            owner,
-            Some("not_dispatched"),
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn start_attempt_with_initial_dispatch_certainty(
-        &self,
-        command_id: CommandId,
-        run: RunId,
-        attempt: AttemptId,
-        route: &AttemptRouteSnapshot,
-        owner: SeatId,
-        initial_dispatch_certainty: Option<&'static str>,
-    ) -> Result<CommitReceipt, StoreError> {
-        self.ensure_run_exists(run)?;
-        self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let (receipt, _) = start_attempt_in_transaction(
-                &transaction,
-                command_id,
-                run,
-                attempt,
-                route,
-                AttemptAdmission {
-                    owner,
-                    initial_dispatch_certainty,
-                },
-            )?;
-            transaction.commit()?;
-            Ok(receipt)
         })
     }
 

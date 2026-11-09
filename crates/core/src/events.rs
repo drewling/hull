@@ -382,10 +382,6 @@ pub enum DomainEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         failure_detail: Option<String>,
     },
-    ProviderInvocationMayHaveDispatched {
-        run: RunId,
-        attempt: AttemptId,
-    },
     EffectIntent {
         run: RunId,
         attempt: AttemptId,

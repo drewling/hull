@@ -13,7 +13,6 @@ use hull_runtime::{CreateWorkInput, ManualAnswerLearningStatus, RuntimeCommand, 
 use std::{
     fs,
     future::Future,
-    sync::Arc,
     task::{Context, Poll, Waker},
     thread,
     time::Duration,
