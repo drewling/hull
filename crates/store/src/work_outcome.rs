@@ -180,12 +180,10 @@ fn persist_declaration(
     )?;
     let declared_at = Timestamp::now();
     transaction.execute(
-        "INSERT INTO work_outcomes(task_id,source_item_id,source_run_id,source_attempt_id,revision,result,actor_json,declared_at,evidence_json) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        "INSERT INTO work_outcomes(task_id,source_item_id,revision,result,actor_json,declared_at,evidence_json) VALUES(?1,?2,?3,?4,?5,?6,?7)",
         params![
             declaration.task.to_string(),
             declaration.item.to_string(),
-            declaration.run.to_string(),
-            declaration.attempt.to_string(),
             i64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
             declaration.result,
             serde_json::to_string(&Actor::Seat(declaration.owner))?,
@@ -214,8 +212,6 @@ fn persist_declaration(
         DomainEvent::WorkOutcomeDeclared {
             task: declaration.task,
             item: declaration.item,
-            run: declaration.run,
-            attempt: declaration.attempt,
             revision,
             result: declaration.result,
             evidence: declaration.evidence,
