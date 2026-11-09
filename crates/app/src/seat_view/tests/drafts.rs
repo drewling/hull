@@ -135,6 +135,94 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
 }
 
 #[gpui::test]
+fn seat_composer_reports_draft_persistence_failures(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(gpui_kit::init);
+    let directory = TempDir::new().unwrap();
+    let runtime = Runtime::new(
+        Store::open(directory.path().join("hull.sqlite")).unwrap(),
+        directory.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .unwrap();
+    let tokio_runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let project = hull_core::ProjectId::new();
+    let seat_id = hull_core::SeatId::new();
+    let target = SeatViewTarget {
+        project,
+        seat: seat_id,
+        epoch: 1,
+    };
+    let data = crate::shell::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+        runtime.clone(),
+        tokio_runtime.handle().clone(),
+        project,
+        "Draft errors",
+        directory.path().to_path_buf(),
+    );
+    let mut seat = seat_view_with_route(ViewAvailability::Available(None));
+    seat.project = project;
+    seat.seat = seat_id;
+    let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
+    let preferences_path = directory.path().join("preferences.json");
+    std::fs::create_dir(&preferences_path).unwrap();
+
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        SeatView::new_with_draft_preferences_path(
+            data,
+            None,
+            target,
+            seat,
+            &theme,
+            preferences_path,
+            window,
+            cx,
+        )
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert_eq!(
+            view.read(cx).composer_error.as_deref(),
+            Some(DRAFT_LOAD_ERROR),
+        );
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|snapshot| {
+                    snapshot.role() == Some(gpui::Role::Status)
+                        && snapshot.label() == Some(DRAFT_LOAD_ERROR)
+                })
+        );
+        view.read(cx).editor.focus_handle(cx).focus(window, cx);
+    });
+    window.simulate_input("keep this draft");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert_eq!(
+            view.read(cx).composer_error.as_deref(),
+            Some(DRAFT_SAVE_ERROR),
+        );
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|snapshot| {
+                    snapshot.role() == Some(gpui::Role::Status)
+                        && snapshot.label() == Some(DRAFT_SAVE_ERROR)
+                })
+        );
+        assert_eq!(view.read(cx).editor.read(cx).value(), "keep this draft");
+    });
+
+    tokio_runtime
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 #[allow(
     clippy::too_many_lines,
     reason = "This verifies that scratch stores with shared IDs do not share composer drafts."

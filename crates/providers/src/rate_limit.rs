@@ -194,16 +194,10 @@ mod tests {
             ("x-ratelimit-limit-tokens", "1000"),
             ("x-ratelimit-remaining-tokens", "800"),
             ("x-ratelimit-reset-tokens", "1m0s"),
+            ("x-ratelimit-limit-project-tokens", "500"),
+            ("x-ratelimit-remaining-project-tokens", "250"),
+            ("x-ratelimit-reset-project-tokens", "3s"),
         ]);
-
-        let headers = with_headers(
-            headers,
-            &[
-                ("x-ratelimit-limit-project-tokens", "500"),
-                ("x-ratelimit-remaining-project-tokens", "250"),
-                ("x-ratelimit-reset-project-tokens", "3s"),
-            ],
-        );
         let windows = openai_windows(&headers, UNIX_EPOCH + Duration::from_secs(10));
 
         assert_eq!(windows[0].kind, RateLimitWindowKind::Requests);
@@ -282,15 +276,5 @@ mod tests {
                 )
             })
             .collect()
-    }
-
-    fn with_headers(mut headers: HeaderMap, values: &[(&str, &str)]) -> HeaderMap {
-        for (name, value) in values {
-            headers.insert(
-                reqwest::header::HeaderName::from_bytes(name.as_bytes()).unwrap(),
-                HeaderValue::from_str(value).unwrap(),
-            );
-        }
-        headers
     }
 }
