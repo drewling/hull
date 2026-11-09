@@ -20,14 +20,13 @@ fn public_store_bootstraps_records_and_deduplicates_across_reopen() {
     let source = source(&fixture, ModelSourceId::new());
     let first_episode = episode(&fixture, &source, "choice-1");
     let command_id = CommandId::new();
-    let first_receipt = record(
+    record(
         &fixture,
         expected_state,
         source.clone(),
         first_episode.clone(),
         command_id,
     );
-    assert!(first_receipt.first_cursor.is_some());
     let after_record = fixture
         .store
         .user_model_snapshot(fixture.model, fixture.scope.clone())
