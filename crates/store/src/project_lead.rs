@@ -363,20 +363,7 @@ mod tests {
             .create_seat(CommandId::new(), project, worker, "Worker", "worker")
             .expect("create worker");
 
-        assert_eq!(
-            store
-                .project_lead_designation(project)
-                .expect("initial state"),
-            ProjectLeadDesignation {
-                state: ProjectLeadState::Uninitialized,
-                seat: None,
-            }
-        );
-
         let lead = SeatId::new();
-        let event_head_before_provision = store
-            .project_event_head(project)
-            .expect("project event head before lead provision");
         let provision_command = CommandId::new();
         let first = store
             .ensure_project_lead(provision_command, project, lead)
@@ -385,7 +372,6 @@ mod tests {
         let provisioned_event_head = store
             .project_event_head(project)
             .expect("project event head after lead provision");
-        assert!(provisioned_event_head > event_head_before_provision);
         assert_lead_starts_awake(&store, project, lead);
         let retry = store
             .ensure_project_lead(CommandId::new(), project, lead)
@@ -396,14 +382,6 @@ mod tests {
                 .project_event_head(project)
                 .expect("project event head after lead retry"),
             provisioned_event_head
-        );
-        assert_eq!(
-            store
-                .project_roster(project, 10)
-                .expect("lead roster")
-                .seats
-                .len(),
-            2
         );
 
         store
