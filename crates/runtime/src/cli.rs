@@ -189,8 +189,12 @@ pub async fn execute_with_cancellation(
             "run requires the foreground command runner".into(),
         )),
         CliCommand::Status => status(runtime, project).await,
-        command @ (CliCommand::Seats | CliCommand::SeatTranscript { .. }) => {
-            execute_seat_read(runtime, project, command, cancellation).await
+        CliCommand::Seats => {
+            let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
+            serde_json::to_value(snapshot).map_err(json_error)
+        }
+        CliCommand::SeatTranscript { seat, cursor } => {
+            transcript::transcript(runtime, project, seat, *cursor, cancellation).await
         }
         CliCommand::SeatSend {
             seat,
@@ -254,24 +258,6 @@ pub async fn execute_with_cancellation(
             ))
             .await
         }
-    }
-}
-
-async fn execute_seat_read(
-    runtime: &Runtime,
-    project: ProjectId,
-    command: &CliCommand,
-    cancellation: CancellationToken,
-) -> Result<Value, CliError> {
-    match command {
-        CliCommand::Seats => {
-            let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
-            serde_json::to_value(snapshot).map_err(json_error)
-        }
-        CliCommand::SeatTranscript { seat, cursor } => {
-            transcript::transcript(runtime, project, seat, *cursor, cancellation).await
-        }
-        _ => Err(CliError("invalid seat inspection command".into())),
     }
 }
 
