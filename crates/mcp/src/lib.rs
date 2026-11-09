@@ -414,16 +414,6 @@ impl McpSession {
         &self.key
     }
 
-    /// Reports whether the RMCP-managed local transport is still open.
-    ///
-    /// This observes completion of RMCP's local service cleanup, not remote
-    /// server health. The service mutex is shared with requests and close, so
-    /// this check waits for any operation currently holding that mutex.
-    pub async fn is_transport_open(&self) -> bool {
-        let service = self.service.lock().await;
-        !service.peer().is_transport_closed()
-    }
-
     /// List every tool, including all server-provided pages, and refresh the
     /// catalog revision used to guard later dispatch.
     ///
@@ -670,6 +660,3 @@ fn to_tool_schema(tool: RemoteTool) -> Result<ToolSchema, McpError> {
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod lifecycle_tests;
