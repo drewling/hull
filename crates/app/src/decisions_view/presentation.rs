@@ -5,7 +5,11 @@ use gpui_component::IconName;
 pub(crate) fn option_button_label(option_label: &str, payload: &DecisionResponsePayload) -> String {
     match payload {
         DecisionResponsePayload::Choose { value } => {
-            let value = detail::value_label(value);
+            let value = match value {
+                DecisionValue::Text(text) => text.clone(),
+                DecisionValue::Count(count) => count.to_string(),
+                DecisionValue::Scope(scope) => format!("{}", scope.project()),
+            };
             if value.is_empty() || value == option_label {
                 option_label.to_owned()
             } else {

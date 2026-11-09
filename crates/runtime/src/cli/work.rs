@@ -43,7 +43,6 @@ pub(super) async fn work_create(
                 explicitly_selected_seat: requested_seat,
             })
             .await?
-            .seat
     } else {
         let roster = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
         queue_work_owner(&roster, requested_seat)?

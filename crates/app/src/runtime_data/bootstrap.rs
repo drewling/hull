@@ -730,8 +730,7 @@ impl RuntimeProjectData {
                     .await
             },
         )
-        .await?
-        .seat;
+        .await?;
         if let Some(seat_ready) = seat_ready {
             let _ = seat_ready.send(());
         }
