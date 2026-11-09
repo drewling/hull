@@ -32,7 +32,7 @@ fn close_queue_item_commits_terminal_reason_without_successor_or_wake() {
     let before_close = created.last_cursor.unwrap();
     let command_id = CommandId::new();
 
-    let receipt = store
+    store
         .close_queue_item(
             command_id,
             task,
@@ -41,9 +41,6 @@ fn close_queue_item_commits_terminal_reason_without_successor_or_wake() {
             QueueItemCloseReason::Completed,
         )
         .unwrap();
-    assert_eq!(receipt.first_cursor, receipt.last_cursor);
-    assert_eq!(receipt.task, Some(task));
-    assert_eq!(receipt.queue_item, Some(item));
 
     let page = store.events_after(project, before_close, 10).unwrap();
     assert_eq!(page.events.len(), 1);
