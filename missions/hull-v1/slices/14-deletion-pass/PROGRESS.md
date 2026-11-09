@@ -1,6 +1,7 @@
 # Progress: Slice 14 Deletion pass
 
 - [x] Project Home seat status (ui-impl-2, 2026-11-09): removed a one-use forwarding helper and call the shared status projection directly where Project Home counts seats. The recorded-unconfirmed-run Unknown override and shared status mapping are unchanged. [Project Home spec](../../../../docs/design/screens/project-home.md) · [Slice 14 SPEC](SPEC.md).
+- [x] Store seat-control schema (product-partner, 2026-11-09): removed the unused `expected_generation` column from the fresh schema. No Store reader or writer uses the field; control-revision CAS remains the active revision check. [SPEC](SPEC.md).
 
 Status: active.
 

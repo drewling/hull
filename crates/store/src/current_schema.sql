@@ -207,7 +207,6 @@ CREATE TABLE seat_control_sessions(
     project_id TEXT NOT NULL REFERENCES projects(id),
     seat_id TEXT NOT NULL REFERENCES seats(id),
     request_id TEXT NOT NULL,
-    expected_generation INTEGER CHECK(expected_generation IS NULL OR expected_generation > 0),
     control_revision INTEGER NOT NULL CHECK(control_revision >= 0),
     holder TEXT NOT NULL,
     runtime_epoch TEXT NOT NULL,
