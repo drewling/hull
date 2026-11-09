@@ -565,13 +565,6 @@ impl TranscriptionRequest {
 
 pub type VoiceFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-pub trait Transcriber: Send + Sync {
-    fn start(
-        &self,
-        request: TranscriptionRequest,
-    ) -> VoiceFuture<'_, Result<Box<dyn TranscriptionSession>, TranscribeError>>;
-}
-
 pub trait TranscriptionSession: Send {
     fn push(&mut self, chunk: PcmChunk) -> VoiceFuture<'_, Result<(), TranscribeError>>;
 

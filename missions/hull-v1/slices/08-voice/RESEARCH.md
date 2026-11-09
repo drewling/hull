@@ -4,7 +4,9 @@ Checked 2026-10-24 against upstream project and model sources. These are candida
 
 ## Recommendation
 
-Keep the existing `Transcriber` seam. Pilot sherpa-onnx's Rust bindings for local inference: the crate exposes offline and streaming ASR plus offline TTS, and upstream ships macOS arm64 runtime archives. Its Rust build script may download a native archive, so review and pin that dependency artifact before relying on an unverified build-time download. Sources: [sherpa-onnx Rust API](https://docs.rs/sherpa-onnx/2.0.0/sherpa_onnx/), [upstream Rust examples and supported platforms](https://github.com/k2-fsa/sherpa-onnx/tree/master/rust-api-examples).
+The 2026-10-24 recommendation was to keep the existing `Transcriber` seam. Pilot sherpa-onnx's Rust bindings for local inference: the crate exposes offline and streaming ASR plus offline TTS, and upstream ships macOS arm64 runtime archives. Its Rust build script may download a native archive, so review and pin that dependency artifact before relying on an unverified build-time download. Sources: [sherpa-onnx Rust API](https://docs.rs/sherpa-onnx/2.0.0/sherpa_onnx/), [upstream Rust examples and supported platforms](https://github.com/k2-fsa/sherpa-onnx/tree/master/rust-api-examples).
+
+The Slice 14 update on 2026-11-09 removed the unused trait because Runtime wires only the local Parakeet adapter and offers no backend injection point. Add shared dispatch when another local, native, or explicitly configured cloud adapter is actually wired.
 
 For STT, retain Parakeet TDT 0.6B v3 int8 as the first candidate, not a settled quality or speed winner. NVIDIA describes 600M parameters, 25 European languages, 16 kHz mono input and CC BY 4.0. Its model card says it is designed or optimized for NVIDIA GPU systems, so macOS CPU/Apple Silicon suitability and real-time latency remain unproven. Sources: [NVIDIA model card](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), [sherpa-onnx Parakeet Rust example](https://github.com/k2-fsa/sherpa-onnx/blob/master/rust-api-examples/examples/nemo_parakeet.rs).
 

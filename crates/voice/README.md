@@ -1,6 +1,6 @@
 # hull-voice
 
-Local speech-engine adapter behind the [core Transcriber seam](../core/src/voice.rs). Start at [src/lib.rs](src/lib.rs), with macOS microphone capture in [capture.rs](src/capture.rs).
+Local Parakeet speech-engine adapter used by Runtime. Start at [src/lib.rs](src/lib.rs), with macOS microphone capture in [capture.rs](src/capture.rs).
 
 The adapter consumes caller-supplied Parakeet model files, it does not download them. Keep model loading and recognition outside GPUI rendering. Capture produces mono audio for transcription, not a second agent or execution loop.
 
