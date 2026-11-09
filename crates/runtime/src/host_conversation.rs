@@ -470,9 +470,7 @@ async fn completed_host_response(
         event = stream.next() => event,
     } {
         match event {
-            Ok(ProviderEvent::TextDelta(delta)) => {
-                response.push_str(&delta);
-            }
+            Ok(ProviderEvent::TextDelta(delta)) => response.push_str(&delta),
             Ok(ProviderEvent::ToolCallStarted {
                 index,
                 provider_call_id,
@@ -547,16 +545,14 @@ async fn completed_host_response(
             }
             Ok(ProviderEvent::Completed) => {
                 let completed = completed_host_provider_response(response, tool_call)?;
-                if !supports_delegation {
-                    if let HostProviderResponse::Text(text) = &completed {
-                        let safe_text = text.trim();
-                        if !safe_text.is_empty() {
-                            runtime.publish_host_conversation_update(
-                                command_id,
-                                HostConversationStreamUpdate::TextDelta(safe_text.to_owned()),
-                            );
-                        }
-                    }
+                if !supports_delegation
+                    && let HostProviderResponse::Text(text) = &completed
+                    && !text.trim().is_empty()
+                {
+                    runtime.publish_host_conversation_update(
+                        command_id,
+                        HostConversationStreamUpdate::TextDelta(text.trim().to_owned()),
+                    );
                 }
                 return Some(completed);
             }
