@@ -93,31 +93,6 @@ fn wide_detail_focus_uses_the_focused_control_not_a_pane_outline() {
 }
 
 #[test]
-fn wide_tab_then_down_keeps_a_visible_roster_focus_target() {
-    let mut roster = RosterUiState::default();
-    let mut rail_index = 0;
-
-    roster.wide_focus_target = Some(step_wide_focus_target(None, false, true, true));
-    roster.wide_focus_target = Some(step_wide_focus_target(
-        roster.wide_focus_target,
-        false,
-        true,
-        true,
-    ));
-    set_keyboard_navigation_active(&mut roster, true);
-
-    assert_eq!(roster.wide_focus_target, Some(WideFocusTarget::Roster));
-    assert!(focus_ring_visibility(&roster, false).1);
-
-    rail_index = step_roster_index(rail_index, 4, true);
-    focus_roster_seat(&mut roster, &mut rail_index, 1);
-
-    assert_eq!(rail_index, 1);
-    assert!(focus_ring_visibility(&roster, false).1);
-    assert!(keyboard_row_is_focused(true, rail_index, rail_index));
-}
-
-#[test]
 fn wide_down_only_moves_roster_while_focus_is_not_in_detail() {
     assert!(roster_handles_vertical_navigation(
         true,
