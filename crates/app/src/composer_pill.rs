@@ -15,6 +15,7 @@ use gpui_component::{
     input::{IndentInline, OutdentInline, Textarea, TextareaState},
     menu::{DropdownMenu, PopupMenuItem},
 };
+use gpui_kit::TestSupportExt;
 use hull_core::SeatModelTarget;
 
 use crate::hull_spinner::{hull_spinner, hull_spinner_inked};
@@ -951,6 +952,9 @@ impl ComposerPill {
         let retry_id = format!("{id_prefix}.retry");
         Some(
             div()
+                .id(format!("{id_prefix}.error"))
+                .role(gpui::Role::Status)
+                .aria_label(error.clone())
                 .flex()
                 .items_center()
                 .gap(px(spacing::XS))
@@ -969,7 +973,8 @@ impl ComposerPill {
                             .text_color(theme.text_muted)
                             .on_click(move |event, window, cx| handler(event, window, cx)),
                     )
-                }),
+                })
+                .test_support(),
         )
     }
 

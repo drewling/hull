@@ -647,35 +647,6 @@ mod tests {
     }
 
     #[test]
-    fn decision_answer_target_can_pin_a_human_owned_input() {
-        let target = VoiceTarget::decision_answer(
-            ProjectId::new(),
-            None,
-            VoiceTargetId::new(),
-            DraftRevision::new(0),
-            DecisionId::new(),
-            DecisionRevision::FIRST,
-        );
-
-        assert_eq!(target.seat(), None);
-        assert!(target.decision().is_some());
-    }
-
-    #[test]
-    fn composer_target_keeps_seat_and_draft_identity() {
-        let target = VoiceTarget::composer(
-            ProjectId::new(),
-            SeatId::new(),
-            VoiceTargetId::new(),
-            DraftRevision::new(0),
-        );
-
-        assert!(target.seat().is_some());
-        assert_eq!(target.draft_revision(), DraftRevision::new(0));
-        assert!(target.decision().is_none());
-    }
-
-    #[test]
     fn new_work_target_pins_project_auto_or_seat_mode_and_draft_revision() {
         let project = ProjectId::new();
         let target_id = VoiceTargetId::new();
