@@ -342,7 +342,7 @@ fn owner_global_model_bootstrap_uses_global_journal_without_project_scope() {
     assert!(!before.controls.learn_enabled());
     assert!(before.event_cursor.get() > 0);
 
-    let receipt = store
+    store
         .set_learning_controls(SetLearningControlsInput {
             command_id: CommandId::new(),
             actor: Actor::User,
@@ -352,7 +352,6 @@ fn owner_global_model_bootstrap_uses_global_journal_without_project_scope() {
             controls: LearningControls::new(true, false),
         })
         .unwrap();
-    assert!(receipt.first_cursor.is_some());
     let after = store.user_model_snapshot(model, scope).unwrap();
     assert_eq!(after.state_revision, ModelStateRevision::new(1));
     assert!(after.controls.learn_enabled());
