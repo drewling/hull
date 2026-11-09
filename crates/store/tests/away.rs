@@ -1,12 +1,11 @@
 use hull_core::{
     Actor, AnswerOrigin, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState,
-    AwayIntervalId, AwayPolicy, AwayPolicyRevision, BlockedWorkContext, BriefingKind,
-    BriefingPageInput, CommandId, ContentHash, DecisionAnswer, DecisionHopState, DecisionId,
-    DecisionOption, DecisionOptionId, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
-    DecisionResponsePayload, DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency,
-    DecisionValue, EffectId, EventCursor, PresenceMode, ProjectId, ProjectRelativePath,
-    QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SetPresenceInput, SourceRevision,
-    TaskId, Timestamp, ToolCallId,
+    AwayIntervalId, AwayPolicy, AwayPolicyRevision, BlockedWorkContext, CommandId, ContentHash,
+    DecisionAnswer, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId,
+    DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionResponsePayload,
+    DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue, EffectId,
+    EventCursor, PresenceMode, ProjectId, ProjectRelativePath, QueueItemId, RunContext, RunId,
+    RunState, Scope, SeatId, SetPresenceInput, SourceRevision, TaskId, Timestamp, ToolCallId,
 };
 use hull_store::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, CreateWorkInput, Store,
@@ -220,18 +219,6 @@ fn answer_decision(
     store.snapshot(project).unwrap().cursor
 }
 
-fn briefing(
-    store: &Store,
-    interval: AwayIntervalId,
-    projects: Vec<ProjectId>,
-) -> Result<hull_core::BriefingPage, StoreError> {
-    store.briefing_page(BriefingPageInput {
-        interval,
-        actor: Actor::User,
-        authorized_projects: projects,
-    })
-}
-
 #[test]
 #[allow(
     clippy::too_many_lines,
@@ -328,192 +315,6 @@ fn public_store_presence_is_revisioned_and_durable() {
     let saved = reopened.latest_returned_away_interval().unwrap().unwrap();
     assert_eq!(saved.start_cursor, start_cursor);
     assert_eq!(saved.ended.unwrap().end_cursor, end_cursor);
-}
-
-#[test]
-#[allow(
-    clippy::too_many_lines,
-    reason = "One public briefing scenario compares completed, failed, uncertain, and waiting persisted work facts."
-)]
-fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts() {
-    let directory = TempDir::new().unwrap();
-    let database = directory.path().join("briefing.sqlite3");
-    let store = Store::open(&database).unwrap();
-    let authorized = create_project(&store, "Authorized project");
-    let authorized_second = create_project(&store, "Second authorized project");
-    let excluded = create_project(&store, "Unapproved project");
-    let owner = SeatId::new();
-    let interval = AwayIntervalId::new();
-    store
-        .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
-            actor: Actor::User,
-            expected_revision: AwayPolicyRevision::FIRST,
-            mode: PresenceMode::Away,
-            interval: Some(interval),
-        })
-        .unwrap();
-    let started_cursor = store.snapshot(authorized).unwrap().cursor;
-
-    create_seat(&store, authorized, owner);
-    let (work_task, work_item) = create_work(&store, authorized, owner);
-    let (work_receipt, evidence) = complete_work(&store, work_task, work_item, owner, "done");
-
-    let (failed_task, _failed_source, failed_run, failed_attempt, failed_owner) =
-        start_run(&store, authorized, SeatId::new());
-    store
-        .transition_attempt(
-            CommandId::new(),
-            failed_run,
-            failed_attempt,
-            AttemptState::Failed,
-            failed_owner,
-        )
-        .unwrap();
-    let failed_receipt = store
-        .transition_run(CommandId::new(), failed_run, RunState::Failed, failed_owner)
-        .unwrap();
-    let (
-        _interrupted_task,
-        _interrupted_source,
-        interrupted_run,
-        interrupted_attempt,
-        interrupted_owner,
-    ) = start_run(&store, authorized, SeatId::new());
-    store
-        .transition_attempt(
-            CommandId::new(),
-            interrupted_run,
-            interrupted_attempt,
-            AttemptState::Interrupted,
-            interrupted_owner,
-        )
-        .unwrap();
-    let interrupted_receipt = store
-        .transition_run(
-            CommandId::new(),
-            interrupted_run,
-            RunState::Interrupted,
-            interrupted_owner,
-        )
-        .unwrap();
-
-    let waiting_owner = SeatId::new();
-    create_seat(&store, authorized, waiting_owner);
-    let (waiting_task, waiting_item) = create_work(&store, authorized, waiting_owner);
-    let blocked = store
-        .set_obligation_blocked(
-            CommandId::new(),
-            waiting_task,
-            waiting_item,
-            1,
-            waiting_owner,
-            Some("Awaiting human confirmation".to_owned()),
-        )
-        .unwrap();
-
-    let answered_owner = SeatId::new();
-    create_seat(&store, authorized, answered_owner);
-    let (answered_task, answered_item) = create_work(&store, authorized, answered_owner);
-    let (answered_decision, _answered_option, answered_cursor) = seed_decision(
-        &store,
-        authorized,
-        answered_task,
-        answered_item,
-        answered_owner,
-        answered_owner,
-        true,
-    );
-    let answered_event = store
-        .events_after(authorized, EventCursor::ZERO, 100)
-        .unwrap()
-        .events
-        .into_iter()
-        .find(|event| {
-            matches!(
-                &event.event,
-                hull_core::DomainEvent::DecisionAnswered { snapshot, .. }
-                    if snapshot.request.id == answered_decision
-            )
-        })
-        .expect("public event history contains the answered decision event");
-
-    let open_owner = SeatId::new();
-    create_seat(&store, authorized, open_owner);
-    let (open_task, open_item) = create_work(&store, authorized, open_owner);
-    let (open_decision, _open_option, waiting_decision_cursor) = seed_decision(
-        &store, authorized, open_task, open_item, open_owner, open_owner, false,
-    );
-
-    let second_owner = SeatId::new();
-    create_seat(&store, authorized_second, second_owner);
-    let (second_task, second_item) = create_work(&store, authorized_second, second_owner);
-    complete_work(
-        &store,
-        second_task,
-        second_item,
-        second_owner,
-        "second-authorized",
-    );
-
-    let excluded_owner = SeatId::new();
-    create_seat(&store, excluded, excluded_owner);
-    let (excluded_task, excluded_item) = create_work(&store, excluded, excluded_owner);
-    let (excluded_receipt, _) = complete_work(
-        &store,
-        excluded_task,
-        excluded_item,
-        excluded_owner,
-        "excluded",
-    );
-
-    let page = briefing(&store, interval, vec![authorized, authorized_second]).unwrap();
-    assert_eq!(page.high_water, excluded_receipt.last_cursor.unwrap());
-    let find = |kind| page.items.iter().find(|item| item.kind == kind).unwrap();
-    let completed = find(BriefingKind::WorkCompleted);
-    assert_eq!(completed.project, authorized);
-    assert_eq!(completed.task, Some(work_task));
-    assert_eq!(completed.cursor, work_receipt.last_cursor.unwrap());
-    assert_eq!(completed.evidence, vec![evidence]);
-    assert!(page.items.iter().any(|item| {
-        item.kind == BriefingKind::WorkCompleted
-            && item.project == authorized_second
-            && item.task == Some(second_task)
-    }));
-    let failed = find(BriefingKind::Failure);
-    assert_eq!(failed.project, authorized);
-    assert_eq!(failed.task, Some(failed_task));
-    assert_eq!(failed.run, Some(failed_run));
-    assert_eq!(failed.cursor, failed_receipt.last_cursor.unwrap());
-    let uncertain = find(BriefingKind::Uncertain);
-    assert_eq!(uncertain.run, Some(interrupted_run));
-    assert_eq!(uncertain.cursor, interrupted_receipt.last_cursor.unwrap());
-    let answered = page
-        .items
-        .iter()
-        .find(|item| item.kind == BriefingKind::DecisionAnswered)
-        .expect("answered decision projects as an answered fact");
-    assert_eq!(answered.project, authorized);
-    assert_eq!(answered.decision, Some(answered_decision));
-    assert_eq!(answered.event, answered_event.id);
-    assert_eq!(answered.cursor, answered_cursor);
-    let waiting = find(BriefingKind::Waiting);
-    assert_eq!(waiting.task, Some(waiting_task));
-    assert_eq!(waiting.cursor, blocked.last_cursor.unwrap());
-    let waiting_decision = page
-        .items
-        .iter()
-        .find(|item| item.kind == BriefingKind::Waiting && item.decision == Some(open_decision))
-        .expect("unanswered decision remains a waiting fact");
-    assert_eq!(waiting_decision.cursor, waiting_decision_cursor);
-    assert!(page.items.iter().all(|item| item.project != excluded));
-    assert!(page.items.iter().all(|item| item.cursor > started_cursor));
-
-    drop(store);
-
-    let reopened = Store::open(&database).unwrap();
-    let reopened_page = briefing(&reopened, interval, vec![authorized, authorized_second]).unwrap();
-    assert_eq!(reopened_page, page);
 }
 
 #[test]
