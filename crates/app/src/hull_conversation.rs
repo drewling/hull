@@ -24,8 +24,8 @@ use gpui_component::{
 };
 use hull_core::CommandId;
 use hull_runtime::{
-    HostConversationStreamEvent, HostConversationStreamUpdate, HostConversationSubmission,
-    HostConversationTurn, HostConversationTurnRecovery, HostConversationTurnState,
+    HostConversationStreamEvent, HostConversationStreamUpdate, HostConversationTurn,
+    HostConversationTurnRecovery, HostConversationTurnState,
     commands::{CommandDiagnostic, CommandEntry, CommandKind},
 };
 use tokio_util::sync::CancellationToken;
