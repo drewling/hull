@@ -260,93 +260,26 @@ fn terminal_run_keeps_pending_route_for_validated_admission() {
         )
         .unwrap()
         .unwrap();
-    assert_eq!(failed.current, current_target);
-    assert_eq!(failed.pending, Some(pending_target));
-    assert_eq!(failed.outcome, Some(SeatModelSelectionOutcome::Failed));
-}
-
-fn pending_failure_fixture(
-    directory: &TempDir,
-) -> (Store, ProjectId, SeatId, SeatModelTarget, SeatModelTarget) {
-    let database = directory.path().join("pending-failure.sqlite3");
-    let store = Store::open(&database).unwrap();
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let current_target = SeatModelTarget::Explicit(route("current"));
-    let pending_target = SeatModelTarget::Explicit(route("removed"));
-    store
-        .create_project(CommandId::new(), project, "Pending failure")
-        .unwrap();
-    store
-        .create_seat(CommandId::new(), project, seat, "Worker", "worker")
-        .unwrap();
-    store
-        .with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            persist_selection(
-                &transaction,
-                project,
-                seat,
-                4,
-                current_target.clone(),
-                Some(pending_target.clone()),
-                SeatModelSelectionOutcome::Pending,
-                CommandId::new(),
-                Actor::System,
-            )?;
-            transaction.commit()?;
-            Ok(())
-        })
-        .unwrap();
-    (store, project, seat, current_target, pending_target)
-}
-
-fn fail_pending(
-    store: &Store,
-    project: ProjectId,
-    seat: SeatId,
-    expected_revision: u64,
-    pending_target: &SeatModelTarget,
-    command_id: CommandId,
-) -> Option<SeatModelSelection> {
-    store
-        .fail_pending_seat_model_change(
-            command_id,
-            project,
-            seat,
-            expected_revision,
-            pending_target,
-        )
-        .unwrap()
-}
-
-#[test]
-fn unavailable_pending_route_persists_failed_outcome() {
-    let directory = TempDir::new().unwrap();
-    let (store, project, seat, current_target, pending_target) =
-        pending_failure_fixture(&directory);
-    let failure_command = CommandId::new();
-    let failed = fail_pending(&store, project, seat, 4, &pending_target, failure_command).unwrap();
-    assert_eq!(failed.revision, 5);
+    assert_eq!(failed.revision, pending.revision + 1);
     assert_eq!(failed.current, current_target);
     assert_eq!(failed.pending, Some(pending_target.clone()));
     assert_eq!(failed.outcome, Some(SeatModelSelectionOutcome::Failed));
     drop(store);
-    let reopened = Store::open(directory.path().join("pending-failure.sqlite3")).unwrap();
+    let reopened = Store::open(directory.path().join("release-pending.sqlite3")).unwrap();
     assert_eq!(
         reopened.seat_model_selection(project, seat).unwrap(),
         failed
     );
     assert_eq!(
-        fail_pending(
-            &reopened,
-            project,
-            seat,
-            4,
-            &pending_target,
-            CommandId::new()
-        ),
+        reopened
+            .fail_pending_seat_model_change(
+                CommandId::new(),
+                project,
+                seat,
+                pending.revision,
+                &pending_target,
+            )
+            .unwrap(),
         None
     );
 }

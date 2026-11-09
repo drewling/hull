@@ -52,18 +52,18 @@ fn only_explicit_context_length_code_maps_to_context_window_error() {
             "error": { "code": "context_length_exceeded" }
         }
     });
-    assert_eq!(
+    assert!(matches!(
         super::map_api_error(&nested_code),
         ProviderError::ContextWindowExceeded
-    );
+    ));
 
     let top_level_code = json!({
         "error": { "code": "context_length_exceeded" }
     });
-    assert_eq!(
+    assert!(matches!(
         super::map_api_error(&top_level_code),
         ProviderError::ContextWindowExceeded
-    );
+    ));
 
     let generic_invalid_request = json!({
         "response": {
@@ -73,10 +73,10 @@ fn only_explicit_context_length_code_maps_to_context_window_error() {
             }
         }
     });
-    assert_eq!(
+    assert!(matches!(
         super::map_api_error(&generic_invalid_request),
         ProviderError::InvalidRequest
-    );
+    ));
 
     let status_without_code = json!({
         "response": {
@@ -84,10 +84,10 @@ fn only_explicit_context_length_code_maps_to_context_window_error() {
             "error": { "message": "context length exceeded" }
         }
     });
-    assert_eq!(
+    assert!(matches!(
         super::map_api_error(&status_without_code),
         ProviderError::Protocol
-    );
+    ));
 }
 
 #[tokio::test]
@@ -118,7 +118,10 @@ async fn flat_response_error_event_preserves_safe_rate_limit_reason() {
         .iter()
         .find_map(|event| event.as_ref().err())
         .expect("flat API error event must fail the stream");
-    assert_eq!(error, &ProviderError::RateLimited { retry_after: None });
+    assert!(matches!(
+        error,
+        ProviderError::RateLimited { retry_after: None }
+    ));
     assert!(!error.to_string().contains("private provider body text"));
 }
 

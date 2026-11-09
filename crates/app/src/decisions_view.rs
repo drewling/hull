@@ -744,7 +744,7 @@ async fn load_workspace_projects(
     let mut offset = 0;
     let mut projects = Vec::new();
     loop {
-        let page = data.load_projects(offset, PAGE_SIZE).await.result?;
+        let page = data.load_projects(offset, PAGE_SIZE).await?;
         projects.extend(page.projects);
         let Some(next) = page.next_offset else {
             break;

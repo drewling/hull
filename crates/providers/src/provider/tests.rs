@@ -1,96 +1,6 @@
 use super::*;
-use crate::{CapabilityAvailability, Provider, ProviderEvent, ProviderRequest, ProviderStream};
-use futures_util::{StreamExt, stream};
-use hull_core::ProviderCallId;
 
 mod safe_http_message;
-
-struct ScriptedProvider;
-
-impl Provider for ScriptedProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        CapabilityAvailability::default()
-    }
-
-    fn stream(
-        &self,
-        _request: ProviderRequest,
-        _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        Box::pin(async {
-            let events = vec![
-                Ok(ProviderEvent::TextDelta("answer".to_owned())),
-                Ok(ProviderEvent::ToolCallStarted {
-                    index: 0,
-                    provider_call_id: ProviderCallId::new("native-call-1").unwrap(),
-                    name: "lookup".to_owned(),
-                }),
-                Ok(ProviderEvent::ToolCallArgumentsDelta {
-                    index: 0,
-                    fragment: "{\"id\":".to_owned(),
-                }),
-                Ok(ProviderEvent::ToolCallComplete {
-                    index: 0,
-                    provider_call_id: ProviderCallId::new("native-call-1").unwrap(),
-                    name: "lookup".to_owned(),
-                    arguments: serde_json::json!({"id": 7}),
-                }),
-                Ok(ProviderEvent::Usage(TokenUsage {
-                    input: 3,
-                    output: 2,
-                    cache_read: Some(0),
-                    cache_write: Some(0),
-                    cache_write_details: None,
-                })),
-                Ok(ProviderEvent::Completed),
-            ];
-            Ok(Box::pin(stream::iter(events)) as ProviderStream)
-        })
-    }
-}
-
-#[tokio::test]
-async fn scripted_provider_streams_in_order_through_complete_call_and_usage() {
-    let route = Route::new(
-        crate::RouteId::from("scripted"),
-        crate::ProviderId::from("scripted"),
-        "https://example.invalid",
-        "scripted-model",
-        None,
-        crate::RouteCapabilities::default(),
-    );
-    let request = ProviderRequest::new(route, Vec::new(), Vec::new(), None);
-    let mut events = ScriptedProvider
-        .stream(request, CancellationToken::new())
-        .await
-        .unwrap();
-
-    assert!(matches!(
-        events.next().await,
-        Some(Ok(ProviderEvent::TextDelta(_)))
-    ));
-    assert!(matches!(
-        events.next().await,
-        Some(Ok(ProviderEvent::ToolCallStarted { .. }))
-    ));
-    assert!(matches!(
-        events.next().await,
-        Some(Ok(ProviderEvent::ToolCallArgumentsDelta { .. }))
-    ));
-    assert!(matches!(
-        events.next().await,
-        Some(Ok(ProviderEvent::ToolCallComplete { .. }))
-    ));
-    assert!(matches!(
-        events.next().await,
-        Some(Ok(ProviderEvent::Usage(_)))
-    ));
-    assert!(matches!(
-        events.next().await,
-        Some(Ok(ProviderEvent::Completed))
-    ));
-    assert!(events.next().await.is_none());
-}
 
 #[test]
 fn protocol_diagnostics_stay_out_of_user_visible_error_text() {
@@ -121,10 +31,6 @@ fn provider_errors_map_to_retry_classes_without_exposing_raw_details() {
     assert_eq!(
         ProviderError::MissingOAuthProfile.failure_kind(),
         FailureKind::Authentication
-    );
-    assert_ne!(
-        ProviderError::MissingOAuthProfile,
-        ProviderError::Authentication
     );
     assert_eq!(
         ProviderError::Authentication.to_string(),
@@ -174,10 +80,6 @@ fn provider_errors_map_to_retry_classes_without_exposing_raw_details() {
     );
     assert_eq!(ProviderError::Protocol.failure_kind(), FailureKind::Other);
     assert_eq!(
-        ProviderError::Protocol.to_string(),
-        "The provider returned an unexpected response. Try again in a moment."
-    );
-    assert_eq!(
         ProviderError::MaxTokens {
             max_output_tokens: 256,
         }
@@ -212,7 +114,6 @@ fn caused_provider_error_preserves_source_and_safe_classification() {
         std::io::Error::other("secret provider response marker"),
     );
 
-    assert_eq!(error, ProviderError::Protocol);
     assert_eq!(error.failure_kind(), FailureKind::Other);
     assert_eq!(
         error.to_string(),

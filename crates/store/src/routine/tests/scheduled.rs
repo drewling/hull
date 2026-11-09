@@ -1,4 +1,5 @@
 use super::*;
+use crate::{AcquireSeatControlInput, RequestSeatControlInput};
 
 #[test]
 fn scheduled_nominal_key_creates_one_atomic_run_and_returns_existing_occurrence() {
@@ -329,83 +330,131 @@ fn completed_and_cancelled_runs_keep_distinct_occurrence_outcomes() {
     }
 }
 
-#[test]
-fn scheduled_work_stays_linked_but_undeliverable_under_human_control() {
-    let fixture = fixture();
-    let (project, item) = fixture
-        .store
-        .routine_with_project(fixture.input.routine)
-        .unwrap()
-        .unwrap();
-    let seat = item.definition.target;
-    let now = Timestamp::now();
-    let expiry = Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(5));
-    fixture
-        .store
-        .set_human_control_lease(
-            project,
-            seat,
-            0,
-            Some(crate::HumanControlLease {
+fn request_control(store: &Store, project: ProjectId, seat: SeatId, acquire_control: bool) {
+    let request = CommandId::new();
+    let holder = hull_core::ControlHolderId::new();
+    let runtime_epoch = CommandId::new();
+    store
+        .request_seat_control(
+            request,
+            RequestSeatControlInput {
                 project,
                 seat,
-                generation: hull_core::Generation::FIRST,
-                control_revision: 1,
-                expires_at: expiry,
-            }),
+                expected_control_revision: 0,
+                actor: hull_core::Actor::User,
+                holder,
+                runtime_epoch,
+            },
         )
         .unwrap();
+    if acquire_control {
+        let acquired = store
+            .acquire_seat_control(
+                CommandId::new(),
+                AcquireSeatControlInput {
+                    project,
+                    seat,
+                    request,
+                    expected_control_revision: 1,
+                    actor: hull_core::Actor::User,
+                    holder,
+                    runtime_epoch,
+                    lease_hash: ContentHash::sha256(b"routine control test lease"),
+                    runtime_quiescent: true,
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            acquired.status.outcome,
+            hull_core::SeatControlOutcome::Acquired
+        );
+    }
+}
 
-    let due = item.definition.next_due.unwrap();
-    let occurrence = Occurrence {
-        id: OccurrenceId::new(),
-        key: OccurrenceKey::Scheduled(due.nominal.clone()),
-        routine: fixture.input.routine,
-        routine_revision: RoutineRevision::FIRST,
-        timing: OccurrenceTiming::Scheduled {
-            resolution: hull_core::OccurrenceResolution::Resolved {
-                scheduled_for: due.resolved_at.unwrap(),
-                offset_seconds: 0,
-            },
-        },
-        disposition: OccurrenceDisposition::Pending,
-        task: Some(TaskId::new()),
-        obligation: Some(QueueItemId::new()),
-        wake: Some(WakeId::new()),
-        run: None,
-        created_at: now,
-        delivered_at: None,
-        started_at: None,
-        finished_at: None,
-        result: None,
-    };
-    let admitted = fixture
-        .admit_scheduled(AdmitScheduledOccurrenceInput {
-            command_id: CommandId::new(),
-            routine: fixture.input.routine,
-            expected_revision: RoutineRevision::FIRST,
-            expected_due: due,
-            following_due: None,
-            scheduled_at: now,
-            occurrence,
-            history: Vec::new(),
-        })
-        .unwrap();
+#[test]
+fn scheduled_work_stays_linked_and_held_under_pending_or_acquired_seat_control() {
+    for acquire_control in [false, true] {
+        let fixture = fixture();
+        let (project, item) = fixture
+            .store
+            .routine_with_project(fixture.input.routine)
+            .unwrap()
+            .unwrap();
+        let seat = item.definition.target;
+        request_control(&fixture.store, project, seat, acquire_control);
 
-    assert_eq!(
-        admitted.disposition,
-        OccurrenceDisposition::Held {
-            reason: hull_core::HoldReason::HumanControl,
-        }
-    );
-    let task = admitted.task.unwrap();
-    let wake = admitted.wake.unwrap();
-    assert_eq!(
-        persisted_count(&fixture.store, "tasks", "id", &task.to_string()),
-        1
-    );
-    assert_eq!(
-        persisted_count(&fixture.store, "wake_intents", "id", &wake.to_string()),
-        1
-    );
+        let now = Timestamp::now();
+        let due = item.definition.next_due.unwrap();
+        let scheduled_for = due.resolved_at.unwrap();
+        let nominal = due.nominal.clone();
+        let task = TaskId::new();
+        let obligation = QueueItemId::new();
+        let wake = WakeId::new();
+        let admitted = fixture
+            .admit_scheduled(AdmitScheduledOccurrenceInput {
+                command_id: CommandId::new(),
+                routine: fixture.input.routine,
+                expected_revision: RoutineRevision::FIRST,
+                expected_due: due,
+                following_due: None,
+                scheduled_at: now,
+                occurrence: Occurrence {
+                    id: OccurrenceId::new(),
+                    key: OccurrenceKey::Scheduled(nominal),
+                    routine: fixture.input.routine,
+                    routine_revision: RoutineRevision::FIRST,
+                    timing: OccurrenceTiming::Scheduled {
+                        resolution: hull_core::OccurrenceResolution::Resolved {
+                            scheduled_for,
+                            offset_seconds: 0,
+                        },
+                    },
+                    disposition: OccurrenceDisposition::Pending,
+                    task: Some(task),
+                    obligation: Some(obligation),
+                    wake: Some(wake),
+                    run: None,
+                    created_at: now,
+                    delivered_at: None,
+                    started_at: None,
+                    finished_at: None,
+                    result: None,
+                },
+                history: Vec::new(),
+            })
+            .unwrap();
+
+        assert_eq!(
+            admitted.disposition,
+            OccurrenceDisposition::Held {
+                reason: hull_core::HoldReason::HumanControl,
+            }
+        );
+        assert_eq!(admitted.task, Some(task));
+        assert_eq!(admitted.obligation, Some(obligation));
+        assert_eq!(admitted.wake, Some(wake));
+        assert_eq!(
+            persisted_count(&fixture.store, "tasks", "id", &task.to_string()),
+            1
+        );
+        assert_eq!(
+            persisted_count(&fixture.store, "queue_items", "id", &obligation.to_string()),
+            1
+        );
+        assert_eq!(
+            persisted_count(&fixture.store, "wake_intents", "id", &wake.to_string()),
+            1
+        );
+        assert_eq!(
+            fixture
+                .store
+                .routine_with_project(fixture.input.routine)
+                .unwrap()
+                .unwrap()
+                .1
+                .definition
+                .next_due,
+            None
+        );
+    }
 }

@@ -1,78 +1,12 @@
 use crate::RunId;
-use crate::{ProjectId, Scope, SeatId, SourceRevision, TaskId};
+use crate::{Scope, SeatId, SourceRevision, TaskId};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-/// Scope of a persisted execution. Host is reserved for the fixed Hull lead seat.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RunScope {
-    Project(Scope),
+/// Scope marker stored for the project-free Hull lead execution.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum RunScope {
     Host,
-}
-
-impl RunScope {
-    #[must_use]
-    pub const fn project(&self) -> Option<ProjectId> {
-        match self {
-            Self::Project(scope) => Some(scope.project()),
-            Self::Host => None,
-        }
-    }
-
-    #[must_use]
-    pub const fn project_scope(&self) -> Option<&Scope> {
-        match self {
-            Self::Project(scope) => Some(scope),
-            Self::Host => None,
-        }
-    }
-}
-
-impl From<Scope> for RunScope {
-    fn from(scope: Scope) -> Self {
-        Self::Project(scope)
-    }
-}
-
-impl From<&Scope> for RunScope {
-    fn from(scope: &Scope) -> Self {
-        Self::Project(*scope)
-    }
-}
-
-impl From<&RunScope> for RunScope {
-    fn from(scope: &RunScope) -> Self {
-        *scope
-    }
-}
-
-impl Serialize for RunScope {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        match self {
-            Self::Project(scope) => scope.serialize(serializer),
-            Self::Host => serde_json::json!({"kind": "host"}).serialize(serializer),
-        }
-    }
-}
-
-impl<'de> Deserialize<'de> for RunScope {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let value = serde_json::Value::deserialize(deserializer)?;
-        if value.as_object().is_some_and(|object| {
-            object.len() == 1
-                && object.get("kind").and_then(serde_json::Value::as_str) == Some("host")
-        }) {
-            return Ok(Self::Host);
-        }
-        Scope::deserialize(value)
-            .map(Self::Project)
-            .map_err(serde::de::Error::custom)
-    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -122,11 +56,6 @@ impl HostRunContext {
             owner,
             sources,
         }
-    }
-
-    #[must_use]
-    pub const fn scope(&self) -> RunScope {
-        RunScope::Host
     }
 }
 
@@ -189,12 +118,9 @@ pub struct AttemptRouteSnapshot {
 #[cfg(test)]
 mod tests {
     use super::RunScope;
-    use crate::{ProjectId, Scope};
 
     #[test]
-    fn host_scope_has_an_explicit_marker_while_project_scope_keeps_legacy_json() {
-        let project = Scope::new(ProjectId::new(), None, None).unwrap();
-
+    fn host_scope_has_an_explicit_marker() {
         assert_eq!(
             serde_json::to_string(&RunScope::Host).unwrap(),
             r#"{"kind":"host"}"#
@@ -202,15 +128,6 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<RunScope>(r#"{"kind":"host"}"#).unwrap(),
             RunScope::Host
-        );
-        assert_eq!(RunScope::Host.project(), None);
-        assert_eq!(
-            serde_json::to_string(&RunScope::Project(project)).unwrap(),
-            serde_json::to_string(&project).unwrap()
-        );
-        assert_eq!(
-            serde_json::from_str::<RunScope>(&serde_json::to_string(&project).unwrap()).unwrap(),
-            RunScope::Project(project)
         );
     }
 }

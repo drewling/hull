@@ -177,17 +177,17 @@ pub use hull_store::{
     DecisionInboxPage, DecisionNotification, DecisionNotificationEligibility,
     DecisionNotificationKind, DecisionOutboxCursor, DecisionOutboxPage, DeleteRoutineInput,
     DueWakePage, EditRoutineInput, EnsureNativeSeatReceipt, EventPage, EvidenceEpisodePage,
-    EvidencePageCursor, HostConversationDraft, HostConversationTurn, HostConversationTurnRecovery,
-    HostConversationTurnState, MAX_DUE_WAKE_PAGE_SIZE, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE,
-    ModelSourcePage, ModelSourcePageCursor, PendingWorkObligations, PodRecord,
-    ProjectActiveWorkCandidate, ProjectActiveWorkPage, ProjectLeadDesignation,
-    ProjectLeadProvision, ProjectLeadState, ProjectListChangePage, ProjectListItem,
-    ProjectListPage, ProjectListSnapshot, ProjectMissionSnapshot, ProjectRecord, ProjectRoster,
-    ProjectSeatCursor, ProjectSeatPage, QueueItemState, RemoveModelSourceInput, RenamePodInput,
-    RenameSeatInput, ReplaceSeatTodoPlanInput, RoutineLastRun, RoutineLastRunState,
-    RoutineListItem, RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput,
-    RunRoutineNowOutcome, SeatRecord, SeatTurnLimit, SetRoutinePausedInput, SetSeatPodInput, Store,
-    StoreError, UserModelSnapshot, WakeFailure, WakeIntent, WorkCancellationRecord, WorkSnapshot,
+    EvidencePageCursor, HostConversationDraft, HostConversationTurn, HostConversationTurnState,
+    MAX_DUE_WAKE_PAGE_SIZE, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, ModelSourcePage,
+    ModelSourcePageCursor, PendingWorkObligations, PodRecord, ProjectActiveWorkCandidate,
+    ProjectActiveWorkPage, ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState,
+    ProjectListChangePage, ProjectListItem, ProjectListPage, ProjectListSnapshot,
+    ProjectMissionSnapshot, ProjectRecord, ProjectRoster, ProjectSeatCursor, ProjectSeatPage,
+    QueueItemState, RemoveModelSourceInput, RenamePodInput, RenameSeatInput,
+    ReplaceSeatTodoPlanInput, RoutineLastRun, RoutineLastRunState, RoutineListItem,
+    RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome, SeatRecord,
+    SeatTurnLimit, SetRoutinePausedInput, SetSeatPodInput, Store, StoreError, UserModelSnapshot,
+    WakeFailure, WakeIntent, WorkCancellationRecord, WorkSnapshot,
 };
 pub use lifecycle::{WakeBackoffPolicy, WakeRetryDecision, decide_wake_retry};
 pub use manual_compaction::CompactContextInput;
@@ -212,8 +212,6 @@ use hull_mcp::{McpError, McpSession};
 use hull_providers::{
     PRICE_CATALOG_REVISION, ProviderEffort, ProviderRateLimitWindow, calculate_usage_cost,
 };
-#[cfg(test)]
-use hull_store::HumanControlLease;
 use hull_store::{SnapshotWithCursor, StartupSnapshot, WakeState, WakeStopReason};
 use project_mutation::ProjectMutationContext;
 use project_shell::project_shell_environment;
@@ -651,7 +649,7 @@ impl Runtime {
     /// safely accepted or finalized.
     pub async fn submit(&self, command: RuntimeCommand) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        let result = match command {
+        match command {
             command @ (RuntimeCommand::CreateProject { .. }
             | RuntimeCommand::RenameProject { .. }
             | RuntimeCommand::ArchiveProject { .. }
@@ -666,9 +664,18 @@ impl Runtime {
             | RuntimeCommand::SetWorkExecutionInput { .. }) => {
                 self.submit_store_command(command).await.map(|_| ())
             }
-            command @ (RuntimeCommand::CreateDecision(_)
-            | RuntimeCommand::AdvanceDecisionRoute(_)
-            | RuntimeCommand::CancelDecision(_)) => self.submit_decision_command(command).await,
+            RuntimeCommand::CreateDecision(input) => {
+                self.store_call(move |store| store.create_decision(input))
+                    .await
+            }
+            RuntimeCommand::AdvanceDecisionRoute(input) => {
+                self.store_call(move |store| store.advance_decision_route(input))
+                    .await
+            }
+            RuntimeCommand::CancelDecision(input) => {
+                self.store_call(move |store| store.cancel_decision(input))
+                    .await
+            }
             RuntimeCommand::AnswerDecision(input) => {
                 self.submit_answer_decision_inner(input).await.map(|_| ())
             }
@@ -710,11 +717,8 @@ impl Runtime {
             RuntimeCommand::Cancel { command_id, run } => {
                 self.cancel(command_id, run).await.map(|_| ())
             }
-        };
-        if result.is_ok() {
-            self.inner.routine_scheduler_changed.notify_one();
         }
-        result
+        .map(|()| self.inner.routine_scheduler_changed.notify_one())
     }
 
     /// Discovers the project's command and skill shortcuts from the shared on-disk registry.

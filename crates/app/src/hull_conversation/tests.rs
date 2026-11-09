@@ -281,13 +281,7 @@ fn rejected_send_keeps_original_visible_when_draft_was_edited(test_cx: &mut gpui
                 failure: Some(UNADMITTED_TURN_FAILURE.to_owned()),
             };
             assert!(matches!(
-                view.apply_unadmitted_recovery(
-                    command,
-                    1,
-                    HostConversationTurnRecovery::InsertedFailed(recovered_turn),
-                    "original message",
-                    cx,
-                ),
+                view.apply_unadmitted_recovery(command, 1, recovered_turn, "original message", cx,),
                 ReconcileResult::Settled
             ));
             assert_eq!(view.streaming_command, None);
