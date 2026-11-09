@@ -35,19 +35,15 @@ pub(super) fn project_actions_button(
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
 ) -> impl IntoElement {
+    let actions = presentation.actions();
     let ProjectMenuPresentation {
         project_id,
-        active,
         command_busy,
         open_menu,
         selected,
         row_group,
+        ..
     } = presentation;
-    let actions = ProjectMenuActions {
-        project_id,
-        active,
-        command_busy,
-    };
     let menu_is_open = open_menu == Some(project_id);
     let weak_menu_open = shell.clone();
     let weak_menu_action = shell.clone();
