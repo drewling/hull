@@ -145,7 +145,7 @@ fn successful_away_retry_returns_focus_to_done(test_cx: &mut gpui::TestAppContex
     });
     window.update(|window, cx| {
         let shell = harness.read(cx).shell.read(cx);
-        assert!(shell.away_capture_retry_loaded_rows_for_test());
+        assert!(shell.away_capture_retry_succeeded_for_test());
         let done_focus = shell
             .away
             .done_focus()
@@ -248,7 +248,7 @@ fn enter_on_focused_away_retry_runs_without_navigating_to_roster(
     window.update(|_, cx| {
         let shell = harness.read(cx).shell.read(cx);
         assert!(shell.destination == AppDestination::AwayBriefing);
-        assert!(shell.away_capture_retry_loaded_rows_for_test());
+        assert!(shell.away_capture_retry_succeeded_for_test());
     });
 }
 

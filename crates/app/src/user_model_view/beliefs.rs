@@ -34,10 +34,6 @@ pub(super) const DIMENSIONS: [ModelDimension; 5] = [
     ModelDimension::Communication,
 ];
 
-pub(super) fn confidence_note() -> &'static str {
-    "Confidence is not yet checked."
-}
-
 pub(super) fn trust_label(trust: EvidenceTrust) -> &'static str {
     match trust {
         EvidenceTrust::ExplicitUser => "You said",
@@ -110,7 +106,7 @@ impl UserModelView {
                     div()
                         .text_size(px(META_SIZE))
                         .text_color(theme.text_muted)
-                        .child(confidence_note()),
+                        .child("Confidence is not yet checked."),
                 )
             } else {
                 section

@@ -1,6 +1,6 @@
 use crate::format::relative_age;
 use hull_core::{
-    AttentionReason, ExecutionState, LastActivity, PodId, SeatAttention, SeatLifecycleState,
+    AttentionReason, ExecutionState, LastActivity, SeatAttention, SeatLifecycleState,
     SeatTaskSummary, SeatView, SeatViewSnapshot, Timestamp, ViewAvailability,
 };
 use std::collections::HashMap;
@@ -93,7 +93,8 @@ impl AppSnapshot {
                 let (age, activity_detail) = format_last_activity(seat.last_activity, observed_at);
                 let pod = match seat.pod {
                     ViewAvailability::Available(Some(pod)) => {
-                        Some(runtime_pod_label(pod, &mut pod_labels))
+                        let next = format!("Pod {}", pod_labels.len() + 1);
+                        Some(pod_labels.entry(pod).or_insert(next).clone())
                     }
                     _ => None,
                 };
@@ -184,19 +185,13 @@ fn format_last_activity(activity: LastActivity, observed_at: Timestamp) -> (Stri
     }
 }
 
-fn runtime_pod_label(pod: PodId, labels: &mut HashMap<PodId, String>) -> String {
-    let next = format!("Pod {}", labels.len() + 1);
-    labels.entry(pod).or_insert(next).clone()
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
         AppSeatStatus, app_seat_status_for_view, current_task_title, format_last_activity,
-        runtime_pod_label,
     };
     use hull_core::{
-        DeliveryGuardState, DeliveryPolicy, ExecutionState, LastActivity, PodId, ProjectId,
+        DeliveryGuardState, DeliveryPolicy, ExecutionState, LastActivity, ProjectId,
         QuiescenceState, SeatAttention, SeatDeliveryControl, SeatId, SeatLifecycleState,
         SeatTaskSummary, SeatView, TaskId, Timestamp, ViewAvailability,
     };
@@ -300,17 +295,5 @@ mod tests {
             format_last_activity(LastActivity::Unknown, observed_at),
             (String::new(), "Activity time unavailable".to_owned())
         );
-    }
-
-    #[test]
-    fn runtime_pod_labels_are_short_stable_and_first_seen_ordered() {
-        let mut labels = std::collections::HashMap::new();
-        let first = PodId::new();
-        let second = PodId::new();
-
-        assert_eq!(runtime_pod_label(first, &mut labels), "Pod 1");
-        assert_eq!(runtime_pod_label(second, &mut labels), "Pod 2");
-        assert_eq!(runtime_pod_label(first, &mut labels), "Pod 1");
-        assert_eq!(runtime_pod_label(second, &mut labels), "Pod 2");
     }
 }

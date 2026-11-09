@@ -1,6 +1,5 @@
 use crate::{Runtime, RuntimeError};
 use hull_core::{ProjectId, ProjectRelativePath, RunId, SeatId};
-use hull_store::ProjectMutationRound;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -65,7 +64,28 @@ impl Runtime {
             {
                 continue;
             }
-            return Ok(result_for_round(project, seat, &round, report));
+            let message = if report.conflicts.is_empty() {
+                format!(
+                    "Restored {} project file(s). Shell side effects are not undoable.",
+                    report.restored_paths.len()
+                )
+            } else {
+                format!(
+                    "Restored {} unchanged project file(s); {} path(s) conflicted and were left untouched. Shell side effects are not undoable.",
+                    report.restored_paths.len(),
+                    report.conflicts.len()
+                )
+            };
+            return Ok(ProjectUndoResult {
+                project,
+                seat,
+                run: Some(round.run),
+                tool_round: Some(round.tool_round),
+                restored_paths: report.restored_paths,
+                already_restored_paths: report.already_restored_paths,
+                conflicts: report.conflicts,
+                message,
+            });
         }
 
         Ok(ProjectUndoResult {
@@ -78,35 +98,5 @@ impl Runtime {
             conflicts: Vec::new(),
             message: "No retained project file changes are available to undo. Shell side effects are not undoable.".to_owned(),
         })
-    }
-}
-
-fn result_for_round(
-    project: ProjectId,
-    seat: SeatId,
-    round: &ProjectMutationRound,
-    report: crate::project_apply_patch::SnapshotRestoreReport,
-) -> ProjectUndoResult {
-    let message = if report.conflicts.is_empty() {
-        format!(
-            "Restored {} project file(s). Shell side effects are not undoable.",
-            report.restored_paths.len()
-        )
-    } else {
-        format!(
-            "Restored {} unchanged project file(s); {} path(s) conflicted and were left untouched. Shell side effects are not undoable.",
-            report.restored_paths.len(),
-            report.conflicts.len()
-        )
-    };
-    ProjectUndoResult {
-        project,
-        seat,
-        run: Some(round.run),
-        tool_round: Some(round.tool_round),
-        restored_paths: report.restored_paths,
-        already_restored_paths: report.already_restored_paths,
-        conflicts: report.conflicts,
-        message,
     }
 }

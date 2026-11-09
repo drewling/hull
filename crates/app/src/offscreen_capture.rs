@@ -95,7 +95,8 @@ impl OffscreenCapture {
                     let path = self.out.join(format!("{name}.png"));
                     let image = cx
                         .update_window(window, |_, window, cx| {
-                            repaint_before_read(window, cx);
+                            window.refresh();
+                            next_frame(window, cx);
                             window.render_to_image()
                         })
                         .map_err(|error| error.to_string())?
@@ -125,12 +126,6 @@ impl OffscreenCapture {
 fn next_frame(window: &mut Window, cx: &mut App) {
     window.simulate_next_frame(cx);
     window.draw(cx).clear(cx);
-}
-
-/// Mark the hidden window dirty and synchronously draw before reading its rendered scene.
-fn repaint_before_read(window: &mut Window, cx: &mut App) {
-    window.refresh();
-    next_frame(window, cx);
 }
 
 fn dispatch(step: &Step, window: &mut Window, cx: &mut App) {
@@ -215,20 +210,13 @@ fn parse_token(token: &str) -> Result<Step, String> {
             .map_err(|_| format!("invalid sleep token {token}"))?;
         return Ok(Step::Sleep(Duration::from_millis(ms)));
     }
-    let (modifiers, key) = if let Some(key) = token.strip_prefix("cmdshift+") {
-        ("cmd-shift-", key)
-    } else if let Some(key) = token.strip_prefix("cmd+") {
+    let (modifiers, key) = if let Some(key) = token.strip_prefix("cmd+") {
         ("cmd-", key)
-    } else if let Some(key) = token.strip_prefix("shift+") {
-        ("shift-", key)
     } else {
         ("", token)
     };
     let key = match key {
         "esc" => "escape",
-        "bs" => "backspace",
-        "pgdn" => "pagedown",
-        "pgup" => "pageup",
         key => key,
     };
     Keystroke::parse(&format!("{modifiers}{key}"))

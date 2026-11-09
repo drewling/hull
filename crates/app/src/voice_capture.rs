@@ -18,7 +18,7 @@ use crate::{
     shell::runtime_data::{RuntimeProjectData, VoiceTaskError},
     voice_controls::{
         DictateKeyPhase, HOLD_TO_TALK_THRESHOLD, VoiceControlState, VoiceToggleAction,
-        capture_fixture_active, voice_error_message, voice_toggle_action,
+        capture_fixture_state, voice_error_message, voice_toggle_action,
     },
 };
 
@@ -233,7 +233,7 @@ pub(crate) trait VoiceHost: Sized + 'static {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = data
-                .begin_voice_capture(target, cancellation, capture_fixture_active())
+                .begin_voice_capture(target, cancellation, capture_fixture_state().is_some())
                 .await;
             match result {
                 Ok(session) => {
@@ -305,7 +305,7 @@ pub(crate) trait VoiceHost: Sized + 'static {
         match self.voice().state {
             VoiceState::CancellingStart => self.finish_cancelled_voice_start(attempt, cx),
             VoiceState::Starting => {
-                let simulated = error.is_simulated_preview();
+                let simulated = matches!(error, &VoiceTaskError::SimulatedPreview);
                 let voice = self.voice_mut();
                 voice.context = None;
                 voice.state = if simulated {
@@ -409,7 +409,7 @@ pub(crate) trait VoiceHost: Sized + 'static {
             return;
         }
         match result {
-            Ok(VoiceUpdate::Draft {
+            Ok(VoiceUpdate {
                 target,
                 text,
                 reached_duration_limit,

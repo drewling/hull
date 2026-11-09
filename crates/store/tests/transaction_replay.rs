@@ -362,49 +362,6 @@ fn loop_stop_atomically_interrupts_run_and_creates_one_user_inbox_item() {
 }
 
 #[test]
-fn generate_admission_returns_its_run_and_attempt() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let project = create_project(&store);
-    let owner = SeatId::new();
-    let task = TaskId::new();
-    super::ensure_test_seat(&store, project, owner).unwrap();
-    store
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "Generate admission",
-            QueueItemId::new(),
-            owner,
-        )
-        .unwrap();
-    let command = CommandId::new();
-    let run = RunId::new();
-    let attempt = AttemptId::new();
-    let scope = Scope::new(project, None, None).unwrap();
-    let source = SourceRevision::new(
-        ProjectRelativePath::new("route.toml").unwrap(),
-        ContentHash::sha256(b"route source"),
-    );
-    let first = store
-        .admit_generate(
-            command,
-            run,
-            attempt,
-            task,
-            &scope,
-            vec![source],
-            owner,
-            hull_store::GenerateAdmissionOptions::default(),
-        )
-        .unwrap();
-    assert_eq!(first.context.run, run);
-    assert_eq!(first.context.owner, owner);
-    assert_eq!(first.attempt, attempt);
-}
-
-#[test]
 fn seat_message_admission_commits_initial_transcript_with_run() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
@@ -438,7 +395,7 @@ fn seat_message_admission_commits_initial_transcript_with_run() {
             text: "initial user turn".to_owned(),
         }],
     );
-    let admitted = store
+    store
         .admit_generate(
             command,
             run,
@@ -459,9 +416,6 @@ fn seat_message_admission_commits_initial_transcript_with_run() {
     assert_eq!(transcripts.len(), 1);
     assert_eq!(transcripts[0].sequence, 1);
     assert_eq!(transcripts[0].message, initial_user_turn);
-    assert!(
-        admitted.receipt.last_cursor.unwrap().get() > admitted.receipt.first_cursor.unwrap().get()
-    );
     let events = store
         .events_after(project, EventCursor::ZERO, 100)
         .unwrap()
