@@ -304,26 +304,6 @@ fn append_control_event(
     Ok(empty_receipt(command_id, cursor))
 }
 
-fn control_outcome_text(outcome: SeatControlOutcome) -> &'static str {
-    match outcome {
-        SeatControlOutcome::Pending => "pending",
-        SeatControlOutcome::Blocked => "blocked",
-        SeatControlOutcome::Acquired => "acquired",
-        SeatControlOutcome::Released => "released",
-    }
-}
-
-fn control_reason_text(reason: SeatControlReason) -> &'static str {
-    match reason {
-        SeatControlReason::DeliveryInFlight => "delivery_in_flight",
-        SeatControlReason::ExecutionInFlight => "execution_in_flight",
-        SeatControlReason::UncancellableOperation => "uncancellable_operation",
-        SeatControlReason::StaleGeneration => "stale_generation",
-        SeatControlReason::StoreUnavailable => "store_unavailable",
-        SeatControlReason::UnsupportedOperation => "unsupported_operation",
-    }
-}
-
 fn parse_policy(value: &str) -> Result<DeliveryPolicy, StoreError> {
     match value {
         "automatic" => Ok(DeliveryPolicy::Automatic),
