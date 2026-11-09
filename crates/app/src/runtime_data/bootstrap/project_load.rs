@@ -1,5 +1,5 @@
 use hull_core::{CommandId, ProjectId, Scope, SeatViewSnapshot};
-use hull_runtime::{ProjectListPage, ProjectListSnapshot, RuntimeError};
+use hull_runtime::{ProjectListSnapshot, RuntimeError};
 use std::sync::Arc;
 use tokio::task::JoinError;
 
@@ -69,20 +69,6 @@ pub enum ProjectLoadError {
     TaskFailed(Arc<JoinError>),
 }
 
-impl PartialEq for ProjectLoadError {
-    fn eq(&self, other: &Self) -> bool {
-        matches!(
-            (self, other),
-            (Self::Busy, Self::Busy)
-                | (Self::Runtime(_), Self::Runtime(_))
-                | (Self::ExecutorStopped, Self::ExecutorStopped)
-                | (Self::TaskFailed(_), Self::TaskFailed(_))
-        )
-    }
-}
-
-impl Eq for ProjectLoadError {}
-
 impl std::fmt::Display for ProjectLoadError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -113,12 +99,6 @@ impl From<RuntimeError> for ProjectLoadError {
 pub struct ProjectLoadOutcome {
     pub selection: ProjectSelection,
     pub result: Result<SeatViewSnapshot, ProjectLoadError>,
-}
-
-pub struct ProjectListLoadOutcome {
-    #[cfg(test)]
-    pub offset: usize,
-    pub result: Result<ProjectListPage, ProjectLoadError>,
 }
 
 pub struct ProjectListSnapshotLoadOutcome {

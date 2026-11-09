@@ -1,6 +1,6 @@
 use super::{
-    EnsureNativeSeatInput, EnsureNativeSeatReceipt, SeatId, Store, StoreError, Timestamp,
-    TransactionBehavior, create_native_assistant, ensure_project_active, params, parse_id,
+    EnsureNativeSeatInput, SeatId, Store, StoreError, TransactionBehavior, create_native_assistant,
+    ensure_project_active, params, parse_id,
 };
 use rusqlite::OptionalExtension;
 
@@ -10,17 +10,16 @@ impl Store {
     /// the seat-created event when a native assistant is provisioned.
     ///
     /// # Errors
-    /// Returns an error for an archived project, active human control, an explicit seat that is
-    /// missing or already running, or persistence failure.
+    /// Returns an error for an archived project, an explicit seat that is missing or already
+    /// running, or persistence failure.
     pub fn ensure_native_seat_for_start(
         &self,
         input: EnsureNativeSeatInput,
-    ) -> Result<EnsureNativeSeatReceipt, StoreError> {
+    ) -> Result<SeatId, StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             ensure_project_active(&transaction, input.project)?;
-            crate::ensure_no_project_human_control(&transaction, input.project, Timestamp::now())?;
 
             let selected: Option<SeatId> = transaction
                 .query_row(
@@ -45,8 +44,8 @@ impl Store {
             if input.explicitly_selected.is_some() && selected.is_none() {
                 return Err(StoreError::LifecycleBlocked);
             }
-            let (seat, created) = if let Some(seat) = selected {
-                (seat, false)
+            let seat = if let Some(seat) = selected {
+                seat
             } else {
                 create_native_assistant(
                     &transaction,
@@ -56,7 +55,7 @@ impl Store {
                 )?
             };
             transaction.commit()?;
-            Ok(EnsureNativeSeatReceipt { seat, created })
+            Ok(seat)
         })
     }
 }
@@ -181,42 +180,5 @@ mod tests {
         assert!(snapshot.seats.iter().any(|seat| seat.seat == candidate));
 
         *BUSY_GATE.lock().unwrap() = None;
-    }
-
-    #[test]
-    fn active_human_control_blocks_start_before_selecting_a_seat() {
-        let directory = TempDir::new().unwrap();
-        let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        store
-            .create_project(CommandId::new(), project, "Human control blocks start")
-            .unwrap();
-        store
-            .create_seat(CommandId::new(), project, seat, "Controlled", "assistant")
-            .unwrap();
-        store
-            .with_connection(|connection| {
-                connection.execute(
-                    "INSERT INTO human_control_state(project_id,seat_id,generation,control_revision,expires_at)
-                     VALUES(?1,?2,1,1,?3)",
-                    params![
-                        project.to_string(),
-                        seat.to_string(),
-                        (chrono::Utc::now() + chrono::Duration::minutes(5)).to_rfc3339(),
-                    ],
-                )?;
-                Ok(())
-            })
-            .unwrap();
-
-        let result = store.ensure_native_seat_for_start(EnsureNativeSeatInput {
-            command_id: CommandId::new(),
-            project,
-            candidate: SeatId::new(),
-            explicitly_selected: Some(seat),
-        });
-
-        assert!(matches!(result, Err(StoreError::HumanControlActive)));
     }
 }

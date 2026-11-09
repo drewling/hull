@@ -279,26 +279,19 @@ async fn open_todo_nudge_includes_the_saved_blocker_reason() {
 }
 
 #[tokio::test]
-async fn held_human_control_prevents_an_open_todo_nudge_dispatch() {
+async fn pending_seat_control_prevents_an_open_todo_nudge_dispatch() {
     let (_root, runtime, project, seat, task, provider, _active_item, _pending_item) =
         run_unfinished_plan_fixture().await;
     let calls_before_hold = provider.calls.load(Ordering::SeqCst);
     let messages_before_hold = provider.observed_messages.lock().unwrap().clone();
-    let expiry =
-        hull_core::Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(300));
     runtime
-        .set_human_control_lease(
+        .request_seat_control(
             CommandId::new(),
             project,
             seat,
             0,
-            Some(crate::HumanControlLease {
-                project,
-                seat,
-                generation: hull_core::Generation::FIRST,
-                control_revision: 1,
-                expires_at: expiry,
-            }),
+            hull_core::Actor::User,
+            hull_core::ControlHolderId::new(),
         )
         .await
         .unwrap();
@@ -314,13 +307,13 @@ async fn held_human_control_prevents_an_open_todo_nudge_dispatch() {
     .await;
     assert!(matches!(
         result,
-        Err(RuntimeError::Store(StoreError::HumanControlActive))
+        Err(RuntimeError::Store(StoreError::ControlBlocked))
     ));
     assert_eq!(provider.calls.load(Ordering::SeqCst), calls_before_hold);
     assert_eq!(
         *provider.observed_messages.lock().unwrap(),
         messages_before_hold,
-        "held control must prevent a follow-up request carrying the todo nudge"
+        "pending seat control must prevent a follow-up request carrying the todo nudge"
     );
 
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();

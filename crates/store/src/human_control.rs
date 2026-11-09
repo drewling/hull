@@ -1,7 +1,6 @@
 use super::{
-    CommandId, CommitReceipt, Generation, HumanControlLease, OptionalExtension, ProjectId, SeatId,
-    Store, StoreError, Timestamp, Transaction, TransactionBehavior, params, parse_id,
-    parse_timestamp,
+    CommitReceipt, Generation, HumanControlLease, OptionalExtension, ProjectId, SeatId, Store,
+    StoreError, Timestamp, Transaction, TransactionBehavior, params, parse_id, parse_timestamp,
 };
 
 impl Store {
@@ -21,7 +20,6 @@ impl Store {
     #[allow(clippy::needless_pass_by_value, clippy::too_many_lines)]
     pub fn set_human_control_lease(
         &self,
-        command_id: CommandId,
         project: ProjectId,
         seat: SeatId,
         expected_revision: u64,
@@ -124,7 +122,6 @@ impl Store {
                 }
             }
             let receipt = CommitReceipt {
-                command_id,
                 first_cursor: None,
                 last_cursor: None,
                 task: None,
@@ -198,21 +195,4 @@ pub(crate) fn current_human_control_revision(
         })
         .transpose()
         .map(|revision| revision.unwrap_or(0))
-}
-
-pub(crate) fn ensure_no_project_human_control(
-    transaction: &Transaction<'_>,
-    project: ProjectId,
-    now: Timestamp,
-) -> Result<(), StoreError> {
-    let active: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM human_control_state WHERE project_id=?1 AND expires_at>?2)",
-        params![project.to_string(), now.as_utc().to_rfc3339()],
-        |row| row.get(0),
-    )?;
-    if active {
-        Err(StoreError::HumanControlActive)
-    } else {
-        Ok(())
-    }
 }

@@ -39,7 +39,7 @@ mod voice;
 mod wake_consumer;
 #[path = "bootstrap/work_start_error.rs"]
 mod work_start_error;
-pub(crate) use decisions::{AnswerSubmissionError, InboxCountOutcome};
+pub(crate) use decisions::AnswerSubmissionError;
 pub(crate) use portable_project::PortableProjectFolderOutcome;
 pub(crate) use project_home::ProjectHomeLoadOutcome;
 pub use runtime_host::RuntimeHost;
@@ -54,7 +54,8 @@ use hull_core::{
 use hull_runtime::{CreateWorkInput, StoreError};
 use hull_runtime::{
     HostProviderRouteSettings, ProjectListChangePage, ProjectListEventSubscription,
-    ProvisionalOutput, Runtime, RuntimeCommand, RuntimeError, open_project_free_host_runtime,
+    ProjectListPage, ProvisionalOutput, Runtime, RuntimeCommand, RuntimeError,
+    open_project_free_host_runtime,
 };
 pub(crate) use project_contexts::{ProjectRecoveryIssue, ProjectRootRecoveryOutcome};
 use project_contexts::{ProjectRuntimeContext, ProjectRuntimeContexts};
@@ -168,9 +169,7 @@ mod project_load;
 mod prompt_commands;
 #[path = "bootstrap/provider_routes.rs"]
 mod provider_routes;
-pub(crate) use project_load::{
-    ProjectCommandError, ProjectListLoadOutcome, ProjectListSnapshotLoadOutcome,
-};
+pub(crate) use project_load::{ProjectCommandError, ProjectListSnapshotLoadOutcome};
 pub use project_load::{
     ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch,
 };
@@ -573,16 +572,14 @@ impl RuntimeHostData {
         }
     }
 
-    pub async fn load_projects(&self, offset: usize, limit: usize) -> ProjectListLoadOutcome {
+    pub async fn load_projects(
+        &self,
+        offset: usize,
+        limit: usize,
+    ) -> Result<ProjectListPage, ProjectLoadError> {
         let runtime = self.runtime.clone();
-        let result = self
-            .run_tracked_read(async move { runtime.list_projects(offset, limit).await })
-            .await;
-        ProjectListLoadOutcome {
-            #[cfg(test)]
-            offset,
-            result,
-        }
+        self.run_tracked_read(async move { runtime.list_projects(offset, limit).await })
+            .await
     }
 
     pub async fn load_project_list_snapshot(
@@ -733,8 +730,7 @@ impl RuntimeProjectData {
                     .await
             },
         )
-        .await?
-        .seat;
+        .await?;
         if let Some(seat_ready) = seat_ready {
             let _ = seat_ready.send(());
         }

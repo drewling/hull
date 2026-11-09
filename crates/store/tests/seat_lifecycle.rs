@@ -2,16 +2,8 @@ use hull_core::{
     CommandId, ContentHash, ProjectId, ProjectRelativePath, QueueItemId, RunContext, RunId, Scope,
     SeatId, SourceRevision, TaskId, Timestamp,
 };
-use hull_store::{SeatLifecycleState, Store, StoreError, WakeFailure, WakeState};
+use hull_store::{SeatLifecycleState, Store, StoreError, WakeFailure};
 use tempfile::TempDir;
-
-fn new_project(store: &Store) -> ProjectId {
-    let project = ProjectId::new();
-    store
-        .create_project(CommandId::new(), project, "Seat lifecycle project")
-        .unwrap();
-    project
-}
 
 fn task_with_owner(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, QueueItemId) {
     let task = TaskId::new();
@@ -41,6 +33,51 @@ fn begin_run(store: &Store, project: ProjectId, task: TaskId, owner: SeatId) {
         )],
     );
     store.begin_run(context).unwrap();
+}
+
+#[test]
+fn deferred_wake_survives_reopen_and_rejects_stale_revision() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let project = ProjectId::new();
+    let from = SeatId::new();
+    let to = SeatId::new();
+    let due_at = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(10));
+    let wake = {
+        let store = Store::open(&database).unwrap();
+        store
+            .create_project(CommandId::new(), project, "Project")
+            .unwrap();
+        let (task, source) = task_with_owner(&store, project, from);
+        store
+            .handoff(
+                CommandId::new(),
+                task,
+                source,
+                QueueItemId::new(),
+                from,
+                to,
+                from,
+            )
+            .unwrap();
+        let wake = store.pending_wakes(project).unwrap()[0].id;
+        store
+            .defer_wake(project, wake, to, 0, due_at, WakeFailure::Transient)
+            .unwrap();
+        wake
+    };
+    let store = Store::open(database).unwrap();
+    let pending = store.pending_wakes(project).unwrap();
+    assert_eq!(
+        (pending[0].id, pending[0].attempts, pending[0].revision),
+        (wake, 1, 1)
+    );
+    assert_eq!(pending[0].next_attempt_at, Some(due_at));
+    assert_eq!(pending[0].last_failure, Some(WakeFailure::Transient));
+    assert!(matches!(
+        store.defer_wake(project, wake, to, 0, due_at, WakeFailure::Transient),
+        Err(StoreError::RevisionConflict)
+    ));
 }
 
 #[test]
@@ -103,57 +140,4 @@ fn startup_snapshot_is_project_scoped_bounded_and_survives_reopen() {
     assert_eq!(snapshot.seats.len(), 1);
     assert_eq!(snapshot.seats[0].revision, 2);
     assert_eq!(snapshot.runs.len(), 1);
-}
-
-#[test]
-fn wake_defer_is_revision_checked_due_filtered_and_survives_reopen() {
-    let directory = TempDir::new().unwrap();
-    let database = directory.path().join("hull.sqlite3");
-    let project;
-    let wake;
-    let due_at = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(10));
-    {
-        let store = Store::open(&database).unwrap();
-        project = new_project(&store);
-        let from = SeatId::new();
-        let to = SeatId::new();
-        let (task, source) = task_with_owner(&store, project, from);
-        let successor = QueueItemId::new();
-        store
-            .handoff(CommandId::new(), task, source, successor, from, to, from)
-            .unwrap();
-        wake = store.pending_wakes(project).unwrap()[0].id;
-        store
-            .defer_wake(project, wake, to, 0, due_at, WakeFailure::Transient)
-            .unwrap();
-        assert_eq!(
-            store
-                .pending_wakes_due(project, Timestamp::now(), 10)
-                .unwrap(),
-            Vec::new()
-        );
-        let pending = store.pending_wakes(project).unwrap();
-        assert_eq!(pending[0].state, WakeState::Pending);
-        assert_eq!(pending[0].attempts, 1);
-        assert_eq!(pending[0].revision, 1);
-        assert_eq!(pending[0].next_attempt_at, Some(due_at));
-        assert_eq!(pending[0].last_failure, Some(WakeFailure::Transient));
-        assert!(matches!(
-            store.defer_wake(project, wake, to, 0, due_at, WakeFailure::Transient,),
-            Err(StoreError::RevisionConflict)
-        ));
-        assert_eq!(store.pending_wakes(project).unwrap()[0].revision, 1);
-    }
-    let reopened = Store::open(database).unwrap();
-    assert_eq!(
-        reopened
-            .pending_wakes_due(project, Timestamp::now(), 10)
-            .unwrap()
-            .len(),
-        0
-    );
-    let due = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(11));
-    let wakes = reopened.pending_wakes_due(project, due, 10).unwrap();
-    assert_eq!(wakes.len(), 1);
-    assert_eq!(wakes[0].id, wake);
 }

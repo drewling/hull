@@ -61,10 +61,10 @@ fn focused_row_enter_shows_approval_confirmation_before_submission(
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.load_task = None;
-            let (mut snapshot, _) = crate::decisions::tests::fixture();
+            let (mut snapshot, _) = crate::decisions::test_support::fixture();
             snapshot.request.scope =
                 hull_core::Scope::new(project, None, None).expect("project scope");
-            let (mut other, _) = crate::decisions::tests::fixture();
+            let (mut other, _) = crate::decisions::test_support::fixture();
             other.request.scope = snapshot.request.scope;
             other.request.question = "Another pending question".into();
             snapshot.request.question_kind = DecisionQuestionKind::ApproveAction;
@@ -123,18 +123,6 @@ fn focused_row_enter_shows_approval_confirmation_before_submission(
         )
     });
 
-    window.simulate_keystrokes("j");
-    let isolated = window.update(|_, cx| {
-        let view = view.read(cx);
-        (
-            view.confirmation.is_some(),
-            view.state.selected == view.state.rows.first().map(|row| row.request.id),
-            view.state.answer_in_flight,
-            view.state.pending_answer.is_none(),
-        )
-    });
-    assert_eq!(isolated, (true, true, false, true));
-
     window.simulate_keystrokes("enter");
     let cancel_enter = window.update(|_, cx| {
         let view = view.read(cx);
@@ -145,30 +133,6 @@ fn focused_row_enter_shows_approval_confirmation_before_submission(
         )
     });
     assert_eq!(cancel_enter, (true, false, true));
-
-    window.simulate_keystrokes("enter");
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    window.run_until_parked();
-    assert!(
-        window.update(|window, cx| { view.read(cx).confirmation_cancel_focus.is_focused(window) })
-    );
-    window.simulate_keystrokes("space");
-    let cancel_space = window.update(|_, cx| {
-        let view = view.read(cx);
-        (
-            view.confirmation.is_none(),
-            view.state.answer_in_flight,
-            view.state.pending_answer.is_none(),
-        )
-    });
-    assert_eq!(cancel_space, (true, false, true));
-
-    window.simulate_keystrokes("enter");
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    window.run_until_parked();
-    window.simulate_keystrokes("escape");
-    assert!(window.update(|_, cx| view.read(cx).confirmation.is_none()));
-    assert!(!window.update(|_, cx| view.read(cx).state.answer_in_flight));
 
     window.simulate_keystrokes("enter");
     window.update(|window, cx| window.draw(cx).clear(cx));
@@ -319,7 +283,7 @@ fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
     let (decision, option) = window.update(|window, cx| {
         let decision = view.update(cx, |view, cx| {
             view.load_task = None;
-            let (mut snapshot, _) = crate::decisions::tests::fixture();
+            let (mut snapshot, _) = crate::decisions::test_support::fixture();
             snapshot.request.response_options.truncate(1);
             snapshot.request.scope =
                 hull_core::Scope::new(project, None, None).expect("project scope");

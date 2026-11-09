@@ -29,14 +29,13 @@ impl Runtime {
     /// Returns a Store or blocking-worker error if the lease is invalid or its revision is stale.
     pub async fn set_human_control_lease(
         &self,
-        command_id: CommandId,
         project: ProjectId,
         seat: SeatId,
         expected_revision: u64,
         lease: Option<HumanControlLease>,
     ) -> Result<(), RuntimeError> {
         self.store_call(move |store| {
-            store.set_human_control_lease(command_id, project, seat, expected_revision, lease)
+            store.set_human_control_lease(project, seat, expected_revision, lease)
         })
         .await
         .map(|_| ())
@@ -46,8 +45,8 @@ impl Runtime {
     ///
     /// Caller-supplied activity time must come from an authoritative Runtime activity observation.
     /// If no activity timestamp exists yet, the conservative result is Awake. The write uses the
-    /// snapshot cursor, lifecycle revision, and human-control revision. Store rechecks current
-    /// blockers in the same write transaction before persisting `Dormant`.
+    /// snapshot cursor and lifecycle revision. Store rechecks current blockers in the same write
+    /// transaction before persisting `Dormant`.
     ///
     /// # Errors
     ///
@@ -86,12 +85,7 @@ impl Runtime {
                 .saturating_add(snapshot.running_attempts),
             unsettled_effects: snapshot.unsettled_effects,
             pending_obligations: snapshot.pending_obligations,
-            human_control_lease: snapshot.human_control_lease.as_ref().is_some_and(|lease| {
-                !lease.revoked
-                    && lease
-                        .expires_at
-                        .is_some_and(|expires_at| expires_at.as_utc() > now.as_utc())
-            }),
+            active_control_session: snapshot.active_control_session,
             eligible_wakes: snapshot.eligible_wakes,
         };
         let decision = lifecycle::decide_idle(now, policy, activity, blockers);

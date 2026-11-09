@@ -1,11 +1,11 @@
 use super::{
     ActiveRun, AttemptRouteSnapshot, AttemptState, CommandId, CommitReceipt, ContentBlock, Message,
     MessageId, NativeSearchContext, PRICE_CATALOG_REVISION, ProviderError, Role, RunState, Runtime,
-    RuntimeError, SeatTurnLimit, StoreError, TerminalReason, ToolCallActivityStage,
-    ToolDispatchMode, ToolOutcome, ToolResult, UsageRecord, UsageRoute, UsageStatus,
-    calculate_usage_cost, context_compaction, generation_activation, generation_finalization,
-    generation_payload, hook_runtime, hooks, is_route_fallback_error, loop_stop, merge_usage,
-    prompt_context, tool_call_activity_outcome, turn_loop, usage_counts_overflow,
+    RuntimeError, SeatTurnLimit, TerminalReason, ToolCallActivityStage, ToolDispatchMode,
+    ToolOutcome, ToolResult, UsageRecord, UsageRoute, UsageStatus, calculate_usage_cost,
+    context_compaction, generation_activation, generation_finalization, generation_payload,
+    hook_runtime, hooks, is_route_fallback_error, loop_stop, merge_usage, prompt_context,
+    tool_call_activity_outcome, turn_loop, usage_counts_overflow,
 };
 use std::sync::atomic::Ordering;
 
@@ -36,9 +36,7 @@ impl Runtime {
         &self,
         input: generation_payload::GenerateInnerInput,
     ) -> Result<CommitReceipt, RuntimeError> {
-        let mut activation = match generation_activation::activate(self, input).await? {
-            generation_activation::ActivationResult::Started(activation) => *activation,
-        };
+        let mut activation = *generation_activation::activate(self, input).await?;
         let prompt_messages =
             prompt_context::prepare_generation_instructions(self, &mut activation).await?;
         let (prompt_veto, mut pre_dispatch_error) = setup::prepare(self, &mut activation).await?;
@@ -69,7 +67,6 @@ impl Runtime {
             active_run,
             _active_guard,
         } = activation;
-        let operation_ref = scope.project();
 
         let mut pre_tool_use_retries = hook_runtime::PreToolUseRetryState::default();
         let mut max_turns_stop_requested = false;
@@ -130,7 +127,6 @@ impl Runtime {
             let mut committed_turn = false;
             let mut stop_continuation_used = false;
             let mut awaiting_user_answer = false;
-            let mut stopped_for_takeover = false;
             let mut todo_nudge_sent = false;
             let generation_result: Result<(), RuntimeError> = if let Some(error) =
                 pre_dispatch_error.take()
@@ -308,10 +304,10 @@ impl Runtime {
                                     effort,
                                     what_to_keep,
                                     cancellation: cancellation.clone(),
-                                    dispatch_context: crate::dispatch_certainty::ProviderDispatchContext::Store {
+                                    dispatch_context: crate::provider_dispatch::ProviderDispatchContext::Store {
                                         project,
                                         owner,
-                                        certainty: crate::dispatch_certainty::DispatchCertainty::Track,
+                                        completed_landing: None,
                                     },
                                 })
                                 .await;
@@ -470,12 +466,10 @@ impl Runtime {
                                 call_kind,
                                 completed_work_landing_turn,
                                 tool_dispatch,
-                                project,
                                 scope_project: scope.project(),
                                 run,
                                 attempt,
                                 context: &context,
-                                owner,
                                 cancellation: &cancellation,
                             },
                             response::ProviderResponseState {
@@ -486,7 +480,6 @@ impl Runtime {
                                 provider_error: &mut provider_error,
                                 protected_context: &mut protected_context,
                                 stop_continuation_used: &mut stop_continuation_used,
-                                stopped_for_takeover: &mut stopped_for_takeover,
                                 turn_loop: &mut turn_loop,
                             },
                         )
@@ -508,7 +501,6 @@ impl Runtime {
                             attempt,
                             context: &context,
                             owner,
-                            operation_ref,
                             provider_adapter: &provider.adapter,
                             route: &route,
                             request_tool_names: &request_tool_names,
@@ -547,9 +539,6 @@ impl Runtime {
             if cancellation.is_cancelled() || provider_cancelled {
                 active_run.provider_stopped.store(true, Ordering::Release);
                 active_run.provider_stopped_notify.notify_waiters();
-                #[cfg(test)]
-                self.hold_test_gate(&self.inner.generation_after_provider_stop_hook)
-                    .await;
             }
             let finalization_guard = finalization.lock().await;
 
@@ -559,9 +548,8 @@ impl Runtime {
                 matches!(provider_error, Some(RuntimeError::EffectOutcomeUncertain));
             let predispatch_failure = provider_error
                 .as_ref()
-                .is_some_and(crate::dispatch_certainty::is_pre_dispatch_failure);
-            let takeover_finished = stopped_for_takeover && !cancelled && !provider_cancelled;
-            let was_cancelled = cancelled || provider_cancelled || stopped_for_takeover;
+                .is_some_and(crate::provider_dispatch::is_pre_dispatch_failure);
+            let was_cancelled = cancelled || provider_cancelled;
             let mut completed = provider_error.is_none();
             let mut finalization_error = None;
             let mut final_assistant_message = None;
@@ -654,17 +642,11 @@ impl Runtime {
                     let next_attempt_id = *next_attempt;
                     match self
                         .store_call(move |store| {
-                            store.start_attempt_with_dispatch_tracking(
-                                CommandId::new(),
-                                run,
-                                next_attempt_id,
-                                next_snapshot,
-                                owner,
-                            )
+                            store.start_attempt(run, next_attempt_id, next_snapshot, None)
                         })
                         .await
                     {
-                        Ok(_) => {
+                        Ok(()) => {
                             self.inner.tool_activity.set_attempt(run, next_attempt_id);
                             let next_active = ActiveRun {
                                 cancellation: cancellation.clone(),
@@ -904,7 +886,7 @@ impl Runtime {
             {
                 finalization_error.get_or_insert(error);
             }
-            if was_cancelled && !takeover_finished {
+            if was_cancelled {
                 return Err(RuntimeError::Provider(ProviderError::Cancelled));
             }
             if let Some(error) = finalization_error {

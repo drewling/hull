@@ -58,17 +58,6 @@ async fn successive_queue_less_cli_sends_include_prior_chat_turns() {
         })
         .await
         .unwrap();
-    runtime
-        .set_seat_delivery_policy(
-            CommandId::new(),
-            project,
-            seat,
-            0,
-            DeliveryPolicy::Automatic,
-        )
-        .await
-        .unwrap();
-
     let seat_arg = seat.to_string();
     for text in ["first remembered question", "second question"] {
         let request = parse_args(&[

@@ -236,25 +236,6 @@ fn required_scopes() -> [&'static str; 2] {
     ["resource.invoke", "chatgpt.tokens.use.direct"]
 }
 
-#[tokio::test]
-async fn session_expiry_reads_saved_profile_without_refreshing_or_exposing_tokens() {
-    let store = memory_store();
-    let reference = CredentialRef::from("oaiapp_status-test");
-    let expiry = unix_now().saturating_sub(30);
-    store
-        .save_profile(&reference, &stored_profile(&required_scopes(), expiry))
-        .expect("save synthetic profile");
-    let sessions = manager(
-        store,
-        Url::parse("https://auth.openai.com/api/accounts/oauth/token").unwrap(),
-    );
-
-    assert_eq!(
-        sessions.session_expires_at(&reference).await.unwrap(),
-        Some(expiry)
-    );
-}
-
 async fn read_http_request(stream: &mut TcpStream) -> Vec<u8> {
     let mut request = Vec::new();
     let mut chunk = [0_u8; 1024];

@@ -1,6 +1,6 @@
 use crate::{Store, StoreError};
 use hull_core::CommandId;
-use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 pub const MAX_HOST_CONVERSATION_TEXT_BYTES: usize = 64 * 1024;
 
@@ -25,15 +25,6 @@ pub struct HostConversationTurn {
     pub assistant_text: Option<String>,
     pub state: HostConversationTurnState,
     pub failure: Option<String>,
-}
-
-/// The result of reconciling a failed submission that may not have been admitted.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum HostConversationTurnRecovery {
-    /// This transaction inserted the durable not-sent failure row.
-    InsertedFailed(HostConversationTurn),
-    /// A matching command row already existed and was returned without mutation.
-    Existing(HostConversationTurn),
 }
 
 impl Store {
@@ -89,42 +80,30 @@ impl Store {
     /// Converts any turn left pending by a process exit into an explicit uncertain outcome.
     ///
     /// # Errors
-    /// Returns an error if Store access or the recovery transaction fails.
-    pub fn recover_pending_host_conversation_turns(&self) -> Result<usize, StoreError> {
+    /// Returns an error if Store access or the recovery update fails.
+    pub fn recover_pending_host_conversation_turns(&self) -> Result<(), StoreError> {
         self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let recovered = transaction.execute(
+            connection.execute(
                 "UPDATE host_conversation_turns SET state='uncertain' WHERE state='pending'",
                 [],
             )?;
-            transaction.commit()?;
-            Ok(recovered)
+            Ok(())
         })
     }
 
-    /// Persists one host conversation turn before provider dispatch. Replaying the same command
-    /// and text returns its existing state; reusing a command ID for different text fails.
+    /// Persists a new host conversation turn before provider dispatch. This does not look up or
+    /// return an existing turn and does not provide replay semantics.
     ///
     /// # Errors
-    /// Rejects invalid text, conflicting command payloads, malformed records, or Store/SQL failure.
+    /// Rejects invalid text or propagates Store/SQL failure.
     pub fn begin_host_conversation_turn(
         &self,
         command_id: CommandId,
         user_text: &str,
-    ) -> Result<(HostConversationTurn, bool), StoreError> {
+    ) -> Result<HostConversationTurn, StoreError> {
         let user_text = validate_text(user_text)?;
         self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(turn) = load_turn(&transaction, command_id)? {
-                if turn.user_text != user_text {
-                    return Err(StoreError::CommandPayloadConflict);
-                }
-                transaction.commit()?;
-                return Ok((turn, false));
-            }
-            transaction.execute(
+            connection.execute(
                 "INSERT INTO host_conversation_turns
                     (command_id,user_text,state,created_at)
                  VALUES (?1,?2,'pending',?3)",
@@ -134,50 +113,31 @@ impl Store {
                     chrono::Utc::now().to_rfc3339(),
                 ],
             )?;
-            transaction.commit()?;
-            Ok((
-                HostConversationTurn {
-                    command_id,
-                    user_text,
-                    assistant_text: None,
-                    state: HostConversationTurnState::Pending,
-                    failure: None,
-                },
-                true,
-            ))
+            Ok(HostConversationTurn {
+                command_id,
+                user_text,
+                assistant_text: None,
+                state: HostConversationTurnState::Pending,
+                failure: None,
+            })
         })
     }
 
-    /// Atomically records a not-admitted failure unless this command was already admitted.
-    ///
-    /// Admission and recovery use the same immediate transaction and command primary key, so
-    /// either this failure row wins and a late admission replays it, or a prior admission wins
-    /// and its exact persisted state is returned unchanged. This method never changes the saved
-    /// draft and never dispatches provider work.
+    /// Records the durable failure for a submission that was not admitted. This method never
+    /// changes the saved draft and never dispatches provider work.
     ///
     /// # Errors
-    /// Rejects invalid user text, conflicting command payloads, invalid failure text when a new
-    /// row is needed, malformed existing records, or Store/SQL failure.
+    /// Rejects invalid text or propagates Store/SQL failure.
     pub fn record_unadmitted_host_conversation_turn(
         &self,
         command_id: CommandId,
         user_text: &str,
         failure: &str,
-    ) -> Result<HostConversationTurnRecovery, StoreError> {
+    ) -> Result<HostConversationTurn, StoreError> {
         let user_text = validate_text(user_text)?;
+        let failure = validate_text(failure)?;
         self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(turn) = load_turn(&transaction, command_id)? {
-                if turn.user_text != user_text {
-                    return Err(StoreError::CommandPayloadConflict);
-                }
-                transaction.commit()?;
-                return Ok(HostConversationTurnRecovery::Existing(turn));
-            }
-
-            let failure = validate_text(failure)?;
-            transaction.execute(
+            connection.execute(
                 "INSERT INTO host_conversation_turns
                     (command_id,user_text,state,failure,created_at)
                  VALUES (?1,?2,'failed',?3,?4)",
@@ -188,24 +148,20 @@ impl Store {
                     chrono::Utc::now().to_rfc3339(),
                 ],
             )?;
-            transaction.commit()?;
-            Ok(HostConversationTurnRecovery::InsertedFailed(
-                HostConversationTurn {
-                    command_id,
-                    user_text,
-                    assistant_text: None,
-                    state: HostConversationTurnState::Failed,
-                    failure: Some(failure),
-                },
-            ))
+            Ok(HostConversationTurn {
+                command_id,
+                user_text,
+                assistant_text: None,
+                state: HostConversationTurnState::Failed,
+                failure: Some(failure),
+            })
         })
     }
 
-    /// Commits a provider response once. An identical retry is harmless; conflicting responses
-    /// or completion after a recorded failure are rejected.
+    /// Commits a provider response once for a pending turn.
     ///
     /// # Errors
-    /// Rejects invalid text, absent or conflicting turns, malformed state, or Store/SQL failure.
+    /// Rejects invalid text, absent or non-pending turns, or Store/SQL failure.
     pub fn complete_host_conversation_turn(
         &self,
         command_id: CommandId,
@@ -215,37 +171,25 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let Some(prior) = load_turn(&transaction, command_id)? else {
+            let updated = transaction.execute(
+                "UPDATE host_conversation_turns
+                    SET assistant_text=?2,state='completed'
+                  WHERE command_id=?1 AND state='pending'",
+                params![command_id.to_string(), assistant_text],
+            )?;
+            if updated == 0 {
                 return Err(StoreError::InvalidTransition);
-            };
-            match prior.state {
-                HostConversationTurnState::Pending => {
-                    transaction.execute(
-                        "UPDATE host_conversation_turns
-                            SET assistant_text=?2,state='completed'
-                          WHERE command_id=?1 AND state='pending'",
-                        params![command_id.to_string(), assistant_text],
-                    )?;
-                }
-                HostConversationTurnState::Completed
-                    if prior.assistant_text.as_deref() == Some(assistant_text.as_str()) => {}
-                _ => return Err(StoreError::InvalidTransition),
             }
+            let turn = load_turn(&transaction, command_id)?.ok_or(StoreError::InvalidTransition)?;
             transaction.commit()?;
-            Ok(HostConversationTurn {
-                command_id,
-                user_text: prior.user_text,
-                assistant_text: Some(assistant_text),
-                state: HostConversationTurnState::Completed,
-                failure: prior.failure,
-            })
+            Ok(turn)
         })
     }
 
-    /// Records a bounded, user-safe provider failure for an admitted host turn.
+    /// Records a bounded, user-safe provider failure for a pending host turn.
     ///
     /// # Errors
-    /// Rejects invalid failure text, absent or conflicting turns, or Store/SQL failure.
+    /// Rejects invalid failure text, absent or non-pending turns, or Store/SQL failure.
     pub fn fail_host_conversation_turn(
         &self,
         command_id: CommandId,
@@ -255,47 +199,35 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let Some(prior) = load_turn(&transaction, command_id)? else {
+            let updated = transaction.execute(
+                "UPDATE host_conversation_turns SET state='failed',failure=?2
+                  WHERE command_id=?1 AND state='pending'",
+                params![command_id.to_string(), failure],
+            )?;
+            if updated == 0 {
                 return Err(StoreError::InvalidTransition);
-            };
-            match prior.state {
-                HostConversationTurnState::Pending => {
-                    transaction.execute(
-                        "UPDATE host_conversation_turns SET state='failed',failure=?2
-                          WHERE command_id=?1 AND state='pending'",
-                        params![command_id.to_string(), failure],
-                    )?;
-                }
-                HostConversationTurnState::Failed
-                    if prior.failure.as_deref() == Some(failure.as_str()) => {}
-                _ => return Err(StoreError::InvalidTransition),
             }
+            let turn = load_turn(&transaction, command_id)?.ok_or(StoreError::InvalidTransition)?;
             transaction.commit()?;
-            Ok(HostConversationTurn {
-                command_id,
-                user_text: prior.user_text,
-                assistant_text: prior.assistant_text,
-                state: HostConversationTurnState::Failed,
-                failure: Some(failure),
-            })
+            Ok(turn)
         })
     }
 
-    /// Marks provider work as uncertain after restart; it is never silently replayed.
+    /// Marks a pending provider turn uncertain and returns its persisted state.
     ///
     /// # Errors
-    /// Returns an error if Store access or the update fails.
+    /// Returns an error if Store access or the update fails, or the turn does not exist.
     pub fn mark_host_conversation_turn_uncertain(
         &self,
         command_id: CommandId,
-    ) -> Result<(), StoreError> {
+    ) -> Result<HostConversationTurn, StoreError> {
         self.with_connection(|connection| {
             connection.execute(
                 "UPDATE host_conversation_turns SET state='uncertain'
                   WHERE command_id=?1 AND state='pending'",
                 [command_id.to_string()],
             )?;
-            Ok(())
+            load_turn(connection, command_id)?.ok_or(StoreError::InvalidTransition)
         })
     }
 
@@ -334,10 +266,10 @@ impl Store {
 }
 
 fn load_turn(
-    transaction: &Transaction<'_>,
+    connection: &Connection,
     command_id: CommandId,
 ) -> Result<Option<HostConversationTurn>, StoreError> {
-    let prior: Option<(String, Option<String>, String, Option<String>)> = transaction
+    let prior: Option<(String, Option<String>, String, Option<String>)> = connection
         .query_row(
             "SELECT user_text,assistant_text,state,failure
                    FROM host_conversation_turns WHERE command_id=?1",
@@ -411,17 +343,17 @@ mod tests {
     }
 
     #[test]
-    fn host_turn_is_durable_and_command_replay_never_admits_twice() {
+    fn admitted_turn_reopens_and_pending_turn_becomes_uncertain() {
         let directory = tempfile::tempdir().expect("temporary Store directory");
         let path = directory.path().join("host.sqlite3");
         let command_id = CommandId::new();
 
         let store = Store::open(&path).expect("open Store");
-        let (admitted, is_new) = store
+        let admitted = store
             .begin_host_conversation_turn(command_id, "  Hello Hull  ")
             .expect("admit host turn");
-        assert!(is_new);
         assert_eq!(admitted.user_text, "Hello Hull");
+        assert_eq!(admitted.state, HostConversationTurnState::Pending);
         store
             .complete_host_conversation_turn(command_id, "Hello!")
             .expect("complete host turn");
@@ -432,25 +364,14 @@ mod tests {
         drop(store);
 
         let reopened = Store::open(&path).expect("reopen Store");
-        assert_eq!(
-            reopened.recover_pending_host_conversation_turns().unwrap(),
-            1
-        );
-        let (replayed, is_new) = reopened
-            .begin_host_conversation_turn(command_id, "Hello Hull")
-            .expect("replay same command");
-        assert!(!is_new);
-        assert_eq!(replayed.state, HostConversationTurnState::Completed);
-        assert_eq!(replayed.assistant_text.as_deref(), Some("Hello!"));
+        reopened.recover_pending_host_conversation_turns().unwrap();
         let history = reopened.host_conversation_history().unwrap();
         assert_eq!(history.len(), 2);
-        assert_eq!(history[0], replayed);
+        assert_eq!(history[0].command_id, command_id);
+        assert_eq!(history[0].state, HostConversationTurnState::Completed);
+        assert_eq!(history[0].assistant_text.as_deref(), Some("Hello!"));
         assert_eq!(history[1].command_id, interrupted_command);
         assert_eq!(history[1].state, HostConversationTurnState::Uncertain);
-        assert!(matches!(
-            reopened.begin_host_conversation_turn(command_id, "different text"),
-            Err(StoreError::CommandPayloadConflict)
-        ));
     }
 
     #[test]
@@ -463,16 +384,13 @@ mod tests {
             .save_host_conversation_draft(8, "newer draft")
             .expect("save newer draft");
 
-        let HostConversationTurnRecovery::InsertedFailed(inserted) = store
+        let inserted = store
             .record_unadmitted_host_conversation_turn(
                 command_id,
                 "  submitted text  ",
                 "The request was not sent.",
             )
-            .expect("record recovery failure")
-        else {
-            panic!("first recovery must insert the failure");
-        };
+            .expect("record recovery failure");
         assert_eq!(inserted.user_text, "submitted text");
         assert_eq!(inserted.state, HostConversationTurnState::Failed);
         assert_eq!(
@@ -481,22 +399,6 @@ mod tests {
         );
         drop(store);
         let store = Store::open(&path).expect("reopen Store");
-        assert_eq!(
-            store
-                .record_unadmitted_host_conversation_turn(
-                    command_id,
-                    "submitted text",
-                    "a later recovery message",
-                )
-                .expect("replay recovery"),
-            HostConversationTurnRecovery::Existing(inserted.clone())
-        );
-        assert_eq!(
-            store
-                .begin_host_conversation_turn(command_id, "submitted text")
-                .expect("late admission replays recovery"),
-            (inserted.clone(), false)
-        );
         assert_eq!(store.host_conversation_history().unwrap(), vec![inserted]);
         assert_eq!(
             store.host_conversation_draft().unwrap(),
@@ -505,72 +407,5 @@ mod tests {
                 text: "newer draft".into(),
             }
         );
-    }
-
-    #[test]
-    fn recovery_returns_existing_turns_unchanged_in_every_state() {
-        let directory = tempfile::tempdir().expect("temporary Store directory");
-        let store = Store::open(directory.path().join("existing.sqlite3")).expect("open Store");
-
-        let (pending, _) = store
-            .begin_host_conversation_turn(CommandId::new(), "pending")
-            .unwrap();
-        let completed_id = CommandId::new();
-        store
-            .begin_host_conversation_turn(completed_id, "completed")
-            .unwrap();
-        let completed = store
-            .complete_host_conversation_turn(completed_id, "answer")
-            .unwrap();
-        let failed_id = CommandId::new();
-        store
-            .begin_host_conversation_turn(failed_id, "failed")
-            .unwrap();
-        let failed = store
-            .fail_host_conversation_turn(failed_id, "original failure")
-            .unwrap();
-        let uncertain_id = CommandId::new();
-        store
-            .begin_host_conversation_turn(uncertain_id, "uncertain")
-            .unwrap();
-        store
-            .mark_host_conversation_turn_uncertain(uncertain_id)
-            .unwrap();
-        let uncertain = store
-            .host_conversation_history()
-            .unwrap()
-            .into_iter()
-            .find(|turn| turn.command_id == uncertain_id)
-            .unwrap();
-
-        for expected in [pending, completed, failed, uncertain] {
-            assert_eq!(
-                store
-                    .record_unadmitted_host_conversation_turn(
-                        expected.command_id,
-                        &expected.user_text,
-                        "recovery failure must not replace an admitted turn",
-                    )
-                    .unwrap(),
-                HostConversationTurnRecovery::Existing(expected)
-            );
-        }
-        assert_eq!(store.host_conversation_history().unwrap().len(), 4);
-    }
-
-    #[test]
-    fn unadmitted_recovery_rejects_a_conflicting_command_payload() {
-        let directory = tempfile::tempdir().expect("temporary Store directory");
-        let store = Store::open(directory.path().join("conflict.sqlite3")).expect("open Store");
-        let command_id = CommandId::new();
-        store
-            .record_unadmitted_host_conversation_turn(command_id, "original", "not sent")
-            .unwrap();
-
-        assert!(matches!(
-            store.record_unadmitted_host_conversation_turn(command_id, "different", "not sent"),
-            Err(StoreError::CommandPayloadConflict)
-        ));
-        assert_eq!(store.host_conversation_history().unwrap().len(), 1);
     }
 }

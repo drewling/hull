@@ -1,62 +1,11 @@
-use futures_util::stream;
 use hull_core::{
-    Actor, AttemptId, AttemptRouteSnapshot, CommandId, ContentBlock, ContentHash, ControlHolderId,
-    DeliveryGuardState, DeliveryPolicy, EventCursor, Message, MessageId, ProjectId,
-    ProjectRelativePath, QueueItemId, QuiescenceState, Role, RunContext, RunId, Scope,
-    SeatControlOutcome, SeatId, SourceRevision, TaskId, ViewAvailability,
+    AttemptId, AttemptRouteSnapshot, CommandId, ContentBlock, ContentHash, DeliveryGuardState,
+    EventCursor, Message, MessageId, ProjectId, ProjectRelativePath, QueueItemId, QuiescenceState,
+    Role, RunContext, RunId, Scope, SeatId, SourceRevision, TaskId, ViewAvailability,
 };
-use hull_providers::{
-    Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderError,
-    ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route,
-    RouteCapabilities, RouteId,
-};
-use hull_runtime::{ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode};
+use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode};
 use hull_store::Store;
-use std::sync::Arc;
 use tempfile::TempDir;
-use tokio::sync::Notify;
-use tokio_util::sync::CancellationToken;
-
-struct GatedProvider {
-    started: Arc<Notify>,
-    release: Arc<Notify>,
-}
-
-impl Provider for GatedProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming].into_iter().collect()
-    }
-
-    fn stream(
-        &self,
-        _request: ProviderRequest,
-        _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        let started = self.started.clone();
-        let release = self.release.clone();
-        Box::pin(async move {
-            started.notify_one();
-            Ok(Box::pin(stream::once(async move {
-                release.notified().await;
-                Ok(ProviderEvent::Completed)
-            })) as ProviderStream)
-        })
-    }
-}
-
-fn test_route() -> Route {
-    Route::new(
-        RouteId::from("held-submit-route"),
-        ProviderId::from("held-submit-provider"),
-        "https://example.invalid",
-        "fixture-model",
-        None,
-        RouteCapabilities {
-            required: CapabilityRequirements::from_iter([Capability::Streaming]),
-            available: CapabilityAvailability::from_iter([Capability::Streaming]),
-        },
-    )
-}
 
 fn make_runtime(directory: &TempDir, database: &std::path::Path) -> Runtime {
     Runtime::new(
@@ -92,7 +41,5 @@ async fn create_project_and_seat(runtime: &Runtime, project: ProjectId, seat: Se
 
 #[path = "seat_view_facade/control.rs"]
 mod control;
-#[path = "seat_view_facade/takeover.rs"]
-mod takeover;
 #[path = "seat_view_facade/transcript.rs"]
 mod transcript;

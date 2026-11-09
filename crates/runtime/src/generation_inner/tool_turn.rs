@@ -17,7 +17,6 @@ pub(super) struct ToolTurnInput<'a> {
     pub(super) attempt: AttemptId,
     pub(super) context: &'a RunContext,
     pub(super) owner: SeatId,
-    pub(super) operation_ref: ProjectId,
     pub(super) provider_adapter: &'a std::sync::Arc<dyn Provider>,
     pub(super) route: &'a Route,
     pub(super) request_tool_names: &'a [String],
@@ -55,7 +54,6 @@ pub(super) async fn run(
         attempt,
         context,
         owner,
-        operation_ref,
         provider_adapter,
         route,
         request_tool_names,
@@ -190,7 +188,6 @@ pub(super) async fn run(
                     call.clone(),
                     tool_round,
                     cancellation.clone(),
-                    operation_ref,
                     native_search,
                     pre_tool_use_retries,
                 )
@@ -258,11 +255,10 @@ pub(super) async fn run(
         }
         if completed_work_tool_succeeded {
             let task = context.task;
-            let Some(outcome_revision) =
-                crate::dispatch_certainty::completed_work_outcome_revision(
-                    runtime, project, task, run, attempt, owner,
-                )
-                .await?
+            let Some(outcome_revision) = crate::provider_dispatch::completed_work_outcome_revision(
+                runtime, project, task, run, attempt, owner,
+            )
+            .await?
             else {
                 *provider_error = Some(RuntimeError::Store(hull_store::StoreError::WrongOwner));
                 break;
