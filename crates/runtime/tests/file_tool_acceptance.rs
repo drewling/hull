@@ -129,21 +129,33 @@ async fn public_runtime_file_tool_persists_effect_and_restart_does_not_repeat_it
         project_root,
         store_path,
         artifacts,
+        project,
         runtime,
         store_observer,
         provider,
+        route_id,
         ..
     } = acceptance;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
     drop(store_observer);
-    let reopened = Runtime::new(
+    let provider_id = ProviderId::from("qa-scripted-provider");
+    let reopened = Runtime::new_with_tools(
         Store::open(&store_path).unwrap(),
         artifacts,
-        Vec::new(),
-        Vec::new(),
+        vec![file_route(&route_id, &provider_id)],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "QA scripted provider".into(),
+            adapter: provider.clone(),
+        }],
+        vec![ToolRegistration::project_file_write(
+            project,
+            project_root.clone(),
+        )],
     )
     .unwrap();
+    reopened.reconcile_startup(project, 100).await.unwrap();
     assert_eq!(provider.calls.load(Ordering::SeqCst), 2);
     assert_eq!(
         fs::read_to_string(project_root.join(FILE_PATH)).unwrap(),
