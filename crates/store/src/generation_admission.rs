@@ -72,7 +72,6 @@ impl Store {
             &transaction,
             scope.project(),
             owner,
-            Timestamp::now(),
         )?;
         let source_queue_item = super::run_state::execution_source_queue_item_id(
             &transaction,

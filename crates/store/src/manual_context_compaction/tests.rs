@@ -161,7 +161,7 @@ fn manual_compaction_source_returns_completed_messages_and_queue_less_chat_histo
 
     let source = fixture
         .store
-        .manual_compaction_source(fixture.project, fixture.seat, Timestamp::now())
+        .manual_compaction_source(fixture.project, fixture.seat)
         .unwrap();
 
     assert_eq!(source.source_run(), fixture.run);
@@ -197,7 +197,7 @@ fn manual_compaction_source_rejects_an_active_run() {
     assert!(matches!(
         fixture
             .store
-            .manual_compaction_source(fixture.project, fixture.seat, Timestamp::now()),
+            .manual_compaction_source(fixture.project, fixture.seat),
         Err(StoreError::InvalidTransition)
     ));
 }
