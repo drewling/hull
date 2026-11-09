@@ -40,7 +40,7 @@ Hooks receive JSON on stdin with `session_id`, `cwd`, `hook_event_name` and the 
 
 A timed-out `PreToolUse` blocks tool dispatch and is reported as a timeout, not a successful veto. Within the same run, an identical tool request under the same effective hook configuration reuses that blocked timeout result without rerunning the hook. A changed request or effective configuration invokes the hook normally. Do not assume a timed-out hook produced no side effects.
 
-Hooks run through the existing process/effect path. No recursive hook execution, duplicate side effects on retry, or Stop-hook loop that defeats a terminal harness stop. Cancelling a run cancels its owned hook process. An uncertain hook outcome remains explicit after restart rather than being rerun blindly. A configuration change applies to the next event, not half of an event already running.
+Hooks run, and cancel with the run.
 
 Acceptance includes one context hook, one PreToolUse veto with no tool dispatch, one post-effect error that leaves the effect recorded, a timeout/cancel and a Stop hook stopped by an explicitly configured headless limit. These are behavior requirements, not an additional approval framework.
 
