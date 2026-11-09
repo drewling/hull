@@ -249,6 +249,22 @@ impl AwayUiState {
             AwayFooterStatus::Unavailable
         }
     }
+
+    pub(super) fn sidebar_selection(&self) -> super::AwaySidebarSelection {
+        let briefing = if self.briefing_error.is_some() {
+            crate::away_footer::AwayBriefingState::Failed
+        } else if self.interval.is_some() {
+            crate::away_footer::AwayBriefingState::Available
+        } else {
+            crate::away_footer::AwayBriefingState::Hidden
+        };
+
+        super::AwaySidebarSelection {
+            status: self.footer_status(),
+            busy: self.presence_work != PresenceWorkState::Idle,
+            briefing,
+        }
+    }
 }
 
 const BRIEFING_LOAD_ERROR: &str = "Could not load what happened while you were away.";
@@ -273,19 +289,6 @@ impl AppShell {
     #[cfg(test)]
     pub(super) fn away_capture_retry_loaded_rows_for_test(&self) -> bool {
         self.away.items.len() == 4 && self.away.briefing_error.is_none()
-    }
-
-    #[cfg(test)]
-    pub(super) fn away_recovery_state_for_test(
-        &self,
-    ) -> (Option<AwayIntervalId>, bool, bool, bool, u64) {
-        (
-            self.away.interval.as_ref().map(|interval| interval.id),
-            self.away.briefing_error.is_some(),
-            self.away.seen_snapshot.is_some(),
-            self.away.page_loading,
-            self.away.briefing_request_id,
-        )
     }
 
     #[cfg(feature = "offscreen-capture")]
@@ -360,34 +363,6 @@ impl AppShell {
                 return_focus.focus(window, cx);
             }
         });
-    }
-
-    pub(crate) fn away_footer_status(&self) -> AwayFooterStatus {
-        self.away.footer_status()
-    }
-
-    pub(crate) fn away_footer_busy(&self) -> bool {
-        self.away.presence_work != PresenceWorkState::Idle
-    }
-
-    pub(crate) fn away_briefing_available(&self) -> bool {
-        self.away.interval.is_some()
-            || self.away.returned_interval == ReturnedIntervalState::Checked
-                && self.away.briefing_error.is_some()
-    }
-
-    pub(crate) fn away_briefing_failed(&self) -> bool {
-        self.away.briefing_error.is_some()
-    }
-
-    pub(crate) fn away_footer_briefing_state(&self) -> crate::away_footer::AwayBriefingState {
-        if self.away_briefing_failed() {
-            crate::away_footer::AwayBriefingState::Failed
-        } else if self.away_briefing_available() {
-            crate::away_footer::AwayBriefingState::Available
-        } else {
-            crate::away_footer::AwayBriefingState::Hidden
-        }
     }
 
     pub(crate) fn open_away_briefing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
