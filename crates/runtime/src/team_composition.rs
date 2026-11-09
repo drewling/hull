@@ -171,7 +171,12 @@ pub(super) async fn create_seat(
             .await
         {
             Ok(roster) if roster.project.id == project => Some(roster),
-            Ok(_) | Err(_) => return project_roster_unavailable(),
+            Ok(_) | Err(_) => {
+                return ToolOutcome::Error {
+                    code: "project_roster_unavailable".into(),
+                    message: "the current project roster is unavailable".into(),
+                };
+            }
         }
     } else {
         None
@@ -566,13 +571,6 @@ fn invalid_seat_arguments() -> ToolOutcome {
     ToolOutcome::Error {
         code: "invalid_seat_command".into(),
         message: "seat creation requires a nonempty name and exactly one nonempty instruction source within the project file limit".into(),
-    }
-}
-
-fn project_roster_unavailable() -> ToolOutcome {
-    ToolOutcome::Error {
-        code: "project_roster_unavailable".into(),
-        message: "the current project roster is unavailable".into(),
     }
 }
 
