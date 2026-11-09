@@ -146,7 +146,7 @@ fn file_tool_card_preview_counts_complete_page_text_and_hides_partial_page_count
 }
 
 #[test]
-fn file_tool_card_preview_suppresses_empty_failed_invalid_and_hook_results() {
+fn file_tool_card_suppresses_unsupported_results_and_stays_bounded() {
     let empty_id = ToolCallId::new();
     let empty_read = ToolCall::new(
         empty_id,
@@ -207,10 +207,7 @@ fn file_tool_card_preview_suppresses_empty_failed_invalid_and_hook_results() {
     )
     .expect("valid hook tool call");
     assert!(tool_file_card_details(&hook_call, None).is_none());
-}
 
-#[test]
-fn file_tool_card_path_and_preview_stay_bounded() {
     let call_id = ToolCallId::new();
     let path = format!("{}.txt", "nested/".repeat(40));
     let call = ToolCall::new(
@@ -238,7 +235,7 @@ fn file_tool_card_path_and_preview_stay_bounded() {
 }
 
 #[test]
-fn transcript_rows_summarize_hook_events_and_hide_file_hashes() {
+fn transcript_rows_hide_hook_internals_and_file_hashes_but_show_safe_diagnostics() {
     let hash = "ab".repeat(32);
     let hook_call = Message::new(
         MessageId::new(),
@@ -300,10 +297,7 @@ fn transcript_rows_summarize_hook_events_and_hide_file_hashes() {
     assert!(display.contains("src/notes.md"));
     assert!(display.contains("[hash hidden]"));
     assert!(!display.contains(&hash));
-}
 
-#[test]
-fn transcript_shows_invalid_json_hook_diagnostics() {
     let message = Message::new(
         MessageId::new(),
         Role::System,
