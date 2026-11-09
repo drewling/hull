@@ -136,31 +136,13 @@ async fn create_rewrite_task(
     (project, owner, task)
 }
 
-async fn prepare_rewrite_model(
-    runtime: &Runtime,
+fn rewrite_decision(
     project: ProjectId,
     owner: SeatId,
-) -> (UserModelId, ModelScope, ModelSourceId, ModelStateRevision) {
-    let scope = ModelScope::Project(project);
-    let initial = runtime
-        .get_or_create_default_user_model(scope.clone())
-        .await
-        .unwrap();
-    let model = initial.model;
-    runtime
-        .set_user_model_controls(
-            CommandId::new(),
-            model,
-            scope.clone(),
-            initial.state_revision,
-            LearningControls::new(true, true),
-        )
-        .await
-        .unwrap();
-    let answer_command = CommandId::new();
+    selected_option: DecisionOptionId,
+) -> DecisionRequest {
     let created_at = Timestamp::now();
-    let selected_option = DecisionOptionId::new();
-    let request = DecisionRequest {
+    DecisionRequest {
         id: DecisionId::new(),
         revision: DecisionRevision::FIRST,
         scope: Scope::new(project, None, None).unwrap(),
@@ -211,7 +193,33 @@ async fn prepare_rewrite_model(
         evidence: Vec::new(),
         proposal: None,
         review_links: Vec::new(),
-    };
+    }
+}
+
+async fn prepare_rewrite_model(
+    runtime: &Runtime,
+    project: ProjectId,
+    owner: SeatId,
+) -> (UserModelId, ModelScope, ModelSourceId, ModelStateRevision) {
+    let scope = ModelScope::Project(project);
+    let initial = runtime
+        .get_or_create_default_user_model(scope.clone())
+        .await
+        .unwrap();
+    let model = initial.model;
+    runtime
+        .set_user_model_controls(
+            CommandId::new(),
+            model,
+            scope.clone(),
+            initial.state_revision,
+            LearningControls::new(true, true),
+        )
+        .await
+        .unwrap();
+    let answer_command = CommandId::new();
+    let selected_option = DecisionOptionId::new();
+    let request = rewrite_decision(project, owner, selected_option);
     runtime
         .submit(RuntimeCommand::CreateDecision(CreateDecisionInput {
             command_id: CommandId::new(),
