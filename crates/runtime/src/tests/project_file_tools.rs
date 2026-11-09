@@ -4,20 +4,6 @@ fn assert_file_contents(path: &std::path::Path, expected: &str) {
     assert_eq!(fs::read_to_string(path).unwrap(), expected);
 }
 
-fn assert_undo_paths(undo: &crate::ProjectUndoResult, expected: &[&str]) {
-    assert_eq!(
-        undo.restored_paths.len(),
-        expected.len(),
-        "undo result: {undo:?}"
-    );
-    for path in expected {
-        assert!(
-            undo.restored_paths
-                .contains(&ProjectRelativePath::new(*path).unwrap())
-        );
-    }
-}
-
 #[tokio::test]
 async fn project_edit_accepts_a_read_from_the_same_run_in_the_previous_tool_round() {
     let root = tempfile::tempdir().unwrap();
@@ -257,7 +243,15 @@ async fn project_patch_installs_files_and_undo_restores_previous_contents() {
     .await
     .unwrap();
     let undo: crate::ProjectUndoResult = serde_json::from_value(undo).unwrap();
-    assert_undo_paths(&undo, &["created.txt", "updated.txt"]);
+    assert_eq!(undo.restored_paths.len(), 2, "undo result: {undo:?}");
+    assert!(
+        undo.restored_paths
+            .contains(&ProjectRelativePath::new("created.txt").unwrap())
+    );
+    assert!(
+        undo.restored_paths
+            .contains(&ProjectRelativePath::new("updated.txt").unwrap())
+    );
     assert!(!project_root.join("created.txt").exists());
     assert_file_contents(&project_root.join("updated.txt"), "before\n");
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
