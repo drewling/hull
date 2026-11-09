@@ -13,6 +13,7 @@
 - [x] Runtime CLI parser tests (product-partner, 2026-11-09): removed the standalone parser-only assertion file. Runtime send, restart, and public CLI acceptance coverage remains; no production parser behavior changed. [SPEC](SPEC.md).
 - [x] Runtime project-list adapter (ui-impl-2, 2026-11-09): `load_projects` returns its tracked read result directly; removed the result-only outcome wrapper while keeping the New Work picker, Decisions view, and project-list behavior checks. [SPEC](SPEC.md).
 - [x] Runtime headless Keychain guard (product-partner, 2026-11-09): the pipe path returns before the general command guard and owns its own Keychain guard, so one guard per process is the actual flow. Removed nested-holder synchronization and the one-use command filter, while each guard still restores the prior interaction setting. Removed the nested-guard-only test. [SPEC](SPEC.md).
+- [x] Runtime pre-dispatch error classifier (design-researcher, 2026-11-09): inlined the one-use `SavedPlanRefreshFailed` match into generation finalization and removed the one-line helper. Pre-dispatch uncertainty and retry behavior are unchanged. [SPEC](SPEC.md).
 
 Status: active.
 
