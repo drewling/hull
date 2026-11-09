@@ -196,20 +196,3 @@ pub(crate) fn current_human_control_revision(
         .transpose()
         .map(|revision| revision.unwrap_or(0))
 }
-
-pub(crate) fn ensure_no_project_human_control(
-    transaction: &Transaction<'_>,
-    project: ProjectId,
-    now: Timestamp,
-) -> Result<(), StoreError> {
-    let active: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM human_control_state WHERE project_id=?1 AND expires_at>?2)",
-        params![project.to_string(), now.as_utc().to_rfc3339()],
-        |row| row.get(0),
-    )?;
-    if active {
-        Err(StoreError::HumanControlActive)
-    } else {
-        Ok(())
-    }
-}

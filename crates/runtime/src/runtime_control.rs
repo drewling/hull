@@ -45,8 +45,8 @@ impl Runtime {
     ///
     /// Caller-supplied activity time must come from an authoritative Runtime activity observation.
     /// If no activity timestamp exists yet, the conservative result is Awake. The write uses the
-    /// snapshot cursor, lifecycle revision, and human-control revision. Store rechecks current
-    /// blockers in the same write transaction before persisting `Dormant`.
+    /// snapshot cursor and lifecycle revision. Store rechecks current blockers in the same write
+    /// transaction before persisting `Dormant`.
     ///
     /// # Errors
     ///
@@ -85,12 +85,7 @@ impl Runtime {
                 .saturating_add(snapshot.running_attempts),
             unsettled_effects: snapshot.unsettled_effects,
             pending_obligations: snapshot.pending_obligations,
-            human_control_lease: snapshot.human_control_lease.as_ref().is_some_and(|lease| {
-                !lease.revoked
-                    && lease
-                        .expires_at
-                        .is_some_and(|expires_at| expires_at.as_utc() > now.as_utc())
-            }),
+            active_control_session: snapshot.active_control_session,
             eligible_wakes: snapshot.eligible_wakes,
         };
         let decision = lifecycle::decide_idle(now, policy, activity, blockers);
