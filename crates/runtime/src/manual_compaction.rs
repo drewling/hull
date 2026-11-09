@@ -7,8 +7,8 @@ use crate::{
     },
 };
 use hull_core::{
-    AttemptId, CommandId, Message, ProjectId, RunId, Scope, SeatId, TerminalReason, TokenUsage,
-    UsageRecord, UsageRoute, UsageStatus,
+    CommandId, Message, ProjectId, SeatId, TerminalReason, TokenUsage, UsageRecord, UsageRoute,
+    UsageStatus,
 };
 use hull_providers::{Capability, Provider, ProviderEffort, RouteId};
 use hull_store::ManualCompactionSource;
@@ -181,17 +181,28 @@ impl Runtime {
                     .ok_or(hull_store::StoreError::RunNotFound)
             })
             .await?;
-        let mut usage =
-            manual_compaction_usage(run, source.source_attempt(), scope, seat, route, tokens);
-        usage
-            .route
-            .provider
-            .clone_from(&source.source_attempt_route().provider);
-        usage
-            .route
-            .model
-            .clone_from(&source.source_attempt_route().model);
-        Ok(usage)
+        Ok(UsageRecord {
+            report_key: format!("manual-compaction-{}", CommandId::new()),
+            run,
+            attempt: source.source_attempt(),
+            scope,
+            seat,
+            route: UsageRoute {
+                provider: source.source_attempt_route().provider.clone(),
+                model: source.source_attempt_route().model.clone(),
+                price_catalog_revision: Some(crate::PRICE_CATALOG_REVISION.to_owned()),
+            },
+            tokens,
+            cost: tokens.and_then(|usage| {
+                crate::calculate_usage_cost(route.provider.as_str(), &route.model, usage)
+            }),
+            status: if tokens.is_some() {
+                UsageStatus::ProviderReported
+            } else {
+                UsageStatus::Unknown
+            },
+            terminal_reason: TerminalReason::Completed,
+        })
     }
 
     async fn older_compaction_prefix(
@@ -245,38 +256,6 @@ impl Runtime {
             return Err(RuntimeError::UnsupportedCapability);
         }
         Ok((route, adapter))
-    }
-}
-
-fn manual_compaction_usage(
-    run: RunId,
-    attempt: AttemptId,
-    scope: Scope,
-    seat: SeatId,
-    route: &crate::Route,
-    tokens: Option<TokenUsage>,
-) -> UsageRecord {
-    UsageRecord {
-        report_key: format!("manual-compaction-{}", CommandId::new()),
-        run,
-        attempt,
-        scope,
-        seat,
-        route: UsageRoute {
-            provider: route.provider.as_str().to_owned(),
-            model: route.model.clone(),
-            price_catalog_revision: Some(crate::PRICE_CATALOG_REVISION.to_owned()),
-        },
-        tokens,
-        cost: tokens.and_then(|usage| {
-            crate::calculate_usage_cost(route.provider.as_str(), &route.model, usage)
-        }),
-        status: if tokens.is_some() {
-            UsageStatus::ProviderReported
-        } else {
-            UsageStatus::Unknown
-        },
-        terminal_reason: TerminalReason::Completed,
     }
 }
 
