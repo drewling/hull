@@ -1,5 +1,5 @@
 use crate::{Runtime, RuntimeError};
-use hull_core::{AttemptId, Message, ProjectId, RunId, SeatId, TaskId};
+use hull_core::{Message, ProjectId, RunId, SeatId, TaskId};
 use hull_store::CompletedOutcomeLandingInput;
 
 #[derive(Clone)]
@@ -15,8 +15,6 @@ pub(super) async fn completed_work_outcome_revision(
     runtime: &Runtime,
     project: ProjectId,
     task: TaskId,
-    run: RunId,
-    attempt: AttemptId,
     seat: SeatId,
 ) -> Result<Option<u64>, RuntimeError> {
     let snapshot = runtime
@@ -24,12 +22,7 @@ pub(super) async fn completed_work_outcome_revision(
         .await?;
     Ok(snapshot
         .completion
-        .filter(|completion| {
-            completion.current
-                && completion.source_run == run
-                && completion.source_attempt == attempt
-                && completion.actor == hull_core::Actor::Seat(seat)
-        })
+        .filter(|completion| completion.current && completion.actor == hull_core::Actor::Seat(seat))
         .map(|completion| completion.revision))
 }
 

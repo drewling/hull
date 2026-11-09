@@ -148,6 +148,41 @@ mod tests {
         outcome_revision: u64,
     }
 
+    fn begin_fixture_attempt(
+        store: &Store,
+        task: TaskId,
+        scope: Scope,
+        owner: SeatId,
+        source_revision: &SourceRevision,
+    ) -> (RunId, AttemptId) {
+        let run = RunId::new();
+        store
+            .begin_run(RunContext::new(
+                run,
+                task,
+                scope,
+                owner,
+                vec![source_revision.clone()],
+            ))
+            .unwrap();
+        let attempt = AttemptId::new();
+        store
+            .start_attempt(
+                run,
+                attempt,
+                AttemptRouteSnapshot {
+                    provider: "fixture".into(),
+                    route: "fixture-route".into(),
+                    model: "fixture-model".into(),
+                    source_revision: source_revision.clone(),
+                    credential_ref: None,
+                },
+                None,
+            )
+            .unwrap();
+        (run, attempt)
+    }
+
     fn completed_fixture() -> Fixture {
         let directory = TempDir::new().unwrap();
         let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
@@ -179,56 +214,9 @@ mod tests {
                 source_revision: Some(source_revision.clone()),
             })
             .unwrap();
-        let run = RunId::new();
-        store
-            .begin_run(RunContext::new(
-                run,
-                task,
-                scope,
-                seat,
-                vec![source_revision.clone()],
-            ))
-            .unwrap();
-        let sibling_run = RunId::new();
-        store
-            .begin_run(RunContext::new(
-                sibling_run,
-                task,
-                scope,
-                seat,
-                vec![source_revision.clone()],
-            ))
-            .unwrap();
-        let attempt = AttemptId::new();
-        store
-            .start_attempt(
-                run,
-                attempt,
-                AttemptRouteSnapshot {
-                    provider: "fixture".into(),
-                    route: "fixture-route".into(),
-                    model: "fixture-model".into(),
-                    source_revision: source_revision.clone(),
-                    credential_ref: None,
-                },
-                None,
-            )
-            .unwrap();
-        let sibling_attempt = AttemptId::new();
-        store
-            .start_attempt(
-                sibling_run,
-                sibling_attempt,
-                AttemptRouteSnapshot {
-                    provider: "fixture".into(),
-                    route: "fixture-route".into(),
-                    model: "fixture-model".into(),
-                    source_revision,
-                    credential_ref: None,
-                },
-                None,
-            )
-            .unwrap();
+        let (run, attempt) = begin_fixture_attempt(&store, task, scope, seat, &source_revision);
+        let (sibling_run, sibling_attempt) =
+            begin_fixture_attempt(&store, task, scope, seat, &source_revision);
         store
             .declare_work_completed(
                 CommandId::new(),
