@@ -102,8 +102,11 @@ async fn run(args: Vec<String>) -> Result<(), (String, bool)> {
     {
         return run_pipe(&data_dir, prompt.as_deref(), *output_format, *verbose).await;
     }
-    let _headless_keychain_guard = cli::suppress_keychain_prompts_for_command(&request.command)
-        .map_err(|error| (error.to_string(), json_output))?;
+    let _headless_keychain_guard = if matches!(&request.command, CliCommand::Run { .. }) {
+        Some(cli::suppress_keychain_prompts().map_err(|error| (error.to_string(), json_output))?)
+    } else {
+        None
+    };
     let artifact_root = data_dir.join("artifacts");
     let (runtime, project) = open_command_runtime(&data_dir, &request.command)
         .await
