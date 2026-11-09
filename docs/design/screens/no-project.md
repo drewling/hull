@@ -27,8 +27,8 @@ This state is only for `AppScreen::NoProject`. Keep the current loading and load
 
 ## References
 
-- [Unify agent home](../references/unify-agent-home.jpg): use as the reference for a clear primary task and project navigation context. Do not copy its web composer or its project-specific content.
-- [Searchable getting started](../references/searchable-getting-started.jpg): use as a reference for first-run folder guidance, not as a request to redesign Hull's shell.
+- [Gemini agent home](../references/mobbin/15-gemini-agent-home.webp): use as the reference for a clear primary task and project navigation context. Do not copy its web composer or its project-specific content.
+- [Perplexity agent home](../references/mobbin/16-perplexity-agent-home.webp): compare its clear starting point, not its product-specific content.
 - Hull's existing `empty_state` component and theme tokens remain the visual source of truth.
 
 ## Evidence
