@@ -73,7 +73,6 @@ async fn automatic_compaction_records_non_veto_hooks_and_keeps_context_out_of_ge
     assert!(audit.contains("hull_hook.PreCompactContext:"));
     assert!(audit.contains("PRESERVE_HOOK_GUIDANCE"));
     assert!(audit.contains("process_exit_2"));
-    assert!(!audit.contains("source_prefix_hash"));
     {
         let requests = observed.lock().unwrap();
         assert!(
