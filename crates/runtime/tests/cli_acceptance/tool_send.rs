@@ -139,17 +139,6 @@ async fn plain_seat_send_completes_a_project_tool_call() {
         })
         .await
         .unwrap();
-    runtime
-        .set_seat_delivery_policy(
-            CommandId::new(),
-            project,
-            seat,
-            0,
-            DeliveryPolicy::Automatic,
-        )
-        .await
-        .unwrap();
-
     let seat_argument = serde_json::to_value(seat)
         .unwrap()
         .as_str()
