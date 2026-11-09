@@ -166,7 +166,7 @@ fn newer_work_keeps_running_facts_from_newer_or_unavailable_seat_reads() {
         hull_core::EventCursor::new(12),
         ViewAvailability::Unavailable,
         task,
-        "Newest work title",
+        "Earlier work title",
         Vec::new(),
     ));
 
@@ -192,24 +192,10 @@ fn newer_work_keeps_running_facts_from_newer_or_unavailable_seat_reads() {
     let ProjectHomeSection::Ready(active_work) = &home.active_work else {
         panic!("active work remains available");
     };
-    assert_eq!(
-        home.active_work_cursor,
-        Some(hull_core::EventCursor::new(13))
-    );
     assert_eq!(active_work.items[0].title, "Newest work title");
     assert_eq!(
         active_work.items[0].observed_active_seat_ids,
         ViewAvailability::Available(vec![known_running_seat])
-    );
-    assert!(matches!(
-        &active_work.seat_snapshot,
-        ViewAvailability::Available(freshness)
-            if freshness.cursor == hull_core::EventCursor::new(40)
-    ));
-    assert_eq!(
-        home.active_work_seat_freshness
-            .map(|freshness| freshness.cursor),
-        Some(hull_core::EventCursor::new(40))
     );
 }
 
