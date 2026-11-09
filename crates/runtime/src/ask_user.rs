@@ -190,27 +190,15 @@ impl RuntimeTool for AskUserTool {
                     "The question or its supported references are invalid.",
                 ));
             };
-            let run = context.run.run;
-            let run_artifacts = if arguments
-                .references
-                .iter()
-                .any(|reference| matches!(reference, ReviewReferenceInput::Artifact { .. }))
-            {
-                let Ok(records) = store_workers
-                    .call(store.clone(), move |store| {
-                        store.transcripts_for_run(run).map_err(RuntimeError::Store)
-                    })
-                    .await
-                else {
-                    return Ok(unknown_outcome());
-                };
-                let messages = records
-                    .into_iter()
-                    .map(|record| record.message)
-                    .collect::<Vec<_>>();
-                crate::transcript_artifacts::image_artifacts(&messages)
-            } else {
-                Vec::new()
+            let Some(run_artifacts) = load_referenced_run_artifacts(
+                store_workers.clone(),
+                store.clone(),
+                context.run.run,
+                &arguments.references,
+            )
+            .await
+            else {
+                return Ok(unknown_outcome());
             };
             let Ok(request) =
                 build_decision_request(&context, call.id(), arguments, &run_artifacts)
@@ -270,6 +258,31 @@ impl RuntimeTool for AskUserTool {
             }
         })
     }
+}
+
+async fn load_referenced_run_artifacts(
+    store_workers: Arc<crate::store_workers::StoreWorkerPool>,
+    store: Arc<Mutex<Option<Store>>>,
+    run: hull_core::RunId,
+    references: &[ReviewReferenceInput],
+) -> Option<Vec<ArtifactRef>> {
+    if !references
+        .iter()
+        .any(|reference| matches!(reference, ReviewReferenceInput::Artifact { .. }))
+    {
+        return Some(Vec::new());
+    }
+    let records = store_workers
+        .call(store, move |store| {
+            store.transcripts_for_run(run).map_err(RuntimeError::Store)
+        })
+        .await
+        .ok()?;
+    let messages = records
+        .into_iter()
+        .map(|record| record.message)
+        .collect::<Vec<_>>();
+    Some(crate::transcript_artifacts::image_artifacts(&messages))
 }
 
 #[allow(
