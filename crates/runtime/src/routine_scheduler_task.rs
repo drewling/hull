@@ -14,8 +14,8 @@ const CLOCK_RESYNC_SECONDS: i64 = 60;
 const LEARNING_RETRY_SECONDS: i64 = 1;
 const LEARNING_PAGE_BUDGET: usize = 2;
 
-/// Wall-clock source shared by routine scheduling and timer waits.
-pub trait SchedulerClock: Send + Sync + 'static {
+/// Wall-clock source shared by routine scheduling and deterministic crate tests.
+pub(crate) trait SchedulerClock: Send + Sync + 'static {
     /// Reads the current wall-clock instant used for due checks and occurrence timestamps.
     fn now(&self) -> Timestamp;
 
@@ -58,11 +58,11 @@ impl crate::Runtime {
         self.start_routine_scheduler_with_clock(Arc::new(TokioSchedulerClock))
     }
 
-    /// Starts the shared scheduler with a host-provided clock, primarily for deterministic hosts.
+    /// Starts the shared scheduler with a clock controlled by deterministic crate tests.
     ///
     /// # Errors
     /// Returns an error if the Runtime scheduler state lock is poisoned or Tokio is not running.
-    pub fn start_routine_scheduler_with_clock(
+    pub(crate) fn start_routine_scheduler_with_clock(
         &self,
         clock: Arc<dyn SchedulerClock>,
     ) -> Result<(), crate::RuntimeError> {
