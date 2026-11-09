@@ -300,15 +300,6 @@ pub enum ShutdownMode {
     Drain,
 }
 
-/// Result of an orderly shutdown request.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct ShutdownReport {
-    /// Number of active runs for which cancellation was durably committed.
-    pub cancelled: usize,
-    /// Number of runs still active when a successful shutdown completed. Normally zero.
-    pub still_running: usize,
-}
-
 /// Replaceable, non-durable stream data. It is separate from the Store's `EventCursor` sequence.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProvisionalOutput {
