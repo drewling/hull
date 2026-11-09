@@ -339,6 +339,16 @@ impl ComposerPill {
         }
     }
 
+    pub(crate) fn split_title(
+        mut self,
+        window: &Window,
+        theme: &Theme,
+    ) -> (Option<gpui::AnyElement>, Self) {
+        let title = self.title_row(window, theme);
+        self.props.title = None;
+        (title, self)
+    }
+
     pub(crate) fn handlers(mut self, handlers: ComposerPillHandlers) -> Self {
         self.handlers = handlers;
         self
