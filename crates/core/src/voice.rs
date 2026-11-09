@@ -417,14 +417,6 @@ pub enum AudioDisclosure {
     ExplicitCloudConsent,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TranscriberKind {
-    LocalParakeet,
-    AppleSpeechAnalyzer,
-    CloudRealtime,
-    SamplePreview,
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum TranscribeError {
     #[error("transcriber is unavailable: {0:?}")]
@@ -578,8 +570,6 @@ impl TranscriptionRequest {
 pub type VoiceFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 pub trait Transcriber: Send + Sync {
-    fn kind(&self) -> TranscriberKind;
-
     fn start(
         &self,
         request: TranscriptionRequest,
