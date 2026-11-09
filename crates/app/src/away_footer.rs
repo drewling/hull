@@ -22,15 +22,6 @@ pub(crate) enum AwayFooterLayout {
     Compact,
 }
 
-impl AwayFooterLayout {
-    const fn icon_size(self) -> f32 {
-        match self {
-            Self::Full => crate::theme::SIDEBAR_NAV_ICON_SIZE,
-            Self::Compact => ICON_SIZE,
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum AwayBriefingState {
     Hidden,
@@ -39,14 +30,6 @@ pub(crate) enum AwayBriefingState {
 }
 
 impl AwayFooterStatus {
-    const fn checked(self) -> bool {
-        matches!(self, Self::Away)
-    }
-
-    const fn interactive(self) -> bool {
-        matches!(self, Self::Present | Self::Away)
-    }
-
     const fn accessible_label(self) -> &'static str {
         match self {
             Self::Away => "I'm away, on",
@@ -77,8 +60,8 @@ pub(crate) fn render(
     on_change: impl Fn(&bool, &mut Window, &mut App) + 'static,
     on_open: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let checked = status.checked();
-    let disabled = busy || !status.interactive();
+    let checked = matches!(status, AwayFooterStatus::Away);
+    let disabled = busy || !matches!(status, AwayFooterStatus::Present | AwayFooterStatus::Away);
     let label = status.accessible_label();
     let tooltip = status.tooltip();
     let briefing_error = briefing == AwayBriefingState::Failed;
@@ -183,7 +166,10 @@ pub(crate) fn render(
 fn away_icon(layout: AwayFooterLayout) -> Icon {
     Icon::default()
         .path("icons/moon.svg")
-        .size(px(layout.icon_size()))
+        .size(px(match layout {
+            AwayFooterLayout::Full => crate::theme::SIDEBAR_NAV_ICON_SIZE,
+            AwayFooterLayout::Compact => ICON_SIZE,
+        }))
 }
 
 fn away_label(theme: &Theme, checked: bool) -> impl IntoElement {
