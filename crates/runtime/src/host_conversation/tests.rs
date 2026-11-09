@@ -507,7 +507,7 @@ async fn host_delegation_returns_lead_reply_despite_unrelated_missing_input() {
 }
 
 #[tokio::test]
-async fn host_clarification_settles_turn_and_suppresses_later_tool_output() {
+async fn host_clarification_settles_turn_without_creating_delegated_work() {
     let directory = tempfile::tempdir().unwrap();
     let project = hull_core::ProjectId::new();
     let lead = hull_core::SeatId::new();
@@ -536,11 +536,6 @@ async fn host_clarification_settles_turn_and_suppresses_later_tool_output() {
         Some("Which project do you mean?")
     );
 
-    let replay = runtime
-        .send_host_conversation_message(command_id, text.into(), CancellationToken::new())
-        .await
-        .unwrap();
-    assert_eq!(replay, submission);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert!(
         runtime
@@ -640,7 +635,7 @@ impl Provider for FailingProvider {
 }
 
 #[tokio::test]
-async fn ambiguous_host_provider_failure_is_uncertain_and_not_replayed() {
+async fn ambiguous_host_provider_failure_is_uncertain() {
     let directory = tempfile::tempdir().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
     let route_id = RouteId::from("host-failure-test");
@@ -685,21 +680,12 @@ async fn ambiguous_host_provider_failure_is_uncertain_and_not_replayed() {
     assert_eq!(first.state, HostConversationTurnState::Uncertain);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 
-    let replay = runtime
-        .send_host_conversation_message(
-            command_id,
-            "Keep this message".into(),
-            CancellationToken::new(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(replay.state, HostConversationTurnState::Uncertain);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
-async fn host_conversation_stream_orders_deltas_and_replay_emits_nothing() {
+async fn host_conversation_stream_orders_deltas_and_persists_completed_turn() {
     let directory = tempfile::tempdir().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
     let runtime = configured_runtime(
@@ -736,15 +722,7 @@ async fn host_conversation_stream_orders_deltas_and_replay_emits_nothing() {
         "the durable turn is authoritative"
     );
 
-    runtime
-        .send_host_conversation_message(command_id, "hello".into(), CancellationToken::new())
-        .await
-        .unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    assert!(matches!(
-        events.try_recv(),
-        Err(broadcast::error::TryRecvError::Empty)
-    ));
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
 

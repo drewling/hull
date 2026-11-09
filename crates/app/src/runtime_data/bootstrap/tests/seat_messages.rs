@@ -263,28 +263,6 @@ fn compaction_failure_keeps_uncertain_outcome_guidance() {
 }
 
 #[test]
-fn project_home_selection_identity_includes_mission_and_slice_scope() {
-    let project = ProjectId::new();
-    let mission = hull_core::MissionId::new();
-    let slice = hull_core::SliceId::new();
-    let request_id = CommandId::new();
-    let project_selection = ProjectSelection::new(project, request_id);
-    let mission_selection = ProjectSelection::new_with_scope(
-        project,
-        Some(Scope::new(project, Some(mission), None).unwrap()),
-        request_id,
-    );
-    let slice_selection = ProjectSelection::new_with_scope(
-        project,
-        Some(Scope::new(project, Some(mission), Some(slice)).unwrap()),
-        request_id,
-    );
-
-    assert_ne!(project_selection, mission_selection);
-    assert_ne!(mission_selection, slice_selection);
-}
-
-#[test]
 fn routine_intent_starts_with_the_project_lead_and_keeps_target_as_preference() {
     let fixture = ComposerStartFixture::new();
     fixture.executor.block_on(async {

@@ -306,15 +306,20 @@ impl Store {
                 params![project.to_string(), input.routine.to_string()],
                 |row| row.get(0),
             )?;
-            let human_control = match super::super::ensure_no_project_human_control(
-                &transaction,
-                project,
-                input.scheduled_at,
-            ) {
-                Ok(()) => false,
-                Err(StoreError::HumanControlActive) => true,
-                Err(error) => return Err(error),
-            };
+            let control_blocked: bool = transaction.query_row(
+                "SELECT
+                    EXISTS(
+                        SELECT 1 FROM seat_control_sessions
+                        WHERE project_id=?1 AND seat_id=?2
+                          AND outcome IN ('pending','acquired')
+                    )
+                    OR EXISTS(
+                        SELECT 1 FROM seat_delivery_controls
+                        WHERE project_id=?1 AND seat_id=?2 AND desired_policy='paused'
+                    )",
+                params![project.to_string(), definition.target.to_string()],
+                |row| row.get(0),
+            )?;
             let mut occurrence = input.occurrence.clone();
             if active && occurrence.disposition == OccurrenceDisposition::Pending {
                 occurrence.disposition = OccurrenceDisposition::Held {
@@ -323,9 +328,8 @@ impl Store {
                 occurrence.task = None;
                 occurrence.obligation = None;
                 occurrence.wake = None;
-            } else if human_control && occurrence.disposition == OccurrenceDisposition::Pending {
-                // Keep the linked wake pending under HumanControl until the explicit control
-                // transition allows execution, while preserving the scheduled work identity.
+            } else if control_blocked && occurrence.disposition == OccurrenceDisposition::Pending {
+                // Keep the linked wake pending while this seat's control request protects it.
                 occurrence.disposition = OccurrenceDisposition::Held {
                     reason: hull_core::HoldReason::HumanControl,
                 };

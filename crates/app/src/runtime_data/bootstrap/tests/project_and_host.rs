@@ -222,9 +222,9 @@ fn project_adapter_lists_creates_and_rebinds_without_another_host() {
     .expect("project command exists");
     let mut host = RuntimeHost::start_at(root.clone()).expect("runtime host starts");
     let data = host.data();
-    let listed = block_on_without_tokio(data.load_projects(0, 10));
-    assert_eq!(listed.offset, 0);
-    let initial = listed.result.unwrap().projects;
+    let initial = block_on_without_tokio(data.load_projects(0, 10))
+        .unwrap()
+        .projects;
     assert_eq!(initial.len(), 0);
     assert!(host.selected_project_data().is_none());
     assert!(!root.join("project-id").exists());
@@ -238,8 +238,9 @@ fn project_adapter_lists_creates_and_rebinds_without_another_host() {
     };
     block_on_without_tokio(data.submit_project_command(command))
         .expect("project creation succeeds");
-    let listed: ProjectListLoadOutcome = block_on_without_tokio(data.load_projects(0, 10));
-    let projects = listed.result.unwrap().projects;
+    let projects = block_on_without_tokio(data.load_projects(0, 10))
+        .unwrap()
+        .projects;
     let selected_item = projects.iter().find(|item| item.id == project).unwrap();
     assert_eq!(projects.len(), 1);
     assert_eq!(
@@ -285,8 +286,8 @@ fn empty_host_preserves_chat_draft_without_creating_a_project() {
     assert!(host.selected_project_data().is_none());
     assert!(!root.path().join("project-id").exists());
     let data = host.data();
-    let projects = block_on_without_tokio(data.load_projects(0, 10));
-    assert_eq!(projects.result.unwrap().projects.len(), 0);
+    let projects = block_on_without_tokio(data.load_projects(0, 10)).unwrap();
+    assert_eq!(projects.projects.len(), 0);
     let chat = host.hull_conversation_controller();
     assert_eq!(block_on_without_tokio(chat.load()).unwrap().len(), 0);
     block_on_without_tokio(chat.save_draft(1, "Independent host draft".into())).unwrap();
@@ -303,8 +304,8 @@ fn empty_host_preserves_chat_draft_without_creating_a_project() {
         block_on_without_tokio(chat.load_draft()).unwrap().text,
         "Independent host draft"
     );
-    let projects = block_on_without_tokio(reopened.data().load_projects(0, 10));
-    assert_eq!(projects.result.unwrap().projects.len(), 0);
+    let projects = block_on_without_tokio(reopened.data().load_projects(0, 10)).unwrap();
+    assert_eq!(projects.projects.len(), 0);
     assert!(!root.path().join("project-id").exists());
     drop(chat);
     reopened.shutdown_and_join();
