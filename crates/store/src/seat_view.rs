@@ -6,14 +6,12 @@ use super::{
     parse_timestamp, replay_receipt, save_receipt,
 };
 use hull_core::{
-    DeliveryGuardState, DeliveryPolicy, ExecutionState, LastActivity, QuiescenceState,
-    SeatAttention, SeatControlOutcome, SeatControlReason, SeatDeliveryControl, SeatTaskSummary,
-    SeatView, SeatViewSnapshot, TranscriptCursor, TranscriptPage, TranscriptRecord,
-    ViewAvailability,
+    DeliveryGuardState, ExecutionState, LastActivity, QuiescenceState, SeatAttention,
+    SeatControlOutcome, SeatControlReason, SeatDeliveryControl, SeatTaskSummary, SeatView,
+    SeatViewSnapshot, TranscriptCursor, TranscriptPage, TranscriptRecord, ViewAvailability,
 };
 
 mod control;
-mod delivery;
 mod queries;
 mod run_queries;
 mod start;
@@ -345,14 +343,6 @@ fn project_seat_view(
     let (attention, current_run, current_task, route_label) =
         run_projection(transaction, project, seat)?;
     let (usage, _) = aggregate_usage(transaction, project, seat, false)?;
-    let policy: Option<String> = transaction
-        .query_row(
-            "SELECT desired_policy FROM seat_delivery_controls WHERE project_id=?1 AND seat_id=?2",
-            params![project.to_string(), seat.to_string()],
-            |row| row.get(0),
-        )
-        .optional()?
-        .flatten();
     let control_revision = current_control_revision(transaction, project, seat)?;
     Ok(SeatView {
         project,
@@ -368,17 +358,6 @@ fn project_seat_view(
         last_activity,
         usage: ViewAvailability::Available(usage),
         delivery: SeatDeliveryControl {
-            desired_policy: policy
-                .map(|value| {
-                    let policy = match value.as_str() {
-                        "automatic" => DeliveryPolicy::Automatic,
-                        "paused" => DeliveryPolicy::Paused,
-                        _ => return Err(StoreError::MalformedRecord),
-                    };
-                    Ok(ViewAvailability::Available(policy))
-                })
-                .transpose()?
-                .unwrap_or(ViewAvailability::Unknown),
             effective_guard: DeliveryGuardState::Unknown,
             execution: ExecutionState::Unknown,
             quiescence: QuiescenceState::Unknown,

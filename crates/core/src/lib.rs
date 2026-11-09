@@ -49,10 +49,10 @@ pub use seat_model::{
     SeatModelSelectionOutcome, SeatModelTarget,
 };
 pub use seat_view::{
-    AttentionReason, DeliveryGuardState, DeliveryPolicy, ExecutionState, LastActivity,
-    QuiescenceState, SeatAttention, SeatControlOutcome, SeatControlReason, SeatDeliveryControl,
-    SeatLifecycleState, SeatTaskSummary, SeatUsage, SeatView, SeatViewSnapshot, TranscriptCursor,
-    TranscriptPage, TranscriptRecord, UsageCoverage, ViewAvailability,
+    AttentionReason, DeliveryGuardState, ExecutionState, LastActivity, QuiescenceState,
+    SeatAttention, SeatControlOutcome, SeatControlReason, SeatDeliveryControl, SeatLifecycleState,
+    SeatTaskSummary, SeatUsage, SeatView, SeatViewSnapshot, TranscriptCursor, TranscriptPage,
+    TranscriptRecord, UsageCoverage, ViewAvailability,
 };
 pub use seat_working_directory::SeatWorkingDirectory;
 pub use todo::{

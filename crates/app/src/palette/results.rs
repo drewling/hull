@@ -13,8 +13,6 @@ pub enum PaletteCommandId {
     FocusSeatList,
     ToggleSidebar,
     OpenSelectedSeat,
-    PauseDelivery,
-    ResumeDelivery,
     StopWork,
     NextSeatNeedingYou,
     OpenProjectSwitcher,
@@ -347,40 +345,6 @@ fn action_results(runtime_unavailable: &Availability, no_project: bool) -> Vec<P
             &["project switcher", "account", "menu"],
             keymap::chord(ActionId::SwitchProject).map(str::to_owned),
             Availability::Available,
-        ),
-        PaletteResult::new(
-            PaletteResultId::Command(PaletteCommandId::PauseDelivery),
-            "Actions",
-            "Pause automatic delivery".to_owned(),
-            if no_project {
-                NO_PROJECT_REASON.to_owned()
-            } else {
-                "Pause new work for this project".to_owned()
-            },
-            &["hold", "stop sending"],
-            None,
-            if no_project {
-                project_unavailable()
-            } else {
-                runtime_unavailable.to_owned()
-            },
-        ),
-        PaletteResult::new(
-            PaletteResultId::Command(PaletteCommandId::ResumeDelivery),
-            "Actions",
-            "Resume automatic delivery".to_owned(),
-            if no_project {
-                NO_PROJECT_REASON.to_owned()
-            } else {
-                "Resume queued work for this project".to_owned()
-            },
-            &["continue", "unpause"],
-            None,
-            if no_project {
-                project_unavailable()
-            } else {
-                runtime_unavailable.to_owned()
-            },
         ),
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::StopWork),

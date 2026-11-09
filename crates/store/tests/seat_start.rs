@@ -1,6 +1,4 @@
-use hull_core::{
-    CommandId, DeliveryPolicy, ProjectId, SeatId, SeatLifecycleState, ViewAvailability,
-};
+use hull_core::{CommandId, ProjectId, SeatId, SeatLifecycleState, ViewAvailability};
 use hull_store::{EnsureNativeSeatInput, Store};
 use tempfile::TempDir;
 
@@ -27,10 +25,6 @@ fn empty_project_start_provisions_one_native_seat() {
     assert_eq!(snapshot.seats.len(), 1);
     assert_eq!(snapshot.seats[0].seat, candidate);
     assert_eq!(snapshot.seats[0].display_name, "Builder");
-    assert_eq!(
-        snapshot.seats[0].delivery.desired_policy,
-        ViewAvailability::Available(DeliveryPolicy::Automatic)
-    );
     let lifecycle = store.startup_snapshot(project, 500).unwrap();
     assert_eq!(lifecycle.seats.len(), 1);
     assert_eq!(lifecycle.seats[0].seat, candidate);

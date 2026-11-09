@@ -345,8 +345,8 @@ fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::TestAp
 
 fn seat_view_with_route(route: ViewAvailability<Option<String>>) -> RuntimeSeatView {
     use hull_core::{
-        DeliveryGuardState, DeliveryPolicy, ExecutionState, LastActivity, QuiescenceState,
-        SeatAttention, SeatDeliveryControl, SeatLifecycleState,
+        DeliveryGuardState, ExecutionState, LastActivity, QuiescenceState, SeatAttention,
+        SeatDeliveryControl, SeatLifecycleState,
     };
     RuntimeSeatView {
         project: hull_core::ProjectId::new(),
@@ -362,7 +362,6 @@ fn seat_view_with_route(route: ViewAvailability<Option<String>>) -> RuntimeSeatV
         last_activity: LastActivity::Unknown,
         usage: ViewAvailability::Unknown,
         delivery: SeatDeliveryControl {
-            desired_policy: ViewAvailability::Available(DeliveryPolicy::Automatic),
             effective_guard: DeliveryGuardState::Unknown,
             execution: ExecutionState::Unknown,
             quiescence: QuiescenceState::Unknown,
