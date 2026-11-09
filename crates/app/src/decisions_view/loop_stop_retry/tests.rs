@@ -19,7 +19,7 @@ fn rejected_run_retry_preserves_exact_request_and_unanswered_draft(cx: &mut gpui
         .enable_all()
         .build()
         .unwrap();
-    let (snapshot, _) = crate::decisions::tests::fixture();
+    let (snapshot, _) = crate::decisions::test_support::fixture();
     let decision = snapshot.request.id;
     let project = snapshot.request.scope.project();
     let data =

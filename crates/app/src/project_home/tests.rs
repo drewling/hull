@@ -3,7 +3,7 @@ use hull_core::{SeatUsage, UsageStatus};
 
 #[test]
 fn snoozed_decisions_are_removed_from_the_shared_needs_you_projection() {
-    let (first, _) = crate::decisions::tests::fixture();
+    let (first, _) = crate::decisions::test_support::fixture();
     let mut second = first.clone();
     second.request.id = hull_core::DecisionId::new();
     let first_id = first.request.id;
