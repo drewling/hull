@@ -93,7 +93,17 @@ async fn status_errors_are_mapped_without_exposing_response_body_or_key() {
         assert_eq!(*response_status, status_code);
         assert_eq!(*error_type, wire_error_type);
         let expected_failure_kind = expected.failure_kind();
-        assert_eq!(**source, expected);
+        assert_eq!(source.failure_kind(), expected_failure_kind);
+        assert_eq!(source.to_string(), expected.to_string());
+        if let ProviderError::RateLimited {
+            retry_after: expected_retry_after,
+        } = &expected
+        {
+            let ProviderError::RateLimited { retry_after } = source.as_ref() else {
+                panic!("rate-limit response must retain Retry-After");
+            };
+            assert_eq!(retry_after, expected_retry_after);
+        }
         assert_eq!(error.failure_kind(), expected_failure_kind);
         assert_redacted_provider_error(&error, wire_error_type);
     }
@@ -151,7 +161,7 @@ async fn openai_http_auth_rejection_preserves_status_without_exposing_response_b
             error_type: "authentication_error",
             source,
             ..
-        } if **source == ProviderError::Authentication
+        } if matches!(source.as_ref(), &ProviderError::Authentication)
     ));
     assert_eq!(error.failure_kind(), crate::FailureKind::Authentication);
     let rendered = format!("{error:?} {error}");
@@ -220,7 +230,7 @@ async fn cross_host_redirect_is_not_followed_or_forwarded_credentials_and_prompt
     let original_request = captured.recv().expect("captured original request");
     assert!(original_request.contains("x-api-key: test-key"));
     assert!(original_request.contains("private prompt marker"));
-    assert_eq!(error, ProviderError::Protocol);
+    assert!(matches!(error, ProviderError::Protocol));
     received.store(true, Ordering::Relaxed);
     target_server.join().expect("target fixture joined");
     assert!(

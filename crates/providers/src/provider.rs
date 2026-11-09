@@ -381,14 +381,6 @@ impl StdError for ProviderErrorSource {
     }
 }
 
-impl PartialEq for ProviderErrorSource {
-    fn eq(&self, _other: &Self) -> bool {
-        true
-    }
-}
-
-impl Eq for ProviderErrorSource {}
-
 impl ProviderError {
     /// Attach a typed cause while preserving the public provider failure class.
     #[must_use]
@@ -426,83 +418,7 @@ impl ProviderErrorClass {
             Self::Transient => FailureKind::Transient,
         }
     }
-
-    fn matches(self, error: &ProviderError) -> bool {
-        matches!(
-            (self, error),
-            (Self::Authentication, ProviderError::Authentication)
-                | (
-                    Self::CredentialStateUnavailable,
-                    ProviderError::CredentialStateUnavailable
-                )
-                | (
-                    Self::KeychainAccessDenied,
-                    ProviderError::KeychainAccessDenied
-                )
-                | (Self::InvalidRequest, ProviderError::InvalidRequest)
-                | (Self::Protocol, ProviderError::Protocol)
-                | (Self::Transient, ProviderError::Transient)
-        )
-    }
 }
-
-impl PartialEq for ProviderError {
-    fn eq(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Caused { class, .. }, Self::Caused { class: other, .. }) => class == other,
-            (Self::Caused { class, .. }, other) => class.matches(other),
-            (this, Self::Caused { class, .. }) => class.matches(this),
-            (Self::RateLimited { retry_after }, Self::RateLimited { retry_after: other }) => {
-                retry_after == other
-            }
-            (
-                Self::MaxTokens { max_output_tokens },
-                Self::MaxTokens {
-                    max_output_tokens: other,
-                },
-            ) => max_output_tokens == other,
-            (
-                Self::ProtocolDiagnostic { diagnostic, .. },
-                Self::ProtocolDiagnostic {
-                    diagnostic: other, ..
-                },
-            ) => {
-                diagnostic.http_status == other.http_status
-                    && diagnostic.error_type == other.error_type
-                    && diagnostic.event_type == other.event_type
-                    && diagnostic.block_type == other.block_type
-                    && diagnostic.delta_type == other.delta_type
-                    && diagnostic.event_types == other.event_types
-                    && diagnostic.open_tool_blocks == other.open_tool_blocks
-                    && diagnostic.stop_reason == other.stop_reason
-                    && diagnostic.stop_seen == other.stop_seen
-                    && diagnostic.anthropic_tool_use_start == other.anthropic_tool_use_start
-            }
-            (
-                Self::HttpResponse {
-                    status,
-                    error_type,
-                    message,
-                    source,
-                },
-                Self::HttpResponse {
-                    status: other_status,
-                    error_type: other_type,
-                    message: other_message,
-                    source: other_source,
-                },
-            ) => {
-                status == other_status
-                    && error_type == other_type
-                    && message == other_message
-                    && source == other_source
-            }
-            (this, other) => std::mem::discriminant(this) == std::mem::discriminant(other),
-        }
-    }
-}
-
-impl Eq for ProviderError {}
 
 impl fmt::Debug for ProviderError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
