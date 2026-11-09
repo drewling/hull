@@ -60,6 +60,30 @@ fn manager(store: Arc<MemoryStore>, token: Url) -> AnthropicOAuthSessionManager 
     manager
 }
 
+#[tokio::test]
+async fn session_expiry_reports_saved_tokens_without_refreshing() {
+    let store = Arc::new(MemoryStore::default());
+    let sessions = manager(Arc::clone(&store), Url::parse(TOKEN_URL).unwrap());
+    let reference = CredentialRef::from("anthropic-status-test");
+    let expiry = unix_now().saturating_add(600);
+    store
+        .save(
+            &reference,
+            &StoredTokens {
+                access_token: "synthetic-access".to_owned(),
+                refresh_token: "synthetic-refresh".to_owned(),
+                expires_at: expiry,
+                scopes: vec!["user:inference".to_owned()],
+            },
+        )
+        .unwrap();
+
+    assert_eq!(
+        sessions.session_expires_at(&reference).await.unwrap(),
+        Some(expiry)
+    );
+}
+
 async fn complete_with_callback(
     sessions: AnthropicOAuthSessionManager,
     attempt: AnthropicOAuthSignInAttempt,
@@ -317,6 +341,28 @@ async fn refresh_uses_oauth_beta_and_retains_unrotated_refresh_token() {
     let saved = store.load(&reference).unwrap().unwrap();
     assert_eq!(saved.access_token, "refreshed-access-test");
     assert_eq!(saved.refresh_token, "retained-refresh-test");
+}
+
+#[tokio::test]
+async fn sign_out_invalidates_a_pending_authorization_attempt() {
+    let store = Arc::new(MemoryStore::default());
+    let sessions = manager(Arc::clone(&store), Url::parse(TOKEN_URL).unwrap());
+    let reference = CredentialRef::from("anthropic-account-stale-flow");
+    let attempt = sessions.begin_sign_in(reference.clone()).await.unwrap();
+    sessions.sign_out(&reference).await.unwrap();
+    let query: HashMap<_, _> = attempt
+        .authorization_url()
+        .query_pairs()
+        .into_owned()
+        .collect();
+    let state = query.get("state").unwrap();
+
+    assert!(
+        complete_with_callback(sessions, attempt, &format!("code=unused&state={state}"))
+            .await
+            .is_err()
+    );
+    assert!(store.load(&reference).unwrap().is_none());
 }
 
 #[tokio::test]
