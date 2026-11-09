@@ -400,20 +400,18 @@ fn home_seat_status(seat: &crate::project_home::ProjectHomeSeat) -> AppSeatStatu
     crate::fixtures::app_seat_status_for_view(&seat.view)
 }
 
-fn seat_has_recorded_unconfirmed_run(seat: &crate::project_home::ProjectHomeSeat) -> bool {
-    matches!(
-        seat.view.current_run,
-        hull_core::ViewAvailability::Available(Some(_))
-    ) && seat.view.delivery.execution != hull_core::ExecutionState::Active
-}
-
 fn project_seat_activity_recorded_but_unconfirmed(
     model: &ProjectHomeModel,
     seats: &[crate::project_home::ProjectHomeSeat],
 ) -> bool {
     model.folder_issue.is_some()
         || model.recovery_issue.is_some()
-        || seats.iter().any(seat_has_recorded_unconfirmed_run)
+        || seats.iter().any(|seat| {
+            matches!(
+                seat.view.current_run,
+                hull_core::ViewAvailability::Available(Some(_))
+            ) && seat.view.delivery.execution != hull_core::ExecutionState::Active
+        })
 }
 
 fn seat_state_summary(working: usize, idle: usize, theme: &Theme) -> impl IntoElement {
