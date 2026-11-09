@@ -64,6 +64,17 @@ async fn work_completion_verifies_evidence_and_persists_user_acceptance() {
         .await
         .unwrap();
 
+    let foreign_project = ProjectId::new();
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project: foreign_project,
+            name: "Foreign evidence scope".into(),
+            root: Some(root.path().to_path_buf()),
+        })
+        .await
+        .unwrap();
+
     let relative = format!("{project}/work/result.txt");
     let path = artifacts.join(&relative);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -91,6 +102,75 @@ async fn work_completion_verifies_evidence_and_persists_user_acceptance() {
         runtime.submit(complete(vec![bad_hash])).await,
         Err(RuntimeError::ArtifactWrite)
     ));
+    let missing = ArtifactRef {
+        path: ProjectRelativePath::new(format!("{project}/work/missing.txt")).unwrap(),
+        content_hash: ContentHash::sha256(b"missing artifact"),
+        media_type: Some("text/plain".into()),
+    };
+    assert!(matches!(
+        runtime
+            .submit(RuntimeCommand::AttachWorkEvidence {
+                command_id: CommandId::new(),
+                project,
+                task,
+                item,
+                expected_work_revision: 1,
+                seat,
+                artifact: missing,
+            })
+            .await,
+        Err(RuntimeError::ArtifactWrite)
+    ));
+    assert!(
+        runtime
+            .submit(RuntimeCommand::AttachWorkEvidence {
+                command_id: CommandId::new(),
+                project,
+                task,
+                item,
+                expected_work_revision: 0,
+                seat,
+                artifact: artifact.clone(),
+            })
+            .await
+            .is_err(),
+        "stale evidence writes are rejected"
+    );
+    assert!(
+        runtime
+            .submit(RuntimeCommand::AttachWorkEvidence {
+                command_id: CommandId::new(),
+                project: foreign_project,
+                task,
+                item,
+                expected_work_revision: 1,
+                seat,
+                artifact: artifact.clone(),
+            })
+            .await
+            .is_err(),
+        "a foreign project cannot attach evidence to this task"
+    );
+    let foreign_artifact = ArtifactRef {
+        path: ProjectRelativePath::new(format!("{foreign_project}/work/foreign.txt")).unwrap(),
+        content_hash: ContentHash::sha256(b"foreign namespace"),
+        media_type: Some("text/plain".into()),
+    };
+    assert!(matches!(
+        runtime
+            .submit(RuntimeCommand::AttachWorkEvidence {
+                command_id: CommandId::new(),
+                project,
+                task,
+                item,
+                expected_work_revision: 1,
+                seat,
+                artifact: foreign_artifact,
+            })
+            .await,
+        Err(RuntimeError::ArtifactWrite)
+    ));
+    assert!(ProjectRelativePath::new(format!("{project}/../escape.txt")).is_err());
     #[cfg(unix)]
     {
         use std::os::unix::fs::symlink;
@@ -120,14 +200,9 @@ async fn work_completion_verifies_evidence_and_persists_user_acceptance() {
             Err(RuntimeError::ArtifactWrite)
         ));
     }
-    assert_eq!(
-        runtime
-            .work_snapshot(project, task, 8)
-            .await
-            .unwrap()
-            .revision,
-        1
-    );
+    let unchanged = runtime.work_snapshot(project, task, 8).await.unwrap();
+    assert_eq!(unchanged.revision, 1);
+    assert!(unchanged.evidence.is_empty());
 
     runtime
         .submit(complete(vec![artifact.clone()]))
