@@ -437,10 +437,6 @@ fn seat_state_summary(working: usize, idle: usize, theme: &Theme) -> impl IntoEl
         )
 }
 
-fn should_show_needs_you_empty_state(visible_row_count: usize, has_more: bool) -> bool {
-    visible_row_count == 0 && has_more
-}
-
 const PROJECT_HOME_NEEDS_YOU_PREVIEW_COUNT: usize = 5;
 
 fn needs_you_visible_count(row_count: usize, expanded: bool) -> usize {
@@ -494,7 +490,7 @@ fn project_home_sections(
     if let Some(needs_you) = needs_you {
         let visible_rows = model.visible_needs_you_rows().unwrap_or_default();
         let has_more = needs_you.next.is_some();
-        if should_show_needs_you_empty_state(visible_rows.len(), has_more) {
+        if visible_rows.is_empty() && has_more {
             let weak = shell.clone();
             let empty = div()
                 .flex()
@@ -801,10 +797,7 @@ fn project_cost_label_for(cost: &ProjectCostSummary) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        ProjectCostCoverage, ProjectCostSummary, project_cost_label_for,
-        should_show_needs_you_empty_state,
-    };
+    use super::{ProjectCostCoverage, ProjectCostSummary, project_cost_label_for};
 
     #[test]
     fn unpriced_project_usage_is_not_shown_as_zero_cost() {
@@ -824,12 +817,5 @@ mod tests {
         };
 
         assert_eq!(project_cost_label_for(&cost), "Cost $0.00");
-    }
-
-    #[test]
-    fn needs_you_empty_state_requires_an_additional_page() {
-        assert!(!should_show_needs_you_empty_state(0, false));
-        assert!(should_show_needs_you_empty_state(0, true));
-        assert!(!should_show_needs_you_empty_state(1, true));
     }
 }
