@@ -80,7 +80,6 @@ async fn attach_evidence(
             artifact,
         })
         .await
-        .map(|()| ())
 }
 
 #[tokio::test]
