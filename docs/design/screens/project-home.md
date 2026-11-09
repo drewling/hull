@@ -9,12 +9,11 @@ Words for a person, never the scheduler's. Say what is happening to their work a
 | Today (code) | Say instead |
 |---|---|
 | "Wake admission paused" (status word) | "Paused" |
-| "Recorded as running" (status word) | "Running" while confirmed. While only recorded: "Running (last seen {age} ago)". When the time is unknown: "Running (last seen time unavailable)", never an invented age. |
-| "New scheduled wakes are paused while Hull retries startup recovery." | "Hull is getting this project ready. Scheduled work is paused while Hull retries." (no promise of when it resumes) |
+| "Recorded as running" (status word) | "Running"; add "(last seen {age} ago)" when the status is only recorded and a timestamp is available. |
+| "New scheduled wakes are paused while Hull retries startup recovery." | "Hull is getting this project ready. Scheduled work is paused while Hull retries." |
 | "New scheduled wakes are paused while this project is unavailable." | "This project is unavailable. Scheduled work is on hold." |
 | "Project recovery is paused while Hull retries startup recovery." | "Hull is still getting this project ready." |
 | "Could not finish recovery. Try again." | "Couldn't get this project ready. Try again." |
-| "Seat activity is recorded. Live status is unconfirmed." | "Live status is unconfirmed." (once, per the header rule) |
 | "1 seat recorded as running" | the seat name, per Seat identity |
 
 Show at most one project-level notice line under the header, and drop it when the project is fine. The detailed reason stays in the tooltip of the status word, still in plain words.
