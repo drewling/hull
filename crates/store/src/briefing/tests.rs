@@ -4,15 +4,6 @@ use hull_core::{
     ProjectRelativePath, QueueItemCloseReason, QueueItemId, Scope, SeatId, TaskId,
 };
 
-fn ensure_test_seat(store: &Store, project: ProjectId, seat: SeatId) {
-    let snapshot = store.seat_view_snapshot(project, 500).unwrap();
-    if !snapshot.seats.iter().any(|record| record.seat == seat) {
-        store
-            .create_seat(CommandId::new(), project, seat, "Briefing seat", "Worker")
-            .unwrap();
-    }
-}
-
 #[test]
 fn oversized_event_returns_newest_first_folded_prefix_and_explicit_incomplete_scope() {
     let directory = tempfile::tempdir().unwrap();
@@ -28,7 +19,15 @@ fn oversized_event_returns_newest_first_folded_prefix_and_explicit_incomplete_sc
     }
 
     let owner = SeatId::new();
-    ensure_test_seat(&store, blocked_project, owner);
+    store
+        .create_seat(
+            CommandId::new(),
+            blocked_project,
+            owner,
+            "Briefing seat",
+            "Worker",
+        )
+        .unwrap();
     let (completed_task, completed_item) = create_work(&store, blocked_project, owner);
     let (newer_completed_task, newer_completed_item) = create_work(&store, blocked_project, owner);
     let interval = AwayIntervalId::new();
