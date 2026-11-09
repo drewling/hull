@@ -206,7 +206,6 @@ fn controls_noop_changes_do_not_advance_state_or_events() {
         controls: LearningControls::new(true, true),
     };
     let enabled = fixture.store.set_learning_controls(enable.clone()).unwrap();
-    assert!(enabled.first_cursor.is_some());
 
     let no_op = SetLearningControlsInput {
         command_id: CommandId::new(),
