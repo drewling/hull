@@ -318,7 +318,6 @@ fn project_seat_view(
         project,
         seat,
         pod: ViewAvailability::Unsupported,
-        generation: ViewAvailability::Unsupported,
         display_name,
         lifecycle,
         attention,

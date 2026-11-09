@@ -140,7 +140,6 @@ mod tests {
             project,
             seat: hull_core::SeatId::new(),
             pod: ViewAvailability::Unknown,
-            generation: ViewAvailability::Unknown,
             display_name: "Launch Seat".to_owned(),
             lifecycle: ViewAvailability::Unknown,
             attention: hull_core::SeatAttention::None,
