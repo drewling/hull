@@ -450,10 +450,6 @@ struct RuntimeInner {
     wake_before_admission_hook: Mutex<Option<WakeBeforeAdmissionHook>>,
     #[cfg(test)]
     cli_task_created_hook: Mutex<Option<CliTaskCreatedHook>>,
-    #[cfg(test)]
-    cancel_after_provider_stop_hook: Mutex<Option<RuntimeTestGate>>,
-    #[cfg(test)]
-    generation_after_provider_stop_hook: Mutex<Option<RuntimeTestGate>>,
 }
 
 impl RuntimeInner {
@@ -465,12 +461,6 @@ impl RuntimeInner {
         }
     }
 }
-
-#[cfg(test)]
-type RuntimeTestGate = (
-    tokio::sync::oneshot::Sender<()>,
-    tokio::sync::oneshot::Receiver<()>,
-);
 
 #[cfg(test)]
 type WakeBeforeAdmissionHook =
@@ -942,20 +932,11 @@ impl Runtime {
         T: Send + 'static,
         F: FnOnce(Store) -> Result<T, StoreError> + Send + 'static,
     {
-        self.store_call_with_runtime_error(move |store| {
-            operation(store).map_err(RuntimeError::Store)
-        })
-        .await
-    }
-
-    async fn store_call_with_runtime_error<T, F>(&self, operation: F) -> Result<T, RuntimeError>
-    where
-        T: Send + 'static,
-        F: FnOnce(Store) -> Result<T, RuntimeError> + Send + 'static,
-    {
         self.inner
             .store_workers
-            .call(self.inner.store.clone(), operation)
+            .call(self.inner.store.clone(), move |store| {
+                operation(store).map_err(RuntimeError::Store)
+            })
             .await
     }
 
