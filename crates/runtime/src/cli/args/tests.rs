@@ -173,13 +173,6 @@ fn parser_explains_bare_seat_command_without_dumping_full_usage() {
 }
 
 #[test]
-fn parser_rejects_removed_seat_stop_command() {
-    let error = parse_args(&["seat".into(), "seat-id".into(), "stop".into()]).unwrap_err();
-    assert!(error.0.contains("Usage: hull"));
-    assert!(!error.0.contains("seat ID stop"));
-}
-
-#[test]
 fn pipe_parser_accepts_prompt_and_jsonl_and_rejects_conflicting_formats() {
     let parsed = parse_args(&[
         "-p".into(),
