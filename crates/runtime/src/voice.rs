@@ -3,8 +3,8 @@
 use std::{future::Future, path::Path, sync::Arc, time::Duration};
 
 use hull_core::{
-    AudioDisclosure, PcmChunk, PcmFormat, TranscribeError, Transcriber, TranscriptionRequest,
-    VoiceCancellation, VoiceLimits, VoiceSession, VoiceSessionId, VoiceTarget, VoiceUpdate,
+    AudioDisclosure, PcmChunk, PcmFormat, TranscribeError, TranscriptionRequest, VoiceCancellation,
+    VoiceLimits, VoiceSession, VoiceSessionId, VoiceTarget, VoiceUpdate,
 };
 use hull_voice::{CaptureOptions, CaptureSession, ParakeetModelFiles, ParakeetTranscriber};
 use thiserror::Error;
