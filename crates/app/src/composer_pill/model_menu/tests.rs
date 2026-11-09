@@ -119,7 +119,6 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
             editor_disabled: false,
             progress: None,
             sending: false,
-            model_picker_enabled: true,
             theme: Theme::for_appearance(WindowAppearance::Light, false),
             schedule_focus: focus.clone(),
             routine_focus: focus.clone(),
