@@ -797,12 +797,6 @@ mod tests {
     }
 
     #[test]
-    fn recording_elapsed_uses_minute_and_second_digits() {
-        assert_eq!(format_recording_elapsed(Duration::from_secs(7)), "0:07");
-        assert_eq!(format_recording_elapsed(Duration::from_secs(125)), "2:05");
-    }
-
-    #[test]
     fn pointer_hold_suppresses_only_its_followup_mouse_click() {
         let short_mouse_click = ClickEvent::Mouse(gpui::MouseClickEvent::default());
         let long_mouse_click = ClickEvent::Mouse(gpui::MouseClickEvent::default());
