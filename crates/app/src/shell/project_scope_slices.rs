@@ -7,10 +7,6 @@ pub(super) fn project_scope_slices(
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
 ) -> Option<gpui::AnyElement> {
-    if scope.slice().is_some() {
-        return None;
-    }
-
     let model = model.filter(|model| model.project == scope.project())?;
     let ProjectHomeSection::Ready(snapshot) = &model.mission_tree else {
         return None;
