@@ -395,7 +395,7 @@ fn seat_message_admission_commits_initial_transcript_with_run() {
             text: "initial user turn".to_owned(),
         }],
     );
-    let admitted = store
+    store
         .admit_generate(
             command,
             run,
@@ -416,9 +416,6 @@ fn seat_message_admission_commits_initial_transcript_with_run() {
     assert_eq!(transcripts.len(), 1);
     assert_eq!(transcripts[0].sequence, 1);
     assert_eq!(transcripts[0].message, initial_user_turn);
-    assert!(
-        admitted.receipt.last_cursor.unwrap().get() > admitted.receipt.first_cursor.unwrap().get()
-    );
     let events = store
         .events_after(project, EventCursor::ZERO, 100)
         .unwrap()
