@@ -22,9 +22,6 @@ pub(super) struct BriefingProjection {
     blocked: BTreeMap<(TaskId, hull_core::QueueItemId), Candidate>,
     decisions: BTreeMap<DecisionId, Candidate>,
     terminal: BTreeMap<EventCursor, Candidate>,
-    task_titles: BTreeMap<TaskId, String>,
-    work_intents: BTreeMap<TaskId, String>,
-    work_outcomes: BTreeMap<(TaskId, hull_core::QueueItemId), String>,
 }
 
 impl BriefingProjection {
@@ -34,9 +31,6 @@ impl BriefingProjection {
             blocked: BTreeMap::new(),
             decisions: BTreeMap::new(),
             terminal: BTreeMap::new(),
-            task_titles: BTreeMap::new(),
-            work_intents: BTreeMap::new(),
-            work_outcomes: BTreeMap::new(),
         }
     }
 
@@ -56,18 +50,6 @@ impl BriefingProjection {
         let event_cursor = envelope.cursor;
         let event = envelope.event.clone();
         match &event {
-            DomainEvent::TaskCreated { task, title } => {
-                self.task_titles.insert(*task, briefing_text(title));
-            }
-            DomainEvent::WorkIntentRecorded { task, outcome, .. } => {
-                self.work_intents.insert(*task, briefing_text(outcome));
-            }
-            DomainEvent::WorkOutcomeDeclared {
-                task, item, result, ..
-            } => {
-                self.work_outcomes
-                    .insert((*task, *item), briefing_text(result));
-            }
             DomainEvent::QueueItemClosed {
                 task,
                 item: queue_item,
@@ -76,6 +58,8 @@ impl BriefingProjection {
             } => {
                 let refs =
                     load_work_evidence(transaction, project, *task, *queue_item, envelope.cursor)?;
+                let (title, intent, outcome) =
+                    work_briefing_context(transaction, project, *task, *queue_item)?;
                 let mut item = candidate(
                     envelope,
                     BriefingKind::WorkCompleted,
@@ -84,9 +68,9 @@ impl BriefingProjection {
                     None,
                     refs,
                 );
-                item.summary = self.task_titles.get(task).cloned();
-                item.detail = self.work_outcomes.remove(&(*task, *queue_item));
-                item.reason = self.work_intents.get(task).cloned();
+                item.summary = title.as_deref().map(briefing_text);
+                item.detail = outcome.as_deref().map(briefing_text);
+                item.reason = intent.as_deref().map(briefing_text);
                 self.push_terminal(item);
                 self.blocked.remove(&(*task, *queue_item));
             }
@@ -103,7 +87,9 @@ impl BriefingProjection {
                     None,
                     Vec::new(),
                 );
-                blocked.summary = self.task_titles.get(task).cloned();
+                blocked.summary = task_title(transaction, project, *task)?
+                    .as_deref()
+                    .map(briefing_text);
                 blocked.reason = Some(briefing_text(reason));
                 self.blocked.insert((*task, *item), blocked);
             }
@@ -188,8 +174,11 @@ impl BriefingProjection {
                     .optional()?;
                 let task_id = task.as_deref().map(parse_task).transpose()?;
                 let summary = task_id
-                    .as_ref()
-                    .and_then(|task| self.task_titles.get(task).cloned());
+                    .map(|task| task_title(transaction, project, task))
+                    .transpose()?
+                    .flatten()
+                    .as_deref()
+                    .map(briefing_text);
                 let mut activity = candidate(envelope, kind, task_id, None, Some(*run), Vec::new());
                 activity.summary = summary;
                 self.push_terminal(activity);
@@ -217,6 +206,42 @@ impl BriefingProjection {
         }
         self.terminal.insert(cursor, candidate);
     }
+}
+
+fn task_title(
+    transaction: &rusqlite::Transaction<'_>,
+    project: hull_core::ProjectId,
+    task: TaskId,
+) -> Result<Option<String>, StoreError> {
+    transaction
+        .query_row(
+            "SELECT title FROM tasks WHERE id=?1 AND project_id=?2",
+            params![task.to_string(), project.to_string()],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(StoreError::from)
+}
+
+fn work_briefing_context(
+    transaction: &rusqlite::Transaction<'_>,
+    project: hull_core::ProjectId,
+    task: TaskId,
+    item: hull_core::QueueItemId,
+) -> Result<(Option<String>, Option<String>, Option<String>), StoreError> {
+    transaction
+        .query_row(
+            "SELECT t.title,i.outcome,o.result
+             FROM tasks t
+             LEFT JOIN work_intents i ON i.task_id=t.id
+             LEFT JOIN work_outcomes o ON o.task_id=t.id AND o.source_item_id=?2
+             WHERE t.id=?1 AND t.project_id=?3",
+            params![task.to_string(), item.to_string(), project.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()
+        .map(Option::unwrap_or_default)
+        .map_err(StoreError::from)
 }
 
 fn answer_detail(
