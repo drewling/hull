@@ -693,12 +693,67 @@ impl Runtime {
             | RuntimeCommand::AcceptWork { .. }) => {
                 self.submit_workflow_command(command).await.map(|_| ())
             }
-            command @ RuntimeCommand::Generate { .. } => {
-                self.submit_generate(command).await.map(|_| ())
-            }
-            command @ RuntimeCommand::GenerateRoutes { .. } => {
-                self.submit_generate_routes(command).await.map(|_| ())
-            }
+            RuntimeCommand::Generate {
+                command_id,
+                run,
+                attempt,
+                task,
+                scope,
+                owner,
+                route,
+                route_source,
+                messages,
+                max_output_tokens,
+                effort,
+            } => self
+                .generate(
+                    command_id,
+                    run,
+                    attempt,
+                    task,
+                    scope,
+                    owner,
+                    route,
+                    route_source,
+                    messages,
+                    max_output_tokens,
+                    effort,
+                    false,
+                    None,
+                    None,
+                    ToolDispatchMode::Enabled,
+                    None,
+                    None,
+                    false,
+                    None,
+                    false,
+                )
+                .await
+                .map(|_| ()),
+            RuntimeCommand::GenerateRoutes {
+                command_id,
+                run,
+                task,
+                scope,
+                owner,
+                routes,
+                route_source,
+                messages,
+                max_output_tokens,
+            } => self
+                .generate_routes(
+                    command_id,
+                    run,
+                    task,
+                    scope,
+                    owner,
+                    routes,
+                    route_source,
+                    messages,
+                    max_output_tokens,
+                )
+                .await
+                .map(|_| ()),
             RuntimeCommand::RetryInterrupted {
                 command_id,
                 project,
