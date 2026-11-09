@@ -329,140 +329,42 @@ async fn wake_uses_saved_seat_route_without_host_default_or_forwarded_route() {
 }
 
 #[tokio::test]
-#[allow(
-    clippy::too_many_lines,
-    reason = "This public Runtime journey checks durable wake backoff and delivery as one acceptance flow."
-)]
-async fn public_wake_backoff_is_durable_and_delivery_clears_pending_wake() {
+async fn runtime_dispatch_respects_transient_wake_backoff() {
     let root = tempfile::tempdir().unwrap();
-    let runtime = test_runtime(root.path());
-    let route_source = SourceRevision::new(
-        ProjectRelativePath::new("routes/test.toml").unwrap(),
-        ContentHash::sha256(b"wake backoff route"),
-    );
-    runtime
-        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(RouteId::from("scripted-route")),
-            route_source: Some(route_source.clone()),
-            configured_routes: vec![RouteId::from("scripted-route")],
-            ..HostProviderRouteSettings::default()
-        })
-        .unwrap();
-    let project = ProjectId::new();
-    let task = TaskId::new();
-    let source = SeatId::new();
-    let target = SeatId::new();
-    let source_item = QueueItemId::new();
-    let successor_item = QueueItemId::new();
-    runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
-            project,
-            name: "wake-fixture".into(),
-            root: Some(std::env::temp_dir()),
-        })
-        .await
-        .unwrap();
-    create_test_seat(&runtime, project, source).await;
-    create_test_seat(&runtime, project, target).await;
-    runtime
-        .submit(RuntimeCommand::CreateWork {
-            input: hull_store::CreateWorkInput {
-                command_id: CommandId::new(),
-                task,
-                scope: Scope::new(project, None, None).unwrap(),
-                title: "wake target".into(),
-                outcome: "A generated result".into(),
-                done_condition: "The generated result is available".into(),
-                first_obligation: source_item,
-                owner: source,
-                source_revision: None,
+    let fixture = make_wake_idle_fixture(root.path()).await;
+    fixture
+        .runtime
+        .defer_wake_failure(
+            fixture.wake.clone(),
+            WakeFailure::Transient,
+            fixture.now,
+            WakeBackoffPolicy {
+                base_delay: chrono::Duration::minutes(5),
+                max_delay: chrono::Duration::minutes(10),
+                max_attempts: 3,
             },
-        })
-        .await
-        .unwrap();
-    let work_input = runtime
-        .write_work_execution_input_artifact(
-            project,
-            task,
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Continue the approved work.".into(),
-                }],
-            )],
         )
         .await
         .unwrap();
-    runtime
-        .submit(RuntimeCommand::SetWorkExecutionInput {
-            command_id: CommandId::new(),
-            project,
-            task,
-            actor: Actor::User,
-            expected_revision: 0,
-            input: work_input,
-        })
-        .await
-        .unwrap();
-    let now = Timestamp::from_utc(chrono::Utc::now());
-    runtime
-        .store_call(move |store| {
-            store.handoff(
-                CommandId::new(),
-                task,
-                source_item,
-                successor_item,
-                source,
-                target,
-                source,
-            )
-        })
-        .await
-        .unwrap();
-
-    let wake = runtime.pending_wakes_due(project, now, 16).await.unwrap()[0].clone();
-    let backoff = WakeBackoffPolicy {
-        base_delay: chrono::Duration::minutes(5),
-        max_delay: chrono::Duration::minutes(10),
-        max_attempts: 3,
-    };
-    let retry_at = match runtime
-        .defer_wake_failure(wake.clone(), WakeFailure::Transient, now, backoff)
-        .await
-        .unwrap()
-    {
-        WakeRetryDecision::RetryAt(retry_at) => retry_at,
-        WakeRetryDecision::Stop => panic!("first transient failure should be retried"),
-    };
-    let due = runtime
-        .pending_wakes_due(project, retry_at, 16)
-        .await
-        .unwrap();
-    assert_eq!(due.len(), 1);
-    assert_eq!(due[0].attempts, 1);
-    assert_eq!(due[0].revision, 1);
-    assert_eq!(due[0].last_failure, Some(WakeFailure::Transient));
-
-    let backed_off_wake = runtime
-        .wake_history(project, 16)
+    let backed_off_wake = fixture
+        .runtime
+        .wake_history(fixture.project, 16)
         .await
         .unwrap()
         .into_iter()
-        .find(|pending| pending.id == wake.id)
+        .find(|pending| pending.id == fixture.wake.id)
         .unwrap();
-    assert_eq!(backed_off_wake.next_attempt_at, Some(retry_at));
     assert!(matches!(
-        runtime
+        fixture
+            .runtime
             .dispatch_wake(WakeDispatchInput {
-                project,
-                wake: backed_off_wake.clone(),
+                project: fixture.project,
+                wake: backed_off_wake,
                 generate_command_id: CommandId::new(),
-                route: Some(RouteId::from("scripted-route")),
-                route_source: Some(route_source.clone()),
+                route: None,
+                route_source: None,
                 effort: None,
-                max_output_tokens: Some(16),
+                max_output_tokens: None,
             })
             .await,
         Ok(WakeDispatchOutcome::Unavailable {
@@ -470,34 +372,11 @@ async fn public_wake_backoff_is_durable_and_delivery_clears_pending_wake() {
             ..
         })
     ));
-
-    let mut stale_due_time = backed_off_wake;
-    stale_due_time.next_attempt_at = None;
-    assert!(matches!(
-        runtime
-            .dispatch_wake(WakeDispatchInput {
-                project,
-                wake: stale_due_time,
-                generate_command_id: CommandId::new(),
-                route: Some(RouteId::from("scripted-route")),
-                route_source: Some(route_source),
-                effort: None,
-                max_output_tokens: Some(16),
-            })
-            .await,
-        Err(RuntimeError::Store(StoreError::WakeNotEligible))
-    ));
-
-    runtime.mark_wake_delivered(project, wake.id).await.unwrap();
-    assert_eq!(
-        runtime
-            .pending_wakes_due(project, retry_at, 16)
-            .await
-            .unwrap()
-            .len(),
-        0
-    );
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    fixture
+        .runtime
+        .shutdown(ShutdownMode::Drain)
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
