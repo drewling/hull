@@ -140,7 +140,6 @@ pub use provider_usage::{ProviderUsageSnapshot, ProviderUsageWindow};
 pub(crate) use provider_usage::{merge_usage, usage_counts_overflow};
 pub use routine_scheduler_task::SchedulerClock;
 pub use routines::AuthoredRoutineInput;
-pub use routines::RoutineNextRunPreview;
 pub use runtime_command::RuntimeCommand;
 pub use runtime_error::{ContextSourceCause, RuntimeError};
 pub(crate) use runtime_lifecycle::RuntimeOperationGuard;
