@@ -441,6 +441,53 @@ fn late_stream_completion_after_send_error_preserves_newer_draft_and_sets_unread
 }
 
 #[gpui::test]
+fn stream_sequence_gaps_reconcile_and_stale_deltas_are_ignored(test_cx: &mut gpui::TestAppContext) {
+    test_cx.update(gpui_kit::init);
+    let (_root, _executor, controller) = test_controller();
+    let command = CommandId::new();
+    let (host, window) = test_cx.add_window_view(|window, cx| {
+        let view = cx.new(|cx| HullConversationView::new(controller, window, cx));
+        ConversationHost { view }
+    });
+
+    window.update(|_, cx| {
+        let entity = host.read(cx).view.clone();
+        entity.update(cx, |view, cx| {
+            view.history_load = HistoryLoad::Ready;
+            view.streaming_command = Some(command);
+            view.stream_generation = 2;
+            view.stream_sequence = 1;
+            view.streaming_text = "first".to_owned();
+            view.turns.push(pending_turn(command));
+            view.list.splice(0..0, 1);
+            let text_delta = |sequence: u64, text: &str| HostConversationStreamEvent {
+                command_id: command,
+                sequence,
+                update: hull_runtime::HostConversationStreamUpdate::TextDelta(text.to_owned()),
+            };
+
+            let stale = view.apply_stream_event(command, 1, text_delta(2, "stale"), cx);
+            assert!(matches!(stale, StreamDisposition::Continue));
+
+            let duplicate = view.apply_stream_event(command, 2, text_delta(1, "duplicate"), cx);
+            assert!(matches!(duplicate, StreamDisposition::Continue));
+            assert_eq!(view.stream_sequence, 1);
+            assert_eq!(view.streaming_text, "first");
+
+            let gap = view.apply_stream_event(command, 2, text_delta(3, "gap"), cx);
+            assert!(matches!(gap, StreamDisposition::Reconcile));
+            assert_eq!(view.stream_reconciling, Some(command));
+            assert!(view.streaming_text.is_empty());
+
+            let after_gap = view.apply_stream_event(command, 2, text_delta(4, "after gap"), cx);
+            assert!(matches!(after_gap, StreamDisposition::Continue));
+            assert_eq!(view.stream_sequence, 1);
+            assert!(view.streaming_text.is_empty());
+        });
+    });
+}
+
+#[gpui::test]
 fn missing_send_row_does_not_unlock_without_durable_recovery(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(gpui_kit::init);
     let (_root, _executor, controller) = test_controller();
