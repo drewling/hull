@@ -412,7 +412,8 @@ pub(super) async fn message_for_send(
     project: ProjectId,
     text: &str,
 ) -> Result<Message, CliError> {
-    if !text.trim_start().starts_with('/') {
+    let trimmed_text = text.trim_start();
+    if !trimmed_text.starts_with('/') {
         return Ok(Message::new(
             MessageId::new(),
             Role::User,
@@ -435,7 +436,9 @@ pub(super) async fn message_for_send(
         }
         Ok(None) => return Err(CliError("slash command could not be parsed".to_owned())),
         Err(crate::commands::CommandError::NotFound) => {
-            if let Some(name) = requested_command_name(text)
+            if let Some(name) = trimmed_text
+                .strip_prefix('/')
+                .and_then(|command| command.split_whitespace().next())
                 && let Some(diagnostic) = matching_command_diagnostic(&registry, name, None)
             {
                 return Err(command_diagnostic_error(name, diagnostic));
@@ -471,13 +474,6 @@ pub(super) async fn message_for_send(
             },
         ],
     ))
-}
-
-fn requested_command_name(text: &str) -> Option<&str> {
-    text.trim_start()
-        .strip_prefix('/')?
-        .split_whitespace()
-        .next()
 }
 
 fn matching_command_diagnostic<'a>(

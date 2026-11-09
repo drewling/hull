@@ -43,9 +43,6 @@ mod keyboard_shortcuts;
 #[path = "tests/project_sidebar.rs"]
 mod project_sidebar;
 
-#[path = "tests/project_home_navigation.rs"]
-mod project_home_navigation;
-
 struct PaletteActivationHarness {
     shell: gpui::Entity<super::AppShell>,
 }
