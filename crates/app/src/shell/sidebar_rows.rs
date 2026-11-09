@@ -390,7 +390,12 @@ pub(super) fn truncate_seat_name(name: &str, max_chars: usize) -> String {
     }
 
     let visible_chars = max_chars - 1;
-    if seat_name_has_id_suffix(name) {
+    let id_suffix = name.rsplit(['-', '_']).next().unwrap_or(name);
+    let has_id_suffix = !id_suffix.is_empty()
+        && id_suffix
+            .chars()
+            .all(|character| character.is_ascii_digit());
+    if has_id_suffix {
         let prefix_chars = visible_chars.div_ceil(2);
         let suffix_chars = visible_chars - prefix_chars;
         let prefix = chars[..prefix_chars].iter().collect::<String>();
@@ -402,11 +407,6 @@ pub(super) fn truncate_seat_name(name: &str, max_chars: usize) -> String {
         let prefix = chars[..visible_chars].iter().collect::<String>();
         format!("{prefix}…")
     }
-}
-
-pub(super) fn seat_name_has_id_suffix(name: &str) -> bool {
-    let suffix = name.rsplit(['-', '_']).next().unwrap_or(name);
-    !suffix.is_empty() && suffix.chars().all(|character| character.is_ascii_digit())
 }
 
 pub(super) fn seat_accessibility_label(
