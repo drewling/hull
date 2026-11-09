@@ -12,20 +12,6 @@ fn assert_file_contents(path: &std::path::Path, expected: &str) {
     assert_eq!(fs::read_to_string(path).unwrap(), expected);
 }
 
-fn assert_undo_paths(undo: &crate::ProjectUndoResult, expected: &[&str]) {
-    assert_eq!(
-        undo.restored_paths.len(),
-        expected.len(),
-        "undo result: {undo:?}"
-    );
-    for path in expected {
-        assert!(
-            undo.restored_paths
-                .contains(&ProjectRelativePath::new(*path).unwrap())
-        );
-    }
-}
-
 struct UndoAvailabilityProvider {
     calls: Arc<AtomicUsize>,
     observed_outcome: Arc<Mutex<Option<ToolOutcome>>>,
@@ -698,10 +684,13 @@ async fn public_project_apply_patch_dispatch_installs_validated_files_and_undo_r
     .await
     .unwrap();
     let undo: crate::ProjectUndoResult = serde_json::from_value(undo).unwrap();
-    assert_undo_paths(
-        &undo,
-        &["created.txt", "second.txt", "large.txt", "updated.txt"],
-    );
+    assert_eq!(undo.restored_paths.len(), 4, "undo result: {undo:?}");
+    for path in ["created.txt", "second.txt", "large.txt", "updated.txt"] {
+        assert!(
+            undo.restored_paths
+                .contains(&ProjectRelativePath::new(path).unwrap())
+        );
+    }
     assert_eq!(undo.seat, seat);
     assert!(!project_root.join("created.txt").exists());
     assert!(!project_root.join("second.txt").exists());
