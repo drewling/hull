@@ -11,7 +11,7 @@ Follow [mission PROGRESS](PROGRESS.md): Slice 14 is first, then open V1 acceptan
 ## Open nits
 
 - Hull mark is still missing from some empty states, splash and sign-in callback; add it when those surfaces are next touched, with a screenshot. Owner: ui-impl, UI.
-- Remove the empty top gutter from captured Hull windows. Follow-up to `77c972fd2`. Owner: ui-impl, UI.
+- Remove the empty top gutter from captured Hull windows. Follow-up to `77c972fd2`. A fresh shared-dev `workbench.scn` capture on 2026-11-08 reproduces a blank top strip. The shell unconditionally renders a 28-point titlebar, with an empty right side when no seat is selected; HullConversation also has no selected-seat header. This is a plausible source, not a confirmed cause: the capture shows the no-project route, not HullConversation. Verify the actual chat route in shared dev before changing the titlebar or native window setup. Owner: ui-impl, UI.
 - Hull chat: align example chevrons, capture hover/focus, and add inline Settings recovery for no-provider errors. Existing empty/failed-state review is not proof of a real reply. Owner: core-impl-3, UI.
 - Shortcuts #672: native-window confirmation of click-away cancellation remains pending; the rendered GPUI regression covers the pointer path. Owner: ui-impl-2, UI.
 - Consider an optional chevron on the Learned evidence Show all control (#846). Owner: ui-impl-2, UI.

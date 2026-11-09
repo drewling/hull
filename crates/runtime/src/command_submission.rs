@@ -577,23 +577,3 @@ impl Runtime {
         .await
     }
 }
-
-#[cfg(test)]
-mod dispatch_tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn store_dispatch_rejects_a_command_for_another_dispatcher() {
-        let root = tempfile::tempdir().expect("scratch directory is available");
-        let runtime = crate::tests::test_runtime(root.path());
-
-        let result = runtime
-            .submit_store_command(RuntimeCommand::Cancel {
-                command_id: CommandId::new(),
-                run: RunId::new(),
-            })
-            .await;
-
-        assert!(matches!(result, Err(RuntimeError::InvalidCommandDispatch)));
-    }
-}

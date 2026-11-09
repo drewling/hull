@@ -24,8 +24,8 @@ use gpui_component::{
 };
 use hull_core::CommandId;
 use hull_runtime::{
-    HostConversationStreamEvent, HostConversationStreamUpdate, HostConversationSubmission,
-    HostConversationTurn, HostConversationTurnRecovery, HostConversationTurnState,
+    HostConversationStreamEvent, HostConversationStreamUpdate, HostConversationTurn,
+    HostConversationTurnRecovery, HostConversationTurnState,
     commands::{CommandDiagnostic, CommandEntry, CommandKind},
 };
 use tokio_util::sync::CancellationToken;
@@ -157,7 +157,6 @@ pub(crate) struct HullConversationView {
     stop_failure_for: Option<CommandId>,
     streaming_command: Option<CommandId>,
     streaming_text: String,
-    stream_sequence: u64,
     partial_text: HashMap<CommandId, String>,
     local_errors: HashMap<CommandId, String>,
     stream_unavailable: HashSet<CommandId>,
@@ -258,7 +257,6 @@ impl HullConversationView {
             stop_failure_for: None,
             streaming_command: None,
             streaming_text: String::new(),
-            stream_sequence: 0,
             partial_text: HashMap::new(),
             local_errors: HashMap::new(),
             stream_unavailable: HashSet::new(),
@@ -635,7 +633,6 @@ impl HullConversationView {
             state.set_response_active(true);
         }
         self.streaming_text.clear();
-        self.stream_sequence = 0;
         self.stream_generation = self.stream_generation.wrapping_add(1);
         let generation = self.stream_generation;
         self.stream_reconciling = None;

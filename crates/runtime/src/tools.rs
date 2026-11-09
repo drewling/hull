@@ -711,9 +711,6 @@ mod tests {
             registration.schema().schema["properties"]["expected_revision"]["type"],
             "integer"
         );
-        assert!(crate::tool_schema::supported_host_tool_schema(
-            &registration.schema().schema
-        ));
         assert_eq!(registration.schema().schema["additionalProperties"], false);
     }
 

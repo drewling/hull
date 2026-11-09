@@ -4,12 +4,11 @@ use tokio::sync::broadcast;
 
 use super::Runtime;
 
-/// A non-durable host-conversation update. `command_id` scopes updates to one admitted turn and
-/// `sequence` orders deltas before the terminal reconciliation event.
+/// A non-durable host-conversation update scoped to one admitted turn. Tokio broadcasts preserve
+/// send order; lagged receivers reconcile from durable history.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HostConversationStreamEvent {
     pub command_id: CommandId,
-    pub sequence: u64,
     pub update: HostConversationStreamUpdate,
 }
 
@@ -40,18 +39,12 @@ impl Runtime {
     pub(super) fn publish_host_conversation_update(
         &self,
         command_id: CommandId,
-        sequence: &mut u64,
         update: HostConversationStreamUpdate,
     ) {
-        *sequence = sequence.saturating_add(1);
         // No receiver is normal before a caller subscribes or after it disconnects.
         let _ = self
             .inner
             .host_conversation_provisional
-            .send(HostConversationStreamEvent {
-                command_id,
-                sequence: *sequence,
-                update,
-            });
+            .send(HostConversationStreamEvent { command_id, update });
     }
 }

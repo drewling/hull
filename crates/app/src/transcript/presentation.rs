@@ -126,8 +126,11 @@ impl TranscriptView {
             return self.render_no_run_content(theme, cx);
         }
         if self.rows.is_empty() {
-            if self.initial_load_is_active() {
-                return self.render_initial_loading_content(theme, cx);
+            if self.provisional_text.is_empty()
+                && (self.history_load_state == TranscriptHistoryLoadState::Loading
+                    || self.current_page_state() == TranscriptPageLoadState::LoadingFirstPage)
+            {
+                return Self::render_initial_loading_content(theme);
             }
             if self.run_waiting() {
                 return Self::render_run_waiting(theme);
@@ -151,7 +154,7 @@ impl TranscriptView {
 
     fn render_no_run_content(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         if self.history_load_state == TranscriptHistoryLoadState::Loading {
-            return self.render_initial_loading_content(theme, cx);
+            return Self::render_initial_loading_content(theme);
         }
         if self.run.is_none() {
             if self.error.is_none() {
@@ -222,7 +225,7 @@ impl TranscriptView {
             )
     }
 
-    fn render_initial_loading_content(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_initial_loading_content(theme: &Theme) -> gpui::Div {
         let mut content = div()
             .flex_1()
             .w_full()
@@ -231,34 +234,10 @@ impl TranscriptView {
             .gap(px(crate::theme::spacing::LG))
             .px(px(crate::theme::spacing::MD))
             .py(px(crate::theme::spacing::LG));
-        if self.slow_load_state == SlowLoadState::Visible {
-            content = content.child(
-                gpui_component::h_flex()
-                    .id("transcript-slow-load-status")
-                    .debug_selector(|| "transcript-slow-load-status".into())
-                    .items_center()
-                    .gap(px(crate::theme::spacing::SM))
-                    .text_size(px(crate::theme::META_SIZE))
-                    .text_color(theme.text_muted)
-                    .role(gpui::Role::Status)
-                    .aria_label("Still loading this seat's saved transcript")
-                    .child("Taking longer than usual")
-                    .child(
-                        Button::new("transcript-slow-load-retry")
-                            .debug_selector(|| "transcript-slow-load-retry".into())
-                            .label("Retry")
-                            .accessibility_label("Retry loading this seat's saved transcript")
-                            .small()
-                            .ghost()
-                            .on_click(cx.listener(|this, _, _, cx| this.retry_load(cx))),
-                    ),
-            );
-        } else {
-            content = content.child(crate::components::loading_state(
-                "Loading this seat…",
-                theme,
-            ));
-        }
+        content = content.child(crate::components::loading_state(
+            "Loading this seat…",
+            theme,
+        ));
         for (first_width, second_width) in TRANSCRIPT_SKELETON_WIDTHS {
             content = content.child(render_transcript_skeleton_message(
                 first_width,
