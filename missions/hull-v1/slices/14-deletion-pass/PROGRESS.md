@@ -22,6 +22,7 @@ Status: active.
   - [x] Project Home retry focus (ui-impl, 2026-11-09): removed one-use focus predicates and the duplicate project/selection recheck after synchronous recovery completion. Mounted recovery tests still prove navigation does not lose or steal focus and successful recovery restores title focus.
   - [x] App seat status mark (ui-impl, 2026-11-09): inlined the one-use SVG/path helpers into their only caller and reused the same status color for the icon and label. Status paths, colors, and unknown-state icon hiding remain unchanged.
   - [x] Away return predicate (ui-impl, 2026-11-09): inlined the one-use unseen-activity predicate into its caller; exact return-snapshot matching and briefing seen-state behavior remain.
+  - [x] Project event selection guard (ui-impl, 2026-11-09): inlined the one-use current-project/generation predicate into its caller; stale-event rejection and snapshot-cursor checks remain.
   - [x] CLI result cleanup (core-impl, PR #1962 merged 2026-11-06): successful seat sends no longer report the obsolete `held: false` field. Paused sends still create no task; ControlLease and the Runtime busy-seat message queue are unchanged. The broader deletion item remains open.
   - [x] Runtime bounded-process wrapper removed; callers use the shared runner directly, preserving timeout and captured-output behavior (design-researcher, PR #2385 merged 2026-11-08).
   - [x] Runtime queued sends return `RunAdmitted` directly instead of a one-variant `QueuedSeatMessageStart` wrapper (core-runtime-split).
