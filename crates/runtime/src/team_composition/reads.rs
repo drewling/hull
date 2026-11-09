@@ -156,7 +156,6 @@ pub(crate) async fn read_project_task_result(
     struct Arguments {
         task_id: TaskId,
     }
-
     if cancellation.is_cancelled() {
         return ToolOutcome::Cancelled;
     }
