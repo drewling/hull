@@ -432,8 +432,12 @@ pub(crate) fn plan_summary(plan: &TodoPlan, needs_restart: bool) -> (String, boo
     let Some(item) = current_step else {
         return (summary, false);
     };
-    if is_seat_recovery_wait(item, needs_restart) || restart_block_is_selected(item, needs_restart)
-    {
+    let restart_block_selected = needs_restart
+        && item.blocked_reason.as_deref().is_some_and(|reason| {
+            reason.eq_ignore_ascii_case("The seat has not checked in")
+                || reason.eq_ignore_ascii_case("Waiting for the seat to become available")
+        });
+    if is_seat_recovery_wait(item, needs_restart) || restart_block_selected {
         summary.push_str(" · ");
         summary.push_str(SEAT_RECOVERY_SUMMARY);
         return (summary, true);
@@ -464,15 +468,6 @@ fn selected_plan_step(plan: &TodoPlan) -> Option<&TodoItem> {
                 .iter()
                 .find(|item| item.status == TodoStatus::Pending)
         })
-}
-
-fn restart_block_is_selected(item: &TodoItem, needs_restart: bool) -> bool {
-    let Some(reason) = item.blocked_reason.as_deref() else {
-        return false;
-    };
-    needs_restart
-        && (reason.eq_ignore_ascii_case("The seat has not checked in")
-            || reason.eq_ignore_ascii_case("Waiting for the seat to become available"))
 }
 
 fn todo_item_row(item: &TodoItem, theme: &Theme, needs_restart: bool) -> impl IntoElement {
