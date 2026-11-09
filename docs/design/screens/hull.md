@@ -78,3 +78,5 @@ When the Hull lead hands work to a project lead or seat, the chat shows a row na
 | Question waiting on Tayo | "Waiting in Inbox", one muted row. It opens that question in the Inbox. |
 | Result | A normal Hull reply in the chat. |
 | No project named | Hull asks "Which project?" as a normal reply, with the project names offered as quick answers. It starts no work until one is named. |
+
+Conversational voice is a future mode of this thread and needs its own spec.
