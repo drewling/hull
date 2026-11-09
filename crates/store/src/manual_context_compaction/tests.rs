@@ -17,16 +17,7 @@ struct SourceFixture {
     messages: Vec<Message>,
 }
 
-struct SourceFixtureBase {
-    _directory: TempDir,
-    store: Store,
-    project: ProjectId,
-    seat: SeatId,
-    task: TaskId,
-    input: ArtifactRef,
-}
-
-fn source_fixture_base() -> SourceFixtureBase {
+fn source_fixture(completed: bool) -> SourceFixture {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("store.sqlite3")).unwrap();
     let project = ProjectId::new();
@@ -57,25 +48,6 @@ fn source_fixture_base() -> SourceFixtureBase {
         })
         .unwrap();
 
-    SourceFixtureBase {
-        _directory: directory,
-        store,
-        project,
-        seat,
-        task,
-        input,
-    }
-}
-
-fn source_fixture(completed: bool) -> SourceFixture {
-    let SourceFixtureBase {
-        _directory: directory,
-        store,
-        project,
-        seat,
-        task,
-        input,
-    } = source_fixture_base();
     let source_revision = SourceRevision::new(
         ProjectRelativePath::new("instructions.md").unwrap(),
         ContentHash::sha256(b"instructions"),
