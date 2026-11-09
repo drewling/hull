@@ -40,7 +40,13 @@ pub(super) async fn send(
         }
         return undo(runtime, project, artifact_root, seat_id).await;
     }
-    if super::is_model_request(text) {
+    // Keep malformed /model forms on this path so they report selection errors instead of reaching
+    // generation.
+    if text
+        .trim_start()
+        .strip_prefix("/model")
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+    {
         return select_model(runtime, project, seat_id, text).await;
     }
     let clear =
