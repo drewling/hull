@@ -1,10 +1,7 @@
-use super::{
-    check_projection_limit, ensure_project_exists, loaders::load_seats, parse_generation,
-    parse_unsigned,
-};
+use super::{check_projection_limit, ensure_project_exists, loaders::load_seats, parse_unsigned};
 use crate::{
-    EventCursor, HumanControlLeaseRecord, ProjectId, SeatLifecycleRecord, Store, StoreError,
-    Timestamp, current_cursor, parse_id, parse_seat_lifecycle_state, parse_timestamp,
+    EventCursor, ProjectId, SeatLifecycleRecord, Store, StoreError, Timestamp, current_cursor,
+    parse_id, parse_seat_lifecycle_state, parse_timestamp,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 
@@ -17,7 +14,7 @@ use rusqlite::{OptionalExtension, Transaction, params};
 pub struct SeatIdleSnapshot {
     pub cursor: EventCursor,
     pub seat: Option<SeatLifecycleRecord>,
-    pub human_control_lease: Option<HumanControlLeaseRecord>,
+    pub active_control_session: bool,
     pub running_runs: usize,
     pub running_attempts: usize,
     pub unsettled_effects: usize,
@@ -62,8 +59,8 @@ impl Store {
 
     /// Reads only the state needed to decide whether one seat may become idle.
     ///
-    /// The lifecycle row, control revision, blocker counts, and event cursor come from one SQLite
-    /// read transaction. `max_records` bounds the relevant seat-scoped projection, not the
+    /// The lifecycle row, control-session status, blocker counts, and event cursor come from one
+    /// SQLite read transaction. `max_records` bounds the relevant seat-scoped projection, not the
     /// project's completed run/attempt history. No partial result is returned when the active
     /// projection exceeds the bound.
     ///
@@ -89,9 +86,8 @@ impl Store {
             ensure_project_exists(&transaction, &project_text)?;
             let cursor = current_cursor(&transaction)?;
             let seat_record = load_idle_seat_record(&transaction, project, &project_text, &seat_text)?;
-            let human_control_lease = load_idle_control_record(
+            let active_control_session = load_idle_control_session(
                 &transaction,
-                project,
                 &project_text,
                 &seat_text,
             )?;
@@ -134,7 +130,7 @@ impl Store {
                 pending_obligations,
                 eligible_wakes,
                 usize::from(seat_record.is_some()),
-                usize::from(human_control_lease.is_some()),
+                usize::from(active_control_session),
             ]
             .into_iter()
             .fold(0_usize, usize::saturating_add);
@@ -143,7 +139,7 @@ impl Store {
             Ok(SeatIdleSnapshot {
                 cursor,
                 seat: seat_record,
-                human_control_lease,
+                active_control_session,
                 running_runs,
                 running_attempts,
                 unsettled_effects,
@@ -189,32 +185,17 @@ fn load_idle_seat_record(
     .transpose()
 }
 
-fn load_idle_control_record(
+fn load_idle_control_session(
     transaction: &Transaction<'_>,
-    project: ProjectId,
     project_text: &str,
     seat_text: &str,
-) -> Result<Option<HumanControlLeaseRecord>, StoreError> {
-    let row: Option<(String, Option<i64>, i64, Option<String>)> = transaction
-        .query_row(
-            "SELECT seat_id,generation,control_revision,expires_at FROM human_control_state
-             WHERE project_id=?1 AND seat_id=?2",
-            params![project_text, seat_text],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-        )
-        .optional()?;
-    row.map(|(seat, generation, control_revision, expiry)| {
-        let expires_at = expiry.map(|value| parse_timestamp(&value)).transpose()?;
-        Ok(HumanControlLeaseRecord {
-            project,
-            seat: parse_id(&seat)?,
-            generation: generation.map(parse_generation).transpose()?,
-            control_revision: parse_unsigned(control_revision)?,
-            revoked: expires_at.is_none(),
-            expires_at,
-        })
-    })
-    .transpose()
+) -> Result<bool, StoreError> {
+    Ok(transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM seat_control_sessions
+         WHERE project_id=?1 AND seat_id=?2 AND outcome IN ('pending','acquired'))",
+        params![project_text, seat_text],
+        |row| row.get(0),
+    )?)
 }
 
 fn count_rows<P: rusqlite::Params>(
