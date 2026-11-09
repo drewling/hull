@@ -212,7 +212,12 @@ impl Runtime {
             .store_call(|store| store.host_conversation_history())
             .await?;
         let active_projects = if supports_delegation {
-            self.active_projects_for_host_chat().await?
+            self.list_projects(0, 500)
+                .await?
+                .projects
+                .into_iter()
+                .filter(|project| project.archived_at.is_none())
+                .collect()
         } else {
             Vec::new()
         };
@@ -255,16 +260,6 @@ impl Runtime {
             .store_call(move |store| store.complete_host_conversation_turn(command_id, &answer))
             .await?;
         Ok(turn)
-    }
-
-    async fn active_projects_for_host_chat(&self) -> Result<Vec<ProjectListItem>, RuntimeError> {
-        Ok(self
-            .list_projects(0, 500)
-            .await?
-            .projects
-            .into_iter()
-            .filter(|project| project.archived_at.is_none())
-            .collect())
     }
 
     async fn answer_to_host_response(
