@@ -416,6 +416,7 @@ fn blocker_gates_run_admission_and_effect_dispatch() {
             ContentHash::sha256(b"source"),
         )],
         owner,
+        hull_store::GenerateAdmissionOptions::default(),
     );
     assert!(matches!(generated, Err(StoreError::WorkBlocked)));
     assert_eq!(

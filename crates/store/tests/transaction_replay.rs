@@ -388,7 +388,16 @@ fn generate_admission_returns_its_run_and_attempt() {
         ContentHash::sha256(b"route source"),
     );
     let first = store
-        .admit_generate(command, run, attempt, task, &scope, vec![source], owner)
+        .admit_generate(
+            command,
+            run,
+            attempt,
+            task,
+            &scope,
+            vec![source],
+            owner,
+            hull_store::GenerateAdmissionOptions::default(),
+        )
         .unwrap();
     assert_eq!(first.context.run, run);
     assert_eq!(first.context.owner, owner);
@@ -430,7 +439,7 @@ fn seat_message_admission_commits_initial_transcript_with_run() {
         }],
     );
     let admitted = store
-        .admit_seat_message_generate(
+        .admit_generate(
             command,
             run,
             attempt,
@@ -438,7 +447,11 @@ fn seat_message_admission_commits_initial_transcript_with_run() {
             &scope,
             vec![source],
             owner,
-            &initial_user_turn,
+            hull_store::GenerateAdmissionOptions {
+                selection: None,
+                wake: None,
+                initial_user_turn: Some(&initial_user_turn),
+            },
         )
         .unwrap();
 

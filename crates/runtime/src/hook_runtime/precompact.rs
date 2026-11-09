@@ -42,7 +42,7 @@ impl AutomaticCompactionHooks {
                 .persist_hook_diagnostic(
                     context,
                     attempt,
-                    diagnostic.source.label(),
+                    diagnostic.source,
                     diagnostic.message,
                     &mut visible,
                 )
@@ -92,7 +92,7 @@ impl AutomaticCompactionHooks {
                         .persist_hook_diagnostic(
                             context,
                             attempt,
-                            handler.source.label(),
+                            handler.source,
                             reason,
                             &mut visible,
                         )
