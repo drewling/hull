@@ -78,6 +78,13 @@ fn project_home_active_work_row(
     model: &ProjectHomeModel,
     theme: &Theme,
 ) -> impl IntoElement {
+    const EMPTY: [&str; 5] = [
+        "Project scope",
+        "Scope unknown",
+        "Scope unavailable",
+        "Nothing queued",
+        "No recorded running seats",
+    ];
     let scope = active_work_scope_label(item, model);
     let pending = pending_obligations_label(&item.pending_obligations);
     let status_unconfirmed = model.folder_issue.is_some() || model.recovery_issue.is_some();
@@ -90,13 +97,6 @@ fn project_home_active_work_row(
     let recovery_issue = project_recovery_issue_for_item(item, model.recovery_issue);
     let status = active_work_status_label(item, recovery_issue, status_unconfirmed);
     let pending = if status == "Queued" { "" } else { &pending };
-    const EMPTY: [&str; 5] = [
-        "Project scope",
-        "Scope unknown",
-        "Scope unavailable",
-        "Nothing queued",
-        "No recorded running seats",
-    ];
     let meta = [scope.as_str(), pending, running.as_str()]
         .into_iter()
         .filter(|segment| !segment.is_empty() && !EMPTY.contains(segment))
