@@ -100,10 +100,9 @@ pub struct SeatTranscriptRun {
     pub user_messages: Vec<Message>,
 }
 
-/// An unforgeable, process-local capability for a single acquired seat-control session.
+/// An unforgeable capability for a single acquired seat-control session.
 ///
-/// The token is neither serializable nor exposed by accessors. Runtime persists only its digest;
-/// a new Runtime epoch cannot use a lease issued by a previous process.
+/// The token is neither serializable nor exposed by accessors. Store persists only its digest.
 #[derive(Clone)]
 pub struct ControlLease {
     project: ProjectId,
@@ -111,7 +110,6 @@ pub struct ControlLease {
     control_revision: u64,
     holder: ControlHolderId,
     request: CommandId,
-    runtime_epoch: CommandId,
     token: CommandId,
 }
 
@@ -242,7 +240,6 @@ impl Runtime {
             expected_control_revision,
             actor,
             holder,
-            runtime_epoch: self.inner.runtime_epoch,
         };
         self.store_call(move |store| store.request_seat_control(command_id, input))
             .await?;
@@ -287,8 +284,7 @@ impl Runtime {
             self.reconcile_project_startup(project, crate::DEFAULT_STARTUP_RECOVERY_LIMIT)
                 .await?;
         }
-        // Replaying a successful acquisition in this Runtime process must return the same opaque
-        // capability. A new Runtime epoch has no cached token and cannot replay an old lease.
+        // Replaying a successful acquisition in this Runtime instance returns the same capability.
         let cached_lease = self
             .inner
             .issued_control_leases
@@ -311,7 +307,6 @@ impl Runtime {
             expected_control_revision,
             actor,
             holder,
-            runtime_epoch: self.inner.runtime_epoch,
             lease_hash,
             runtime_quiescent,
         };
@@ -326,7 +321,6 @@ impl Runtime {
                 control_revision: status.control_revision,
                 holder,
                 request,
-                runtime_epoch: self.inner.runtime_epoch,
                 token,
             });
             self.inner
@@ -374,8 +368,7 @@ impl Runtime {
     /// later automatic admission is serialized after the acknowledged handback.
     ///
     /// # Errors
-    /// Returns an error if the lease belongs to another Runtime epoch or Store rejects the lease
-    /// or control revision.
+    /// Returns an error if Store rejects the lease or control revision.
     pub async fn handback_seat_control(
         &self,
         command_id: CommandId,
@@ -383,9 +376,6 @@ impl Runtime {
         actor: Actor,
     ) -> Result<SeatControlStatus, RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        if lease.runtime_epoch != self.inner.runtime_epoch {
-            return Err(hull_store::StoreError::StaleFence.into());
-        }
         let input = ReleaseSeatControlInput {
             project: lease.project,
             seat: lease.seat,
@@ -393,7 +383,6 @@ impl Runtime {
             expected_control_revision: lease.control_revision,
             actor,
             holder: lease.holder,
-            runtime_epoch: lease.runtime_epoch,
             lease_hash: ContentHash::sha256(lease.token.to_string().as_bytes()),
         };
         let status = self

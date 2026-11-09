@@ -119,7 +119,7 @@ async fn runtime_seat_view_and_control_facade_reopen_without_waking() {
     clippy::too_many_lines,
     reason = "This exercises the public takeover capability across SQLite reopen."
 )]
-async fn runtime_control_lease_is_invalidated_by_restart() {
+async fn runtime_control_lease_remains_valid_after_restart() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let project = ProjectId::new();
@@ -190,18 +190,15 @@ async fn runtime_control_lease_is_invalidated_by_restart() {
     assert_eq!(
         restarted.seats[0].delivery.effective_guard,
         DeliveryGuardState::Unknown,
-        "a new Runtime epoch has not yet revalidated effective control"
+        "a new Runtime has not yet revalidated effective control"
     );
-    assert!(matches!(
-        reopened
-            .handback_seat_control(CommandId::new(), &lease, Actor::User)
-            .await,
-        Err(hull_runtime::RuntimeError::Store(
-            hull_store::StoreError::StaleFence
-        ))
-    ));
+    let handback = reopened
+        .handback_seat_control(CommandId::new(), &lease, Actor::User)
+        .await
+        .unwrap();
+    assert_eq!(handback.outcome, SeatControlOutcome::Released);
 
-    let next_revision = acquired.status.control_revision;
+    let next_revision = handback.control_revision;
     reopened
         .request_seat_control(
             CommandId::new(),

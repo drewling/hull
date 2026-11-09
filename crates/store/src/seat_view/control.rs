@@ -1,10 +1,9 @@
 use super::{
     AcquireSeatControlInput, AcquireSeatControlResult, CommandId, OptionalExtension,
     ReleaseSeatControlInput, RequestSeatControlInput, SeatControlOutcome, SeatControlReason,
-    SeatControlSessionRow, SeatControlStatus, SeatControlStatusReceipt, Store, StoreError,
-    Transaction, TransactionBehavior, append_control_event, current_control_revision,
-    ensure_delivery_paused, parse_id, replay_receipt, save_receipt, store_quiescence_blocker,
-    validate_project_seat,
+    SeatControlStatus, SeatControlStatusReceipt, Store, StoreError, Transaction,
+    TransactionBehavior, append_control_event, current_control_revision, ensure_delivery_paused,
+    parse_id, replay_receipt, save_receipt, store_quiescence_blocker, validate_project_seat,
 };
 use rusqlite::params;
 
@@ -33,20 +32,6 @@ impl Store {
             if revision != input.expected_control_revision {
                 return Err(StoreError::RevisionConflict);
             }
-            let existing: Option<(String, String)> = transaction
-                .query_row(
-                    "SELECT runtime_epoch,outcome FROM seat_control_sessions WHERE project_id=?1 AND seat_id=?2",
-                    params![input.project.to_string(), input.seat.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()?;
-            if let Some((epoch, outcome)) = existing
-                && epoch == input.runtime_epoch.to_string()
-                && outcome == "acquired"
-            {
-                return Err(StoreError::ControlBlocked);
-            }
-
             let next_revision = revision.checked_add(1).ok_or(StoreError::MalformedRecord)?;
             transaction.execute(
                 "INSERT INTO seat_delivery_controls(project_id,seat_id,desired_policy,control_revision) VALUES(?1,?2,'paused',?3)
@@ -58,16 +43,15 @@ impl Store {
                 ],
             )?;
             transaction.execute(
-                "INSERT INTO seat_control_sessions(project_id,seat_id,request_id,control_revision,holder,runtime_epoch,actor_json,outcome,reason,lease_hash)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,'pending',NULL,NULL)
-                 ON CONFLICT(project_id,seat_id) DO UPDATE SET request_id=excluded.request_id,control_revision=excluded.control_revision,holder=excluded.holder,runtime_epoch=excluded.runtime_epoch,actor_json=excluded.actor_json,outcome='pending',reason=NULL,lease_hash=NULL",
+                "INSERT INTO seat_control_sessions(project_id,seat_id,request_id,control_revision,holder,actor_json,outcome,reason,lease_hash)
+                 VALUES(?1,?2,?3,?4,?5,?6,'pending',NULL,NULL)
+                 ON CONFLICT(project_id,seat_id) DO UPDATE SET request_id=excluded.request_id,control_revision=excluded.control_revision,holder=excluded.holder,actor_json=excluded.actor_json,outcome='pending',reason=NULL,lease_hash=NULL",
                 params![
                     input.project.to_string(),
                     input.seat.to_string(),
                     command_id.to_string(),
                     i64::try_from(next_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                     input.holder.to_string(),
-                    input.runtime_epoch.to_string(),
                     serde_json::to_string(&input.actor)?,
                 ],
             )?;
@@ -83,7 +67,7 @@ impl Store {
                 None,
                 input.actor,
             )?;
-            save_receipt(&transaction, &receipt)?;
+            save_receipt(&transaction, command_id, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
         })
@@ -137,20 +121,19 @@ impl Store {
                 transaction.commit()?;
                 return Ok(replay);
             }
-            let row: Option<(String, i64, String, String, String)> = transaction
+            let row: Option<(String, i64, String, String)> = transaction
                 .query_row(
-                    "SELECT request_id,control_revision,holder,runtime_epoch,outcome FROM seat_control_sessions WHERE project_id=?1 AND seat_id=?2",
+                    "SELECT request_id,control_revision,holder,outcome FROM seat_control_sessions WHERE project_id=?1 AND seat_id=?2",
                     params![input.project.to_string(), input.seat.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
                 )
                 .optional()?;
-            let Some((request, revision, holder, epoch, outcome)) = row else {
+            let Some((request, revision, holder, outcome)) = row else {
                 return Err(StoreError::InvalidTransition);
             };
             if parse_id::<CommandId>(&request)? != input.request
                 || u64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))? != input.expected_control_revision
                 || holder != input.holder.to_string()
-                || epoch != input.runtime_epoch.to_string()
                 || outcome != "pending"
             {
                 return Err(StoreError::RevisionConflict);
@@ -240,6 +223,7 @@ impl Store {
             };
             save_receipt(
                 &transaction,
+                command_id,
                 &SeatControlStatusReceipt {
                     command_id,
                     status: status.clone(),
@@ -282,20 +266,19 @@ impl Store {
             )? {
                 return Err(StoreError::WorkBlocked);
             }
-            let row: Option<SeatControlSessionRow> = transaction
+            let row: Option<(String, i64, String, String, Option<String>)> = transaction
                 .query_row(
-                    "SELECT request_id,control_revision,holder,runtime_epoch,outcome,lease_hash FROM seat_control_sessions WHERE project_id=?1 AND seat_id=?2",
+                    "SELECT request_id,control_revision,holder,outcome,lease_hash FROM seat_control_sessions WHERE project_id=?1 AND seat_id=?2",
                     params![input.project.to_string(), input.seat.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
                 )
                 .optional()?;
-            let Some((request, revision, holder, epoch, outcome, lease_hash)) = row else {
+            let Some((request, revision, holder, outcome, lease_hash)) = row else {
                 return Err(StoreError::StaleFence);
             };
             if parse_id::<CommandId>(&request)? != input.request
                 || u64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))? != input.expected_control_revision
                 || holder != input.holder.to_string()
-                || epoch != input.runtime_epoch.to_string()
                 || outcome != "acquired"
                 || lease_hash.as_deref() != Some(input.lease_hash.as_str())
             {
@@ -347,6 +330,7 @@ impl Store {
             };
             save_receipt(
                 &transaction,
+                command_id,
                 &SeatControlStatusReceipt {
                     command_id,
                     status: status.clone(),

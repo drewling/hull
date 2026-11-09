@@ -53,8 +53,6 @@ pub struct EnsureNativeSeatInput {
     pub explicitly_selected: Option<SeatId>,
 }
 
-type SeatControlSessionRow = (String, i64, String, String, String, Option<String>);
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RequestSeatControlInput {
     pub project: ProjectId,
@@ -62,7 +60,6 @@ pub struct RequestSeatControlInput {
     pub expected_control_revision: u64,
     pub actor: Actor,
     pub holder: ControlHolderId,
-    pub runtime_epoch: CommandId,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -73,7 +70,6 @@ pub struct AcquireSeatControlInput {
     pub expected_control_revision: u64,
     pub actor: Actor,
     pub holder: ControlHolderId,
-    pub runtime_epoch: CommandId,
     pub lease_hash: ContentHash,
     /// Runtime-observed drain state captured after the durable guard was paused. Store still
     /// checks persisted runs/effects in this transaction; this additional bit prevents a local
@@ -89,7 +85,6 @@ pub struct ReleaseSeatControlInput {
     pub expected_control_revision: u64,
     pub actor: Actor,
     pub holder: ControlHolderId,
-    pub runtime_epoch: CommandId,
     pub lease_hash: ContentHash,
 }
 
