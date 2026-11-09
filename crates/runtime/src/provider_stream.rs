@@ -3,7 +3,7 @@
 use super::{
     AttemptId, Provider, ProviderEffort, ProviderError, ProviderEvent, ProviderRequest,
     ProviderStream, ProvisionalOutput, Route, RunId, Runtime, RuntimeError, TokenUsage, ToolCall,
-    ToolCallId, provider_error_class::provider_error_class, provider_tool_call,
+    ToolCallId, provider_error_class::provider_error_class,
 };
 use futures_util::StreamExt;
 use std::{collections::BTreeMap, sync::Arc};
@@ -224,12 +224,9 @@ impl Runtime {
                             ));
                         }
                     }
-                    let call = match provider_tool_call::from_provider_event(
-                        ToolCallId::new(),
-                        name,
-                        arguments,
-                        provider_call_id,
-                    ) {
+                    let call = match ToolCall::new(ToolCallId::new(), name, arguments)
+                        .map(|call| call.with_provider_call_id(provider_call_id))
+                    {
                         Ok(call) => call,
                         Err(_invalid_name) => {
                             return Err((
