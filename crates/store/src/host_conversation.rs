@@ -1,6 +1,6 @@
 use crate::{Store, StoreError};
 use hull_core::CommandId;
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 pub const MAX_HOST_CONVERSATION_TEXT_BYTES: usize = 64 * 1024;
 
@@ -169,9 +169,7 @@ impl Store {
     ) -> Result<HostConversationTurn, StoreError> {
         let assistant_text = validate_text(assistant_text)?;
         self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let updated = transaction.execute(
+            let updated = connection.execute(
                 "UPDATE host_conversation_turns
                     SET assistant_text=?2,state='completed'
                   WHERE command_id=?1 AND state='pending'",
@@ -180,9 +178,7 @@ impl Store {
             if updated == 0 {
                 return Err(StoreError::InvalidTransition);
             }
-            let turn = load_turn(&transaction, command_id)?.ok_or(StoreError::InvalidTransition)?;
-            transaction.commit()?;
-            Ok(turn)
+            load_turn(connection, command_id)?.ok_or(StoreError::InvalidTransition)
         })
     }
 
@@ -197,9 +193,7 @@ impl Store {
     ) -> Result<HostConversationTurn, StoreError> {
         let failure = validate_text(failure)?;
         self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let updated = transaction.execute(
+            let updated = connection.execute(
                 "UPDATE host_conversation_turns SET state='failed',failure=?2
                   WHERE command_id=?1 AND state='pending'",
                 params![command_id.to_string(), failure],
@@ -207,9 +201,7 @@ impl Store {
             if updated == 0 {
                 return Err(StoreError::InvalidTransition);
             }
-            let turn = load_turn(&transaction, command_id)?.ok_or(StoreError::InvalidTransition)?;
-            transaction.commit()?;
-            Ok(turn)
+            load_turn(connection, command_id)?.ok_or(StoreError::InvalidTransition)
         })
     }
 
@@ -372,6 +364,26 @@ mod tests {
         assert_eq!(history[0].assistant_text.as_deref(), Some("Hello!"));
         assert_eq!(history[1].command_id, interrupted_command);
         assert_eq!(history[1].state, HostConversationTurnState::Uncertain);
+    }
+
+    #[test]
+    fn failed_provider_turn_survives_reopen() {
+        let directory = tempfile::tempdir().expect("temporary Store directory");
+        let path = directory.path().join("host-failure.sqlite3");
+        let command_id = CommandId::new();
+        let store = Store::open(&path).expect("open Store");
+        store
+            .begin_host_conversation_turn(command_id, "Hello Hull")
+            .expect("admit host turn");
+        let failed = store
+            .fail_host_conversation_turn(command_id, "Provider unavailable")
+            .expect("fail host turn");
+        assert_eq!(failed.state, HostConversationTurnState::Failed);
+        assert_eq!(failed.failure.as_deref(), Some("Provider unavailable"));
+        drop(store);
+
+        let reopened = Store::open(&path).expect("reopen Store");
+        assert_eq!(reopened.host_conversation_history().unwrap(), vec![failed]);
     }
 
     #[test]
