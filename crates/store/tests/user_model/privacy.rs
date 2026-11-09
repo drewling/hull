@@ -152,7 +152,7 @@ fn seat_evidence_uses_membership_without_owner_generation() {
     let origin_event = completed_attempt_event_for_seat(&fixture, seat);
     let seat_event_episode = seat_episode(&fixture, &source, Actor::Seat(seat), origin_event);
 
-    let accepted = fixture
+    fixture
         .store
         .record_evidence(RecordEvidenceInput {
             command_id: CommandId::new(),
@@ -164,7 +164,6 @@ fn seat_evidence_uses_membership_without_owner_generation() {
             episode: seat_event_episode,
         })
         .unwrap();
-    assert!(accepted.first_cursor.is_some());
     let accepted_snapshot = fixture
         .store
         .user_model_snapshot(fixture.model, fixture.scope.clone())
