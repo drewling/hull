@@ -264,12 +264,4 @@ impl TranscriptionSession for ParakeetSession {
             Ok(transcript)
         })
     }
-
-    fn cancel(&mut self) -> VoiceFuture<'_, ()> {
-        Box::pin(async move {
-            self.cancellation.cancel();
-            self.samples.clear();
-            self.closed = true;
-        })
-    }
 }
