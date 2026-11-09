@@ -177,7 +177,6 @@ mod tests {
     struct Fixture {
         _directory: TempDir,
         store: Store,
-        task: TaskId,
         run: RunId,
         attempt: AttemptId,
         owner: SeatId,
@@ -256,7 +255,6 @@ mod tests {
         Fixture {
             _directory: directory,
             store,
-            task,
             run,
             attempt,
             owner: seat,
