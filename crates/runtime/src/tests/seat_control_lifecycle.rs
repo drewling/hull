@@ -21,7 +21,7 @@ async fn acquired_control_keeps_seat_awake_until_handback() {
     let holder = ControlHolderId::new();
     let request = CommandId::new();
     runtime
-        .request_seat_control(request, project, seat, 0, Actor::User, holder.clone())
+        .request_seat_control(request, project, seat, 0, Actor::User, holder)
         .await
         .unwrap();
     let acquisition = runtime
