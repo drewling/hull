@@ -104,7 +104,7 @@ impl Runtime {
     ///
     /// # Errors
     /// Returns an error during shutdown or if the recovery transaction fails.
-    pub async fn recover_host_conversation_after_restart(&self) -> Result<usize, RuntimeError> {
+    pub async fn recover_host_conversation_after_restart(&self) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
         self.store_call(|store| store.recover_pending_host_conversation_turns())
             .await
@@ -196,17 +196,12 @@ impl Runtime {
                 .await?;
             return Ok(failed);
         };
+        let adapter_capabilities = provider.adapter.capabilities(&route);
         if !route
             .available_capabilities
             .contains(crate::Capability::Streaming)
-            || !provider
-                .adapter
-                .capabilities(&route)
-                .contains(crate::Capability::Streaming)
-            || !provider
-                .adapter
-                .capabilities(&route)
-                .supports(&route.required_capabilities)
+            || !adapter_capabilities.contains(crate::Capability::Streaming)
+            || !adapter_capabilities.supports(&route.required_capabilities)
         {
             let failure = NO_PROVIDER_FAILURE.to_owned();
             let failed = self
@@ -218,10 +213,7 @@ impl Runtime {
         let supports_delegation = route
             .available_capabilities
             .contains(crate::Capability::ToolCalls)
-            && provider
-                .adapter
-                .capabilities(&route)
-                .contains(crate::Capability::ToolCalls);
+            && adapter_capabilities.contains(crate::Capability::ToolCalls);
 
         let history = self
             .store_call(|store| store.host_conversation_history())
@@ -355,7 +347,6 @@ impl Runtime {
             Some(name) => {
                 let mut matches = projects
                     .into_iter()
-                    .filter(|project| project.archived_at.is_none())
                     .filter(|project| project.name.eq_ignore_ascii_case(name.trim()))
                     .collect::<Vec<_>>();
                 (matches.len() == 1).then(|| matches.pop()).flatten()
@@ -642,14 +633,7 @@ async fn mark_uncertain_and_load(
     command_id: CommandId,
 ) -> Result<HostConversationTurn, RuntimeError> {
     runtime
-        .store_call(move |store| {
-            store.mark_host_conversation_turn_uncertain(command_id)?;
-            store
-                .host_conversation_history()?
-                .into_iter()
-                .find(|turn| turn.command_id == command_id)
-                .ok_or(hull_store::StoreError::InvalidTransition)
-        })
+        .store_call(move |store| store.mark_host_conversation_turn_uncertain(command_id))
         .await
 }
 

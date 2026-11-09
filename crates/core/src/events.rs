@@ -284,8 +284,6 @@ pub enum DomainEvent {
     SeatControlChanged {
         seat: SeatId,
         request: CommandId,
-        /// Human-control lease generation precondition, not run-owner fencing.
-        expected_generation: Option<crate::Generation>,
         control_revision: u64,
         holder: Option<ControlHolderId>,
         outcome: crate::SeatControlOutcome,
@@ -515,8 +513,8 @@ pub enum DomainEvent {
 #[serde(rename_all = "snake_case")]
 pub enum RunStopReason {
     MaxTurns,
+    /// Retained to deserialize historical run-stop events; current runtime does not emit this reason.
     LoopDetected,
-    Budget,
 }
 
 fn initial_usage_revision() -> u32 {
