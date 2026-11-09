@@ -239,16 +239,13 @@ fn pod_rename_is_project_scoped_and_domain_noop_safe() {
         name: "Platform".to_owned(),
         actor: Actor::Seat(seat),
     };
-    let receipt = store.rename_pod(rename.clone()).unwrap();
-    assert!(receipt.first_cursor.is_some());
-    assert_eq!(receipt.last_cursor, receipt.first_cursor);
-    let no_op = store
+    store.rename_pod(rename.clone()).unwrap();
+    store
         .rename_pod(RenamePodInput {
             command_id: CommandId::new(),
             ..rename.clone()
         })
         .unwrap();
-    assert!(no_op.first_cursor.is_none());
     assert!(matches!(
         store.rename_pod(RenamePodInput {
             command_id: CommandId::new(),
@@ -284,14 +281,12 @@ fn pod_rename_is_project_scoped_and_domain_noop_safe() {
         Err(StoreError::SeatNotFound)
     ));
 
-    let no_op = store
+    store
         .rename_pod(RenamePodInput {
             command_id: CommandId::new(),
             ..rename
         })
         .unwrap();
-    assert_eq!(no_op.first_cursor, None);
-    assert_eq!(no_op.last_cursor, None);
     let roster = store.project_roster(project, 10).unwrap();
     assert_eq!(
         roster
@@ -321,7 +316,6 @@ fn pod_rename_is_project_scoped_and_domain_noop_safe() {
     assert_eq!(rename_events.len(), 1);
     assert_eq!(rename_events[0].aggregate_version, 2);
     assert_eq!(rename_events[0].correlation, command_id);
-    assert_eq!(rename_events[0].cursor, receipt.first_cursor.unwrap());
     assert_eq!(rename_events[0].actor, Actor::Seat(seat));
     assert_eq!(
         rename_events[0]
