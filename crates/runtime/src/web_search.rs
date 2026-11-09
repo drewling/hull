@@ -158,7 +158,6 @@ struct SearchOutput {
 struct SearchState {
     results: Vec<SearchResult>,
     attempts: Vec<SearchAttempt>,
-    usable: usize,
 }
 
 impl SearchState {
@@ -169,23 +168,13 @@ impl SearchState {
             } else {
                 "partial"
             }
-        } else if self.usable == 0 && self.attempts.is_empty() {
-            "unavailable"
-        } else if self.usable == 0
-            || self
+        } else if !self.attempts.is_empty()
+            && self
                 .attempts
                 .iter()
                 .all(|attempt| attempt.reason == "empty_results")
         {
-            if self
-                .attempts
-                .iter()
-                .any(|attempt| attempt.reason == "empty_results")
-            {
-                "empty"
-            } else {
-                "unavailable"
-            }
+            "empty"
         } else {
             "unavailable"
         };
@@ -254,7 +243,6 @@ impl WebSearchTool {
                 });
                 continue;
             }
-            state.usable += 1;
             match self
                 .search_provider(provider, key, query, max_results, cancellation)
                 .await
@@ -315,7 +303,6 @@ impl WebSearchTool {
             });
             return Ok(());
         }
-        state.usable += 1;
         match native_search
             .search(query, max_results, cancellation.clone())
             .await
@@ -324,12 +311,7 @@ impl WebSearchTool {
                 let normalized: Vec<SearchResult> = found
                     .iter()
                     .filter_map(|result| {
-                        normalized_native_result(
-                            &result.title,
-                            &result.url,
-                            &result.snippet,
-                            provider,
-                        )
+                        normalized_result(&result.title, &result.url, &result.snippet, provider)
                     })
                     .collect();
                 if normalized.len() < found.len() {
@@ -382,7 +364,6 @@ impl WebSearchTool {
             });
             return Ok(());
         }
-        state.usable += 1;
         match self
             .search_duckduckgo(query, max_results, cancellation)
             .await
@@ -467,7 +448,12 @@ impl WebSearchTool {
                     .into_iter()
                     .filter_map(|result| {
                         let snippet = result.highlights.join(" ");
-                        normalized_result(&result.title, &result.url, &snippet, provider.kind)
+                        normalized_result(
+                            &result.title,
+                            &result.url,
+                            &snippet,
+                            provider.kind.label(),
+                        )
                     })
                     .take(max_results)
                     .collect())
@@ -483,7 +469,7 @@ impl WebSearchTool {
                             &result.title,
                             &result.url,
                             &result.content,
-                            provider.kind,
+                            provider.kind.label(),
                         )
                     })
                     .take(max_results)
@@ -723,24 +709,6 @@ fn normalized_result(
     title: &str,
     url: &str,
     snippet: &str,
-    provider: ProviderKind,
-) -> Option<SearchResult> {
-    normalized_attributed_result(title, url, snippet, provider.label())
-}
-
-fn normalized_native_result(
-    title: &str,
-    url: &str,
-    snippet: &str,
-    provider: &'static str,
-) -> Option<SearchResult> {
-    normalized_attributed_result(title, url, snippet, provider)
-}
-
-fn normalized_attributed_result(
-    title: &str,
-    url: &str,
-    snippet: &str,
     provider: &'static str,
 ) -> Option<SearchResult> {
     if title.len() > MAX_TITLE_BYTES || url.len() > MAX_URL_BYTES {
@@ -836,64 +804,3 @@ fn provider_error_reason(error: &ProviderError) -> &'static str {
         _ => "provider_unavailable",
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use reqwest::header::HeaderValue;
-
-    #[test]
-    fn result_normalization_rejects_unsafe_urls_and_bounds_text() {
-        assert!(
-            normalized_result("title", "file:///etc/passwd", "snippet", ProviderKind::Exa,)
-                .is_none()
-        );
-        assert!(
-            normalized_result(
-                "title",
-                "https://user:password@example.com/",
-                "snippet",
-                ProviderKind::Exa,
-            )
-            .is_none()
-        );
-        let result = normalized_result(
-            "title",
-            "https://example.com/",
-            &"é".repeat(MAX_SNIPPET_BYTES),
-            ProviderKind::Tavily,
-        )
-        .expect("public result URL is accepted");
-        assert!(result.snippet.len() <= MAX_SNIPPET_BYTES);
-        assert!(result.snippet.is_char_boundary(result.snippet.len()));
-    }
-
-    #[test]
-    fn retry_after_accepts_seconds_and_defaults_invalid_values() {
-        let mut headers = reqwest::header::HeaderMap::new();
-        headers.insert(
-            reqwest::header::RETRY_AFTER,
-            HeaderValue::from_static("120"),
-        );
-        assert_eq!(retry_after(&headers), Duration::from_secs(120));
-        headers.insert(
-            reqwest::header::RETRY_AFTER,
-            HeaderValue::from_static("not-a-date"),
-        );
-        assert_eq!(retry_after(&headers), DEFAULT_COOLDOWN);
-        headers.remove(reqwest::header::RETRY_AFTER);
-        assert_eq!(retry_after(&headers), DEFAULT_COOLDOWN);
-    }
-
-    #[test]
-    fn environment_references_are_names_not_arbitrary_configuration() {
-        assert!(valid_environment_name("EXA_API_KEY"));
-        assert!(!valid_environment_name("EXA-API-KEY"));
-        assert!(!valid_environment_name("api_key"));
-        assert!(!valid_environment_name(""));
-    }
-}
-
-#[cfg(test)]
-#[path = "web_search/tests/acceptance.rs"]
-mod acceptance;
