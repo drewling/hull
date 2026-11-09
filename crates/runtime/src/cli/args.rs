@@ -73,7 +73,9 @@ pub fn parse_args(args: &[String]) -> Result<CliRequest, CliError> {
                 )));
             }
             ["seat", seat, rest @ ..] => parse_seat_command(seat, rest)?,
-            _ if is_short_command(&args) => return Err(short_command_usage_error(&args)),
+            _ if args.first().is_some_and(|command| {
+                matches!(*command, "run" | "status" | "seats")
+            }) => return Err(short_command_usage_error(&args)),
             _ if args.first().is_some_and(|command| {
                 matches!(
                     *command,
@@ -94,11 +96,6 @@ pub fn parse_args(args: &[String]) -> Result<CliRequest, CliError> {
         json: json_output,
         command,
     })
-}
-
-fn is_short_command(args: &[&str]) -> bool {
-    args.first()
-        .is_some_and(|command| matches!(*command, "run" | "status" | "seats"))
 }
 
 fn short_command_usage_error(args: &[&str]) -> CliError {
