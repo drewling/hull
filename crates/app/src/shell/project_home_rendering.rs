@@ -275,7 +275,14 @@ fn project_home_metadata(
             },
             ProjectHomeSection::Loading => properties = properties.child("Loading folder"),
             ProjectHomeSection::Failed(error) => {
-                properties = properties.child(project_load_error_label(error));
+                let label = match error {
+                    ProjectLoadError::Busy => "Project data is busy",
+                    ProjectLoadError::Runtime(_) | ProjectLoadError::TaskFailed(_) => {
+                        "Couldn't load project data"
+                    }
+                    ProjectLoadError::ExecutorStopped => "Project data service stopped",
+                };
+                properties = properties.child(label);
             }
         }
         match &model.seats {
@@ -901,16 +908,6 @@ pub(super) fn project_home_error_section(
         ),
         theme,
     )
-}
-
-fn project_load_error_label(error: &ProjectLoadError) -> &'static str {
-    match error {
-        ProjectLoadError::Busy => "Project data is busy",
-        ProjectLoadError::Runtime(_) | ProjectLoadError::TaskFailed(_) => {
-            "Couldn't load project data"
-        }
-        ProjectLoadError::ExecutorStopped => "Project data service stopped",
-    }
 }
 
 fn project_cost_label_for(cost: &ProjectCostSummary, no_active_work: bool) -> String {
