@@ -186,7 +186,6 @@ impl VoiceRuntime {
             .map_err(|_| VoiceOperationError::TranscriptionFailed)?;
         let limits = voice_limits_for_duration(MAX_VOICE_RECORDING_DURATION, format)?;
         let request = TranscriptionRequest::new(
-            session.id(),
             format,
             limits,
             AudioDisclosure::LocalOnly,

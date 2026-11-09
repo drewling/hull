@@ -497,7 +497,6 @@ impl fmt::Debug for VoiceCancellation {
 
 #[derive(Clone, Debug)]
 pub struct TranscriptionRequest {
-    session: VoiceSessionId,
     format: PcmFormat,
     limits: VoiceLimits,
     disclosure: AudioDisclosure,
@@ -507,24 +506,17 @@ pub struct TranscriptionRequest {
 impl TranscriptionRequest {
     #[must_use]
     pub const fn new(
-        session: VoiceSessionId,
         format: PcmFormat,
         limits: VoiceLimits,
         disclosure: AudioDisclosure,
         cancellation: VoiceCancellation,
     ) -> Self {
         Self {
-            session,
             format,
             limits,
             disclosure,
             cancellation,
         }
-    }
-
-    #[must_use]
-    pub const fn session(&self) -> VoiceSessionId {
-        self.session
     }
 
     #[must_use]
