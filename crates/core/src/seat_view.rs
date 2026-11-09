@@ -1,6 +1,6 @@
 use crate::{
-    CostAmount, EventCursor, Generation, Message, PodId, ProjectId, RunId, SeatId, TaskId,
-    Timestamp, TokenUsage, UsageStatus,
+    CostAmount, EventCursor, Message, PodId, ProjectId, RunId, SeatId, TaskId, Timestamp,
+    TokenUsage, UsageStatus,
 };
 use serde::{Deserialize, Serialize};
 
@@ -153,7 +153,6 @@ pub struct SeatView {
     pub project: ProjectId,
     pub seat: SeatId,
     pub pod: ViewAvailability<Option<PodId>>,
-    pub generation: ViewAvailability<Option<Generation>>,
     pub display_name: String,
     pub lifecycle: ViewAvailability<SeatLifecycleState>,
     pub attention: SeatAttention,

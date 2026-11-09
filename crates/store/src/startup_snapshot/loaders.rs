@@ -1,11 +1,11 @@
 //! Startup snapshot row loaders: the SQL reads behind each snapshot section.
 use super::super::{
-    AttemptRecord, ContentHash, EffectRecord, EffectState, HumanControlLeaseRecord, ProjectId,
-    QueueItemSnapshot, RunContext, RunId, RunRecord, SeatLifecycleRecord, StoreError,
-    load_unsettled_effects, parse_attempt_state, parse_effect_state, parse_id, parse_run_state,
-    parse_seat_lifecycle_state, parse_timestamp,
+    AttemptRecord, ContentHash, EffectRecord, EffectState, ProjectId, QueueItemSnapshot,
+    RunContext, RunId, RunRecord, SeatLifecycleRecord, StoreError, load_unsettled_effects,
+    parse_attempt_state, parse_effect_state, parse_id, parse_run_state, parse_seat_lifecycle_state,
+    parse_timestamp,
 };
-use super::{check_projection_limit, parse_generation, parse_unsigned};
+use super::{check_projection_limit, parse_unsigned};
 use rusqlite::{Transaction, params};
 use std::collections::HashSet;
 
@@ -289,42 +289,6 @@ pub(super) fn load_seats(
             last_activity_utc: parse_timestamp(&activity)?,
             source_revision: serde_json::from_str(&source_revision)?,
             revision: parse_unsigned(revision)?,
-        });
-        check_projection_limit(records.len(), max_records)?;
-    }
-    Ok(records)
-}
-
-pub(super) fn load_human_control_leases(
-    transaction: &Transaction<'_>,
-    project: ProjectId,
-    project_text: &str,
-    query_limit: i64,
-    max_records: usize,
-) -> Result<Vec<HumanControlLeaseRecord>, StoreError> {
-    let mut statement = transaction.prepare(
-        "SELECT seat_id,generation,control_revision,expires_at FROM human_control_state
-         WHERE project_id=?1 ORDER BY seat_id LIMIT ?2",
-    )?;
-    let rows = statement.query_map(params![project_text, query_limit], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, Option<i64>>(1)?,
-            row.get::<_, i64>(2)?,
-            row.get::<_, Option<String>>(3)?,
-        ))
-    })?;
-    let mut records = Vec::new();
-    for row in rows {
-        let (seat, generation, control_revision, expiry) = row?;
-        let revoked = expiry.is_none();
-        records.push(HumanControlLeaseRecord {
-            project,
-            seat: parse_id(&seat)?,
-            generation: generation.map(parse_generation).transpose()?,
-            control_revision: parse_unsigned(control_revision)?,
-            expires_at: expiry.map(|value| parse_timestamp(&value)).transpose()?,
-            revoked,
         });
         check_projection_limit(records.len(), max_records)?;
     }

@@ -52,7 +52,7 @@ pub(crate) fn start_attempt_direct_in_transaction(
     if execution_source_queue_item_id(transaction, task, owner)? != source_item {
         return Err(StoreError::WrongOwner);
     }
-    seat_view::ensure_automatic_admission(transaction, project, owner, Timestamp::now())?;
+    seat_view::ensure_automatic_admission(transaction, project, owner)?;
     if !is_queue_less_execution_task(transaction, task)? {
         validate_unblocked_pending_obligation(transaction, task, owner)?;
     }

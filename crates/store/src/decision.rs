@@ -142,7 +142,6 @@ pub enum DecisionNotificationKind {
 pub enum DecisionNotificationEligibility {
     Current,
     Superseded,
-    HeldByHumanControl,
 }
 
 /// Safe outbox projection, deliberately excluding decision and artifact content.
@@ -595,27 +594,10 @@ fn notification_for_event(
     let project = event.scope.project().ok_or(StoreError::MalformedRecord)?;
     let latest = load_decision_record(transaction, project, snapshot.request.id)?;
     let is_current_event = latest.updated_cursor == event.cursor;
-    let eligibility = if !is_current_event {
-        DecisionNotificationEligibility::Superseded
-    } else if let Actor::Seat(seat) = recipient {
-        let expires_at: Option<String> = transaction
-            .query_row(
-                "SELECT expires_at FROM human_control_state WHERE project_id=?1 AND seat_id=?2",
-                params![project.to_string(), seat.to_string()],
-                |row| row.get(0),
-            )
-            .optional()?
-            .flatten();
-        if expires_at
-            .as_deref()
-            .is_some_and(|expiry| crate::is_unexpired(expiry, chrono::Utc::now()))
-        {
-            DecisionNotificationEligibility::HeldByHumanControl
-        } else {
-            DecisionNotificationEligibility::Current
-        }
-    } else {
+    let eligibility = if is_current_event {
         DecisionNotificationEligibility::Current
+    } else {
+        DecisionNotificationEligibility::Superseded
     };
     Ok(Some(DecisionNotification {
         event: event.id,

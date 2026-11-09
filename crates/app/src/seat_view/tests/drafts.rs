@@ -352,7 +352,6 @@ fn seat_view_with_route(route: ViewAvailability<Option<String>>) -> RuntimeSeatV
         project: hull_core::ProjectId::new(),
         seat: hull_core::SeatId::new(),
         pod: ViewAvailability::Unknown,
-        generation: ViewAvailability::Unknown,
         display_name: "Seat".into(),
         lifecycle: ViewAvailability::Available(SeatLifecycleState::Awake),
         attention: SeatAttention::None,

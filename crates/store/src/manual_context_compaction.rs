@@ -1,6 +1,6 @@
 use super::{
     Actor, AggregateId, ArtifactRef, AttemptId, CommandId, DomainEvent, ProjectId, RunId, SeatId,
-    Store, StoreError, Timestamp, TranscriptRecord, append_event, is_queue_less_execution_task,
+    Store, StoreError, TranscriptRecord, append_event, is_queue_less_execution_task,
     next_aggregate_version, parse_id, validate_project_seat,
 };
 use hull_core::{AttemptRouteSnapshot, Scope, TaskId};
@@ -158,7 +158,7 @@ impl Store {
     }
 
     /// Captures the latest completed source and related chat history for plain summarization.
-    /// Human control and idle-seat admission are checked in the same read snapshot.
+    /// Seat-control and idle-seat admission are checked in the same read snapshot.
     ///
     /// # Errors
     /// Returns an error when the seat is controlled, has an active run, has no completed source,
@@ -167,13 +167,12 @@ impl Store {
         &self,
         project: ProjectId,
         seat: SeatId,
-        now: Timestamp,
     ) -> Result<ManualCompactionSource, StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             validate_project_seat(&transaction, project, seat)?;
-            super::seat_view::ensure_automatic_admission(&transaction, project, seat, now)?;
+            super::seat_view::ensure_automatic_admission(&transaction, project, seat)?;
             if seat_has_active_run(&transaction, project, seat)? {
                 return Err(StoreError::InvalidTransition);
             }

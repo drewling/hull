@@ -230,7 +230,7 @@ fn compaction_failure_keeps_uncertain_outcome_guidance() {
         }))
         .unwrap();
 
-    let mut seat = fixture
+    let seat = fixture
         .executor
         .block_on(fixture.runtime.seat_view_snapshot(fixture.project, 10))
         .unwrap()
@@ -238,7 +238,6 @@ fn compaction_failure_keeps_uncertain_outcome_guidance() {
         .into_iter()
         .next()
         .expect("the compact test seat is available");
-    seat.generation = ViewAvailability::Unavailable;
 
     let result = fixture.executor.block_on(fixture.data.send_seat_message(
         seat,
