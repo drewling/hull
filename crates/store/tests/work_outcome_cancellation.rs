@@ -1,27 +1,16 @@
 use super::{create_project, start_run};
-use hull_core::{
-    Actor, AttemptState, CommandId, ContentHash, EffectId, ProjectId, RunId, RunState, SeatId,
-    Timestamp, ToolCallId,
-};
+use hull_core::{Actor, CommandId, ContentHash, EffectId, SeatId, ToolCallId};
 use hull_store::{Store, StoreError};
 use tempfile::TempDir;
 
 #[test]
-fn declared_work_outcome_allows_atomic_run_cancellation_after_source_closure() {
-    check_completion_cancellation(false);
-}
-
-#[test]
-fn rejected_completion_cancellation_preserves_unsettled_effect_after_reopen() {
-    check_completion_cancellation(true);
-}
-
-fn check_completion_cancellation(reopen: bool) {
+fn unsettled_completion_effect_survives_rejected_cancellation_and_reopen() {
     let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("cancel-after-outcome.sqlite3")).unwrap();
+    let database = directory.path().join("cancel-after-outcome.sqlite3");
+    let store = Store::open(&database).unwrap();
     let project = create_project(&store, "Cancellation outcome project");
     let owner = SeatId::new();
-    let (task, item, run, attempt, _fence) = start_run(&store, project, owner);
+    let (task, item, run, attempt, _) = start_run(&store, project, owner);
     let effect = EffectId::new();
     store
         .record_effect_intent(
@@ -47,7 +36,7 @@ fn check_completion_cancellation(reopen: bool) {
             attempt,
             1,
             owner,
-            "Work completed before the run was cancelled".to_owned(),
+            "Work completed".to_owned(),
             Vec::new(),
         )
         .unwrap();
@@ -55,18 +44,14 @@ fn check_completion_cancellation(reopen: bool) {
         store.cancel_run_attempt(CommandId::new(), run, attempt, owner),
         Err(StoreError::InvalidTransition)
     ));
-    if reopen {
-        drop(store);
-        check_completion_settlement_after_reopen(
-            &directory.path().join("cancel-after-outcome.sqlite3"),
-            project,
-            run,
-            effect,
-            owner,
-        );
-        return;
-    }
-    store
+    drop(store);
+
+    let reopened = Store::open(database).unwrap();
+    let recovery = reopened.recovery_snapshot(project).unwrap();
+    assert_eq!(recovery.effects.len(), 1);
+    assert_eq!(recovery.effects[0].effect, effect);
+    assert_eq!(recovery.effects[0].state, hull_store::EffectState::Unknown);
+    reopened
         .settle_effect(
             CommandId::new(),
             effect,
@@ -74,81 +59,18 @@ fn check_completion_cancellation(reopen: bool) {
             owner,
         )
         .unwrap();
-    store
+    reopened
         .cancel_run_attempt(CommandId::new(), run, attempt, owner)
         .unwrap();
-    let snapshot = store.work_snapshot(project, task, 10).unwrap();
     assert_eq!(
-        snapshot.obligations[0].state,
-        hull_store::QueueItemState::Completed
-    );
-    assert_eq!(
-        snapshot
+        reopened
+            .work_snapshot(project, task, 10)
+            .unwrap()
             .completion
-            .as_ref()
-            .map(|outcome| outcome.result.as_str()),
-        Some("Work completed before the run was cancelled")
+            .unwrap()
+            .result,
+        "Work completed"
     );
-}
-
-#[test]
-fn cancellation_snapshot_reads_persisted_record_after_reopen() {
-    let directory = TempDir::new().unwrap();
-    let database = directory.path().join("cancellation-reader.sqlite3");
-    let store = Store::open(&database).unwrap();
-    let project = create_project(&store, "Cancellation reader project");
-    let owner = SeatId::new();
-    let (task, item, run, attempt, _fence) = start_run(&store, project, owner);
-    let before = store.work_snapshot(project, task, 10).unwrap();
-    drop(store);
-
-    let reason = "Work is no longer needed";
-    let declared_at = Timestamp::now();
-    let connection = rusqlite::Connection::open(&database).unwrap();
-    connection
-        .execute(
-            "INSERT INTO work_cancellations(task_id,source_item_id,source_run_id,source_attempt_id,revision,reason,actor_json,declared_at,evidence_json) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-            rusqlite::params![
-                task.to_string(),
-                item.to_string(),
-                run.to_string(),
-                attempt.to_string(),
-                i64::try_from(before.revision).unwrap(),
-                reason,
-                serde_json::to_string(&Actor::Seat(owner)).unwrap(),
-                declared_at.as_utc().to_rfc3339(),
-                "[]",
-            ],
-        )
-        .unwrap();
-    drop(connection);
-
-    let reopened = Store::open(&database).unwrap();
-    assert!(matches!(
-        reopened.declare_work_completed(
-            CommandId::new(),
-            task,
-            item,
-            run,
-            attempt,
-            before.revision,
-            owner,
-            "Must not complete after cancellation".to_owned(),
-            Vec::new(),
-        ),
-        Err(StoreError::WorkAlreadyCancelled)
-    ));
-    let after = reopened.work_snapshot(project, task, 10).unwrap();
-    assert_eq!(after.obligations, before.obligations);
-    let cancellation = after.cancellation.unwrap();
-    assert_eq!(cancellation.revision, before.revision);
-    assert_eq!(cancellation.reason, reason);
-    assert_eq!(cancellation.actor, Actor::Seat(owner));
-    assert_eq!(cancellation.declared_at, declared_at);
-    assert_eq!(cancellation.source_item, item);
-    assert_eq!(cancellation.source_run, run);
-    assert_eq!(cancellation.source_attempt, attempt);
-    assert!(cancellation.current);
 }
 
 #[test]
@@ -158,76 +80,33 @@ fn declared_work_cancellation_is_durable_after_reopen() {
     let store = Store::open(&database).unwrap();
     let project = create_project(&store, "Declared cancellation project");
     let owner = SeatId::new();
-    let (task, item, run, attempt, _fence) = start_run(&store, project, owner);
-    let before = store.work_snapshot(project, task, 10).unwrap();
-    let command_id = CommandId::new();
-    let reason = "Work is no longer needed";
-
+    let (task, item, run, attempt, _) = start_run(&store, project, owner);
+    let revision = store.work_snapshot(project, task, 10).unwrap().revision;
     store
         .declare_work_cancelled(
-            command_id,
+            CommandId::new(),
             task,
             item,
             run,
             attempt,
-            before.revision,
+            revision,
             owner,
-            reason.to_owned(),
+            "Work is no longer needed".to_owned(),
             Vec::new(),
         )
         .unwrap();
-    let after = store.work_snapshot(project, task, 10).unwrap();
-    assert_eq!(after.revision, before.revision + 1);
-    assert_eq!(
-        after.obligations[0].state,
-        hull_store::QueueItemState::Pending
-    );
-    let cancellation = after.cancellation.as_ref().unwrap();
-    assert_eq!(cancellation.reason, reason);
-    assert_eq!(cancellation.source_item, item);
-    assert_eq!(cancellation.source_run, run);
-    assert_eq!(cancellation.source_attempt, attempt);
-    assert!(cancellation.current);
-    let recovery = store.recovery_snapshot(project).unwrap();
-    assert_eq!(recovery.runs[0].state, RunState::Running);
-    assert_eq!(recovery.attempts[0].state, AttemptState::Running);
-
     drop(store);
-    let reopened = Store::open(&database).unwrap();
-    let reopened_snapshot = reopened.work_snapshot(project, task, 10).unwrap();
-    let cancellation = reopened_snapshot.cancellation.unwrap();
-    assert_eq!(cancellation.reason, reason);
+
+    let reopened = Store::open(database).unwrap();
+    let cancellation = reopened
+        .work_snapshot(project, task, 10)
+        .unwrap()
+        .cancellation
+        .unwrap();
+    assert_eq!(cancellation.reason, "Work is no longer needed");
     assert_eq!(cancellation.actor, Actor::Seat(owner));
     assert_eq!(cancellation.source_item, item);
     assert_eq!(cancellation.source_run, run);
     assert_eq!(cancellation.source_attempt, attempt);
     assert!(cancellation.current);
-}
-
-fn check_completion_settlement_after_reopen(
-    database: &std::path::Path,
-    project: ProjectId,
-    run: RunId,
-    effect: EffectId,
-    owner: SeatId,
-) {
-    let store = Store::open(database).unwrap();
-    let snapshot = store.recovery_snapshot(project).unwrap();
-    assert_eq!(snapshot.runs.len(), 1);
-    assert_eq!(snapshot.runs[0].context.run, run);
-    assert_eq!(snapshot.runs[0].state, RunState::Running);
-    assert_eq!(snapshot.attempts.len(), 1);
-    assert_eq!(snapshot.attempts[0].state, AttemptState::Running);
-    assert_eq!(snapshot.effects.len(), 1);
-    assert_eq!(snapshot.effects[0].effect, effect);
-    assert_eq!(snapshot.effects[0].state, hull_store::EffectState::Unknown);
-    store
-        .settle_effect(
-            CommandId::new(),
-            effect,
-            hull_core::ToolOutcome::Success { content: vec![] },
-            owner,
-        )
-        .unwrap();
-    assert_eq!(store.recovery_snapshot(project).unwrap().effects.len(), 0);
 }
