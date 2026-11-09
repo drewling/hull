@@ -1,6 +1,6 @@
 use hull_core::{
-    Actor, ArtifactRef, BriefingIncomplete, BriefingItem, BriefingKind, BriefingPage,
-    BriefingPageInput, DecisionId, EventCursor, EventEnvelope, RunId, TaskId,
+    Actor, ArtifactRef, AwayBriefing, AwayBriefingInput, BriefingItem, BriefingKind, DecisionId,
+    EventCursor, EventEnvelope, RunId, TaskId,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
@@ -12,7 +12,7 @@ use crate::away::load_presence;
 use crate::{Store, StoreError, current_cursor};
 
 const MAX_BRIEFING_EVIDENCE: usize = 32;
-const MAX_EVENT_PAYLOAD_BYTES: usize = 1024 * 1024;
+const MAX_BRIEFING_EVIDENCE_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone)]
 struct Candidate {
@@ -54,9 +54,9 @@ impl Store {
     #[allow(
         clippy::needless_pass_by_value,
         clippy::too_many_lines,
-        reason = "The owned query input defines the authorization and cursor boundary for one briefing page."
+        reason = "The owned query input defines the authorization and cursor boundary for one briefing read."
     )]
-    pub fn briefing_page(&self, input: BriefingPageInput) -> Result<BriefingPage, StoreError> {
+    pub fn away_briefing(&self, input: AwayBriefingInput) -> Result<AwayBriefing, StoreError> {
         if input.actor != Actor::User {
             return Err(StoreError::BriefingNotAuthorized);
         }
@@ -75,62 +75,56 @@ impl Store {
             let start = interval.start_cursor;
             let high_water = interval.ended.as_ref().map_or(committed, |end| end.end_cursor);
             let mut projection = BriefingProjection::new(start);
-            let mut fully_scanned_projects = Vec::new();
-            let mut incomplete = None;
-            'project_scan: for (project_index, project) in projects.iter().enumerate() {
-                let mut blocker_project_scanned_through = None;
-                let mut statement = transaction.prepare(
-                    "SELECT cursor,CASE WHEN length(CAST(payload AS BLOB))<=?4 THEN payload END,length(CAST(payload AS BLOB)) FROM events WHERE project_id=?1 AND cursor>?2 AND cursor<=?3 ORDER BY cursor ASC",
+            for project in &projects {
+                let mut carry_in = transaction.prepare(
+                    "SELECT e.cursor,e.payload
+                     FROM events e JOIN (
+                         SELECT b.event_cursor AS cursor
+                         FROM away_interval_blockers b
+                         WHERE b.interval_id=?1 AND b.project_id=?2 AND b.event_cursor<=?3
+                         UNION
+                         SELECT d.cursor
+                         FROM decision_snapshots d
+                         WHERE d.project_id=?2 AND d.cursor<=?3 AND d.state='open'
+                           AND d.cursor=(
+                               SELECT MAX(latest.cursor) FROM decision_snapshots latest
+                               WHERE latest.project_id=d.project_id
+                                 AND latest.decision_id=d.decision_id AND latest.cursor<=?3
+                           )
+                     ) state ON state.cursor=e.cursor
+                     WHERE e.project_id=?2 ORDER BY e.cursor ASC",
                 )?;
-                let rows = statement.query_map(
-                    params![
-                        project.to_string(),
-                        to_i64(EventCursor::ZERO)?,
-                        to_i64(high_water)?,
-                        i64::try_from(MAX_EVENT_PAYLOAD_BYTES)
-                            .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
-                    ],
-                    |row| {
-                        Ok((
-                            row.get::<_, i64>(0)?,
-                            row.get::<_, Option<String>>(1)?,
-                            row.get::<_, i64>(2)?,
-                        ))
-                    },
+                let carry_rows = carry_in.query_map(
+                    params![input.interval.to_string(), project.to_string(), to_i64(start)?],
+                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
                 )?;
-                for row in rows {
-                    let (stored_cursor, payload, payload_bytes) = row?;
-                    let payload_bytes = usize::try_from(payload_bytes)
-                        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
-                    if payload_bytes > MAX_EVENT_PAYLOAD_BYTES {
-                        let blocked_cursor = u64::try_from(stored_cursor)
-                            .map(EventCursor::new)
-                            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-                        incomplete = Some(BriefingIncomplete {
-                            blocked_project: *project,
-                            blocked_cursor,
-                            payload_bytes,
-                            payload_limit_bytes: MAX_EVENT_PAYLOAD_BYTES,
-                            blocker_project_scanned_through,
-                            fully_scanned_projects,
-                            projects_not_fully_scanned: projects[project_index..].to_vec(),
-                            tool_activity_may_be_incomplete: true,
-                        });
-                        break 'project_scan;
-                    }
-                    let payload = payload.ok_or(StoreError::LimitExceeded)?;
-                    let envelope: EventEnvelope = serde_json::from_str(&payload)
-                        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-                    if u64::try_from(stored_cursor).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
-                        != envelope.cursor.get()
-                        || envelope.scope.project() != Some(*project)
-                    {
-                        return Err(StoreError::MalformedRecord);
-                    }
-                    blocker_project_scanned_through = Some(envelope.cursor);
+                for row in carry_rows {
+                    let (stored_cursor, payload) = row?;
+                    let envelope = decode_briefing_event(
+                        stored_cursor,
+                        &payload,
+                        *project,
+                    )?;
                     projection.push(&transaction, envelope)?;
                 }
-                fully_scanned_projects.push(*project);
+                drop(carry_in);
+
+                let mut statement = transaction.prepare(
+                    "SELECT cursor,payload FROM events WHERE project_id=?1 AND cursor>?2 AND cursor<=?3 ORDER BY cursor ASC",
+                )?;
+                let rows = statement.query_map(
+                    params![project.to_string(), to_i64(start)?, to_i64(high_water)?],
+                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+                )?;
+                for row in rows {
+                    let (stored_cursor, payload) = row?;
+                    let envelope = decode_briefing_event(
+                        stored_cursor,
+                        &payload,
+                        *project,
+                    )?;
+                    projection.push(&transaction, envelope)?;
+                }
             }
             let mut candidates = projection.finish();
             projection::attach_tool_activity(
@@ -139,7 +133,6 @@ impl Store {
                 start,
                 high_water,
                 &mut candidates,
-                incomplete.as_ref(),
             )?;
             let items = candidates.into_iter().map(|candidate| {
                 let project = candidate.envelope.scope.project().ok_or(StoreError::MalformedRecord)?;
@@ -159,11 +152,10 @@ impl Store {
                 })
             }).collect::<Result<Vec<_>, StoreError>>()?;
             transaction.commit()?;
-            Ok(BriefingPage {
+            Ok(AwayBriefing {
                 interval: input.interval,
                 high_water,
                 items,
-                incomplete,
             })
         })
     }
@@ -187,7 +179,7 @@ fn load_work_evidence(
             to_i64(completion_cursor)?,
             i64::try_from(MAX_BRIEFING_EVIDENCE + 1)
                 .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
-            i64::try_from(MAX_EVENT_PAYLOAD_BYTES)
+            i64::try_from(MAX_BRIEFING_EVIDENCE_BYTES)
                 .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
         ],
         |row| row.get::<_, Option<String>>(0),
@@ -198,7 +190,7 @@ fn load_work_evidence(
             return Err(StoreError::LimitExceeded);
         }
         let encoded = row?.ok_or(StoreError::LimitExceeded)?;
-        if encoded.len() > MAX_EVENT_PAYLOAD_BYTES {
+        if encoded.len() > MAX_BRIEFING_EVIDENCE_BYTES {
             return Err(StoreError::LimitExceeded);
         }
         evidence.push(
@@ -226,7 +218,7 @@ fn decision_evidence(
                 project.to_string(),
                 decision.to_string(),
                 i64::try_from(cursor.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
-                i64::try_from(MAX_EVENT_PAYLOAD_BYTES).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
+                i64::try_from(MAX_BRIEFING_EVIDENCE_BYTES).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
             ],
             |row| row.get::<_, Option<String>>(0),
         )
@@ -272,6 +264,23 @@ fn candidate(
 fn to_i64(cursor: EventCursor) -> Result<i64, StoreError> {
     i64::try_from(cursor.get())
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
+}
+
+fn decode_briefing_event(
+    stored_cursor: i64,
+    payload: &str,
+    project: hull_core::ProjectId,
+) -> Result<EventEnvelope, StoreError> {
+    let envelope: EventEnvelope = serde_json::from_str(payload)
+        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+    if u64::try_from(stored_cursor)
+        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
+        != envelope.cursor.get()
+        || envelope.scope.project() != Some(project)
+    {
+        return Err(StoreError::MalformedRecord);
+    }
+    Ok(envelope)
 }
 
 fn parse_task(value: &str) -> Result<TaskId, StoreError> {

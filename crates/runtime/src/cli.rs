@@ -126,14 +126,6 @@ pub fn is_undo_request(text: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
 }
 
-/// Recognizes the reserved seat-scoped `/model` operation, including malformed argument forms.
-#[must_use]
-fn is_model_request(text: &str) -> bool {
-    text.trim_start()
-        .strip_prefix("/model")
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
-}
-
 mod headless_keychain;
 mod pipe;
 #[cfg(test)]
@@ -367,25 +359,6 @@ fn parse_id<T: for<'de> Deserialize<'de>>(value: &str, label: &str) -> Result<T,
 #[allow(clippy::needless_pass_by_value)]
 fn json_error(error: serde_json::Error) -> CliError {
     CliError(format!("JSON encoding failed: {error}"))
-}
-
-fn provider_usage_events(snapshots: Vec<crate::ProviderUsageSnapshot>) -> Vec<Value> {
-    snapshots
-        .into_iter()
-        .map(|snapshot| {
-            json!({
-                "provider_id": snapshot.provider_id.as_str(),
-                "provider_name": snapshot.provider_name,
-                "route_id": snapshot.route_id.as_str(),
-                "plan_name": snapshot.plan_name,
-                "windows": snapshot.windows.into_iter().map(|window| json!({
-                    "label": window.label,
-                    "used_fraction": window.used_fraction,
-                    "resets_at_unix_seconds": window.resets_at_unix_seconds,
-                })).collect::<Vec<_>>(),
-            })
-        })
-        .collect()
 }
 
 #[cfg(test)]

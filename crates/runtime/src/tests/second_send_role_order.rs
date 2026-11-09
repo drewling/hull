@@ -148,10 +148,10 @@ async fn second_host_chat_send_keeps_prior_turns_in_role_order() {
             .await
             .unwrap();
         assert_eq!(
-            submission.turn.state,
+            submission.state,
             crate::HostConversationTurnState::Completed,
             "send {index} failed: {:?}",
-            submission.turn.failure
+            submission.failure
         );
     }
     assert_eq!(calls.load(Ordering::SeqCst), 2);

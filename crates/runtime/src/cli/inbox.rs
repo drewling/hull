@@ -77,14 +77,14 @@ pub(super) async fn answer_inbox(
             DecisionResponsePayload::ResolveBlock { .. }
         ))
     .then(WakeId::new);
-    let submission = runtime
+    let learning = runtime
         .answer_decision_with_learning(AnswerDecisionInput {
             answer,
             owner: None,
             continuation_wake,
         })
         .await?;
-    let learning = match submission.learning {
+    let learning = match learning {
         ManualAnswerLearningStatus::NotApplicable => "not_applicable",
         ManualAnswerLearningStatus::Disabled => "disabled",
         ManualAnswerLearningStatus::Drained => "drained",

@@ -13,7 +13,6 @@ pub mod commands;
 mod context_compaction;
 mod delegation;
 pub mod diagnostics;
-mod dispatch_certainty;
 mod generation_activation;
 mod generation_admission;
 mod generation_commands;
@@ -28,6 +27,7 @@ mod host_conversation;
 pub mod lifecycle;
 mod loop_stop;
 mod loop_stop_retry;
+mod provider_dispatch;
 pub use loop_stop_retry::{InterruptedRunDecisionLink, RetryStoppedDecision};
 mod manual_compaction;
 mod message_helpers;
@@ -52,7 +52,6 @@ pub mod prompt_context;
 mod provider_connection;
 mod provider_error_class;
 mod provider_stream;
-mod provider_tool_call;
 mod provider_usage;
 mod route_access;
 mod routine_scheduler;
@@ -70,7 +69,6 @@ use message_helpers::{
 mod runtime_read;
 mod seat_credentials;
 pub mod seat_model;
-pub mod seat_usage;
 mod seat_view;
 mod seat_working_directory_tool;
 mod shell;
@@ -104,11 +102,9 @@ pub use host_config::{
     host_tool_registrations, initialize_host_provider_routes, load_host_provider_routes,
     open_host_runtime, open_project_free_host_runtime,
 };
-pub use host_conversation::{
-    HostConversationStreamEvent, HostConversationStreamUpdate, HostConversationSubmission,
-};
+pub use host_conversation::{HostConversationStreamEvent, HostConversationStreamUpdate};
 pub use hull_core::{
-    AwayIntervalId, AwayPolicy, AwayPolicyRevision, BriefingPage, CommandId, EventCursor,
+    AwayBriefing, AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId, EventCursor,
     LearningControls, ModelScope, ModelStateRevision, PodId, PresenceMode, SeatModelRoute,
     SeatModelSelection, SeatModelSelectionOutcome, SeatModelTarget, SetPresenceInput, UserModelId,
     WorkExecutionInputPin, WorkExecutionInputV1,
@@ -138,9 +134,8 @@ pub use provider_connection::{
 };
 pub use provider_usage::{ProviderUsageSnapshot, ProviderUsageWindow};
 pub(crate) use provider_usage::{merge_usage, usage_counts_overflow};
-pub use routine_scheduler_task::SchedulerClock;
+pub(crate) use routine_scheduler_task::SchedulerClock;
 pub use routines::AuthoredRoutineInput;
-pub use routines::RoutineNextRunPreview;
 pub use runtime_command::RuntimeCommand;
 pub use runtime_error::{ContextSourceCause, RuntimeError};
 pub(crate) use runtime_lifecycle::RuntimeOperationGuard;
@@ -160,8 +155,8 @@ pub use tool_activity::{
     ToolCallActivityOutcome, ToolCallActivityStage,
 };
 pub use user_model::{
-    AnswerDecisionSubmission, BehaviorIngestionProgress, ManualAnswerLearningRegistration,
-    ManualAnswerLearningStatus, RewriteUserModelInput, RewriteUserModelOutcome,
+    BehaviorIngestionProgress, ManualAnswerLearningRegistration, ManualAnswerLearningStatus,
+    RewriteUserModelInput, RewriteUserModelOutcome,
 };
 #[cfg(target_os = "macos")]
 pub use voice::VoiceOperationError;
@@ -218,15 +213,13 @@ use hull_providers::{
     PRICE_CATALOG_REVISION, ProviderEffort, ProviderRateLimitWindow, calculate_usage_cost,
 };
 #[cfg(test)]
-use hull_store::{HumanControlLease, SeatLifecycleState};
+use hull_store::HumanControlLease;
 use hull_store::{SnapshotWithCursor, StartupSnapshot, WakeState, WakeStopReason};
-#[cfg(test)]
-use lifecycle::{IdleDecision, IdlePolicy};
 use project_mutation::ProjectMutationContext;
 use project_shell::project_shell_environment;
-#[cfg(test)]
-use project_shell::{project_shell_timeout_seconds, validate_project_shell_arguments};
 use skills::SkillRegistry;
+#[cfg(test)]
+use std::fs;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
@@ -235,8 +228,6 @@ use std::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
-#[cfg(test)]
-use std::{ffi::OsString, fs};
 use tokio::sync::{Mutex as AsyncMutex, Notify, broadcast, oneshot};
 use tokio_util::sync::CancellationToken;
 use tools::ToolBackend;
@@ -299,15 +290,6 @@ pub enum ShutdownMode {
     CancelActive,
     /// Stop accepting new commands and wait for accepted work to finish before returning.
     Drain,
-}
-
-/// Result of an orderly shutdown request.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct ShutdownReport {
-    /// Number of active runs for which cancellation was durably committed.
-    pub cancelled: usize,
-    /// Number of runs still active when a successful shutdown completed. Normally zero.
-    pub still_running: usize,
 }
 
 /// Replaceable, non-durable stream data. It is separate from the Store's `EventCursor` sequence.
@@ -683,12 +665,12 @@ impl Runtime {
             | RuntimeCommand::SetSeatPod(_)
             | RuntimeCommand::CreateTask { .. }
             | RuntimeCommand::CreateTaskWithInput { .. }
-            | RuntimeCommand::SetWorkExecutionInput { .. }
-            | RuntimeCommand::CreateDecision(_)
-            | RuntimeCommand::AdvanceDecisionRoute(_)
-            | RuntimeCommand::CancelDecision(_)) => {
+            | RuntimeCommand::SetWorkExecutionInput { .. }) => {
                 self.submit_store_command(command).await.map(|_| ())
             }
+            command @ (RuntimeCommand::CreateDecision(_)
+            | RuntimeCommand::AdvanceDecisionRoute(_)
+            | RuntimeCommand::CancelDecision(_)) => self.submit_decision_command(command).await,
             RuntimeCommand::AnswerDecision(input) => {
                 self.submit_answer_decision_inner(input).await.map(|_| ())
             }
