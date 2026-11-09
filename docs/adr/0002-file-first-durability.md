@@ -8,7 +8,7 @@ kind: adr
 
 Disposition: accepted 2026-10-21.
 
-Open foundation items: select the SQLite Rust crate/bundling, verify its linked SQLite version and prove recovery/transaction behavior. The awake-only limitation and REVISIT below remain in force.
+The alpha uses a fresh schema instead of migrations. On a schema mismatch, Store resets only a database it can identify as Hull's Store in its data directory; otherwise it returns an error. See [Store persistence](../../crates/store/src/persistence.rs) for the guard and current implementation.
 
 ## Context
 
@@ -18,9 +18,9 @@ The owner requires recovery after quit/crash/sleep and resume from files rather 
 
 Authored project/seat/spec files and compact checkpoints remain directly readable and revision-referenced. One local SQLite store is authoritative for operational state, accepted commands, attempt/effect receipts and the durable event cursor. Transcript history is evidence and provider context, not the obligation database.
 
-Commit mutation, event, command deduplication and any required wake intent together, then acknowledge and publish. Start with WAL, foreign keys on every connection and FULL synchronous durability for accepted mutations, with bounded readers/writer work. Keep the store off network filesystems. Exact Rust adapter and published version remain to be pinned.
+Commit mutation, event, command deduplication and any required wake intent together, then acknowledge and publish. Use WAL, foreign keys on every connection and FULL synchronous durability for accepted mutations, with bounded readers/writer work. Keep the store off network filesystems.
 
-Require linked SQLite 3.51.3 or later by default and verify at runtime/test time. The primary WAL page, updated 2026-08-25, documents the WAL-reset bug and fixed/backported versions. The crate version alone is not sufficient evidence. A version check and concurrent write/checkpoint regression probe belong to foundation.
+Require linked SQLite 3.51.3 or later and verify it when opening Store. The primary WAL page, updated 2026-08-25, documents the WAL-reset bug and fixed/backported versions. The crate version alone is not sufficient evidence.
 
 Filesystem and SQL cannot be assumed atomic together. Persist artifact-write intent, install staged content under a validated revision contract, then commit its reference. Reconcile interrupted writes by hashes without overwriting newer user-authored intent. Never rebuild operational history from Markdown claims.
 
@@ -37,8 +37,8 @@ Lead decision, 2026-10-21: closing windows leaves a lightweight coordinator runn
 - Reject duplicate authoritative JSON/Markdown and SQL queues: conflict reconciliation would become the product.
 - Reject chat-only recovery: it cannot reliably identify outstanding effects, owners or obligations.
 - Pure-Rust redb remains a studied alternative, not a parallel store. Relational work/decision/event joins favor SQLite for this proposal, pending reviewed persistence findings.
-- Tradeoffs: SQLite uses native code, needs migrations and checkpoint discipline, and depends on functioning filesystem/flush behavior. Crash safety must be tested on the target platform.
+- Tradeoffs: SQLite uses native code and checkpoint discipline, and depends on functioning filesystem/flush behavior. Crash safety must be tested on the target platform.
 
-## Acceptance
+## Verification
 
-Before merge, confirm the interpretation satisfies GOAL.md and the native-dependency policy. Before foundation completes, prove kill/restart at each transaction/file/effect boundary, disk-full behavior, migrations and cursor replay through real public runtime APIs. No database build or crash probe was run in this draft.
+Recovery and transaction, file and effect boundaries need kill/restart, disk-full and cursor replay coverage through public Runtime APIs. Cover fresh-schema initialization and the recognized-store reset guard. Slice acceptance and current test results are tracked in the relevant slice, not implied by this decision.
