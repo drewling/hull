@@ -63,7 +63,7 @@ pub(super) fn has_lifecycle_blockers(
     seat: SeatId,
     now: Timestamp,
 ) -> Result<bool, StoreError> {
-    // Active work and live human control block the transition to dormancy.
+    // Active work and pending or acquired seat control block dormancy.
     let now_text = now.as_utc().to_rfc3339();
     let seat_text = seat.to_string();
     let project_text = project.to_string();
@@ -97,10 +97,10 @@ pub(super) fn has_lifecycle_blockers(
         params![project_text, seat_text, now_text],
         |row| row.get(0),
     )?;
-    let human_control: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM human_control_state
-         WHERE project_id=?1 AND seat_id=?2 AND expires_at>?3)",
-        params![project_text, seat_text, now_text],
+    let active_control_session: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM seat_control_sessions
+         WHERE project_id=?1 AND seat_id=?2 AND outcome IN ('pending','acquired'))",
+        params![project_text, seat_text],
         |row| row.get(0),
     )?;
     Ok(active_run
@@ -108,7 +108,7 @@ pub(super) fn has_lifecycle_blockers(
         || unsettled_effect
         || pending_obligation
         || pending_wake
-        || human_control)
+        || active_control_session)
 }
 
 impl Store {

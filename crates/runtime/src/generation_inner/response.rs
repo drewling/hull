@@ -1,10 +1,9 @@
 use super::{
-    ContentBlock, Message, MessageId, Role, Runtime, RuntimeError, StoreError, ToolDispatchMode,
-    hooks,
+    ContentBlock, Message, MessageId, Role, Runtime, RuntimeError, ToolDispatchMode, hooks,
 };
 use crate::provider_stream::ProviderTurn;
 use crate::turn_loop;
-use hull_core::{AttemptId, ProjectId, RunContext, RunId, SeatId, Timestamp};
+use hull_core::{AttemptId, ProjectId, RunContext, RunId};
 use tokio_util::sync::CancellationToken;
 
 pub(super) struct ProviderResponseInput<'a> {
@@ -12,12 +11,10 @@ pub(super) struct ProviderResponseInput<'a> {
     pub(super) call_kind: turn_loop::CallKind,
     pub(super) completed_work_landing_turn: bool,
     pub(super) tool_dispatch: ToolDispatchMode,
-    pub(super) project: ProjectId,
     pub(super) scope_project: ProjectId,
     pub(super) run: RunId,
     pub(super) attempt: AttemptId,
     pub(super) context: &'a RunContext,
-    pub(super) owner: SeatId,
     pub(super) cancellation: &'a CancellationToken,
 }
 
@@ -29,7 +26,6 @@ pub(super) struct ProviderResponseState<'a> {
     pub(super) provider_error: &'a mut Option<RuntimeError>,
     pub(super) protected_context: &'a mut Vec<Message>,
     pub(super) stop_continuation_used: &'a mut bool,
-    pub(super) stopped_for_takeover: &'a mut bool,
     pub(super) turn_loop: &'a mut turn_loop::TurnLoop,
 }
 
@@ -52,12 +48,10 @@ pub(super) async fn run(
         call_kind,
         completed_work_landing_turn,
         tool_dispatch,
-        project,
         scope_project,
         run,
         attempt,
         context,
-        owner,
         cancellation,
     } = input;
     let ProviderResponseState {
@@ -68,7 +62,6 @@ pub(super) async fn run(
         provider_error,
         protected_context,
         stop_continuation_used,
-        stopped_for_takeover,
         turn_loop,
     } = state;
 
@@ -126,20 +119,6 @@ pub(super) async fn run(
             )
             .await?
     {
-        let control_project = project;
-        let control_seat = owner;
-        let now = Timestamp::from_utc(chrono::Utc::now());
-        let human_has_control = runtime
-            .store_call(move |store| {
-                store
-                    .human_control_lease(control_project, control_seat, now)
-                    .map(|lease| lease.is_some())
-            })
-            .await?;
-        if human_has_control {
-            *stopped_for_takeover = true;
-            return Ok(ProviderResponseAction::Stop);
-        }
         if !*stop_continuation_used
             && turn_loop.can_reserve_continuation_round()
             && !cancellation.is_cancelled()
@@ -155,17 +134,9 @@ pub(super) async fn run(
                 }],
             );
             *transcript_sequence = transcript_sequence.saturating_add(1);
-            match runtime
+            runtime
                 .persist_transcript(run, attempt, continuation.clone())
-                .await
-            {
-                Ok(()) => {}
-                Err(RuntimeError::Store(StoreError::HumanControlActive)) => {
-                    *stopped_for_takeover = true;
-                    return Ok(ProviderResponseAction::Stop);
-                }
-                Err(error) => return Err(error),
-            }
+                .await?;
             conversation.push(continuation.clone());
             protected_context.push(continuation);
             turn_loop.record_tool_round();

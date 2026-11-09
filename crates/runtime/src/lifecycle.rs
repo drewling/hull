@@ -18,8 +18,8 @@ pub struct IdleBlockers {
     pub unsettled_effects: usize,
     /// Queued task obligations still need this seat or rig.
     pub pending_obligations: usize,
-    /// A human currently owns an unexpired control lease.
-    pub human_control_lease: bool,
+    /// A seat-control request is pending or a human has acquired control.
+    pub active_control_session: bool,
     /// Wakes are due now or are otherwise eligible for dispatch.
     pub eligible_wakes: usize,
 }
@@ -30,7 +30,7 @@ impl IdleBlockers {
             || self.active_runs > 0
             || self.unsettled_effects > 0
             || self.pending_obligations > 0
-            || self.human_control_lease
+            || self.active_control_session
             || self.eligible_wakes > 0
     }
 }
@@ -244,7 +244,7 @@ mod tests {
             },
             IdleBlockers {
                 snapshot_complete: true,
-                human_control_lease: true,
+                active_control_session: true,
                 ..IdleBlockers::default()
             },
             IdleBlockers {
