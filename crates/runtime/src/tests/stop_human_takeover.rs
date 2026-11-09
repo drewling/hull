@@ -96,13 +96,7 @@ async fn stop_hook_preserves_human_control_lease() {
         expires_at,
     };
     runtime
-        .set_human_control_lease(
-            CommandId::new(),
-            project,
-            seat,
-            control_revision,
-            Some(lease.clone()),
-        )
+        .set_human_control_lease(project, seat, control_revision, Some(lease.clone()))
         .await
         .unwrap();
     fs::write(&release, "release").unwrap();

@@ -455,7 +455,6 @@ struct StoreInner {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CommitReceipt {
-    pub command_id: CommandId,
     pub first_cursor: Option<EventCursor>,
     pub last_cursor: Option<EventCursor>,
     pub task: Option<TaskId>,
@@ -689,9 +688,8 @@ fn normalize_project_name(name: &str) -> Result<String, StoreError> {
     Ok(name.to_owned())
 }
 
-fn project_receipt(command_id: CommandId, cursor: Option<EventCursor>) -> CommitReceipt {
+fn project_receipt(cursor: Option<EventCursor>) -> CommitReceipt {
     CommitReceipt {
-        command_id,
         first_cursor: cursor,
         last_cursor: cursor,
         task: None,

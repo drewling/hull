@@ -11,9 +11,8 @@ const MANUAL_ANSWER_LEARNING_PAGE_SIZE: usize = 100;
 const MANUAL_ANSWER_LEARNING_PAGE_BUDGET: usize = 2;
 const MANUAL_ANSWER_LEARNING_CONFLICT_BUDGET: usize = 3;
 
-fn decision_receipt(command_id: CommandId) -> CommitReceipt {
+fn decision_receipt() -> CommitReceipt {
     CommitReceipt {
-        command_id,
         first_cursor: None,
         last_cursor: None,
         task: None,
@@ -150,7 +149,7 @@ impl Runtime {
             }
         }
         Ok(AnswerDecisionSubmission {
-            receipt: decision_receipt(answer_command),
+            receipt: decision_receipt(),
             learning,
         })
     }
@@ -387,22 +386,19 @@ impl Runtime {
                 .await
             }
             RuntimeCommand::CreateDecision(input) => {
-                let command_id = input.command_id;
                 self.store_call(move |store| store.create_decision(input))
                     .await?;
-                Ok(decision_receipt(command_id))
+                Ok(decision_receipt())
             }
             RuntimeCommand::AdvanceDecisionRoute(input) => {
-                let command_id = input.command_id;
                 self.store_call(move |store| store.advance_decision_route(input))
                     .await?;
-                Ok(decision_receipt(command_id))
+                Ok(decision_receipt())
             }
             RuntimeCommand::CancelDecision(input) => {
-                let command_id = input.command_id;
                 self.store_call(move |store| store.cancel_decision(input))
                     .await?;
-                Ok(decision_receipt(command_id))
+                Ok(decision_receipt())
             }
             _ => Err(RuntimeError::InvalidCommandDispatch),
         }
