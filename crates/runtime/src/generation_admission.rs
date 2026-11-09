@@ -282,7 +282,6 @@ async fn prepare_retry_admission(
             queue_item: None,
         },
         context: run_record.context.clone(),
-        attempt: input.attempt,
     };
 
     Ok(AdmissionState {
