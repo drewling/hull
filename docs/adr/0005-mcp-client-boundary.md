@@ -32,4 +32,4 @@ Reject a second protocol implementation for convenience and an unscoped global s
 
 ## Acceptance
 
-Exercise real stdio/HTTP test servers plus deterministic modern/legacy lifecycle fixtures. Test unsupported versions, pagination, schema changes, hung-call cancellation, credential refresh/denial, child restart, cross-project roots/elicitation isolation and uncertainty after interrupted calls. Foundation support is proven by this end-to-end matrix, not the README. [Validation mapping](../architecture/validation.md).
+Exercise real stdio/HTTP test servers plus deterministic modern/legacy lifecycle fixtures. Test unsupported versions, pagination, schema changes, hung-call cancellation, credential refresh/denial, child restart, cross-project roots/elicitation isolation and uncertainty after interrupted calls. Foundation support is proven by this end-to-end check, not the README.

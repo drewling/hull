@@ -11,7 +11,7 @@ depends_on: ["OPR.99.0.17.11"]
 
 # Slice 12: Harness completeness
 
-Runs after slice 11. This is planned work, not evidence that the tools or screens exist. The [one-switch autonomy contract](../../../../docs/architecture/autonomy.md) and existing project-root checks remain unchanged. No second harness, queue or approval system.
+Runs after slice 11. This is planned work, not evidence that the tools or screens exist. The one-switch autonomy direction in [GOAL-V2](../../../../GOAL-V2.md) and existing project-root checks remain unchanged. No second harness, queue or approval system.
 
 ## Scope decision
 
