@@ -445,7 +445,12 @@ impl Render for ShortcutsView {
                         page.child(render_restore_defaults(cx))
                     })
                     .when_some(self.notice.clone(), |page, (id, text)| {
-                        page.child(render_shortcut_notice(id, text, &theme))
+                        page.child(
+                            div()
+                                .text_color(theme.text)
+                                .child(text)
+                                .id(format!("shortcut-notice-{}", id.key())),
+                        )
                     }),
             )
     }
@@ -671,13 +676,6 @@ fn render_restore_defaults(cx: &mut Context<ShortcutsView>) -> impl IntoElement 
             this.set_save_error(ActionId::OpenCommandPalette, result);
             cx.notify();
         }))
-}
-
-fn render_shortcut_notice(id: ActionId, text: String, theme: &Theme) -> impl IntoElement {
-    div()
-        .text_color(theme.text)
-        .child(text)
-        .id(format!("shortcut-notice-{}", id.key()))
 }
 
 fn render_group(title: &str, rows: Vec<gpui::AnyElement>, theme: &Theme) -> gpui::Div {
