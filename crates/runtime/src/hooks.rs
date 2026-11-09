@@ -593,7 +593,7 @@ pub fn session_start_context_display_copy(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        BeforeDispatchDecision, DEFAULT_HOOK_TIMEOUT, HookEvent, HookSource, load_hook_files,
+        BeforeDispatchDecision, DEFAULT_HOOK_TIMEOUT, HookEvent, load_hook_files,
         post_tool_use_feedback, pre_tool_use_decision, redact_hook_outcome, redact_sensitive_text,
         session_start_context, stop_decision, user_prompt_submit_decision,
     };
