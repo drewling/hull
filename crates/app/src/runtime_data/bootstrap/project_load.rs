@@ -1,5 +1,5 @@
 use hull_core::{CommandId, ProjectId, Scope, SeatViewSnapshot};
-use hull_runtime::{ProjectListPage, ProjectListSnapshot, RuntimeError};
+use hull_runtime::{ProjectListSnapshot, RuntimeError};
 use std::sync::Arc;
 use tokio::task::JoinError;
 
@@ -99,10 +99,6 @@ impl From<RuntimeError> for ProjectLoadError {
 pub struct ProjectLoadOutcome {
     pub selection: ProjectSelection,
     pub result: Result<SeatViewSnapshot, ProjectLoadError>,
-}
-
-pub struct ProjectListLoadOutcome {
-    pub result: Result<ProjectListPage, ProjectLoadError>,
 }
 
 pub struct ProjectListSnapshotLoadOutcome {
