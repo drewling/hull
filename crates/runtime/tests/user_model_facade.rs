@@ -1,19 +1,22 @@
 use futures_util::stream;
 use hull_core::{
-    Actor, AttemptId, CommandId, ContentHash, EvidenceEpisode, EvidenceEpisodeId,
-    EvidenceEpisodeInput, EvidenceTrust, LearningControls, ModelScope, ModelSource, ModelSourceId,
-    ModelStateRevision, ProjectId, ProjectRelativePath, QueueItemId, RunId, SeatId,
-    SourcePermissions, SourceRevision, SourceStatus, TaskId, Timestamp, UserModelId,
-    UserModelRevisionId,
+    Actor, AnswerOrigin, AttemptId, BlockedWorkContext, CommandId, ContentHash, DecisionAnswer,
+    DecisionHopState, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
+    DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionResponsePayload,
+    DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue,
+    LearningControls, ModelScope, ModelSourceId, ModelStateRevision, ProjectId,
+    ProjectRelativePath, QueueItemId, RunId, Scope, SeatId, SourceRevision, TaskId, Timestamp,
+    UserModelId, UserModelRevisionId,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, Provider, ProviderEffort, ProviderError, ProviderEvent,
     ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
 };
 use hull_runtime::{
-    ProviderRegistration, RewriteUserModelInput, Runtime, RuntimeCommand, ShutdownMode,
+    ManualAnswerLearningStatus, ProviderRegistration, RewriteUserModelInput, Runtime,
+    RuntimeCommand, ShutdownMode,
 };
-use hull_store::{RegisterModelSourceInput, Store};
+use hull_store::{AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, Store};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -136,13 +139,14 @@ async fn create_rewrite_task(
 async fn prepare_rewrite_model(
     runtime: &Runtime,
     project: ProjectId,
+    owner: SeatId,
 ) -> (UserModelId, ModelScope, ModelSourceId, ModelStateRevision) {
-    let model = UserModelId::new();
     let scope = ModelScope::Project(project);
     let initial = runtime
-        .user_model_snapshot(model, scope.clone())
+        .get_or_create_default_user_model(scope.clone())
         .await
         .unwrap();
+    let model = initial.model;
     runtime
         .set_user_model_controls(
             CommandId::new(),
@@ -153,74 +157,116 @@ async fn prepare_rewrite_model(
         )
         .await
         .unwrap();
-    let enabled = runtime
-        .user_model_snapshot(model, scope.clone())
+    let answer_command = CommandId::new();
+    let created_at = Timestamp::now();
+    let selected_option = DecisionOptionId::new();
+    let request = DecisionRequest {
+        id: DecisionId::new(),
+        revision: DecisionRevision::FIRST,
+        scope: Scope::new(project, None, None).unwrap(),
+        created_at,
+        origin: DecisionOrigin {
+            task: None,
+            obligation: None,
+            requester: owner,
+        },
+        route: vec![
+            DecisionRouteHop {
+                holder: Actor::Seat(owner),
+                entered_at: created_at,
+                state: DecisionHopState::Current,
+            },
+            DecisionRouteHop {
+                holder: Actor::User,
+                entered_at: created_at,
+                state: DecisionHopState::Waiting,
+            },
+        ],
+        current_hop: Some(0),
+        state: DecisionState::Open,
+        urgency: DecisionUrgency::Normal,
+        blocked: BlockedWorkContext {
+            count: 0,
+            items: Vec::new(),
+            summary: String::new(),
+        },
+        question_kind: DecisionQuestionKind::Choose,
+        question: "Which option should be retained?".into(),
+        response_options: vec![
+            DecisionOption {
+                id: selected_option,
+                response: DecisionResponseKind::Choose,
+                label: "reversible option".into(),
+                constraints: Vec::new(),
+                action: None,
+            },
+            DecisionOption {
+                id: DecisionOptionId::new(),
+                response: DecisionResponseKind::Choose,
+                label: "irreversible option".into(),
+                constraints: Vec::new(),
+                action: None,
+            },
+        ],
+        evidence: Vec::new(),
+        proposal: None,
+        review_links: Vec::new(),
+    };
+    runtime
+        .submit(RuntimeCommand::CreateDecision(CreateDecisionInput {
+            command_id: CommandId::new(),
+            actor: Actor::Seat(owner),
+            owner,
+            request: request.clone(),
+        }))
         .await
         .unwrap();
-    let source = ModelSource::new(
-        ModelSourceId::new(),
-        scope.clone(),
-        SourceRevision::new(
-            ProjectRelativePath::new("decision-journal.jsonl").unwrap(),
-            ContentHash::sha256(b"local decision journal"),
-        ),
-        "decision-journal-v1".into(),
-        SourcePermissions::new(true, true),
-        SourceStatus::Active,
-        Timestamp::now(),
-    )
-    .unwrap();
     runtime
-        .register_user_behavior_source(RegisterModelSourceInput {
-            command_id: CommandId::new(),
-            actor: Actor::User,
-            model,
-            scope: scope.clone(),
-            expected_state: enabled.state_revision,
-            before_answer: None,
-            reactivate_removed: false,
-            source: source.clone(),
+        .submit(RuntimeCommand::AdvanceDecisionRoute(
+            AdvanceDecisionRouteInput {
+                command_id: CommandId::new(),
+                decision: request.id,
+                expected_revision: DecisionRevision::FIRST,
+                actor: Actor::Seat(owner),
+                owner: Some(owner),
+                user_override_reason: None,
+            },
+        ))
+        .await
+        .unwrap();
+    let answer = runtime
+        .answer_decision_with_learning(AnswerDecisionInput {
+            answer: DecisionAnswer {
+                decision: request.id,
+                expected_revision: DecisionRevision::new(2).unwrap(),
+                command: answer_command,
+                actor: Actor::User,
+                origin: AnswerOrigin::Manual,
+                selected_option,
+                payload: DecisionResponsePayload::Choose {
+                    value: DecisionValue::Text("reversible option".into()),
+                },
+                proposal: None,
+                note: None,
+            },
+            owner: None,
+            continuation_wake: None,
         })
         .await
         .unwrap();
-    let registered = runtime
-        .user_model_snapshot(model, scope.clone())
+    assert_eq!(answer.learning, ManualAnswerLearningStatus::Drained);
+    let sources = runtime
+        .user_model_sources_page(model, scope.clone(), None, 10)
         .await
-        .unwrap();
-    let episode = EvidenceEpisode::new(EvidenceEpisodeInput {
-        id: EvidenceEpisodeId::new(),
-        source: source.id(),
-        source_revision: source.revision().clone(),
-        origin_event: None,
-        dedup_key: "rewrite-route-contract".into(),
-        scope: scope.clone(),
-        actor: Actor::User,
-        trust: EvidenceTrust::ExplicitUser,
-        situation: "when choosing between clear options".into(),
-        options: vec!["reversible option".into(), "irreversible option".into()],
-        selection_or_correction: "reversible option".into(),
-        rationale: None,
-        supersedes: None,
-        occurred_at: None,
-        recorded_at: Timestamp::now(),
-    })
-    .unwrap();
-    runtime
-        .correct_user_model(hull_runtime::CorrectUserModelEvidenceInput {
-            command_id: CommandId::new(),
-            model,
-            scope: scope.clone(),
-            expected_state: registered.state_revision,
-            source: source.clone(),
-            episode,
-        })
-        .await
-        .unwrap();
+        .unwrap()
+        .sources;
+    assert_eq!(sources.len(), 1);
+    let source = sources[0].id();
     let ready = runtime
         .user_model_snapshot(model, scope.clone())
         .await
         .unwrap();
-    (model, scope, source.id(), ready.state_revision)
+    (model, scope, source, ready.state_revision)
 }
 
 #[tokio::test]
@@ -234,7 +280,7 @@ async fn user_model_rewrite_uses_configured_route_without_disclosure_approval() 
         streams.clone(),
     );
     let (project, owner, task) = create_rewrite_task(&runtime, directory.path()).await;
-    let (model, scope, source, ready_state) = prepare_rewrite_model(&runtime, project).await;
+    let (model, scope, source, ready_state) = prepare_rewrite_model(&runtime, project, owner).await;
     let route_source = SourceRevision::new(
         ProjectRelativePath::new("routes/user-model.toml").unwrap(),
         ContentHash::sha256(b"approved user-model rewrite route"),
