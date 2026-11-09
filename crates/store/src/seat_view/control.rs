@@ -1,9 +1,9 @@
 use super::{
-    AcquireSeatControlInput, AcquireSeatControlResult, CommandId, OptionalExtension,
-    ReleaseSeatControlInput, RequestSeatControlInput, SeatControlOutcome, SeatControlReason,
-    SeatControlSessionRow, SeatControlStatus, Store, StoreError, Transaction, TransactionBehavior,
-    append_control_event, current_control_revision, ensure_delivery_paused, parse_id,
-    replay_receipt, save_receipt, store_quiescence_blocker, validate_project_seat,
+    AcquireSeatControlInput, CommandId, OptionalExtension, ReleaseSeatControlInput,
+    RequestSeatControlInput, SeatControlOutcome, SeatControlReason, SeatControlSessionRow,
+    SeatControlStatus, Store, StoreError, TransactionBehavior, append_control_event,
+    current_control_revision, ensure_delivery_paused, parse_id, replay_receipt, save_receipt,
+    store_quiescence_blocker, validate_project_seat,
 };
 use rusqlite::params;
 
@@ -11,7 +11,7 @@ impl Store {
     /// Persists the delivery guard before a Runtime takeover checks for quiescence.
     ///
     /// The operation is replay-first and atomically changes the desired policy to `Paused` while
-    /// recording a pending request. It does not grant an input lease or imply that active work has
+    /// recording a pending request. It does not grant human control or imply that active work has
     /// drained.
     ///
     /// # Errors
@@ -32,17 +32,14 @@ impl Store {
             if revision != input.expected_control_revision {
                 return Err(StoreError::RevisionConflict);
             }
-            let existing: Option<(String, String)> = transaction
+            let existing: Option<String> = transaction
                 .query_row(
-                    "SELECT runtime_epoch,outcome FROM seat_control_sessions WHERE project_id=?1 AND seat_id=?2",
+                    "SELECT outcome FROM seat_control_sessions WHERE project_id=?1 AND seat_id=?2",
                     params![input.project.to_string(), input.seat.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
+                    |row| row.get(0),
                 )
                 .optional()?;
-            if let Some((epoch, outcome)) = existing
-                && epoch == input.runtime_epoch.to_string()
-                && outcome == "acquired"
-            {
+            if existing.as_deref() == Some("acquired") {
                 return Err(StoreError::ControlBlocked);
             }
 
@@ -57,16 +54,15 @@ impl Store {
                 ],
             )?;
             transaction.execute(
-                "INSERT INTO seat_control_sessions(project_id,seat_id,request_id,control_revision,holder,runtime_epoch,actor_json,outcome,reason,lease_hash)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,'pending',NULL,NULL)
-                 ON CONFLICT(project_id,seat_id) DO UPDATE SET request_id=excluded.request_id,control_revision=excluded.control_revision,holder=excluded.holder,runtime_epoch=excluded.runtime_epoch,actor_json=excluded.actor_json,outcome='pending',reason=NULL,lease_hash=NULL",
+                "INSERT INTO seat_control_sessions(project_id,seat_id,request_id,control_revision,holder,actor_json,outcome,reason)
+                 VALUES(?1,?2,?3,?4,?5,?6,'pending',NULL)
+                 ON CONFLICT(project_id,seat_id) DO UPDATE SET request_id=excluded.request_id,control_revision=excluded.control_revision,holder=excluded.holder,actor_json=excluded.actor_json,outcome='pending',reason=NULL",
                 params![
                     input.project.to_string(),
                     input.seat.to_string(),
                     command_id.to_string(),
                     i64::try_from(next_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                     input.holder.to_string(),
-                    input.runtime_epoch.to_string(),
                     serde_json::to_string(&input.actor)?,
                 ],
             )?;
@@ -88,12 +84,12 @@ impl Store {
         })
     }
 
-    /// Acquires an opaque Runtime control lease only after the durable Store is quiescent.
+    /// Acquires seat control only after the durable Store is quiescent.
     ///
     /// A blocked attempt is itself recorded and leaves the paused guard in place.
     ///
     /// # Errors
-    /// Returns an error if the request, control revision, or lease transition is
+    /// Returns an error if the request or control revision is
     /// stale, durable project work blocks the requested quiescent acquisition, or the database
     /// cannot persist the outcome and receipt atomically.
     // Keep the established owned command-input API.
@@ -101,55 +97,33 @@ impl Store {
     #[allow(
         clippy::needless_pass_by_value,
         clippy::too_many_lines,
-        reason = "This established API consumes the owned input and keeps lease/quiescence validation, revision CAS, event, and receipt atomic."
+        reason = "This established API consumes the owned input and keeps quiescence validation, revision CAS, event, and receipt atomic."
     )]
     pub fn acquire_seat_control(
         &self,
         command_id: CommandId,
         input: AcquireSeatControlInput,
-    ) -> Result<AcquireSeatControlResult, StoreError> {
-        let replay = self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            validate_project_seat(&transaction, input.project, input.seat)?;
-            let mut replay = replay_acquire_seat_control(&transaction, command_id, &input)?;
-            if let Some(result) = replay.as_mut() {
-                result.lease_valid &= !crate::startup_snapshot::project_has_recovery_blockers(
-                    &transaction,
-                    input.project,
-                )?;
-                transaction.commit()?;
-            }
-            Ok(replay)
-        })?;
-        if let Some(replay) = replay {
-            return Ok(replay);
-        }
+    ) -> Result<SeatControlStatus, StoreError> {
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             validate_project_seat(&transaction, input.project, input.seat)?;
-            if let Some(replay) = replay_acquire_seat_control(
-                &transaction,
-                command_id,
-                &input,
-            )? {
-                transaction.commit()?;
-                return Ok(replay);
+            if let Some(status) = replay_receipt::<SeatControlStatus>(&transaction, command_id)? {
+                return Ok(status);
             }
             let row: Option<(String, i64, String, String, String)> = transaction
                 .query_row(
-                    "SELECT request_id,control_revision,holder,runtime_epoch,outcome FROM seat_control_sessions WHERE project_id=?1 AND seat_id=?2",
+                    "SELECT request_id,control_revision,holder,actor_json,outcome FROM seat_control_sessions WHERE project_id=?1 AND seat_id=?2",
                     params![input.project.to_string(), input.seat.to_string()],
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
                 )
                 .optional()?;
-            let Some((request, revision, holder, epoch, outcome)) = row else {
+            let Some((request, revision, holder, actor_json, outcome)) = row else {
                 return Err(StoreError::InvalidTransition);
             };
             if parse_id::<CommandId>(&request)? != input.request
                 || u64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))? != input.expected_control_revision
                 || holder != input.holder.to_string()
-                || epoch != input.runtime_epoch.to_string()
+                || actor_json != serde_json::to_string(&input.actor)?
                 || outcome != "pending"
             {
                 return Err(StoreError::RevisionConflict);
@@ -172,10 +146,10 @@ impl Store {
             } else {
                 Some(SeatControlReason::ExecutionInFlight)
             };
-            let (outcome, lease_hash_text) = if reason.is_some() {
-                (SeatControlOutcome::Blocked, None)
+            let outcome = if reason.is_some() {
+                SeatControlOutcome::Blocked
             } else {
-                (SeatControlOutcome::Acquired, Some(input.lease_hash.as_str().to_owned()))
+                SeatControlOutcome::Acquired
             };
             let next_revision = input.expected_control_revision.checked_add(1).ok_or(StoreError::MalformedRecord)?;
             let changed = transaction.execute(
@@ -204,16 +178,15 @@ impl Store {
                 SeatControlReason::UnsupportedOperation => "unsupported_operation",
             });
             let changed = transaction.execute(
-                "UPDATE seat_control_sessions SET outcome=?3,reason=?4,lease_hash=?5,control_revision=?8 WHERE project_id=?1 AND seat_id=?2 AND request_id=?6 AND control_revision=?7",
+                "UPDATE seat_control_sessions SET outcome=?3,reason=?4,control_revision=?5 WHERE project_id=?1 AND seat_id=?2 AND request_id=?6 AND control_revision=?7",
                 params![
                     input.project.to_string(),
                     input.seat.to_string(),
                     outcome_text,
                     reason_text,
-                    lease_hash_text,
+                    i64::try_from(next_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                     input.request.to_string(),
                     i64::try_from(input.expected_control_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-                    i64::try_from(next_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                 ],
             )?;
             if changed != 1 {
@@ -243,24 +216,21 @@ impl Store {
                 &status,
             )?;
             transaction.commit()?;
-            Ok(AcquireSeatControlResult {
-                lease_valid: outcome == SeatControlOutcome::Acquired,
-                status,
-            })
+            Ok(status)
         })
     }
 
-    /// Commits explicit handback, revoking the lease and reopening automatic admission atomically.
+    /// Commits explicit handback and reopens automatic admission atomically.
     ///
     /// # Errors
-    /// Returns an error if durable project work blocks handback, the seat, request, lease, or
+    /// Returns an error if durable project work blocks handback, the seat, request, actor, or
     /// control revision is stale, or persistence fails.
     // Keep the established owned command-input API.
-    // Lease revocation, admission reopening, event, and receipt form one atomic transition.
+    // Admission reopening, event, and receipt form one atomic transition.
     #[allow(
         clippy::needless_pass_by_value,
         clippy::too_many_lines,
-        reason = "The owned release command combines lease revocation, admission reopening, event, and receipt in one atomic transition."
+        reason = "The owned release command combines admission reopening, event, and receipt in one atomic transition."
     )]
     pub fn release_seat_control(
         &self,
@@ -281,20 +251,19 @@ impl Store {
             }
             let row: Option<SeatControlSessionRow> = transaction
                 .query_row(
-                    "SELECT request_id,control_revision,holder,runtime_epoch,outcome,lease_hash FROM seat_control_sessions WHERE project_id=?1 AND seat_id=?2",
+                    "SELECT request_id,control_revision,holder,actor_json,outcome FROM seat_control_sessions WHERE project_id=?1 AND seat_id=?2",
                     params![input.project.to_string(), input.seat.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
                 )
                 .optional()?;
-            let Some((request, revision, holder, epoch, outcome, lease_hash)) = row else {
+            let Some((request, revision, holder, actor_json, outcome)) = row else {
                 return Err(StoreError::StaleFence);
             };
             if parse_id::<CommandId>(&request)? != input.request
                 || u64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))? != input.expected_control_revision
                 || holder != input.holder.to_string()
-                || epoch != input.runtime_epoch.to_string()
+                || actor_json != serde_json::to_string(&input.actor)?
                 || outcome != "acquired"
-                || lease_hash.as_deref() != Some(input.lease_hash.as_str())
             {
                 return Err(StoreError::StaleFence);
             }
@@ -312,7 +281,7 @@ impl Store {
                 return Err(StoreError::RevisionConflict);
             }
             let changed = transaction.execute(
-                "UPDATE seat_control_sessions SET control_revision=?3,outcome='released',reason=NULL,lease_hash=NULL WHERE project_id=?1 AND seat_id=?2 AND request_id=?4 AND control_revision=?5",
+                "UPDATE seat_control_sessions SET control_revision=?3,outcome='released',reason=NULL WHERE project_id=?1 AND seat_id=?2 AND request_id=?4 AND control_revision=?5",
                 params![
                     input.project.to_string(),
                     input.seat.to_string(),
@@ -351,32 +320,4 @@ impl Store {
             Ok(status)
         })
     }
-}
-
-fn replay_acquire_seat_control(
-    transaction: &Transaction<'_>,
-    command_id: CommandId,
-    input: &AcquireSeatControlInput,
-) -> Result<Option<AcquireSeatControlResult>, StoreError> {
-    let Some(status) = replay_receipt::<SeatControlStatus>(transaction, command_id)? else {
-        return Ok(None);
-    };
-    let lease_valid = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM seat_control_sessions
-         WHERE project_id=?1 AND seat_id=?2 AND request_id=?3
-           AND control_revision=?4 AND outcome='acquired' AND lease_hash=?5)",
-        params![
-            input.project.to_string(),
-            input.seat.to_string(),
-            input.request.to_string(),
-            i64::try_from(status.control_revision)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-            input.lease_hash.as_str(),
-        ],
-        |row| row.get::<_, bool>(0),
-    )?;
-    Ok(Some(AcquireSeatControlResult {
-        status,
-        lease_valid,
-    }))
 }
