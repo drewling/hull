@@ -80,8 +80,8 @@ pub use generation_admission::{
     GenerateAdmission, GenerateAdmissionOptions, WakeGenerateAdmission,
 };
 pub use host_conversation::{
-    HostConversationDraft, HostConversationTurn, HostConversationTurnRecovery,
-    HostConversationTurnState, MAX_HOST_CONVERSATION_TEXT_BYTES,
+    HostConversationDraft, HostConversationTurn, HostConversationTurnState,
+    MAX_HOST_CONVERSATION_TEXT_BYTES,
 };
 pub(crate) use human_control::current_human_control_revision;
 pub(crate) use lifecycle::parse_seat_lifecycle_state;
