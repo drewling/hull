@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::skills::{SkillDiagnosticKind, SkillMetadata, SkillRegistry, SkillScope};
+use crate::skills::{SkillDiagnosticKind, SkillRegistry, SkillScope};
 use thiserror::Error;
 
 mod context_files;
@@ -23,44 +23,9 @@ const MAX_COMMAND_METADATA_READ_BYTES: u64 = 8 * 1024 + 3;
 const MAX_ARGUMENTS: usize = 64;
 const MAX_ARGUMENT_BYTES: usize = 16 * 1024;
 const MAX_CONTEXT_BYTES: usize = 256 * 1024;
-const DEFAULT_MAX_CUSTOM_COMMANDS: usize = 4_096;
-const MAX_CUSTOM_COMMANDS: usize = 8_192;
-const DEFAULT_MAX_DIRECTORY_ENTRIES: usize = 4_096;
-const MAX_DIRECTORY_ENTRIES: usize = 8_192;
+const MAX_CUSTOM_COMMANDS: usize = 4_096;
+const MAX_DIRECTORY_ENTRIES: usize = 4_096;
 const MAX_COMMAND_DIAGNOSTICS: usize = 256;
-
-/// Bounds command file scanning and retained custom entries for one discovery call.
-///
-/// Values are clamped to hard ceilings so callers can tune the resource budget without making
-/// discovery unbounded. Truncated discovery is reported through
-/// [`CommandRegistry::incomplete_discovery_warning`].
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct CommandDiscoveryLimits {
-    /// Maximum custom command definitions retained across project and user sources.
-    pub max_custom_commands: usize,
-    /// Maximum directory entries inspected in each command source directory.
-    pub max_entries_per_directory: usize,
-}
-
-impl Default for CommandDiscoveryLimits {
-    fn default() -> Self {
-        Self {
-            max_custom_commands: DEFAULT_MAX_CUSTOM_COMMANDS,
-            max_entries_per_directory: DEFAULT_MAX_DIRECTORY_ENTRIES,
-        }
-    }
-}
-
-impl CommandDiscoveryLimits {
-    fn bounded(self) -> Self {
-        Self {
-            max_custom_commands: self.max_custom_commands.clamp(1, MAX_CUSTOM_COMMANDS),
-            max_entries_per_directory: self
-                .max_entries_per_directory
-                .clamp(1, MAX_DIRECTORY_ENTRIES),
-        }
-    }
-}
 
 const BUILT_INS: &[(&str, &str)] = &[
     (
@@ -188,6 +153,44 @@ fn append_skill_diagnostics(skills: &SkillRegistry, diagnostics: &mut Vec<Comman
     }
 }
 
+fn merge_skill_entries(
+    skills: &SkillRegistry,
+    chosen: &mut BTreeMap<String, CommandEntry>,
+    diagnostics: &mut Vec<CommandDiagnostic>,
+) {
+    for skill in skills.entries() {
+        let name = skill.name.clone();
+        let skill_entry = CommandEntry {
+            name: name.clone(),
+            description: skill.description.clone(),
+            source: Some(skill.source.clone()),
+            kind: CommandKind::Skill,
+            scope: Some(match skill.scope {
+                SkillScope::Project => CommandScope::Project,
+                SkillScope::User => CommandScope::User,
+            }),
+            shadowed_sources: skill.shadowed_sources.clone(),
+        };
+        if let Some(winner) = chosen.get_mut(&name) {
+            if let Some(source) = skill_entry.source {
+                winner.shadowed_sources.push(source.clone());
+                push_diagnostic(
+                    diagnostics,
+                    CommandDiagnostic {
+                        source,
+                        message: format!(
+                            "skill shortcut `/{name}` is shadowed by a higher-priority command"
+                        ),
+                        kind: CommandDiagnosticKind::Definition,
+                    },
+                );
+            }
+        } else {
+            chosen.insert(name, skill_entry);
+        }
+    }
+}
+
 impl CommandRegistry {
     /// Discover prompt commands in precedence order and combine them with built-ins and skills.
     ///
@@ -200,26 +203,9 @@ impl CommandRegistry {
         user_root: Option<&Path>,
         skills: &SkillRegistry,
     ) -> Self {
-        Self::discover_with_limits(
-            project_root,
-            user_root,
-            skills,
-            CommandDiscoveryLimits::default(),
-        )
-    }
-
-    /// Discovers command definitions with an explicit, hard-capped resource budget.
-    #[must_use]
-    pub fn discover_with_limits(
-        project_root: Option<&Path>,
-        user_root: Option<&Path>,
-        skills: &SkillRegistry,
-        limits: CommandDiscoveryLimits,
-    ) -> Self {
-        let limits = limits.bounded();
         let mut diagnostics = Vec::new();
         let (mut candidates, discovery_truncated) =
-            discover_candidates(project_root, user_root, limits, &mut diagnostics);
+            discover_candidates(project_root, user_root, &mut diagnostics);
         append_skill_diagnostics(skills, &mut diagnostics);
 
         candidates.sort_by(|left, right| {
@@ -284,27 +270,7 @@ impl CommandRegistry {
         // If a custom source was truncated, an unseen custom definition may shadow any skill.
         // Omitting skill shortcuts is conservative and preserves the documented precedence.
         if !discovery_truncated {
-            for skill in skills.entries() {
-                let name = skill.name.clone();
-                let skill_entry = skill_entry(skill);
-                if let Some(winner) = chosen.get_mut(&name) {
-                    if let Some(source) = skill_entry.source {
-                        winner.shadowed_sources.push(source.clone());
-                        push_diagnostic(
-                            &mut diagnostics,
-                            CommandDiagnostic {
-                                source,
-                                message: format!(
-                                    "skill shortcut `/{name}` is shadowed by a higher-priority command"
-                                ),
-                                kind: CommandDiagnosticKind::Definition,
-                            },
-                        );
-                    }
-                } else {
-                    chosen.insert(name, skill_entry);
-                }
-            }
+            merge_skill_entries(skills, &mut chosen, &mut diagnostics);
         }
 
         let entries = chosen.into_values().collect::<Vec<_>>();
@@ -491,20 +457,6 @@ pub fn parse_clear_command(text: &str) -> Result<bool, CommandError> {
     Ok(false)
 }
 
-fn skill_entry(skill: &SkillMetadata) -> CommandEntry {
-    CommandEntry {
-        name: skill.name.clone(),
-        description: skill.description.clone(),
-        source: Some(skill.source.clone()),
-        kind: CommandKind::Skill,
-        scope: Some(match skill.scope {
-            SkillScope::Project => CommandScope::Project,
-            SkillScope::User => CommandScope::User,
-        }),
-        shadowed_sources: skill.shadowed_sources.clone(),
-    }
-}
-
 fn expand_arguments(body: &str, arguments: &[String]) -> Result<String, CommandError> {
     let mut expanded = String::with_capacity(body.len());
     let mut chars = body.char_indices().peekable();
@@ -556,7 +508,6 @@ fn expand_arguments(body: &str, arguments: &[String]) -> Result<String, CommandE
 fn discover_candidates(
     project_root: Option<&Path>,
     user_root: Option<&Path>,
-    limits: CommandDiscoveryLimits,
     diagnostics: &mut Vec<CommandDiagnostic>,
 ) -> (Vec<Candidate>, bool) {
     let mut candidates = Vec::new();
@@ -585,7 +536,6 @@ fn discover_candidates(
                 (usize::from(scope == CommandScope::User) * 2) + folder_priority,
                 &mut candidates,
                 diagnostics,
-                limits,
             ) {
                 truncated = true;
                 break;
@@ -621,7 +571,6 @@ fn discover_directory(
     priority: usize,
     candidates: &mut Vec<Candidate>,
     diagnostics: &mut Vec<CommandDiagnostic>,
-    limits: CommandDiscoveryLimits,
 ) -> bool {
     let entries = match fs::read_dir(directory) {
         Ok(entries) => entries,
@@ -644,7 +593,7 @@ fn discover_directory(
     let mut files = Vec::new();
     let mut had_entry_error = false;
     let mut entries = entries;
-    for entry in entries.by_ref().take(limits.max_entries_per_directory) {
+    for entry in entries.by_ref().take(MAX_DIRECTORY_ENTRIES) {
         match entry {
             Ok(entry) => files.push(entry.path()),
             Err(_) => had_entry_error = true,
@@ -667,8 +616,7 @@ fn discover_directory(
             CommandDiagnostic {
                 source: directory.to_path_buf(),
                 message: format!(
-                    "{source_label} command discovery reached its {}-entry scan limit; lower-priority sources were skipped",
-                    limits.max_entries_per_directory
+                    "{source_label} command discovery reached its {MAX_DIRECTORY_ENTRIES}-entry scan limit; lower-priority sources were skipped"
                 ),
                 kind: CommandDiagnosticKind::IncompleteDiscovery,
             },
@@ -676,15 +624,7 @@ fn discover_directory(
     }
     files.sort();
     for path in &files {
-        if add_command_candidate(
-            path,
-            source_label,
-            scope,
-            priority,
-            candidates,
-            diagnostics,
-            limits.max_custom_commands,
-        ) {
+        if add_command_candidate(path, source_label, scope, priority, candidates, diagnostics) {
             return true;
         }
     }
@@ -698,7 +638,6 @@ fn add_command_candidate(
     priority: usize,
     candidates: &mut Vec<Candidate>,
     diagnostics: &mut Vec<CommandDiagnostic>,
-    max_custom_commands: usize,
 ) -> bool {
     if path.extension().is_none_or(|extension| extension != "md") {
         return false;
@@ -727,7 +666,7 @@ fn add_command_candidate(
         );
         return false;
     }
-    if candidates.len() >= max_custom_commands {
+    if candidates.len() >= MAX_CUSTOM_COMMANDS {
         push_diagnostic(
             diagnostics,
             CommandDiagnostic {
@@ -736,7 +675,7 @@ fn add_command_candidate(
                     .unwrap_or_else(|| Path::new("."))
                     .to_path_buf(),
                 message: format!(
-                    "command discovery reached its {max_custom_commands}-command limit; additional commands may be missing and lower-priority sources were skipped"
+                    "command discovery reached its {MAX_CUSTOM_COMMANDS}-command limit; additional commands may be missing and lower-priority sources were skipped"
                 ),
                 kind: CommandDiagnosticKind::IncompleteDiscovery,
             },
