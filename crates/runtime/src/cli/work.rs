@@ -1,9 +1,8 @@
 use super::{CliError, ROSTER_LIMIT, parse_id};
 use crate::{Runtime, RuntimeCommand};
 use hull_core::{
-    Actor, AttemptId, ContentBlock, DeliveryPolicy, Message, MessageId, ProjectId, QueueItemId,
-    Role, RunId, RunState, Scope, SeatId, SeatViewSnapshot, SourceRevision, TaskId,
-    ViewAvailability,
+    Actor, AttemptId, ContentBlock, Message, MessageId, ProjectId, QueueItemId, Role, RunId,
+    RunState, Scope, SeatId, SeatViewSnapshot, SourceRevision, TaskId, ViewAvailability,
 };
 use hull_providers::ProviderEffort;
 use hull_store::{CreateWorkInput, QueueItemState};
@@ -35,7 +34,7 @@ pub(super) async fn work_create(
     let requested_seat = seat
         .map(|seat| parse_id::<SeatId>(seat, "seat"))
         .transpose()?;
-    let (seat, seat_delivery_paused) = if start_route.is_some() {
+    let seat = if start_route.is_some() {
         let seat = runtime
             .ensure_native_seat_for_start(crate::EnsureNativeSeatForStart {
                 request_id: hull_core::CommandId::new(),
@@ -45,25 +44,12 @@ pub(super) async fn work_create(
             })
             .await?
             .seat;
-        let roster = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
-        let seat_delivery_paused = !matches!(roster.availability, ViewAvailability::Available(()))
-            || roster
-                .seats
-                .iter()
-                .find(|candidate| candidate.seat == seat)
-                .is_some_and(|candidate| {
-                    !matches!(
-                        &candidate.delivery.desired_policy,
-                        ViewAvailability::Available(DeliveryPolicy::Automatic)
-                    )
-                });
-        (seat, seat_delivery_paused)
+        seat
     } else {
         let roster = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
-        (queue_work_owner(&roster, requested_seat)?, false)
+        queue_work_owner(&roster, requested_seat)?
     };
     let title = task_title(prompt);
-    let route_configured = start_route.is_some();
     let task = TaskId::new();
     let obligation = QueueItemId::new();
     runtime
@@ -81,7 +67,7 @@ pub(super) async fn work_create(
             },
         })
         .await?;
-    let start_result = if let Some(route) = start_route.filter(|_| !seat_delivery_paused) {
+    let start_result = if let Some(route) = start_route {
         Some(
             Box::pin(start_created_work(
                 runtime,
@@ -109,11 +95,7 @@ pub(super) async fn work_create(
         "status": start_result.as_ref().map_or("queued", |(_, _, status)| *status),
         "run": start_result.as_ref().map(|(run, _, _)| run),
         "run_status": start_result.as_ref().map_or("not_started", |(_, state, _)| *state),
-        "start_reason": start_result.is_none().then_some(if seat_delivery_paused && route_configured {
-            "seat delivery is paused; work remains queued"
-        } else {
-            "no configured provider route; work remains queued"
-        })
+        "start_reason": start_result.is_none().then_some("no configured provider route; work remains queued")
     }))
 }
 

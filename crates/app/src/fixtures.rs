@@ -185,9 +185,9 @@ fn format_last_activity(activity: LastActivity, observed_at: Timestamp) -> (Stri
 mod tests {
     use super::{AppSeatStatus, app_seat_status_for_view, format_last_activity};
     use hull_core::{
-        DeliveryGuardState, DeliveryPolicy, ExecutionState, LastActivity, ProjectId,
-        QuiescenceState, SeatAttention, SeatDeliveryControl, SeatId, SeatLifecycleState,
-        SeatTaskSummary, SeatView, TaskId, Timestamp, ViewAvailability,
+        DeliveryGuardState, ExecutionState, LastActivity, ProjectId, QuiescenceState,
+        SeatAttention, SeatDeliveryControl, SeatId, SeatLifecycleState, SeatTaskSummary, SeatView,
+        TaskId, Timestamp, ViewAvailability,
     };
 
     #[test]
@@ -206,7 +206,6 @@ mod tests {
             last_activity: LastActivity::NeverActive,
             usage: ViewAvailability::Unknown,
             delivery: SeatDeliveryControl {
-                desired_policy: ViewAvailability::Available(DeliveryPolicy::Automatic),
                 effective_guard: DeliveryGuardState::Unknown,
                 execution: ExecutionState::Unknown,
                 quiescence: QuiescenceState::Unknown,
@@ -237,7 +236,6 @@ mod tests {
             last_activity: LastActivity::Unknown,
             usage: ViewAvailability::Unknown,
             delivery: SeatDeliveryControl {
-                desired_policy: ViewAvailability::Available(DeliveryPolicy::Automatic),
                 effective_guard: DeliveryGuardState::Unknown,
                 execution: ExecutionState::Unknown,
                 quiescence: QuiescenceState::Unknown,

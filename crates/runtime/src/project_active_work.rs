@@ -287,8 +287,8 @@ fn project_seats_for_task(
 mod tests {
     use super::*;
     use hull_core::{
-        CommandId, DeliveryGuardState, DeliveryPolicy, LastActivity, ProjectId, QueueItemId, Scope,
-        SeatAttention, SeatDeliveryControl, SeatLifecycleState, SeatTaskSummary,
+        CommandId, DeliveryGuardState, LastActivity, ProjectId, QueueItemId, Scope, SeatAttention,
+        SeatDeliveryControl, SeatLifecycleState, SeatTaskSummary,
     };
     use hull_store::{ProjectActiveWorkCandidate, Store};
 
@@ -311,7 +311,6 @@ mod tests {
             last_activity: LastActivity::NeverActive,
             usage: ViewAvailability::Unknown,
             delivery: SeatDeliveryControl {
-                desired_policy: ViewAvailability::Available(DeliveryPolicy::Automatic),
                 effective_guard: DeliveryGuardState::Open,
                 execution: ExecutionState::Active,
                 quiescence: hull_core::QuiescenceState::Quiescent,

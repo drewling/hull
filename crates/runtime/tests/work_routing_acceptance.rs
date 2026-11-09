@@ -14,9 +14,8 @@ use hull_core::{
     ContentBlock, ContentHash, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId,
     DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
     DecisionResponsePayload, DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency,
-    DecisionValue, DeliveryPolicy, Message, MessageId, ProjectId, ProjectRelativePath,
-    ProviderCallId, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId, Timestamp,
-    ViewAvailability, WakeId,
+    DecisionValue, Message, MessageId, ProjectId, ProjectRelativePath, ProviderCallId, QueueItemId,
+    Role, RunId, Scope, SeatId, SourceRevision, TaskId, Timestamp, ViewAvailability, WakeId,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderEffort,
@@ -383,26 +382,6 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
         "--json".into(),
     ])
     .unwrap();
-    let snapshot = runtime.seat_view_snapshot(project, 8).await.unwrap();
-    let seat_view = snapshot
-        .seats
-        .iter()
-        .find(|item| item.seat == seat)
-        .unwrap();
-    let ViewAvailability::Available(control_revision) = seat_view.delivery.control_revision else {
-        panic!("new seat has a known control revision");
-    };
-    runtime
-        .set_seat_delivery_policy(
-            CommandId::new(),
-            project,
-            seat,
-            control_revision,
-            DeliveryPolicy::Automatic,
-        )
-        .await
-        .unwrap();
-
     let create_work = parse_args(&[
         "work".into(),
         "create".into(),
