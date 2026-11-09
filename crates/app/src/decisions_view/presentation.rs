@@ -180,7 +180,7 @@ impl DecisionsView {
 fn waiting_tab_label(state: &InboxState) -> String {
     match state.inbox_count {
         crate::decisions::InboxCountState::Ready(count) => {
-            let count = state.displayed_waiting_count(count);
+            let count = count.saturating_sub(state.snoozed.len());
             if count == 0 {
                 "Waiting on you".to_owned()
             } else {
