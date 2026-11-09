@@ -20,6 +20,8 @@ mod generation;
 mod manual;
 #[path = "context_compaction_runtime/precompact.rs"]
 mod precompact;
+#[path = "context_compaction_runtime/retry.rs"]
+mod retry;
 
 struct CountingCompactionProvider {
     calls: Arc<AtomicUsize>,
