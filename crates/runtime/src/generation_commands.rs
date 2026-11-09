@@ -60,85 +60,8 @@ impl Runtime {
         .map(|_| ())
     }
 
-    pub(super) async fn submit_generate_routes(
-        &self,
-        command: super::RuntimeCommand,
-    ) -> Result<CommitReceipt, RuntimeError> {
-        let super::RuntimeCommand::GenerateRoutes {
-            command_id,
-            run,
-            task,
-            scope,
-            owner,
-            routes,
-            route_source,
-            messages,
-            max_output_tokens,
-        } = command
-        else {
-            return Err(RuntimeError::InvalidCommandDispatch);
-        };
-        self.generate_routes(
-            command_id,
-            run,
-            task,
-            scope,
-            owner,
-            routes,
-            route_source,
-            messages,
-            max_output_tokens,
-        )
-        .await
-    }
-
-    pub(super) async fn submit_generate(
-        &self,
-        command: super::RuntimeCommand,
-    ) -> Result<CommitReceipt, RuntimeError> {
-        let super::RuntimeCommand::Generate {
-            command_id,
-            run,
-            attempt,
-            task,
-            scope,
-            owner,
-            route,
-            route_source,
-            messages,
-            max_output_tokens,
-            effort,
-        } = command
-        else {
-            return Err(RuntimeError::InvalidCommandDispatch);
-        };
-        self.generate(
-            command_id,
-            run,
-            attempt,
-            task,
-            scope,
-            owner,
-            route,
-            route_source,
-            messages,
-            max_output_tokens,
-            effort,
-            false,
-            None,
-            None,
-            ToolDispatchMode::Enabled,
-            None,
-            None,
-            false,
-            None,
-            false,
-        )
-        .await
-    }
-
     #[allow(clippy::too_many_arguments)]
-    async fn generate_routes(
+    pub(super) async fn generate_routes(
         &self,
         command_id: CommandId,
         run: RunId,
