@@ -90,16 +90,16 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if Store access or the recovery transaction fails.
-    pub fn recover_pending_host_conversation_turns(&self) -> Result<usize, StoreError> {
+    pub fn recover_pending_host_conversation_turns(&self) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let recovered = transaction.execute(
+            transaction.execute(
                 "UPDATE host_conversation_turns SET state='uncertain' WHERE state='pending'",
                 [],
             )?;
             transaction.commit()?;
-            Ok(recovered)
+            Ok(())
         })
     }
 
@@ -432,10 +432,7 @@ mod tests {
         drop(store);
 
         let reopened = Store::open(&path).expect("reopen Store");
-        assert_eq!(
-            reopened.recover_pending_host_conversation_turns().unwrap(),
-            1
-        );
+        reopened.recover_pending_host_conversation_turns().unwrap();
         let (replayed, is_new) = reopened
             .begin_host_conversation_turn(command_id, "Hello Hull")
             .expect("replay same command");

@@ -115,7 +115,7 @@ impl HullConversationController {
     }
 
     /// Recovers interrupted turns before the first view history load. Navigation never calls this.
-    pub(crate) async fn recover_after_restart(&self) -> Result<usize, RuntimeError> {
+    pub(crate) async fn recover_after_restart(&self) -> Result<(), RuntimeError> {
         let runtime = self.runtime.clone();
         let guard = self.admit()?;
         self.executor
