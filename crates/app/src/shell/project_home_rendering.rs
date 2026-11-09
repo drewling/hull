@@ -439,14 +439,6 @@ fn seat_state_summary(working: usize, idle: usize, theme: &Theme) -> impl IntoEl
 
 const PROJECT_HOME_NEEDS_YOU_PREVIEW_COUNT: usize = 5;
 
-fn needs_you_visible_count(row_count: usize, expanded: bool) -> usize {
-    if expanded {
-        row_count
-    } else {
-        row_count.min(PROJECT_HOME_NEEDS_YOU_PREVIEW_COUNT)
-    }
-}
-
 fn needs_you_expansion_label(row_count: usize, has_more: bool, expanded: bool) -> Option<String> {
     if row_count <= PROJECT_HOME_NEEDS_YOU_PREVIEW_COUNT {
         return None;
@@ -518,7 +510,11 @@ fn project_home_sections(
                 |_, _| false,
             );
             let expanded = *expansion_state.read(cx);
-            let visible_count = needs_you_visible_count(visible_rows.len(), expanded);
+            let visible_count = if expanded {
+                visible_rows.len()
+            } else {
+                visible_rows.len().min(PROJECT_HOME_NEEDS_YOU_PREVIEW_COUNT)
+            };
             let expansion_label = needs_you_expansion_label(visible_rows.len(), has_more, expanded);
             let mut rows = div()
                 .flex()
