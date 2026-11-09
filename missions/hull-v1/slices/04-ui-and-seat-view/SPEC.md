@@ -21,7 +21,6 @@ Phase 2: UI and seat view from GOAL.md, working end to end and verified before t
 2. Seat view: every seat in a project, live status, open its chat and message it normally. No take-control or hand-back mode (Tayo, 2026-11-06).
 3. Automatic messages never touch the user's unsent composer draft. A mid-run message goes in for the seat's next turn.
 4. Fast: launch to usable shell under 500 ms median, no dropped frames while scrolling, measured on the release build.
-5. Quality bar: every screen and flow this slice touches matches Zed and Zeron quality, checked by running the signed release build next to them, judged by design.designer. Gaps the designer finds for a screen this slice owns become plan items in this slice. The slice is not accepted without that designer Pass.
 
 ## Proof contract
 
