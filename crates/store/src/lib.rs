@@ -704,11 +704,6 @@ fn next_aggregate_version(
     .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
 }
 
-fn is_unexpired(expiry: &str, now: chrono::DateTime<chrono::Utc>) -> bool {
-    chrono::DateTime::parse_from_rfc3339(expiry)
-        .is_ok_and(|expiry| expiry.with_timezone(&chrono::Utc) > now)
-}
-
 fn parse_wake_state(value: &str) -> Result<WakeState, StoreError> {
     match value {
         "pending" => Ok(WakeState::Pending),
