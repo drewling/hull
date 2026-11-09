@@ -27,18 +27,6 @@ struct DueNominal {
     paused: bool,
 }
 
-fn due_is_paused(definition: &RoutineDefinition, resolution: &OccurrenceResolution) -> bool {
-    let OccurrenceResolution::Resolved { scheduled_for, .. } = resolution else {
-        return false;
-    };
-    definition.paused_ranges.iter().any(|range| {
-        *scheduled_for >= range.paused_at
-            && range
-                .resumed_at
-                .is_none_or(|resumed_at| *scheduled_for < resumed_at)
-    })
-}
-
 fn append_catch_up_history(
     missed: &[DueNominal],
     anchor: OccurrenceId,
@@ -145,7 +133,17 @@ fn collect_due_nominals(
         if !crate::routine_scheduler::is_due(&due.nominal, &resolution, now) {
             return (missed, false);
         }
-        let paused = due_is_paused(definition, &resolution);
+        let paused = match &resolution {
+            OccurrenceResolution::Resolved { scheduled_for, .. } => {
+                definition.paused_ranges.iter().any(|range| {
+                    *scheduled_for >= range.paused_at
+                        && range
+                            .resumed_at
+                            .is_none_or(|resumed_at| *scheduled_for < resumed_at)
+                })
+            }
+            _ => false,
+        };
         let item = DueNominal {
             due: due.clone(),
             resolution: resolution.clone(),
