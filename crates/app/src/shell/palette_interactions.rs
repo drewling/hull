@@ -102,10 +102,12 @@ impl AppShell {
             PaletteResultId::Command(
                 PaletteCommandId::OpenSettings | PaletteCommandId::OpenShortcuts,
             ) => {
-                self.open_settings_from_palette(window, cx);
+                self.close_palette(window, cx);
+                self.open_settings_from_interaction(window, cx);
             }
             PaletteResultId::Command(PaletteCommandId::NewWork) => {
-                self.open_palette_destination(PaletteCommandId::NewWork, window, cx);
+                self.close_palette(window, cx);
+                self.open_new_work(window, cx);
             }
             PaletteResultId::Command(PaletteCommandId::ScheduleWork) => {
                 self.close_palette(window, cx);
@@ -130,11 +132,6 @@ impl AppShell {
                 self.palette_notice = Some("This action is not available yet.".to_owned());
             }
         }
-    }
-
-    fn open_settings_from_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_palette(window, cx);
-        self.open_settings_from_interaction(window, cx);
     }
 
     fn open_navigation_destination(
@@ -178,21 +175,6 @@ impl AppShell {
         } else {
             self.new_work_notice = Some("Connect Hull before using project commands".to_owned());
             cx.notify();
-        }
-    }
-
-    fn open_palette_destination(
-        &mut self,
-        command: PaletteCommandId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.close_palette(window, cx);
-        match command {
-            PaletteCommandId::OpenRoutines => self.open_routines(window, cx),
-            PaletteCommandId::OpenUserModel => self.open_user_model(window, cx),
-            PaletteCommandId::NewWork => self.open_new_work(window, cx),
-            _ => {}
         }
     }
 
