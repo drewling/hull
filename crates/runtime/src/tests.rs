@@ -60,8 +60,6 @@ mod project_write_invalid_root;
 mod prompt_context;
 #[path = "tests/provider_impls.rs"]
 mod provider_impls;
-#[path = "tests/repeated_tool_failure.rs"]
-mod repeated_tool_failure;
 #[path = "tests/route_access.rs"]
 mod route_access;
 #[path = "tests/routine_cancellation.rs"]
@@ -487,7 +485,7 @@ impl Provider for TurnLimitProvider {
             let name = tool.name.clone();
             let provider_call_id = ProviderCallId::new(format!("turn-limit-call-{invocation}"))
                 .expect("test provider call id is valid");
-            let arguments = serde_json::json!({"text": format!("round-{invocation}")});
+            let arguments = serde_json::json!({"text": "same operation"});
             return Box::pin(async move {
                 Ok(Box::pin(stream::iter(vec![
                     Ok(ProviderEvent::ToolCallStarted {
