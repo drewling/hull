@@ -102,7 +102,8 @@ impl AppShell {
             PaletteResultId::Command(
                 PaletteCommandId::OpenSettings | PaletteCommandId::OpenShortcuts,
             ) => {
-                self.open_settings_from_palette(window, cx);
+                self.close_palette(window, cx);
+                self.open_settings_from_interaction(window, cx);
             }
             PaletteResultId::Command(PaletteCommandId::NewWork) => {
                 self.open_palette_destination(PaletteCommandId::NewWork, window, cx);
@@ -130,11 +131,6 @@ impl AppShell {
                 self.palette_notice = Some("This action is not available yet.".to_owned());
             }
         }
-    }
-
-    fn open_settings_from_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_palette(window, cx);
-        self.open_settings_from_interaction(window, cx);
     }
 
     fn open_navigation_destination(
