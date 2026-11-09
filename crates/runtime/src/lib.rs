@@ -651,6 +651,7 @@ impl Runtime {
     ///
     /// Returns a Store, provider, routing, shutdown, or artifact error when the command cannot be
     /// safely accepted or finalized.
+    #[allow(clippy::too_many_lines)] // Keep exhaustive command routing together for auditability.
     pub async fn submit(&self, command: RuntimeCommand) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
         match command {
