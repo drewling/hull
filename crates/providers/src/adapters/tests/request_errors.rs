@@ -92,20 +92,24 @@ async fn status_errors_are_mapped_without_exposing_response_body_or_key() {
         };
         assert_eq!(*response_status, status_code);
         assert_eq!(*error_type, wire_error_type);
-        let expected_failure_kind = expected.failure_kind();
-        assert_eq!(source.failure_kind(), expected_failure_kind);
-        assert_eq!(source.to_string(), expected.to_string());
-        if let ProviderError::RateLimited {
-            retry_after: expected_retry_after,
-        } = &expected
-        {
-            let ProviderError::RateLimited { retry_after } = source.as_ref() else {
-                panic!("rate-limit response must retain Retry-After");
-            };
-            assert_eq!(retry_after, expected_retry_after);
-        }
-        assert_eq!(error.failure_kind(), expected_failure_kind);
+        assert_provider_error_source_matches(source.as_ref(), &expected);
+        assert_eq!(error.failure_kind(), expected.failure_kind());
         assert_redacted_provider_error(&error, wire_error_type);
+    }
+}
+
+fn assert_provider_error_source_matches(actual: &ProviderError, expected: &ProviderError) {
+    assert_eq!(
+        std::mem::discriminant(actual),
+        std::mem::discriminant(expected)
+    );
+    assert_eq!(actual.failure_kind(), expected.failure_kind());
+    if let ProviderError::RateLimited { retry_after } = expected {
+        assert!(matches!(
+            actual,
+            ProviderError::RateLimited { retry_after: actual_retry_after }
+                if actual_retry_after == retry_after
+        ));
     }
 }
 
