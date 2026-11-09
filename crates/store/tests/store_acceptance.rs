@@ -122,6 +122,8 @@ fn project_list_snapshot_reflects_cross_project_updates() {
 
 #[path = "away.rs"]
 mod away;
+#[path = "briefing_authorization.rs"]
+mod briefing_authorization;
 #[path = "decisions.rs"]
 mod decisions;
 #[path = "project_roster.rs"]
