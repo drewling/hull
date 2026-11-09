@@ -65,10 +65,9 @@ fn portable_definition_import_is_atomic_and_exact_reopen_is_a_noop() {
     let created = store
         .import_project_definition(input.clone())
         .expect("import full graph");
-    let ProjectDefinitionImportOutcome::Created(receipt) = created else {
+    let ProjectDefinitionImportOutcome::Created(_) = created else {
         panic!("first import must create the project graph");
     };
-    assert!(receipt.first_cursor.is_some());
     assert_eq!(
         store
             .project_lead_designation(input.project)

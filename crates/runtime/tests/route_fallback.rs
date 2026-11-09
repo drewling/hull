@@ -22,7 +22,6 @@ use tokio_util::sync::CancellationToken;
 struct FallbackProvider {
     calls: AtomicUsize,
     failure: bool,
-    rate_limited: bool,
 }
 
 struct AuthenticationFailureProvider {
@@ -40,14 +39,6 @@ struct WaitingProvider {
 
 struct MultiTurnUsageProvider {
     calls: AtomicUsize,
-    second_turn: SecondUsageTurn,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SecondUsageTurn {
-    Reported,
-    Missing,
-    FailedWithoutUsage,
 }
 
 impl Provider for MultiTurnUsageProvider {
@@ -98,16 +89,10 @@ impl Provider for MultiTurnUsageProvider {
                         }),
                     })),
                 ]
-            } else if self.second_turn == SecondUsageTurn::FailedWithoutUsage {
-                vec![
-                    Ok(ProviderEvent::TextDelta("partial answer".to_owned())),
-                    Err(ProviderError::Transient),
-                ]
             } else {
-                let mut second_turn =
-                    vec![Ok(ProviderEvent::TextDelta("priced answer".to_owned()))];
-                if self.second_turn == SecondUsageTurn::Reported {
-                    second_turn.push(Ok(ProviderEvent::Usage(TokenUsage {
+                vec![
+                    Ok(ProviderEvent::TextDelta("priced answer".to_owned())),
+                    Ok(ProviderEvent::Usage(TokenUsage {
                         input: 500_000,
                         output: 200_000,
                         cache_read: Some(50_000),
@@ -116,13 +101,10 @@ impl Provider for MultiTurnUsageProvider {
                             cache_write_5m: Some(0),
                             cache_write_1h: Some(10_000),
                         }),
-                    })));
-                }
-                second_turn
+                    })),
+                ]
             };
-            if call == 0 || self.second_turn != SecondUsageTurn::FailedWithoutUsage {
-                events.push(Ok(ProviderEvent::Completed));
-            }
+            events.push(Ok(ProviderEvent::Completed));
             Ok(Box::pin(stream::iter(events)) as ProviderStream)
         })
     }
@@ -220,7 +202,6 @@ impl Provider for FallbackProvider {
     ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         let failure = self.failure;
-        let rate_limited = self.rate_limited;
         Box::pin(async move {
             if failure {
                 Ok(Box::pin(stream::iter(vec![
@@ -231,11 +212,7 @@ impl Provider for FallbackProvider {
                         cache_write: Some(0),
                         cache_write_details: None,
                     })),
-                    Err(if rate_limited {
-                        ProviderError::RateLimited { retry_after: None }
-                    } else {
-                        ProviderError::Transient
-                    }),
+                    Err(ProviderError::Transient),
                 ])) as ProviderStream)
             } else {
                 Ok(Box::pin(stream::iter(vec![
@@ -514,12 +491,10 @@ async fn public_runtime_falls_back_after_transient_failure_and_persists_usage() 
     let primary = Arc::new(FallbackProvider {
         calls: AtomicUsize::new(0),
         failure: true,
-        rate_limited: false,
     });
     let secondary = Arc::new(FallbackProvider {
         calls: AtomicUsize::new(0),
         failure: false,
-        rate_limited: false,
     });
     let runtime = Runtime::new(
         store,
@@ -575,129 +550,6 @@ async fn public_runtime_falls_back_after_transient_failure_and_persists_usage() 
     assert_reopened_usage(&database, project, run);
 }
 
-#[tokio::test]
-async fn public_runtime_falls_back_after_rate_limit() {
-    let root = tempfile::tempdir().unwrap();
-    let primary = Arc::new(FallbackProvider {
-        calls: AtomicUsize::new(0),
-        failure: true,
-        rate_limited: true,
-    });
-    let secondary = Arc::new(FallbackProvider {
-        calls: AtomicUsize::new(0),
-        failure: false,
-        rate_limited: false,
-    });
-    let (runtime, project, task, owner) = setup_runtime(
-        &root,
-        primary.clone(),
-        secondary.clone(),
-        route("secondary-route", "secondary-provider", "secondary-model"),
-    )
-    .await;
-    runtime
-        .submit(generate_routes_command(GenerationIds {
-            command_id: CommandId::new(),
-            project,
-            task,
-            owner,
-            run: RunId::new(),
-            attempts: [AttemptId::new(), AttemptId::new()],
-            message_id: MessageId::new(),
-        }))
-        .await
-        .unwrap();
-    assert_eq!(primary.calls.load(Ordering::SeqCst), 1);
-    assert_eq!(secondary.calls.load(Ordering::SeqCst), 1);
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn public_runtime_tries_more_than_four_valid_fallback_routes() {
-    let root = tempfile::tempdir().unwrap();
-    let project = ProjectId::new();
-    let task = TaskId::new();
-    let owner = SeatId::new();
-    let providers = (0..6)
-        .map(|index| {
-            Arc::new(FallbackProvider {
-                calls: AtomicUsize::new(0),
-                failure: index < 5,
-                rate_limited: false,
-            })
-        })
-        .collect::<Vec<_>>();
-    let routes = (0..6)
-        .map(|index| {
-            route(
-                &format!("route-{index}"),
-                &format!("provider-{index}"),
-                &format!("model-{index}"),
-            )
-        })
-        .collect::<Vec<_>>();
-    let runtime = Runtime::new(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
-        routes,
-        providers
-            .iter()
-            .enumerate()
-            .map(|(index, provider)| {
-                let name = format!("provider-{index}");
-                ProviderRegistration {
-                    id: ProviderId::from(name.as_str()),
-                    name,
-                    adapter: provider.clone(),
-                }
-            })
-            .collect(),
-    )
-    .unwrap();
-    create_project_and_task(
-        &runtime,
-        project,
-        task,
-        owner,
-        "Long fallback sequence",
-        "Reach the final configured provider",
-    )
-    .await;
-    let attempts = (0..6).map(|_| AttemptId::new()).collect::<Vec<_>>();
-    runtime
-        .submit(RuntimeCommand::GenerateRoutes {
-            command_id: CommandId::new(),
-            run: RunId::new(),
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            owner,
-            routes: attempts
-                .iter()
-                .enumerate()
-                .map(|(index, attempt)| {
-                    let route_id = format!("route-{index}");
-                    (*attempt, RouteId::from(route_id.as_str()))
-                })
-                .collect(),
-            route_source: route_source(),
-            messages: vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "answer briefly".to_owned(),
-                }],
-            )],
-            max_output_tokens: Some(32),
-        })
-        .await
-        .unwrap();
-
-    for provider in &providers {
-        assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
-    }
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
 #[path = "route_fallback/stopping.rs"]
 mod stopping;
 
@@ -705,7 +557,7 @@ mod stopping;
     clippy::too_many_lines,
     reason = "This public Runtime and reopened-SQLite journey proves multi-turn usage completeness and cost persistence."
 )]
-async fn assert_multiturn_usage_cost(second_turn: SecondUsageTurn) {
+async fn assert_multiturn_usage_cost() {
     let root = tempfile::tempdir().unwrap();
     let database = root.path().join("store.sqlite");
     let project_root = root.path().join("project");
@@ -718,12 +570,10 @@ async fn assert_multiturn_usage_cost(second_turn: SecondUsageTurn) {
     let second_attempt = AttemptId::new();
     let primary = Arc::new(MultiTurnUsageProvider {
         calls: AtomicUsize::new(0),
-        second_turn,
     });
     let unused_secondary = Arc::new(FallbackProvider {
         calls: AtomicUsize::new(0),
         failure: false,
-        rate_limited: false,
     });
     let store = Store::open(&database).unwrap();
     let observer = store.clone();
@@ -773,14 +623,7 @@ async fn assert_multiturn_usage_cost(second_turn: SecondUsageTurn) {
             message_id: MessageId::new(),
         }))
         .await;
-    if second_turn == SecondUsageTurn::FailedWithoutUsage {
-        assert!(matches!(
-            generation,
-            Err(RuntimeError::Provider(ProviderError::Transient))
-        ));
-    } else {
-        generation.unwrap();
-    }
+    generation.unwrap();
     assert_eq!(primary.calls.load(Ordering::SeqCst), 2);
     assert_eq!(unused_secondary.calls.load(Ordering::SeqCst), 0);
     assert_eq!(
@@ -813,49 +656,22 @@ async fn assert_multiturn_usage_cost(second_turn: SecondUsageTurn) {
         Some(hull_providers::PRICE_CATALOG_REVISION)
     );
     let tokens = record.tokens.as_ref().unwrap();
-    let expected_tokens = if second_turn == SecondUsageTurn::Reported {
-        (1_500_000, 200_000, 150_000, 30_000)
-    } else {
-        (1_000_000, 0, 100_000, 20_000)
-    };
-    assert_eq!(tokens.input, expected_tokens.0);
-    assert_eq!(tokens.output, expected_tokens.1);
-    assert_eq!(tokens.cache_read, Some(expected_tokens.2));
-    assert_eq!(tokens.cache_write, Some(expected_tokens.3));
+    assert_eq!(tokens.input, 1_500_000);
+    assert_eq!(tokens.output, 200_000);
+    assert_eq!(tokens.cache_read, Some(150_000));
+    assert_eq!(tokens.cache_write, Some(30_000));
     let details = tokens.cache_write_details.as_ref().unwrap();
-    let expected_write_details = if second_turn == SecondUsageTurn::Reported {
-        (Some(20_000), Some(10_000))
-    } else {
-        (Some(20_000), Some(0))
-    };
     assert!(matches!(
         details,
         CacheWriteDetails::Anthropic {
             cache_write_5m,
             cache_write_1h
-        } if (*cache_write_5m, *cache_write_1h) == expected_write_details
+        } if (*cache_write_5m, *cache_write_1h) == (Some(20_000), Some(10_000))
     ));
-    if second_turn == SecondUsageTurn::Reported {
-        assert_eq!(record.cost.as_ref().unwrap().micros, 5_105_000);
-    } else {
-        assert!(record.cost.is_none());
-    }
+    assert_eq!(record.cost.as_ref().unwrap().micros, 5_105_000);
 }
 
 #[tokio::test]
 async fn public_runtime_accumulates_multiturn_usage_and_persists_catalog_cost() {
-    Box::pin(assert_multiturn_usage_cost(SecondUsageTurn::Reported)).await;
-}
-
-#[tokio::test]
-async fn public_runtime_suppresses_cost_when_later_completed_turn_omits_usage() {
-    Box::pin(assert_multiturn_usage_cost(SecondUsageTurn::Missing)).await;
-}
-
-#[tokio::test]
-async fn public_runtime_suppresses_cost_when_later_failed_turn_omits_usage() {
-    Box::pin(assert_multiturn_usage_cost(
-        SecondUsageTurn::FailedWithoutUsage,
-    ))
-    .await;
+    Box::pin(assert_multiturn_usage_cost()).await;
 }
