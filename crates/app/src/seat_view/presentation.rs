@@ -31,14 +31,6 @@ fn header_role(role: &str) -> String {
     })
 }
 
-fn composer_error(
-    composer_error: Option<String>,
-    stop_error: Option<String>,
-    model_error: Option<String>,
-) -> Option<String> {
-    composer_error.or(stop_error).or(model_error)
-}
-
 impl SeatView {
     pub(crate) fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editor.read(cx).focus_handle(cx).focus(window, cx);
@@ -338,9 +330,7 @@ impl SeatView {
                 .or_else(|| model_picker.status.clone())
                 .or_else(|| model_picker.credential_notice.clone()),
             recovery_notice,
-            error: composer_error(
-                self.composer_error.clone(),
-                self.active_stop_error(),
+            error: self.composer_error.clone().or(self.active_stop_error()).or(
                 (!has_recovery_notice)
                     .then(|| model_picker.error.clone())
                     .flatten(),
