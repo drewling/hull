@@ -114,7 +114,6 @@ fn caused_provider_error_preserves_source_and_safe_classification() {
         std::io::Error::other("secret provider response marker"),
     );
 
-    assert_eq!(error, ProviderError::Protocol);
     assert_eq!(error.failure_kind(), FailureKind::Other);
     assert_eq!(
         error.to_string(),

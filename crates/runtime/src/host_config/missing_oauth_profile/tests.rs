@@ -48,32 +48,32 @@ async fn missing_oauth_metadata_fails_before_credentials_or_network() {
             .await
             .err()
             .unwrap();
-        assert_eq!(error, ProviderError::MissingOAuthProfile);
+        assert!(matches!(error, ProviderError::MissingOAuthProfile));
         assert!(!error.to_string().contains("expired"));
         let mut other_route = routes.routes[0].clone();
         other_route.id = hull_providers::RouteId::from("other");
         let mismatched = ProviderRequest::new(other_route, vec![], vec![], None);
-        assert_eq!(
+        assert!(matches!(
             adapter
                 .stream(mismatched, CancellationToken::new())
                 .await
                 .err()
                 .unwrap(),
             ProviderError::InvalidRequest
-        );
-        assert_eq!(
+        ));
+        assert!(matches!(
             adapter
                 .count_input_tokens(request(), CancellationToken::new())
                 .await
                 .unwrap_err(),
             ProviderError::MissingOAuthProfile
-        );
+        ));
         let cancellation = CancellationToken::new();
         cancellation.cancel();
-        assert_eq!(
+        assert!(matches!(
             adapter.stream(request(), cancellation).await.err().unwrap(),
             ProviderError::Cancelled
-        );
+        ));
         assert!(!directory.path().join("oauth-refresh-locks").exists());
     }
 }
