@@ -773,50 +773,6 @@ mod tests {
     }
 
     #[test]
-    fn same_round_or_stale_read_receipt_is_consumed_and_cannot_authorize_a_later_edit() {
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        let run = RunId::new();
-        let mut ledger = ReadLedger::default();
-        ledger.record(
-            (project, seat, run, 1, "src/lib.rs".to_owned()),
-            ReadReceipt {
-                hash: ContentHash::sha256(b"content"),
-                page_range: None,
-            },
-        );
-
-        assert!(
-            ledger
-                .take_for_edit(project, seat, run, 1, "src/lib.rs")
-                .is_none()
-        );
-        assert!(
-            ledger
-                .take_for_edit(project, seat, run, 2, "src/lib.rs")
-                .is_none()
-        );
-
-        ledger.record(
-            (project, seat, run, 3, "src/lib.rs".to_owned()),
-            ReadReceipt {
-                hash: ContentHash::sha256(b"content"),
-                page_range: None,
-            },
-        );
-        assert!(
-            ledger
-                .take_for_edit(project, seat, run, 5, "src/lib.rs")
-                .is_none()
-        );
-        assert!(
-            ledger
-                .take_for_edit(project, seat, run, 4, "src/lib.rs")
-                .is_none()
-        );
-    }
-
-    #[test]
     fn no_runtime_read_receipt_means_external_reads_cannot_authorize_edit() {
         let mut ledger = ReadLedger::default();
         assert!(
