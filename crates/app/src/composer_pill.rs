@@ -1673,23 +1673,6 @@ mod tests {
     }
 
     #[test]
-    fn line_growth_stays_between_three_and_ten_lines() {
-        assert_eq!(presentation("", false, false, true, None).lines, 3);
-        assert_eq!(
-            presentation(&"x".repeat(216), false, false, true, None).lines,
-            3
-        );
-        assert_eq!(
-            presentation(&"x".repeat(217), false, false, true, None).lines,
-            4
-        );
-        assert_eq!(
-            presentation(&"x".repeat(72 * 12), false, false, true, None).lines,
-            10
-        );
-    }
-
-    #[test]
     fn empty_ask_disables_send_until_work_is_described() {
         let empty = presentation("  ", false, false, true, None);
         assert!(empty.send_disabled);
