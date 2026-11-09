@@ -3,7 +3,6 @@ use hull_core::{
     ContentBlock, ContentHash, ProjectId, ProjectRelativePath, RunContext, ToolCall, ToolOutcome,
 };
 use std::{
-    fs::{self, File},
     io::Read,
     path::{Path, PathBuf},
 };
@@ -152,30 +151,12 @@ pub(super) fn read_project_text(
     root: &Path,
     relative: &ProjectRelativePath,
 ) -> Result<String, RuntimeError> {
-    let root = fs::canonicalize(root).map_err(project_read_cause)?;
-    let mut candidate = root.clone();
-    for component in relative.as_str().split('/') {
-        candidate.push(component);
-        let metadata = fs::symlink_metadata(&candidate).map_err(project_read_cause)?;
-        if metadata.file_type().is_symlink() {
-            return Err(RuntimeError::ArtifactWrite);
-        }
-    }
-    let resolved = fs::canonicalize(&candidate).map_err(project_read_cause)?;
-    if !resolved.starts_with(&root) {
-        return Err(RuntimeError::ArtifactWrite);
-    }
-    let metadata = fs::metadata(&resolved).map_err(project_read_cause)?;
-    if !metadata.is_file() {
-        return Err(RuntimeError::ArtifactWrite);
-    }
-    let Ok(capacity) = usize::try_from(metadata.len()) else {
+    let mut file = open_project_file(root, relative)?;
+    let Ok(capacity) = usize::try_from(file.metadata().map_err(project_read_cause)?.len()) else {
         return Err(RuntimeError::ArtifactWrite);
     };
     let mut bytes = Vec::with_capacity(capacity);
-    File::open(resolved)
-        .and_then(|mut file| file.read_to_end(&mut bytes))
-        .map_err(project_read_cause)?;
+    file.read_to_end(&mut bytes).map_err(project_read_cause)?;
     String::from_utf8(bytes).map_err(project_read_cause)
 }
 
@@ -188,7 +169,7 @@ fn project_read_cause(error: impl std::error::Error + Send + Sync + 'static) -> 
 mod tests {
     use super::*;
     use hull_core::{Message, MessageId, Role, ToolCallId, ToolResult};
-    use std::error::Error;
+    use std::{error::Error, fs};
 
     #[test]
     fn project_file_read_io_failure_retains_cause_and_public_message() {
