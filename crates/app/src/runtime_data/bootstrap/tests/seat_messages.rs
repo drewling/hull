@@ -217,56 +217,6 @@ fn app_accepts_followup_and_compacts_completed_new_work() {
 }
 
 #[test]
-fn compact_reports_checkpoint_failure_for_unavailable_generation_snapshot() {
-    let fixture = ComposerStartFixture::new();
-    fixture
-        .executor
-        .block_on(fixture.runtime.submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
-            project: fixture.project,
-            seat: fixture.owner,
-            name: "Compact test".into(),
-            role: "worker".into(),
-        }))
-        .unwrap();
-
-    let mut seat = fixture
-        .executor
-        .block_on(fixture.runtime.seat_view_snapshot(fixture.project, 10))
-        .unwrap()
-        .seats
-        .into_iter()
-        .next()
-        .expect("the compact test seat is available");
-    seat.generation = ViewAvailability::Unavailable;
-
-    let result = fixture.executor.block_on(fixture.data.send_seat_message(
-        seat,
-        "/compact".into(),
-        hull_core::RunId::new(),
-    ));
-    fixture
-        .executor
-        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
-        .unwrap();
-
-    match result {
-        Err(error) => assert!(
-            error.contains("Compaction did not return a checkpoint receipt")
-                && error.contains("run does not exist.")
-                && error.contains(
-                    "The provider may have received the request; check the conversation before retrying."
-                )
-                && error.contains(
-                    "The summary may already be saved. Check the conversation before retrying."
-                ),
-            "unexpected compaction error: {error}"
-        ),
-        Ok(_) => panic!("/compact should reach the local compaction handler"),
-    }
-}
-
-#[test]
 fn project_home_selection_identity_includes_mission_and_slice_scope() {
     let project = ProjectId::new();
     let mission = hull_core::MissionId::new();

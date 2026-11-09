@@ -66,11 +66,7 @@ impl RuntimeProjectData {
                     cancellation: CancellationToken::new(),
                 };
                 let result = runtime.compact_context(input).await;
-                result.map(|_| ()).map_err(|error| {
-                    format!(
-                        "Compaction did not return a checkpoint receipt for {command}: {error}. The provider may have received the request; check the conversation before retrying."
-                    )
-                })
+                result.map(|_| ()).map_err(|error| error.to_string())
             })
             .await
             .map_err(|_| {
