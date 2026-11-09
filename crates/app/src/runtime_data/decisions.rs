@@ -7,11 +7,12 @@ use hull_core::{CommandId, DecisionId, DecisionSnapshot, EventCursor, ProjectId}
 #[cfg(test)]
 use hull_runtime::RuntimeCommand;
 use hull_runtime::{
-    AnswerDecisionInput, AnswerDecisionSubmission, DecisionHistoryCursor, DecisionHistoryPage,
-    DecisionInboxCursor, DecisionInboxFilter, DecisionInboxPage, DecisionOutboxCursor,
-    DecisionOutboxPage,
+    AnswerDecisionInput, DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxCursor,
+    DecisionInboxFilter, DecisionInboxPage, DecisionOutboxCursor, DecisionOutboxPage,
 };
-use hull_runtime::{DecisionReadContext, ReviewLinkActivation, RuntimeError};
+use hull_runtime::{
+    DecisionReadContext, ManualAnswerLearningStatus, ReviewLinkActivation, RuntimeError,
+};
 use std::collections::HashSet;
 
 #[derive(Debug)]
@@ -247,7 +248,7 @@ impl RuntimeHostData {
     pub async fn answer_decision(
         &self,
         input: AnswerDecisionInput,
-    ) -> Result<AnswerDecisionSubmission, AnswerSubmissionError> {
+    ) -> Result<ManualAnswerLearningStatus, AnswerSubmissionError> {
         let guard = match self.tracker.begin() {
             ReadAdmission::Acquired(g) => g,
             ReadAdmission::Busy => {
