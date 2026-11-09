@@ -16,8 +16,6 @@ pub(super) enum ProviderDispatchContext {
         owner: SeatId,
         certainty: DispatchCertainty,
     },
-    #[cfg(test)]
-    TestBypass,
 }
 
 pub(super) async fn completed_work_outcome_revision(
@@ -56,8 +54,6 @@ pub(super) async fn prepare_dispatch(
             owner,
             certainty,
         } => (project, owner, certainty),
-        #[cfg(test)]
-        ProviderDispatchContext::TestBypass => return Ok(messages),
     };
 
     let nudge = if include_plan {

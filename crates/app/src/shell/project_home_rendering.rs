@@ -493,10 +493,6 @@ fn seat_state_summary(
         })
 }
 
-fn should_show_needs_you_empty_state(visible_row_count: usize, has_more: bool) -> bool {
-    visible_row_count == 0 && has_more
-}
-
 fn needs_you_heading(visible_count: usize, total_count: usize, expanded: bool) -> String {
     if !expanded && visible_count < total_count {
         format!("Needs you · {visible_count} of {total_count}")
@@ -592,7 +588,7 @@ fn project_home_sections(
             .copied()
             .collect();
         let has_more = needs_you.next.is_some();
-        if should_show_needs_you_empty_state(all_visible_rows.len(), has_more) {
+        if all_visible_rows.is_empty() && has_more {
             let weak = shell.clone();
             let empty = div()
                 .flex()

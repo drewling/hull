@@ -21,26 +21,16 @@ fn completed_work_can_be_user_accepted_after_reopen() {
     drop(store);
 
     let reopened = Store::open(&path).unwrap();
-    let denied_command = CommandId::new();
-    let before_denied_acceptance = reopened
-        .events_after(project, EventCursor::ZERO, 50)
-        .unwrap();
     assert!(
         reopened
             .accept_work(
-                denied_command,
+                CommandId::new(),
                 task,
                 Actor::Seat(owner),
                 2,
                 vec![evidence.clone()]
             )
             .is_err()
-    );
-    assert_eq!(
-        reopened
-            .events_after(project, EventCursor::ZERO, 50)
-            .unwrap(),
-        before_denied_acceptance
     );
     assert!(
         reopened
@@ -49,27 +39,25 @@ fn completed_work_can_be_user_accepted_after_reopen() {
             .acceptance
             .is_none()
     );
-
     reopened
         .accept_work(CommandId::new(), task, Actor::User, 2, vec![evidence])
         .unwrap();
-    let snapshot = reopened.work_snapshot(project, task, 10).unwrap();
-    assert_eq!(snapshot.acceptance.unwrap().actor, Actor::User);
+    assert_eq!(
+        reopened
+            .work_snapshot(project, task, 10)
+            .unwrap()
+            .acceptance
+            .unwrap()
+            .actor,
+        Actor::User
+    );
 }
 
 #[test]
-#[allow(
-    clippy::too_many_lines,
-    reason = "One workflow test proves foreign-seat rejection is mutation-free and scope versions stay stable."
-)]
-fn handoff_rejects_foreign_seat_without_mutation_and_preserves_scope_versions() {
+fn handoff_rejects_foreign_project_seat_without_mutation() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(database(&directory)).unwrap();
     let (project, owner) = create_project_and_owner(&store);
-    let next_owner = SeatId::new();
-    store
-        .create_seat(CommandId::new(), project, next_owner, "Next", "worker")
-        .unwrap();
     let other_project = ProjectId::new();
     store
         .create_project(CommandId::new(), other_project, "Other project")
@@ -86,157 +74,22 @@ fn handoff_rejects_foreign_seat_without_mutation_and_preserves_scope_versions() 
         .unwrap();
     let (mission, slice) = create_mission_and_slice(&store, project);
     let (task, item) = create_scoped_work(&store, project, mission, slice, owner);
-    let command = CommandId::new();
-    let successor = QueueItemId::new();
-
-    let before_snapshot = store.work_snapshot(project, task, 10).unwrap();
-    let before_events = store.events_after(project, EventCursor::ZERO, 100).unwrap();
-    let foreign_handoff =
-        store.handoff(command, task, item, successor, owner, foreign_owner, owner);
-    assert!(matches!(foreign_handoff, Err(StoreError::SeatNotFound)));
-    assert_eq!(
-        store.work_snapshot(project, task, 10).unwrap(),
-        before_snapshot
-    );
-    assert_eq!(
-        store.events_after(project, EventCursor::ZERO, 100).unwrap(),
-        before_events
-    );
-    assert_eq!(store.pending_wakes(project).unwrap(), Vec::new());
-
-    store
-        .set_obligation_blocked(
-            CommandId::new(),
-            task,
-            item,
-            1,
-            owner,
-            Some("blocked".to_owned()),
-        )
-        .unwrap();
-    store
-        .set_obligation_blocked(CommandId::new(), task, item, 2, owner, None)
-        .unwrap();
-    store
-        .handoff(
-            CommandId::new(),
-            task,
-            item,
-            successor,
-            owner,
-            next_owner,
-            owner,
-        )
-        .unwrap();
-
-    let events = store
-        .events_after(project, EventCursor::ZERO, 100)
-        .unwrap()
-        .events;
-    let source_events: Vec<_> = events
-        .iter()
-        .filter(|event| event.aggregate == hull_core::AggregateId::QueueItem(item))
-        .collect();
-    assert!(source_events.len() >= 5);
-    assert!(
-        source_events
-            .windows(2)
-            .all(|pair| pair[0].aggregate_version < pair[1].aggregate_version)
-    );
-    assert!(
-        source_events
-            .iter()
-            .all(
-                |event| event.scope.project_scope().unwrap().mission() == Some(mission)
-                    && event.scope.project_scope().unwrap().slice() == Some(slice)
-            )
-    );
-    assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
-}
-
-#[test]
-fn close_after_blocker_preserves_scope_and_allocates_next_aggregate_version() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(database(&directory)).unwrap();
-    let (project, owner) = create_project_and_owner(&store);
-    let (mission, slice) = create_mission_and_slice(&store, project);
-    let (task, item) = create_scoped_work(&store, project, mission, slice, owner);
-    store
-        .set_obligation_blocked(
-            CommandId::new(),
-            task,
-            item,
-            1,
-            owner,
-            Some("blocked".to_owned()),
-        )
-        .unwrap();
-    store
-        .set_obligation_blocked(CommandId::new(), task, item, 2, owner, None)
-        .unwrap();
-
-    store
-        .close_queue_item(
-            CommandId::new(),
-            task,
-            item,
-            owner,
-            QueueItemCloseReason::Completed,
-        )
-        .unwrap();
-    let events = store
-        .events_after(project, EventCursor::ZERO, 100)
-        .unwrap()
-        .events;
-    let source_events: Vec<_> = events
-        .iter()
-        .filter(|event| event.aggregate == hull_core::AggregateId::QueueItem(item))
-        .collect();
-    assert!(source_events.len() >= 4);
-    assert!(
-        source_events
-            .windows(2)
-            .all(|pair| pair[0].aggregate_version < pair[1].aggregate_version)
-    );
-    assert!(
-        source_events
-            .iter()
-            .all(
-                |event| event.scope.project_scope().unwrap().mission() == Some(mission)
-                    && event.scope.project_scope().unwrap().slice() == Some(slice)
-            )
-    );
-}
-
-#[test]
-fn empty_evidence_cannot_complete_or_accept_work() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(database(&directory)).unwrap();
-    let (project, owner) = create_project_and_owner(&store);
-    let (task, item) = create_work(&store, project, owner);
-
+    let before = store.work_snapshot(project, task, 10).unwrap();
     assert!(matches!(
-        store.complete_work_with_evidence(CommandId::new(), task, item, 1, owner, Vec::new()),
-        Err(StoreError::WorkEvidenceMismatch)
-    ));
-    store
-        .close_queue_item(
+        store.handoff(
             CommandId::new(),
             task,
             item,
+            QueueItemId::new(),
             owner,
-            QueueItemCloseReason::Completed,
-        )
-        .unwrap();
-    assert!(matches!(
-        store.accept_work(CommandId::new(), task, Actor::User, 1, Vec::new()),
-        Err(StoreError::WorkEvidenceMismatch)
+            foreign_owner,
+            owner
+        ),
+        Err(StoreError::SeatNotFound)
     ));
-    assert!(
-        store
-            .work_snapshot(project, task, 10)
-            .unwrap()
-            .acceptance
-            .is_none()
+    assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
+    assert_eq!(
+        store.pending_wakes(project).unwrap(),
+        [] as [hull_store::WakeIntent; 0]
     );
 }

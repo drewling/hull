@@ -8,11 +8,6 @@ pub(super) use editor::{
 };
 #[cfg(test)]
 pub(super) use editor::{editor_frequency_label, recurrence_zone_name};
-#[cfg(test)]
-pub(super) use labels::{
-    append_zone_label, last_run_display, local_zone_label, one_off_last_run_display,
-    short_zone_label,
-};
 use labels::{next_run_label, next_run_tooltip, recurrence_label, render_last_run};
 
 impl RoutinesView {
