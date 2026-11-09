@@ -168,8 +168,8 @@ impl SeatView {
         let title = self.task_title().to_owned();
         let metadata = [
             self.role.as_deref().map(header_role),
-            self.model_label().map(str::to_owned),
-            self.cost_label(),
+            model_label(&self.seat).map(str::to_owned),
+            cost_label(&self.seat.usage),
         ]
         .into_iter()
         .flatten()
@@ -513,14 +513,6 @@ impl SeatView {
             ViewAvailability::Available(Some(task)) => &task.title,
             _ => &self.seat.display_name,
         }
-    }
-
-    fn model_label(&self) -> Option<&str> {
-        model_label(&self.seat)
-    }
-
-    fn cost_label(&self) -> Option<String> {
-        cost_label(&self.seat.usage)
     }
 }
 
