@@ -36,13 +36,11 @@ pub fn parse_args(args: &[String]) -> Result<CliRequest, CliError> {
                 ));
             }
             ["run", "--idle-after-seconds", seconds] => CliCommand::Run {
-                idle_after_seconds: Some(parse_u64(seconds, "idle-after-seconds").map_err(
-                    |_| {
-                        CliError(format!(
-                            "invalid value '{seconds}' for '--idle-after-seconds'; expected a non-negative integer. Run 'hull --help' for usage."
-                        ))
-                    },
-                )?),
+                idle_after_seconds: Some(seconds.parse::<u64>().map_err(|_| {
+                    CliError(format!(
+                        "invalid value '{seconds}' for '--idle-after-seconds'; expected a non-negative integer. Run 'hull --help' for usage."
+                    ))
+                })?),
             },
             ["status"] => CliCommand::Status,
             ["seats"] => CliCommand::Seats,
@@ -302,12 +300,6 @@ fn parse_seat_send(seat: &str, args: &[&str]) -> Result<CliCommand, CliError> {
         effort,
         max_output_tokens,
     })
-}
-
-fn parse_u64(value: &str, label: &str) -> Result<u64, CliError> {
-    value
-        .parse()
-        .map_err(|_| CliError(format!("{label} must be a non-negative integer")))
 }
 
 #[must_use]
