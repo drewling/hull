@@ -174,15 +174,6 @@ pub enum AggregateId {
     UserModel(UserModelId),
 }
 
-/// Bounded reason why a previously admitted context checkpoint is no longer trusted.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CheckpointInvalidationReason {
-    ArtifactMissing,
-    UnsafeArtifact,
-    ContentMismatch,
-}
-
 /// Immutable work/control versions captured when a decision asks to resolve a blocker.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DecisionBlockerPin {
@@ -284,8 +275,6 @@ pub enum DomainEvent {
     SeatControlChanged {
         seat: SeatId,
         request: CommandId,
-        /// Human-control lease generation precondition, not run-owner fencing.
-        expected_generation: Option<crate::Generation>,
         control_revision: u64,
         holder: Option<ControlHolderId>,
         outcome: crate::SeatControlOutcome,
@@ -393,10 +382,6 @@ pub enum DomainEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         failure_detail: Option<String>,
     },
-    ProviderInvocationMayHaveDispatched {
-        run: RunId,
-        attempt: AttemptId,
-    },
     EffectIntent {
         run: RunId,
         attempt: AttemptId,
@@ -430,24 +415,6 @@ pub enum DomainEvent {
         seat: crate::SeatId,
         run: RunId,
         sequence: u64,
-    },
-    ContextCheckpointInvalidated {
-        revision: u64,
-        reason: CheckpointInvalidationReason,
-    },
-    ContextCheckpointAutomaticallyAdmitted {
-        revision: u64,
-        checkpoint_hash: crate::ContentHash,
-        parent_hash: Option<crate::ContentHash>,
-        source_run: RunId,
-        source_attempt: AttemptId,
-    },
-    ContextCheckpointManuallyAdmitted {
-        revision: u64,
-        checkpoint_hash: crate::ContentHash,
-        parent_hash: Option<crate::ContentHash>,
-        source_run: RunId,
-        source_attempt: AttemptId,
     },
     UsageRecorded {
         usage: crate::UsageRecord,
@@ -515,8 +482,8 @@ pub enum DomainEvent {
 #[serde(rename_all = "snake_case")]
 pub enum RunStopReason {
     MaxTurns,
+    /// Retained to deserialize historical run-stop events; current runtime does not emit this reason.
     LoopDetected,
-    Budget,
 }
 
 fn initial_usage_revision() -> u32 {

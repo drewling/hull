@@ -105,13 +105,9 @@ impl ShortcutsView {
         cx.notify();
     }
 
-    #[cfg(test)]
-    pub(crate) fn chip_focus_handle(&self, id: ActionId) -> Option<FocusHandle> {
-        self.chip_focus.get(&id).cloned()
-    }
-
     pub(crate) fn focus_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        window_focus_filter(&self.filter, window, cx);
+        self.filter
+            .update(cx, |input, cx| input.focus_handle(cx).focus(window, cx));
     }
 
     pub(crate) fn is_recording(&self) -> bool {
@@ -374,14 +370,6 @@ pub(crate) fn reveal_file_in_file_manager(path: &std::path::Path) -> Result<(), 
     result.map(|_| ()).map_err(|error| error.to_string())
 }
 
-fn window_focus_filter(
-    filter: &gpui::Entity<InputState>,
-    window: &mut Window,
-    cx: &mut Context<ShortcutsView>,
-) {
-    filter.update(cx, |input, cx| input.focus_handle(cx).focus(window, cx));
-}
-
 impl Render for ShortcutsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::for_appearance(
@@ -402,7 +390,7 @@ impl Render for ShortcutsView {
             .flex()
             .flex_col()
             .gap(px(spacing::MD))
-            .child(render_shortcut_filter(&self.filter))
+            .child(Input::new(&self.filter).w_full())
             .when_some(keymap.file_error_line, |content, line| {
                 content.child(render_keymap_file_error(line, &theme, cx))
             })
@@ -440,7 +428,7 @@ impl Render for ShortcutsView {
                     .flex()
                     .flex_col()
                     .gap(px(spacing::MD))
-                    .child(render_settings_title(&theme))
+                    .child(page_title("Settings").text_color(theme.text))
                     .child(
                         self.provider_profiles
                             .render(&theme, self.runtime_starting, cx),
@@ -606,10 +594,6 @@ fn ordered_shortcut_sections() -> Vec<(&'static str, Vec<&'static ActionBinding>
 
 /// `show_open_file` is false while the keymap file is malformed, because the
 /// error banner below already offers the same action next to the problem.
-fn render_settings_title(theme: &Theme) -> impl IntoElement {
-    page_title("Settings").text_color(theme.text)
-}
-
 fn open_keymap_file_button(cx: &mut Context<ShortcutsView>, id: &'static str) -> impl IntoElement {
     Button::new(id)
         .label("Open keymap file")
@@ -650,10 +634,6 @@ fn render_keymap_file_error(
             "Your keymap file has an error on line {line}. Hull is using the default shortcuts."
         ))
         .child(open_keymap_file_button(cx, "open-keymap-file-error"))
-}
-
-fn render_shortcut_filter(filter: &gpui::Entity<InputState>) -> impl IntoElement {
-    Input::new(filter).w_full()
 }
 
 fn render_no_shortcut_matches(
