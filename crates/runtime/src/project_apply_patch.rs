@@ -126,7 +126,12 @@ pub(crate) async fn restore_project_mutation_snapshots(
         install_patch(&root, planned, CancellationToken::new())
             .await
             .1
-            .map_err(tool_outcome_message)?;
+            .map_err(|outcome| match outcome {
+                ToolOutcome::Error { message, .. } => message,
+                ToolOutcome::Denied { reason } | ToolOutcome::Unknown { reason } => reason,
+                ToolOutcome::Cancelled => "undo was cancelled".to_owned(),
+                ToolOutcome::Success { .. } => "undo did not complete".to_owned(),
+            })?;
         paths
     };
     Ok(SnapshotRestoreReport {
@@ -134,15 +139,6 @@ pub(crate) async fn restore_project_mutation_snapshots(
         already_restored_paths,
         conflicts,
     })
-}
-
-fn tool_outcome_message(outcome: ToolOutcome) -> String {
-    match outcome {
-        ToolOutcome::Error { message, .. } => message,
-        ToolOutcome::Denied { reason } | ToolOutcome::Unknown { reason } => reason,
-        ToolOutcome::Cancelled => "undo was cancelled".to_owned(),
-        ToolOutcome::Success { .. } => "undo did not complete".to_owned(),
-    }
 }
 
 impl Runtime {
