@@ -258,7 +258,7 @@ async fn execute_user_model_update(
         Ok(sources) => sources,
         Err(error) => return (None, Err(error)),
     };
-    let seat = match runtime
+    let Ok(seat) = runtime
         .ensure_native_seat_for_start(EnsureNativeSeatForStart {
             request_id: CommandId::new(),
             project: request.project,
@@ -266,14 +266,11 @@ async fn execute_user_model_update(
             explicitly_selected_seat: None,
         })
         .await
-    {
-        Ok(seat) => seat.seat,
-        Err(_) => {
-            return (
-                None,
-                Err("A seat could not be prepared for the update. Check that the project is available, then try Update now again.".into()),
-            );
-        }
+    else {
+        return (
+            None,
+            Err("A seat could not be prepared for the update. Check that the project is available, then try Update now again.".into()),
+        );
     };
     let task = TaskId::new();
     if runtime

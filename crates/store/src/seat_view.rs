@@ -33,13 +33,6 @@ const MAX_SEAT_VIEW_LIMIT: usize = 500;
 const MAX_TRANSCRIPT_PAGE_LIMIT: usize = 100;
 const MAX_TRANSCRIPT_PAGE_BYTES: usize = 1_048_576;
 
-/// Result of ensuring an eligible native seat for a Start request.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct EnsureNativeSeatReceipt {
-    pub seat: SeatId,
-    pub created: bool,
-}
-
 /// Input for project-scoped native seat selection or creation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct EnsureNativeSeatInput {
@@ -429,7 +422,7 @@ fn create_native_assistant(
     project: ProjectId,
     seat: SeatId,
     command_id: CommandId,
-) -> Result<(SeatId, bool), StoreError> {
+) -> Result<SeatId, StoreError> {
     let mut statement = transaction.prepare("SELECT name FROM seats WHERE project_id=?1")?;
     let existing_names = statement
         .query_map([project.to_string()], |row| row.get::<_, String>(0))?
@@ -468,7 +461,7 @@ fn create_native_assistant(
             role: role.to_owned(),
         },
     )?;
-    Ok((seat, true))
+    Ok(seat)
 }
 
 fn next_native_assistant_name(existing_names: &[String]) -> String {
