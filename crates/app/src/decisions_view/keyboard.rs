@@ -355,13 +355,6 @@ pub(super) fn inbox_key_route(context: InboxKeyRoutingContext) -> InboxKeyRoute 
     named_action.map_or(InboxKeyRoute::Fallback, InboxKeyRoute::Action)
 }
 
-pub(super) fn editor_tab_bindings() -> [gpui::KeyBinding; 2] {
-    [
-        gpui::KeyBinding::new("tab", gpui::NoAction, Some("Inbox > Input")),
-        gpui::KeyBinding::new("shift-tab", gpui::NoAction, Some("Inbox > Input")),
-    ]
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum InboxActionAvailability {
     #[default]

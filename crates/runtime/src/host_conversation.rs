@@ -347,7 +347,6 @@ impl Runtime {
             Some(name) => {
                 let mut matches = projects
                     .into_iter()
-                    .filter(|project| project.archived_at.is_none())
                     .filter(|project| project.name.eq_ignore_ascii_case(name.trim()))
                     .collect::<Vec<_>>();
                 (matches.len() == 1).then(|| matches.pop()).flatten()
