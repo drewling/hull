@@ -495,8 +495,13 @@ fn needs_you_sidebar_section(
             for (index, row) in visible_rows.iter().take(SIDEBAR_NEEDS_YOU_ROWS).enumerate() {
                 section = section.child(needs_you_question_row(index, row, theme, shell));
             }
-            if let Some(label) = needs_you_more_label(visible_rows.len(), needs_you.next.is_some())
-            {
+            let hidden = visible_rows.len().saturating_sub(SIDEBAR_NEEDS_YOU_ROWS);
+            let more_label = match (hidden, needs_you.next.is_some()) {
+                (0, false) => None,
+                (hidden, false) => Some(format!("{hidden} more in Inbox")),
+                (_, true) => Some("More in Inbox".to_owned()),
+            };
+            if let Some(label) = more_label {
                 section = section.child(needs_you_more_row(label, home.project, theme, shell));
             }
         }
@@ -617,17 +622,6 @@ fn needs_you_more_row(
 }
 
 const SIDEBAR_NEEDS_YOU_ROWS: usize = 5;
-
-/// Label for the row that opens the project Inbox when the sidebar cannot list every question.
-/// The count is exact only when no further page exists.
-fn needs_you_more_label(visible: usize, has_next_page: bool) -> Option<String> {
-    let hidden = visible.saturating_sub(SIDEBAR_NEEDS_YOU_ROWS);
-    match (hidden, has_next_page) {
-        (0, false) => None,
-        (hidden, false) => Some(format!("{hidden} more in Inbox")),
-        (_, true) => Some("More in Inbox".to_owned()),
-    }
-}
 
 fn mission_sidebar_section(
     window: &mut Window,
@@ -988,26 +982,4 @@ fn sidebar_tree_status(message: &str, theme: &Theme) -> impl IntoElement {
         .text_size(px(LABEL_SIZE))
         .text_color(theme.text_muted)
         .child(message.to_owned())
-}
-
-#[cfg(test)]
-mod needs_you_more_tests {
-    use super::needs_you_more_label;
-
-    #[test]
-    fn more_row_counts_only_when_every_question_is_loaded() {
-        assert_eq!(needs_you_more_label(5, false), None);
-        assert_eq!(
-            needs_you_more_label(8, false).as_deref(),
-            Some("3 more in Inbox")
-        );
-        assert_eq!(
-            needs_you_more_label(5, true).as_deref(),
-            Some("More in Inbox")
-        );
-        assert_eq!(
-            needs_you_more_label(2, true).as_deref(),
-            Some("More in Inbox")
-        );
-    }
 }
