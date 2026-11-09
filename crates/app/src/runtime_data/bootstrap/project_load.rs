@@ -102,8 +102,6 @@ pub struct ProjectLoadOutcome {
 }
 
 pub struct ProjectListLoadOutcome {
-    #[cfg(test)]
-    pub offset: usize,
     pub result: Result<ProjectListPage, ProjectLoadError>,
 }
 
