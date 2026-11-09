@@ -18,7 +18,7 @@
 - [x] Runtime lead team Store wrappers (design-researcher, 2026-11-09): replaced six thin mission, slice, pod and seat mutation forwards with direct `store_call` closures at their existing team-tool callers. Store commands, actors, receipts and error mapping are unchanged. [SPEC](SPEC.md).
 - [x] Runtime pre-dispatch error classifier (design-researcher, 2026-11-09): inlined the one-use `SavedPlanRefreshFailed` match into generation finalization and removed the one-line helper. Pre-dispatch uncertainty and retry behavior are unchanged. [SPEC](SPEC.md).
 
-Status: active.
+Status: active. Current stack: [#2636](https://github.com/tayoonabule/hull/stack/2636) (Runtime task-result errors, then CLI work-title formatting).
 
 Done means all traces of over-machinery are gone, with decent code quality and architecture: nothing remains that guards against things users do not hit, tests removed behavior, or asks for it in docs.
 
