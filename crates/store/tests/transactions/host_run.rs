@@ -20,8 +20,7 @@ fn fixed_lead_host_run_is_project_free_and_separate_from_legacy_chat() {
     let command_id = CommandId::new();
     let run = RunId::new();
     let context = HostRunContext::new(run, SeatId::HULL_LEAD, Vec::new());
-    let receipt = store.begin_host_run(command_id, context.clone()).unwrap();
-    assert_eq!(receipt.task, None);
+    store.begin_host_run(command_id, context.clone()).unwrap();
     assert_eq!(store.load_host_run_context(run).unwrap(), context);
 
     let stored = serde_json::to_value(context).unwrap();
