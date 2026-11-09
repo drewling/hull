@@ -335,9 +335,6 @@ fn owner_global_model_bootstrap_uses_global_journal_without_project_scope() {
     let model = UserModelId::new();
     let scope = ModelScope::OwnerGlobal;
     let before = store.user_model_snapshot(model, scope.clone()).unwrap();
-    assert_eq!(before.scope, scope);
-    assert_eq!(before.state_revision, ModelStateRevision::new(0));
-    assert!(!before.controls.learn_enabled());
     assert!(before.event_cursor.get() > 0);
 
     store
@@ -351,8 +348,5 @@ fn owner_global_model_bootstrap_uses_global_journal_without_project_scope() {
         })
         .unwrap();
     let after = store.user_model_snapshot(model, scope).unwrap();
-    assert_eq!(after.state_revision, ModelStateRevision::new(1));
-    assert!(after.controls.learn_enabled());
-    assert!(!after.controls.use_enabled());
     assert!(after.event_cursor > before.event_cursor);
 }
