@@ -117,6 +117,7 @@ mod tests {
                 pending: Some(pending.clone()),
                 outcome: Some(hull_core::SeatModelSelectionOutcome::Pending),
             },
+            route_settings: Some(settings.clone()),
             current_route: hull_runtime::SeatModelRouteStatus::Configured {
                 route_id: route_id.clone(),
                 provider_id: "openai".to_owned(),

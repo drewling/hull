@@ -1,6 +1,39 @@
 use super::*;
 
 #[tokio::test]
+async fn seat_selection_view_returns_the_route_snapshot_used_for_resolution() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(root.path());
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+
+    let settings = HostProviderRouteSettings {
+        default_route: None,
+        route_source: Some(SourceRevision::new(
+            ProjectRelativePath::new("host/provider-routes.json").unwrap(),
+            ContentHash::sha256(b"missing default fixture"),
+        )),
+        ..HostProviderRouteSettings::default()
+    };
+    runtime
+        .set_initial_host_provider_route_settings(settings.clone())
+        .unwrap();
+
+    let view = runtime.seat_model_selection(project, seat).await.unwrap();
+
+    assert_eq!(view.route_settings, Some(settings));
+    assert_eq!(
+        view.current_route,
+        SeatModelRouteStatus::Unavailable {
+            reason: SeatModelUnavailableReason::NoHostDefault,
+        }
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn seat_message_uses_the_saved_route_instead_of_the_host_default() {
     let root = tempfile::tempdir().unwrap();
     let runtime = test_runtime(root.path());

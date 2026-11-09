@@ -584,6 +584,7 @@ mod tests {
                 pending: Some(pending),
                 outcome: Some(hull_core::SeatModelSelectionOutcome::Failed),
             },
+            route_settings: None,
             current_route: hull_runtime::SeatModelRouteStatus::Configured {
                 route_id: RouteId::from("openai:current"),
                 provider_id: "openai".to_owned(),
