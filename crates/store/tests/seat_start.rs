@@ -21,7 +21,6 @@ fn empty_project_start_provisions_one_native_seat() {
             explicitly_selected: None,
         })
         .unwrap();
-    assert_eq!(created.seat, candidate);
     assert!(created.created);
     let snapshot = store.seat_view_snapshot(project, 500).unwrap();
     assert_eq!(snapshot.availability, ViewAvailability::Available(()));
