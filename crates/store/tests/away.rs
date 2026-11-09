@@ -1,16 +1,10 @@
 use hull_core::{
-    Actor, AnswerOrigin, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState,
-    AwayIntervalId, AwayPolicy, AwayPolicyRevision, BlockedWorkContext, CommandId, ContentHash,
-    DecisionAnswer, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId,
-    DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionResponsePayload,
-    DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue, EffectId,
-    EventCursor, PresenceMode, ProjectId, ProjectRelativePath, QueueItemId, RunContext, RunId,
-    RunState, Scope, SeatId, SetPresenceInput, SourceRevision, TaskId, Timestamp, ToolCallId,
+    Actor, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, AwayIntervalId, AwayPolicy,
+    AwayPolicyRevision, CommandId, ContentHash, EffectId, EventCursor, PresenceMode, ProjectId,
+    ProjectRelativePath, QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SetPresenceInput,
+    SourceRevision, TaskId, ToolCallId,
 };
-use hull_store::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, CreateWorkInput, Store,
-    StoreError,
-};
+use hull_store::{CreateWorkInput, Store, StoreError};
 use tempfile::TempDir;
 
 fn create_project(store: &Store, name: &str) -> ProjectId {
@@ -52,32 +46,6 @@ fn create_seat(store: &Store, project: ProjectId, seat: SeatId) {
         .expect("public Store seat creation succeeds");
 }
 
-fn complete_work(
-    store: &Store,
-    task: TaskId,
-    item: QueueItemId,
-    owner: SeatId,
-    label: &str,
-) -> (hull_store::CommitReceipt, ArtifactRef) {
-    let bytes = format!("verified evidence: {label}");
-    let evidence = ArtifactRef {
-        path: ProjectRelativePath::new(format!("evidence/{label}.txt")).unwrap(),
-        content_hash: ContentHash::sha256(bytes.as_bytes()),
-        media_type: Some("text/plain".to_owned()),
-    };
-    let receipt = store
-        .complete_work_with_evidence(
-            CommandId::new(),
-            task,
-            item,
-            1,
-            owner,
-            vec![evidence.clone()],
-        )
-        .unwrap();
-    (receipt, evidence)
-}
-
 fn start_run(
     store: &Store,
     project: ProjectId,
@@ -109,114 +77,6 @@ fn start_run(
     };
     store.start_attempt(run, attempt, route, None).unwrap();
     (task, source_item, run, attempt, owner)
-}
-
-fn seed_decision(
-    store: &Store,
-    project: ProjectId,
-    task: TaskId,
-    obligation: QueueItemId,
-    requester: SeatId,
-    owner: SeatId,
-    answer: bool,
-) -> (DecisionId, DecisionOptionId, EventCursor) {
-    let decision = DecisionId::new();
-    let option = DecisionOptionId::new();
-    let now = Timestamp::now();
-    let request = DecisionRequest {
-        id: decision,
-        revision: DecisionRevision::FIRST,
-        scope: Scope::new(project, None, None).unwrap(),
-        created_at: now,
-        origin: hull_core::DecisionOrigin {
-            task: Some(task),
-            obligation: Some(obligation),
-            requester,
-        },
-        route: vec![
-            DecisionRouteHop {
-                holder: Actor::Seat(requester),
-                entered_at: now,
-                state: DecisionHopState::Current,
-            },
-            DecisionRouteHop {
-                holder: Actor::User,
-                entered_at: now,
-                state: DecisionHopState::Waiting,
-            },
-        ],
-        current_hop: Some(0),
-        state: DecisionState::Open,
-        urgency: DecisionUrgency::Normal,
-        blocked: BlockedWorkContext {
-            count: 0,
-            items: Vec::new(),
-            summary: String::new(),
-        },
-        question_kind: DecisionQuestionKind::Choose,
-        question: "Choose the accepted option".to_owned(),
-        response_options: vec![DecisionOption {
-            id: option,
-            response: DecisionResponseKind::Choose,
-            label: "Continue with recorded evidence".to_owned(),
-            constraints: Vec::new(),
-            action: None,
-        }],
-        evidence: Vec::new(),
-        proposal: None,
-        review_links: Vec::new(),
-    };
-    store
-        .create_decision(CreateDecisionInput {
-            command_id: CommandId::new(),
-            actor: Actor::Seat(requester),
-            owner,
-            request,
-        })
-        .unwrap();
-    store
-        .advance_decision_route(AdvanceDecisionRouteInput {
-            command_id: CommandId::new(),
-            decision,
-            expected_revision: DecisionRevision::FIRST,
-            actor: Actor::Seat(requester),
-            owner: Some(owner),
-            user_override_reason: None,
-        })
-        .unwrap();
-    if !answer {
-        return (decision, option, store.snapshot(project).unwrap().cursor);
-    }
-    let cursor = answer_decision(store, project, decision, option);
-    (decision, option, cursor)
-}
-
-fn answer_decision(
-    store: &Store,
-    project: ProjectId,
-    decision: DecisionId,
-    option: DecisionOptionId,
-) -> EventCursor {
-    store
-        .answer_decision(AnswerDecisionInput {
-            answer: DecisionAnswer {
-                decision,
-                expected_revision: DecisionRevision::new(2).unwrap(),
-                command: CommandId::new(),
-                actor: Actor::User,
-                origin: AnswerOrigin::Manual,
-                selected_option: option,
-                payload: DecisionResponsePayload::Choose {
-                    value: DecisionValue::Text("accepted".to_owned()),
-                },
-                proposal: None,
-                note: None,
-            },
-            owner: None,
-            continuation_wake: None,
-        })
-        .unwrap();
-    store.snapshot(project).unwrap().cursor
 }
 
 #[test]
