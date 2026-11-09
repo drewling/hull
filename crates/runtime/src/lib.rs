@@ -452,10 +452,6 @@ struct RuntimeInner {
     wake_before_admission_hook: Mutex<Option<WakeBeforeAdmissionHook>>,
     #[cfg(test)]
     cli_task_created_hook: Mutex<Option<CliTaskCreatedHook>>,
-    #[cfg(test)]
-    cancel_after_provider_stop_hook: Mutex<Option<RuntimeTestGate>>,
-    #[cfg(test)]
-    generation_after_provider_stop_hook: Mutex<Option<RuntimeTestGate>>,
 }
 
 impl RuntimeInner {
@@ -467,12 +463,6 @@ impl RuntimeInner {
         }
     }
 }
-
-#[cfg(test)]
-type RuntimeTestGate = (
-    tokio::sync::oneshot::Sender<()>,
-    tokio::sync::oneshot::Receiver<()>,
-);
 
 #[cfg(test)]
 type WakeBeforeAdmissionHook =
