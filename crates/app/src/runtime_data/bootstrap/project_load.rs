@@ -69,20 +69,6 @@ pub enum ProjectLoadError {
     TaskFailed(Arc<JoinError>),
 }
 
-impl PartialEq for ProjectLoadError {
-    fn eq(&self, other: &Self) -> bool {
-        matches!(
-            (self, other),
-            (Self::Busy, Self::Busy)
-                | (Self::Runtime(_), Self::Runtime(_))
-                | (Self::ExecutorStopped, Self::ExecutorStopped)
-                | (Self::TaskFailed(_), Self::TaskFailed(_))
-        )
-    }
-}
-
-impl Eq for ProjectLoadError {}
-
 impl std::fmt::Display for ProjectLoadError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
