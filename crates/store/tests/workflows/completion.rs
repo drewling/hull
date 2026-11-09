@@ -88,5 +88,8 @@ fn handoff_rejects_foreign_project_seat_without_mutation() {
         Err(StoreError::SeatNotFound)
     ));
     assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
-    assert!(store.pending_wakes(project).unwrap().is_empty());
+    assert_eq!(
+        store.pending_wakes(project).unwrap(),
+        [] as [hull_store::WakeIntent; 0]
+    );
 }
