@@ -445,19 +445,15 @@ mod tests {
             selection,
             request,
             offset: 0,
-            result: Ok(routine_page(vec![current, duplicate, deleted], None)),
+            result: Ok(RoutineListPage {
+                routines: vec![current, duplicate, deleted],
+                next_offset: None,
+            }),
         }));
 
         assert_eq!(state.rows.len(), 1);
         assert_eq!(state.rows[0].work.outcome, "Current");
         assert_eq!(state.last_runs.get(&current_id), Some(&Some(last_run)));
-    }
-
-    fn routine_page(routines: Vec<RoutineListItem>, next_offset: Option<usize>) -> RoutineListPage {
-        RoutineListPage {
-            routines,
-            next_offset,
-        }
     }
 
     fn routine_item(id: RoutineId, outcome: &str) -> RoutineListItem {
