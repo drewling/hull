@@ -47,7 +47,12 @@ pub(super) async fn work_create(
         let roster = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
         queue_work_owner(&roster, requested_seat)?
     };
-    let title = task_title(prompt);
+    let first_line = prompt.lines().next().unwrap_or(prompt).trim();
+    let mut title = first_line.chars().take(96).collect::<String>();
+    if prompt.lines().count() > 1 || first_line.chars().count() > 96 {
+        title.push('…');
+    }
+    let route_configured = start_route.is_some();
     let task = TaskId::new();
     let obligation = QueueItemId::new();
     runtime
@@ -439,15 +444,6 @@ fn run_state_name(state: RunState) -> &'static str {
         RunState::Cancelled => "cancelled",
         RunState::Uncertain => "uncertain",
     }
-}
-
-fn task_title(prompt: &str) -> String {
-    let first_line = prompt.lines().next().unwrap_or(prompt).trim();
-    let mut title = first_line.chars().take(96).collect::<String>();
-    if prompt.lines().count() > 1 || first_line.chars().count() > 96 {
-        title.push('…');
-    }
-    title
 }
 
 fn task_status<'a>(states: impl Iterator<Item = &'a str>) -> &'static str {
