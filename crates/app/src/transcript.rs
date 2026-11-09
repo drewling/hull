@@ -14,7 +14,7 @@ use gpui::{
     linear_gradient, list, point, prelude::*, px,
 };
 use gpui_component::{
-    Selectable, Sizable,
+    Selectable,
     button::{Button, ButtonVariants},
     scroll::ScrollableElement,
 };
