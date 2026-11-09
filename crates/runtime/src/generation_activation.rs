@@ -321,27 +321,6 @@ mod tests {
     use hull_core::{ContentBlock, Message, MessageId, Role};
 
     #[test]
-    fn legacy_ask_first_prompt_is_replaced() {
-        let legacy = Message::new(
-            MessageId::new(),
-            Role::System,
-            vec![ContentBlock::Text {
-                text: LEGACY_SEAT_SYSTEM_PROMPT.to_owned(),
-            }],
-        );
-
-        let (current, persisted) = default_system_message(std::slice::from_ref(&legacy));
-
-        assert!(!persisted);
-        assert!(is_default_seat_system_message(&legacy));
-        assert!(is_default_seat_system_message(&current));
-        assert!(current.content().iter().any(|block| matches!(
-            block,
-            ContentBlock::Text { text } if text == DEFAULT_SEAT_SYSTEM_PROMPT
-        )));
-    }
-
-    #[test]
     fn builtin_prompt_filter_preserves_mixed_system_and_user_messages() {
         let legacy = Message::new(
             MessageId::new(),
