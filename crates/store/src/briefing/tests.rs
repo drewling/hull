@@ -305,4 +305,16 @@ fn briefing_includes_pre_interval_waiting_from_its_source_event() {
     assert_eq!(page.items[0].detail, None);
     assert!(unblocked_cursor < page.items[0].cursor);
     assert!(page.items[0].cursor < start_cursor);
+
+    store
+        .set_obligation_blocked(CommandId::new(), task, item, 4, owner, None)
+        .unwrap();
+    let after_unblock = store
+        .briefing_page(BriefingPageInput {
+            interval,
+            actor: Actor::User,
+            authorized_projects: vec![project],
+        })
+        .unwrap();
+    assert!(after_unblock.items.is_empty());
 }
