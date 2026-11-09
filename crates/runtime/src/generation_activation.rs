@@ -91,7 +91,6 @@ async fn activate_prepared(
     let GenerateAdmission {
         receipt: admission_receipt,
         context,
-        attempt: _,
     } = admission;
 
     let (default_system_message, default_system_is_persisted) =
