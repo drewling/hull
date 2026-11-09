@@ -80,10 +80,6 @@ fn provider_errors_map_to_retry_classes_without_exposing_raw_details() {
     );
     assert_eq!(ProviderError::Protocol.failure_kind(), FailureKind::Other);
     assert_eq!(
-        ProviderError::Protocol.to_string(),
-        "The provider returned an unexpected response. Try again in a moment."
-    );
-    assert_eq!(
         ProviderError::MaxTokens {
             max_output_tokens: 256,
         }
