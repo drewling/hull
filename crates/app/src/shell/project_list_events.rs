@@ -38,8 +38,7 @@ impl AppShell {
                         super::inbox_count_project_ids(&window.projects),
                         excluded_decisions,
                     )
-                    .await
-                    .result,
+                    .await,
                 ),
                 Err(_) => None,
             };
@@ -245,7 +244,7 @@ async fn refresh_inbox_after_page(
         Some(refresh) => refresh.await.unwrap_or(false),
         None => true,
     };
-    let ready_count = count.result.ok().filter(|_| view_succeeded);
+    let ready_count = count.ok().filter(|_| view_succeeded);
     let applied = this.update(cx, |shell, cx| {
         if shell.inbox_count_epoch != epoch {
             return false;

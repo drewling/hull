@@ -4,13 +4,12 @@ use super::widgets::{inbox_count_is_unknown, visible_inbox_count};
 use super::{
     AppDestination, AppShell, PortableImportNotice, RosterUiState, WideFocusTarget,
     WideSidebarVisibility, focus_narrow_detail, focus_ring_visibility, focus_roster_seat,
-    inbox_count_project_ids, is_schedule_shortcut, move_narrow_focus_for_tab,
-    project_creation_from_root, roster_handles_vertical_navigation, seat_accessibility_label,
-    seat_task_label, selected_seat_position, set_keyboard_navigation_active, step_roster_index,
+    inbox_count_project_ids, move_narrow_focus_for_tab, project_creation_from_root,
+    roster_handles_vertical_navigation, seat_accessibility_label, seat_task_label,
+    selected_seat_position, set_keyboard_navigation_active, step_roster_index,
     step_wide_focus_target, truncate_seat_name,
 };
 use crate::fixtures::{AppScreen, AppSeat, AppSeatStatus, fixture_snapshot};
-use crate::palette::app_palette_results;
 use gpui::{
     AppContext as _, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render, Styled,
     px, size,
