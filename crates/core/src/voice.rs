@@ -215,13 +215,9 @@ impl VoiceSession {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum VoiceUnavailable {
-    PermissionRequired,
-    PermissionDenied,
-    NoInputDevice,
     ModelMissing,
     ModelInvalid,
     EngineUnavailable,
-    Unsupported,
 }
 
 #[derive(Clone, Eq, PartialEq)]
