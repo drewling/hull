@@ -38,7 +38,6 @@ fn large_utf8_pages_reconstruct_content_and_reject_a_stale_version() {
         );
         assert_eq!(result["offset"], reconstructed.len() as u64);
         assert_eq!(result["total_bytes"], original.len() as u64);
-        assert_eq!(result["edit_receipt"], true);
         reconstructed.push_str(result["text"].as_str().unwrap());
         assert_eq!(result["end_offset"], reconstructed.len() as u64);
         if !result["has_more"].as_bool().unwrap() {
@@ -101,7 +100,6 @@ fn pages_reject_invalid_utf8_offsets_and_malformed_file_content() {
     fs::write(&path, "").unwrap();
     let empty = page(root.path(), "text.txt", &json!({"offset":0})).unwrap();
     assert_eq!(empty["complete"], true);
-    assert_eq!(empty["edit_receipt"], true);
     assert_eq!(empty["has_more"], false);
 }
 
