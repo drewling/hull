@@ -1450,6 +1450,14 @@ mod tests {
         let (_root, _executor, data) = close_test_data();
         let project = data.project();
         let (harness, window) = close_test_harness(test_cx, &data);
+        let (routine_focus, schedule_focus) = window.update(|_, cx| {
+            let composer = harness.read(cx).composer.clone();
+            let composer = composer.read(cx);
+            (
+                composer.routine_focus.clone(),
+                composer.schedule_focus.clone(),
+            )
+        });
 
         window.update(|window, cx| {
             let composer = harness.read(cx).composer.clone();
@@ -1474,10 +1482,36 @@ mod tests {
             assert!(!draft.routine_intent);
         });
 
-        window.simulate_keystrokes("tab");
-        window.simulate_keystrokes("tab");
-        window.simulate_keystrokes("space");
+        for _ in 0..5 {
+            window.simulate_keystrokes("tab");
+        }
+        window.update(|window, cx| {
+            assert_eq!(window.focused(cx).as_ref(), Some(&schedule_focus));
+        });
+        window.simulate_keystrokes("enter");
+        window.update(|_, cx| {
+            let composer = harness.read(cx).composer.read(cx);
+            let draft = composer.drafts.get(&project).expect("project draft exists");
+            assert!(draft.routine_intent);
+        });
 
+        window.simulate_keystrokes("shift-tab");
+        window.update(|window, cx| {
+            assert_eq!(window.focused(cx).as_ref(), Some(&routine_focus));
+        });
+        window.simulate_keystrokes("space");
+        window.update(|_, cx| {
+            let composer = harness.read(cx).composer.read(cx);
+            let draft = composer.drafts.get(&project).expect("project draft exists");
+            assert!(!draft.routine_intent);
+            assert_eq!(draft.ask, "Review support tickets monthly");
+        });
+
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            assert_eq!(window.focused(cx).as_ref(), Some(&schedule_focus));
+        });
+        window.simulate_keystrokes("space");
         window.update(|_, cx| {
             let composer = harness.read(cx).composer.read(cx);
             let draft = composer.drafts.get(&project).expect("project draft exists");
