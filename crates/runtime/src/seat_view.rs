@@ -299,6 +299,7 @@ impl Runtime {
     ///
     /// # Errors
     /// Returns an error if Store rejects the request, actor, holder or control revision.
+    #[allow(clippy::too_many_arguments)]
     pub async fn handback_seat_control(
         &self,
         command_id: CommandId,
