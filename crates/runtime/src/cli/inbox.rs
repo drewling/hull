@@ -1,4 +1,4 @@
-use super::{CliCommand, CliError, Runtime, json_error, parse_id};
+use super::{CliError, Runtime, json_error, parse_id};
 use crate::{DecisionInboxFilter, DecisionReadContext, ManualAnswerLearningStatus};
 use hull_core::{
     Actor, AnswerOrigin, CommandId, DecisionAnswer, DecisionId, DecisionOptionId,
@@ -6,30 +6,6 @@ use hull_core::{
 };
 use hull_store::AnswerDecisionInput;
 use serde_json::{Value, json};
-
-pub(super) async fn execute_inbox_answer(
-    runtime: &Runtime,
-    project: ProjectId,
-    command: &CliCommand,
-) -> Result<Value, CliError> {
-    match command {
-        CliCommand::InboxAnswer {
-            decision,
-            option,
-            response,
-        } => {
-            Box::pin(answer_inbox(
-                runtime,
-                project,
-                decision,
-                option,
-                response.as_deref(),
-            ))
-            .await
-        }
-        _ => Err(CliError("unsupported inbox answer command dispatch".into())),
-    }
-}
 
 pub(super) async fn inbox(runtime: &Runtime, project: ProjectId) -> Result<Value, CliError> {
     let context = DecisionReadContext::for_local_user(vec![project])?;
@@ -39,7 +15,7 @@ pub(super) async fn inbox(runtime: &Runtime, project: ProjectId) -> Result<Value
     serde_json::to_value(page).map_err(json_error)
 }
 
-async fn answer_inbox(
+pub(super) async fn answer_inbox(
     runtime: &Runtime,
     project: ProjectId,
     decision_id: &str,

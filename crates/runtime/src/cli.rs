@@ -240,8 +240,19 @@ pub async fn execute_with_cancellation(
             project: selected,
         } => work::work_status(runtime, project, selected.as_deref(), task).await,
         CliCommand::Inbox => inbox::inbox(runtime, project).await,
-        command @ CliCommand::InboxAnswer { .. } => {
-            inbox::execute_inbox_answer(runtime, project, command).await
+        CliCommand::InboxAnswer {
+            decision,
+            option,
+            response,
+        } => {
+            Box::pin(inbox::answer_inbox(
+                runtime,
+                project,
+                decision,
+                option,
+                response.as_deref(),
+            ))
+            .await
         }
     }
 }
