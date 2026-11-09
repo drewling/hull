@@ -27,8 +27,8 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use gpui::{
-    Context, Entity, FocusHandle, Focusable, MouseButton, Render, Subscription, Window, div,
-    prelude::*, px,
+    Context, Entity, FocusHandle, Focusable, MouseButton, Render, StatefulInteractiveElement,
+    Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, Position, TextareaState};
 #[cfg(test)]
@@ -48,7 +48,7 @@ use crate::{
         AppShell,
         runtime_data::{RuntimeProjectData, StartedRun, WorkStartOutcome, WorkStartPlan},
     },
-    theme::{COMPOSER_MAX_WIDTH, TITLE_SIZE, Theme},
+    theme::{COMPOSER_MAX_WIDTH, TITLE_SIZE, Theme, spacing},
 };
 
 const PROJECT_PAGE_SIZE: usize = 500;
@@ -833,7 +833,8 @@ impl Render for NewWorkComposer {
             crate::theme::effective_appearance(window.appearance()),
             false,
         );
-        let pill = self.composer_pill(&theme, cx);
+        let (header, pill) = self.composer_pill(&theme, cx).split_title(window, &theme);
+        let viewport = window.viewport_size();
         div()
             .absolute()
             .top(px(0.))
@@ -853,13 +854,33 @@ impl Render for NewWorkComposer {
             )
             .child(
                 div()
-                    .w(px(640.))
+                    .w(px(COMPOSER_MAX_WIDTH))
+                    .max_w(viewport.width - px(spacing::XL))
+                    .max_h(viewport.height - px(spacing::XL))
                     .flex()
                     .flex_col()
+                    .min_h(px(spacing::NONE))
                     .on_mouse_down(MouseButton::Left, |_, _, cx: &mut gpui::App| {
                         cx.stop_propagation();
                     })
-                    .child(pill),
+                    .when_some(header, |this, header| {
+                        this.child(
+                            div()
+                                .w_full()
+                                .flex_shrink_0()
+                                .mb(px(spacing::SM))
+                                .child(header),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("new-work-sheet-body")
+                            .w_full()
+                            .min_h(px(spacing::NONE))
+                            .flex_1()
+                            .overflow_y_scroll()
+                            .child(pill),
+                    ),
             )
             .into_any_element()
     }
