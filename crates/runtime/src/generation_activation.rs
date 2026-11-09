@@ -7,8 +7,8 @@ use crate::{
     generation_setup::PreparedGenerationRoutes,
 };
 use hull_core::{
-    AttemptId, AttemptRouteSnapshot, CommandId, ContentBlock, Message, MessageId, ProjectId, Role,
-    RunContext, RunId, Scope, SeatId, SourceRevision,
+    AttemptId, AttemptRouteSnapshot, ContentBlock, Message, MessageId, ProjectId, Role, RunContext,
+    RunId, Scope, SeatId, SourceRevision,
 };
 use hull_providers::ProviderEffort;
 use hull_store::{CommitReceipt, GenerateAdmission};
@@ -111,7 +111,6 @@ async fn activate_prepared(
             run,
             attempt,
             route_snapshot,
-            retry_interrupted,
             decision_retry,
             owner,
             project: scope.project(),
@@ -222,7 +221,6 @@ struct AttemptStartInput {
     run: RunId,
     attempt: AttemptId,
     route_snapshot: AttemptRouteSnapshot,
-    retry_interrupted: bool,
     decision_retry: Option<hull_store::InterruptedRunDecisionLink>,
     owner: SeatId,
     project: hull_core::ProjectId,
@@ -233,27 +231,12 @@ async fn start_attempt(runtime: &Runtime, input: AttemptStartInput) -> Result<()
         run,
         attempt,
         route_snapshot,
-        retry_interrupted,
         decision_retry,
         owner,
         project,
     } = input;
     let start_attempt = runtime
-        .store_call(move |store| {
-            if retry_interrupted {
-                store.start_attempt(run, attempt, route_snapshot, decision_retry)
-            } else {
-                store
-                    .start_attempt_with_dispatch_tracking(
-                        CommandId::new(),
-                        run,
-                        attempt,
-                        route_snapshot,
-                        owner,
-                    )
-                    .map(|_| ())
-            }
-        })
+        .store_call(move |store| store.start_attempt(run, attempt, route_snapshot, decision_retry))
         .await;
     match start_attempt {
         Ok(()) => Ok(()),

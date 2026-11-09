@@ -258,11 +258,10 @@ pub(super) async fn run(
         }
         if completed_work_tool_succeeded {
             let task = context.task;
-            let Some(outcome_revision) =
-                crate::dispatch_certainty::completed_work_outcome_revision(
-                    runtime, project, task, run, attempt, owner,
-                )
-                .await?
+            let Some(outcome_revision) = crate::provider_dispatch::completed_work_outcome_revision(
+                runtime, project, task, run, attempt, owner,
+            )
+            .await?
             else {
                 *provider_error = Some(RuntimeError::Store(hull_store::StoreError::WrongOwner));
                 break;

@@ -468,7 +468,7 @@ fn retry_of_committed_answer_does_not_reactivate_removed_learning_source() {
 }
 
 #[test]
-fn user_behavior_cursor_and_unknown_dispatch_survive_store_reopen() {
+fn user_behavior_cursor_survives_store_reopen() {
     let fixture = fixture();
     let project = match &fixture.scope {
         ModelScope::Project(project) => *project,
@@ -483,7 +483,6 @@ fn user_behavior_cursor_and_unknown_dispatch_survive_store_reopen() {
         .unwrap();
     assert_eq!(cursor_before.checkpoint_cursor, cursor_before.enable_cursor);
     assert!(cursor_before.enable_cursor.get() > 0);
-    let (run, attempt) = completed_generation(&fixture);
     let database = fixture.database.clone();
     drop(fixture.store);
 
@@ -493,18 +492,7 @@ fn user_behavior_cursor_and_unknown_dispatch_survive_store_reopen() {
         .unwrap();
     drop(reopened);
 
-    let connection = rusqlite::Connection::open(&database).unwrap();
-    let certainty_is_unknown: bool = connection
-        .query_row(
-            "SELECT provider_dispatch_certainty IS NULL FROM attempts
-             WHERE run_id=?1 AND attempt_id=?2",
-            rusqlite::params![run.to_string(), attempt.to_string()],
-            |row| row.get(0),
-        )
-        .unwrap();
-
     assert_eq!(cursor_after, cursor_before);
-    assert!(certainty_is_unknown);
 }
 
 fn record(
@@ -526,19 +514,6 @@ fn record(
             episode,
         })
         .unwrap()
-}
-
-fn completed_generation(fixture: &Fixture) -> (RunId, AttemptId) {
-    let project = match &fixture.scope {
-        ModelScope::Project(project) => *project,
-        ModelScope::OwnerGlobal => unreachable!("fixture uses a project scope"),
-    };
-    let seat = SeatId::new();
-    fixture
-        .store
-        .create_seat(CommandId::new(), project, seat, "M1 generator", "worker")
-        .unwrap();
-    completed_generation_for_seat(fixture, seat)
 }
 
 #[allow(
