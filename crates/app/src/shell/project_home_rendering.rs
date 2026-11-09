@@ -277,14 +277,13 @@ fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> imp
                 if project_seat_activity_recorded_but_unconfirmed(model, seats) {
                     metadata =
                         metadata.child("Seat activity is recorded. Live status is unconfirmed.");
-                } else if seats
-                    .iter()
-                    .any(|seat| home_seat_status(seat) == AppSeatStatus::Unknown)
-                {
+                } else if seats.iter().any(|seat| {
+                    crate::fixtures::app_seat_status_for_view(&seat.view) == AppSeatStatus::Unknown
+                }) {
                     metadata = metadata.child("Seat status is unconfirmed.");
                 } else {
                     let (working, idle) = seats.iter().fold((0, 0), |(working, idle), seat| {
-                        match home_seat_status(seat) {
+                        match crate::fixtures::app_seat_status_for_view(&seat.view) {
                             AppSeatStatus::Running => (working + 1, idle),
                             AppSeatStatus::Idle => (working, idle + 1),
                             _ => (working, idle),
@@ -400,10 +399,6 @@ fn project_home_header(
         )
         .child(metadata)
         .when_some(root_recovery, gpui::ParentElement::child)
-}
-
-fn home_seat_status(seat: &crate::project_home::ProjectHomeSeat) -> AppSeatStatus {
-    crate::fixtures::app_seat_status_for_view(&seat.view)
 }
 
 fn project_seat_activity_recorded_but_unconfirmed(
