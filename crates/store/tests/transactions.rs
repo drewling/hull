@@ -1,8 +1,7 @@
 use super::{ensure_test_seat, open_store};
 use hull_core::{
-    AttemptId, CommandId, ContentHash, EffectId, EventCursor, HostRunContext, ProjectId,
-    ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext, RunId, Scope, SeatId,
-    SourceRevision, TaskId, ToolCallId,
+    CommandId, ContentHash, EventCursor, HostRunContext, ProjectId, ProjectRelativePath,
+    QueueItemCloseReason, QueueItemId, RunContext, RunId, Scope, SeatId, SourceRevision, TaskId,
 };
 use hull_store::{Store, StoreError};
 use tempfile::TempDir;
