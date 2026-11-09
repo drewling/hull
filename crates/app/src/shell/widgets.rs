@@ -6,18 +6,6 @@ use gpui::StatefulInteractiveElement;
 mod sidebar;
 pub(super) use sidebar::*;
 
-pub(super) fn titlebar_leading_inset(pane_start: f32, fullscreen: bool) -> f32 {
-    if fullscreen {
-        if pane_start > 0.0 {
-            TITLEBAR_CONTENT_LEADING_INSET
-        } else {
-            TITLEBAR_FULLSCREEN_LEADING_INSET
-        }
-    } else {
-        (TITLEBAR_WINDOWED_LEADING_INSET - pane_start).max(TITLEBAR_CONTENT_LEADING_INSET)
-    }
-}
-
 pub(super) fn new_work_started_notice(notice: &str, theme: &Theme) -> impl IntoElement {
     div()
         .absolute()
@@ -530,10 +518,19 @@ pub(super) fn detail_header(
     } else {
         0.0
     };
+    let leading_inset = if fullscreen {
+        if pane_start > 0.0 {
+            TITLEBAR_CONTENT_LEADING_INSET
+        } else {
+            TITLEBAR_FULLSCREEN_LEADING_INSET
+        }
+    } else {
+        (TITLEBAR_WINDOWED_LEADING_INSET - pane_start).max(TITLEBAR_CONTENT_LEADING_INSET)
+    };
     div()
         .flex_1()
         .h(px(TITLEBAR_HEIGHT))
-        .pl(px(titlebar_leading_inset(pane_start, fullscreen)))
+        .pl(px(leading_inset))
         .pr(px(16.))
         .pt(px(TITLEBAR_TOP_PAD))
         .flex()
