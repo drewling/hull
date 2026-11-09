@@ -60,8 +60,6 @@ mod project_write_invalid_root;
 mod prompt_context;
 #[path = "tests/provider_impls.rs"]
 mod provider_impls;
-#[path = "tests/route_access.rs"]
-mod route_access;
 #[path = "tests/routine_cancellation.rs"]
 mod routine_cancellation;
 #[path = "tests/scheduler_clock.rs"]
@@ -843,8 +841,6 @@ async fn create_project_and_task(
 
 #[path = "tests/hooks_acceptance.rs"]
 mod hooks_acceptance;
-#[path = "tests/startup_recovery.rs"]
-mod startup_recovery;
 #[path = "tests/stop_human_takeover.rs"]
 mod stop_human_takeover;
 

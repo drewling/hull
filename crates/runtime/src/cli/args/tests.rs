@@ -125,7 +125,6 @@ fn parser_rejects_unknown_commands_with_usage() {
         "unknown command 'unknown'. Run 'hull --help' for usage."
     );
     assert!(is_usage_error(&error.0));
-    assert!(!error.0.contains("Usage: hull [--json]"));
 }
 
 #[test]
@@ -173,13 +172,6 @@ fn parser_explains_bare_seat_command_without_dumping_full_usage() {
 }
 
 #[test]
-fn parser_rejects_removed_seat_stop_command() {
-    let error = parse_args(&["seat".into(), "seat-id".into(), "stop".into()]).unwrap_err();
-    assert!(error.0.contains("Usage: hull"));
-    assert!(!error.0.contains("seat ID stop"));
-}
-
-#[test]
 fn pipe_parser_accepts_prompt_and_jsonl_and_rejects_conflicting_formats() {
     let parsed = parse_args(&[
         "-p".into(),
@@ -211,24 +203,8 @@ fn pipe_parser_accepts_prompt_and_jsonl_and_rejects_conflicting_formats() {
 }
 
 #[test]
-fn parser_accepts_work_commands_with_auto_or_explicit_assignment() {
-    let auto = parse_args(&[
-        "work".into(),
-        "create".into(),
-        "--project".into(),
-        "project-id".into(),
-        "A queued task".into(),
-    ])
-    .unwrap();
-    assert_eq!(
-        auto.command,
-        CliCommand::WorkCreate {
-            seat: None,
-            project: Some("project-id".into()),
-            prompt: "A queued task".into(),
-        }
-    );
-    let explicit = parse_args(&[
+fn parser_accepts_work_create_with_seat_and_default_project() {
+    let request = parse_args(&[
         "work".into(),
         "create".into(),
         "--seat".into(),
@@ -237,13 +213,11 @@ fn parser_accepts_work_commands_with_auto_or_explicit_assignment() {
     ])
     .unwrap();
     assert_eq!(
-        explicit.command,
+        request.command,
         CliCommand::WorkCreate {
             seat: Some("seat-id".into()),
             project: None,
             prompt: "A queued task".into(),
         }
     );
-    assert!(parse_args(&["work".into(), "list".into()]).is_ok());
-    assert!(parse_args(&["work".into(), "status".into(), "task-id".into()]).is_ok());
 }

@@ -8,26 +8,24 @@ use hull_core::{
     ModelSource, ModelSourceId, Role, RunId, Scope, SeatId, SourceRevision, TaskId, Timestamp,
     UserModelId, UserModelRevision, UserModelRevisionId, UserModelRevisionInput,
 };
-use hull_providers::{ProviderEffort, ProviderError, ProviderRequest, RouteId};
+use hull_providers::{ProviderEffort, RouteId};
 use hull_store::{ReplaceUserModelInput, UserModelSnapshot as PersistedUserModelSnapshot};
 use serde::Deserialize;
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
 };
-use tokio_util::sync::CancellationToken;
 
 const MAX_REWRITE_EPISODES: usize = 128;
 const MAX_REWRITE_EXCERPT_BYTES: usize = 64 * 1024;
 const MAX_REWRITE_OUTPUT_TOKENS: u32 = 2_048;
-const MAX_REWRITE_TOTAL_TOKENS: u32 = 1_000_000;
 const REWRITE_POLICY_REVISION: u64 = 1;
 const REWRITE_PROMPT_VERSION: &str = "user-model-rewrite-v1";
 
 /// Inputs for one explicit project-scoped, provider-backed model replacement.
 ///
 /// The caller supplies ordinary Runtime run identity and route selection. Source disclosure,
-/// evidence bounds, provider-specific token preflight, and current-state checks are Runtime-owned.
+/// evidence bounds, and current-state checks are Runtime-owned.
 #[derive(Clone)]
 pub struct RewriteUserModelInput {
     pub command_id: CommandId,
@@ -103,12 +101,12 @@ impl Drop for RewriteLockGuard {
 
 impl Runtime {
     /// Generates and atomically installs a bounded user-model revision from explicitly selected
-    /// project sources. Routes must support a bounded token preflight before generation.
+    /// project sources using the configured route.
     ///
     /// # Errors
     /// Returns an error when controls or sources do not authorize the request, state changes,
-    /// selected evidence exceeds the declared bounds, the route lacks a usable provider preflight,
-    /// generation fails, or the returned model is malformed or unsupported.
+    /// selected evidence exceeds the declared bounds, generation fails, or the returned model is
+    /// malformed or unsupported.
     #[allow(clippy::too_many_lines)]
     pub async fn rewrite_user_model(
         &self,
@@ -149,7 +147,6 @@ impl Runtime {
         if source_set_revision != initial.source_set_revision {
             return Err(RuntimeError::UserModelRewriteStale);
         }
-        let (route, provider) = self.route_provider_snapshot(&input.route)?;
         if sources.iter().any(|source| {
             source.status() != hull_core::SourceStatus::Active
                 || !source.permissions().learn()
@@ -182,31 +179,6 @@ impl Runtime {
         };
         self.validate_user_model_rewrite_pin(&pin).await?;
 
-        let request = ProviderRequest::new(
-            route.clone(),
-            messages.clone(),
-            Vec::new(),
-            Some(MAX_REWRITE_OUTPUT_TOKENS),
-        )
-        .with_effort(Some(ProviderEffort::Low));
-        let token_count = match <dyn hull_providers::Provider>::count_input_tokens(
-            provider.adapter.as_ref(),
-            request,
-            CancellationToken::new(),
-        )
-        .await
-        {
-            Ok(count) => count,
-            Err(ProviderError::UnsupportedCapability) => {
-                return Err(RuntimeError::UserModelRewriteUnavailable);
-            }
-            Err(error) => return Err(error.into()),
-        };
-        if token_count.saturating_add(MAX_REWRITE_OUTPUT_TOKENS) > MAX_REWRITE_TOTAL_TOKENS {
-            return Err(RuntimeError::UserModelRewriteLimitExceeded);
-        }
-        self.validate_user_model_rewrite_pin(&pin).await?;
-
         let project_scope =
             Scope::new(project, None, None).map_err(|_| RuntimeError::InvalidUserModelInput)?;
         self.generate(
@@ -225,8 +197,7 @@ impl Runtime {
             None,
             None,
             crate::ToolDispatchMode::Disabled,
-            Some(pin.clone()),
-            None,
+            Some(pin),
             None,
             false,
             None,
@@ -234,7 +205,6 @@ impl Runtime {
         )
         .await?;
 
-        self.validate_user_model_rewrite_pin(&pin).await?;
         let text = self.read_generated_text(project, input.run).await?;
         let revision = build_revision(&input, &initial, evidence_cursor, &episodes, &text)?;
         let revision_for_store = revision.clone();
@@ -307,11 +277,12 @@ impl Runtime {
                 let size = serde_json::to_vec(&episode)
                     .map_err(|_| RuntimeError::InvalidUserModelInput)?
                     .len();
-                total_bytes = total_bytes.saturating_add(size);
-                if total_bytes > MAX_REWRITE_EXCERPT_BYTES || episodes.len() == MAX_REWRITE_EPISODES
+                if episodes.len() == MAX_REWRITE_EPISODES
+                    || size > MAX_REWRITE_EXCERPT_BYTES - total_bytes
                 {
                     return Err(RuntimeError::UserModelRewriteLimitExceeded);
                 }
+                total_bytes += size;
                 episodes.push(episode);
             }
             let Some(next) = page.next else {

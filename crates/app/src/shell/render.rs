@@ -279,11 +279,7 @@ impl AppShell {
                     keyboard_navigation_active: focus.roster,
                     selected_index: self.selected_index,
                     hull_conversation_unread: self.hull_conversation_unread,
-                    away: AwaySidebarSelection {
-                        status: self.away_footer_status(),
-                        busy: self.away_footer_busy(),
-                        briefing: self.away_footer_briefing_state(),
-                    },
+                    away: self.away.sidebar_selection(),
                     overlay_focus: focus
                         .roster
                         .then(|| (self.rail_index, self.overlay_focus_handle.clone())),
@@ -391,11 +387,7 @@ impl AppShell {
                     keyboard_navigation_active: self.ui.roster.keyboard_navigation_active,
                     selected_index: self.selected_index,
                     hull_conversation_unread: self.hull_conversation_unread,
-                    away: AwaySidebarSelection {
-                        status: self.away_footer_status(),
-                        busy: self.away_footer_busy(),
-                        briefing: self.away_footer_briefing_state(),
-                    },
+                    away: self.away.sidebar_selection(),
                     overlay_focus: Some((self.rail_index, self.overlay_focus_handle.clone())),
                     destination: self.destination,
                 },

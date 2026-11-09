@@ -184,15 +184,7 @@ fn stop_stays_pending_until_runtime_send_completion(test_cx: &mut gpui::TestAppC
         entity.update(cx, |view, cx| {
             let mut turn = pending_turn(command);
             turn.state = HostConversationTurnState::Uncertain;
-            view.apply_submission(
-                Ok(HostConversationSubmission {
-                    turn,
-                    admitted_new: true,
-                }),
-                command,
-                1,
-                cx,
-            );
+            view.apply_submission(Ok(turn), command, 1, cx);
         });
     });
     assert!(window.update(|_, cx| {
@@ -286,7 +278,7 @@ fn failed_stop_shows_status_recovery_without_resending(test_cx: &mut gpui::TestA
             && view.local_errors.contains_key(&command)
             && view.local_errors.get(&command)
                 == Some(&hull_runtime::RuntimeError::StoreWorkerFailed.to_string())
-            && view.stream_reconciling.contains(&command)
+            && view.stream_reconciling == Some(command)
     }));
     window.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(800.)));
     window.run_until_parked();
@@ -410,7 +402,6 @@ fn late_stream_completion_after_send_error_preserves_newer_draft_and_sets_unread
                 1,
                 HostConversationStreamEvent {
                     command_id: command,
-                    sequence: 1,
                     update: hull_runtime::HostConversationStreamUpdate::TurnSettled(
                         HostConversationTurn {
                             command_id: command,
@@ -458,7 +449,7 @@ fn missing_send_row_does_not_unlock_without_durable_recovery(test_cx: &mut gpui:
             view.stream_generation = 1;
             view.sending = true;
             view.submitted_draft = Some("original draft".to_owned());
-            view.stream_reconciling.insert(command);
+            view.stream_reconciling = Some(command);
             view.editor.update(cx, |editor, cx| {
                 editor.set_value("original draft", window, cx);
             });
@@ -479,14 +470,14 @@ fn missing_send_row_does_not_unlock_without_durable_recovery(test_cx: &mut gpui:
             );
 
             assert!(matches!(
-                view.apply_history_action(command, 1, reduce_history(Err(())), cx),
+                view.apply_history_action(command, 1, HistoryAction::ShowUnavailable, cx),
                 ReconcileResult::Unavailable
             ));
             assert_eq!(view.streaming_command, Some(command));
             assert_eq!(view.turns.len(), 1);
 
             assert!(matches!(
-                view.apply_history_action(command, 1, reduce_history(Ok(None)), cx),
+                view.apply_history_action(command, 1, HistoryAction::Missing, cx),
                 ReconcileResult::Unavailable
             ));
             assert_eq!(view.streaming_command, Some(command));
@@ -518,7 +509,7 @@ fn rejected_send_keeps_original_visible_when_draft_was_edited(test_cx: &mut gpui
                 view.stream_generation = 1;
                 view.sending = true;
                 view.submitted_draft = Some("original message".to_owned());
-                view.stream_reconciling.insert(command);
+                view.stream_reconciling = Some(command);
                 view.editor.update(cx, |editor, cx| {
                     editor.set_value(current_draft.clone(), window, cx);
                 });
@@ -654,7 +645,7 @@ fn durable_unadmitted_turn_preserves_matching_draft(test_cx: &mut gpui::TestAppC
             view.stream_generation = 1;
             view.sending = true;
             view.submitted_draft = Some("original message".to_owned());
-            view.stream_reconciling.insert(command);
+            view.stream_reconciling = Some(command);
             view.editor.update(cx, |editor, cx| {
                 editor.set_value("original message", window, cx);
             });

@@ -1,29 +1,8 @@
 use super::*;
 use hull_core::{DeliveryPolicy, SeatModelRoute, SeatModelTarget};
 
-fn assert_large_patch_file(path: &std::path::Path, content_len: usize) {
-    let contents = fs::read(path).unwrap();
-    assert_eq!(contents.len(), content_len + 1);
-    assert!(contents[..content_len].iter().all(|byte| *byte == b'x'));
-    assert_eq!(contents.get(content_len), Some(&b'\n'));
-}
-
 fn assert_file_contents(path: &std::path::Path, expected: &str) {
     assert_eq!(fs::read_to_string(path).unwrap(), expected);
-}
-
-fn assert_undo_paths(undo: &crate::ProjectUndoResult, expected: &[&str]) {
-    assert_eq!(
-        undo.restored_paths.len(),
-        expected.len(),
-        "undo result: {undo:?}"
-    );
-    for path in expected {
-        assert!(
-            undo.restored_paths
-                .contains(&ProjectRelativePath::new(*path).unwrap())
-        );
-    }
 }
 
 struct UndoAvailabilityProvider {
@@ -407,115 +386,6 @@ async fn public_project_write_accepts_content_above_previous_one_mib_limit() {
     assert!(written.iter().all(|byte| *byte == b'x'));
 }
 
-async fn seed_project_mutation_conflict_run(
-    runtime: &Runtime,
-    project: ProjectId,
-    seat: SeatId,
-    task: TaskId,
-    run: RunId,
-    attempt: AttemptId,
-) -> (RunContext, ProjectId) {
-    let context = runtime
-        .store_call(move |store| {
-            store.create_project(CommandId::new(), project, "Mutation conflict")?;
-            store.create_seat(CommandId::new(), project, seat, "Builder", "builder")?;
-            store.create_task(
-                CommandId::new(),
-                project,
-                task,
-                "Guard a write",
-                QueueItemId::new(),
-                seat,
-            )?;
-            let context = RunContext::new(
-                run,
-                task,
-                Scope::new(project, None, None).unwrap(),
-                seat,
-                vec![SourceRevision::new(
-                    ProjectRelativePath::new("route.toml").unwrap(),
-                    ContentHash::sha256(b"fixture route"),
-                )],
-            );
-            store.begin_run(context.clone())?;
-            let source_revision = SourceRevision::new(
-                ProjectRelativePath::new("route.toml").unwrap(),
-                ContentHash::sha256(b"fixture route"),
-            );
-            store.start_attempt(
-                run,
-                attempt,
-                AttemptRouteSnapshot {
-                    provider: "fixture".into(),
-                    route: "fixture-route".into(),
-                    model: "test-model".into(),
-                    source_revision,
-                    credential_ref: None,
-                },
-                None,
-            )?;
-            Ok(context)
-        })
-        .await
-        .unwrap();
-    (context, project)
-}
-
-#[tokio::test]
-async fn stale_project_write_hash_does_not_install_or_leave_a_snapshot() {
-    let root = tempfile::tempdir().unwrap();
-    let project_root = root.path().join("project");
-    fs::create_dir_all(&project_root).unwrap();
-    fs::write(project_root.join("notes.txt"), b"current").unwrap();
-    let runtime = test_runtime(root.path());
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let task = TaskId::new();
-    let run = RunId::new();
-    let attempt = AttemptId::new();
-    let (context, project_id) =
-        seed_project_mutation_conflict_run(&runtime, project, seat, task, run, attempt).await;
-
-    let result = runtime
-        .write_project_file_for_turn(
-            project,
-            project_root,
-            &super::project_mutation::ProjectMutationContext::new(context.clone(), 1, project_id)
-                .unwrap(),
-            ProjectRelativePath::new("notes.txt").unwrap(),
-            Some(ContentHash::sha256(b"stale")),
-            b"replacement".to_vec(),
-            CancellationToken::new(),
-        )
-        .await
-        .unwrap();
-    assert!(result.is_none());
-    assert_eq!(
-        fs::read(root.path().join("project/notes.txt")).unwrap(),
-        b"current"
-    );
-
-    let snapshots = runtime
-        .store_call(move |store| store.project_mutation_snapshots(project, run, seat, 1))
-        .await
-        .unwrap();
-    assert_eq!(snapshots, Vec::new());
-    runtime
-        .store_call(move |store| {
-            store.transition_attempt(
-                CommandId::new(),
-                run,
-                attempt,
-                AttemptState::Completed,
-                context.owner,
-            )?;
-            store.transition_run(CommandId::new(), run, RunState::Completed, context.owner)?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-}
-
 #[tokio::test]
 async fn project_edit_accepts_a_read_from_the_same_run_in_the_previous_tool_round() {
     let root = tempfile::tempdir().unwrap();
@@ -713,6 +583,10 @@ async fn public_project_read_returns_bounded_project_content_to_next_turn() {
 }
 
 #[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "This test exercises public patch installation and undo restoration."
+)]
 async fn public_project_apply_patch_dispatch_installs_validated_files_and_undo_restores_them() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
@@ -787,7 +661,14 @@ async fn public_project_apply_patch_dispatch_installs_validated_files_and_undo_r
         fs::read_to_string(project_root.join("second.txt")).unwrap(),
         "second patch\n"
     );
-    assert_large_patch_file(&project_root.join("large.txt"), large_line.len());
+    let large_file = fs::read(project_root.join("large.txt")).unwrap();
+    assert_eq!(large_file.len(), large_line.len() + 1);
+    assert!(
+        large_file[..large_line.len()]
+            .iter()
+            .all(|byte| *byte == b'x')
+    );
+    assert_eq!(large_file.get(large_line.len()), Some(&b'\n'));
     assert_file_contents(&project_root.join("updated.txt"), "after\n");
     assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
     assert!(saw_result.load(Ordering::SeqCst));
@@ -807,10 +688,13 @@ async fn public_project_apply_patch_dispatch_installs_validated_files_and_undo_r
     .await
     .unwrap();
     let undo: crate::ProjectUndoResult = serde_json::from_value(undo).unwrap();
-    assert_undo_paths(
-        &undo,
-        &["created.txt", "second.txt", "large.txt", "updated.txt"],
-    );
+    assert_eq!(undo.restored_paths.len(), 4, "undo result: {undo:?}");
+    for path in ["created.txt", "second.txt", "large.txt", "updated.txt"] {
+        assert!(
+            undo.restored_paths
+                .contains(&ProjectRelativePath::new(path).unwrap())
+        );
+    }
     assert_eq!(undo.seat, seat);
     assert!(!project_root.join("created.txt").exists());
     assert!(!project_root.join("second.txt").exists());
