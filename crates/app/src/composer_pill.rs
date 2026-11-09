@@ -339,6 +339,16 @@ impl ComposerPill {
         }
     }
 
+    pub(crate) fn split_title(
+        mut self,
+        window: &Window,
+        theme: &Theme,
+    ) -> (Option<gpui::AnyElement>, Self) {
+        let title = self.title_row(window, theme);
+        self.props.title = None;
+        (title, self)
+    }
+
     pub(crate) fn handlers(mut self, handlers: ComposerPillHandlers) -> Self {
         self.handlers = handlers;
         self
@@ -818,12 +828,6 @@ impl ComposerPill {
             order.extend(recovery_focus.iter().cloned());
         }
         order.push(self.props.editor.read(cx).focus_handle(cx));
-        if self.props.show_routine && self.handlers.routine.is_some() {
-            order.push(self.props.routine_focus.clone());
-        }
-        if self.props.show_schedule && self.handlers.schedule.is_some() {
-            order.push(self.props.schedule_focus.clone());
-        }
         if self.handlers.project.is_some() {
             order.push(self.props.focus_handles.project.clone());
         }
@@ -847,6 +851,12 @@ impl ComposerPill {
                 }
                 None => {}
             }
+        }
+        if self.props.show_routine && self.handlers.routine.is_some() {
+            order.push(self.props.routine_focus.clone());
+        }
+        if self.props.show_schedule && self.handlers.schedule.is_some() {
+            order.push(self.props.schedule_focus.clone());
         }
         match self.voice_state {
             VoiceControlState::Hidden | VoiceControlState::Cancelling => {}
