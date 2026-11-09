@@ -2,6 +2,7 @@
 
 - [x] Runtime paged file-read response (core-impl, 2026-11-09): removed the constant `edit_receipt` response field, which had no consumer. Server-side read-receipt authorization and the model-facing tool description still govern paged edits; Runtime read-then-edit and one-shot receipt tests continue to cover that behavior. [SPEC](SPEC.md).
 - [x] Runtime task-result error projection (core-impl, 2026-11-09): inlined the one-use Store error mapping into the task-result reader and removed the helper; lead authorization failures and unavailable-result copy are unchanged. [SPEC](SPEC.md).
+- [x] Runtime skill fallback wrapper (core-qa, 2026-11-09): inlined the generic unavailable outcome at its two call sites and removed the forwarding helper; cancellation and specific skill error messages are unchanged. [SPEC](SPEC.md).
 
 - [x] Store seat-start test name (ui-impl-2, 2026-11-09): renamed the retained explicit-seat selection test after standalone DeliveryPolicy removal; its assertion still protects the selected-seat return contract. [SPEC](SPEC.md).
 - [x] Provider request-error test (design-designer, 2026-11-09): removed the internal HTTP error-type field echo; the user-visible allowlisted type, status mapping, source/retry classification, and secret-safe diagnostic checks remain. [SPEC](SPEC.md).
