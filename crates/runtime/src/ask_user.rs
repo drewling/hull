@@ -191,19 +191,27 @@ impl RuntimeTool for AskUserTool {
                 ));
             };
             let run = context.run.run;
-            let Ok(records) = store_workers
-                .call(store.clone(), move |store| {
-                    store.transcripts_for_run(run).map_err(RuntimeError::Store)
-                })
-                .await
-            else {
-                return Ok(unknown_outcome());
+            let run_artifacts = if arguments
+                .references
+                .iter()
+                .any(|reference| matches!(reference, ReviewReferenceInput::Artifact { .. }))
+            {
+                let Ok(records) = store_workers
+                    .call(store.clone(), move |store| {
+                        store.transcripts_for_run(run).map_err(RuntimeError::Store)
+                    })
+                    .await
+                else {
+                    return Ok(unknown_outcome());
+                };
+                let messages = records
+                    .into_iter()
+                    .map(|record| record.message)
+                    .collect::<Vec<_>>();
+                crate::transcript_artifacts::image_artifacts(&messages)
+            } else {
+                Vec::new()
             };
-            let messages = records
-                .into_iter()
-                .map(|record| record.message)
-                .collect::<Vec<_>>();
-            let run_artifacts = crate::transcript_artifacts::image_artifacts(&messages);
             let Ok(request) =
                 build_decision_request(&context, call.id(), arguments, &run_artifacts)
             else {
