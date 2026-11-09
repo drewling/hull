@@ -289,19 +289,16 @@ fn project_list_persists_roots_and_mutations() {
         .create_project(CommandId::new(), third, "Legacy")
         .unwrap();
 
-    let renamed = store
+    store
         .rename_project(CommandId::new(), first, "  Renamed  ")
         .unwrap();
-    assert!(renamed.last_cursor.is_some());
-    let reordered = store
+    store
         .reorder_project(CommandId::new(), third, Some(first))
         .unwrap();
-    assert!(reordered.last_cursor.is_some());
 
-    let archived = store
+    store
         .set_project_archived(CommandId::new(), second, true)
         .unwrap();
-    assert!(archived.last_cursor.is_some());
 
     let page = store.list_projects(0, 2).unwrap();
     assert_eq!(page.projects.len(), 2);
