@@ -2,6 +2,8 @@
 
 Status: active.
 
+Stack: [Slice 14 deletion-pass stack](https://github.com/tayoonabule/hull/stack/2528).
+
 Done means all traces of over-machinery are gone, with decent code quality and architecture: nothing remains that guards against things users do not hit, tests removed behavior, or asks for it in docs.
 
 - [ ] Leave no stray branches: remove merged branches and branches without an open PR, close stale PRs, and keep main, staging, dev, and seats' current working branches.
