@@ -320,9 +320,13 @@ fn host_project_tool_schemas_are_supported_and_reject_invalid_arguments() {
 async fn host_project_listing_marks_ambiguous_short_names_and_requires_a_literal_match() {
     let directory = tempfile::tempdir().unwrap();
     let project = hull_core::ProjectId::new();
+    let exact_short_name_project = hull_core::ProjectId::new();
     let store = hull_store::Store::open(directory.path().join("store.sqlite")).unwrap();
     store
         .create_project(CommandId::new(), project, "Atlas Project")
+        .unwrap();
+    store
+        .create_project(CommandId::new(), exact_short_name_project, "Atlas")
         .unwrap();
     store
         .create_project(
@@ -357,12 +361,14 @@ async fn host_project_listing_marks_ambiguous_short_names_and_requires_a_literal
     assert!(listing.contains("Atlas Project (short name Atlas is ambiguous; use the full name)"));
     assert!(listing.contains("Atlas Workspace (short name Atlas is ambiguous; use the full name)"));
     assert!(listing.contains("Birch Project (short name: Birch)"));
-    assert!(
+    assert_eq!(
         runtime
             .resolve_host_project_target("Atlas", "Show me Atlas seats")
             .await
             .unwrap()
-            .is_none()
+            .unwrap()
+            .project,
+        exact_short_name_project
     );
     assert_eq!(
         runtime
@@ -385,12 +391,14 @@ async fn host_project_listing_marks_ambiguous_short_names_and_requires_a_literal
             .project,
         project
     );
-    assert!(
+    assert_eq!(
         runtime
             .resolve_host_project_target("atlas", "Show me atlas seats")
             .await
             .unwrap()
-            .is_none()
+            .unwrap()
+            .project,
+        exact_short_name_project
     );
     assert!(
         runtime
