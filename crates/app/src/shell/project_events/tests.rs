@@ -1,4 +1,4 @@
-use super::{ProjectEventProgress, run_terminal_event};
+use super::ProjectEventProgress;
 use crate::shell::PROJECT_PAGE_SIZE;
 use crate::shell::ProjectSelection;
 use gpui::{AppContext as _, IntoElement, ParentElement, Render, Styled};
@@ -6,8 +6,8 @@ use hull_core::{
     Actor, AggregateId, BlockedWorkContext, CommandId, DecisionId, DecisionOption,
     DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
     DecisionRevision, DecisionRouteHop, DecisionSnapshot, DecisionState, DecisionUrgency,
-    DomainEvent, EventCursor, EventEnvelope, EventId, JournalScope, ProjectId, RunId, RunState,
-    Scope, SeatId, Timestamp,
+    DomainEvent, EventCursor, EventEnvelope, EventId, JournalScope, ProjectId, Scope, SeatId,
+    Timestamp,
 };
 use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode, Store};
 use std::{
@@ -24,28 +24,6 @@ fn notification_tag_names_the_project_and_decision_to_open() {
         Some((project, decision))
     );
     assert_eq!(super::parse_decision_notification_tag("other"), None);
-}
-
-#[test]
-fn terminal_run_events_refresh_cached_routine_status() {
-    let run = RunId::new();
-    for state in [
-        RunState::Completed,
-        RunState::Cancelled,
-        RunState::Failed,
-        RunState::Uncertain,
-    ] {
-        assert!(run_terminal_event(&DomainEvent::RunTransitioned {
-            run,
-            state
-        }));
-    }
-    for state in [RunState::Running, RunState::Interrupted] {
-        assert!(!run_terminal_event(&DomainEvent::RunTransitioned {
-            run,
-            state
-        }));
-    }
 }
 
 struct EventConsumerHarness {

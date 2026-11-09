@@ -1,20 +1,7 @@
 use super::*;
 use crate::seat_view::SeatViewTarget;
 use gpui::SystemNotification;
-use hull_core::{EventCursor, ViewAvailability};
-
-fn run_terminal_event(event: &hull_core::DomainEvent) -> bool {
-    matches!(
-        event,
-        hull_core::DomainEvent::RunTransitioned {
-            state: hull_core::RunState::Completed
-                | hull_core::RunState::Cancelled
-                | hull_core::RunState::Failed
-                | hull_core::RunState::Uncertain,
-            ..
-        }
-    )
-}
+use hull_core::{DomainEvent, EventCursor, RunState, ViewAvailability};
 
 struct ProjectEventProjection<'a> {
     project: ProjectId,
@@ -548,11 +535,18 @@ impl AppShell {
         self.refresh_inbox_for_project_events(*project, &page.events, window, cx);
 
         self.refresh_model_pickers(&page.events, cx);
-        if page
-            .events
-            .iter()
-            .any(|envelope| run_terminal_event(&envelope.event))
-            && let Some(view) = &self.routines_view
+        if page.events.iter().any(|envelope| {
+            matches!(
+                &envelope.event,
+                DomainEvent::RunTransitioned {
+                    state: RunState::Completed
+                        | RunState::Cancelled
+                        | RunState::Failed
+                        | RunState::Uncertain,
+                    ..
+                }
+            )
+        }) && let Some(view) = &self.routines_view
         {
             view.update(cx, |view, cx| {
                 view.refresh_after_run_terminal_event(*project, cx);
