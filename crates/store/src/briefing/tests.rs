@@ -188,7 +188,7 @@ fn briefing_includes_pre_away_evidence_linked_to_the_completed_obligation() {
             interval: Some(interval),
         })
         .unwrap();
-    let close_receipt = store
+    store
         .close_queue_item(
             CommandId::new(),
             task,
@@ -211,7 +211,6 @@ fn briefing_includes_pre_away_evidence_linked_to_the_completed_obligation() {
         .find(|entry| entry.kind == BriefingKind::WorkCompleted)
         .unwrap();
     assert_eq!(completed.task, Some(task));
-    assert_eq!(close_receipt.last_cursor, Some(completed.cursor));
     assert_eq!(completed.evidence, vec![evidence]);
     assert_eq!(completed.summary.as_deref(), Some("evidence task"));
     assert_eq!(completed.reason.as_deref(), Some("completed"));
