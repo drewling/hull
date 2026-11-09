@@ -1,8 +1,8 @@
 use super::{
-    Actor, AnswerDecisionInput, AnswerDecisionSubmission, ArtifactRef, CommandId, CommitReceipt,
-    CreateMissionInput, CreatePodInput, CreateSliceInput, ManualAnswerLearningStatus, ModelScope,
-    ProjectId, RenamePodInput, RenameSeatInput, RunId, Runtime, RuntimeCommand, RuntimeError,
-    SetSeatPodInput, StoreError, TaskId, workflows,
+    Actor, AnswerDecisionInput, ArtifactRef, CommandId, CommitReceipt, CreateMissionInput,
+    CreatePodInput, CreateSliceInput, ManualAnswerLearningStatus, ModelScope, ProjectId,
+    RenamePodInput, RenameSeatInput, RunId, Runtime, RuntimeCommand, RuntimeError, SetSeatPodInput,
+    StoreError, TaskId, workflows,
 };
 use hull_core::{AnswerOrigin, DecisionResponsePayload, DecisionValue, SeatId};
 use std::{fs, path::PathBuf};
@@ -10,16 +10,6 @@ use std::{fs, path::PathBuf};
 const MANUAL_ANSWER_LEARNING_PAGE_SIZE: usize = 100;
 const MANUAL_ANSWER_LEARNING_PAGE_BUDGET: usize = 2;
 const MANUAL_ANSWER_LEARNING_CONFLICT_BUDGET: usize = 3;
-
-fn decision_receipt(command_id: CommandId) -> CommitReceipt {
-    CommitReceipt {
-        command_id,
-        first_cursor: None,
-        last_cursor: None,
-        task: None,
-        queue_item: None,
-    }
-}
 
 impl Runtime {
     pub(super) async fn create_mission_for_lead(
@@ -53,7 +43,7 @@ impl Runtime {
     pub async fn answer_decision_with_learning(
         &self,
         input: AnswerDecisionInput,
-    ) -> Result<AnswerDecisionSubmission, RuntimeError> {
+    ) -> Result<ManualAnswerLearningStatus, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let result = self.submit_answer_decision_inner(input).await;
         if result.is_ok() {
@@ -65,7 +55,7 @@ impl Runtime {
     pub(super) async fn submit_answer_decision_inner(
         &self,
         input: AnswerDecisionInput,
-    ) -> Result<AnswerDecisionSubmission, RuntimeError> {
+    ) -> Result<ManualAnswerLearningStatus, RuntimeError> {
         let eligible = input.answer.actor == Actor::User
             && input.answer.origin == AnswerOrigin::Manual
             && matches!(
@@ -149,10 +139,7 @@ impl Runtime {
                 );
             }
         }
-        Ok(AnswerDecisionSubmission {
-            receipt: decision_receipt(answer_command),
-            learning,
-        })
+        Ok(learning)
     }
 
     pub(crate) async fn resume_manual_answer_learning(
@@ -386,23 +373,26 @@ impl Runtime {
                 )
                 .await
             }
+            _ => Err(RuntimeError::InvalidCommandDispatch),
+        }
+    }
+
+    pub(super) async fn submit_decision_command(
+        &self,
+        command: RuntimeCommand,
+    ) -> Result<(), RuntimeError> {
+        match command {
             RuntimeCommand::CreateDecision(input) => {
-                let command_id = input.command_id;
                 self.store_call(move |store| store.create_decision(input))
-                    .await?;
-                Ok(decision_receipt(command_id))
+                    .await
             }
             RuntimeCommand::AdvanceDecisionRoute(input) => {
-                let command_id = input.command_id;
                 self.store_call(move |store| store.advance_decision_route(input))
-                    .await?;
-                Ok(decision_receipt(command_id))
+                    .await
             }
             RuntimeCommand::CancelDecision(input) => {
-                let command_id = input.command_id;
                 self.store_call(move |store| store.cancel_decision(input))
-                    .await?;
-                Ok(decision_receipt(command_id))
+                    .await
             }
             _ => Err(RuntimeError::InvalidCommandDispatch),
         }
