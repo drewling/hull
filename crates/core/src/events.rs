@@ -526,27 +526,8 @@ mod journal_scope_tests {
     use super::{AggregateId, DomainEvent, JournalScope};
     use crate::{
         Actor, CommandId, EvidenceCursor, ModelScope, ModelStateRevision, ProjectId, Scope,
-        SeatControlOutcome, SeatId, Timestamp, UserModelChange, UserModelEvent, UserModelId,
+        Timestamp, UserModelChange, UserModelEvent, UserModelId,
     };
-
-    #[test]
-    fn seat_control_event_ignores_removed_owner_generation() {
-        let event = DomainEvent::SeatControlChanged {
-            seat: SeatId::new(),
-            request: CommandId::new(),
-            control_revision: 1,
-            holder: None,
-            outcome: SeatControlOutcome::Pending,
-            reason: None,
-        };
-        let mut legacy_json = serde_json::to_value(&event).unwrap();
-        legacy_json["data"]["expected_generation"] = serde_json::json!(7);
-
-        assert_eq!(
-            serde_json::from_value::<DomainEvent>(legacy_json).unwrap(),
-            event
-        );
-    }
 
     #[test]
     fn project_scope_keeps_the_legacy_bare_json_shape() {
