@@ -47,8 +47,6 @@ pub(super) async fn prepare_dispatch(
             owner,
             completed_landing,
         } => (project, owner, completed_landing),
-        #[cfg(test)]
-        ProviderDispatchContext::TestBypass => return Ok(messages),
     };
 
     let nudge = if include_plan {
