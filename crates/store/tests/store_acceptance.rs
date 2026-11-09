@@ -1,7 +1,5 @@
 use hull_core::{CommandId, EventCursor, ProjectId, SeatId, Timestamp};
-use hull_store::{
-    CommitReceipt, HumanControlLease, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, Store, StoreError,
-};
+use hull_store::{MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, Store, StoreError};
 use tempfile::TempDir;
 
 fn open_store(directory: &TempDir) -> Store {
@@ -16,11 +14,6 @@ fn ensure_test_seat(store: &Store, project: ProjectId, seat: SeatId) -> Result<(
     Ok(())
 }
 
-fn test_owner_id(store: &Store, project: ProjectId, seat: SeatId) -> Result<SeatId, StoreError> {
-    ensure_test_seat(store, project, seat)?;
-    Ok(seat)
-}
-
 #[allow(clippy::too_many_arguments)]
 fn test_set_seat_lifecycle(
     store: &Store,
@@ -33,8 +26,7 @@ fn test_set_seat_lifecycle(
     source_revision: hull_core::SourceRevision,
 ) -> Result<(), StoreError> {
     let snapshot = store.startup_snapshot(project, 500)?;
-    test_set_seat_lifecycle_checked(
-        store,
+    store.set_seat_lifecycle_checked(
         command_id,
         project,
         seat,
@@ -47,79 +39,6 @@ fn test_set_seat_lifecycle(
             now: Timestamp::now(),
         },
     )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn test_set_seat_lifecycle_checked(
-    store: &Store,
-    command_id: CommandId,
-    project: ProjectId,
-    seat: SeatId,
-    expected_revision: u64,
-    state: hull_core::SeatLifecycleState,
-    last_activity_utc: Timestamp,
-    source_revision: hull_core::SourceRevision,
-    preconditions: hull_store::LifecyclePreconditions,
-) -> Result<(), StoreError> {
-    store.set_seat_lifecycle_checked(
-        command_id,
-        project,
-        seat,
-        expected_revision,
-        state,
-        last_activity_utc,
-        source_revision,
-        preconditions,
-    )
-}
-
-fn test_defer_wake(
-    store: &Store,
-    project: ProjectId,
-    wake: hull_core::WakeId,
-    seat: SeatId,
-    expected_revision: u64,
-    next_attempt_at: Timestamp,
-    failure: hull_store::WakeFailure,
-) -> Result<(), StoreError> {
-    store.defer_wake(
-        project,
-        wake,
-        seat,
-        expected_revision,
-        next_attempt_at,
-        failure,
-    )
-}
-
-fn test_stop_wake(
-    store: &Store,
-    project: ProjectId,
-    wake: hull_core::WakeId,
-    seat: SeatId,
-    expected_revision: u64,
-    reason: hull_store::WakeStopReason,
-) -> Result<(), StoreError> {
-    store.stop_wake(project, wake, seat, expected_revision, reason)
-}
-
-fn test_mark_wake_delivered(
-    store: &Store,
-    wake: hull_core::WakeId,
-    project: ProjectId,
-) -> Result<(), StoreError> {
-    store.mark_wake_delivered(project, wake)
-}
-
-fn test_set_human_control_lease(
-    store: &Store,
-    command_id: CommandId,
-    project: ProjectId,
-    seat: SeatId,
-    expected_revision: u64,
-    lease: Option<HumanControlLease>,
-) -> Result<CommitReceipt, StoreError> {
-    store.set_human_control_lease(command_id, project, seat, expected_revision, lease)
 }
 
 #[test]

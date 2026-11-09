@@ -70,16 +70,16 @@ fn stopped_wake_preserves_history_and_rejects_stale_revision_after_reopen() {
             )
             .unwrap();
         wake = store.pending_wakes(project).unwrap()[0].id;
-        super::test_defer_wake(
-            &store,
-            project,
-            wake,
-            target_owner,
-            0,
-            Timestamp::from_utc(chrono::Utc::now() - chrono::Duration::minutes(1)),
-            WakeFailure::Transient,
-        )
-        .unwrap();
+        store
+            .defer_wake(
+                project,
+                wake,
+                target_owner,
+                0,
+                Timestamp::from_utc(chrono::Utc::now() - chrono::Duration::minutes(1)),
+                WakeFailure::Transient,
+            )
+            .unwrap();
         assert_eq!(
             store
                 .pending_wakes_due(project, Timestamp::now(), 10)
@@ -88,15 +88,15 @@ fn stopped_wake_preserves_history_and_rejects_stale_revision_after_reopen() {
             1,
             "the wake must be due before stop filtering is tested"
         );
-        super::test_stop_wake(
-            &store,
-            project,
-            wake,
-            target_owner,
-            1,
-            WakeStopReason::AttemptsExhausted,
-        )
-        .unwrap();
+        store
+            .stop_wake(
+                project,
+                wake,
+                target_owner,
+                1,
+                WakeStopReason::AttemptsExhausted,
+            )
+            .unwrap();
         assert_eq!(store.pending_wakes(project).unwrap().len(), 0);
         assert_eq!(
             store
@@ -119,8 +119,7 @@ fn stopped_wake_preserves_history_and_rejects_stale_revision_after_reopen() {
         history[0].stop_reason,
         Some(WakeStopReason::AttemptsExhausted)
     );
-    let stale_stop = super::test_stop_wake(
-        &reopened,
+    let stale_stop = reopened.stop_wake(
         project,
         wake,
         SeatId::new(),
@@ -128,8 +127,7 @@ fn stopped_wake_preserves_history_and_rejects_stale_revision_after_reopen() {
         WakeStopReason::AttemptsExhausted,
     );
     assert!(matches!(stale_stop, Err(StoreError::WrongOwner)));
-    let stale_revision = super::test_stop_wake(
-        &reopened,
+    let stale_revision = reopened.stop_wake(
         project,
         wake,
         target_owner,
@@ -166,8 +164,7 @@ fn checked_dormancy_rechecks_snapshot_cursor_and_live_blockers() {
         now: Timestamp::now(),
     };
     assert!(matches!(
-        super::test_set_seat_lifecycle_checked(
-            &store,
+        store.set_seat_lifecycle_checked(
             CommandId::new(),
             project,
             seat,
@@ -193,8 +190,7 @@ fn checked_dormancy_rechecks_snapshot_cursor_and_live_blockers() {
         )
         .unwrap();
     assert!(matches!(
-        super::test_set_seat_lifecycle_checked(
-            &store,
+        store.set_seat_lifecycle_checked(
             CommandId::new(),
             project,
             seat,
@@ -209,25 +205,24 @@ fn checked_dormancy_rechecks_snapshot_cursor_and_live_blockers() {
         ),
         Err(StoreError::RevisionConflict)
     ));
-    super::test_set_human_control_lease(
-        &store,
-        CommandId::new(),
-        project,
-        seat,
-        0,
-        Some(hull_store::HumanControlLease {
+    store
+        .set_human_control_lease(
+            CommandId::new(),
             project,
             seat,
-            generation: hull_core::Generation::FIRST,
-            control_revision: 1,
-            expires_at: Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(2)),
-        }),
-    )
-    .unwrap();
+            0,
+            Some(hull_store::HumanControlLease {
+                project,
+                seat,
+                generation: hull_core::Generation::FIRST,
+                control_revision: 1,
+                expires_at: Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(2)),
+            }),
+        )
+        .unwrap();
     let control_snapshot = store.startup_snapshot(project, 100).unwrap();
     assert!(matches!(
-        super::test_set_seat_lifecycle_checked(
-            &store,
+        store.set_seat_lifecycle_checked(
             CommandId::new(),
             project,
             seat,
@@ -243,23 +238,25 @@ fn checked_dormancy_rechecks_snapshot_cursor_and_live_blockers() {
         Err(StoreError::LifecycleBlocked)
     ));
     let revoke = CommandId::new();
-    super::test_set_human_control_lease(&store, revoke, project, seat, 1, None).unwrap();
+    store
+        .set_human_control_lease(revoke, project, seat, 1, None)
+        .unwrap();
     let current = store.startup_snapshot(project, 100).unwrap();
-    super::test_set_seat_lifecycle_checked(
-        &store,
-        CommandId::new(),
-        project,
-        seat,
-        1,
-        SeatLifecycleState::Dormant,
-        Timestamp::now(),
-        source_revision(),
-        LifecyclePreconditions {
-            expected_snapshot_cursor: current.cursor,
-            now: Timestamp::now(),
-        },
-    )
-    .unwrap();
+    store
+        .set_seat_lifecycle_checked(
+            CommandId::new(),
+            project,
+            seat,
+            1,
+            SeatLifecycleState::Dormant,
+            Timestamp::now(),
+            source_revision(),
+            LifecyclePreconditions {
+                expected_snapshot_cursor: current.cursor,
+                now: Timestamp::now(),
+            },
+        )
+        .unwrap();
     let updated = store.startup_snapshot(project, 100).unwrap();
     assert_eq!(updated.cursor.get(), current.cursor.get() + 1);
     assert_eq!(updated.seats[0].state, SeatLifecycleState::Dormant);
@@ -300,16 +297,16 @@ fn only_due_retry_wakes_block_dormancy() {
         .unwrap()
         .id;
     let wake = store.pending_wakes(project).unwrap()[0].id;
-    super::test_defer_wake(
-        &store,
-        project,
-        wake,
-        target_seat,
-        0,
-        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::hours(1)),
-        WakeFailure::Transient,
-    )
-    .unwrap();
+    store
+        .defer_wake(
+            project,
+            wake,
+            target_seat,
+            0,
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::hours(1)),
+            WakeFailure::Transient,
+        )
+        .unwrap();
     store
         .close_queue_item(
             CommandId::new(),
@@ -320,52 +317,51 @@ fn only_due_retry_wakes_block_dormancy() {
         )
         .unwrap();
     let snapshot = store.startup_snapshot(project, 100).unwrap();
-    super::test_set_seat_lifecycle_checked(
-        &store,
-        CommandId::new(),
-        project,
-        target_seat,
-        1,
-        SeatLifecycleState::Dormant,
-        Timestamp::now(),
-        source_revision(),
-        LifecyclePreconditions {
-            expected_snapshot_cursor: snapshot.cursor,
-            now: Timestamp::now(),
-        },
-    )
-    .expect("a future retry must not block dormancy");
+    store
+        .set_seat_lifecycle_checked(
+            CommandId::new(),
+            project,
+            target_seat,
+            1,
+            SeatLifecycleState::Dormant,
+            Timestamp::now(),
+            source_revision(),
+            LifecyclePreconditions {
+                expected_snapshot_cursor: snapshot.cursor,
+                now: Timestamp::now(),
+            },
+        )
+        .expect("a future retry must not block dormancy");
 
     let snapshot = store.startup_snapshot(project, 100).unwrap();
-    super::test_set_seat_lifecycle_checked(
-        &store,
-        CommandId::new(),
-        project,
-        target_seat,
-        2,
-        SeatLifecycleState::Awake,
-        Timestamp::now(),
-        source_revision(),
-        LifecyclePreconditions {
-            expected_snapshot_cursor: snapshot.cursor,
-            now: Timestamp::now(),
-        },
-    )
-    .unwrap();
-    super::test_defer_wake(
-        &store,
-        project,
-        wake,
-        target_seat,
-        1,
-        Timestamp::from_utc(chrono::Utc::now() - chrono::Duration::minutes(1)),
-        WakeFailure::Transient,
-    )
-    .unwrap();
+    store
+        .set_seat_lifecycle_checked(
+            CommandId::new(),
+            project,
+            target_seat,
+            2,
+            SeatLifecycleState::Awake,
+            Timestamp::now(),
+            source_revision(),
+            LifecyclePreconditions {
+                expected_snapshot_cursor: snapshot.cursor,
+                now: Timestamp::now(),
+            },
+        )
+        .unwrap();
+    store
+        .defer_wake(
+            project,
+            wake,
+            target_seat,
+            1,
+            Timestamp::from_utc(chrono::Utc::now() - chrono::Duration::minutes(1)),
+            WakeFailure::Transient,
+        )
+        .unwrap();
     let snapshot = store.startup_snapshot(project, 100).unwrap();
     assert!(matches!(
-        super::test_set_seat_lifecycle_checked(
-            &store,
+        store.set_seat_lifecycle_checked(
             CommandId::new(),
             project,
             target_seat,
