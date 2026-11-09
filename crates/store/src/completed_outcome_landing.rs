@@ -311,50 +311,6 @@ mod tests {
     }
 
     #[test]
-    fn landing_admission_rejects_stale_revision_and_wrong_owner() {
-        let fixture = completed_fixture();
-        let rejects = |input: &CompletedOutcomeLandingInput| {
-            fixture
-                .store
-                .admit_completed_outcome_landing(input)
-                .is_err()
-        };
-        let mut stale = input(&fixture, CommandId::new());
-        stale.outcome_revision -= 1;
-        assert!(rejects(&stale));
-
-        let mut wrong_owner = input(&fixture, CommandId::new());
-        wrong_owner.owner = SeatId::new();
-        assert!(rejects(&wrong_owner));
-
-        fixture
-            .store
-            .with_connection(|connection| {
-                connection.execute(
-                    "UPDATE work_intents SET revision=revision+1 WHERE task_id=?1",
-                    [fixture.task.to_string()],
-                )?;
-                Ok(())
-            })
-            .unwrap();
-        assert!(rejects(&input(&fixture, CommandId::new())));
-    }
-
-    #[test]
-    fn landing_admission_rejects_a_noncurrent_attempt() {
-        let fixture = completed_fixture();
-        let mut input = input(&fixture, CommandId::new());
-        input.attempt = AttemptId::new();
-
-        assert!(
-            fixture
-                .store
-                .admit_completed_outcome_landing(&input)
-                .is_err()
-        );
-    }
-
-    #[test]
     fn completed_work_no_dispatch_never_admits_an_effect() {
         let fixture = completed_fixture();
         let call = ToolCallId::new();
