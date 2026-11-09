@@ -3,8 +3,7 @@ use hull_core::{
     ArtifactRef, ContentBlock, ContentHash, Message, MessageId, NextDue, NominalRange,
     NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition, OccurrenceId, OccurrenceKey,
     OccurrenceResolution, OccurrenceTiming, ProjectId, ProjectRelativePath, QueueItemId, Role,
-    RoutineDefinition, RoutineId, RoutineRevision, RunId, SkipReason, SourceRevision, TaskId,
-    Timestamp, WakeId,
+    RoutineDefinition, RoutineId, RunId, SkipReason, SourceRevision, TaskId, Timestamp, WakeId,
 };
 use hull_store::{
     AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, CreateRoutineInput,
@@ -26,18 +25,6 @@ struct DueNominal {
     due: NextDue,
     resolution: OccurrenceResolution,
     paused: bool,
-}
-
-fn due_is_paused(definition: &RoutineDefinition, resolution: &OccurrenceResolution) -> bool {
-    let OccurrenceResolution::Resolved { scheduled_for, .. } = resolution else {
-        return false;
-    };
-    definition.paused_ranges.iter().any(|range| {
-        *scheduled_for >= range.paused_at
-            && range
-                .resumed_at
-                .is_none_or(|resumed_at| *scheduled_for < resumed_at)
-    })
 }
 
 fn append_catch_up_history(
@@ -146,7 +133,17 @@ fn collect_due_nominals(
         if !crate::routine_scheduler::is_due(&due.nominal, &resolution, now) {
             return (missed, false);
         }
-        let paused = due_is_paused(definition, &resolution);
+        let paused = match &resolution {
+            OccurrenceResolution::Resolved { scheduled_for, .. } => {
+                definition.paused_ranges.iter().any(|range| {
+                    *scheduled_for >= range.paused_at
+                        && range
+                            .resumed_at
+                            .is_none_or(|resumed_at| *scheduled_for < resumed_at)
+                })
+            }
+            _ => false,
+        };
         let item = DueNominal {
             due: due.clone(),
             resolution: resolution.clone(),
@@ -269,23 +266,6 @@ fn prepare_scheduled_input(
 pub struct AuthoredRoutineInput {
     pub payload: ArtifactRef,
     pub source_revision: SourceRevision,
-}
-
-/// A stored next-run projection. Runtime does not calculate recurrence here.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum RoutineNextRunPreview {
-    /// No routine with this ID exists in the requested project.
-    Missing,
-    /// The routine is paused or has been deleted.
-    Disabled,
-    /// No current-revision next-run projection is available.
-    Unavailable,
-    /// A due value persisted with the current routine ID and revision.
-    Stored {
-        routine: RoutineId,
-        revision: RoutineRevision,
-        due: NextDue,
-    },
 }
 
 impl Runtime {
@@ -602,25 +582,6 @@ impl Runtime {
             .await
     }
 
-    /// Reads the current revision's persisted next-run projection without local schedule arithmetic.
-    ///
-    /// A due value is returned only when its embedded routine and revision match the confirmed
-    /// definition. Missing or stale projections remain unavailable rather than being recalculated.
-    ///
-    /// # Errors
-    /// Returns an error when Runtime is shutting down or the Store read fails.
-    pub async fn preview_routine_next(
-        &self,
-        project: ProjectId,
-        routine: RoutineId,
-    ) -> Result<RoutineNextRunPreview, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        let item = self
-            .store_call(move |store| store.routine(project, routine))
-            .await?;
-        Ok(preview_item(item))
-    }
-
     /// Creates the task, pending obligation, pinned input, wake, and occurrence atomically.
     ///
     /// Runtime verifies the routine's authored payload before entering the Store transaction. The
@@ -803,38 +764,6 @@ fn publish_routine_input(
             Ok(())
         }
         Err(_) => Err(RuntimeError::ArtifactWrite),
-    }
-}
-
-fn preview_projection(definition: RoutineDefinition) -> RoutineNextRunPreview {
-    let Some(due) = definition.next_due else {
-        return RoutineNextRunPreview::Unavailable;
-    };
-    let due_identity = match &due.nominal {
-        hull_core::NominalScheduledOccurrenceKey::OneOff {
-            routine, revision, ..
-        }
-        | hull_core::NominalScheduledOccurrenceKey::Recurring {
-            routine, revision, ..
-        } => (*routine, *revision),
-    };
-    if due_identity != (definition.id, definition.revision) {
-        return RoutineNextRunPreview::Unavailable;
-    }
-    RoutineNextRunPreview::Stored {
-        routine: definition.id,
-        revision: definition.revision,
-        due,
-    }
-}
-
-fn preview_item(item: Option<RoutineListItem>) -> RoutineNextRunPreview {
-    match item {
-        None => RoutineNextRunPreview::Missing,
-        Some(item) if item.deleted_at.is_some() || !item.definition.enabled => {
-            RoutineNextRunPreview::Disabled
-        }
-        Some(item) => preview_projection(item.definition),
     }
 }
 

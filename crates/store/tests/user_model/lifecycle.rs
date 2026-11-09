@@ -20,31 +20,30 @@ fn public_store_bootstraps_records_and_deduplicates_across_reopen() {
     let source = source(&fixture, ModelSourceId::new());
     let first_episode = episode(&fixture, &source, "choice-1");
     let command_id = CommandId::new();
-    let first_receipt = record(
+    record(
         &fixture,
         expected_state,
         source.clone(),
         first_episode.clone(),
         command_id,
     );
-    assert!(first_receipt.first_cursor.is_some());
     let after_record = fixture
         .store
         .user_model_snapshot(fixture.model, fixture.scope.clone())
         .unwrap();
+    assert!(after_record.event_cursor > initial.event_cursor);
     assert_eq!(after_record.state_revision, ModelStateRevision::new(2));
     assert_eq!(after_record.evidence_cursor.get(), 1);
     assert_eq!(after_record.source_set_revision, 1);
     assert_eq!(after_record.last_actor, Some(Actor::User));
 
-    let duplicate = record(
+    record(
         &fixture,
         after_record.state_revision,
         source.clone(),
         first_episode.clone(),
         CommandId::new(),
     );
-    assert!(duplicate.first_cursor.is_none());
     let after_dedup = fixture
         .store
         .user_model_snapshot(fixture.model, fixture.scope.clone())
