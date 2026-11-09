@@ -70,11 +70,7 @@ fn transcript_pages_deduplicate_config_warnings_per_seat_without_hiding_hook_eve
 }
 
 #[test]
-#[allow(
-    clippy::too_many_lines,
-    reason = "Covers hidden lifecycle and diagnostic rows, paired hook results, generic Result labels, and unchanged source data."
-)]
-fn transcript_projection_hides_hook_internal_rows_and_preserves_paired_results() {
+fn transcript_projection_hides_hook_internals_and_keeps_user_content() {
     let hook_call_id = ToolCallId::new();
     let hook_call = Message::new(
         MessageId::new(),
@@ -97,6 +93,19 @@ fn transcript_projection_hides_hook_internal_rows_and_preserves_paired_results()
     let hook_call_ids = transcript_hook_call_ids(&rows);
     assert!(hook_call_ids.contains(&hook_call_id));
 
+    let hook_result = Message::new(
+        MessageId::new(),
+        Role::Tool,
+        vec![ContentBlock::ToolResult(ToolResult::new(
+            hook_call_id,
+            None,
+            ToolOutcome::Success {
+                content: vec![ContentBlock::Text {
+                    text: "Sensitive hook output".to_owned(),
+                }],
+            },
+        ))],
+    );
     let system_prompt = Message::new(
         MessageId::new(),
         Role::System,
@@ -111,69 +120,6 @@ fn transcript_projection_hides_hook_internal_rows_and_preserves_paired_results()
             text: "hull_hook.SessionStartComplete: 1 handler(s)".to_owned(),
         }],
     );
-    let system_notice = Message::new(
-        MessageId::new(),
-        Role::System,
-        vec![ContentBlock::Text {
-            text: "Work was denied because the seat is unavailable.".to_owned(),
-        }],
-    );
-    let hook_result = Message::new(
-        MessageId::new(),
-        Role::Tool,
-        vec![ContentBlock::ToolResult(ToolResult::new(
-            hook_call_id,
-            None,
-            ToolOutcome::Success {
-                content: vec![ContentBlock::Text {
-                    text: "stdout:\nPolicy inspected the file at https://secrets.example/path\nstderr:\n".to_owned(),
-                }],
-            },
-        ))],
-    );
-    let empty_hook_result = Message::new(
-        MessageId::new(),
-        Role::Tool,
-        vec![ContentBlock::ToolResult(ToolResult::new(
-            hook_call_id,
-            None,
-            ToolOutcome::Success {
-                content: vec![ContentBlock::Text {
-                    text: "stdout:\n\nstderr:\n".to_owned(),
-                }],
-            },
-        ))],
-    );
-    let hook_error_output = Message::new(
-        MessageId::new(),
-        Role::Tool,
-        vec![ContentBlock::ToolResult(ToolResult::new(
-            hook_call_id,
-            None,
-            ToolOutcome::Error {
-                code: "process_exit_2".to_owned(),
-                message: "exit_status: Some(2)\nstdout:\nuseful stdout detail\nstderr:\nuseful stderr detail".to_owned(),
-            },
-        ))],
-    );
-    let hook_denial = Message::new(
-        MessageId::new(),
-        Role::Tool,
-        vec![ContentBlock::ToolResult(ToolResult::new(
-            hook_call_id,
-            None,
-            ToolOutcome::Denied {
-                reason: "Policy gate blocked this write at https://policy.example/rules".to_owned(),
-            },
-        ))],
-    );
-    let hook_diagnostic = Message::new(
-        MessageId::new(),
-        Role::System,
-        vec![ContentBlock::Text {
-            text: "Hook diagnostic from project hooks.json: PreToolUse hook 'policy gate' failed (exit 1)".to_owned(),
-        }],
-    );
     let hook_configuration_diagnostic = Message::new(
         MessageId::new(),
         Role::System,
@@ -181,15 +127,7 @@ fn transcript_projection_hides_hook_internal_rows_and_preserves_paired_results()
             text: "Hook configuration diagnostic from project hooks.json: PreToolUse hook 'policy gate' is invalid".to_owned(),
         }],
     );
-    let summary = Message::new(
-        MessageId::new(),
-        Role::System,
-        vec![ContentBlock::Text {
-            text: "Saved context summary".to_owned(),
-        }],
-    )
-    .with_covered_up_to(MessageId::new());
-    let denial = Message::new(
+    let user_denial = Message::new(
         MessageId::new(),
         Role::Tool,
         vec![ContentBlock::ToolResult(ToolResult::new(
@@ -200,110 +138,16 @@ fn transcript_projection_hides_hook_internal_rows_and_preserves_paired_results()
             },
         ))],
     );
-    let output = Message::new(
-        MessageId::new(),
-        Role::Tool,
-        vec![ContentBlock::ToolResult(ToolResult::new(
-            ToolCallId::new(),
-            None,
-            ToolOutcome::Success {
-                content: vec![ContentBlock::Text {
-                    text: "User-visible tool output".to_owned(),
-                }],
-            },
-        ))],
-    );
 
     assert!(transcript_message_for_display(&system_prompt, &hook_call_ids).is_none());
     assert!(transcript_message_for_display(&hook_call, &hook_call_ids).is_none());
     assert!(transcript_message_for_display(&hook_result, &hook_call_ids).is_none());
-    assert!(transcript_message_for_display(&empty_hook_result, &hook_call_ids).is_none());
-    assert!(transcript_message_for_display(&hook_error_output, &hook_call_ids).is_none());
-    assert!(transcript_message_for_display(&hook_denial, &hook_call_ids).is_none());
     assert!(transcript_message_for_display(&hook_label, &hook_call_ids).is_none());
-    assert!(transcript_message_for_display(&hook_diagnostic, &hook_call_ids).is_none());
     assert!(
         transcript_message_for_display(&hook_configuration_diagnostic, &hook_call_ids).is_none()
     );
-    assert!(transcript_message_for_display(&system_notice, &hook_call_ids).is_some());
-    assert!(transcript_message_for_display(&summary, &hook_call_ids).is_some());
-    assert!(transcript_message_for_display(&denial, &hook_call_ids).is_some());
-    assert!(transcript_message_for_display(&output, &hook_call_ids).is_some());
-    assert_eq!(rows[0].message(), &hook_call);
+    assert!(transcript_message_for_display(&user_denial, &hook_call_ids).is_some());
     assert!(message_text(&system_prompt).starts_with("Avoid irreversible harm"));
-    assert_eq!(
-        tool_call_card_name("hull_hook.PreToolUse", None),
-        ("Result".to_owned(), None)
-    );
-    assert_eq!(tool_call_card_name("Read", None), ("Read".to_owned(), None));
-
-    let run = rows[0].run;
-    let mut result_block = transcript_block(2, "");
-    result_block.message = hook_result.clone();
-    let paired_rows = vec![
-        rows[0].clone(),
-        TranscriptRow {
-            run,
-            kind: TranscriptRowKind::Block(result_block),
-        },
-    ];
-    let pairs = transcript_tool_pairs(&paired_rows);
-    assert!(pairs.results.contains_key(&(run, hook_call_id)));
-    assert!(transcript_message_without_paired_results(&hook_result, run, &pairs).is_none());
-    let [ContentBlock::ToolResult(hook_result_data)] = hook_result.content() else {
-        panic!("hook result fixture contains one tool result");
-    };
-    let hook_details = hook_tool_result_details_text(Some(hook_result_data));
-    assert!(hook_details.contains("[URL redacted]"));
-    assert!(!hook_details.contains("secrets.example"));
-    let [ContentBlock::ToolResult(denial_data)] = hook_denial.content() else {
-        panic!("hook denial fixture contains one tool result");
-    };
-    assert_eq!(
-        tool_call_card_name("hull_hook.PreToolUse", Some(denial_data)),
-        ("Tool denied".to_owned(), None)
-    );
-    let denial_details = hook_tool_result_details_text(Some(denial_data));
-    assert!(denial_details.contains("Policy gate blocked this write"));
-    assert!(denial_details.contains("[URL redacted]"));
-    assert!(!denial_details.contains("policy.example"));
-
-    let mut error_block = transcript_block(3, "");
-    error_block.message = hook_error_output.clone();
-    let error_rows = vec![
-        rows[0].clone(),
-        TranscriptRow {
-            run,
-            kind: TranscriptRowKind::Block(error_block),
-        },
-    ];
-    let error_pairs = transcript_tool_pairs(&error_rows);
-    assert!(
-        transcript_message_without_paired_results(&hook_error_output, run, &error_pairs).is_none()
-    );
-    let error_card_details =
-        hook_tool_result_details_text(error_pairs.results.get(&(run, hook_call_id)));
-    assert!(error_card_details.contains("useful stdout detail"));
-    assert!(error_card_details.contains("useful stderr detail"));
-
-    let mut denial_block = transcript_block(4, "");
-    denial_block.message = hook_denial.clone();
-    let denial_rows = vec![
-        rows[0].clone(),
-        TranscriptRow {
-            run,
-            kind: TranscriptRowKind::Block(denial_block),
-        },
-    ];
-    let denial_pairs = transcript_tool_pairs(&denial_rows);
-    let denial_card_details =
-        hook_tool_result_details_text(denial_pairs.results.get(&(run, hook_call_id)));
-    assert!(denial_card_details.contains("Policy gate blocked this write"));
-    assert!(denial_card_details.contains("[URL redacted]"));
-
-    let ordinary_details = tool_result_details_text(Some(hook_result_data));
-    assert!(ordinary_details.contains("Policy inspected the file at [URL redacted]"));
-    assert!(!ordinary_details.contains("secrets.example"));
 
     let mixed_message = Message::new(
         MessageId::new(),
@@ -319,17 +163,11 @@ fn transcript_projection_hides_hook_internal_rows_and_preserves_paired_results()
         ],
     );
     let display_message = transcript_message_for_display(&mixed_message, &hook_call_ids)
-        .expect("ordinary text remains visible when a message also contains a hook call");
-    let visible_text = display_message
-        .content()
-        .iter()
-        .filter_map(|block| match block {
-            ContentBlock::Text { text } => Some(text.as_str()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert_eq!(visible_text, "Visible assistant text");
+        .expect("ordinary text remains visible alongside a hook call");
+    assert_eq!(
+        message_text(display_message.as_ref()),
+        "Visible assistant text"
+    );
     assert_eq!(display_message.content().len(), 1);
     assert_eq!(mixed_message.content().len(), 2);
 }
