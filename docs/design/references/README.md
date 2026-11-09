@@ -1,6 +1,6 @@
 # UI references
 
-The 27 Mobbin screenshots are Hull's primary UI reference set. Two Tayo-provided screenshots are included as supplementary polish inspiration below. The Mobbin screenshots come from Tayo's collection [AI Agents](https://mobbin.com/collections/d8a95451-3354-4c01-a63b-f72a38eab52c) (curated by Mobbin). `docs/design/ia.md` names which references apply to each screen.
+The 17 Mobbin screenshots are Hull's primary UI reference set. Two Tayo-provided screenshots are included as supplementary polish inspiration below. The Mobbin screenshots come from Tayo's collection [AI Agents](https://mobbin.com/collections/d8a95451-3354-4c01-a63b-f72a38eab52c) (curated by Mobbin). `docs/design/ia.md` names which references apply to each screen.
 
 They are not perfect and they are not mockups. Use them for the bar: density, hierarchy, how an agent's work, questions and progress are shown, what is left out. Where a reference does something better than Hull, match it or write down in the screen spec why not. Do not copy branding or features Hull does not need.
 
@@ -27,7 +27,7 @@ Code references are separate (`~/.openrig/workspace/reference`, gpui-component).
 - [attio-create-task.jpg](attio-create-task.jpg): Attio. Create a task with a date picker and quick dates, plus the empty task list.
 
 ## Settings
-- [replit-settings-02.jpg](replit-settings-02.jpg) to [replit-settings-15.jpg](replit-settings-15.jpg): Replit. One settings sheet with grouped left navigation (Workspace, Account, User), integrations, skills, usage and empty states.
+- [replit-settings-02.jpg](replit-settings-02.jpg), [04](replit-settings-04.jpg), [05](replit-settings-05.jpg), and [15](replit-settings-15.jpg): Replit. Grouped navigation, integrations, empty states, and settings rows.
 - [gumloop-settings.jpg](gumloop-settings.jpg): Gumloop settings with switches and grouped rows.
 
 ## Added by Tayo (2026-11-07), polish inspiration only
