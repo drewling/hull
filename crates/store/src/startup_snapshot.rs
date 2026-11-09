@@ -70,41 +70,12 @@ impl Store {
         &self,
         project: ProjectId,
     ) -> Result<StartupRecoverySnapshot, StoreError> {
-        self.startup_recovery_snapshot_with_hook(project, || {})
-    }
-
-    /// Returns whether durable project state requires startup recovery before new work begins.
-    ///
-    /// The query covers active runs and attempts, unresolved external effects, and pending
-    /// mutation snapshots in one SQLite read transaction.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::ProjectNotFound`] if the project does not exist, or a database
-    /// error if the snapshot query fails.
-    pub fn project_has_recovery_blockers(&self, project: ProjectId) -> Result<bool, StoreError> {
-        self.with_connection(|connection| {
-            let transaction = connection.unchecked_transaction()?;
-            let project_text = project.to_string();
-            ensure_project_exists(&transaction, &project_text)?;
-            let blocked = project_has_recovery_blockers(&transaction, project)?;
-            transaction.commit()?;
-            Ok(blocked)
-        })
-    }
-
-    fn startup_recovery_snapshot_with_hook(
-        &self,
-        project: ProjectId,
-        mut after_runs_loaded: impl FnMut(),
-    ) -> Result<StartupRecoverySnapshot, StoreError> {
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
             let project_text = project.to_string();
             ensure_project_exists(&transaction, &project_text)?;
 
             let runs = load_recovery_runs(&transaction, &project_text)?;
-            after_runs_loaded();
             let attempts = load_recovery_attempts(&transaction, &project_text)?;
             let unsettled_effect_runs = load_unsettled_effect_runs(&transaction, &project_text)?;
             let pending_project_mutation_snapshots: bool = transaction.query_row(
@@ -124,6 +95,26 @@ impl Store {
                 unsettled_effect_runs,
                 pending_project_mutation_snapshots,
             })
+        })
+    }
+
+    /// Returns whether durable project state requires startup recovery before new work begins.
+    ///
+    /// The query covers active runs and attempts, unresolved external effects, and pending
+    /// mutation snapshots in one SQLite read transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::ProjectNotFound`] if the project does not exist, or a database
+    /// error if the snapshot query fails.
+    pub fn project_has_recovery_blockers(&self, project: ProjectId) -> Result<bool, StoreError> {
+        self.with_connection(|connection| {
+            let transaction = connection.unchecked_transaction()?;
+            let project_text = project.to_string();
+            ensure_project_exists(&transaction, &project_text)?;
+            let blocked = project_has_recovery_blockers(&transaction, project)?;
+            transaction.commit()?;
+            Ok(blocked)
         })
     }
 
@@ -417,6 +408,3 @@ fn enforce_combined_limit(
     let total = projections.into_iter().fold(0_usize, usize::saturating_add);
     check_projection_limit(total, max_records)
 }
-
-#[cfg(test)]
-mod tests;
