@@ -665,20 +665,11 @@ impl Runtime {
         let call_id = ToolCallId::new();
         let effect_id = EffectId::new();
         let command_hash = ContentHash::sha256(handler.command.as_bytes());
-        let mut arguments = serde_json::json!({
+        let arguments = serde_json::json!({
             "event": handler.event.as_str(), "source": handler.source,
             "order": handler.order, "effect_id": effect_id.to_string(),
             "arguments_hash": command_hash.as_str(),
         });
-        if !matches!(
-            handler.event,
-            hooks::HookEvent::SessionStart | hooks::HookEvent::PreCompact
-        ) {
-            arguments["source_prefix_hash"] = event_input
-                .get("source_prefix_hash")
-                .cloned()
-                .unwrap_or(serde_json::Value::Null);
-        }
         let call = ToolCall::new(
             call_id,
             format!("hull_hook.{}", handler.event.as_str()),
