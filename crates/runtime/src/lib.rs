@@ -106,7 +106,7 @@ pub use host_config::{
 };
 pub use host_conversation::{HostConversationStreamEvent, HostConversationStreamUpdate};
 pub use hull_core::{
-    AwayIntervalId, AwayPolicy, AwayPolicyRevision, BriefingPage, CommandId, EventCursor,
+    AwayBriefing, AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId, EventCursor,
     LearningControls, ModelScope, ModelStateRevision, PodId, PresenceMode, SeatModelRoute,
     SeatModelSelection, SeatModelSelectionOutcome, SeatModelTarget, SetPresenceInput, UserModelId,
     WorkExecutionInputPin, WorkExecutionInputV1,

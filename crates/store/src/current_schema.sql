@@ -138,7 +138,14 @@ CREATE TABLE queue_items(
     successor TEXT REFERENCES queue_items(id) DEFERRABLE INITIALLY DEFERRED,
     version INTEGER NOT NULL DEFAULT 1,
     blocked_reason TEXT,
+    blocked_event_cursor INTEGER REFERENCES events(cursor),
     handoff_context_json TEXT
+);
+CREATE TABLE away_interval_blockers(
+    interval_id TEXT NOT NULL,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    event_cursor INTEGER NOT NULL REFERENCES events(cursor),
+    PRIMARY KEY(interval_id,event_cursor)
 );
 CREATE TABLE receipts(
     command_id TEXT PRIMARY KEY,

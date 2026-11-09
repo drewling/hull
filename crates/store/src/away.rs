@@ -95,6 +95,16 @@ impl Store {
                 input.actor,
                 DomainEvent::AwayPolicyChanged { change },
             )?;
+            if starting {
+                transaction.execute(
+                    "INSERT INTO away_interval_blockers(interval_id,project_id,event_cursor)
+                     SELECT ?1,t.project_id,q.blocked_event_cursor
+                     FROM queue_items q JOIN tasks t ON t.id=q.task_id
+                     WHERE q.state='pending' AND q.blocked_reason IS NOT NULL
+                       AND q.blocked_event_cursor IS NOT NULL",
+                    rusqlite::params![interval_id.to_string()],
+                )?;
+            }
             transaction.commit()?;
             Ok(())
         })

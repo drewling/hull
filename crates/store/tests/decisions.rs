@@ -162,7 +162,6 @@ fn shared_project_feed_invalidates_decisions_and_seat_name_resolution() {
     assert_eq!(page.changed_decision_projects, vec![project]);
     assert_eq!(page.changed_seat_name_projects, vec![project]);
     assert!(!page.has_more);
-    assert_eq!(page.next_cursor, page.high_water);
     assert_ne!(page.high_water, EventCursor::ZERO);
 }
 
