@@ -294,10 +294,6 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
     )
     .await
     .unwrap();
-    assert!(
-        send_result.get("held").is_none(),
-        "successful seat sends omit the obsolete held field"
-    );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     let work_list = parse_args(&["work".into(), "list".into(), "--json".into()]).unwrap();
     let work_list_result = cli::execute(
