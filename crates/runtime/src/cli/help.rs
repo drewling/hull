@@ -92,7 +92,7 @@ fn availability(kind: CommandKind, name: &str, has_seat: bool) -> (&'static str,
         ),
         (CommandKind::BuiltIn, "compact", _) => (
             "operation",
-            "Requires an existing conversation and configured model; delivery controls apply",
+            "Requires an existing conversation and configured model",
         ),
         (CommandKind::BuiltIn, "undo", _) => (
             "operation",
@@ -112,7 +112,7 @@ fn availability(kind: CommandKind, name: &str, has_seat: bool) -> (&'static str,
         ),
         _ => (
             "prompt",
-            "Expands into a model request when invoked; configuration, input validation and delivery controls apply",
+            "Expands into a model request when invoked; configuration and input validation apply",
         ),
     }
 }
