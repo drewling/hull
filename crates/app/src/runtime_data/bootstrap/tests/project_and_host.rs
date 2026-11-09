@@ -223,7 +223,6 @@ fn project_adapter_lists_creates_and_rebinds_without_another_host() {
     let mut host = RuntimeHost::start_at(root.clone()).expect("runtime host starts");
     let data = host.data();
     let listed = block_on_without_tokio(data.load_projects(0, 10));
-    assert_eq!(listed.offset, 0);
     let initial = listed.result.unwrap().projects;
     assert_eq!(initial.len(), 0);
     assert!(host.selected_project_data().is_none());

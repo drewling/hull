@@ -578,11 +578,7 @@ impl RuntimeHostData {
         let result = self
             .run_tracked_read(async move { runtime.list_projects(offset, limit).await })
             .await;
-        ProjectListLoadOutcome {
-            #[cfg(test)]
-            offset,
-            result,
-        }
+        ProjectListLoadOutcome { result }
     }
 
     pub async fn load_project_list_snapshot(
