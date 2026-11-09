@@ -757,7 +757,11 @@ impl NewWorkComposer {
             model_choices: model_picker.choices(),
             model_menu_open: model_picker.open,
             model_menu: model_picker.menu.clone(),
-            model_menu_status: model_menu_status(model_picker),
+            model_menu_status: model_picker
+                .error
+                .clone()
+                .or_else(|| model_picker.status.clone())
+                .or_else(|| model_picker.credential_notice.clone()),
             recovery_notice: None,
             error: model_picker.error.clone().or(presentation.error),
             notice: self.status.routine_notice.clone(),
@@ -810,14 +814,6 @@ fn model_status(
         )),
         ModelChipState::Ready | ModelChipState::Quiet => picker.notice(seat_name),
     }
-}
-
-fn model_menu_status(picker: &model_picker::ModelPicker) -> Option<String> {
-    picker
-        .error
-        .clone()
-        .or_else(|| picker.status.clone())
-        .or_else(|| picker.credential_notice.clone())
 }
 
 impl Render for NewWorkComposer {
