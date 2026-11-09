@@ -797,42 +797,29 @@ impl Runtime {
         attempt: AttemptId,
         owner: SeatId,
     ) -> Result<(), RuntimeError> {
-        let mut attempt_was_persisted = false;
-        let cleanup_result = async {
-            let snapshot = self
-                .store_call(move |store| store.generation_retry_snapshot(project, run, attempt))
-                .await?;
-            let Some(run_record) = snapshot.run else {
-                return Ok(());
-            };
-            if let Some(attempt_record) = snapshot.requested_attempt {
-                attempt_was_persisted = true;
-                if attempt_record.state == AttemptState::Running {
-                    self.store_call(move |store| {
-                        store.transition_attempt(
-                            CommandId::new(),
-                            run,
-                            attempt,
-                            AttemptState::Failed,
-                            owner,
-                        )
-                    })
-                    .await?;
-                }
-            }
-            if run_record.state == RunState::Running {
-                self.store_call(move |store| {
-                    store.transition_run(CommandId::new(), run, RunState::Failed, owner)
-                })
-                .await?;
-            }
-            Ok::<(), RuntimeError>(())
-        }
-        .await;
-        cleanup_result?;
-        if !attempt_was_persisted {
+        let snapshot = self
+            .store_call(move |store| store.generation_retry_snapshot(project, run, attempt))
+            .await?;
+        let Some(run_record) = snapshot.run else {
+            return Ok(());
+        };
+        if let Some(attempt_record) = snapshot.requested_attempt
+            && attempt_record.state == AttemptState::Running
+        {
             self.store_call(move |store| {
-                store.validate_rejected_run_admission(project, run, attempt)
+                store.transition_attempt(
+                    CommandId::new(),
+                    run,
+                    attempt,
+                    AttemptState::Failed,
+                    owner,
+                )
+            })
+            .await?;
+        }
+        if run_record.state == RunState::Running {
+            self.store_call(move |store| {
+                store.transition_run(CommandId::new(), run, RunState::Failed, owner)
             })
             .await?;
         }
