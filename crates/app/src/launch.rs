@@ -91,7 +91,7 @@ fn parse_screen(value: &str) -> Result<AppScreen, String> {
 fn validate_scratch_dir(path: &Path, fixture_mode: bool) -> Result<(), String> {
     let resolved = resolve_path(path)?;
     let owner_data = resolve_path(&owner_data_dir()?)?;
-    if paths_overlap(&resolved, &owner_data) {
+    if resolved.starts_with(&owner_data) || owner_data.starts_with(&resolved) {
         return Err("--data-dir must not overlap Application Support/Hull".to_owned());
     }
     if fixture_mode && !resolved.is_dir() {
@@ -103,10 +103,6 @@ fn validate_scratch_dir(path: &Path, fixture_mode: bool) -> Result<(), String> {
 fn owner_data_dir() -> Result<PathBuf, String> {
     let home = env::var_os("HOME").ok_or_else(|| "Home directory is unavailable".to_owned())?;
     Ok(PathBuf::from(home).join("Library/Application Support/Hull"))
-}
-
-fn paths_overlap(left: &Path, right: &Path) -> bool {
-    left.starts_with(right) || right.starts_with(left)
 }
 
 fn resolve_path(path: &Path) -> Result<PathBuf, String> {
