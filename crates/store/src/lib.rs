@@ -80,7 +80,7 @@ pub use decision::{
 };
 pub(crate) use events::{append_event, append_event_with_scope, current_cursor};
 pub use generation_admission::{
-    GenerateAdmission, GenerateSeatModelControl, WakeGenerateAdmission,
+    GenerateAdmission, GenerateAdmissionOptions, WakeGenerateAdmission,
 };
 pub use host_conversation::{
     HostConversationDraft, HostConversationTurn, HostConversationTurnRecovery,
@@ -99,9 +99,7 @@ pub use project_definition::{
     PortableProjectDefinitionSources, PortableSourceReference, ProjectDefinitionImportOutcome,
 };
 pub use project_lead::{ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState};
-pub use project_lead_work::{
-    CreateHostDelegatedProjectLeadWorkInput, CreateProjectLeadWorkInput, literal_project_name_match,
-};
+pub use project_lead_work::{CreateHostDelegatedProjectLeadWorkInput, CreateProjectLeadWorkInput};
 pub use project_list_events::{MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, ProjectListChangePage};
 pub use project_mutation::{
     ProjectFileWriteError, ProjectMutationAfterImage, ProjectMutationCapture, ProjectMutationRound,
@@ -516,7 +514,6 @@ pub struct WakeIntent {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct LifecyclePreconditions {
     pub expected_snapshot_cursor: EventCursor,
-    pub expected_control_revision: u64,
     pub now: Timestamp,
 }
 

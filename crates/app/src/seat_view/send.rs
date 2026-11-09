@@ -141,7 +141,11 @@ impl SeatView {
                         && !view.voice.state.is_active()
                 });
                 if can_clear {
-                    entity.update(cx, |view, _| view.clear_voice_draft_after_completion());
+                    entity.update(cx, |view, _| {
+                        view.voice.state = crate::voice_capture::VoiceState::Idle;
+                        view.voice.context = None;
+                        view.voice.reset_draft();
+                    });
                     editor.update(cx, |editor, editor_cx| {
                         editor.set_value(String::new(), window, editor_cx);
                     });
@@ -151,11 +155,5 @@ impl SeatView {
                 tracing::warn!(%error, "Seat composer window was unavailable after run completion");
             }
         });
-    }
-
-    fn clear_voice_draft_after_completion(&mut self) {
-        self.voice.state = crate::voice_capture::VoiceState::Idle;
-        self.voice.context = None;
-        self.voice.reset_draft();
     }
 }

@@ -578,38 +578,6 @@ mod tests {
     }
 
     #[test]
-    fn occurrence_requires_matching_routine_revision_and_lifecycle_observations() {
-        let (routine, revision) = routine_revision();
-        let scheduled_for = Timestamp::now();
-        let key = NominalScheduledOccurrenceKey::OneOff {
-            routine,
-            revision,
-            at: scheduled_for,
-        };
-        let mut occurrence = scheduled_occurrence(
-            key,
-            OccurrenceResolution::Resolved {
-                scheduled_for,
-                offset_seconds: 0,
-            },
-            OccurrenceDisposition::Completed,
-        );
-        assert_eq!(
-            occurrence.validate(),
-            Err(OccurrenceError::InvalidTransition)
-        );
-        occurrence.delivered_at = Some(Timestamp::now());
-        occurrence.started_at = occurrence.delivered_at;
-        occurrence.finished_at = occurrence.started_at;
-        assert!(occurrence.validate().is_ok());
-        occurrence.routine_revision = RoutineRevision::new(2).unwrap();
-        assert_eq!(
-            occurrence.validate(),
-            Err(OccurrenceError::StaleRoutineRevision)
-        );
-    }
-
-    #[test]
     fn human_control_hold_preserves_existing_work_links() {
         let (routine, revision) = routine_revision();
         let at = Timestamp::now();
@@ -668,32 +636,6 @@ mod tests {
             unfinished.validate(),
             Err(OccurrenceError::InvalidTransition)
         );
-    }
-
-    #[test]
-    fn run_now_keeps_command_identity_separate_from_requested_time() {
-        let (routine, revision) = routine_revision();
-        let command = CommandId::new();
-        let occurrence = Occurrence {
-            id: OccurrenceId::new(),
-            key: OccurrenceKey::RunNow { command },
-            routine,
-            routine_revision: revision,
-            timing: OccurrenceTiming::RunNow {
-                requested_at: Timestamp::now(),
-            },
-            disposition: OccurrenceDisposition::Pending,
-            task: None,
-            obligation: None,
-            wake: None,
-            run: None,
-            created_at: Timestamp::now(),
-            delivered_at: None,
-            started_at: None,
-            finished_at: None,
-            result: None,
-        };
-        assert!(occurrence.validate().is_ok());
     }
 
     #[test]

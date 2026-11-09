@@ -1,6 +1,39 @@
 use super::*;
 
 #[tokio::test]
+async fn seat_selection_view_returns_the_route_snapshot_used_for_resolution() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(root.path());
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+
+    let settings = HostProviderRouteSettings {
+        default_route: None,
+        route_source: Some(SourceRevision::new(
+            ProjectRelativePath::new("host/provider-routes.json").unwrap(),
+            ContentHash::sha256(b"missing default fixture"),
+        )),
+        ..HostProviderRouteSettings::default()
+    };
+    runtime
+        .set_initial_host_provider_route_settings(settings.clone())
+        .unwrap();
+
+    let view = runtime.seat_model_selection(project, seat).await.unwrap();
+
+    assert_eq!(view.route_settings, Some(settings));
+    assert_eq!(
+        view.current_route,
+        SeatModelRouteStatus::Unavailable {
+            reason: SeatModelUnavailableReason::NoHostDefault,
+        }
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn seat_message_uses_the_saved_route_instead_of_the_host_default() {
     let root = tempfile::tempdir().unwrap();
     let runtime = test_runtime(root.path());
@@ -199,89 +232,27 @@ async fn active_turn_messages_start_in_fifo_order_after_the_turn_finishes() {
 
     first_release.notify_one();
     active_turn.await.unwrap().unwrap();
-    let first_admitted = tokio::time::timeout(Duration::from_secs(5), &mut first_start)
+    tokio::time::timeout(Duration::from_secs(5), &mut first_start)
         .await
         .expect("first queued message should be admitted")
         .unwrap()
         .unwrap();
-    assert!(matches!(first_admitted, QueuedSeatMessageStart::Started(_)));
     tokio::time::timeout(Duration::from_secs(5), first_started.notified())
         .await
         .expect("first queued provider turn should start");
     first_release.notify_one();
     first_completion.await.unwrap().unwrap();
 
-    let second_admitted = tokio::time::timeout(Duration::from_secs(5), &mut second_start)
+    tokio::time::timeout(Duration::from_secs(5), &mut second_start)
         .await
         .expect("second queued message should follow the first")
         .unwrap()
         .unwrap();
-    assert!(matches!(
-        second_admitted,
-        QueuedSeatMessageStart::Started(_)
-    ));
     tokio::time::timeout(Duration::from_secs(5), first_started.notified())
         .await
         .expect("second queued provider turn should start");
     first_release.notify_one();
     second_completion.await.unwrap().unwrap();
-}
-
-#[tokio::test]
-async fn seat_model_change_rejects_removed_route_and_stale_revision() {
-    let root = tempfile::tempdir().unwrap();
-    let runtime = test_runtime(root.path());
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let task = TaskId::new();
-    create_project_and_task(&runtime, project, seat, task).await;
-    let source = SourceRevision::new(
-        ProjectRelativePath::new("host/provider-routes.json").unwrap(),
-        ContentHash::sha256(b"host route registry v1"),
-    );
-    runtime
-        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(RouteId::from("scripted-route")),
-            route_source: Some(source.clone()),
-            configured_routes: vec![RouteId::from("scripted-route")],
-            ..HostProviderRouteSettings::default()
-        })
-        .unwrap();
-
-    let command = CommandId::new();
-    let target = SeatModelTarget::Explicit(SeatModelRoute::new("scripted-route", source).unwrap());
-    let original = runtime
-        .request_seat_model_change(command, project, seat, 0, target.clone())
-        .await
-        .unwrap();
-    assert_eq!(original.current, target);
-    runtime
-        .set_initial_host_provider_route_settings(HostProviderRouteSettings::default())
-        .unwrap();
-
-    let unavailable = runtime
-        .request_seat_model_change(command, project, seat, 0, target.clone())
-        .await;
-    assert!(matches!(
-        unavailable,
-        Err(RuntimeError::SeatModelRouteUnavailable)
-    ));
-    assert!(matches!(
-        runtime
-            .seat_model_selection(project, seat)
-            .await
-            .unwrap()
-            .current_route,
-        SeatModelRouteStatus::Unavailable { .. }
-    ));
-
-    let conflict = runtime
-        .request_seat_model_change(command, project, seat, 0, SeatModelTarget::HostDefault)
-        .await;
-    assert!(matches!(
-        conflict,
-        Err(RuntimeError::Store(StoreError::RevisionConflict))
-    ));
 }
 
 #[tokio::test]

@@ -1,10 +1,9 @@
-use super::{ensure_test_seat, test_mark_wake_delivered};
+use super::{ensure_test_seat, open_store};
 use hull_core::{
-    AttemptId, CommandId, ContentHash, EffectId, EventCursor, HostRunContext, ProjectId,
-    ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext, RunId, Scope, SeatId,
-    SourceRevision, TaskId, ToolActivityCategory, ToolCallId, ToolCallNoDispatchOutcome,
+    CommandId, ContentHash, EventCursor, HostRunContext, ProjectId, ProjectRelativePath,
+    QueueItemCloseReason, QueueItemId, RunContext, RunId, Scope, SeatId, SourceRevision, TaskId,
 };
-use hull_store::{RecordToolCallNotDispatchedInput, Store, StoreError};
+use hull_store::{Store, StoreError};
 use tempfile::TempDir;
 
 #[path = "transactions/host_run.rs"]
@@ -19,10 +18,6 @@ mod run_cancellation;
 mod run_effects;
 #[path = "transactions/run_records.rs"]
 mod run_records;
-
-fn open_store(directory: &TempDir) -> Store {
-    Store::open(directory.path().join("hull.sqlite3")).expect("store should open")
-}
 
 fn create_project(store: &Store) -> ProjectId {
     let project = ProjectId::new();

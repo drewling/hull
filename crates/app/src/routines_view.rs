@@ -32,11 +32,11 @@ use hull_core::{
     Recurrence, RoutineDefinition, RoutineId, RoutineRevision, RunId, Scope, SeatId, TaskId,
     Timestamp, ValidatedZone, WakeId, format_local_timestamp,
 };
+use hull_runtime::WorkSnapshot;
 use hull_runtime::{
     CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, RunRoutineNowInput,
     SetRoutinePausedInput,
 };
-use hull_runtime::{RoutineNextRunPreview, WorkSnapshot};
 
 use crate::components::{empty_state, error_state, loading_state};
 use crate::shell::runtime_data::ProjectLoadError;
@@ -73,7 +73,6 @@ pub(crate) struct RoutinesView {
     seat_names: HashMap<SeatId, String>,
     shell: gpui::WeakEntity<AppShell>,
     load_task: Option<Task<()>>,
-    preview_task: Option<Task<()>>,
     declared_result: Option<DeclaredResultDetail>,
     declared_result_task: Option<Task<()>>,
     pending_command: Option<PendingCommand>,
@@ -344,7 +343,6 @@ impl RoutinesView {
             seat_names,
             shell,
             load_task: None,
-            preview_task: None,
             declared_result: None,
             declared_result_task: None,
             pending_command: None,

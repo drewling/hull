@@ -70,10 +70,6 @@ fn denied() -> Box<EffectBroker> {
     Box::new(|_| Box::pin(async { Err(McpError::Broker("fixture denied".into())) }))
 }
 
-fn catalog_hash(schemas: &[hull_core::ToolSchema]) -> ContentHash {
-    ContentHash::sha256(&serde_json::to_vec(schemas).unwrap())
-}
-
 fn tool_schema(schemas: &[hull_core::ToolSchema], name: &str) -> ContentHash {
     schemas
         .iter()
@@ -130,11 +126,10 @@ async fn stdio_connects_and_invokes_one_tool() {
     .await
     .unwrap();
 
-    let schemas = session.discover_tools().await.unwrap();
-    assert_eq!(schemas.len(), 1);
-    let catalog = catalog_hash(&schemas);
-    let schema = tool_schema(&schemas, "echo");
-    let denied_call = make_call(project, catalog.clone(), schema.clone());
+    let catalog = session.discover_tools().await.unwrap();
+    assert_eq!(catalog.tools.len(), 1);
+    let schema = tool_schema(&catalog.tools, "echo");
+    let denied_call = make_call(project, catalog.revision.clone(), schema.clone());
     assert!(matches!(
         session
             .invoke_with_dispatch_hook(&denied_call, &denied(), &CancellationToken::new(), || ())
@@ -143,7 +138,7 @@ async fn stdio_connects_and_invokes_one_tool() {
     ));
     assert_eq!(log_lines(&call_log), 0);
 
-    let call = make_call(project, catalog, schema);
+    let call = make_call(project, catalog.revision, schema);
     let result = session
         .invoke_with_dispatch_hook(&call, &authorized(), &CancellationToken::new(), || ())
         .await

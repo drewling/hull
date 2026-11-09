@@ -168,8 +168,8 @@ impl SeatView {
         let title = self.task_title().to_owned();
         let metadata = [
             self.role.as_deref().map(header_role),
-            self.model_label().map(str::to_owned),
-            self.cost_label(),
+            model_label(&self.seat).map(str::to_owned),
+            cost_label(&self.seat.usage),
         ]
         .into_iter()
         .flatten()
@@ -343,6 +343,9 @@ impl SeatView {
                     .flatten(),
             ),
             send_disabled_reason,
+            stop_active: false,
+            stop_disabled: false,
+            editor_disabled: self.composer_sending,
             notice: self.composer_notice.clone().or_else(|| {
                 (!has_recovery_notice)
                     .then(|| model_picker.notice(Some(self.seat.display_name.as_str())))
@@ -350,7 +353,6 @@ impl SeatView {
             }),
             progress: None,
             sending: self.composer_sending,
-            model_picker_enabled: true,
             theme: self.theme,
             schedule_focus: self.schedule_focus.clone(),
             routine_focus: self.schedule_focus.clone(),
@@ -511,14 +513,6 @@ impl SeatView {
             ViewAvailability::Available(Some(task)) => &task.title,
             _ => &self.seat.display_name,
         }
-    }
-
-    fn model_label(&self) -> Option<&str> {
-        model_label(&self.seat)
-    }
-
-    fn cost_label(&self) -> Option<String> {
-        cost_label(&self.seat.usage)
     }
 }
 

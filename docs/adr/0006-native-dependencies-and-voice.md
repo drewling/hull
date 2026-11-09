@@ -16,27 +16,9 @@ GOAL.md says fully Rust app/harness, macOS first, and asks to begin voice resear
 
 [The Candle Whisper example](https://github.com/huggingface/candle/tree/12bb5d1f6350f4ea9827d9086f213feec1f0af6a/candle-examples/examples/whisper), commit 2026-10-14, and [official sherpa-onnx Rust examples](https://github.com/k2-fsa/sherpa-onnx/tree/a63f82130d91d99a23a43f346104706881b31ff/rust-api-examples), commit 2026-10-21, are complementary Rust/native candidates identified by the voice researcher. Canonical whisper-rs moved to Codeberg and sherpa-rs is deprecated. Native examples are not latency or shipping-quality evidence.
 
-### MCP transport dependency record, checked 2026-10-21
+### MCP transport dependencies
 
-The merged MCP adapter pins `rmcp = 3.6.0` with `client`, `reqwest`,
-`transport-child-process`, and `transport-streamable-http-client-reqwest`.
-The workspace directly pins `reqwest = 0.13.5` with default features disabled
-and `http2`, `json`, `rustls`, `stream`, and `system-proxy` enabled. The merged
-`Cargo.lock` resolves the HTTP/TLS path to `hyper-rustls 0.27.10`, `rustls
-0.23.46`, `tokio-rustls 0.26.6`, `rustls-platform-verifier 0.7.1`,
-`rustls-native-certs 0.8.5`, `rustls-webpki 0.103.16`, `aws-lc-rs 1.18.2`,
-and `aws-lc-sys 0.46.0`. This is the locked graph at the F4 follow-up base,
-not a promise that every transitive package is pure Rust. The AWS-LC system
-crate build is an explicit native dependency within ADR 0006's accepted
-Rust-owned architecture. Recheck this inventory when changing the RMCP/reqwest
-feature set or refreshing the lockfile.
-
-The same locked graph includes `cc 1.9.0`, a build-time C compiler driver used
-by native dependency build paths including AWS-LC and bundled SQLite, and
-`sha2 0.11.1`, the shared Rust hashing dependency used by `hull-core` for
-content hashes. `cc` is build tooling, not a runtime dependency; `sha2` is a
-pure Rust workspace dependency. Recheck their versions and consumers when
-refreshing the lockfile or changing the native dependency graph.
+The workspace manifests and `Cargo.lock` define the current RMCP, HTTP and TLS dependency graph. Native TLS dependencies are allowed under this ADR; review provenance and licences when changing that graph.
 
 ## Accepted decision
 
@@ -54,4 +36,4 @@ Reject interpreting a Rust wrapper as proof the entire build is Rust. Also rejec
 
 ## Acceptance
 
-Architecture review confirms this interpretation matches GOAL.md and the recorded project decision. Slice 08 audits engine and weights separately and measures cold/warm latency, memory/energy, representative-language/noise accuracy, cancellation and denied/no-device/device-change behavior. Verify no silent cloud fallback or automatic submission and no stale temporary audio. [Validation mapping](../architecture/validation.md).
+Architecture review confirms this interpretation matches GOAL.md and the recorded project decision. Slice 08 audits engine and weights separately and measures cold/warm latency, memory/energy, representative-language/noise accuracy, cancellation and denied/no-device/device-change behavior. Verify no silent cloud fallback or automatic submission and no stale temporary audio.

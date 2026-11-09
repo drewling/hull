@@ -276,11 +276,6 @@ pub const SIDEBAR_HEADER_HEIGHT: f32 = 28.0;
 pub const SIDEBAR_HEADER_INSET_X: f32 = 12.0;
 // The button's text side bearing contributes 1 px to the measured visual gap.
 pub const SIDEBAR_HEADER_GAP: f32 = 7.0;
-pub const SIDEBAR_GROUP_HEADING_HEIGHT: f32 = 24.0;
-pub const SIDEBAR_GROUP_HEADING_MARGIN_TOP: f32 = 6.0;
-pub const SIDEBAR_TREE_INDENT: f32 = 36.0;
-pub const SIDEBAR_TREE_RIGHT_INSET: f32 = 12.0;
-pub const SIDEBAR_DISCLOSURE_ICON_SIZE: f32 = 12.0;
 pub const SIDEBAR_MARK_BOX_SIZE: f32 = 20.0;
 pub const SIDEBAR_MARK_GLYPH_SIZE: f32 = 12.0;
 pub const SIDEBAR_WORDMARK_SIZE: f32 = 13.0;
@@ -331,8 +326,6 @@ pub const TRANSCRIPT_STATUS_ROW_HEIGHT: f32 = 36.0;
 pub const HULL_SPINNER_HERO_SIZE: f32 = 48.0;
 /// The seat chat column (seat-view spec: centred, max 720).
 pub const CHAT_COLUMN_MAX_WIDTH: f32 = 720.0;
-/// Multiline host-chat input line height, paired with `COMPOSER_INPUT_SIZE`.
-pub const HULL_CHAT_COMPOSER_LINE_HEIGHT: f32 = 20.0;
 /// The composer pill.
 pub const COMPOSER_MAX_WIDTH: f32 = 640.0;
 pub const MODEL_MENU_MAX_WIDTH: f32 = 360.0;

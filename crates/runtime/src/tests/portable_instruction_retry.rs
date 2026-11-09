@@ -264,6 +264,7 @@ async fn recovery_rejects_portable_source_mutation(mutation: PortableSourceMutat
                 &scope,
                 vec![route_for_seed, source_for_seed, wake_for_seed],
                 seat,
+                hull_store::GenerateAdmissionOptions::default(),
             )?;
             store.start_attempt_with_dispatch_tracking(
                 CommandId::new(),

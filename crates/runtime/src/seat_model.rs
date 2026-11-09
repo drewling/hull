@@ -1,4 +1,4 @@
-use crate::{RouteRegistry, Runtime, RuntimeError};
+use crate::{HostProviderRouteSettings, RouteRegistry, Runtime, RuntimeError};
 use hull_core::{
     CommandId, ProjectId, SeatId, SeatModelRoute, SeatModelSelection, SeatModelTarget,
 };
@@ -33,6 +33,8 @@ pub enum SeatModelUnavailableReason {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SeatModelSelectionView {
     pub selection: SeatModelSelection,
+    /// The exact route-settings snapshot used to resolve `current_route` and `pending_route`.
+    pub route_settings: Option<HostProviderRouteSettings>,
     pub current_route: SeatModelRouteStatus,
     pub pending_route: Option<SeatModelRouteStatus>,
 }
@@ -75,6 +77,7 @@ impl Runtime {
             .store_call(move |store| store.seat_model_selection(project, seat))
             .await?;
         let registry = self.route_registry_snapshot()?;
+        let route_settings = registry.host_settings.clone();
         let current_route = resolve_target_status(&registry, &selection.current);
         let pending_route = selection
             .pending
@@ -82,6 +85,7 @@ impl Runtime {
             .map(|target| resolve_target_status(&registry, target));
         Ok(SeatModelSelectionView {
             selection,
+            route_settings,
             current_route,
             pending_route,
         })

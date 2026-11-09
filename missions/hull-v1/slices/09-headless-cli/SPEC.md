@@ -15,7 +15,7 @@ Runs in numeric order, after slice 08 (mission order 90).
 
 ## Intent
 
-The harness already lives in `hull-runtime`. Today only `hull-app` (GPUI) can start it. Add a small CLI so Hull runs headless, scripts and agents can drive it, and QA can test the real product path without a window. Same process, same facade. No daemon, no localhost RPC, no second harness (see docs/architecture/README.md).
+The harness already lives in `hull-runtime`. Today only `hull-app` (GPUI) can start it. Add a small CLI so Hull runs headless, scripts and agents can drive it, and QA can test the real product path without a window. Same process, same facade. No daemon, no localhost RPC, no second harness. See the [Runtime README](../../../../crates/runtime/README.md).
 
 ## Mini-requirements
 

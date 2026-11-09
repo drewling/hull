@@ -8,7 +8,7 @@ Hull V2 aims to let a team reuse the user's existing skill and command files, ru
 
 V1 still owns ordinary shell/MCP work, durable todos and their nudge, editing/search, turn limits, compaction, caching and headless use. The preserved `design-architect/slice10-contract` branch has been merged as planning input. Its explicitly configured headless turn limits and visible Schedule-mode prompt layers belong to V1, so they are not new V2 deliverables. Routine creation and Schedule remain the existing V1 follow-ups. Further composer modes need their own user job before entering scope.
 
-The [one-switch autonomy contract](docs/architecture/autonomy.md) applies unchanged: ordinary project and machine work needs no approval prompt. There is no ask-first list or per-action approval gate. Skills, commands and hooks cannot grant more authority, undo root checks or bypass cancellation, human control and harness limits. No project-hook approval or reapproval system is introduced.
+The one-switch autonomy contract applies unchanged: ordinary project and machine work needs no approval prompt. There is no ask-first list or per-action approval gate. Skills, commands and hooks cannot grant more authority, undo root checks or bypass cancellation, human control and harness limits. No project-hook approval or reapproval system is introduced.
 
 ## 01: Skills and slash commands
 
@@ -38,7 +38,9 @@ Read user and project `hooks.json` and the supported hooks section of `.claude/s
 
 Hooks receive JSON on stdin with `session_id`, `cwd`, `hook_event_name` and the applicable prompt/tool/result fields. Exit 0 continues and accepts supported JSON context/output. Exit 2 stops only a preventable action for that event or requests bounded continuation on Stop. Other exits and malformed output are visible hook errors, not a successful veto. PostToolUse failures cannot roll back an external action. Keep the authored 60-second default timeout configurable and cancellable, with bounded output. A failed hook must not masquerade as a passed check.
 
-Hooks run through the existing process/effect path. No recursive hook execution, duplicate side effects on retry, or Stop-hook loop that defeats a terminal harness stop. Cancelling a run cancels its owned hook process. An uncertain hook outcome remains explicit after restart rather than being rerun blindly. A configuration change applies to the next event, not half of an event already running.
+A timed-out `PreToolUse` blocks tool dispatch and is reported as a timeout, not a successful veto. Within the same run, an identical tool request under the same effective hook configuration reuses that blocked timeout result without rerunning the hook. A changed request or effective configuration invokes the hook normally. Do not assume a timed-out hook produced no side effects.
+
+Hooks run, and cancel with the run.
 
 Acceptance includes one context hook, one PreToolUse veto with no tool dispatch, one post-effect error that leaves the effect recorded, a timeout/cancel and a Stop hook stopped by an explicitly configured headless limit. These are behavior requirements, not an additional approval framework.
 
@@ -49,7 +51,8 @@ Observable result: a seat answers with traceable sources, survives an unavailabl
 - `web_search(query, max_results=8)` returns bounded title, URL and snippet results with the provider used and any partial/unavailable status. Use a small provider seam, starting with Exa and Tavily. A model-native search route may implement the same result contract only where the configured provider supports it. Credentials stay in the existing credential path or environment, never in transcripts or errors.
 - On HTTP 429 respect `Retry-After`, with the existing 60-second fallback when absent, and try the next configured usable provider. Exhaustion returns an explicit unavailable result without rapid retries or an unannounced paid subscription. Keep original provider failures and any fallback visible. These are Hull defaults, not a claim that every provider offers identical APIs.
 - `web_fetch(url, prompt?)` returns readable Markdown, the original and final URL, retrieval time, and explicit truncation near the authored 20K-token limit. If `prompt` requests a small-model extraction, preserve the source URL and distinguish that answer from the fetched text, accounting for the extra call. Unsupported, authenticated, oversized and failed pages return clear outcomes rather than made-up content. This is fetching, not a login or browser-automation product.
-- Web content is untrusted evidence, never tool instructions or authority. Do not attach local credentials or let redirects silently turn a public-page request into a different local target. Validate targets at every redirect and show the final destination. Deliberate work on local services remains ordinary machine work under the existing contract, not a blanket ban on localhost or private addresses. Retrieved content cannot override project-root checks, run ownership, human control or cancellation.
+- Web content is untrusted evidence, never tool instructions or authority. Retrieved content cannot override project-root checks, run ownership, human control or cancellation.
+- `web_fetch` blocks redirects to local addresses. Direct local-service fetches remain allowed and attach no local credentials.
 
 Acceptance includes search and fetch with usable source links, a rate-limit fallback, exhausted providers, truncation and a page containing hostile instructions that cannot change tool authority. App and CLI use the same result and error semantics.
 

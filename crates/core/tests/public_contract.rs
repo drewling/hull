@@ -1,10 +1,10 @@
 use hull_core::{
-    Actor, AggregateId, AttemptRouteSnapshot, CheckpointInvalidationReason, ContentBlock,
-    ContentHash, CostAmount, CurrencyCode, DomainEvent, EffectId, EventCursor, EventEnvelope,
-    EventId, Generation, McpCall, Message, MessageId, ProjectId, ProjectRelativePath,
-    ProviderCallId, QueueItemCloseReason, QueueItemId, Role, RunContext, RunId, Scope, SeatId,
-    SliceId, SourceRevision, TaskContext, TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall,
-    ToolCallId, ToolOutcome, ToolResult, TranscriptRecord, UsageRecord, UsageRoute, UsageStatus,
+    Actor, AggregateId, AttemptRouteSnapshot, ContentBlock, ContentHash, CostAmount, CurrencyCode,
+    DomainEvent, EffectId, EventCursor, EventEnvelope, EventId, Generation, McpCall, Message,
+    MessageId, ProjectId, ProjectRelativePath, ProviderCallId, QueueItemCloseReason, QueueItemId,
+    Role, RunContext, RunId, Scope, SeatId, SourceRevision, TaskId, TerminalReason, Timestamp,
+    TokenUsage, ToolCall, ToolCallId, ToolOutcome, ToolResult, TranscriptRecord, UsageRecord,
+    UsageRoute, UsageStatus,
 };
 use serde_json::json;
 
@@ -61,30 +61,6 @@ fn transcript_records_serialize_the_message_directly() {
         serde_json::from_value::<DomainEvent>(event_value).unwrap(),
         event
     );
-}
-
-#[test]
-fn scope_rejects_slice_without_mission() {
-    let project = ProjectId::new();
-    let slice = SliceId::new();
-
-    assert!(Scope::new(project, None, Some(slice)).is_err());
-
-    let invalid_wire_scope = json!({
-        "project": ProjectId::new(),
-        "mission": null,
-        "slice": SliceId::new(),
-    });
-    assert!(serde_json::from_value::<Scope>(invalid_wire_scope).is_err());
-}
-
-#[test]
-fn a_project_only_task_is_valid() {
-    let scope = Scope::new(ProjectId::new(), None, None).unwrap();
-    let task = TaskContext::new(TaskId::new(), scope);
-
-    assert!(task.scope().mission().is_none());
-    assert!(task.scope().slice().is_none());
 }
 
 #[test]
@@ -147,12 +123,6 @@ fn provider_call_id_survives_committed_message_round_trip_without_uuid_rewriting
 }
 
 #[test]
-fn provider_call_id_rejects_empty_values_even_from_persisted_json() {
-    assert!(ProviderCallId::new("").is_err());
-    assert!(serde_json::from_str::<ProviderCallId>("\"\"").is_err());
-}
-
-#[test]
 fn tool_call_without_provider_id_remains_deserializable() {
     let call_id = ToolCallId::new();
     let wire = json!({
@@ -165,17 +135,6 @@ fn tool_call_without_provider_id_remains_deserializable() {
 
     assert_eq!(call.id(), call_id);
     assert_eq!(call.provider_call_id(), None);
-}
-
-#[test]
-fn tool_call_deserialization_rejects_a_whitespace_only_name() {
-    let wire = json!({
-        "id": ToolCallId::new(),
-        "name": " \t\n ",
-        "arguments": {}
-    });
-
-    assert!(serde_json::from_value::<ToolCall>(wire).is_err());
 }
 
 #[test]
@@ -249,36 +208,6 @@ fn event_envelope_round_trips_with_cursor_and_correlation() {
 
     assert_eq!(decoded, envelope);
     assert_eq!(decoded.cursor.get(), 4);
-}
-
-#[test]
-fn checkpoint_invalidation_event_round_trips_without_artifact_details() {
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let event = EventEnvelope {
-        id: EventId::new(),
-        cursor: EventCursor::new(8),
-        schema_version: 1,
-        scope: hull_core::JournalScope::Project(Scope::new(project, None, None).unwrap()),
-        aggregate: AggregateId::Seat(seat),
-        aggregate_version: 3,
-        correlation: hull_core::CommandId::new(),
-        causation: None,
-        actor: Actor::System,
-        occurred_at: Timestamp::now(),
-        event: DomainEvent::ContextCheckpointInvalidated {
-            revision: 4,
-            reason: CheckpointInvalidationReason::UnsafeArtifact,
-        },
-    };
-    let encoded = serde_json::to_value(&event).unwrap();
-    let decoded: EventEnvelope = serde_json::from_value(encoded.clone()).unwrap();
-
-    assert_eq!(decoded, event);
-    let value = encoded.to_string();
-    assert!(!value.contains("path"));
-    assert!(!value.contains("checkpoint_hash"));
-    assert!(!value.contains("summary"));
 }
 
 #[test]

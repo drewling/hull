@@ -20,7 +20,6 @@ The header chip label is one word. Its tooltip and accessible name say the same 
 | Idle | "This seat is idle." | muted |
 | Failed | "This seat's latest run failed." | `status_error` |
 | Stale | "This seat hasn't checked in recently." | waiting |
-| Unknown | "Hull can't tell what this seat is doing right now." | muted |
 
 Target: no "Human" or "You have control" state, because Tayo decided on 2026-11-06 that take-control goes away. The removal is in progress: the take-control controls and the Human chip stay in the app until the Store and Runtime deletion work lands, then the App removal follows. When it lands, if the runtime still reports Human, show the seat as Idle or Running by its run state and never claim the user has control.
 
@@ -59,7 +58,7 @@ No raw `px(11.)`, `px(12.)` or `px(16.)` in the view. Spacing uses `spacing::*` 
 ## States
 
 - **Loading a seat's history:** never "No transcript entries yet" while the transcript, plan or model is still loading. Show the skeleton blocks until the load settles, then either the messages or "No messages yet".
-- **Loading:** the header is real, with three skeleton message blocks and the composer. Never an empty pane, and never several bare "Loading..." lines. Past about 10 seconds the area adds "Taking longer than usual" with a Retry button, whatever the cause.
+- **Loading:** the header is real, with three skeleton message blocks and the composer while the transcript request runs. A Retry action appears only after a request fails, not while the original request is still in progress.
 - **No run yet:** "No messages yet" centred in the column, with the composer ready. Sending starts the seat.
 - **One notice at a time.** The composer shows one recovery notice. When the run state is unknown and a provider is also signed out, the Unknown run notice wins and sign-in waits until it clears, because Refresh is quick and the status may resolve itself. The seat's generic "Resume work after seat recovery" and the provider sign-in prompt never appear beside it. Unknown run always pauses sending, whatever the provider state.
 - **Unknown run:** keep the draft editable. Show “Can't tell if {seat} is busy right now. Sending is paused.” with an inline Refresh action that reloads the project seat snapshot. Do not submit on Enter or Send. Local context and explicit recovery commands remain available.

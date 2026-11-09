@@ -208,8 +208,13 @@ impl Provider for ScriptedToolProvider {
     }
 }
 
-fn delegate_tool_events(include_clarification: bool) -> Vec<ProviderEvent> {
-    let arguments = serde_json::json!({ "title": "Review release readiness" });
+fn delegate_tool_events(include_clarification: bool, project: Option<&str>) -> Vec<ProviderEvent> {
+    let mut arguments = serde_json::json!({
+        "title": "Review release readiness"
+    });
+    if let Some(project) = project {
+        arguments["project"] = serde_json::Value::String(project.to_owned());
+    }
     let mut events = Vec::new();
     if include_clarification {
         events.push(ProviderEvent::TextDelta(
@@ -270,7 +275,7 @@ fn host_delegate_tool_schema_is_supported_and_rejects_extra_fields() {
         &schema.schema,
         &serde_json::json!({ "title": "Review release readiness" })
     ));
-    assert!(!crate::tool_schema::tool_arguments_match(
+    assert!(crate::tool_schema::tool_arguments_match(
         &schema.schema,
         &serde_json::json!({
             "title": "Review release readiness",
@@ -418,7 +423,7 @@ async fn host_delegation_returns_lead_reply_despite_unrelated_missing_input() {
 
     let (runtime, calls, registered_tools) = host_delegation_fixture_with_project_events(
         &directory,
-        delegate_tool_events(false),
+        delegate_tool_events(false, None),
         Some(vec![
             ProviderEvent::TextDelta("Release readiness is sound.".into()),
             ProviderEvent::Completed,
@@ -431,7 +436,7 @@ async fn host_delegation_returns_lead_reply_despite_unrelated_missing_input() {
         send_runtime
             .send_host_conversation_message(
                 command_id,
-                "Could you ask the lead of Atlas Project to review release readiness?".into(),
+                "yeah go on".into(),
                 CancellationToken::new(),
             )
             .await
@@ -443,10 +448,9 @@ async fn host_delegation_returns_lead_reply_despite_unrelated_missing_input() {
     complete_delegated_project_run(&runtime, &directory, project, lead, task).await;
     let submission = send.await.unwrap().unwrap();
 
-    assert_eq!(submission.turn.state, HostConversationTurnState::Completed);
+    assert_eq!(submission.state, HostConversationTurnState::Completed);
     assert!(
         submission
-            .turn
             .assistant_text
             .as_deref()
             .unwrap()
@@ -457,7 +461,7 @@ async fn host_delegation_returns_lead_reply_despite_unrelated_missing_input() {
         let tools = registered_tools.lock().unwrap();
         assert_eq!(tools.len(), 1);
         assert_eq!(tools[0].name, HOST_DELEGATION_TOOL_NAME);
-        assert_eq!(tools[0].schema["properties"].as_object().unwrap().len(), 1);
+        assert_eq!(tools[0].schema["properties"].as_object().unwrap().len(), 2);
     }
 
     let (snapshot, wakes) = runtime
@@ -498,7 +502,7 @@ async fn host_delegation_returns_lead_reply_despite_unrelated_missing_input() {
         panic!("host-delegated execution input should preserve the user's request");
     };
     assert!(text.starts_with("Asked by Hull for Tayo:\n"));
-    assert!(text.contains("Could you ask the lead of Atlas Project to review release readiness?"));
+    assert!(text.contains("yeah go on"));
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
 
@@ -516,16 +520,19 @@ async fn host_clarification_settles_turn_and_suppresses_later_tool_output() {
         .unwrap();
     drop(store);
 
-    let (runtime, calls, _) = host_delegation_fixture(&directory, delegate_tool_events(true));
+    let (runtime, calls, _) = host_delegation_fixture(
+        &directory,
+        delegate_tool_events(true, Some("Atlas Project")),
+    );
     let command_id = CommandId::new();
     let text = "Please delegate a release review to Atlas Project.";
     let submission = runtime
         .send_host_conversation_message(command_id, text.into(), CancellationToken::new())
         .await
         .unwrap();
-    assert_eq!(submission.turn.state, HostConversationTurnState::Completed);
+    assert_eq!(submission.state, HostConversationTurnState::Completed);
     assert_eq!(
-        submission.turn.assistant_text.as_deref(),
+        submission.assistant_text.as_deref(),
         Some("Which project do you mean?")
     );
 
@@ -533,8 +540,7 @@ async fn host_clarification_settles_turn_and_suppresses_later_tool_output() {
         .send_host_conversation_message(command_id, text.into(), CancellationToken::new())
         .await
         .unwrap();
-    assert_eq!(replay.turn, submission.turn);
-    assert!(!replay.admitted_new);
+    assert_eq!(replay, submission);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert!(
         runtime
@@ -546,7 +552,7 @@ async fn host_clarification_settles_turn_and_suppresses_later_tool_output() {
 }
 
 #[tokio::test]
-async fn host_tool_call_without_source_bound_project_asks_and_creates_no_work() {
+async fn host_tool_call_without_project_argument_is_ambiguous_when_multiple_projects_exist() {
     let directory = tempfile::tempdir().unwrap();
     let project = hull_core::ProjectId::new();
     let lead = hull_core::SeatId::new();
@@ -555,11 +561,14 @@ async fn host_tool_call_without_source_bound_project_asks_and_creates_no_work() 
         .create_project(CommandId::new(), project, "Atlas Project")
         .unwrap();
     store
+        .create_project(CommandId::new(), hull_core::ProjectId::new(), "Borealis")
+        .unwrap();
+    store
         .ensure_project_lead(CommandId::new(), project, lead)
         .unwrap();
     drop(store);
 
-    let (runtime, _, _) = host_delegation_fixture(&directory, delegate_tool_events(false));
+    let (runtime, _, _) = host_delegation_fixture(&directory, delegate_tool_events(false, None));
     let submission = runtime
         .send_host_conversation_message(
             CommandId::new(),
@@ -569,127 +578,11 @@ async fn host_tool_call_without_source_bound_project_asks_and_creates_no_work() 
         .await
         .unwrap();
 
-    assert_eq!(submission.turn.state, HostConversationTurnState::Completed);
+    assert_eq!(submission.state, HostConversationTurnState::Completed);
     assert_eq!(
-        submission.turn.assistant_text.as_deref(),
+        submission.assistant_text.as_deref(),
         Some(HOST_DELEGATION_TARGET_FAILURE)
     );
-    assert!(
-        runtime
-            .store_call(move |store| { Ok(store.pending_wakes(project)?.is_empty()) })
-            .await
-            .unwrap()
-    );
-    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn host_does_not_claim_delegation_when_provider_returns_text_only() {
-    let directory = tempfile::tempdir().unwrap();
-    let project = hull_core::ProjectId::new();
-    let lead = hull_core::SeatId::new();
-    let store = hull_store::Store::open(directory.path().join("store.sqlite")).unwrap();
-    store
-        .create_project(CommandId::new(), project, "Atlas Project")
-        .unwrap();
-    store
-        .ensure_project_lead(CommandId::new(), project, lead)
-        .unwrap();
-    drop(store);
-
-    let events = vec![
-        ProviderEvent::TextDelta("Done, I delegated the review.".into()),
-        ProviderEvent::Completed,
-    ];
-    let (runtime, _, _) = host_delegation_fixture(&directory, events);
-    let mut stream_events = runtime.subscribe_host_conversation();
-    let submission = runtime
-        .send_host_conversation_message(
-            CommandId::new(),
-            "Please delegate a release review to Atlas Project.".into(),
-            CancellationToken::new(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(submission.turn.state, HostConversationTurnState::Completed);
-    assert_eq!(
-        submission.turn.assistant_text.as_deref(),
-        Some(HOST_DELEGATION_UNVERIFIED_TEXT_FAILURE)
-    );
-    assert_eq!(
-        stream_events.recv().await.unwrap().update,
-        HostConversationStreamUpdate::TurnSettled(submission.turn.clone())
-    );
-    assert!(matches!(
-        stream_events.try_recv(),
-        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
-    ));
-    assert!(
-        runtime
-            .store_call(move |store| { Ok(store.pending_wakes(project)?.is_empty()) })
-            .await
-            .unwrap()
-    );
-    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn no_tool_route_sanitizes_false_delegation_claim_before_streaming() {
-    let directory = tempfile::tempdir().unwrap();
-    let project = hull_core::ProjectId::new();
-    let lead = hull_core::SeatId::new();
-    let store = hull_store::Store::open(directory.path().join("store.sqlite")).unwrap();
-    store
-        .create_project(CommandId::new(), project, "Atlas Project")
-        .unwrap();
-    store
-        .ensure_project_lead(CommandId::new(), project, lead)
-        .unwrap();
-    drop(store);
-
-    let calls = Arc::new(AtomicUsize::new(0));
-    let tools = Arc::new(Mutex::new(Vec::new()));
-    let runtime = configured_runtime(
-        &directory,
-        Arc::new(ScriptedToolProvider {
-            calls,
-            tools: tools.clone(),
-            events: vec![
-                ProviderEvent::TextDelta("Done, I dele".into()),
-                ProviderEvent::TextDelta("gated the review.".into()),
-                ProviderEvent::Completed,
-            ],
-            project_events: None,
-        }),
-    );
-    let mut stream_events = runtime.subscribe_host_conversation();
-    let submission = runtime
-        .send_host_conversation_message(
-            CommandId::new(),
-            "Please delegate a release review to Atlas Project.".into(),
-            CancellationToken::new(),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(submission.turn.state, HostConversationTurnState::Completed);
-    assert_eq!(
-        submission.turn.assistant_text.as_deref(),
-        Some(HOST_DELEGATION_UNVERIFIED_TEXT_FAILURE)
-    );
-    assert!(tools.lock().unwrap().is_empty());
-    assert_eq!(
-        stream_events.recv().await.unwrap().update,
-        HostConversationStreamUpdate::TextDelta(HOST_DELEGATION_UNVERIFIED_TEXT_FAILURE.into())
-    );
-    assert_eq!(
-        stream_events.recv().await.unwrap().update,
-        HostConversationStreamUpdate::TurnSettled(submission.turn.clone())
-    );
-    assert!(matches!(
-        stream_events.try_recv(),
-        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
-    ));
     assert!(
         runtime
             .store_call(move |store| { Ok(store.pending_wakes(project)?.is_empty()) })
@@ -718,14 +611,11 @@ async fn unconfigured_host_chat_retains_input_without_requiring_a_project() {
         .send_host_conversation_message(command, "Keep my draft".into(), CancellationToken::new())
         .await
         .unwrap();
-    assert_eq!(submission.turn.state, HostConversationTurnState::Failed);
-    assert_eq!(
-        submission.turn.failure.as_deref(),
-        Some(NO_PROVIDER_FAILURE)
-    );
+    assert_eq!(submission.state, HostConversationTurnState::Failed);
+    assert_eq!(submission.failure.as_deref(), Some(NO_PROVIDER_FAILURE));
     assert_eq!(
         runtime.host_conversation_history().await.unwrap(),
-        vec![submission.turn]
+        vec![submission]
     );
     assert_eq!(
         runtime.host_conversation_draft().await.unwrap().text,
@@ -792,7 +682,7 @@ async fn ambiguous_host_provider_failure_is_uncertain_and_not_replayed() {
         )
         .await
         .unwrap();
-    assert_eq!(first.turn.state, HostConversationTurnState::Uncertain);
+    assert_eq!(first.state, HostConversationTurnState::Uncertain);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 
     let replay = runtime
@@ -803,8 +693,7 @@ async fn ambiguous_host_provider_failure_is_uncertain_and_not_replayed() {
         )
         .await
         .unwrap();
-    assert!(!replay.admitted_new);
-    assert_eq!(replay.turn.state, HostConversationTurnState::Uncertain);
+    assert_eq!(replay.state, HostConversationTurnState::Uncertain);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
@@ -828,15 +717,10 @@ async fn host_conversation_stream_orders_deltas_and_replay_emits_nothing() {
         .send_host_conversation_message(command_id, "hello".into(), CancellationToken::new())
         .await
         .unwrap();
-    assert!(submitted.admitted_new);
-    assert_eq!(
-        submitted.turn.assistant_text.as_deref(),
-        Some("Hello world")
-    );
+    assert_eq!(submitted.assistant_text.as_deref(), Some("Hello world"));
 
     let text = events.recv().await.unwrap();
     let terminal = events.recv().await.unwrap();
-    assert_eq!([text.sequence, terminal.sequence], [1, 2]);
     assert_eq!([text.command_id, terminal.command_id], [command_id; 2]);
     assert_eq!(
         text.update,
@@ -844,19 +728,18 @@ async fn host_conversation_stream_orders_deltas_and_replay_emits_nothing() {
     );
     assert_eq!(
         terminal.update,
-        HostConversationStreamUpdate::TurnSettled(submitted.turn.clone())
+        HostConversationStreamUpdate::TurnSettled(submitted.clone())
     );
     assert_eq!(
         runtime.host_conversation_history().await.unwrap(),
-        vec![submitted.turn.clone()],
+        vec![submitted.clone()],
         "the durable turn is authoritative"
     );
 
-    let replay = runtime
+    runtime
         .send_host_conversation_message(command_id, "hello".into(), CancellationToken::new())
         .await
         .unwrap();
-    assert!(!replay.admitted_new);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert!(matches!(
         events.try_recv(),
@@ -900,20 +783,19 @@ async fn cancelling_host_stream_settles_with_durable_uncertainty() {
     cancellation.cancel();
 
     let submitted = send.await.unwrap().unwrap();
-    assert_eq!(submitted.turn.state, HostConversationTurnState::Uncertain);
+    assert_eq!(submitted.state, HostConversationTurnState::Uncertain);
     let terminal = tokio::time::timeout(std::time::Duration::from_secs(2), events.recv())
         .await
         .unwrap()
         .unwrap();
     assert_eq!(terminal.command_id, command_id);
-    assert_eq!(terminal.sequence, 1);
     assert_eq!(
         terminal.update,
-        HostConversationStreamUpdate::TurnSettled(submitted.turn.clone())
+        HostConversationStreamUpdate::TurnSettled(submitted.clone())
     );
     assert_eq!(
         runtime.host_conversation_history().await.unwrap(),
-        vec![submitted.turn]
+        vec![submitted]
     );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
@@ -941,7 +823,7 @@ async fn pre_dispatch_cancellation_is_uncertain_without_claiming_provider_receip
         .await
         .unwrap();
 
-    assert_eq!(submitted.turn.state, HostConversationTurnState::Uncertain);
+    assert_eq!(submitted.state, HostConversationTurnState::Uncertain);
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     assert!(matches!(
         events.recv().await.unwrap().update,
@@ -979,11 +861,10 @@ async fn failed_host_stream_does_not_publish_unfinished_text() {
 
     let terminal = events.recv().await.unwrap();
     assert_eq!(terminal.command_id, command_id);
-    assert_eq!(terminal.sequence, 1);
-    assert_eq!(submitted.turn.state, HostConversationTurnState::Uncertain);
+    assert_eq!(submitted.state, HostConversationTurnState::Uncertain);
     assert_eq!(
         terminal.update,
-        HostConversationStreamUpdate::TurnSettled(submitted.turn)
+        HostConversationStreamUpdate::TurnSettled(submitted)
     );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
@@ -1010,16 +891,13 @@ async fn lagged_host_stream_reconciles_the_lost_terminal_from_history() {
         events.recv().await.unwrap();
     }
 
-    let mut sequence = 0;
     runtime.publish_host_conversation_update(
         command_id,
-        &mut sequence,
-        HostConversationStreamUpdate::TurnSettled(submitted.turn.clone()),
+        HostConversationStreamUpdate::TurnSettled(submitted.clone()),
     );
     for _ in 0..crate::PROVISIONAL_CAPACITY {
         runtime.publish_host_conversation_update(
             CommandId::new(),
-            &mut sequence,
             HostConversationStreamUpdate::TextDelta("later update".into()),
         );
     }
@@ -1030,7 +908,7 @@ async fn lagged_host_stream_reconciles_the_lost_terminal_from_history() {
     ));
     assert_eq!(
         runtime.host_conversation_history().await.unwrap(),
-        vec![submitted.turn],
+        vec![submitted],
         "a lagged stream recovers from durable history, even when its terminal was overwritten"
     );
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();

@@ -34,7 +34,6 @@ struct CompactionProviderOptions {
     context_window_call: Option<usize>,
     transient_summary_call: Option<usize>,
     fixed_input_tokens: Option<u32>,
-    context_window_after_tool_start: bool,
     saved_plan: Option<Vec<TodoItem>>,
     plan_read_started: Arc<AtomicUsize>,
 }
@@ -70,35 +69,13 @@ impl CountingCompactionProvider {
         ]))
     }
 
-    fn context_window_failure_stream(
-        after_tool_start: bool,
-    ) -> Result<ProviderStream, ProviderError> {
-        if !after_tool_start {
-            return Err(ProviderError::ContextWindowExceeded);
-        }
-        Ok(Box::pin(stream::iter(vec![
-            Ok(ProviderEvent::ToolCallStarted {
-                index: 0,
-                provider_call_id: ProviderCallId::new("partial-context-call").unwrap(),
-                name: "echo".into(),
-            }),
-            Ok(ProviderEvent::ToolCallArgumentsDelta {
-                index: 0,
-                fragment: "{\"text\":".into(),
-            }),
-            Err(ProviderError::ContextWindowExceeded),
-        ])))
-    }
-
     fn stream_for_invocation(
         &self,
         messages: &[Message],
         invocation: usize,
     ) -> Result<ProviderStream, ProviderError> {
         if self.options.context_window_call == Some(invocation) {
-            return Self::context_window_failure_stream(
-                self.options.context_window_after_tool_start,
-            );
+            return Err(ProviderError::ContextWindowExceeded);
         }
         if invocation == 0
             && let Some(items) = &self.options.saved_plan
@@ -366,7 +343,6 @@ fn compaction_runtime_with_tool(
     observed_requests: Arc<Mutex<Vec<Vec<Message>>>>,
     context_window_call: Option<usize>,
     fixed_input_tokens: Option<u32>,
-    context_window_after_tool_start: bool,
 ) -> (Runtime, Arc<AtomicUsize>, Arc<AtomicUsize>) {
     compaction_runtime_with_plan(
         root,
@@ -376,7 +352,6 @@ fn compaction_runtime_with_tool(
             context_window_call,
             transient_summary_call: None,
             fixed_input_tokens,
-            context_window_after_tool_start,
             saved_plan: None,
             plan_read_started: Arc::new(AtomicUsize::new(0)),
         },
@@ -460,29 +435,6 @@ async fn generate_with_compaction_fixture_for_run(
         .await
 }
 
-async fn seed_interrupted_compaction_run(
-    runtime: &Runtime,
-    project: ProjectId,
-    seat: SeatId,
-    task: TaskId,
-) -> RunId {
-    seed_interrupted_compaction_run_with_history(
-        runtime,
-        project,
-        seat,
-        task,
-        vec![Message::new(
-            MessageId::new(),
-            Role::Assistant,
-            vec![ContentBlock::Text {
-                text: "prior durable partial answer".into(),
-            }],
-        )],
-        false,
-    )
-    .await
-}
-
 async fn seed_interrupted_compaction_run_with_history(
     runtime: &Runtime,
     project: ProjectId,
@@ -549,20 +501,6 @@ async fn seed_interrupted_compaction_run_with_history(
         .unwrap();
     runtime.reconcile_startup(project, 100).await.unwrap();
     run
-}
-
-fn assert_retry_requests(observed_requests: &Mutex<Vec<Vec<Message>>>) {
-    let requests = observed_requests.lock().unwrap();
-    assert!(requests[1].iter().any(|message| {
-        message.content().iter().any(|block| {
-            matches!(block, ContentBlock::Text { text } if text.contains("Summarize the supplied conversation"))
-        })
-    }));
-    assert!(
-        requests[2]
-            .iter()
-            .any(|message| message.covered_up_to().is_some())
-    );
 }
 
 fn assert_public_compaction_requests(

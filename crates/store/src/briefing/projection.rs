@@ -15,16 +15,13 @@ use crate::StoreError;
 
 #[allow(
     clippy::too_many_lines,
-    reason = "This projection keeps event selection and bounded payload decoding together for one briefing snapshot."
+    reason = "This projection folds the events used to build one briefing snapshot in cursor order."
 )]
 pub(super) struct BriefingProjection {
     start: EventCursor,
     blocked: BTreeMap<(TaskId, hull_core::QueueItemId), Candidate>,
     decisions: BTreeMap<DecisionId, Candidate>,
     terminal: BTreeMap<EventCursor, Candidate>,
-    task_titles: BTreeMap<TaskId, String>,
-    work_intents: BTreeMap<TaskId, String>,
-    work_outcomes: BTreeMap<(TaskId, hull_core::QueueItemId), String>,
 }
 
 impl BriefingProjection {
@@ -34,9 +31,6 @@ impl BriefingProjection {
             blocked: BTreeMap::new(),
             decisions: BTreeMap::new(),
             terminal: BTreeMap::new(),
-            task_titles: BTreeMap::new(),
-            work_intents: BTreeMap::new(),
-            work_outcomes: BTreeMap::new(),
         }
     }
 
@@ -56,18 +50,6 @@ impl BriefingProjection {
         let event_cursor = envelope.cursor;
         let event = envelope.event.clone();
         match &event {
-            DomainEvent::TaskCreated { task, title } => {
-                self.task_titles.insert(*task, briefing_text(title));
-            }
-            DomainEvent::WorkIntentRecorded { task, outcome, .. } => {
-                self.work_intents.insert(*task, briefing_text(outcome));
-            }
-            DomainEvent::WorkOutcomeDeclared {
-                task, item, result, ..
-            } => {
-                self.work_outcomes
-                    .insert((*task, *item), briefing_text(result));
-            }
             DomainEvent::QueueItemClosed {
                 task,
                 item: queue_item,
@@ -76,6 +58,8 @@ impl BriefingProjection {
             } => {
                 let refs =
                     load_work_evidence(transaction, project, *task, *queue_item, envelope.cursor)?;
+                let (title, intent, outcome) =
+                    work_briefing_context(transaction, project, *task, *queue_item)?;
                 let mut item = candidate(
                     envelope,
                     BriefingKind::WorkCompleted,
@@ -84,9 +68,9 @@ impl BriefingProjection {
                     None,
                     refs,
                 );
-                item.summary = self.task_titles.get(task).cloned();
-                item.detail = self.work_outcomes.remove(&(*task, *queue_item));
-                item.reason = self.work_intents.get(task).cloned();
+                item.summary = title.as_deref().map(briefing_text);
+                item.detail = outcome.as_deref().map(briefing_text);
+                item.reason = intent.as_deref().map(briefing_text);
                 self.push_terminal(item);
                 self.blocked.remove(&(*task, *queue_item));
             }
@@ -103,7 +87,9 @@ impl BriefingProjection {
                     None,
                     Vec::new(),
                 );
-                blocked.summary = self.task_titles.get(task).cloned();
+                blocked.summary = task_title(transaction, project, *task)?
+                    .as_deref()
+                    .map(briefing_text);
                 blocked.reason = Some(briefing_text(reason));
                 self.blocked.insert((*task, *item), blocked);
             }
@@ -188,8 +174,11 @@ impl BriefingProjection {
                     .optional()?;
                 let task_id = task.as_deref().map(parse_task).transpose()?;
                 let summary = task_id
-                    .as_ref()
-                    .and_then(|task| self.task_titles.get(task).cloned());
+                    .map(|task| task_title(transaction, project, task))
+                    .transpose()?
+                    .flatten()
+                    .as_deref()
+                    .map(briefing_text);
                 let mut activity = candidate(envelope, kind, task_id, None, Some(*run), Vec::new());
                 activity.summary = summary;
                 self.push_terminal(activity);
@@ -207,7 +196,7 @@ impl BriefingProjection {
                 .chain(self.decisions.into_values())
                 .map(|candidate| (candidate.envelope.cursor, candidate)),
         );
-        candidates.into_values().collect()
+        candidates.into_values().rev().collect()
     }
 
     fn push_terminal(&mut self, candidate: Candidate) {
@@ -218,6 +207,44 @@ impl BriefingProjection {
         self.terminal.insert(cursor, candidate);
     }
 }
+
+fn task_title(
+    transaction: &rusqlite::Transaction<'_>,
+    project: hull_core::ProjectId,
+    task: TaskId,
+) -> Result<Option<String>, StoreError> {
+    transaction
+        .query_row(
+            "SELECT title FROM tasks WHERE id=?1 AND project_id=?2",
+            params![task.to_string(), project.to_string()],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(StoreError::from)
+}
+
+fn work_briefing_context(
+    transaction: &rusqlite::Transaction<'_>,
+    project: hull_core::ProjectId,
+    task: TaskId,
+    item: hull_core::QueueItemId,
+) -> Result<WorkBriefingContext, StoreError> {
+    transaction
+        .query_row(
+            "SELECT t.title,i.outcome,o.result
+             FROM tasks t
+             LEFT JOIN work_intents i ON i.task_id=t.id
+             LEFT JOIN work_outcomes o ON o.task_id=t.id AND o.source_item_id=?2
+             WHERE t.id=?1 AND t.project_id=?3",
+            params![task.to_string(), item.to_string(), project.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()
+        .map(Option::unwrap_or_default)
+        .map_err(StoreError::from)
+}
+
+type WorkBriefingContext = (Option<String>, Option<String>, Option<String>);
 
 fn answer_detail(
     snapshot: &hull_core::DecisionSnapshot,
@@ -265,7 +292,6 @@ pub(super) fn attach_tool_activity(
     start: EventCursor,
     high_water: EventCursor,
     candidates: &mut [Candidate],
-    incomplete: Option<&super::BriefingIncomplete>,
 ) -> Result<(), StoreError> {
     let runs: BTreeSet<_> = candidates
         .iter()
@@ -277,29 +303,13 @@ pub(super) fn attach_tool_activity(
     let mut activity: BTreeMap<RunId, BTreeMap<(ToolActivityCategory, ToolActivityOutcome), u32>> =
         runs.iter().map(|run| (*run, BTreeMap::new())).collect();
     let start = super::to_i64(start)?;
-    let max_payload = i64::try_from(super::MAX_EVENT_PAYLOAD_BYTES)
-        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
 
     for project in projects {
-        let project_high_water = match incomplete {
-            Some(incomplete) if incomplete.blocked_project == *project => {
-                incomplete.blocker_project_scanned_through
-            }
-            Some(incomplete) if incomplete.fully_scanned_projects.contains(project) => {
-                Some(high_water)
-            }
-            Some(_) => None,
-            None => Some(high_water),
-        };
-        let Some(project_high_water) = project_high_water else {
-            continue;
-        };
         scan_project_activity(
             transaction,
             *project,
             start,
-            project_high_water,
-            max_payload,
+            high_water,
             &runs,
             &mut activity,
         )?;
@@ -325,33 +335,19 @@ fn scan_project_activity(
     project: hull_core::ProjectId,
     start: i64,
     project_high_water: EventCursor,
-    max_payload: i64,
     runs: &BTreeSet<RunId>,
     activity: &mut BTreeMap<RunId, BTreeMap<(ToolActivityCategory, ToolActivityOutcome), u32>>,
 ) -> Result<(), StoreError> {
     let project_high_water = super::to_i64(project_high_water)?;
     let mut statement = transaction.prepare(
-        "SELECT cursor,CASE WHEN length(CAST(payload AS BLOB))<=?4 THEN payload END,length(CAST(payload AS BLOB)) FROM events WHERE project_id=?1 AND cursor>?2 AND cursor<=?3 ORDER BY cursor ASC",
+        "SELECT cursor,payload FROM events WHERE project_id=?1 AND cursor>?2 AND cursor<=?3 ORDER BY cursor ASC",
     )?;
     let rows = statement.query_map(
-        params![project.to_string(), start, project_high_water, max_payload],
-        |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, Option<String>>(1)?,
-                row.get::<_, i64>(2)?,
-            ))
-        },
+        params![project.to_string(), start, project_high_water],
+        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
     )?;
     for row in rows {
-        let (stored_cursor, payload, payload_bytes) = row?;
-        if usize::try_from(payload_bytes)
-            .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?
-            > super::MAX_EVENT_PAYLOAD_BYTES
-        {
-            return Err(StoreError::LimitExceeded);
-        }
-        let payload = payload.ok_or(StoreError::LimitExceeded)?;
+        let (stored_cursor, payload) = row?;
         let envelope: EventEnvelope = serde_json::from_str(&payload)
             .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
         if u64::try_from(stored_cursor)

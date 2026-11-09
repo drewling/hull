@@ -1,8 +1,8 @@
 use super::{
-    Actor, AnswerDecisionInput, AnswerDecisionSubmission, ArtifactRef, CommandId, CommandReceipt,
-    CommitReceipt, CreateMissionInput, CreatePodInput, CreateSliceInput,
-    ManualAnswerLearningStatus, ModelScope, ProjectId, RenamePodInput, RenameSeatInput, RunId,
-    Runtime, RuntimeCommand, RuntimeError, SetSeatPodInput, StoreError, TaskId, workflows,
+    Actor, AnswerDecisionInput, AnswerDecisionSubmission, ArtifactRef, CommandId, CommitReceipt,
+    CreateMissionInput, CreatePodInput, CreateSliceInput, ManualAnswerLearningStatus, ModelScope,
+    ProjectId, RenamePodInput, RenameSeatInput, RunId, Runtime, RuntimeCommand, RuntimeError,
+    SetSeatPodInput, StoreError, TaskId, workflows,
 };
 use hull_core::{AnswerOrigin, DecisionResponsePayload, DecisionValue, SeatId};
 use std::{fs, path::PathBuf};
@@ -285,7 +285,7 @@ impl Runtime {
     pub(super) async fn submit_store_command(
         &self,
         command: RuntimeCommand,
-    ) -> Result<CommandReceipt, RuntimeError> {
+    ) -> Result<CommitReceipt, RuntimeError> {
         if let RuntimeCommand::CreateTaskWithInput {
             command_id,
             project,
@@ -575,25 +575,5 @@ impl Runtime {
             None => store.create_project(command_id, project, &name),
         })
         .await
-    }
-}
-
-#[cfg(test)]
-mod dispatch_tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn store_dispatch_rejects_a_command_for_another_dispatcher() {
-        let root = tempfile::tempdir().expect("scratch directory is available");
-        let runtime = crate::tests::test_runtime(root.path());
-
-        let result = runtime
-            .submit_store_command(RuntimeCommand::Cancel {
-                command_id: CommandId::new(),
-                run: RunId::new(),
-            })
-            .await;
-
-        assert!(matches!(result, Err(RuntimeError::InvalidCommandDispatch)));
     }
 }

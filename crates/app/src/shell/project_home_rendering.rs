@@ -6,7 +6,6 @@ use gpui_component::FocusableExt;
 pub(super) struct ProjectHomeViewInput<'a> {
     pub(super) model: Option<&'a ProjectHomeModel>,
     pub(super) fallback_project_name: Option<&'a str>,
-    pub(super) sidebar_has_needs_you_rows: bool,
     pub(super) project_id: Option<ProjectId>,
 }
 
@@ -21,7 +20,6 @@ pub(super) fn project_home_view(
     let ProjectHomeViewInput {
         model,
         fallback_project_name,
-        sidebar_has_needs_you_rows,
         project_id,
     } = *input;
     let project_name = model
@@ -50,14 +48,7 @@ pub(super) fn project_home_view(
             project_home_title_focus,
         ));
     if let Some(model) = model {
-        content = content.child(project_home_sections(
-            model,
-            sidebar_has_needs_you_rows,
-            theme,
-            shell,
-            window,
-            cx,
-        ));
+        content = content.child(project_home_sections(model, theme, shell, window, cx));
     } else {
         content = content
             .child(super::widgets::loading_section_placeholder(
@@ -502,14 +493,6 @@ fn seat_state_summary(
         })
 }
 
-fn should_show_needs_you_empty_state(visible_row_count: usize, has_more: bool) -> bool {
-    visible_row_count == 0 && has_more
-}
-
-fn should_show_needs_you_page_rows(visible_row_count: usize, sidebar_rows_visible: bool) -> bool {
-    visible_row_count > 0 && !sidebar_rows_visible
-}
-
 fn needs_you_heading(visible_count: usize, total_count: usize, expanded: bool) -> String {
     if !expanded && visible_count < total_count {
         format!("Needs you · {visible_count} of {total_count}")
@@ -552,7 +535,6 @@ fn needs_you_toggle_label(
 )]
 fn project_home_sections(
     model: &ProjectHomeModel,
-    sidebar_has_needs_you_rows: bool,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
     window: &mut Window,
@@ -606,7 +588,7 @@ fn project_home_sections(
             .copied()
             .collect();
         let has_more = needs_you.next.is_some();
-        if should_show_needs_you_empty_state(all_visible_rows.len(), has_more) {
+        if all_visible_rows.is_empty() && has_more {
             let weak = shell.clone();
             let empty = div()
                 .flex()
@@ -631,10 +613,7 @@ fn project_home_sections(
                 project_home_raised_group(empty, theme),
                 theme,
             ));
-        } else if should_show_needs_you_page_rows(
-            visible_rows.len(),
-            model.sidebar_needs_you_expanded && sidebar_has_needs_you_rows,
-        ) {
+        } else if !visible_rows.is_empty() {
             let mut rows = div().flex().flex_col().w_full();
             for (index, row) in visible_rows.iter().enumerate() {
                 let title = row.decision.request.question.clone();
@@ -976,103 +955,4 @@ fn project_cost_label_for(cost: &ProjectCostSummary, no_active_work: bool) -> St
         ""
     };
     format!("{prefix}{}", totals.join(" · "))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{
-        AppSeatStatus, ProjectCostCoverage, ProjectCostSummary, needs_you_heading,
-        needs_you_heading_for_page, needs_you_toggle_label, project_cost_label_for,
-        seat_state_counts, should_show_needs_you_empty_state, should_show_needs_you_page_rows,
-    };
-
-    #[test]
-    fn unpriced_project_usage_is_not_shown_as_zero_cost() {
-        let cost = ProjectCostSummary {
-            coverage: ProjectCostCoverage::Partial,
-            amounts: Vec::new(),
-        };
-
-        assert_eq!(project_cost_label_for(&cost, true), "Cost unknown");
-    }
-
-    #[test]
-    fn complete_project_cost_without_amounts_is_zero() {
-        let cost = ProjectCostSummary {
-            coverage: ProjectCostCoverage::Complete,
-            amounts: Vec::new(),
-        };
-
-        assert_eq!(project_cost_label_for(&cost, false), "Cost $0.00");
-        assert_eq!(project_cost_label_for(&cost, true), "No cost yet");
-    }
-
-    #[test]
-    fn needs_you_empty_state_requires_an_additional_page() {
-        assert!(!should_show_needs_you_empty_state(0, false));
-        assert!(should_show_needs_you_empty_state(0, true));
-        assert!(!should_show_needs_you_empty_state(1, true));
-    }
-
-    #[test]
-    fn project_home_questions_remain_visible_when_sidebar_rows_are_absent() {
-        assert!(should_show_needs_you_page_rows(1, false));
-        assert!(!should_show_needs_you_page_rows(1, true));
-        assert!(!should_show_needs_you_page_rows(0, false));
-    }
-
-    #[test]
-    fn needs_you_heading_shows_visible_preview_and_exact_total() {
-        assert_eq!(needs_you_heading(5, 12, false), "Needs you · 5 of 12");
-        assert_eq!(needs_you_heading(12, 12, true), "Needs you · 12");
-    }
-
-    #[test]
-    fn paginated_needs_you_expands_loaded_rows_without_inventing_a_total() {
-        assert_eq!(
-            needs_you_heading_for_page(5, None, false),
-            "Needs you · 5 shown"
-        );
-        assert_eq!(
-            needs_you_toggle_label(None, 9, false).as_deref(),
-            Some("Show all loaded")
-        );
-        assert_eq!(
-            needs_you_heading_for_page(9, None, true),
-            "Needs you · 9 shown"
-        );
-        assert_eq!(
-            needs_you_toggle_label(None, 9, true).as_deref(),
-            Some("Show fewer")
-        );
-        assert_eq!(needs_you_toggle_label(None, 5, false), None);
-    }
-
-    #[test]
-    fn fully_loaded_needs_you_keeps_exact_count_controls() {
-        assert_eq!(
-            needs_you_heading_for_page(5, Some(12), false),
-            "Needs you · 5 of 12"
-        );
-        assert_eq!(
-            needs_you_toggle_label(Some(12), 12, false).as_deref(),
-            Some("Show all 12")
-        );
-        assert_eq!(needs_you_toggle_label(Some(5), 5, false), None);
-    }
-
-    #[test]
-    fn project_seat_summary_counts_unconfirmed_remainder_without_calling_it_idle() {
-        assert_eq!(
-            seat_state_counts([
-                AppSeatStatus::Running,
-                AppSeatStatus::Idle,
-                AppSeatStatus::Unknown,
-                AppSeatStatus::Waiting,
-            ]),
-            Some((1, 1, 2))
-        );
-        assert_eq!(seat_state_counts([]), Some((0, 0, 0)));
-        assert_eq!(seat_state_counts([AppSeatStatus::Unknown]), None);
-    }
 }

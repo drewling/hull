@@ -1,6 +1,6 @@
 # Sidebar
 
-User job: "Go to any project and see what needs me." The sidebar is a standard collapsible tree: project, then Needs you, Missions with their slices, and a Seats roster. When multiple pods exist, group seats under their actual pod names and show an explicit Ungrouped group for seats without a pod. With one pod or none, show a flat Seats roster. Pods are roster groups, not a separate navigation level.
+User job: "Go to any project and see what needs me." The sidebar is a standard collapsible tree: project, Missions with their slices, and a Seats roster. There is no Needs you child list. Inbox owns question lists and detail; Project Home keeps its Needs you list. Each project row retains one rolled-up open-question count. Missions, slices, pods and seats have no waiting-count badges. When multiple pods exist, group seats under their actual pod names and show an explicit Ungrouped group for seats without a pod. With one pod or none, show a flat Seats roster. Pods are roster groups, not a separate navigation level.
 
 ## Display only
 
@@ -16,14 +16,12 @@ Project is a folder or workspace. A mission has slices. A pod is a group of seat
 Inbox                                11
 PROJECTS
 v Hull                                4
-    Needs you                         4      (only when non-zero)
   v Missions
-    v hull-v1                         1
+    v hull-v1
         04 UI and seat view
-        12 Harness completeness       1
   Seats
     PLATFORM
-      Fix sidebar focus ...  Builder
+      Fix sidebar focus ...  Builder  [dot if working]
     REVIEW
       Review #580            Reviewer
     UNGROUPED
@@ -33,32 +31,23 @@ Routines
 What Hull has learned
 ```
 
-1. **Project** (level 1). Chevron, folder icon, name, then its needs-you count on the right. Its `...` menu stays as is.
-2. **Needs you** (level 2), first under the project, shown only when the count is above zero. It lists up to five open questions, each a full-row button (who asks and waiting time) that opens that question in the Inbox. When more exist than the five shown, a muted "N more in Inbox" row follows, full-row hover and focus, and opens the Inbox filtered to the project. N appears only when every question is loaded. When more pages exist the row reads "More in Inbox" with no number, and the heading shows no count.
-3. **Missions** (level 2 group). One row per mission: chevron, name and its rolled-up count. Expanded, it lists its slices (level 3) in order, each with its own count. Enter on a mission or slice opens it in the main area. Ad-hoc work does not appear here. It shows on project home under Active work.
-4. **Seats** (level 2 group). Rows show current task first, role muted, and status dot on the left. If there are multiple pods, group seats under their actual pod names and include an **Ungrouped** group for seats whose pod assignment is absent. These groups are within Seats, not a separate Pods navigation level. If there is one pod or none, list seats flat under Seats.
-5. **Small setups stay flat.** With one pod or no pods, do not add pod headings. When a project has no missions, skip the Missions group.
-
-### Question rows under Needs you
-
-When Needs you is expanded it lists the open questions, newest first, with a "N more in Inbox" row after the first few.
-
-- **Title.** Same size and weight as a seat name in the same sidebar. Never smaller, so a question reads at least as strongly as the seat that asked it.
-- **Who asks.** A second line under the title in `META_SIZE`, `text_muted`: "{Seat name} asks". One line, truncated with an ellipsis. The row uses `SIDEBAR_DETAIL_ROW_HEIGHT`, like a seat row with a second line. If the asker is unknown, show no second line and keep the row at `SEAT_ROW_HEIGHT`. Never write "Unknown".
-- **Count.** Only the row that owns the question shows the `status_waiting` count.
-- **States.** Hover fills the full row, selected and pressed as other rows, and a visible keyboard focus ring on question rows and the "more" row. Enter opens that question in the Inbox. The "more" row opens the Inbox filtered to the project.
+1. **Project** (level 1). Chevron, folder icon, name, then its rolled-up open-question count on the right. Its `...` menu stays as is.
+2. **Missions** (level 2 group). One row per mission: chevron and name. Expanded, it lists its slices (level 3) in order, with no waiting-count badges. Enter on a mission or slice opens it in the main area. Ad-hoc work does not appear here. It shows on project home under Active work.
+3. **Seats** (level 2 group). Rows show current task first and role muted. Show a status dot only when Runtime confirms that the seat is working; show no dot for idle, unknown, unconfirmed or other non-working statuses. If there are multiple pods, group seats under their actual pod names and include an **Ungrouped** group for seats whose pod assignment is absent. These groups are within Seats, not a separate Pods navigation level. If there is one pod or none, list seats flat under Seats. No seat or pod group has a waiting-count badge.
+4. **Small setups stay flat.** With one pod or no pods, do not add pod headings. When a project has no missions, skip the Missions group.
 
 ## Counts
 
-Each row's count is the sum of the open questions at or below it, so a collapsed row still tells you something needs you. The project and its Needs you row show the project total. A mission, slice, pod group, or Ungrouped group shows only the questions raised by its own work or seats, so those can add up to less than the project total. Zero shows nothing. Counts use `META_SIZE`, `text_muted`, and turn `status_waiting` only on the row that owns the question. An unknown count shows nothing, never 0.
+The Inbox entry shows the global open-question count. Each project row shows one rolled-up count for its open questions. No other sidebar row has a waiting-count badge. Zero shows nothing. Counts use `META_SIZE` and `text_muted`; an unknown count shows nothing, never 0.
 
 ## Rows and indent
 
 - Single-line rows use `SEAT_ROW_HEIGHT`, truncated with an ellipsis. Rows with a second line use `SIDEBAR_DETAIL_ROW_HEIGHT`. Seat rows always have two lines: the current task, or "No current task", followed by the seat name in `META_SIZE` and `text_muted`.
+- A seat's status dot appears only for a confirmed working state. Idle, unknown, stale or otherwise unconfirmed status has no dot.
 - Indent one `spacing::MD` (16 px) per level. The chevron sits in a fixed 16 px slot so names line up at each level whether or not the row has children.
 - Chevron: `ChevronRight` closed, `ChevronDown` open, `text_faint`, rotating with the short theme transition. Group rows ("Missions", "Seats", and pod names when multiple pods exist) use `LABEL_SIZE` muted with no icon.
 - Hover, selected and focus fill the full width with square corners, from `theme.rs`, same as every row today.
-- Expanded state is remembered per project and per node across launches. Default: the current project open, Missions and Seats open, each mission and pod group closed unless it holds the selected item or has a count.
+- Expanded state is remembered per project and per node across launches. Default: the current project open, Missions and Seats open, each mission and pod group closed unless it holds the selected item.
 
 ## Keyboard (tree pattern)
 
@@ -90,11 +79,11 @@ Sources: the left rails in [unify-agent-home](../references/unify-agent-home.jpg
 ## Data today
 
 - Runtime roster data now projects pod names and seat pod IDs. Group by returned pod names only when multiple pods exist; show unassigned seats under Ungrouped and never expose raw pod IDs. With one or no pods, keep seats flat.
-- Runtime projects missions and slices. Render the returned tree and statuses only; do not infer missing ancestry or state.
+- Runtime projects missions and slices. Render the returned tree and confirmed working status only; do not infer missing ancestry or state. Only confirmed working seats get a status dot.
 - Keep loading, error, empty and keyboard states honest. If roster membership is unresolved, do not guess a pod assignment.
 
 ## Polish picks from Tayo's Agents layout reference (2026-11-07)
 
 Reference: [image](../references/tayo-agents-page-grid.png).
 
-Inspiration only. Kept: small muted section labels already used for Needs you, Missions and Seats. Not adopted: a "+" on every section label (New work is the one create action), a tab title row, sort and filter toolbar, and a card grid. A card grid with avatar, one-line description and a time, owner and tag footer is the model to try if Seats ever need a grid view, but Project home stays as decided (option B) and no grid is planned.
+Inspiration only. Kept: small muted section labels for Missions and Seats. Not adopted: a "+" on every section label (New work is the one create action), a tab title row, sort and filter toolbar, and a card grid. A card grid with avatar, one-line description and a time, owner and tag footer is the model to try if Seats ever need a grid view, but Project home stays as decided (option B) and no grid is planned.

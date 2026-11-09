@@ -12,14 +12,14 @@ Synchronous SQLite authority for operational state. Start at [src/lib.rs](src/li
 | Transcript artifact commits and sequence queries | [transcript.rs](src/transcript.rs) |
 | Lifecycle and roster | [lifecycle.rs](src/lifecycle.rs), [seat_view.rs](src/seat_view.rs) |
 | Atomic project-file writes, mutation snapshots and undo | [project_paths.rs](src/project_paths.rs), [project_mutation.rs](src/project_mutation.rs) |
-| Fresh Store schema and version guard | [current_schema.sql](src/current_schema.sql), initialized by [persistence.rs](src/persistence.rs), which rejects older nonzero schema versions |
+| Fresh Store schema and version guard | [current_schema.sql](src/current_schema.sql), initialized by [persistence.rs](src/persistence.rs). A mismatched, identifiable Hull database in its data directory is reset; an unrecognized database is rejected. There are no alpha migrations. |
 | Decisions, routines and todos | [decision.rs](src/decision.rs), [routine.rs](src/routine.rs), [todo.rs](src/todo.rs) |
 | Return briefing query and event projection | [briefing.rs](src/briefing.rs), [briefing/projection.rs](src/briefing/projection.rs) |
 | Immutable routine occurrence inputs and replay hashes | [routine/occurrence_input.rs](src/routine/occurrence_input.rs) |
 
 ## Mutation and recovery
 
-The target send contract persists accepted seat messages without per-message artifact files and serves user and agent sends through one Runtime path. A busy seat receives its message on the next turn. New held-delivery persistence and admission have been removed. Store human-control and seat-control machinery remains pending a separate cut. See [seat view integration](../../docs/architecture/seat-view-ui.md).
+The target send contract persists accepted seat messages without per-message artifact files and serves user and agent sends through one Runtime path. A busy seat receives its message on the next turn. New held-delivery persistence and admission have been removed. Store human-control and seat-control machinery remains pending a separate cut.
 
 State, matching events, command receipt and required wake intent commit together. Exact receipt replay precedes current-state checks. Changed command payloads conflict. Queue handoff closes the source as handed off, creates its linked successor and wake in the same transaction. A failed transaction leaves neither half accepted. Queue closure does not accept the task, and a later notification failure does not undo a committed handoff.
 
@@ -27,6 +27,6 @@ Recovery reads a coherent cursor with persisted runs, attempts and unsettled eff
 
 Transcript metadata is immutable by run and sequence: identical artifacts deduplicate, different artifacts conflict. Usage reports deduplicate by run, attempt and report key, upgrade monotonically, and retain pinned prices and explicit unknown cost. Consumers replace revisions rather than adding both reports as charges.
 
-The detailed filesystem and cursor rules live once in [durability-and-events.md](../../docs/architecture/durability-and-events.md). Never hold a SQLite transaction over network work. Staged installation deliberately keeps its owner check and checked filesystem dispatch inside one Immediate transaction to serialize Store mutations, then records settlement separately. That is not atomic commit across SQLite and the filesystem. Source signatures, not copied declarations in documentation, define command DTOs.
+Never hold a SQLite transaction over network work. Staged installation deliberately keeps its owner check and checked filesystem dispatch inside one Immediate transaction to serialize Store mutations, then records settlement separately. That is not atomic commit across SQLite and the filesystem. Source signatures, not copied declarations in documentation, define command DTOs.
 
 Store errors keep their stable public context while retaining typed causes from failed database decoding, validation, and bounded conversions. Consumers can classify source-wrapped errors by their original Store error kind without discarding the source. Mutex poisoning remains a safe `Poisoned` error; the synchronous facade does not unwrap locks on production paths.

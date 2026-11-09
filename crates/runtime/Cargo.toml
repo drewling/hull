@@ -19,7 +19,6 @@ bzip2.workspace = true
 chrono.workspace = true
 dotenvy.workspace = true
 futures-util.workspace = true
-getrandom.workspace = true
 globset.workspace = true
 grep-regex.workspace = true
 grep-searcher.workspace = true

@@ -339,7 +339,9 @@ pub(super) fn seat_row(
                                 .flex_none()
                                 .flex()
                                 .justify_center()
-                                .child(status_dot(status, theme)),
+                                .when(status == AppSeatStatus::Running, |slot| {
+                                    slot.child(status_dot(status, theme))
+                                }),
                         )
                         .child(
                             div()

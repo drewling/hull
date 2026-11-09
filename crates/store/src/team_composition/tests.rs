@@ -93,8 +93,7 @@ fn pod_membership_commands_persist_project_local_assignments() {
         name: "Core".to_owned(),
         actor: Actor::Seat(seat),
     };
-    let first_receipt = store.create_pod(create_first.clone()).unwrap();
-    assert!(first_receipt.first_cursor.is_some());
+    store.create_pod(create_first.clone()).unwrap();
     assert!(matches!(
         store.create_pod(create_first),
         Err(StoreError::PodAlreadyExists)
@@ -136,8 +135,7 @@ fn pod_membership_commands_persist_project_local_assignments() {
         pod: Some(first_pod),
         actor: Actor::Seat(seat),
     };
-    let assignment_receipt = store.set_seat_pod(assignment).unwrap();
-    assert!(assignment_receipt.first_cursor.is_some());
+    store.set_seat_pod(assignment).unwrap();
     let unchanged_assignment = store
         .set_seat_pod(SetSeatPodInput {
             command_id: CommandId::new(),
@@ -219,7 +217,7 @@ fn pod_membership_commands_persist_project_local_assignments() {
 #[test]
 #[allow(
     clippy::too_many_lines,
-    reason = "One Store lifecycle test protects rename atomicity, domain no-op receipts, project scope, and the emitted event contract."
+    reason = "One Store lifecycle test protects rename atomicity, domain no-op behavior, project scope, and the emitted event contract."
 )]
 fn pod_rename_is_project_scoped_and_domain_noop_safe() {
     let directory = tempfile::tempdir().unwrap();
@@ -239,16 +237,13 @@ fn pod_rename_is_project_scoped_and_domain_noop_safe() {
         name: "Platform".to_owned(),
         actor: Actor::Seat(seat),
     };
-    let receipt = store.rename_pod(rename.clone()).unwrap();
-    assert!(receipt.first_cursor.is_some());
-    assert_eq!(receipt.last_cursor, receipt.first_cursor);
-    let no_op = store
+    store.rename_pod(rename.clone()).unwrap();
+    store
         .rename_pod(RenamePodInput {
             command_id: CommandId::new(),
             ..rename.clone()
         })
         .unwrap();
-    assert!(no_op.first_cursor.is_none());
     assert!(matches!(
         store.rename_pod(RenamePodInput {
             command_id: CommandId::new(),
@@ -284,14 +279,12 @@ fn pod_rename_is_project_scoped_and_domain_noop_safe() {
         Err(StoreError::SeatNotFound)
     ));
 
-    let no_op = store
+    store
         .rename_pod(RenamePodInput {
             command_id: CommandId::new(),
             ..rename
         })
         .unwrap();
-    assert_eq!(no_op.first_cursor, None);
-    assert_eq!(no_op.last_cursor, None);
     let roster = store.project_roster(project, 10).unwrap();
     assert_eq!(
         roster
@@ -321,7 +314,6 @@ fn pod_rename_is_project_scoped_and_domain_noop_safe() {
     assert_eq!(rename_events.len(), 1);
     assert_eq!(rename_events[0].aggregate_version, 2);
     assert_eq!(rename_events[0].correlation, command_id);
-    assert_eq!(rename_events[0].cursor, receipt.first_cursor.unwrap());
     assert_eq!(rename_events[0].actor, Actor::Seat(seat));
     assert_eq!(
         rename_events[0]
@@ -362,15 +354,13 @@ fn seat_rename_is_project_scoped_and_domain_noop_safe() {
         actor: Actor::Seat(lead),
     };
 
-    let receipt = store.rename_seat(rename.clone()).unwrap();
-    assert!(receipt.first_cursor.is_some());
-    let no_op = store
+    store.rename_seat(rename.clone()).unwrap();
+    store
         .rename_seat(RenameSeatInput {
             command_id: CommandId::new(),
             ..rename.clone()
         })
         .unwrap();
-    assert!(no_op.first_cursor.is_none());
     assert!(matches!(
         store.rename_seat(RenameSeatInput {
             command_id: CommandId::new(),
@@ -408,11 +398,13 @@ fn seat_rename_is_project_scoped_and_domain_noop_safe() {
     let events = store
         .events_after(project, hull_core::EventCursor::ZERO, 20)
         .unwrap();
-    let renamed = events
+    let renamed: Vec<_> = events
         .events
         .iter()
-        .find(|event| matches!(&event.event, DomainEvent::SeatRenamed { seat, name } if *seat == lead && name == "Team Lead"))
-        .unwrap();
+        .filter(|event| matches!(&event.event, DomainEvent::SeatRenamed { seat, name } if *seat == lead && name == "Team Lead"))
+        .collect();
+    assert_eq!(renamed.len(), 1);
+    let renamed = renamed[0];
     assert_eq!(renamed.aggregate, AggregateId::Seat(lead));
     assert_eq!(renamed.aggregate_version, 2);
     assert_eq!(renamed.correlation, command_id);

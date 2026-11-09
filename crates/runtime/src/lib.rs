@@ -30,7 +30,6 @@ mod loop_stop;
 mod loop_stop_retry;
 pub use loop_stop_retry::{InterruptedRunDecisionLink, RetryStoppedDecision};
 mod manual_compaction;
-mod mcp_session_counts;
 mod message_helpers;
 mod portable_instruction_update;
 mod presence;
@@ -53,7 +52,6 @@ pub mod prompt_context;
 mod provider_connection;
 mod provider_error_class;
 mod provider_stream;
-mod provider_tool_call;
 mod provider_usage;
 mod route_access;
 mod routine_scheduler;
@@ -71,7 +69,6 @@ use message_helpers::{
 mod runtime_read;
 mod seat_credentials;
 pub mod seat_model;
-pub mod seat_usage;
 mod seat_view;
 mod seat_working_directory_tool;
 mod shell;
@@ -86,7 +83,6 @@ mod todo;
 mod todo_nudge;
 mod tool_activity;
 mod tool_dispatch;
-mod tool_failure_loop;
 mod tool_schema;
 mod transcript_artifacts;
 mod turn_loop;
@@ -106,11 +102,9 @@ pub use host_config::{
     host_tool_registrations, initialize_host_provider_routes, load_host_provider_routes,
     open_host_runtime, open_project_free_host_runtime,
 };
-pub use host_conversation::{
-    HostConversationStreamEvent, HostConversationStreamUpdate, HostConversationSubmission,
-};
+pub use host_conversation::{HostConversationStreamEvent, HostConversationStreamUpdate};
 pub use hull_core::{
-    AwayIntervalId, AwayPolicy, AwayPolicyRevision, BriefingPage, CommandId, EventCursor,
+    AwayBriefing, AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId, EventCursor,
     LearningControls, ModelScope, ModelStateRevision, PodId, PresenceMode, SeatModelRoute,
     SeatModelSelection, SeatModelSelectionOutcome, SeatModelTarget, SetPresenceInput, UserModelId,
     WorkExecutionInputPin, WorkExecutionInputV1,
@@ -140,9 +134,8 @@ pub use provider_connection::{
 };
 pub use provider_usage::{ProviderUsageSnapshot, ProviderUsageWindow};
 pub(crate) use provider_usage::{merge_usage, usage_counts_overflow};
-pub use routine_scheduler_task::SchedulerClock;
+pub(crate) use routine_scheduler_task::SchedulerClock;
 pub use routines::AuthoredRoutineInput;
-pub use routines::RoutineNextRunPreview;
 pub use runtime_command::RuntimeCommand;
 pub use runtime_error::{ContextSourceCause, RuntimeError};
 pub(crate) use runtime_lifecycle::RuntimeOperationGuard;
@@ -198,7 +191,6 @@ pub use hull_store::{
 };
 pub use lifecycle::{WakeBackoffPolicy, WakeRetryDecision, decide_wake_retry};
 pub use manual_compaction::CompactContextInput;
-pub use mcp_session_counts::{McpSessionCount, McpSessionId};
 pub use tools::{
     McpRegistrationError, McpServerRegistration, McpTransportConfig, NativeSearchContext,
     ProcessLimits, RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration,
@@ -216,19 +208,15 @@ use hull_core::{
     SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall, ToolCallId,
     ToolOutcome, ToolResult, UsageRecord, UsageRoute, UsageStatus, WakeId,
 };
-use hull_mcp::{McpError, McpSession, SessionKey};
+use hull_mcp::{McpError, McpSession};
 use hull_providers::{
     PRICE_CATALOG_REVISION, ProviderEffort, ProviderRateLimitWindow, calculate_usage_cost,
 };
 #[cfg(test)]
-use hull_store::{HumanControlLease, SeatLifecycleState};
+use hull_store::HumanControlLease;
 use hull_store::{SnapshotWithCursor, StartupSnapshot, WakeState, WakeStopReason};
-#[cfg(test)]
-use lifecycle::{IdleDecision, IdlePolicy};
 use project_mutation::ProjectMutationContext;
 use project_shell::project_shell_environment;
-#[cfg(test)]
-use project_shell::{project_shell_timeout_seconds, validate_project_shell_arguments};
 use skills::SkillRegistry;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -238,8 +226,6 @@ use std::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
-#[cfg(test)]
-use std::{ffi::OsString, fs};
 use tokio::sync::{Mutex as AsyncMutex, Notify, broadcast, oneshot};
 use tokio_util::sync::CancellationToken;
 use tools::ToolBackend;
@@ -263,8 +249,6 @@ mod fallback_shutdown_regression;
 
 const DEFAULT_STARTUP_RECOVERY_LIMIT: usize = 10_000;
 const MAX_PROJECT_FILE_BYTES: usize = 1_048_576;
-/// Stable public receipt returned by accepted commands.
-pub type CommandReceipt = CommitReceipt;
 
 /// Host-constructed read scope for local-user decision pages.
 ///
@@ -306,15 +290,6 @@ pub enum ShutdownMode {
     Drain,
 }
 
-/// Result of an orderly shutdown request.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct ShutdownReport {
-    /// Number of active runs for which cancellation was durably committed.
-    pub cancelled: usize,
-    /// Number of runs still active when a successful shutdown completed. Normally zero.
-    pub still_running: usize,
-}
-
 /// Replaceable, non-durable stream data. It is separate from the Store's `EventCursor` sequence.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProvisionalOutput {
@@ -349,7 +324,7 @@ struct ActiveRun {
     project: ProjectId,
     attempt: Option<AttemptId>,
     cancellation_committed: Arc<AtomicBool>,
-    cancellation_receipt: Arc<Mutex<Option<CommandReceipt>>>,
+    cancellation_receipt: Arc<Mutex<Option<CommitReceipt>>>,
     terminal_persisted: Arc<AtomicBool>,
     provider_stopped: Arc<AtomicBool>,
     provider_stopped_notify: Arc<Notify>,
@@ -361,12 +336,8 @@ struct ActiveRun {
 struct QueuedSeatMessage {
     input: DeliverSeatMessageInput,
     use_seat_model_selection: bool,
-    started: oneshot::Sender<Result<QueuedSeatMessageStart, RuntimeError>>,
+    started: oneshot::Sender<Result<RunAdmitted, RuntimeError>>,
     completion: oneshot::Sender<Result<(), RuntimeError>>,
-}
-
-pub enum QueuedSeatMessageStart {
-    Started(RunAdmitted),
 }
 
 struct QueuedSeatMessages {
@@ -454,7 +425,6 @@ struct RuntimeInner {
     project_write_admission_gates: AsyncMutex<HashMap<ProjectId, std::sync::Weak<AsyncMutex<()>>>>,
     project_file_reads: Mutex<project_edit::ReadLedger>,
     mcp_sessions: Vec<Arc<McpSession>>,
-    mcp_session_ids: Mutex<HashMap<SessionKey, mcp_session_counts::McpSessionId>>,
     store_workers: Arc<store_workers::StoreWorkerPool>,
     active: Mutex<HashMap<RunId, ActiveRun>>,
     queued_seat_messages: Mutex<HashMap<SeatControlKey, QueuedSeatMessages>>,
@@ -558,7 +528,6 @@ struct PreToolUseSpec<'a> {
     retry_state: &'a mut hook_runtime::PreToolUseRetryState,
 }
 
-#[derive(Clone)]
 struct UserModelRewriteDispatchPin {
     model: UserModelId,
     scope: hull_core::ModelScope,
@@ -808,42 +777,29 @@ impl Runtime {
         attempt: AttemptId,
         owner: SeatId,
     ) -> Result<(), RuntimeError> {
-        let mut attempt_was_persisted = false;
-        let cleanup_result = async {
-            let snapshot = self
-                .store_call(move |store| store.generation_retry_snapshot(project, run, attempt))
-                .await?;
-            let Some(run_record) = snapshot.run else {
-                return Ok(());
-            };
-            if let Some(attempt_record) = snapshot.requested_attempt {
-                attempt_was_persisted = true;
-                if attempt_record.state == AttemptState::Running {
-                    self.store_call(move |store| {
-                        store.transition_attempt(
-                            CommandId::new(),
-                            run,
-                            attempt,
-                            AttemptState::Failed,
-                            owner,
-                        )
-                    })
-                    .await?;
-                }
-            }
-            if run_record.state == RunState::Running {
-                self.store_call(move |store| {
-                    store.transition_run(CommandId::new(), run, RunState::Failed, owner)
-                })
-                .await?;
-            }
-            Ok::<(), RuntimeError>(())
-        }
-        .await;
-        cleanup_result?;
-        if !attempt_was_persisted {
+        let snapshot = self
+            .store_call(move |store| store.generation_retry_snapshot(project, run, attempt))
+            .await?;
+        let Some(run_record) = snapshot.run else {
+            return Ok(());
+        };
+        if let Some(attempt_record) = snapshot.requested_attempt
+            && attempt_record.state == AttemptState::Running
+        {
             self.store_call(move |store| {
-                store.validate_rejected_run_admission(project, run, attempt)
+                store.transition_attempt(
+                    CommandId::new(),
+                    run,
+                    attempt,
+                    AttemptState::Failed,
+                    owner,
+                )
+            })
+            .await?;
+        }
+        if run_record.state == RunState::Running {
+            self.store_call(move |store| {
+                store.transition_run(CommandId::new(), run, RunState::Failed, owner)
             })
             .await?;
         }
@@ -885,6 +841,3 @@ impl Runtime {
 }
 
 pub(crate) use transcript_artifacts::write_artifact;
-
-#[cfg(test)]
-mod tests;

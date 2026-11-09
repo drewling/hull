@@ -31,13 +31,14 @@ pub struct CreateHostDelegatedProjectLeadWorkInput {
 impl Store {
     /// Creates user-attributed lead work only from its matching pending host turn.
     ///
-    /// The pending turn text, unique literal active-project-name match, project lead, and
-    /// lead membership are rechecked atomically with the task, pinned input, receipt, events, and
-    /// wake intent. No seat or project identity supplied by a model is trusted.
+    /// The pending turn text, selected active project, project lead, and lead membership are
+    /// rechecked atomically with the task, pinned input, receipt, events, and wake intent. No seat
+    /// or project identity supplied by a model is trusted without resolving it to current Store
+    /// state.
     ///
     /// # Errors
-    /// Returns an error for a missing, altered, or settled source turn, an ambiguous/stale project
-    /// name, unavailable lead, invalid scope/input, or persistence failure.
+    /// Returns an error for a missing, altered, or settled source turn, a stale project, unavailable
+    /// lead, invalid scope/input, or persistence failure.
     pub fn create_host_project_lead_work(
         &self,
         input: &CreateHostDelegatedProjectLeadWorkInput,
@@ -74,12 +75,7 @@ impl Store {
                 return Err(StoreError::InvalidTransition);
             }
 
-            validate_unique_active_project_match(
-                &transaction,
-                &input.source_user_text,
-                work.scope.project(),
-                &input.project_name,
-            )?;
+            validate_active_project_name(&transaction, work.scope.project(), &input.project_name)?;
             validate_scope_parents(&transaction, &work.scope)?;
             if !project_lead::lead_matches(&transaction, work.scope.project(), work.owner)? {
                 return Err(StoreError::ProjectLeadUnavailable);
@@ -150,57 +146,22 @@ impl Store {
     }
 }
 
-fn validate_unique_active_project_match(
+fn validate_active_project_name(
     transaction: &Transaction<'_>,
-    source_user_text: &str,
     expected_project: ProjectId,
     expected_name: &str,
 ) -> Result<(), StoreError> {
-    let mut statement = transaction
-        .prepare("SELECT id,name FROM projects WHERE archived_at IS NULL ORDER BY id")?;
-    let mut rows = statement.query([])?;
-    let mut match_found: Option<(String, String)> = None;
-    while let Some(row) = rows.next()? {
-        let id: String = row.get(0)?;
-        let name: String = row.get(1)?;
-        if literal_project_name_match(source_user_text, &name) {
-            if match_found.is_some() {
-                return Err(StoreError::InvalidWorkExecutionInput);
-            }
-            match_found = Some((id, name));
-        }
-    }
-    let Some((id, name)) = match_found else {
-        return Err(StoreError::InvalidWorkExecutionInput);
-    };
-    if id != expected_project.to_string() || name != expected_name {
+    let name: Option<String> = transaction
+        .query_row(
+            "SELECT name FROM projects WHERE id=?1 AND archived_at IS NULL",
+            [expected_project.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if name.as_deref() != Some(expected_name) {
         return Err(StoreError::InvalidWorkExecutionInput);
     }
     Ok(())
-}
-
-/// Returns whether `name` appears as a complete project-name token in `text`.
-#[must_use]
-pub fn literal_project_name_match(text: &str, name: &str) -> bool {
-    if name.is_empty() {
-        return false;
-    }
-    text.match_indices(name).any(|(start, matched)| {
-        let end = start + matched.len();
-        let left_is_boundary = text[..start]
-            .chars()
-            .next_back()
-            .is_none_or(|character| !is_name_character(character));
-        let right_is_boundary = text[end..]
-            .chars()
-            .next()
-            .is_none_or(|character| !is_name_character(character));
-        left_is_boundary && right_is_boundary
-    })
-}
-
-fn is_name_character(character: char) -> bool {
-    character.is_alphanumeric() || character == '_'
 }
 
 fn insert_lead_work_rows(
@@ -399,15 +360,14 @@ mod tests {
             owner: lead,
             wake: hull_core::WakeId::new(),
         };
-        let receipt = store.create_project_lead_work(&input).unwrap();
-        assert_eq!(receipt.task, Some(task));
-        assert_eq!(receipt.queue_item, Some(first_obligation));
+        store.create_project_lead_work(&input).unwrap();
         let wakes = store.pending_wakes(project).unwrap();
         assert_eq!(wakes.len(), 1);
         assert_eq!(wakes[0].id, input.wake);
         assert_eq!(wakes[0].task, task);
         assert_eq!(wakes[0].target, worker);
         let snapshot = store.work_snapshot(project, task, 8).unwrap();
+        assert_eq!(snapshot.obligations[0].id, first_obligation);
         assert_eq!(snapshot.obligations[0].owner, worker);
         assert_eq!(snapshot.execution_input.as_ref().unwrap().revision, 1);
         store
@@ -441,7 +401,7 @@ mod tests {
         let other_project = ProjectId::new();
         let lead = SeatId::new();
         let other_lead = SeatId::new();
-        let source_text = "Please delegate a release review to Atlas Project.";
+        let source_text = "Please ask the project lead to review release readiness.";
         let command_id = CommandId::new();
         store
             .create_project(CommandId::new(), project, "Atlas Project")
@@ -512,9 +472,10 @@ mod tests {
         ));
         assert_eq!(store.pending_wakes(project).unwrap().len(), 0);
 
-        let receipt = store.create_host_project_lead_work(&input).unwrap();
-        assert_eq!(receipt.task, Some(task));
-        assert_eq!(receipt.queue_item, Some(first_obligation));
+        store.create_host_project_lead_work(&input).unwrap();
+        let snapshot = store.work_snapshot(project, task, 8).unwrap();
+        assert_eq!(snapshot.obligations[0].id, first_obligation);
+        assert_eq!(snapshot.obligations[0].owner, lead);
         assert_eq!(store.pending_wakes(project).unwrap()[0].target, lead);
         let events = store
             .events_after(project, hull_core::EventCursor::ZERO, 32)
@@ -531,33 +492,8 @@ mod tests {
                 .all(|event| event.actor == hull_core::Actor::User)
         );
 
-        let overlapping_project = ProjectId::new();
         store
-            .create_project(CommandId::new(), overlapping_project, "Atlas")
-            .unwrap();
-        let ambiguous_command = CommandId::new();
-        store
-            .begin_host_conversation_turn(ambiguous_command, source_text)
-            .unwrap();
-        let mut ambiguous_input = input.clone();
-        ambiguous_input.work.command_id = ambiguous_command;
-        ambiguous_input.work.task = TaskId::new();
-        ambiguous_input.work.first_obligation = hull_core::QueueItemId::new();
-        ambiguous_input.execution_input.path = ProjectRelativePath::new(format!(
-            "{project}/work-execution-inputs/{}/ambiguous.json",
-            ambiguous_input.work.task
-        ))
-        .unwrap();
-        ambiguous_input.execution_input.content_hash = ContentHash::sha256(b"ambiguous input");
-        ambiguous_input.wake = hull_core::WakeId::new();
-        assert!(matches!(
-            store.create_host_project_lead_work(&ambiguous_input),
-            Err(StoreError::InvalidWorkExecutionInput)
-        ));
-        assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
-
-        store
-            .complete_host_conversation_turn(command_id, "Recorded for Atlas Project.")
+            .complete_host_conversation_turn(command_id, "Recorded for the project lead.")
             .unwrap();
         assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
     }

@@ -1,5 +1,5 @@
 use super::{
-    AuthError, CredentialSource, OpenAiSiwcSessionManager,
+    AuthError, CredentialSource, OpenAiSiwcSessionManager, Secret,
     shared::{tool_result_text, wire_tool_name, wire_tool_names},
 };
 use crate::{
@@ -33,6 +33,32 @@ pub struct OpenAiAdapter {
 pub(super) enum OpenAiCredentials {
     ApiKey(Arc<dyn CredentialSource>),
     Siwc(Arc<OpenAiSiwcSessionManager>),
+}
+
+impl OpenAiCredentials {
+    async fn resolve_access_token(
+        &self,
+        credential_ref: &crate::CredentialRef,
+    ) -> Result<Secret, ProviderError> {
+        match self {
+            Self::ApiKey(source) => source
+                .resolve(credential_ref)
+                .map_err(AuthError::into_provider_error),
+            Self::Siwc(sessions) => {
+                sessions
+                    .valid_access_token(credential_ref)
+                    .await
+                    .map_err(|source| {
+                        let class = if source.is_keychain_denied() {
+                            ProviderErrorClass::KeychainAccessDenied
+                        } else {
+                            ProviderErrorClass::Authentication
+                        };
+                        ProviderError::with_source(class, source)
+                    })
+            }
+        }
+    }
 }
 
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -186,22 +212,7 @@ impl Provider for OpenAiAdapter {
                 .credential
                 .as_ref()
                 .ok_or(ProviderError::Authentication)?;
-            let secret = match credentials {
-                OpenAiCredentials::ApiKey(source) => source
-                    .resolve(credential_ref)
-                    .map_err(AuthError::into_provider_error)?,
-                OpenAiCredentials::Siwc(sessions) => sessions
-                    .valid_access_token(credential_ref)
-                    .await
-                    .map_err(|source| {
-                        let class = if source.is_keychain_denied() {
-                            ProviderErrorClass::KeychainAccessDenied
-                        } else {
-                            ProviderErrorClass::Authentication
-                        };
-                        ProviderError::with_source(class, source)
-                    })?,
-            };
+            let secret = credentials.resolve_access_token(credential_ref).await?;
             let body = json!({
                 "model": route.model,
                 "input": format!("Search the web once for sources matching this query. For each source, return a very short AI-generated summary linked with a citation, and no general answer: {query}"),
@@ -278,9 +289,9 @@ impl Provider for OpenAiAdapter {
                 .credential
                 .as_ref()
                 .ok_or(ProviderError::Authentication)?;
-            let OpenAiCredentials::ApiKey(source) = credentials else {
+            if !matches!(&credentials, OpenAiCredentials::ApiKey(_)) {
                 return Err(ProviderError::UnsupportedCapability);
-            };
+            }
             let mut body = request_body(&request, false)?;
             body.as_object_mut()
                 .ok_or(ProviderError::InvalidRequest)?
@@ -291,9 +302,7 @@ impl Provider for OpenAiAdapter {
             body.as_object_mut()
                 .ok_or(ProviderError::InvalidRequest)?
                 .remove("reasoning");
-            let secret = source
-                .resolve(credential_ref)
-                .map_err(AuthError::into_provider_error)?;
+            let secret = credentials.resolve_access_token(credential_ref).await?;
             let request = client
                 .post(url)
                 .bearer_auth(secret.expose())
@@ -355,28 +364,8 @@ impl Provider for OpenAiAdapter {
                 .credential
                 .as_ref()
                 .ok_or(ProviderError::Authentication)?;
-            let (secret, siwc) = match credentials {
-                OpenAiCredentials::ApiKey(source) => (
-                    source
-                        .resolve(credential_ref)
-                        .map_err(AuthError::into_provider_error)?,
-                    false,
-                ),
-                OpenAiCredentials::Siwc(sessions) => (
-                    sessions
-                        .valid_access_token(credential_ref)
-                        .await
-                        .map_err(|source| {
-                            let class = if source.is_keychain_denied() {
-                                ProviderErrorClass::KeychainAccessDenied
-                            } else {
-                                ProviderErrorClass::Authentication
-                            };
-                            ProviderError::with_source(class, source)
-                        })?,
-                    true,
-                ),
-            };
+            let siwc = matches!(&credentials, OpenAiCredentials::Siwc(_));
+            let secret = credentials.resolve_access_token(credential_ref).await?;
             let mut body = request_body(&request, siwc)?;
             body["store"] = json!(false);
             let response = {

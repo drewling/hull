@@ -1,6 +1,6 @@
 #[allow(clippy::wildcard_imports)]
 use super::super::*;
-use super::{sidebar_tree_count, sidebar_tree_group_heading, sidebar_tree_status};
+use super::{sidebar_tree_group_heading, sidebar_tree_status};
 use gpui_component::Selectable;
 
 pub(super) fn mission_sidebar_section(
@@ -48,7 +48,6 @@ pub(super) fn mission_sidebar_section(
                     home.project,
                     mission.id,
                     &mission.name,
-                    mission.needs_you_count,
                     !mission.slices.is_empty(),
                     mission_selected,
                     &mission_focus,
@@ -76,7 +75,6 @@ pub(super) fn mission_sidebar_section(
                         mission.id,
                         slice.id,
                         &slice.name,
-                        slice.needs_you_count,
                         slice_selected,
                         &slice_focus,
                         mission_focus.clone(),
@@ -96,7 +94,6 @@ fn mission_sidebar_row(
     project: ProjectId,
     mission: hull_core::MissionId,
     name: &str,
-    needs_you_count: u64,
     has_slices: bool,
     selected: bool,
     focus: &gpui::FocusHandle,
@@ -121,16 +118,7 @@ fn mission_sidebar_row(
         .text_size(px(META_SIZE))
         .text_color(theme.text)
         .accessibility_label(format!("Mission {name}"))
-        .child(
-            h_flex()
-                .w_full()
-                .items_center()
-                .justify_between()
-                .child(div().min_w_0().truncate().child(name.to_owned()))
-                .when(needs_you_count > 0, |this| {
-                    this.child(sidebar_tree_count(needs_you_count, theme))
-                }),
-        )
+        .child(div().min_w_0().truncate().child(name.to_owned()))
         .when_some(scope, |button, scope| {
             button.on_click(move |_, window, cx| {
                 button_focus.focus(window, cx);
@@ -173,7 +161,6 @@ fn slice_sidebar_row(
     mission: hull_core::MissionId,
     slice: hull_core::SliceId,
     name: &str,
-    needs_you_count: u64,
     selected: bool,
     focus: &gpui::FocusHandle,
     parent_focus: gpui::FocusHandle,
@@ -197,16 +184,7 @@ fn slice_sidebar_row(
         .text_size(px(LABEL_SIZE))
         .text_color(theme.text_muted)
         .accessibility_label(format!("Slice {name}"))
-        .child(
-            h_flex()
-                .w_full()
-                .items_center()
-                .justify_between()
-                .child(div().min_w_0().truncate().child(name.to_owned()))
-                .when(needs_you_count > 0, |this| {
-                    this.child(sidebar_tree_count(needs_you_count, theme))
-                }),
-        )
+        .child(div().min_w_0().truncate().child(name.to_owned()))
         .when_some(scope, |button, scope| {
             button.on_click(move |_, window, cx| {
                 button_focus.focus(window, cx);

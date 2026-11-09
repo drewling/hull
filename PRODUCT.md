@@ -18,7 +18,7 @@ Hull is a native project workspace for AI agent teams. The owner inspects work a
 - One coherent architecture. Authored intent stays readable; SQLite holds operational state.
 - Keyboard-first, fast startup and responsive use, with the quality bar set by Zed and Zeron. These are goals, not measured performance claims.
 - Show what each seat is doing and let the owner message any seat like a normal chat. A mid-run message goes in for the seat's next turn, and automatic messages never touch an unsent draft.
-- Preserve continuity across restart, dormancy and handoff without blindly replaying uncertain external effects.
+- Hull runs long-lived agent teams. Keep a swarm running: restart, handoff and many seats must just work. Anything that gets in the way of that is cut.
 
 ## Scope
 

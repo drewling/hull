@@ -22,7 +22,7 @@ Provider retry/failover creates another generation attempt over the same recover
 
 Fallback uses only routes explicitly configured for the run and cannot widen spending authority or required capabilities. In-project user-model data can be used without separate disclosure approvals. User-controlled learning and model-use settings remain in force. Exhausted routes become durable actionable work. Actual provider coverage and prices require current implementation checks, not a promise inherited from source projects. Keep usage/reporting distinct from estimated costs and pin the price-catalog revision per attempt.
 
-Cancellation stops new dispatch. It cannot revoke an already-issued remote effect. Reconcile outstanding effects before automatic continuation. [Runtime contract](../architecture/durability-and-events.md), [authority contract](../architecture/domain.md).
+Cancellation stops new dispatch. It cannot revoke an already-issued remote effect. Reconcile outstanding effects before automatic continuation.
 
 ## Alternatives and consequences
 
@@ -30,4 +30,4 @@ Reject resending an entire turn on every outage, provider-error-as-tool-failure 
 
 ## Acceptance
 
-Foundation must exercise real local tools plus deterministic provider fault fixtures: 429, invalid request, expired credential, outage, midstream disconnect, cancellation and restart after effect dispatch. Assert no duplicate local effect, preserved unknown outcome and non-duplicated usage. Later takeover QA adds races between automatic messages and human composition. Planned tests are in [validation.md](../architecture/validation.md), not implemented by this ADR.
+Foundation must exercise real local tools plus deterministic provider fault fixtures: 429, invalid request, expired credential, outage, midstream disconnect, cancellation and restart after effect dispatch. Assert no duplicate local effect, preserved unknown outcome and non-duplicated usage. These checks were planned, not implemented by this ADR.

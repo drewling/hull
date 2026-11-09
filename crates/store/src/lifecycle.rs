@@ -43,14 +43,6 @@ pub(super) fn parse_seat_lifecycle_state(value: &str) -> Result<SeatLifecycleSta
     }
 }
 
-pub(super) fn seat_lifecycle_state_text(state: SeatLifecycleState) -> &'static str {
-    match state {
-        SeatLifecycleState::Awake => "awake",
-        SeatLifecycleState::IdlePending => "idle_pending",
-        SeatLifecycleState::Dormant => "dormant",
-    }
-}
-
 pub(super) fn validate_hull_lead_seat(transaction: &Transaction<'_>) -> Result<(), StoreError> {
     let seat: Option<(Option<String>, String)> = transaction
         .query_row(
@@ -120,12 +112,12 @@ pub(super) fn has_lifecycle_blockers(
 }
 
 impl Store {
-    /// Applies lifecycle state with snapshot, control, and lifecycle revision checks in one write transaction.
+    /// Applies lifecycle state with snapshot and lifecycle revision checks in one write transaction.
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::RevisionConflict`] for stale lifecycle, event-cursor, or control
-    /// revisions; [`StoreError::LifecycleBlocked`] when dormancy has active blockers; or a
+    /// Returns [`StoreError::RevisionConflict`] for stale lifecycle or event-cursor revisions;
+    /// [`StoreError::LifecycleBlocked`] when dormancy has active blockers; or a
     /// serialization or database error.
     #[allow(clippy::needless_pass_by_value, clippy::too_many_arguments)]
     pub fn set_seat_lifecycle_checked(
@@ -205,20 +197,6 @@ impl Store {
             if current_cursor(&transaction)? != preconditions.expected_snapshot_cursor {
                 return Err(StoreError::RevisionConflict);
             }
-            let control_revision: Option<i64> = transaction
-                .query_row(
-                    "SELECT control_revision FROM human_control_state WHERE project_id=?1 AND seat_id=?2",
-                    params![project.to_string(), seat.to_string()],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            let control_revision = control_revision
-                .map(|revision| u64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source)))
-                .transpose()?
-                .unwrap_or(0);
-            if control_revision != preconditions.expected_control_revision {
-                return Err(StoreError::RevisionConflict);
-            }
             if state == SeatLifecycleState::Dormant
                 && has_lifecycle_blockers(&transaction, project, seat, now)?
             {
@@ -228,6 +206,11 @@ impl Store {
                 .checked_add(1)
                 .ok_or(StoreError::MalformedRecord)?;
             let source_revision = serde_json::to_string(&source_revision)?;
+            let state_text = match state {
+                SeatLifecycleState::Awake => "awake",
+                SeatLifecycleState::IdlePending => "idle_pending",
+                SeatLifecycleState::Dormant => "dormant",
+            };
             transaction.execute(
                 "INSERT INTO seat_lifecycle(project_id,seat_id,state,last_activity_utc,source_revision,revision)
                  VALUES(?1,?2,?3,?4,?5,?6)
@@ -237,7 +220,7 @@ impl Store {
                 params![
                     project.to_string(),
                     seat.to_string(),
-                    seat_lifecycle_state_text(state),
+                    state_text,
                     last_activity_utc.as_utc().to_rfc3339(),
                     source_revision,
                     i64::try_from(next_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,

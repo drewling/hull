@@ -164,15 +164,6 @@ fn project_event_changes_mission_usage(
     })
 }
 
-fn project_event_selection_is_current(
-    current_project: Option<ProjectId>,
-    current_generation: u64,
-    event_project: ProjectId,
-    event_generation: u64,
-) -> bool {
-    current_project == Some(event_project) && current_generation == event_generation
-}
-
 fn home_projection_covers_page(
     outcome: &crate::shell::runtime_data::ProjectHomeLoadOutcome,
     project: ProjectId,
@@ -519,12 +510,9 @@ impl AppShell {
             page,
         } = projection;
         let current_project = self.runtime_data.as_ref().map(RuntimeProjectData::project);
-        if !project_event_selection_is_current(
-            current_project,
-            self.project_event_generation,
-            *project,
-            *generation,
-        ) || snapshot.project != *project
+        if current_project != Some(*project)
+            || self.project_event_generation != *generation
+            || snapshot.project != *project
             || snapshot.cursor < page.next_cursor
             || snapshot.seats.iter().any(|seat| seat.project != *project)
         {

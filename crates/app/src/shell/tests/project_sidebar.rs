@@ -52,15 +52,6 @@ fn started_run_selects_its_seat_after_the_roster_refresh() {
             &mut started_seat_to_select,
             Some("existing-seat")
         ),
-        Some(1)
-    );
-
-    assert_eq!(
-        selected_seat_position(
-            &refreshed_roster,
-            &mut started_seat_to_select,
-            Some("existing-seat")
-        ),
         Some(1),
         "subsequent refreshes keep the newly started seat selected"
     );
@@ -140,14 +131,6 @@ fn uncertain_project_sidebar_keeps_task_title_without_live_status_claim() {
     assert_eq!(per_seat[0].age, "");
     assert_eq!(per_seat[1].status, AppSeatStatus::Running);
     assert_eq!(per_seat[1].age, "2m");
-}
-
-#[test]
-fn needs_you_rows_follow_visible_sidebar_mode_not_saved_expansion() {
-    assert!(sidebar_shows_needs_you_rows(false, true, false));
-    assert!(!sidebar_shows_needs_you_rows(false, false, false));
-    assert!(!sidebar_shows_needs_you_rows(true, true, false));
-    assert!(sidebar_shows_needs_you_rows(true, false, true));
 }
 
 #[test]

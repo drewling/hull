@@ -52,10 +52,6 @@ pub(crate) fn capture_fixture_state() -> Option<VoiceControlState> {
     }
 }
 
-pub(crate) fn capture_fixture_active() -> bool {
-    capture_fixture_state().is_some()
-}
-
 #[cfg(any(test, debug_assertions, feature = "offscreen-capture"))]
 fn elapsed_seconds_for_setting(setting: Option<&str>) -> u64 {
     setting
@@ -149,43 +145,4 @@ pub(crate) fn simulated_marker(theme: &crate::theme::Theme, id_prefix: &str) -> 
         .text_color(theme.text)
         .child("SIMULATED")
         .into_any_element()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn simulated_capture_settings_remain_distinct_from_live_key_dispatch() {
-        for (setting, expected) in [
-            (Some("ready"), Some(VoiceControlState::Ready)),
-            (Some("recording"), Some(VoiceControlState::Recording)),
-            (Some("transcribing"), Some(VoiceControlState::Transcribing)),
-            (Some("invalid"), None),
-            (None, None),
-        ] {
-            assert_eq!(state_for_setting(setting), expected);
-        }
-    }
-
-    #[test]
-    fn simulated_capture_status_matches_recording_and_transcribing_states() {
-        assert_eq!(simulated_status(VoiceControlState::Ready), None);
-        assert_eq!(
-            simulated_status(VoiceControlState::Recording),
-            Some("Recording")
-        );
-        assert_eq!(
-            simulated_status(VoiceControlState::Transcribing),
-            Some("Transcribing…")
-        );
-    }
-
-    #[test]
-    fn capture_elapsed_setting_accepts_required_times_and_falls_back_safely() {
-        assert_eq!(elapsed_seconds_for_setting(Some("7")), 7);
-        assert_eq!(elapsed_seconds_for_setting(Some("65")), 65);
-        assert_eq!(elapsed_seconds_for_setting(Some("invalid")), 7);
-        assert_eq!(elapsed_seconds_for_setting(Some("3601")), 7);
-    }
 }

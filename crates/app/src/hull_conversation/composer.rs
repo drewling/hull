@@ -1,6 +1,4 @@
 use super::*;
-use crate::composer_pill::ComposerPill;
-
 const MAX_COMMAND_SUGGESTION_HEIGHT: f32 = 8.0 * crate::theme::LIST_ROW_HEIGHT;
 
 impl HullConversationView {
@@ -10,24 +8,16 @@ impl HullConversationView {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        let editor_text = self.editor.read(cx).value();
         let response_active = self.sending || self.streaming_command.is_some();
-        let action_disabled = if response_active {
-            self.stop_requested_for.is_some() || self.cancellation.is_none()
+        let send_disabled_reason = if response_active {
+            None
+        } else if self.history_load != HistoryLoad::Ready {
+            Some("Conversation is still loading".to_owned())
+        } else if self.provider_notice.is_some() {
+            Some("Connect a provider before sending".to_owned())
         } else {
-            self.streaming_command.is_some()
-                || self.history_load != HistoryLoad::Ready
-                || self.provider_notice.is_some()
-                || editor_text.trim().is_empty()
+            None
         };
-        let estimated_lines = editor_text
-            .lines()
-            .map(|line| line.chars().count().max(1).div_ceil(APPROX_CHARS_PER_LINE))
-            .sum::<usize>()
-            .clamp(MIN_COMPOSER_LINES, MAX_COMPOSER_LINES);
-        let editor_height = f32::from(u16::try_from(estimated_lines).unwrap_or(10))
-            * HULL_CHAT_COMPOSER_LINE_HEIGHT
-            + 12.0;
         let provider_notice = self.provider_notice.clone().map(|notice| {
             ComposerPill::recovery_notice_view(
                 notice,
@@ -55,26 +45,56 @@ impl HullConversationView {
                 gpui::ParentElement::child,
             )
             .child(
-                div()
-                    .debug_selector(|| "hull-chat-composer".to_owned())
-                    .w_full()
-                    .border_1()
-                    .border_color(theme.border)
-                    .rounded(px(SURFACE_RADIUS))
-                    .bg(theme.raised)
-                    .p(px(spacing::SM))
-                    .flex()
-                    .flex_col()
-                    .gap(px(spacing::XS))
-                    .child(
-                        Textarea::new(&self.editor)
-                            .w_full()
-                            .h(px(editor_height))
-                            .text_size(px(COMPOSER_INPUT_SIZE))
-                            .appearance(false)
-                            .bordered(false),
-                    )
-                    .child(self.render_composer_actions(theme, action_disabled, cx)),
+                ComposerPill::new(ComposerPillProps {
+                    id_prefix: "hull-chat".to_owned(),
+                    title: None,
+                    show_examples: false,
+                    editor: self.editor.clone(),
+                    input_label: "Message Hull".to_owned(),
+                    input_size: crate::theme::COMPOSER_INPUT_SIZE,
+                    send_label: "Send message".to_owned(),
+                    empty_send_label: "Send message unavailable: Write a message".to_owned(),
+                    max_width: CHAT_COLUMN_MAX_WIDTH,
+                    show_schedule: false,
+                    show_routine: false,
+                    routine_selected: false,
+                    project: None,
+                    seat: None,
+                    show_model_chip: false,
+                    model: String::new(),
+                    model_chip_state: ModelChipState::Quiet,
+                    model_status_quiet: true,
+                    model_status: None,
+                    reserve_model_status_line: false,
+                    model_choices: Vec::new(),
+                    model_menu_open: false,
+                    model_menu: std::rc::Rc::new(std::cell::RefCell::new(None)),
+                    model_menu_status: None,
+                    recovery_notice: None,
+                    error: None,
+                    notice: None,
+                    send_disabled_reason,
+                    stop_active: response_active,
+                    stop_disabled: self.stop_requested_for.is_some() || self.cancellation.is_none(),
+                    editor_disabled: false,
+                    progress: None,
+                    sending: self.sending,
+                    theme: *theme,
+                    schedule_focus: self.composer_focus_handles.close.clone(),
+                    routine_focus: self.composer_focus_handles.close.clone(),
+                    focus_handles: self.composer_focus_handles.clone(),
+                    focus_mode: ComposerFocusMode::Inline,
+                })
+                .handlers(ComposerPillHandlers {
+                    send: Some(std::rc::Rc::new(cx.listener(|this, _, _, cx| {
+                        if this.sending || this.streaming_command.is_some() {
+                            this.stop(cx);
+                        } else {
+                            this.submit(cx);
+                        }
+                    }))),
+                    ..ComposerPillHandlers::default()
+                }),
             )
     }
 
@@ -215,71 +235,6 @@ impl HullConversationView {
                     ))
                 }),
         )
-    }
-
-    fn render_composer_actions(
-        &self,
-        theme: &Theme,
-        action_disabled: bool,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
-        let response_active = self.sending || self.streaming_command.is_some();
-        div()
-            .w_full()
-            .flex()
-            .items_center()
-            .justify_between()
-            .when(!response_active, |actions| {
-                actions.child(
-                    div()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("Enter to send · Shift+Enter for a new line"),
-                )
-            })
-            .child(
-                div()
-                    .debug_selector(|| "hull-chat-send".to_owned())
-                    .flex_shrink_0()
-                    .child(
-                        Button::new("hull-chat-send")
-                            .icon(if response_active {
-                                IconName::Square
-                            } else {
-                                IconName::ArrowUp
-                            })
-                            .accessibility_label(if response_active {
-                                "Stop response"
-                            } else {
-                                "Send message to Hull"
-                            })
-                            .tooltip(if response_active {
-                                "Stop (Esc)"
-                            } else {
-                                "Send message to Hull"
-                            })
-                            .size(px(COMPOSER_ACTION_SIZE))
-                            .rounded_full()
-                            .bg(if action_disabled {
-                                theme.selected
-                            } else {
-                                theme.accent
-                            })
-                            .text_color(if action_disabled {
-                                theme.text_muted
-                            } else {
-                                theme.on_accent
-                            })
-                            .disabled(action_disabled)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if this.sending || this.streaming_command.is_some() {
-                                    this.stop(cx);
-                                } else {
-                                    this.submit(cx);
-                                }
-                            })),
-                    ),
-            )
     }
 }
 

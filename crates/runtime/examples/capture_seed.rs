@@ -9,14 +9,13 @@
 mod root_preflight;
 
 use hull_core::{
-    Actor, ArtifactRef, AttemptId, AttemptRouteSnapshot, AwayIntervalId, BlockedWorkContext,
-    CommandId, ContentBlock, ContentHash, DecisionHopState, DecisionId, DecisionOption,
-    DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
-    DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, Message, MessageId,
-    MissionId, PodId, PresenceMode, ProjectId, ProjectRelativePath, QueueItemId, ReviewLink, Role,
-    RunContext, RunId, RunState, Scope, SeatId, SetPresenceInput, SliceId, SourceRevision, TaskId,
-    Timestamp, TodoItem, TodoItemId, TodoPlanContent, TodoStatus, ToolCallId, ToolOutcome,
-    ToolResult,
+    Actor, AttemptId, AttemptRouteSnapshot, AwayIntervalId, BlockedWorkContext, CommandId,
+    ContentBlock, ContentHash, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId,
+    DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionRevision,
+    DecisionRouteHop, DecisionState, DecisionUrgency, Message, MessageId, MissionId, PodId,
+    PresenceMode, ProjectId, ProjectRelativePath, QueueItemId, Role, RunContext, RunId, RunState,
+    Scope, SeatId, SetPresenceInput, SliceId, SourceRevision, TaskId, Timestamp, TodoItem,
+    TodoItemId, TodoPlanContent, TodoStatus, ToolCallId, ToolOutcome, ToolResult,
 };
 use hull_runtime::{
     CreateMissionInput, CreatePodInput, CreateSliceInput, ProjectLeadState, Runtime,
@@ -36,7 +35,6 @@ enum CaptureFixture {
     Sidebar,
     RootlessProject,
     RevokedLead,
-    ReviewLinks,
     AskUserResult,
     SavedSummary,
     Away,
@@ -180,10 +178,6 @@ fn parse_args(
             CaptureFixture::RevokedLead,
             args.next().map(PathBuf::from).ok_or(())?,
         ),
-        Some("--review-links-fixture") => (
-            CaptureFixture::ReviewLinks,
-            args.next().map(PathBuf::from).ok_or(())?,
-        ),
         Some("--ask-user-result-fixture") => (
             CaptureFixture::AskUserResult,
             args.next().map(PathBuf::from).ok_or(())?,
@@ -207,7 +201,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--project-home-fixture|--busy-seat-send-fixture|--sidebar-fixture|--rootless-project-fixture|--revoked-lead-fixture|--review-links-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--project-home-fixture|--busy-seat-send-fixture|--sidebar-fixture|--rootless-project-fixture|--revoked-lead-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -223,7 +217,6 @@ async fn seed(
             | CaptureFixture::RootlessProject
             | CaptureFixture::RevokedLead
     );
-    let review_links_fixture = matches!(fixture, CaptureFixture::ReviewLinks);
     let todo_fixture = matches!(
         fixture,
         CaptureFixture::Sidebar | CaptureFixture::RootlessProject | CaptureFixture::RevokedLead
@@ -263,14 +256,10 @@ async fn seed(
     } else {
         None
     };
-    if !review_links_fixture {
-        let (seat, task) = transcript_seat.ok_or("no seat with a task")?;
-        seed_transcript(&store, project, seat, task, fixture)?;
-    }
+    let (seat, task) = transcript_seat.ok_or("no seat with a task")?;
+    seed_transcript(&store, project, seat, task, fixture)?;
     let questions = if todo_fixture {
         Vec::new()
-    } else if review_links_fixture {
-        seed_review_links_question(&store, root, &artifacts, project, &seat_ids)?
     } else {
         seed_questions(&store, project, &seat_ids)?
     };
@@ -307,15 +296,7 @@ async fn seed(
     }
     runtime.shutdown(ShutdownMode::Drain).await?;
     let summary = format_seed_summary(root, project, fixture, questions.len());
-    if review_links_fixture {
-        let decision = questions
-            .first()
-            .map(|(request, _)| request.id)
-            .ok_or("review-link fixture did not create a decision")?;
-        Ok(format!("{summary}; review decision {decision}"))
-    } else {
-        Ok(summary)
-    }
+    Ok(summary)
 }
 
 /// Starts or ends the app-wide Away interval as the user, so the questions and transcript seeded
@@ -356,8 +337,6 @@ fn format_seed_summary(
         question_count,
         if matches!(fixture, CaptureFixture::ProjectHome) {
             ", synthetic Project Home capture data"
-        } else if matches!(fixture, CaptureFixture::ReviewLinks) {
-            " with typed review links"
         } else if matches!(fixture, CaptureFixture::AskUserResult) {
             ", simulated ask_user result"
         } else if matches!(fixture, CaptureFixture::SavedSummary) {
@@ -687,91 +666,11 @@ fn seed_questions(
             .find_map(|(name, id)| (name == asker).then_some(*id))
             .ok_or("question asker is not a seeded seat")?;
         requests.push((
-            seed_question(
-                store,
-                project,
-                seat,
-                QuestionFixture {
-                    question,
-                    options,
-                    evidence: &[],
-                    review_links: &[],
-                },
-            )?,
+            seed_question(store, project, seat, question, options)?,
             seat,
         ));
     }
     Ok(requests)
-}
-
-#[derive(Clone, Copy)]
-struct QuestionFixture<'a> {
-    question: &'a str,
-    options: &'a [&'a str],
-    evidence: &'a [ArtifactRef],
-    review_links: &'a [ReviewLink],
-}
-
-fn seed_review_links_question(
-    store: &Store,
-    project_root: &std::path::Path,
-    artifact_root: &std::path::Path,
-    project: ProjectId,
-    seat_ids: &[(&str, SeatId)],
-) -> Result<Vec<(DecisionRequest, SeatId)>, Box<dyn std::error::Error>> {
-    let seat = seat_ids
-        .iter()
-        .find_map(|(name, id)| (*name == "Reviewer").then_some(*id))
-        .ok_or("review-link fixture needs a Reviewer seat")?;
-
-    let project_file_path = ProjectRelativePath::new("docs/review-notes.md")?;
-    let project_file_bytes = b"Capture-only project review notes.\n";
-    fs::create_dir_all(project_root.join("docs"))?;
-    fs::write(
-        project_root.join(project_file_path.as_str()),
-        project_file_bytes,
-    )?;
-
-    let artifact_bytes = b"Capture-only review artifact.\n";
-    let artifact_path = ProjectRelativePath::new(format!("{project}/review-links.md"))?;
-    let artifact = ArtifactRef {
-        path: artifact_path.clone(),
-        content_hash: ContentHash::sha256(artifact_bytes),
-        media_type: Some("text/markdown".into()),
-    };
-    let artifact_file = artifact_root.join(artifact_path.as_str());
-    if let Some(parent) = artifact_file.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(&artifact_file, artifact_bytes)?;
-
-    let evidence = [artifact.clone()];
-    let review_links = [
-        ReviewLink::Url {
-            label: "Example website".into(),
-            target: "https://example.com/review-link-fixture".into(),
-        },
-        ReviewLink::ProjectFile {
-            label: "Project review notes".into(),
-            target: project_file_path,
-        },
-        ReviewLink::Artifact {
-            label: "Review artifact".into(),
-            target: artifact,
-        },
-    ];
-    let request = seed_question(
-        store,
-        project,
-        seat,
-        QuestionFixture {
-            question: "Review these links before choosing a rollout.",
-            options: &["Proceed", "Wait"],
-            evidence: &evidence,
-            review_links: &review_links,
-        },
-    )?;
-    Ok(vec![(request, seat)])
 }
 
 /// Opens one question from `seat` and routes it to the user, as a seat asking would.
@@ -779,14 +678,9 @@ fn seed_question(
     store: &Store,
     project: ProjectId,
     seat: SeatId,
-    fixture: QuestionFixture<'_>,
+    question: &str,
+    options: &[&str],
 ) -> Result<DecisionRequest, Box<dyn std::error::Error>> {
-    let QuestionFixture {
-        question,
-        options,
-        evidence,
-        review_links,
-    } = fixture;
     let created_at = Timestamp::from_utc(chrono::Utc::now());
     let request = DecisionRequest {
         id: DecisionId::new(),
@@ -830,9 +724,9 @@ fn seed_question(
                 action: None,
             })
             .collect(),
-        evidence: evidence.to_vec(),
+        evidence: Vec::new(),
         proposal: None,
-        review_links: review_links.to_vec(),
+        review_links: Vec::new(),
     };
     let decision = request.id;
     store.create_decision(CreateDecisionInput {

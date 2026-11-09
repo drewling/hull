@@ -36,13 +36,11 @@ pub fn parse_args(args: &[String]) -> Result<CliRequest, CliError> {
                 ));
             }
             ["run", "--idle-after-seconds", seconds] => CliCommand::Run {
-                idle_after_seconds: Some(parse_u64(seconds, "idle-after-seconds").map_err(
-                    |_| {
-                        CliError(format!(
-                            "invalid value '{seconds}' for '--idle-after-seconds'; expected a non-negative integer. Run 'hull --help' for usage."
-                        ))
-                    },
-                )?),
+                idle_after_seconds: Some(seconds.parse::<u64>().map_err(|_| {
+                    CliError(format!(
+                        "invalid value '{seconds}' for '--idle-after-seconds'; expected a non-negative integer. Run 'hull --help' for usage."
+                    ))
+                })?),
             },
             ["status"] => CliCommand::Status,
             ["seats"] => CliCommand::Seats,
@@ -73,7 +71,21 @@ pub fn parse_args(args: &[String]) -> Result<CliRequest, CliError> {
                 )));
             }
             ["seat", seat, rest @ ..] => parse_seat_command(seat, rest)?,
-            _ if is_short_command(&args) => return Err(short_command_usage_error(&args)),
+            _ if args.first().is_some_and(|command| {
+                matches!(*command, "run" | "status" | "seats")
+            }) => {
+                let command = args[0];
+                let unexpected = if command == "run" && args.get(1) == Some(&"--idle-after-seconds") {
+                    args.get(3).or(args.get(1))
+                } else {
+                    args.get(1)
+                }
+                .copied()
+                .unwrap_or("argument");
+                return Err(CliError(format!(
+                    "unexpected argument '{unexpected}' for 'hull {command}'. Run 'hull --help' for usage."
+                )));
+            }
             _ if args.first().is_some_and(|command| {
                 matches!(
                     *command,
@@ -94,27 +106,6 @@ pub fn parse_args(args: &[String]) -> Result<CliRequest, CliError> {
         json: json_output,
         command,
     })
-}
-
-fn is_short_command(args: &[&str]) -> bool {
-    args.first()
-        .is_some_and(|command| matches!(*command, "run" | "status" | "seats"))
-}
-
-fn short_command_usage_error(args: &[&str]) -> CliError {
-    let Some(command) = args.first().copied() else {
-        return CliError(usage().into());
-    };
-    let unexpected = if command == "run" && args.get(1) == Some(&"--idle-after-seconds") {
-        args.get(3).or(args.get(1))
-    } else {
-        args.get(1)
-    }
-    .copied()
-    .unwrap_or("argument");
-    CliError(format!(
-        "unexpected argument '{unexpected}' for 'hull {command}'. Run 'hull --help' for usage."
-    ))
 }
 
 fn parse_seat_command(seat: &str, args: &[&str]) -> Result<CliCommand, CliError> {
@@ -164,22 +155,34 @@ fn parse_work_create(args: &[&str]) -> Result<CliCommand, CliError> {
     while index < args.len() {
         let option = args[index];
         if option.starts_with("--") {
-            let value = args
-                .get(index + 1)
-                .ok_or_else(|| CliError(usage().to_owned()))?;
             let target = match option {
                 "--seat" => &mut seat,
                 "--project" => &mut project,
-                _ => return Err(CliError(usage().to_owned())),
+                _ => {
+                    return Err(CliError(format!(
+                        "unexpected argument '{option}' for 'hull work create'. Run 'hull --help' for usage."
+                    )));
+                }
             };
-            if target.replace((*value).to_owned()).is_some() {
-                return Err(CliError(usage().to_owned()));
+            if target.is_some() {
+                return Err(CliError(format!(
+                    "duplicate argument '{option}' for 'hull work create'. Run 'hull --help' for usage."
+                )));
             }
+            let value = args.get(index + 1).filter(|value| !value.starts_with("--"))
+                .ok_or_else(|| {
+                    CliError(format!(
+                        "missing value for '{option}' in 'hull work create'. Run 'hull --help' for usage."
+                    ))
+                })?;
+            *target = Some((*value).to_owned());
             index += 2;
         } else if prompt.replace(option.to_owned()).is_none() {
             index += 1;
         } else {
-            return Err(CliError(usage().to_owned()));
+            return Err(CliError(format!(
+                "unexpected argument '{option}' for 'hull work create'. Run 'hull --help' for usage."
+            )));
         }
     }
     let prompt = prompt
@@ -295,12 +298,6 @@ fn parse_seat_send(seat: &str, args: &[&str]) -> Result<CliCommand, CliError> {
     })
 }
 
-fn parse_u64(value: &str, label: &str) -> Result<u64, CliError> {
-    value
-        .parse()
-        .map_err(|_| CliError(format!("{label} must be a non-negative integer")))
-}
-
 #[must_use]
 pub fn usage() -> &'static str {
     "Usage: hull [--json] -p [-v] [PROMPT] [--output-format stream-json] | run [--idle-after-seconds N] | status | seats | seat ID transcript [--cursor CURSOR_JSON] (active run or latest run only, not full seat history, one page per call, pass next_cursor back unchanged) | seat ID send [--route ID] [--source FILE] [--effort LEVEL] [--max-output-tokens N] TEXT | seat ID turn-limit N|unlimited|default | projects | work create [--seat ID] [--project ID] PROMPT | work list [--project ID] | work status TASK_ID [--project ID] | inbox [answer DECISION OPTION [RESPONSE]] | auth login PROVIDER [--route ID] | auth logout PROVIDER [--route ID] | auth status [--check] | voice install\nUsage errors exit 2; invalid data and runtime errors exit 1."
@@ -316,7 +313,8 @@ pub fn is_usage_error(message: &str) -> bool {
         || message.starts_with("missing seat ID")
         || message.starts_with("missing command for seat '")
         || message.starts_with("unexpected argument '")
-        || message.starts_with("missing value for '--idle-after-seconds'")
+        || message.starts_with("duplicate argument '")
+        || message.starts_with("missing value for '")
         || message.starts_with("invalid value '") && message.contains("for '--idle-after-seconds'")
         || message.starts_with("turn-limit must be a positive integer")
         || message.starts_with("Usage: hull auth ")

@@ -1,6 +1,6 @@
 # Slice 07: Reuse and implementation gaps
 
-Updated 2026-10-25 for Tayo's [simple autonomy contract](../../../../docs/architecture/autonomy.md). The previous six-class broker, exact-action approval and evaluated-policy unlock recommendations are superseded. They are not work to build next.
+Updated 2026-10-25 for Tayo's one-switch autonomy direction in [GOAL-V2](../../../../GOAL-V2.md). The previous six-class broker, exact-action approval and evaluated-policy unlock recommendations are superseded. They are not work to build next.
 
 ## Reuse what exists
 

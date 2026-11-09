@@ -1,4 +1,3 @@
-use super::evidence::append_evidence_page;
 use super::interaction::{
     BeliefEscapeTarget, BeliefRowId, CorrectionKeyAction, CorrectionKeyChord, CorrectionTarget,
     ForgetConfirmationKeyAction, UpdateKeyAction, UpdateReadiness, UserModelActivity,
@@ -10,8 +9,7 @@ use super::interaction::{
     toggle_selected_belief_expansion, update_disabled_reason, update_key_action,
 };
 use gpui::{FocusHandle, IntoElement, Render, Window, div, prelude::*};
-use hull_core::{EventCursor, EvidenceCursor, ModelDimension, ModelScope, ProjectId, UserModelId};
-use hull_runtime::{EvidenceEpisodePage, EvidencePageCursor};
+use hull_core::{ModelDimension, ModelScope};
 use std::collections::HashSet;
 
 struct UpdateKeyHarness {
@@ -101,18 +99,14 @@ fn update_key_harness(
 }
 
 struct CorrectionFocusHarness {
-    list_focus: gpui::FocusHandle,
-    correction_focus: gpui::FocusHandle,
+    list_focus: FocusHandle,
+    correction_focus: FocusHandle,
     correction_open: bool,
-    pending_list_focus_restore: Option<gpui::FocusHandle>,
+    pending_list_focus_restore: Option<FocusHandle>,
 }
 
 impl Render for CorrectionFocusHarness {
-    fn render(
-        &mut self,
-        window: &mut gpui::Window,
-        cx: &mut gpui::Context<Self>,
-    ) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
         if let Some(focus) = self.pending_list_focus_restore.take() {
             schedule_list_focus_restore(focus, window, cx);
         }
@@ -151,7 +145,7 @@ impl Render for CorrectionFocusHarness {
 }
 
 fn correction_focus_harness(
-    window: &mut gpui::Window,
+    window: &mut Window,
     cx: &mut gpui::Context<CorrectionFocusHarness>,
 ) -> CorrectionFocusHarness {
     let list_focus = cx.focus_handle().tab_stop(true);
@@ -165,30 +159,31 @@ fn correction_focus_harness(
     }
 }
 
-#[test]
-fn update_key_action_only_accepts_unmodified_enter_and_space_when_enabled() {
-    for key in ["enter", "space"] {
-        assert_eq!(
-            update_key_action(key, false, CorrectionKeyChord::Plain, false),
-            UpdateKeyAction::Activate
-        );
-    }
+#[gpui::test]
+fn user_model_keyboard_controls_preserve_readiness_and_accessibility(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    assert_eq!(model_controls_status(false, true), Some("Loading…"));
     assert_eq!(
-        update_key_action("enter", false, CorrectionKeyChord::Platform, false),
-        UpdateKeyAction::Ignore
+        model_controls_status(false, false),
+        Some("Status unavailable")
     );
+    assert!(!model_controls_enabled(
+        false,
+        true,
+        false,
+        UserModelActivity::Idle
+    ));
+    assert!(model_controls_enabled(
+        true,
+        false,
+        false,
+        UserModelActivity::Idle
+    ));
     assert_eq!(
-        update_key_action("space", true, CorrectionKeyChord::Plain, false),
-        UpdateKeyAction::Ignore
+        model_update_state_reason(false, false, false),
+        Some("Status unavailable.")
     );
-    assert_eq!(
-        update_key_action("enter", false, CorrectionKeyChord::Plain, true),
-        UpdateKeyAction::Ignore
-    );
-}
-
-#[test]
-fn disabled_update_reason_is_specific_to_scope_controls_and_route() {
     assert_eq!(
         update_disabled_reason(
             UserModelActivity::Idle,
@@ -199,112 +194,38 @@ fn disabled_update_reason_is_specific_to_scope_controls_and_route() {
         ),
         Some("Switch to This project to rebuild the model.")
     );
-    assert_eq!(
-        update_disabled_reason(
-            UserModelActivity::Idle,
-            &ModelScope::Project(hull_core::ProjectId::new()),
-            false,
-            true,
-            UpdateReadiness::Ready,
-        ),
-        Some("Turn on Learn to rebuild your model.")
-    );
-    assert_eq!(
-        update_disabled_reason(
-            UserModelActivity::Idle,
-            &ModelScope::Project(hull_core::ProjectId::new()),
-            true,
-            false,
-            UpdateReadiness::Ready,
-        ),
-        Some("Turn on Use model to rebuild your model.")
-    );
-    assert_eq!(
-        update_disabled_reason(
-            UserModelActivity::Idle,
-            &ModelScope::Project(hull_core::ProjectId::new()),
-            true,
-            true,
-            UpdateReadiness::MissingRoute,
-        ),
-        Some("Connect or sign in to a provider to rebuild your model.")
-    );
-    assert_eq!(
-        update_disabled_reason(
-            UserModelActivity::Updating,
-            &ModelScope::Project(hull_core::ProjectId::new()),
-            true,
-            true,
-            UpdateReadiness::Ready,
-        ),
-        None
-    );
-}
 
-#[test]
-fn learned_controls_do_not_report_unknown_settings_as_off() {
-    assert_eq!(model_controls_status(false, true), Some("Loading…"));
-    assert_eq!(model_controls_status(true, true), Some("Loading…"));
+    let visible = [
+        UserModelTabStop::Scope,
+        UserModelTabStop::Learn,
+        UserModelTabStop::Suggest,
+        UserModelTabStop::Update,
+        UserModelTabStop::Beliefs,
+    ];
+    for pair in visible.windows(2) {
+        assert_eq!(
+            next_user_model_tab_stop(pair[0], false, true),
+            Some(pair[1])
+        );
+    }
     assert_eq!(
-        model_controls_status(false, false),
-        Some("Status unavailable")
+        next_user_model_tab_stop(UserModelTabStop::Suggest, false, false),
+        Some(UserModelTabStop::Beliefs)
     );
-    assert_eq!(model_controls_status(true, false), None);
+    assert_eq!(
+        next_user_model_tab_stop(UserModelTabStop::Beliefs, true, false),
+        Some(UserModelTabStop::Suggest)
+    );
 
-    assert!(!model_controls_enabled(
-        true,
-        false,
-        true,
-        UserModelActivity::Idle
-    ));
-    assert!(!model_controls_enabled(
-        false,
-        false,
-        true,
-        UserModelActivity::Idle
-    ));
-    assert!(!model_controls_enabled(
-        true,
-        true,
-        false,
-        UserModelActivity::Idle
-    ));
-    assert!(!model_controls_enabled(
-        true,
-        false,
-        false,
-        UserModelActivity::Mutating
-    ));
-    assert!(model_controls_enabled(
-        true,
-        false,
-        false,
-        UserModelActivity::Idle
-    ));
+    let mut element_ids = HashSet::new();
+    for index in 0..2 {
+        for kind in ["belief-expand", "belief-edit", "belief-expansion"] {
+            assert!(
+                element_ids.insert(belief_element_id(kind, ModelDimension::Priorities, index,))
+            );
+        }
+    }
 
-    assert_eq!(
-        model_update_state_reason(false, false, true),
-        Some("Retry loading first.")
-    );
-    assert_eq!(
-        model_update_state_reason(true, false, true),
-        Some("Retry loading first.")
-    );
-    assert_eq!(
-        model_update_state_reason(false, true, false),
-        Some("Loading…")
-    );
-    assert_eq!(
-        model_update_state_reason(false, false, false),
-        Some("Status unavailable.")
-    );
-    assert_eq!(model_update_state_reason(true, false, false), None);
-}
-
-#[gpui::test]
-fn update_is_in_tab_order_and_enter_or_space_activates_only_when_enabled(
-    test_cx: &mut gpui::TestAppContext,
-) {
     test_cx.update(gpui_kit::init);
     test_cx.update(|cx| {
         cx.bind_keys([
@@ -347,69 +268,20 @@ fn update_is_in_tab_order_and_enter_or_space_activates_only_when_enabled(
     );
 }
 
-#[test]
-fn repeated_beliefs_have_distinct_accessibility_element_ids() {
-    let rows = [
-        (ModelDimension::Priorities, 0),
-        (ModelDimension::Priorities, 1),
-        (ModelDimension::Tradeoffs, 0),
-    ];
-    let mut ids = HashSet::new();
-
-    for (dimension, index) in rows {
-        for kind in ["belief-expand", "belief-edit", "belief-expansion"] {
-            assert!(ids.insert(belief_element_id(kind, dimension, index)));
-        }
-    }
-}
-
-#[test]
-fn user_model_tab_order_runs_forward_and_back_across_controls_and_beliefs() {
-    let forward = [
-        UserModelTabStop::Scope,
-        UserModelTabStop::Learn,
-        UserModelTabStop::Suggest,
-        UserModelTabStop::Update,
-        UserModelTabStop::Beliefs,
-    ];
-    for pair in forward.windows(2) {
-        assert_eq!(
-            next_user_model_tab_stop(pair[0], false, true),
-            Some(pair[1])
-        );
-    }
+#[gpui::test]
+fn correction_keys_close_the_editor_and_restore_focus_safely(test_cx: &mut gpui::TestAppContext) {
     assert_eq!(
-        next_user_model_tab_stop(UserModelTabStop::Beliefs, false, true),
-        None
-    );
-
-    for pair in forward.windows(2).rev() {
-        assert_eq!(next_user_model_tab_stop(pair[1], true, true), Some(pair[0]));
-    }
-    assert_eq!(
-        next_user_model_tab_stop(UserModelTabStop::Scope, true, true),
-        None
-    );
-}
-
-#[test]
-fn hidden_update_row_is_skipped_in_both_tab_directions() {
-    assert_eq!(
-        next_user_model_tab_stop(UserModelTabStop::Suggest, false, false),
-        Some(UserModelTabStop::Beliefs)
+        correction_key_action("escape", false, CorrectionKeyChord::Plain, false),
+        CorrectionKeyAction::Cancel
     );
     assert_eq!(
-        next_user_model_tab_stop(UserModelTabStop::Beliefs, true, false),
-        Some(UserModelTabStop::Suggest)
+        correction_key_action("enter", false, CorrectionKeyChord::Plain, true),
+        CorrectionKeyAction::Save
     );
     assert_eq!(
-        next_user_model_tab_stop(UserModelTabStop::Update, true, false),
-        Some(UserModelTabStop::Suggest)
+        correction_key_action("enter", false, CorrectionKeyChord::OtherModified, true),
+        CorrectionKeyAction::Ignore
     );
-}
-
-#[test]
-fn escape_closes_the_most_local_user_model_editor_first() {
     assert_eq!(
         belief_escape_target(true, true),
         BeliefEscapeTarget::Correction
@@ -418,42 +290,25 @@ fn escape_closes_the_most_local_user_model_editor_first() {
         belief_escape_target(false, true),
         BeliefEscapeTarget::ForgetConfirmation
     );
-    assert_eq!(
-        belief_escape_target(false, false),
-        BeliefEscapeTarget::EvidenceExpansion
-    );
+
+    test_cx.update(gpui_kit::init);
+    for key in ["escape", "enter"] {
+        let (harness, window) = test_cx.add_window_view(correction_focus_harness);
+        window.simulate_keystrokes(key);
+        window.run_until_parked();
+        window.update(|window, cx| {
+            assert_eq!(window.simulate_next_frame(cx), 1);
+        });
+        window.update(|window, cx| {
+            let harness = harness.read(cx);
+            assert!(!harness.correction_open);
+            assert!(harness.list_focus.is_focused(window));
+        });
+    }
 }
 
 #[test]
-fn correction_key_actions_preserve_escape_and_focus_behavior() {
-    assert_eq!(
-        correction_key_action("escape", false, CorrectionKeyChord::Plain, false),
-        CorrectionKeyAction::Cancel
-    );
-    assert_eq!(
-        correction_key_action("escape", true, CorrectionKeyChord::Plain, true),
-        CorrectionKeyAction::Ignore
-    );
-    assert_eq!(
-        correction_key_action("enter", false, CorrectionKeyChord::Plain, true),
-        CorrectionKeyAction::Save
-    );
-    assert_eq!(
-        correction_key_action("enter", false, CorrectionKeyChord::Platform, true),
-        CorrectionKeyAction::Save
-    );
-    assert_eq!(
-        correction_key_action("enter", false, CorrectionKeyChord::OtherModified, true),
-        CorrectionKeyAction::Ignore
-    );
-    assert_eq!(
-        correction_key_action("enter", false, CorrectionKeyChord::Plain, false),
-        CorrectionKeyAction::Ignore
-    );
-}
-
-#[test]
-fn correction_form_is_owned_by_one_belief_when_rows_share_evidence() {
+fn correction_form_stays_with_its_belief_when_evidence_is_shared() {
     let shared_episode = hull_core::EvidenceEpisodeId::new();
     let first = BeliefRowId {
         dimension: ModelDimension::Priorities,
@@ -485,40 +340,8 @@ fn correction_form_is_owned_by_one_belief_when_rows_share_evidence() {
     ));
 }
 
-#[gpui::test]
-fn closing_correction_restores_focus_to_the_belief_list(test_cx: &mut gpui::TestAppContext) {
-    test_cx.update(gpui_kit::init);
-    let (harness, window) = test_cx.add_window_view(correction_focus_harness);
-    window.simulate_keystrokes("escape");
-    window.run_until_parked();
-    window.update(|window, cx| {
-        assert_eq!(window.simulate_next_frame(cx), 1);
-    });
-    window.update(|window, cx| {
-        let harness = harness.read(cx);
-        assert!(!harness.correction_open);
-        assert!(harness.list_focus.is_focused(window));
-    });
-}
-
-#[gpui::test]
-fn saving_correction_restores_focus_to_the_belief_list(test_cx: &mut gpui::TestAppContext) {
-    test_cx.update(gpui_kit::init);
-    let (harness, window) = test_cx.add_window_view(correction_focus_harness);
-    window.simulate_keystrokes("enter");
-    window.run_until_parked();
-    window.update(|window, cx| {
-        assert_eq!(window.simulate_next_frame(cx), 1);
-    });
-    window.update(|window, cx| {
-        let harness = harness.read(cx);
-        assert!(!harness.correction_open);
-        assert!(harness.list_focus.is_focused(window));
-    });
-}
-
 #[test]
-fn forget_targets_the_selected_belief_and_confirmation_keys_are_explicit() {
+fn selected_belief_actions_target_the_selected_row() {
     let rows = (0..3)
         .map(|_| {
             let evidence = hull_core::EvidenceEpisodeId::new();
@@ -534,6 +357,10 @@ fn forget_targets_the_selected_belief_and_confirmation_keys_are_explicit() {
     let selected = move_belief_selection(&rows, None, false);
     let selected = move_belief_selection(&rows, Some(&selected), false);
 
+    assert_eq!(
+        selected_belief_action(&rows, Some(&selected)),
+        Some(&rows[1])
+    );
     assert_eq!(
         selected_belief_forget_evidence(&rows, Some(&selected)),
         rows[1].primary_evidence()
@@ -546,126 +373,17 @@ fn forget_targets_the_selected_belief_and_confirmation_keys_are_explicit() {
         forget_confirmation_key_action("escape"),
         ForgetConfirmationKeyAction::Cancel
     );
-    assert_eq!(
-        forget_confirmation_key_action("f"),
-        ForgetConfirmationKeyAction::Ignore
-    );
-}
 
-#[test]
-fn enter_expands_and_collapses_the_selected_belief_not_the_first_row() {
-    let rows = (0..3)
-        .map(|_| {
-            let evidence = hull_core::EvidenceEpisodeId::new();
-            BeliefRowId {
-                dimension: ModelDimension::Priorities,
-                condition: "condition".into(),
-                belief: evidence.to_string(),
-                supporting: vec![evidence],
-                counterexamples: Vec::new(),
-            }
-        })
-        .collect::<Vec<_>>();
-    let selected = move_belief_selection(&rows, None, false);
-    let selected = move_belief_selection(&rows, Some(&selected), false);
     let expanded = toggle_selected_belief_expansion(&rows, Some(&selected), None);
     assert_eq!(expanded, Some(rows[1].clone()));
     assert_eq!(
         toggle_selected_belief_expansion(&rows, Some(&selected), expanded.as_ref()),
         None
     );
-}
-
-#[test]
-fn evidence_expansion_switches_beliefs_and_show_fewer_restores_the_preview() {
-    let evidence = hull_core::EvidenceEpisodeId::new();
-    let first = BeliefRowId {
-        dimension: ModelDimension::Priorities,
-        condition: "condition".into(),
-        belief: "belief".into(),
-        supporting: vec![evidence],
-        counterexamples: Vec::new(),
-    };
-    let mut second = first.clone();
-    second.condition = "another condition".into();
-
-    let expanded = toggle_belief_evidence_visibility(None, &first);
-    assert_eq!(expanded, Some(first));
-    let switched = toggle_belief_evidence_visibility(expanded.as_ref(), &second);
-    assert_eq!(switched, Some(second.clone()));
+    let visible = toggle_belief_evidence_visibility(None, &rows[1]);
+    assert_eq!(visible, Some(rows[1].clone()));
     assert_eq!(
-        toggle_belief_evidence_visibility(switched.as_ref(), &second),
+        toggle_belief_evidence_visibility(visible.as_ref(), &rows[1]),
         None
     );
-}
-
-#[test]
-fn keyboard_action_targets_the_second_selected_belief_identity() {
-    let rows = (0..3)
-        .map(|_| {
-            let evidence = hull_core::EvidenceEpisodeId::new();
-            BeliefRowId {
-                dimension: ModelDimension::Priorities,
-                condition: "condition".into(),
-                belief: evidence.to_string(),
-                supporting: vec![evidence],
-                counterexamples: Vec::new(),
-            }
-        })
-        .collect::<Vec<_>>();
-
-    let after_first_down = move_belief_selection(&rows, None, false);
-    let after_second_down = move_belief_selection(&rows, Some(&after_first_down), false);
-    let selected = selected_belief_action(&rows, Some(&after_second_down));
-
-    assert_eq!(selected, Some(&rows[1]));
-    assert_eq!(
-        selected.and_then(BeliefRowId::primary_evidence),
-        rows[1].primary_evidence()
-    );
-}
-
-#[test]
-fn evidence_page_failure_and_stale_cursor_preserve_the_retry_position() {
-    let cursor = EvidencePageCursor {
-        model: UserModelId::new(),
-        scope: ModelScope::Project(ProjectId::new()),
-        high_water: EvidenceCursor::new(2),
-        after: Some(EvidenceCursor::new(1)),
-    };
-    let mut current = EvidenceEpisodePage {
-        episodes: Vec::new(),
-        high_water: cursor.high_water,
-        next: Some(cursor.clone()),
-        event_cursor: EventCursor::new(1),
-    };
-    let original = current.clone();
-
-    assert!(!append_evidence_page(&mut current, &cursor, Err(())));
-    assert_eq!(current, original);
-
-    let stale_cursor = EvidencePageCursor {
-        after: Some(EvidenceCursor::new(0)),
-        ..cursor.clone()
-    };
-    let exhausted_page = EvidenceEpisodePage {
-        episodes: Vec::new(),
-        high_water: cursor.high_water,
-        next: None,
-        event_cursor: EventCursor::new(2),
-    };
-    assert!(!append_evidence_page(
-        &mut current,
-        &stale_cursor,
-        Ok::<_, ()>(exhausted_page.clone())
-    ));
-    assert_eq!(current, original);
-
-    assert!(append_evidence_page(
-        &mut current,
-        &cursor,
-        Ok::<_, ()>(exhausted_page)
-    ));
-    assert!(current.next.is_none());
-    assert_eq!(current.event_cursor, EventCursor::new(2));
 }

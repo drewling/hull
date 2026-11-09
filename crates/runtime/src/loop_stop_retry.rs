@@ -88,7 +88,6 @@ impl Runtime {
             wake_admission: None,
             tool_dispatch: ToolDispatchMode::Enabled,
             rewrite_pin: None,
-            operation: None,
             route_registry: None,
             use_seat_model_selection: false,
             seat_model_admission: None,

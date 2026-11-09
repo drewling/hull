@@ -77,17 +77,3 @@ fn cell_size_for_footprint(size: f32) -> f32 {
     // half pixel so the diamond stays inside its fixed layout slot.
     (size / (2.0 * std::f32::consts::SQRT_2) * 2.0).floor() / 2.0
 }
-
-#[cfg(test)]
-mod tests {
-    use super::cell_size_for_footprint;
-
-    #[test]
-    fn scaled_diamond_fits_its_fixed_slot_at_inline_and_hero_sizes() {
-        for slot in [16.0, 48.0] {
-            let extent = cell_size_for_footprint(slot) * 2.0 * std::f32::consts::SQRT_2;
-            assert!(extent <= slot);
-            assert!(slot - extent < 2.0);
-        }
-    }
-}

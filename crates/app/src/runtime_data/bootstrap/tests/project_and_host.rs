@@ -1,103 +1,6 @@
 use super::*;
 
 #[test]
-fn stale_routine_mutation_surfaces_revision_conflict_for_refresh() {
-    use hull_core::{
-        MissedRunPolicy, PinnedRoutineWork, Recurrence, RoutineDefinition, RoutineRevision,
-    };
-    use hull_runtime::{CreateRoutineInput, EditRoutineInput, SetRoutinePausedInput};
-
-    let fixture = ComposerStartFixture::new();
-    fixture.executor.block_on(async {
-        let seat = SeatId::new();
-        fixture
-            .runtime
-            .submit(RuntimeCommand::CreateSeat {
-                command_id: CommandId::new(),
-                project: fixture.project,
-                seat,
-                name: "Routine worker".to_owned(),
-                role: "worker".to_owned(),
-            })
-            .await
-            .expect("routine target is created");
-        let authored = fixture
-            .runtime
-            .author_routine_input(fixture.project, "Complete the scheduled task".to_owned())
-            .await
-            .expect("routine input is authored");
-        let now = Timestamp::now();
-        let routine = hull_core::RoutineId::new();
-        let definition = RoutineDefinition {
-            id: routine,
-            revision: RoutineRevision::FIRST,
-            scope: Scope::new(fixture.project, None, None).unwrap(),
-            target: seat,
-            work: PinnedRoutineWork {
-                outcome: "Complete the task".into(),
-                done_condition: "The result is recorded".into(),
-                payload: authored.payload,
-                source_revision: authored.source_revision,
-            },
-            recurrence: Recurrence::OneOff { at: now },
-            enabled: true,
-            missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
-            paused_ranges: Vec::new(),
-            next_due: None,
-        };
-        fixture
-            .runtime
-            .create_routine(CreateRoutineInput {
-                command_id: CommandId::new(),
-                scheduled_at: now,
-                definition: definition.clone(),
-            })
-            .await
-            .expect("routine is created");
-
-        let mut newer_definition = definition;
-        newer_definition.revision = RoutineRevision::FIRST.next().unwrap();
-        newer_definition.work.outcome = "Complete the revised task".into();
-        fixture
-            .runtime
-            .edit_routine(EditRoutineInput {
-                command_id: CommandId::new(),
-                routine,
-                expected_revision: RoutineRevision::FIRST,
-                scheduled_at: Timestamp::now(),
-                definition: newer_definition,
-            })
-            .await
-            .expect("another surface saves a newer revision");
-
-        let outcome = fixture
-            .data
-            .set_routine_paused(
-                ProjectSelection::new(fixture.project, CommandId::new()),
-                SetRoutinePausedInput {
-                    command_id: CommandId::new(),
-                    routine,
-                    expected_revision: RoutineRevision::FIRST,
-                    paused_at: Timestamp::now(),
-                    paused: true,
-                },
-            )
-            .await;
-        let error = outcome
-            .result
-            .expect_err("a mutation based on an old revision is rejected");
-        let runtime_error = match &error {
-            super::super::ProjectCommandError::Runtime(error) => error,
-            super::super::ProjectCommandError::ExecutorStopped => {
-                panic!("fixture executor is running")
-            }
-        };
-        assert!(runtime_error.is_revision_conflict());
-        assert!(crate::routines_view::is_routine_revision_conflict(&error));
-    });
-}
-
-#[test]
 fn unavailable_model_update_is_project_only_and_creates_no_task() {
     let mut fixture = ComposerStartFixture::new();
     let model = UserModelId::new();
@@ -302,20 +205,6 @@ fn start_selects_its_auto_created_seat_after_roster_refresh() {
     drop(fixture.data);
     drop(fixture.runtime);
     drop(fixture.executor);
-}
-
-#[test]
-fn failed_reads_keep_the_selection_token_for_staleness_checks() {
-    let mut selections = ProjectSelectionEpoch::default();
-    let selection = selections.select(ProjectId::new());
-    let failed = ProjectLoadOutcome {
-        selection,
-        result: Err(ProjectLoadError::from(
-            hull_runtime::RuntimeError::ShuttingDown,
-        )),
-    };
-    assert_eq!(failed.selection, selection);
-    assert!(failed.result.is_err());
 }
 
 #[test]

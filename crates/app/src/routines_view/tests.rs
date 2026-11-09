@@ -48,7 +48,7 @@ fn wait_for_routine_view_idle(
     }
 }
 
-fn wait_for_routine_previews(
+fn wait_for_routine_rows(
     executor: &tokio::runtime::Runtime,
     window: &mut gpui::VisualTestContext,
     view: &gpui::Entity<super::RoutinesView>,
@@ -66,18 +66,10 @@ fn wait_for_routine_previews(
             let view = view.read(cx);
             let settled = view.state.rows.len() == expected_rows
                 && !view.state.loading
-                && view.state.paging_state == RoutinePagingState::Idle
-                && view.preview_task.is_none()
-                && view
-                    .state
-                    .rows
-                    .iter()
-                    .all(|routine| view.state.previews.contains_key(&routine.id));
+                && view.state.paging_state == RoutinePagingState::Idle;
             let status = format!(
-                "rows={}, previews={}, preview_task={}, loading={}, paging={:?}, error={}",
+                "rows={}, loading={}, paging={:?}, error={}",
                 view.state.rows.len(),
-                view.state.previews.len(),
-                view.preview_task.is_some(),
                 view.state.loading,
                 view.state.paging_state,
                 view.state.error,
@@ -89,7 +81,7 @@ fn wait_for_routine_previews(
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "{page} routine previews did not settle: {status}"
+            "{page} routine rows did not settle: {status}"
         );
     }
 }
@@ -166,11 +158,9 @@ fn run_now_is_blocked_while_a_command_or_accepted_run_is_pending() {
 #[gpui::test]
 #[allow(
     clippy::too_many_lines,
-    reason = "Covers the real paged Runtime load after the initial preview task has completed."
+    reason = "Covers the real Runtime-backed routine list pagination path."
 )]
-fn later_routine_page_loads_previews_after_the_initial_preview_task_finishes(
-    test_cx: &mut gpui::TestAppContext,
-) {
+fn later_routine_page_loads_after_the_initial_page(test_cx: &mut gpui::TestAppContext) {
     use std::collections::HashMap;
 
     use hull_core::{
@@ -277,7 +267,7 @@ fn later_routine_page_loads_previews_after_the_initial_preview_task_finishes(
     });
     window.update(|window, cx| window.draw(cx).clear(cx));
 
-    wait_for_routine_previews(
+    wait_for_routine_rows(
         &executor,
         window,
         &view,
@@ -289,7 +279,7 @@ fn later_routine_page_loads_previews_after_the_initial_preview_task_finishes(
     window.update(|_, cx| {
         view.update(cx, super::RoutinesView::load_more_routines);
     });
-    wait_for_routine_previews(
+    wait_for_routine_rows(
         &executor,
         window,
         &view,

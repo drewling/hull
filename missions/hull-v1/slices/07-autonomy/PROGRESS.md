@@ -1,6 +1,6 @@
 # Progress: Autonomy
 
-State: in progress. The [one-switch autonomy contract](../../../../docs/architecture/autonomy.md) remains authoritative.
+State: in progress. The one-switch direction is recorded in this SPEC and GOAL-V2.md.
 
 ## Acceptance gaps
 
@@ -8,7 +8,7 @@ State: in progress. The [one-switch autonomy contract](../../../../docs/architec
 - Compare the return briefing and seat transcript with the journal: messages, decision basis, tool activity/results, actual usage, failures and held actions. Do not infer remote execution or invent missing details.
 - Verify briefings open only on an actual Away-to-Present transition with recorded activity or waiting items; empty intervals do not interrupt. Mark only a successfully displayed snapshot seen. Retry failed loads without marking seen.
 - Reopen the briefing without losing project, draft or navigation state. Verify review/undo only where available and record unavailable actions honestly.
-- Complete current-running-app acceptance and UI quality review. CLI and Runtime tests do not prove the App journey.
+- Complete current-running-App acceptance. CLI and Runtime tests do not prove the App journey.
 
 ## Next
 
