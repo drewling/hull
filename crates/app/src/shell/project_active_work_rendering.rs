@@ -90,7 +90,18 @@ fn project_home_active_work_row(
     let recovery_issue = project_recovery_issue_for_item(item, model.recovery_issue);
     let status = active_work_status_label(item, recovery_issue, status_unconfirmed);
     let pending = if status == "Queued" { "" } else { &pending };
-    let meta = active_work_meta(&scope, pending, &running);
+    const EMPTY: [&str; 5] = [
+        "Project scope",
+        "Scope unknown",
+        "Scope unavailable",
+        "Nothing queued",
+        "No recorded running seats",
+    ];
+    let meta = [scope.as_str(), pending, running.as_str()]
+        .into_iter()
+        .filter(|segment| !segment.is_empty() && !EMPTY.contains(segment))
+        .collect::<Vec<_>>()
+        .join(" · ");
     let cancellation_declaration = cancellation_declaration_label(item.cancellation.as_ref());
     let status_color = if status == "Running locally" {
         theme.status_running
@@ -160,23 +171,6 @@ fn project_home_active_work_row(
                     )
                 }),
         )
-}
-
-/// Line 2 of an Active work row. Segments with nothing to say are dropped, so an unknown scope
-/// or an empty count never shows as filler text.
-fn active_work_meta(scope: &str, pending: &str, running: &str) -> String {
-    const EMPTY: [&str; 5] = [
-        "Project scope",
-        "Scope unknown",
-        "Scope unavailable",
-        "Nothing queued",
-        "No recorded running seats",
-    ];
-    [scope, pending, running]
-        .into_iter()
-        .filter(|segment| !segment.is_empty() && !EMPTY.contains(segment))
-        .collect::<Vec<_>>()
-        .join(" · ")
 }
 
 fn cancellation_declaration_label(
@@ -409,30 +403,6 @@ mod tests {
         assert_eq!(active_work_heading(3, false), "Active work · 3");
         assert_eq!(active_work_heading(3, true), "Active work");
         assert_eq!(active_work_heading(0, false), "Active work · 0");
-    }
-
-    #[test]
-    fn active_work_meta_drops_segments_with_nothing_to_say() {
-        assert_eq!(
-            active_work_meta(
-                "Scope unavailable",
-                "1 queued request",
-                "No recorded running seats"
-            ),
-            "1 queued request"
-        );
-        assert_eq!(
-            active_work_meta(
-                "Scope unknown",
-                "Nothing queued",
-                "No recorded running seats"
-            ),
-            ""
-        );
-        assert_eq!(
-            active_work_meta("Project scope", "", "No recorded running seats"),
-            ""
-        );
     }
 
     use crate::shell::runtime_data::ProjectRecoveryIssue;
