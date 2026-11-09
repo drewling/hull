@@ -301,7 +301,15 @@ impl SeatTodoView {
                     .py(px(spacing::XS))
                     .text_size(px(META_SIZE))
                     .text_color(self.theme.status_error)
-                    .child(todo_load_error(error))
+                    .child(match error {
+                        ProjectLoadError::Busy => "Hull is busy. Try again shortly.",
+                        ProjectLoadError::Runtime(_) | ProjectLoadError::TaskFailed(_) => {
+                            "The saved plan could not be read."
+                        }
+                        ProjectLoadError::ExecutorStopped => {
+                            "Hull is stopping. Reopen the project to retry."
+                        }
+                    })
                     .into_any_element(),
                 TodoPlanLoadState::Ready(plan) => div()
                     .id("seat-todo-plan-scroll")
@@ -523,14 +531,4 @@ fn todo_item_row(item: &TodoItem, theme: &Theme, needs_restart: bool) -> impl In
                 .text_color(color),
         )
         .child(details)
-}
-
-fn todo_load_error(error: &ProjectLoadError) -> &'static str {
-    match error {
-        ProjectLoadError::Busy => "Hull is busy. Try again shortly.",
-        ProjectLoadError::Runtime(_) | ProjectLoadError::TaskFailed(_) => {
-            "The saved plan could not be read."
-        }
-        ProjectLoadError::ExecutorStopped => "Hull is stopping. Reopen the project to retry.",
-    }
 }
