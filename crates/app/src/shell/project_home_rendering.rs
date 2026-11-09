@@ -294,7 +294,7 @@ fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> imp
             h_flex()
                 .gap(px(spacing::XXXS))
                 .child(Icon::new(IconName::ChartPie).size(px(ICON_SIZE)))
-                .child(project_cost_label(model)),
+                .child(project_cost_label_for(&model.cost)),
         );
         if let Some(issue) = model.recovery_issue {
             metadata = metadata.child(issue.wake_admission_message());
@@ -758,10 +758,6 @@ fn project_load_error_label(error: &ProjectLoadError) -> &'static str {
         }
         ProjectLoadError::ExecutorStopped => "Project data service stopped",
     }
-}
-
-fn project_cost_label(model: &ProjectHomeModel) -> String {
-    project_cost_label_for(&model.cost)
 }
 
 fn project_cost_label_for(cost: &ProjectCostSummary) -> String {
