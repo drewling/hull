@@ -489,14 +489,18 @@ impl ComposerPill {
 
     fn routine_mode_button(
         id: String,
-        label: &'static str,
-        tooltip: &'static str,
+        is_schedule: bool,
         selected: bool,
         handler: Option<Listener>,
         focus: &FocusHandle,
         window: &Window,
         theme: &Theme,
     ) -> gpui::AnyElement {
+        let (label, tooltip) = if is_schedule {
+            ("Schedule", "Run on a schedule")
+        } else {
+            ("Run now", "Run now")
+        };
         let focus_handler = handler.clone();
         let button = Button::new(id.clone())
             .accessibility_id(id)
@@ -575,8 +579,7 @@ impl ComposerPill {
                 .border_color(theme.border)
                 .child(Self::routine_mode_button(
                     id("routine"),
-                    "Run now",
-                    "Run now",
+                    false,
                     !self.props.routine_selected,
                     self.handlers.routine.clone(),
                     &self.props.routine_focus,
@@ -586,8 +589,7 @@ impl ComposerPill {
             if self.props.show_schedule {
                 routine_controls = routine_controls.child(Self::routine_mode_button(
                     id("schedule"),
-                    "Schedule",
-                    "Run on a schedule",
+                    true,
                     self.props.routine_selected,
                     self.handlers.schedule.clone(),
                     &self.props.schedule_focus,
