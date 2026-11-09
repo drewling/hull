@@ -684,16 +684,113 @@ impl Runtime {
             RuntimeCommand::AnswerDecision(input) => {
                 self.submit_answer_decision_inner(input).await.map(|_| ())
             }
-            command @ (RuntimeCommand::CreateMission { .. }
-            | RuntimeCommand::CreateSlice { .. }
-            | RuntimeCommand::CreateWork { .. }
-            | RuntimeCommand::HandoffWork { .. }
-            | RuntimeCommand::SetObligationBlocked { .. }
-            | RuntimeCommand::AttachWorkEvidence { .. }
-            | RuntimeCommand::CompleteWorkWithEvidence { .. }
-            | RuntimeCommand::AcceptWork { .. }) => {
-                self.submit_workflow_command(command).await.map(|_| ())
+            RuntimeCommand::CreateMission { input } => self
+                .store_call(move |store| store.create_mission(input))
+                .await
+                .map(|_| ()),
+            RuntimeCommand::CreateSlice { input } => self
+                .store_call(move |store| store.create_slice(input))
+                .await
+                .map(|_| ()),
+            RuntimeCommand::CreateWork { input } => self
+                .store_call(move |store| store.create_work(input))
+                .await
+                .map(|_| ()),
+            RuntimeCommand::HandoffWork {
+                command_id,
+                task,
+                source,
+                successor,
+                from_owner,
+                to_owner,
+                seat,
+                context,
+            } => {
+                let project = self
+                    .store_call(move |store| store.project_for_queue_item(source))
+                    .await?;
+                self.reconcile_project_startup(project, crate::DEFAULT_STARTUP_RECOVERY_LIMIT)
+                    .await?;
+                self.store_call(move |store| {
+                    store.handoff_with_context(
+                        command_id, task, source, successor, from_owner, to_owner, seat, &context,
+                    )
+                })
+                .await
+                .map(|_| ())
             }
+            RuntimeCommand::SetObligationBlocked {
+                command_id,
+                task,
+                item,
+                expected_queue_version,
+                seat,
+                reason,
+            } => self
+                .store_call(move |store| {
+                    store.set_obligation_blocked(
+                        command_id,
+                        task,
+                        item,
+                        expected_queue_version,
+                        seat,
+                        reason,
+                    )
+                })
+                .await
+                .map(|_| ()),
+            RuntimeCommand::AttachWorkEvidence {
+                command_id,
+                project,
+                task,
+                item,
+                expected_work_revision,
+                seat,
+                artifact,
+            } => self
+                .attach_work_evidence(
+                    command_id,
+                    project,
+                    task,
+                    item,
+                    expected_work_revision,
+                    seat,
+                    artifact,
+                )
+                .await
+                .map(|_| ()),
+            RuntimeCommand::CompleteWorkWithEvidence {
+                command_id,
+                project,
+                task,
+                item,
+                expected_work_revision,
+                seat,
+                evidence,
+            } => self
+                .complete_work_with_evidence(
+                    command_id,
+                    project,
+                    task,
+                    item,
+                    expected_work_revision,
+                    seat,
+                    evidence,
+                )
+                .await
+                .map(|_| ()),
+            RuntimeCommand::AcceptWork {
+                command_id,
+                task,
+                actor,
+                expected_work_revision,
+                evidence,
+            } => self
+                .store_call(move |store| {
+                    store.accept_work(command_id, task, actor, expected_work_revision, evidence)
+                })
+                .await
+                .map(|_| ()),
             RuntimeCommand::Generate {
                 command_id,
                 run,
