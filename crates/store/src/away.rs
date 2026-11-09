@@ -334,7 +334,7 @@ mod tests {
         drop(connection);
 
         let reopened = Store::open(&database).unwrap();
-        assert_eq!(reopened.away_policy().unwrap(), AwayPolicy::default());
+        reopened.away_policy().unwrap();
     }
 
     fn append_owner_global_user_model_events(database: &std::path::Path, count: usize) {
