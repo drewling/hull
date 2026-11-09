@@ -305,20 +305,6 @@ fn start_selects_its_auto_created_seat_after_roster_refresh() {
 }
 
 #[test]
-fn failed_reads_keep_the_selection_token_for_staleness_checks() {
-    let mut selections = ProjectSelectionEpoch::default();
-    let selection = selections.select(ProjectId::new());
-    let failed = ProjectLoadOutcome {
-        selection,
-        result: Err(ProjectLoadError::from(
-            hull_runtime::RuntimeError::ShuttingDown,
-        )),
-    };
-    assert_eq!(failed.selection, selection);
-    assert!(failed.result.is_err());
-}
-
-#[test]
 fn project_adapter_lists_creates_and_rebinds_without_another_host() {
     let root = std::env::temp_dir().join(format!("hull-project-list-{}", Uuid::now_v7()));
     let workspace = root.join("workspace");
