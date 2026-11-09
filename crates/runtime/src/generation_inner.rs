@@ -5,8 +5,7 @@ use super::{
     ToolDispatchMode, ToolOutcome, ToolResult, UsageRecord, UsageRoute, UsageStatus,
     calculate_usage_cost, context_compaction, generation_activation, generation_finalization,
     generation_payload, hook_runtime, hooks, is_route_fallback_error, loop_stop, merge_usage,
-    prompt_context, tool_call_activity_outcome, turn_loop,
-    usage_counts_overflow,
+    prompt_context, tool_call_activity_outcome, turn_loop, usage_counts_overflow,
 };
 use std::sync::atomic::Ordering;
 
@@ -563,8 +562,7 @@ impl Runtime {
                 .is_some_and(crate::dispatch_certainty::is_pre_dispatch_failure);
             let takeover_finished = stopped_for_takeover && !cancelled && !provider_cancelled;
             let was_cancelled = cancelled || provider_cancelled || stopped_for_takeover;
-            let mut completed =
-                provider_error.is_none();
+            let mut completed = provider_error.is_none();
             let mut finalization_error = None;
             let mut final_assistant_message = None;
             let mut source_work_item = None;

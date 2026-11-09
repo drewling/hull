@@ -196,9 +196,7 @@ pub(super) async fn run(
                 )
                 .await
             {
-                Ok(result) => {
-                    result
-                }
+                Ok(result) => result,
                 Err(error) => {
                     runtime
                         .inner
