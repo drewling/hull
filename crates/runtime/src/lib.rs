@@ -52,7 +52,6 @@ pub mod prompt_context;
 mod provider_connection;
 mod provider_error_class;
 mod provider_stream;
-mod provider_tool_call;
 mod provider_usage;
 mod route_access;
 mod routine_scheduler;
@@ -70,7 +69,6 @@ use message_helpers::{
 mod runtime_read;
 mod seat_credentials;
 pub mod seat_model;
-pub mod seat_usage;
 mod seat_view;
 mod seat_working_directory_tool;
 mod shell;
@@ -136,7 +134,7 @@ pub use provider_connection::{
 };
 pub use provider_usage::{ProviderUsageSnapshot, ProviderUsageWindow};
 pub(crate) use provider_usage::{merge_usage, usage_counts_overflow};
-pub use routine_scheduler_task::SchedulerClock;
+pub(crate) use routine_scheduler_task::SchedulerClock;
 pub use routines::AuthoredRoutineInput;
 pub use runtime_command::RuntimeCommand;
 pub use runtime_error::{ContextSourceCause, RuntimeError};
@@ -220,6 +218,8 @@ use hull_store::{SnapshotWithCursor, StartupSnapshot, WakeState, WakeStopReason}
 use project_mutation::ProjectMutationContext;
 use project_shell::project_shell_environment;
 use skills::SkillRegistry;
+#[cfg(test)]
+use std::fs;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
@@ -843,3 +843,6 @@ impl Runtime {
 }
 
 pub(crate) use transcript_artifacts::write_artifact;
+
+#[cfg(test)]
+mod tests;

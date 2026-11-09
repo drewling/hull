@@ -18,7 +18,7 @@ use crate::{
     theme::{CHAT_COLUMN_MAX_WIDTH, COMPOSER_INPUT_SIZE, META_SIZE, TITLE_SIZE, spacing},
 };
 
-use super::SeatView;
+use super::{RuntimeSeatView, SeatView};
 use crate::voice_capture::VoiceHost;
 
 fn header_role(role: &str) -> String {
@@ -168,8 +168,8 @@ impl SeatView {
         let title = self.task_title().to_owned();
         let metadata = [
             self.role.as_deref().map(header_role),
-            self.model_label().map(str::to_owned),
-            self.cost_label(),
+            model_label(&self.seat).map(str::to_owned),
+            cost_label(&self.seat.usage),
         ]
         .into_iter()
         .flatten()
@@ -514,16 +514,12 @@ impl SeatView {
             _ => &self.seat.display_name,
         }
     }
+}
 
-    fn model_label(&self) -> Option<&str> {
-        match &self.seat.route_label {
-            ViewAvailability::Available(Some(label)) if !label.trim().is_empty() => Some(label),
-            _ => None,
-        }
-    }
-
-    fn cost_label(&self) -> Option<String> {
-        cost_label(&self.seat.usage)
+fn model_label(seat: &RuntimeSeatView) -> Option<&str> {
+    match &seat.route_label {
+        ViewAvailability::Available(Some(label)) if !label.trim().is_empty() => Some(label),
+        _ => None,
     }
 }
 
