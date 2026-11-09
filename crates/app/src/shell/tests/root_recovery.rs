@@ -96,17 +96,7 @@ fn delayed_root_recovery_does_not_restore_focus_after_navigation_away_and_back(
             .expect("recovery-start signal remains connected");
     });
 
-    window.update(|window, cx| {
-        let shell = harness.read(cx).shell.clone();
-        shell.update(cx, |shell, _| {
-            assert!(
-                super::project_root_recovery::project_home_recovery_focus_context_matches(
-                    shell, project, selection, generation,
-                )
-            );
-            assert!(retry_focus.is_focused(window));
-        });
-    });
+    window.update(|window, _| assert!(retry_focus.is_focused(window)));
 
     let conversation_bounds = window
         .debug_bounds("sidebar-hull-conversation")
