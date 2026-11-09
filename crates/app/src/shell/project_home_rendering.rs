@@ -1,3 +1,4 @@
+use super::ProjectLoadError::{Runtime, TaskFailed};
 use super::project_home_age::waiting_time_label;
 use super::*;
 use crate::components::{page_title, section_heading};
@@ -275,16 +276,18 @@ fn project_home_metadata(
             },
             ProjectHomeSection::Loading => properties = properties.child("Loading folder"),
             ProjectHomeSection::Failed(error) => {
-                properties = properties.child(project_load_error_label(error));
+                properties = properties.child(match error {
+                    ProjectLoadError::Busy => "Project data is busy",
+                    ProjectLoadError::ExecutorStopped => "Project data service stopped",
+                    Runtime(_) | TaskFailed(_) => "Couldn't load project data",
+                });
             }
         }
         match &model.seats {
             ProjectHomeSection::Ready(seats) => {
                 let seat_count = seats.len();
-                properties = properties.child(format!(
-                    "{seat_count} seat{}",
-                    if seat_count == 1 { "" } else { "s" }
-                ));
+                let seat_suffix = if seat_count == 1 { "" } else { "s" };
+                properties = properties.child(format!("{seat_count} seat{seat_suffix}"));
                 if let Some((working, idle, unknown)) = project_seat_state_counts(model, seats) {
                     properties =
                         properties.child(seat_state_summary(working, idle, unknown, theme));
@@ -901,16 +904,6 @@ pub(super) fn project_home_error_section(
         ),
         theme,
     )
-}
-
-fn project_load_error_label(error: &ProjectLoadError) -> &'static str {
-    match error {
-        ProjectLoadError::Busy => "Project data is busy",
-        ProjectLoadError::Runtime(_) | ProjectLoadError::TaskFailed(_) => {
-            "Couldn't load project data"
-        }
-        ProjectLoadError::ExecutorStopped => "Project data service stopped",
-    }
 }
 
 fn project_cost_label_for(cost: &ProjectCostSummary, no_active_work: bool) -> String {
