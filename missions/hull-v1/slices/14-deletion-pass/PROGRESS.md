@@ -20,6 +20,7 @@
 - [x] Runtime headless Keychain guard (product-partner, 2026-11-09): the pipe path returns before the general command guard and owns its own Keychain guard, so one guard per process is the actual flow. Removed nested-holder synchronization and the one-use command filter, while each guard still restores the prior interaction setting. Removed the nested-guard-only test. [SPEC](SPEC.md).
 - [x] Runtime lead team Store wrappers (design-researcher, 2026-11-09): replaced six thin mission, slice, pod and seat mutation forwards with direct `store_call` closures at their existing team-tool callers. Store commands, actors, receipts and error mapping are unchanged. [SPEC](SPEC.md).
 - [x] Runtime pre-dispatch error classifier (design-researcher, 2026-11-09): inlined the one-use `SavedPlanRefreshFailed` match into generation finalization and removed the one-line helper. Pre-dispatch uncertainty and retry behavior are unchanged. [SPEC](SPEC.md).
+- [x] Voice dictate toggle (review-reviewer-temp, 2026-11-09): inlined the sole-use state-to-action dispatch at its capture caller and removed the wrapper's matrix test. Ready/failed still start, starting cancels, recording stops, and all other states ignore; mounted shortcut behavior coverage remains. [SPEC](SPEC.md).
 
 Status: active.
 

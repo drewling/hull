@@ -131,27 +131,6 @@ impl VoiceControlState {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum VoiceToggleAction {
-    Start,
-    Stop,
-    Cancel,
-    Ignore,
-}
-
-pub(crate) fn voice_toggle_action(state: VoiceControlState) -> VoiceToggleAction {
-    match state {
-        VoiceControlState::Ready | VoiceControlState::Failed => VoiceToggleAction::Start,
-        VoiceControlState::Starting => VoiceToggleAction::Cancel,
-        VoiceControlState::Recording => VoiceToggleAction::Stop,
-        VoiceControlState::Hidden
-        | VoiceControlState::Cancelling
-        | VoiceControlState::Transcribing
-        | VoiceControlState::Draft
-        | VoiceControlState::DraftEdited => VoiceToggleAction::Ignore,
-    }
-}
-
 pub(crate) fn format_recording_elapsed(elapsed: std::time::Duration) -> String {
     format!("{}:{:02}", elapsed.as_secs() / 60, elapsed.as_secs() % 60)
 }
@@ -756,23 +735,6 @@ fn render_recording_controls(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn dictate_toggles_only_between_ready_starting_and_recording() {
-        for (state, expected) in [
-            (VoiceControlState::Ready, VoiceToggleAction::Start),
-            (VoiceControlState::Failed, VoiceToggleAction::Start),
-            (VoiceControlState::Starting, VoiceToggleAction::Cancel),
-            (VoiceControlState::Recording, VoiceToggleAction::Stop),
-            (VoiceControlState::Cancelling, VoiceToggleAction::Ignore),
-            (VoiceControlState::Transcribing, VoiceToggleAction::Ignore),
-            (VoiceControlState::Draft, VoiceToggleAction::Ignore),
-            (VoiceControlState::DraftEdited, VoiceToggleAction::Ignore),
-            (VoiceControlState::Hidden, VoiceToggleAction::Ignore),
-        ] {
-            assert_eq!(voice_toggle_action(state), expected, "{state:?}");
-        }
-    }
 
     #[test]
     fn missing_voice_model_disables_record_control() {
