@@ -443,19 +443,6 @@ fn seat_state_summary(working: usize, idle: usize, theme: &Theme) -> impl IntoEl
 
 const PROJECT_HOME_NEEDS_YOU_PREVIEW_COUNT: usize = 5;
 
-fn needs_you_expansion_label(row_count: usize, has_more: bool, expanded: bool) -> Option<String> {
-    if row_count <= PROJECT_HOME_NEEDS_YOU_PREVIEW_COUNT {
-        return None;
-    }
-    if expanded {
-        Some("Show fewer".to_owned())
-    } else if has_more {
-        Some(format!("Show all {row_count} loaded"))
-    } else {
-        Some(format!("Show all {row_count}"))
-    }
-}
-
 #[allow(
     clippy::too_many_lines,
     reason = "Composes independent project sections into one ordered view."
@@ -519,7 +506,15 @@ fn project_home_sections(
             } else {
                 visible_rows.len().min(PROJECT_HOME_NEEDS_YOU_PREVIEW_COUNT)
             };
-            let expansion_label = needs_you_expansion_label(visible_rows.len(), has_more, expanded);
+            let expansion_label = if visible_rows.len() <= PROJECT_HOME_NEEDS_YOU_PREVIEW_COUNT {
+                None
+            } else if expanded {
+                Some("Show fewer".to_owned())
+            } else if has_more {
+                Some(format!("Show all {} loaded", visible_rows.len()))
+            } else {
+                Some(format!("Show all {}", visible_rows.len()))
+            };
             let mut rows = div()
                 .flex()
                 .flex_col()
