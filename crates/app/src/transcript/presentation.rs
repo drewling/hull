@@ -124,7 +124,10 @@ impl TranscriptView {
             return self.render_no_run_content(theme, cx);
         }
         if self.rows.is_empty() {
-            if self.initial_load_is_active() {
+            if self.provisional_text.is_empty()
+                && (self.history_load_state == TranscriptHistoryLoadState::Loading
+                    || self.current_page_state() == TranscriptPageLoadState::LoadingFirstPage)
+            {
                 return Self::render_initial_loading_content(theme);
             }
             if self.run_waiting() {
