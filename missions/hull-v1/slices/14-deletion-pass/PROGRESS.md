@@ -2,6 +2,7 @@
 
 - [x] Removed the deserialize-only `RunStopReason::LoopDetected` variant; historical run-stop events are outside the alpha contract, and active `MaxTurns` behavior is unchanged (core-impl-3, 2026-11-09). [SPEC](SPEC.md).
 - [x] Runtime auth-status formatter test (core-impl-3, 2026-11-09): removed a fallback assertion for an invalid status shape that the CLI does not accept from user input; `execute_auth_status` constructs the status JSON, while real CLI coverage for credential metadata failures and checked/unchecked status remains. [SPEC](SPEC.md).
+- [x] Runtime auth-status formatter (core-impl-3, 2026-11-09): removed the separate malformed-object message; absent or non-array provider data now shares the existing empty-list output. `execute_auth_status` constructs the status object internally, and normal CLI status output is unchanged. [SPEC](SPEC.md).
 - [x] Store seat-start test name (ui-impl-2, 2026-11-09): renamed the retained explicit-seat selection test after standalone DeliveryPolicy removal; its assertion still protects the selected-seat return contract. [SPEC](SPEC.md).
 
 - [x] Inbox answer tooltip (design-designer, 2026-11-09): inlined the single-caller tooltip-label wrapper at the answer footer; it still uses the shared keymap-aware shortcut formatter and preserves its fallback. [Inbox spec](../../../../docs/design/screens/inbox.md) · [Slice 14 SPEC](SPEC.md).
