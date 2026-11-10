@@ -570,6 +570,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The run transitions and plan edits below go to the view, so it must match the selection first.
         self.sync_seat_view(window, cx);
         if let (Some(target), Some(view)) = (self.seat_view_target, &self.seat_view) {
             view.update(cx, |view, cx| {

@@ -1,30 +1,20 @@
 use super::*;
 
 impl AppShell {
-    pub(super) fn selected_runtime_seat(&self) -> Option<&hull_core::SeatView> {
-        let seat_id = self.snapshot.seats.get(self.selected_index?)?.id.as_str();
-        self.runtime_seats
-            .iter()
-            .find(|seat| seat.seat.to_string() == seat_id)
-    }
-
-    /// Runs after every shell state change and before the next render, so `render` only reads.
-    pub(super) fn sync_window_state(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let settings_title = self.destination == AppDestination::Settings;
-        if self.window_title_is_settings != settings_title {
-            window.set_window_title(if settings_title { "Settings" } else { "Hull" });
-            self.window_title_is_settings = settings_title;
-        }
-        self.sync_seat_view(window, cx);
-    }
-
     /// A different seat gets a fresh view, so results still in flight for the old one are dropped
     /// with it. The same seat gets its latest data.
     pub(super) fn sync_seat_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(data), Some(seat)) = (
-            self.runtime_data.clone(),
-            self.selected_runtime_seat().cloned(),
-        ) else {
+        let selected_id = self
+            .selected_index
+            .and_then(|index| self.snapshot.seats.get(index))
+            .map(|seat| seat.id.as_str());
+        let seat = selected_id.and_then(|id| {
+            self.runtime_seats
+                .iter()
+                .find(|seat| seat.seat.to_string() == id)
+                .cloned()
+        });
+        let (Some(data), Some(seat)) = (self.runtime_data.clone(), seat) else {
             return;
         };
         let role = self

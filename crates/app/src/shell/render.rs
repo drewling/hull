@@ -657,11 +657,7 @@ impl AppShell {
 
     fn render_selected_seat_content(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         if self.selected_index.is_some() {
-            if let (Some(view), Some(_), Some(_)) = (
-                &self.seat_view,
-                &self.runtime_data,
-                self.selected_runtime_seat(),
-            ) {
+            if let Some(view) = &self.seat_view {
                 div()
                     .flex_1()
                     .h_full()

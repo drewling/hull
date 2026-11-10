@@ -515,7 +515,13 @@ impl AppShell {
             shell.start_runtime_host(cx);
         }
         cx.observe_in(&cx.entity(), window, |shell, _, window, cx| {
-            shell.sync_window_state(window, cx);
+            // Runs after every shell state change and before render, so `render` only reads.
+            let settings_title = shell.destination == AppDestination::Settings;
+            if shell.window_title_is_settings != settings_title {
+                window.set_window_title(if settings_title { "Settings" } else { "Hull" });
+                shell.window_title_is_settings = settings_title;
+            }
+            shell.sync_seat_view(window, cx);
         })
         .detach();
         shell
