@@ -61,8 +61,6 @@ pub enum RuntimeError {
     StartupReconciliationRequired,
     #[error("tool registration is invalid or duplicated")]
     InvalidToolRegistration,
-    #[error("MCP server registration or discovery failed")]
-    McpSetup,
     #[error("provider usage snapshot is unavailable")]
     ProviderUsageUnavailable,
     #[error("MCP session shutdown failed")]

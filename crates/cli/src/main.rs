@@ -1,4 +1,5 @@
 mod pipe_command;
+#[cfg(any(debug_assertions, feature = "dev-env"))]
 mod startup_env;
 use pipe_command::run_pipe;
 
@@ -31,6 +32,7 @@ fn main() -> ExitCode {
             return fail(&args, &error.to_string(), json_output, 1);
         }
     };
+    #[cfg(any(debug_assertions, feature = "dev-env"))]
     if let Err(error) = unsafe { startup_env::load_startup_dotenv() } {
         eprintln!("hull: {error}");
     }

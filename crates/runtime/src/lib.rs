@@ -174,8 +174,9 @@ pub use hull_store::{
 };
 pub use manual_compaction::CompactContextInput;
 pub use tools::{
-    McpServerRegistration, McpTransportConfig, NativeSearchContext, ProcessLimits, RuntimeTool,
-    ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration, ToolRegistrationError,
+    McpServerFailure, McpServerRegistration, McpTransportConfig, NativeSearchContext,
+    ProcessLimits, RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration,
+    ToolRegistrationError,
 };
 pub use wake_backoff::WakeRetryDecision;
 pub use wake_runtime::{WakeDispatchInput, WakeDispatchOutcome, WakeUnavailableReason};
@@ -386,6 +387,7 @@ struct RuntimeInner {
     provider_rate_limits: Mutex<HashMap<RouteId, Vec<ProviderRateLimitWindow>>>,
     tools: HashMap<(Option<ProjectId>, String), ToolRegistration>,
     project_host_contexts: RwLock<HashMap<ProjectId, ProjectHostContext>>,
+    mcp_failures: RwLock<HashMap<ProjectId, Vec<McpServerFailure>>>,
     project_context_registration_gates: AsyncMutex<
         HashMap<ProjectId, std::sync::Weak<host_config::ProjectContextRegistrationGate>>,
     >,

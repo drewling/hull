@@ -128,11 +128,6 @@ Do these first. Most are small, and several stop real damage now.
 - How: stage 1 removes the two `#[path]` in core tests. Add `clippy.toml` with `allow-unwrap-in-tests` and `allow-expect-in-tests`. Stage 2 adds a 15-line `ResultExt::log_err()` (Zed util pattern), converts the non-entity `let _ =` calls, writes `.ok()` for GPUI entity updates, and deletes the non-macOS branches. Stage 3 sets `unwrap_used`, `expect_used` and `let_underscore_must_use` to warn, fixes them crate by crate, then flips to deny. Skip `indexing_slicing`. In `bounded_process.rs`, wrap the expected-ESRCH kills in one `kill_group_best_effort`.
 - Depends on: none.
 
-**P0-18 Remove project.yaml's missions root**, low, delete, S
-- Evidence: `missions/` and `.agents/` are gone, but `project.yaml` still names `missions: root: missions`. The owner has not confirmed OpenRig is done with the file.
-- How: once the owner confirms, delete the `missions:` block, or the file.
-- Depends on: owner sign-off.
-
 **P0-19 Reference captures for the UX bar**, low, doc, S
 - Evidence: GOAL.md names Claude Code desktop, ChatGPT desktop and t3code as the UX bar, but `docs/design/references/` holds only Mobbin captures. Tracked in issue 3007.
 - How: add captured references for the three apps and point `ia.md` at them.
@@ -168,11 +163,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: APP-07, TC-17, APP-26.
 - Evidence: there are 74 `offscreen-capture` cfg sites in 13 files. Env reads sit in render paths: `HULL_CAPTURE_PROJECT_HOME_STATE` (`project_home_rendering.rs:805-826`), `HULL_AWAY_CAPTURE`, `HULL_USER_MODEL_CAPTURE_ERROR` (under `debug_assertions`) and `HULL_VOICE_CAPTURE`. `voice_controls/fixture.rs` sniffs argv. There is a `theme.rs:355-375` CAPTURE_MODE static. The CLI's dotenv loader (`crates/cli/src/startup_env.rs`) falls back to `CARGO_MANIFEST_DIR` in release builds. Capture is load-bearing for UI review (commit `79b64a354`).
 - How: step 1 adds `hull seed --data-dir <scratch> --scenario <name>` (or uses the `capture_seed` example) and switches the capture scripts to it, proving parity. Step 2 deletes `capture_fixtures.rs`, `away/capture.rs`, `bootstrap/fixtures.rs`, `voice_controls/fixture.rs`, CAPTURE_MODE and the branches. All scenario reads move into `offscreen_capture.rs`, which produces one CaptureScenario passed in at construction. Gate the CLI dotenv loader with `cfg(any(debug_assertions, feature="dev-env"))` and drop the manifest-dir fallback. About -900 LOC.
-- Depends on: none.
-
-**P1-09 Hold the runtime host in a gpui Global**, low, simplify, S
-- Evidence: SHARED_RUNTIME_HOST is a static Weak singleton (`runtime_host.rs:29-51`).
-- How: hold the host in a gpui Global.
 - Depends on: none.
 
 ### Phase 2: rewrite and collapse
@@ -464,11 +454,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 ### Phase 4: release hardening
 
-**P4-01 Show each skipped `.mcp.json` server in the UI**, medium, fix, S
-- Evidence: the loader skips a bad server and logs its name and reason with `tracing::warn`, but nothing in the app shows it. The only MCP status the app has is the single open-time error in `runtime_host.rs`.
-- How: carry the per-server failures from `load_project_mcp_servers` to the project status surface and list them there. A server that parses but fails to connect still fails the whole open (`RuntimeError::McpSetup`); make that per-server too.
-- Depends on: none.
-
 **P4-03 Pre-release real-model smoke and the footprint check**, medium, fix, S
 - Merges: none (release gate from the TC-09 revision and the keep list).
 - Evidence: `smoke.sh` covers skills, commands, hooks, web, MCP and ask_user using API-key routes in a scratch store. The fixture verifies failed exits and answer results; the real-model run remains. `examples/footprint.rs` measures about 267 KiB per seat.
@@ -535,7 +520,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - [ ] A downloaded zip opens without a Gatekeeper override.
 - [ ] First run leads to: connect a provider, open a folder, land in Hull chat with the project lead staffed (P3-01, P3-02).
 - [ ] The README quick start works for someone outside the team.
-- [ ] A bad `.mcp.json` entry is shown in the UI while the rest load (P4-01).
 
 **Data safety and restart**
 - [x] Killing the app mid-tool and relaunching marks the run interrupted. The next provider request is well-formed, and the tool is not re-run.
