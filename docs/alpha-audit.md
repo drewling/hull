@@ -165,11 +165,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: step 1 adds `hull seed --data-dir <scratch> --scenario <name>` (or uses the `capture_seed` example) and switches the capture scripts to it, proving parity. Step 2 deletes `capture_fixtures.rs`, `away/capture.rs`, `bootstrap/fixtures.rs`, `voice_controls/fixture.rs`, CAPTURE_MODE and the branches. All scenario reads move into `offscreen_capture.rs`, which produces one CaptureScenario passed in at construction. Gate the CLI dotenv loader with `cfg(any(debug_assertions, feature="dev-env"))` and drop the manifest-dir fallback. About -900 LOC.
 - Depends on: none.
 
-**P1-09 Hold the runtime host in a gpui Global**, low, simplify, S
-- Evidence: SHARED_RUNTIME_HOST is a static Weak singleton (`runtime_host.rs:29-51`).
-- How: hold the host in a gpui Global.
-- Depends on: none.
-
 ### Phase 2: rewrite and collapse
 
 #### 2a. Store hot paths and store replacement
