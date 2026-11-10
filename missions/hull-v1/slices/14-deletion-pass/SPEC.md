@@ -29,3 +29,23 @@ Tests are about 123k of that: `crates/*/tests` 37.6k, `runtime/src/tests` 15.1k,
 Examples are 4.0k. Mentions: receipt 2051, fence 2630, lease 1319, payload_hash 488.
 
 Done when no over-machinery traces remain: guards for unhit failures, tests of removed behavior, docs asking for either.
+
+## Round two: line budget (2026-11-10)
+
+Tayo's call: the repo should be only a fast, memory-efficient harness plus agent orchestration plus the minimum UI to drive it. Round one took Rust from about 289k to 195k. Round two takes it to about 145k or lower. Measured on staging 2026-11-10, `git ls-files crates/<c> | xargs cat | wc -l`.
+
+Seats decide how to hit the budget, not whether they may. A GOAL capability stays, but its implementation shrinks to the simplest thing that does it: no receipts, revisions, fences, leases or guards on it, plain functions, one table where one works. A feature GOAL does not name is deleted whole.
+
+| Crate | Now | Budget | Cut | Owner |
+|---|---:|---:|---:|---|
+| app | 71.7k | 50k | 21k | ui-impl |
+| runtime | 69.6k | 50k | 19k | core-impl |
+| store | 35.1k | 25k | 10k | core-store-split |
+| providers | 9.5k | 7k | 2.5k | core-impl-3 |
+| core | 7.3k | 5k | 2.3k | core-impl-2 |
+| mcp, voice | 2.0k | 1.5k | 0.5k | core-impl-2 |
+| Total | 195k | 138k | 57k | |
+
+Tests are about a quarter of every crate. Delete tests for removed code first, then mirror-the-code tests, keeping one test each for send, draft, persistence, secret redaction and restart.
+
+Measure with net lines on `crates/` against staging (deletions minus insertions). A push that adds more than it deletes is reverted unless it fixes the build. Each owner reports the crate's line count after every push. Work lands on `s14-fat-refactor` (#2993), merged when CI is green.
