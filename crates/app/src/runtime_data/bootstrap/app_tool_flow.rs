@@ -801,7 +801,7 @@ fn run_app_hook_child(
         .args([
             "--ignored",
             "--exact",
-            "shell::runtime_data::bootstrap::app_tool_flow::app_runtime_host_hook_veto_child_process",
+            "runtime_data::bootstrap::app_tool_flow::app_runtime_host_hook_veto_child_process",
             "--nocapture",
         ])
         .env("HULL_APP_HOOK_CHILD_MODE", mode)

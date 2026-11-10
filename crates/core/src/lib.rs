@@ -1,7 +1,8 @@
+//! No IO, UI, device or provider code.
+
 pub mod away;
 pub mod context;
 pub mod events;
-pub mod formatting;
 pub mod ids;
 pub mod mcp;
 pub mod messages;
@@ -26,7 +27,6 @@ pub use events::{
     Actor, AggregateId, AttemptState, DecisionBlockerPin, DecisionSnapshot, DomainEvent,
     EventEnvelope, JournalScope, QueueItemCloseReason, RunState, RunStopReason,
 };
-pub use formatting::{LocalTimestampDisplay, format_local_timestamp};
 pub use ids::{
     AttemptId, AwayIntervalId, CommandId, DecisionId, DecisionOptionId, EffectId, EventCursor,
     EventId, EvidenceEpisodeId, InvalidProviderCallId, InvalidRevision, MessageId, MissionId,

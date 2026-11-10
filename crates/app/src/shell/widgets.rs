@@ -126,10 +126,6 @@ pub(super) fn sidebar_overlay(
     overlay.child(sidebar)
 }
 
-pub(super) fn fixture_appearance(system_appearance: WindowAppearance) -> WindowAppearance {
-    crate::theme::effective_appearance(system_appearance)
-}
-
 pub(super) fn palette_footer(palette: &PaletteState, theme: &Theme) -> impl IntoElement {
     let enter_action = palette.selected_result().map(|result| {
         let status = if matches!(&result.id, PaletteResultId::PromptCommandDiagnostics) {
@@ -588,7 +584,7 @@ pub(super) fn detail_header(
 
 pub(super) fn status_dot(status: AppSeatStatus, theme: &Theme) -> impl IntoElement {
     div()
-        .size(px(crate::sidebar::STATUS_DOT_SIZE))
+        .size(px(crate::theme::STATUS_DOT_SIZE))
         .flex_shrink_0()
         .rounded_full()
         .bg(theme.status_mark_color(status, theme.increase_contrast))

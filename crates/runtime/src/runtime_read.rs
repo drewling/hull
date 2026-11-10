@@ -14,11 +14,7 @@ use std::path::PathBuf;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ReviewLinkActivation {
     ExternalUrl(url::Url),
-    FinderReveal {
-        path: PathBuf,
-        device: u64,
-        inode: u64,
-    },
+    FinderReveal { path: PathBuf },
     Unavailable(ReviewLinkUnavailableReason),
 }
 
@@ -224,7 +220,7 @@ impl Runtime {
     /// Revalidates the exact selected review link against the current authorized decision.
     ///
     /// File targets are opened through the descriptor-relative no-follow path and returned as a
-    /// Finder reveal path plus the descriptor's device/inode identity. File contents are not read.
+    /// Finder reveal path. File contents are not read.
     /// Missing, unauthorized, or stale decisions return `Ok(None)`. Missing and out-of-scope file
     /// targets return a safe unavailable reason without exposing the path or filesystem error.
     ///
@@ -435,10 +431,7 @@ fn review_file_activation(
 ) -> ReviewLinkActivation {
     use std::{
         ffi::OsStr,
-        os::{
-            fd::AsRawFd,
-            unix::{ffi::OsStrExt, fs::MetadataExt},
-        },
+        os::{fd::AsRawFd, unix::ffi::OsStrExt},
     };
 
     let file = match crate::project_file_read::open_project_file_for_review(root, relative) {
@@ -480,11 +473,7 @@ fn review_file_activation(
         return ReviewLinkActivation::Unavailable(ReviewLinkUnavailableReason::CouldNotOpen);
     }
 
-    ReviewLinkActivation::FinderReveal {
-        path,
-        device: metadata.dev(),
-        inode: metadata.ino(),
-    }
+    ReviewLinkActivation::FinderReveal { path }
 }
 
 #[cfg(not(target_os = "macos"))]

@@ -13,11 +13,8 @@ use std::time::Duration;
 use super::RuntimeProjectData;
 use crate::composer_pill::{ModelChipState, ModelMenuState, ModelPickerChoice};
 
-#[path = "model_picker/choices.rs"]
 mod choices;
-#[path = "model_picker/credentials.rs"]
 mod credentials;
-#[path = "model_picker/runtime.rs"]
 mod runtime;
 
 async fn complete_before_timeout<F, T, Timer>(future: F, timer: Timer) -> Result<T, ()>

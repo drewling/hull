@@ -138,7 +138,7 @@ impl AppShell {
         if self.destination == AppDestination::Settings
             && event.keystroke.modifiers.platform
             && event.keystroke.key.eq_ignore_ascii_case("f")
-            && let Some(shortcuts) = &self.shortcuts_view
+            && let Some(shortcuts) = &self.settings_view
         {
             shortcuts.update(cx, |view, cx| view.focus_filter(window, cx));
             window.prevent_default();

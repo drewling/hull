@@ -22,7 +22,7 @@ use super::interaction::{
 };
 use super::{EvidenceRenderContext, UserModelView};
 use crate::hull_row::keyboard_focus_ring;
-use crate::shell::runtime_data::user_model::UserModelBundle;
+use crate::runtime_data::user_model::UserModelBundle;
 use crate::theme::{BODY_SIZE, META_SIZE, SURFACE_RADIUS, Theme, spacing};
 
 /// Dimensions in the order the page lists them.

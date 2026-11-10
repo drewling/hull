@@ -1,5 +1,5 @@
-use super::super::runtime_data::RuntimeHostData;
 use super::*;
+use crate::runtime_data::RuntimeHostData;
 use hull_core::SetPresenceInput;
 
 impl AppShell {

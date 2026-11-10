@@ -38,8 +38,8 @@ use self::presentation::{
     transcript_truncation_notice,
 };
 use crate::{
+    runtime_data::{ProjectLoadError, RuntimeProjectData, StartedRun},
     seat_view::SeatViewTarget,
-    shell::runtime_data::{ProjectLoadError, RuntimeProjectData, StartedRun},
     theme::{CHAT_COLUMN_MAX_WIDTH, Theme},
 };
 

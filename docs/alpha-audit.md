@@ -125,8 +125,8 @@ Do these first. Most are small, and several stop real damage now.
 
 **P0-13 Make the AGENTS Rust rules lints: mod.rs, #[path], unwrap, `let _ =`**, high, rule, M
 - Merges: TC-06, DOC-19, ARCH-25, ARCH-M5, APP-04, APP-22, HE-M3.
-- Evidence: there are 6 `mod.rs` files (core/workflows, providers/adapters, runtime/user_model, app runtime_data, components, user_model_view) and 58 `#[path]` in app, for example `shell.rs:45-46`, which mounts `runtime_data/mod.rs` as `shell::runtime_data`, plus `wake_consumer.rs:9`, `host_conversation.rs:18` and `bootstrap.rs:964`. There are 153 production unwrap/expect calls (app 100, runtime 53) and 336 `let _ =`, for example `voice_capture.rs:250,490`, `project_contexts.rs:493`, `panic_log.rs:72`, `bootstrap.rs:735,847,868`, `voice/src/capture.rs:246,250,302` and `oauth_callback.rs:60`. There are 57 `Result<_, String>` in app. Non-macOS cfg branches exist in a macOS-only app (`keychain.rs:15-19`). No clippy.toml exists.
-- How: stage 1 renames the mod.rs files, removes every `#[path]`, and denies `mod_module_files`, `dbg_macro` and `todo`. Add `clippy.toml` with `allow-unwrap-in-tests` and `allow-expect-in-tests`. Stage 2 adds a 15-line `ResultExt::log_err()` (Zed util pattern), converts the non-entity `let _ =` calls, writes `.ok()` for GPUI entity updates, and deletes the non-macOS branches. Stage 3 sets `unwrap_used`, `expect_used` and `let_underscore_must_use` to warn, fixes them crate by crate, then flips to deny. Skip `indexing_slicing`. In `bounded_process.rs`, wrap the expected-ESRCH kills in one `kill_group_best_effort`.
+- Evidence: no `mod.rs` remains and app has no `#[path]`; two remain in `core/tests/core_contracts.rs`. There are 153 production unwrap/expect calls (app 100, runtime 53) and 336 `let _ =`, for example `voice_capture.rs:250,490`, `project_contexts.rs:493`, `panic_log.rs:72`, `bootstrap.rs:735,847,868`, `voice/src/capture.rs:246,250,302` and `oauth_callback.rs:60`. There are 57 `Result<_, String>` in app. Non-macOS cfg branches exist in a macOS-only app (`keychain.rs:15-19`). No clippy.toml exists.
+- How: stage 1 removes the two `#[path]` in core tests. Add `clippy.toml` with `allow-unwrap-in-tests` and `allow-expect-in-tests`. Stage 2 adds a 15-line `ResultExt::log_err()` (Zed util pattern), converts the non-entity `let _ =` calls, writes `.ok()` for GPUI entity updates, and deletes the non-macOS branches. Stage 3 sets `unwrap_used`, `expect_used` and `let_underscore_must_use` to warn, fixes them crate by crate, then flips to deny. Skip `indexing_slicing`. In `bounded_process.rs`, wrap the expected-ESRCH kills in one `kill_group_best_effort`.
 - Depends on: none.
 
 **P0-17 Rewrite AGENTS.md as rules, not roles**, high, rewrite, M
@@ -178,16 +178,9 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: step 1 adds `hull seed --data-dir <scratch> --scenario <name>` (or uses the `capture_seed` example) and switches the capture scripts to it, proving parity. Step 2 deletes `capture_fixtures.rs`, `away_capture.rs`, `bootstrap/fixtures.rs`, `voice_controls/fixture.rs`, CAPTURE_MODE and the branches. All scenario reads move into `offscreen_capture.rs`, which produces one CaptureScenario passed in at construction. Gate dotenv with `cfg(any(debug_assertions, feature="dev-env"))` and drop the manifest-dir fallback. About -900 LOC.
 - Depends on: none.
 
-**P1-09 Delete defensive leaf machinery and the C build step**, medium, delete, S
-- Merges: APP-19, APP-M03.
-- Evidence: `review_links.rs:748-821` re-checks device and inode before a Finder reveal, and its own comment admits the race remains. `shell/launch_readiness.rs` (170 LOC) is a perf signpost compiled through `build.rs`, `src/launch_signpost.c` and `cc`. SHARED_RUNTIME_HOST is a static Weak singleton (`runtime_host.rs:29-51`).
-- How: reveal the path directly and show any dispatch error. Keep URL confirmation and `safe_reference_text`. Delete the signpost, build.rs, the C file and `cc`, and use a tracing span instead. Hold the host in a gpui Global. About -350 LOC.
-- Depends on: none.
-
-**P1-10 Misnamed modules and one-line wrappers**, low, simplify, S
-- Merges: APP-24, UX-M4, CORE-07.
-- Evidence: ShortcutsView is the whole Settings screen (`shortcuts_view.rs:431`, 1,986 LOC with provider_profiles), and it exports `reveal_file_in_file_manager`, which the Inbox uses (`review_links.rs:410`). `src/sidebar.rs` holds 10 constants. `project_home_age.rs`, `fixture_appearance` and `work_start_error.rs` are one-line wrappers. The `hull_` prefixes are redundant. `core/formatting.rs` is used only by `app routines_view`.
-- How: rename to `settings_view/sections/{providers,shortcuts}.rs`. Move reveal to `platform.rs`, `formatting.rs` to `app/format.rs`, and the sidebar constants to `theme.rs`. Inline the wrappers and add a one-line crate doc for core ("no IO, UI, device or provider code").
+**P1-09 Hold the runtime host in a gpui Global**, low, simplify, S
+- Evidence: SHARED_RUNTIME_HOST is a static Weak singleton (`runtime_host.rs:29-51`).
+- How: hold the host in a gpui Global.
 - Depends on: none.
 
 ### Phase 2: rewrite and collapse
@@ -665,7 +658,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - [ ] One plain message for runtime start failure, with expandable details. No internal vocabulary in user copy (P3-10).
 
 **Performance budgets** (targets in architecture.md, measured by the footprint example and a 50k-event store test)
-- [ ] Cold launch to first usable frame within the ADR-0007 target, measured by a tracing span (P1-09).
+- [ ] Cold launch to first usable frame within the ADR-0007 target, measured by a tracing span.
 - [ ] Per-seat RSS is no worse than the baseline of about 267 KiB per added seat plus 20%. Idle CPU is near zero, with no 250ms polling (P2-13).
 - [ ] `transcript_page`, away state and chat history load in under 20ms at 50k events. No store call holds the mutex over 100ms in debug (P2-01 to P2-04).
 - [ ] Per-tool-call overhead has no extra DB round trips (P2-06, P2-18).

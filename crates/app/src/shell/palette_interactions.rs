@@ -134,7 +134,7 @@ impl AppShell {
                 if let Some(composer) = &self.new_work {
                     composer.update(
                         cx,
-                        runtime_data::new_work::NewWorkComposer::start_from_palette,
+                        crate::runtime_data::new_work::NewWorkComposer::start_from_palette,
                     );
                 }
             }

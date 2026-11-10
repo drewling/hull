@@ -11,8 +11,8 @@ use gpui_kit::assets::IconName;
 use hull_core::{AttentionReason, SeatAttention, TodoItem, TodoPlan, TodoStatus};
 
 use crate::{
+    runtime_data::{ProjectLoadError, RuntimeProjectData, TodoPlanLoadState},
     seat_view::SeatViewTarget,
-    shell::runtime_data::{ProjectLoadError, RuntimeProjectData, TodoPlanLoadState},
     theme::{
         BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE,
         TODO_PLAN_ITEM_ROW_HEIGHT, TODO_PLAN_SCROLL_MAX_HEIGHT, Theme, spacing,

@@ -6,7 +6,7 @@
 
 use tracing_subscriber::{EnvFilter, fmt::format::FmtSpan};
 
-const DEFAULT_FILTER: &str = "hull_runtime=info,hull_providers=info,hull_mcp=info,hull_app::shell::runtime_data::bootstrap::work_start_error=info";
+const DEFAULT_FILTER: &str = "hull_runtime=info,hull_providers=info,hull_mcp=info";
 
 /// Installs Hull's stderr diagnostics subscriber, respecting `RUST_LOG` when it is valid.
 ///
