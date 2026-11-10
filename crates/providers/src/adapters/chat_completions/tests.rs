@@ -1,0 +1,217 @@
+use super::ChatCompletionsAdapter;
+use crate::{
+    Provider, ProviderEvent, ProviderId, ProviderRequest, Route, RouteId,
+    adapters::{AuthError, CredentialSource, Secret},
+};
+use futures_util::StreamExt;
+use hull_core::{ContentBlock, ContentHash, Message, MessageId, Role, ToolSchema};
+use serde_json::{Value, json};
+use std::{
+    io::{Read, Write},
+    net::TcpListener,
+    sync::{Arc, mpsc},
+    thread,
+    time::Duration,
+};
+use tokio_util::sync::CancellationToken;
+
+struct FixtureCredentials;
+impl CredentialSource for FixtureCredentials {
+    fn resolve(&self, _reference: &crate::CredentialRef) -> Result<Secret, AuthError> {
+        Ok(Secret::new("fixture-key"))
+    }
+}
+
+fn sse(chunks: &[Value]) -> String {
+    let mut body: String = chunks
+        .iter()
+        .map(|chunk| format!("data: {chunk}\n\n"))
+        .collect();
+    body.push_str("data: [DONE]\n\n");
+    body
+}
+
+/// Serves one canned SSE response and returns the raw request it received.
+fn fixture(body: String) -> (String, mpsc::Receiver<String>, thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind fixture");
+    let endpoint = format!(
+        "http://{}/v1",
+        listener.local_addr().expect("fixture address")
+    );
+    let (send, receive) = mpsc::channel();
+    let thread = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().expect("accept request");
+        socket
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .expect("set read timeout");
+        let mut bytes = Vec::new();
+        let mut chunk = [0_u8; 4096];
+        loop {
+            let count = socket.read(&mut chunk).expect("read request");
+            bytes.extend_from_slice(&chunk[..count]);
+            let text = String::from_utf8_lossy(&bytes);
+            if let Some((head, rest)) = text.split_once("\r\n\r\n") {
+                let length = head
+                    .lines()
+                    .find_map(|line| {
+                        line.to_ascii_lowercase()
+                            .strip_prefix("content-length:")?
+                            .trim()
+                            .parse()
+                            .ok()
+                    })
+                    .unwrap_or(0_usize);
+                if rest.len() >= length {
+                    break;
+                }
+            }
+        }
+        send.send(String::from_utf8_lossy(&bytes).into_owned())
+            .expect("send captured request");
+        write!(
+            socket,
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .expect("write response");
+    });
+    (endpoint, receive, thread)
+}
+
+fn adapter(endpoint: &str, keyed: bool) -> ChatCompletionsAdapter {
+    ChatCompletionsAdapter::new(
+        ProviderId::from("local"),
+        endpoint,
+        keyed.then(|| Arc::new(FixtureCredentials) as Arc<dyn CredentialSource>),
+        Duration::from_secs(5),
+        Some(Duration::from_secs(5)),
+    )
+}
+
+fn request(endpoint: &str, keyed: bool, tools: Vec<ToolSchema>) -> ProviderRequest {
+    let route = Route::new(
+        RouteId::from("route"),
+        ProviderId::from("local"),
+        endpoint,
+        "llama3.2:latest",
+        keyed.then(|| crate::CredentialRef::from("local")),
+    );
+    let message = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "hi".to_owned(),
+        }],
+    );
+    ProviderRequest::new(route, vec![message], tools, Some(64))
+}
+
+async fn run(
+    endpoint: &str,
+    keyed: bool,
+    tools: Vec<ToolSchema>,
+    received: mpsc::Receiver<String>,
+    server: thread::JoinHandle<()>,
+) -> (Vec<ProviderEvent>, String) {
+    let events = adapter(endpoint, keyed)
+        .stream(request(endpoint, keyed, tools), CancellationToken::new())
+        .await
+        .expect("stream opens")
+        .collect::<Vec<_>>()
+        .await;
+    server.join().expect("fixture joins");
+    let events = events
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()
+        .expect("stream succeeds");
+    (events, received.recv().expect("captured request"))
+}
+
+#[tokio::test]
+async fn streams_text_and_usage_with_bearer_key() {
+    let body = sse(&[
+        json!({"choices":[{"delta":{"role":"assistant","content":"hel"}}]}),
+        json!({"choices":[{"delta":{"content":"lo"},"finish_reason":"stop"}]}),
+        json!({"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":3,"prompt_tokens_details":{"cached_tokens":2}}}),
+    ]);
+    let (endpoint, received, server) = fixture(body);
+    let (events, raw) = run(&endpoint, true, Vec::new(), received, server).await;
+
+    assert!(raw.starts_with("POST /v1/chat/completions "));
+    assert!(
+        raw.to_ascii_lowercase()
+            .contains("authorization: bearer fixture-key")
+    );
+    let sent: Value =
+        serde_json::from_str(raw.split_once("\r\n\r\n").expect("body").1).expect("json");
+    assert_eq!(sent["model"], "llama3.2:latest");
+    assert_eq!(sent["messages"][0], json!({"role":"user","content":"hi"}));
+    assert_eq!(sent["max_tokens"], 64);
+    let text: String = events
+        .iter()
+        .filter_map(|event| match event {
+            ProviderEvent::TextDelta(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(text, "hello");
+    let Some(ProviderEvent::Usage(usage)) = events
+        .iter()
+        .find(|event| matches!(event, ProviderEvent::Usage(_)))
+    else {
+        panic!("usage event missing");
+    };
+    assert_eq!(
+        (usage.input, usage.output, usage.cache_read),
+        (7, 3, Some(2))
+    );
+    assert!(matches!(events.last(), Some(ProviderEvent::Completed)));
+}
+
+#[tokio::test]
+async fn streams_a_tool_call_whose_arguments_arrive_in_fragments() {
+    let body = sse(&[
+        json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read_file","arguments":""}}]}}]}),
+        json!({"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"path\":"}}]}}]}),
+        json!({"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"a.rs\"}"}}]}}]}),
+        json!({"choices":[{"delta":{},"finish_reason":"tool_calls"}]}),
+    ]);
+    let (endpoint, received, server) = fixture(body);
+    let tools = vec![ToolSchema {
+        name: "read_file".to_owned(),
+        version: 1,
+        schema: json!({"type":"object"}),
+        schema_hash: ContentHash::sha256(b"read_file"),
+    }];
+    let (events, raw) = run(&endpoint, false, tools, received, server).await;
+
+    assert!(!raw.to_ascii_lowercase().contains("authorization:"));
+    let sent: Value =
+        serde_json::from_str(raw.split_once("\r\n\r\n").expect("body").1).expect("json");
+    assert_eq!(sent["tools"][0]["function"]["name"], "read_file");
+    let complete = events
+        .iter()
+        .find_map(|event| match event {
+            ProviderEvent::ToolCallComplete {
+                provider_call_id,
+                name,
+                arguments,
+                ..
+            } => Some((
+                provider_call_id.as_str().to_owned(),
+                name.clone(),
+                arguments.clone(),
+            )),
+            _ => None,
+        })
+        .expect("tool call completes");
+    assert_eq!(
+        complete,
+        (
+            "call_1".to_owned(),
+            "read_file".to_owned(),
+            json!({"path":"a.rs"})
+        )
+    );
+    assert!(matches!(events.last(), Some(ProviderEvent::Completed)));
+}
