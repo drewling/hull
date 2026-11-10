@@ -196,3 +196,63 @@ async fn stdio_server_is_found_by_bare_name_through_the_inherited_path() {
 
     assert_eq!(session.discover_tools().await.unwrap().tools.len(), 1);
 }
+
+#[tokio::test]
+async fn expired_http_session_fails_the_call_without_reinitializing_or_replaying_it() {
+    if std::process::Command::new("python3")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("skipped: python3 not found on PATH");
+        return;
+    }
+    use std::process::Stdio;
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    let root = temp_root();
+    let initialize_log = root.join("initialize.log");
+    let mut child = tokio::process::Command::new("python3")
+        .arg(fixture())
+        .arg("http")
+        .env("MCP_LIFECYCLE", "initialize")
+        .env("MCP_INIT_LOG", &initialize_log)
+        .env("MCP_EXPIRE_ON_CALL", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let ready = tokio::time::timeout(Duration::from_secs(60), lines.next_line())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let port: u16 = ready.strip_prefix("READY ").unwrap().parse().unwrap();
+    let endpoint = format!("http://127.0.0.1:{port}/mcp");
+    let project = ProjectId::new();
+    let session = McpSession::connect_http(
+        session_key(
+            &root,
+            project,
+            TransportIdentity::streamable_http(&endpoint),
+        ),
+        endpoint,
+        hull_mcp::HttpHeaders::default(),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let catalog = session.discover_tools().await.unwrap();
+    let schema = tool_schema(&catalog.tools, "echo");
+
+    let call = make_call(project, catalog.revision, schema);
+    let outcome = session
+        .invoke_with_dispatch_hook(&call, &authorized(), &CancellationToken::new(), || ())
+        .await;
+
+    assert!(outcome.is_err());
+    assert_eq!(log_lines(&initialize_log), 1);
+}

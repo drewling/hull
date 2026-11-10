@@ -1,6 +1,6 @@
 use super::{
     BUSY_TIMEOUT, COORDINATOR_LOCK_RETRY_INTERVAL, COORDINATOR_LOCK_WAIT, CURRENT_SCHEMA_VERSION,
-    SQLITE_MIN_VERSION, Store, StoreError, StoreInner,
+    HULL_APPLICATION_ID, SQLITE_MIN_VERSION, Store, StoreError, StoreInner,
 };
 use fs4::{FileExt, TryLockError};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
@@ -15,8 +15,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error if the coordinator lock remains held for 500 ms, the linked `SQLite`
-    /// version or durability settings are unsupported, a mismatched database cannot be safely
-    /// identified as the Hull Store in its data directory, or opening the database fails.
+    /// version or durability settings are unsupported, or opening the database fails.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, StoreError> {
         Self::open_with_lock_wait(path, COORDINATOR_LOCK_WAIT)
     }
@@ -30,158 +29,114 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::CoordinatorAlreadyRunning`] if the lock remains held for `lock_wait`,
-    /// the linked `SQLite` version or durability settings are unsupported, a mismatched database
-    /// cannot be safely identified as the Hull Store in its data directory, or opening the database
+    /// the linked `SQLite` version or durability settings are unsupported, or opening the database
     /// fails.
     pub fn open_with_lock_wait(
         path: impl AsRef<Path>,
         lock_wait: Duration,
     ) -> Result<Self, StoreError> {
-        let path = path.as_ref().to_path_buf();
+        let path = path.as_ref();
         if let Some(parent) = path
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
         {
             std::fs::create_dir_all(parent)?;
         }
-        let lock_path = coordinator_lock_path(&path)?;
+        let mut lock_name = path.as_os_str().to_os_string();
+        lock_name.push(".lock");
         let lock = OpenOptions::new()
             .create(true)
             .truncate(false)
             .read(true)
             .write(true)
-            .open(lock_path)?;
+            .open(PathBuf::from(lock_name))?;
         acquire_coordinator_lock(&lock, lock_wait)?;
 
-        let mut connection = Connection::open(&path)?;
-        connection.busy_timeout(BUSY_TIMEOUT)?;
         if rusqlite::version_number() < SQLITE_MIN_VERSION {
             return Err(StoreError::SqliteTooOld {
                 found: rusqlite::version().to_owned(),
             });
         }
-        let schema_version: i64 =
-            connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if schema_version != 0 && schema_version != CURRENT_SCHEMA_VERSION {
-            if !is_hull_store(&connection, schema_version)? {
-                return Err(StoreError::SchemaVersionMismatch);
-            }
-
-            let database_path = hull_database_path_in_data_directory(&path)?;
-            connection
-                .close()
-                .map_err(|(_, error)| StoreError::Sqlite(error))?;
-            remove_if_present(&sqlite_sidecar_path(&database_path, "-wal"))?;
-            remove_if_present(&sqlite_sidecar_path(&database_path, "-shm"))?;
-            std::fs::remove_file(&database_path)?;
-
-            connection = Connection::open(&path)?;
-            connection.busy_timeout(BUSY_TIMEOUT)?;
-        }
-        connection.pragma_update(None, "foreign_keys", "ON")?;
-        let foreign_keys: i64 =
-            connection.pragma_query_value(None, "foreign_keys", |row| row.get(0))?;
-        if foreign_keys != 1 {
-            return Err(StoreError::Sqlite(rusqlite::Error::InvalidQuery));
-        }
-        connection.execute_batch("PRAGMA journal_mode=WAL;")?;
-        let journal_mode: String =
-            connection.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
-        if !journal_mode.eq_ignore_ascii_case("wal") {
-            return Err(StoreError::Sqlite(rusqlite::Error::InvalidQuery));
-        }
-        connection.pragma_update(None, "synchronous", "FULL")?;
-        let synchronous: i64 =
-            connection.pragma_query_value(None, "synchronous", |row| row.get(0))?;
-        if synchronous != 2 {
-            return Err(StoreError::Sqlite(rusqlite::Error::InvalidQuery));
-        }
+        let (mut connection, moved_aside_as) = open_hull_database(path)?;
+        connection.busy_timeout(BUSY_TIMEOUT)?;
+        connection.execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;",
+        )?;
         initialize_schema(&mut connection)?;
         Ok(Self {
             inner: Arc::new(StoreInner {
                 connection: Mutex::new(connection),
+                moved_aside_as,
                 _coordinator_lock: lock,
             }),
         })
     }
+
+    /// The file name the previous database was moved to when this open started fresh.
+    pub fn moved_aside_as(&self) -> Option<&str> {
+        self.inner.moved_aside_as.as_deref()
+    }
 }
 
-const HULL_LEAD_SCHEMA_VERSION: i64 = 57;
-
-fn is_hull_store(connection: &Connection, schema_version: i64) -> Result<bool, StoreError> {
-    // Schema v57 introduced Hull's stable, project-free lead row. Older databases have no
-    // persisted Hull-specific identity, so their table names and user_version are insufficient.
-    if schema_version < HULL_LEAD_SCHEMA_VERSION {
-        return Ok(false);
-    }
-
-    let required_columns: &[(&str, &[&str])] = &[
-        ("events", &["cursor", "event_id", "project_id", "payload"]),
-        ("projects", &["id", "name"]),
-        ("receipts", &["command_id", "receipt_json"]),
-        ("seats", &["id", "project_id", "name", "role", "created_at"]),
-    ];
-    for &(table, required) in required_columns {
-        let mut statement = connection.prepare(&format!("PRAGMA table_info({table})"))?;
-        let columns = statement
-            .query_map([], |row| row.get::<_, String>(1))?
-            .collect::<Result<Vec<_>, _>>()?;
-        if !required
-            .iter()
-            .all(|required| columns.iter().any(|column| column.as_str() == *required))
-        {
-            return Ok(false);
-        }
-    }
-    let hull_lead_exists: bool = connection.query_row(
-        "SELECT EXISTS(
-            SELECT 1 FROM seats
-            WHERE id=?1 AND project_id IS NULL AND name='Hull' AND role='lead'
-        )",
-        [hull_core::SeatId::HULL_LEAD.to_string()],
+/// Opens the database file, first moving any other non-empty file at that path aside.
+///
+/// Only reads happen before the file is moved, and it is renamed, never deleted.
+fn open_hull_database(path: &Path) -> Result<(Connection, Option<String>), StoreError> {
+    let connection = Connection::open(path)?;
+    connection.busy_timeout(BUSY_TIMEOUT)?;
+    let application_id: i64 =
+        connection.pragma_query_value(None, "application_id", |row| row.get(0))?;
+    let schema_version: i64 =
+        connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    let is_empty: bool = connection.query_row(
+        "SELECT NOT EXISTS(SELECT 1 FROM sqlite_master)",
+        [],
         |row| row.get(0),
     )?;
-    Ok(hull_lead_exists)
-}
-
-fn hull_database_path_in_data_directory(path: &Path) -> Result<PathBuf, StoreError> {
-    let database_path = canonical_database_path(path, 0)?;
-    let requested_directory = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let data_directory = std::fs::canonicalize(requested_directory)?;
-    if database_path.parent() != Some(data_directory.as_path()) {
-        return Err(StoreError::SchemaVersionMismatch);
+    if is_empty
+        || (application_id == HULL_APPLICATION_ID && schema_version == CURRENT_SCHEMA_VERSION)
+    {
+        return Ok((connection, None));
     }
-    Ok(database_path)
+    drop(connection);
+    let backup = move_database_aside(path, schema_version)?;
+    Ok((Connection::open(path)?, Some(backup)))
 }
 
-fn sqlite_sidecar_path(database_path: &Path, suffix: &str) -> PathBuf {
-    let mut path = database_path.as_os_str().to_os_string();
-    path.push(suffix);
-    PathBuf::from(path)
-}
-
-fn remove_if_present(path: &Path) -> Result<(), StoreError> {
-    match std::fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error.into()),
+/// Renames the database and its WAL and SHM files to `<name>.v<version>.bak` and returns that
+/// file name. Uncheckpointed commits stay with their file.
+fn move_database_aside(path: &Path, schema_version: i64) -> Result<String, StoreError> {
+    let backup = PathBuf::from(format!(
+        "{}.v{schema_version}.bak",
+        path.as_os_str().to_string_lossy()
+    ));
+    std::fs::rename(path, &backup)?;
+    for suffix in ["-wal", "-shm"] {
+        let mut sidecar = path.as_os_str().to_os_string();
+        sidecar.push(suffix);
+        let sidecar = PathBuf::from(sidecar);
+        if sidecar.exists() {
+            let mut target = backup.as_os_str().to_os_string();
+            target.push(suffix);
+            std::fs::rename(sidecar, target)?;
+        }
     }
+    Ok(backup
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default())
 }
 
 fn initialize_schema(connection: &mut Connection) -> Result<(), StoreError> {
     let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    match version {
-        CURRENT_SCHEMA_VERSION => return Ok(()),
-        0 => {}
-        _ => return Err(StoreError::SchemaVersionMismatch),
+    if version == CURRENT_SCHEMA_VERSION {
+        return Ok(());
     }
 
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
     transaction.execute_batch(include_str!("current_schema.sql"))?;
     provision_hull_lead(&transaction)?;
+    transaction.pragma_update(None, "application_id", HULL_APPLICATION_ID)?;
     transaction.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
     transaction.commit()?;
     Ok(())
@@ -206,61 +161,6 @@ fn provision_hull_lead(transaction: &Transaction<'_>) -> Result<(), StoreError> 
         return Err(StoreError::SchemaVersionMismatch);
     }
     Ok(())
-}
-
-fn coordinator_lock_path(path: &Path) -> Result<PathBuf, std::io::Error> {
-    let canonical_path = canonical_database_path(path, 0)?;
-    let mut name = canonical_path.into_os_string();
-    name.push(".lock");
-    Ok(PathBuf::from(name))
-}
-
-fn canonical_database_path(path: &Path, symlink_depth: usize) -> Result<PathBuf, std::io::Error> {
-    const MAX_SYMLINK_DEPTH: usize = 40;
-    if symlink_depth > MAX_SYMLINK_DEPTH {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "database path exceeds the supported symlink depth",
-        ));
-    }
-
-    let absolute_path = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        std::env::current_dir()?.join(path)
-    };
-    match std::fs::canonicalize(&absolute_path) {
-        Ok(path) => Ok(path),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            match std::fs::symlink_metadata(&absolute_path) {
-                Ok(metadata) if metadata.file_type().is_symlink() => {
-                    let target = std::fs::read_link(&absolute_path)?;
-                    let target = if target.is_absolute() {
-                        target
-                    } else {
-                        absolute_path
-                            .parent()
-                            .unwrap_or(&absolute_path)
-                            .join(target)
-                    };
-                    canonical_database_path(&target, symlink_depth + 1)
-                }
-                Ok(_) => Err(error),
-                Err(metadata_error) if metadata_error.kind() == std::io::ErrorKind::NotFound => {
-                    let file_name = absolute_path.file_name().ok_or_else(|| {
-                        std::io::Error::new(
-                            std::io::ErrorKind::InvalidInput,
-                            "database path must name a file",
-                        )
-                    })?;
-                    let parent = absolute_path.parent().unwrap_or(&absolute_path);
-                    Ok(std::fs::canonicalize(parent)?.join(file_name))
-                }
-                Err(metadata_error) => Err(metadata_error),
-            }
-        }
-        Err(error) => Err(error),
-    }
 }
 
 fn acquire_coordinator_lock(lock: &File, lock_wait: Duration) -> Result<(), StoreError> {
@@ -289,57 +189,6 @@ fn acquire_coordinator_lock(lock: &File, lock_wait: Duration) -> Result<(), Stor
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn create_old_schema_fixture(path: &Path) {
-        let connection = Connection::open(path).unwrap();
-        connection
-            .execute_batch(
-                "CREATE TABLE preserved_data(value TEXT NOT NULL);
-                 INSERT INTO preserved_data VALUES('keep');
-                 PRAGMA user_version=56;",
-            )
-            .unwrap();
-    }
-
-    #[test]
-    fn open_does_not_remove_an_unrecognized_database_with_hull_table_names() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("old-store.sqlite3");
-        let connection = Connection::open(&path).unwrap();
-        connection
-            .execute_batch(
-                "CREATE TABLE events(cursor INTEGER, event_id TEXT, project_id TEXT, payload TEXT);
-                 CREATE TABLE projects(id TEXT, name TEXT);
-                 CREATE TABLE receipts(command_id TEXT, receipt_json TEXT);
-                 CREATE TABLE seats(id TEXT, project_id TEXT, name TEXT, role TEXT, created_at TEXT);
-                 CREATE TABLE preserved_data(value TEXT NOT NULL);
-                 INSERT INTO preserved_data VALUES('keep');",
-            )
-            .unwrap();
-        connection
-            .pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION - 1)
-            .unwrap();
-        drop(connection);
-
-        let Err(error) = Store::open(&path) else {
-            panic!("a different schema version must be rejected");
-        };
-        assert_eq!(
-            error.to_string(),
-            "Hull could not safely open this data folder. Its contents were not changed."
-        );
-        assert!(matches!(error, StoreError::SchemaVersionMismatch));
-
-        let connection = Connection::open(&path).unwrap();
-        let version: i64 = connection
-            .pragma_query_value(None, "user_version", |row| row.get(0))
-            .unwrap();
-        let marker: String = connection
-            .query_row("SELECT value FROM preserved_data", [], |row| row.get(0))
-            .unwrap();
-        assert_eq!(version, CURRENT_SCHEMA_VERSION - 1);
-        assert_eq!(marker, "keep");
-    }
 
     #[test]
     fn fresh_store_provisions_one_stable_project_free_hull_lead() {
@@ -399,25 +248,40 @@ mod tests {
         assert!(reopened.is_ok());
     }
 
-    #[test]
-    fn opening_unrecognized_v56_database_preserves_its_contents() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("v56.sqlite3");
-        create_old_schema_fixture(&path);
-
-        let Err(error) = Store::open(&path) else {
-            panic!("v56 Store schema must be rejected");
-        };
-        assert!(matches!(error, StoreError::SchemaVersionMismatch));
-
-        let connection = Connection::open(&path).unwrap();
-        let version: i64 = connection
-            .pragma_query_value(None, "user_version", |row| row.get(0))
+    /// Leaves a Hull database at `older` whose newest commit lives only in the WAL.
+    fn leave_uncheckpointed_older_database(path: &Path, older: i64) {
+        let connection = Connection::open(path).unwrap();
+        connection
+            .execute_batch(
+                "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
+                 CREATE TABLE preserved_data(value TEXT); INSERT INTO preserved_data VALUES('keep');",
+            )
             .unwrap();
-        let marker: String = connection
+        connection
+            .pragma_update(None, "application_id", HULL_APPLICATION_ID)
+            .unwrap();
+        connection
+            .pragma_update(None, "user_version", older)
+            .unwrap();
+        // Closing the last connection would checkpoint the WAL into the main file.
+        std::mem::forget(connection);
+    }
+
+    #[test]
+    fn reset_moves_the_old_database_and_its_wal_to_a_versioned_backup() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("hull.sqlite3");
+        let older = CURRENT_SCHEMA_VERSION - 1;
+        leave_uncheckpointed_older_database(&path, older);
+
+        let store = Store::open(&path).unwrap();
+        let backup_name = format!("hull.sqlite3.v{older}.bak");
+        assert_eq!(store.moved_aside_as(), Some(backup_name.as_str()));
+        drop(store);
+        let kept: String = Connection::open(directory.path().join(backup_name))
+            .unwrap()
             .query_row("SELECT value FROM preserved_data", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 56);
-        assert_eq!(marker, "keep");
+        assert_eq!(kept, "keep");
     }
 }

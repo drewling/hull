@@ -143,9 +143,7 @@ Pick an open GitHub issue and use `cargo check -p <crate>` while working. For th
 ## Docs
 
 - [Using Hull](docs/usage.md): command palette, prompt commands and skills, saved plans, project shell and Away-mode status
-- [Decisions](DECISIONS.md) and [ADRs](docs/adr)
-- [Conventions](docs/CONVENTIONS.md)
-- [Third-party sources and licences](docs/PROVENANCE.md)
+- [Decisions](DECISIONS.md) and [Architecture](docs/architecture.md)
 
 ## Credits
 

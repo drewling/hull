@@ -304,12 +304,6 @@ pub(super) fn project_shell_environment(
     ];
     if let Some(home) = home {
         extra.extend([".cargo/bin", ".local/bin", ".volta/bin"].map(|dir| home.join(dir)));
-        let newest_node = std::fs::read_dir(home.join(".nvm/versions/node"))
-            .into_iter()
-            .flatten()
-            .filter_map(|entry| entry.ok().map(|entry| entry.path().join("bin")))
-            .max();
-        extra.extend(newest_node);
     }
     for directory in extra
         .into_iter()

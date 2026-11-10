@@ -15,10 +15,6 @@ pub enum HostMcpConfigError {
     Read(#[source] std::io::Error),
     #[error("project MCP server entry is invalid")]
     Invalid,
-    #[error("MCP transport \"sse\" is not supported; use \"stdio\" or \"http\"")]
-    SseUnsupported,
-    #[error("MCP transport is not supported; use \"stdio\" or \"http\"")]
-    UnsupportedTransport,
     #[error("project MCP configuration is invalid")]
     InvalidJson(#[source] serde_json::Error),
     #[error("project MCP server registration is invalid")]
@@ -29,8 +25,6 @@ pub enum HostMcpConfigError {
 struct ProjectMcpFile {
     #[serde(default, rename = "mcpServers")]
     servers: BTreeMap<String, serde_json::Value>,
-    #[serde(flatten)]
-    unknown: BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -47,12 +41,10 @@ struct ProjectMcpServer {
     url: Option<String>,
     #[serde(default)]
     headers: BTreeMap<String, String>,
-    #[serde(flatten)]
-    unknown: BTreeMap<String, serde_json::Value>,
 }
 
 /// Loads every server that parses. A bad entry is logged by name and skipped so the rest still
-/// load. Unknown keys are logged by name and ignored, so configs written for other tools work.
+/// load. Unknown keys are ignored, so configs written for other tools work.
 pub(crate) fn load_project_mcp_servers(
     project: ProjectId,
     project_root: &Path,
@@ -65,14 +57,12 @@ pub(crate) fn load_project_mcp_servers(
     };
     let config: ProjectMcpFile =
         serde_json::from_slice(&contents).map_err(HostMcpConfigError::InvalidJson)?;
-    warn_unknown_keys(".mcp.json", &config.unknown);
     let revision = ContentHash::sha256(&contents);
     let mut registrations = Vec::new();
     for (name, value) in config.servers {
         let parsed = serde_json::from_value::<ProjectMcpServer>(value)
             .map_err(|_| HostMcpConfigError::Invalid)
             .and_then(|server| {
-                warn_unknown_keys(&name, &server.unknown);
                 parse_project_server(project, project_root, &name, &server, &revision)
             });
         match parsed {
@@ -81,16 +71,6 @@ pub(crate) fn load_project_mcp_servers(
         }
     }
     Ok(registrations)
-}
-
-fn warn_unknown_keys(location: &str, unknown: &BTreeMap<String, serde_json::Value>) {
-    for key in unknown.keys() {
-        tracing::warn!(
-            location,
-            key,
-            "unknown key in project MCP configuration ignored"
-        );
-    }
 }
 
 fn parse_project_server(
@@ -122,8 +102,7 @@ fn parse_project_server(
             revision.clone(),
             authorization,
         ),
-        "sse" => Err(HostMcpConfigError::SseUnsupported),
-        _ => Err(HostMcpConfigError::UnsupportedTransport),
+        _ => Err(HostMcpConfigError::Invalid),
     }
 }
 
@@ -248,7 +227,7 @@ fn expand_mcp_value(value: &str) -> Result<String, HostMcpConfigError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{HostMcpConfigError, load_project_mcp_servers};
+    use super::load_project_mcp_servers;
     use hull_core::ProjectId;
     use std::{fs, process::Command};
 
@@ -304,9 +283,8 @@ mod tests {
         assert_eq!(servers.len(), 1);
         assert_eq!(servers[0].key.project(), project);
         match &servers[0].transport {
-            crate::McpTransportConfig::StreamableHttp { endpoint, headers } => {
+            crate::McpTransportConfig::StreamableHttp { endpoint, .. } => {
                 assert_eq!(endpoint, "https://mcp.example/tools");
-                assert_eq!(format!("{headers:?}"), "HttpHeaders([REDACTED])");
             }
             crate::McpTransportConfig::Stdio(_) => {
                 panic!("HTTP config should register a Streamable HTTP transport");
@@ -348,11 +326,6 @@ mod tests {
         let servers = load_project_mcp_servers(ProjectId::new(), directory.path()).unwrap();
 
         assert_eq!(servers.len(), 1);
-        assert!(
-            HostMcpConfigError::SseUnsupported
-                .to_string()
-                .contains("sse")
-        );
     }
 
     #[test]

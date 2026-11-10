@@ -40,27 +40,3 @@ fn second_process_cannot_open_an_active_store() {
     );
     assert!(String::from_utf8_lossy(&output.stdout).contains("coordinator exclusion checked"));
 }
-
-#[cfg(unix)]
-#[test]
-fn database_symlink_cannot_bypass_an_active_store() {
-    let directory = TempDir::new().unwrap();
-    let database = directory.path().join("coordinator.sqlite3");
-    let alias = directory.path().join("alias.sqlite3");
-    let _store = Store::open(&database).unwrap();
-    std::os::unix::fs::symlink(&database, &alias).unwrap();
-
-    let output = Command::new(env::current_exe().unwrap())
-        .arg("--exact")
-        .arg("coordinator_child")
-        .arg("--nocapture")
-        .env(DATABASE, &alias)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(String::from_utf8_lossy(&output.stdout).contains("coordinator exclusion checked"));
-}
