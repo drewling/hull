@@ -37,9 +37,12 @@ pub(crate) async fn prepare_generation_instructions(
     runtime: &Runtime,
     activation: &mut GenerationActivation,
 ) -> Result<Vec<Message>, RuntimeError> {
+    let Some(scope) = activation.scope else {
+        return Ok(Vec::new());
+    };
     let (messages, warnings) = runtime
         .prompt_instruction_messages(
-            activation.scope.project(),
+            scope.project(),
             activation.owner,
             activation.has_tools && activation.tool_dispatch != ToolDispatchMode::Disabled,
         )

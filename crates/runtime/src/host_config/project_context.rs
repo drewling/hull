@@ -115,7 +115,7 @@ impl Runtime {
             })?;
         contexts.insert(project, context);
         drop(contexts);
-        self.deliver_pending_messages(project);
+        self.deliver_pending_messages(Some(project));
         Ok(())
     }
 

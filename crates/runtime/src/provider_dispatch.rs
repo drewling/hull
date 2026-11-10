@@ -3,7 +3,10 @@ use hull_core::{Message, ProjectId, SeatId};
 
 #[derive(Clone)]
 pub(super) enum ProviderDispatchContext {
-    Store { project: ProjectId, owner: SeatId },
+    Store {
+        project: Option<ProjectId>,
+        owner: SeatId,
+    },
 }
 
 pub(super) async fn prepare_dispatch(
@@ -14,7 +17,7 @@ pub(super) async fn prepare_dispatch(
 ) -> Result<Vec<Message>, RuntimeError> {
     let ProviderDispatchContext::Store { project, owner } = context;
 
-    let nudge = if include_plan {
+    let nudge = if let (true, Some(project)) = (include_plan, project) {
         runtime
             .unfinished_todo_nudge(*project, *owner)
             .await

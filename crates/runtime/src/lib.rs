@@ -277,8 +277,8 @@ pub struct ProvisionalOutput {
 /// A Generate command whose running state and owner seat are durably admitted.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RunAdmitted {
-    pub project: ProjectId,
-    pub task: TaskId,
+    pub project: Option<ProjectId>,
+    pub task: Option<TaskId>,
     pub run: RunId,
     pub attempt: AttemptId,
     pub owner: SeatId,
@@ -296,7 +296,7 @@ pub struct ProviderRegistration {
 struct ActiveRun {
     cancellation: CancellationToken,
     owner: SeatId,
-    project: ProjectId,
+    project: Option<ProjectId>,
     cancellation_committed: Arc<AtomicBool>,
     cancellation_receipt: Arc<Mutex<Option<CommitReceipt>>>,
     terminal_persisted: Arc<AtomicBool>,
@@ -375,7 +375,7 @@ impl Drop for ActiveRunGuard {
     }
 }
 
-type SeatKey = (ProjectId, SeatId);
+type SeatKey = (Option<ProjectId>, SeatId);
 
 struct RuntimeInner {
     store: Arc<Mutex<Option<Store>>>,
@@ -656,8 +656,7 @@ impl Runtime {
                 .generate(
                     command_id,
                     run,
-                    task,
-                    scope,
+                    Some((scope, task)),
                     owner,
                     route,
                     route_source,

@@ -29,7 +29,9 @@ async fn add_operator_instructions(
     runtime: &Runtime,
     input: &mut GenerateInnerInput,
 ) -> Result<(), RuntimeError> {
-    let project = input.scope.project();
+    let Some(project) = input.project() else {
+        return Ok(());
+    };
     let designation = runtime.project_lead_designation(project).await?;
     if designation.state != ProjectLeadState::Designated || designation.seat != Some(input.owner) {
         return Ok(());
@@ -60,8 +62,7 @@ struct FirstAdmissionInput {
     run: hull_core::RunId,
     route_id: String,
     model: String,
-    task: hull_core::TaskId,
-    scope: hull_core::Scope,
+    target: RunTarget,
     route_source: crate::SourceRevision,
     portable_instruction_source: Option<SourceRevision>,
     owner: hull_core::SeatId,
@@ -74,18 +75,17 @@ async fn add_portable_instructions(
     runtime: &Runtime,
     input: &mut GenerateInnerInput,
 ) -> Result<(), RuntimeError> {
+    let Some(project) = input.project() else {
+        return Ok(());
+    };
     match runtime
-        .portable_seat_instructions(input.scope.project(), input.owner)
+        .portable_seat_instructions(project, input.owner)
         .await
     {
         Ok(Some((source, text))) => {
             let identity = format!(
                 "{}:{}:{}:{}:{}",
-                input.scope.project(),
-                input.owner,
-                input.run,
-                source.path,
-                source.content_hash,
+                project, input.owner, input.run, source.path, source.content_hash,
             );
             input.messages.insert(
                 0,
@@ -127,7 +127,7 @@ pub(super) async fn prepare(
 
     let routes = runtime
         .prepare_generation_routes(RoutePreparationInput {
-            scope: &input.scope,
+            project: input.project(),
             route_id: &input.route_id,
             route_source: &input.route_source,
             route_plan: route_plan.as_deref(),
@@ -139,9 +139,14 @@ pub(super) async fn prepare(
     let prior_chat_history = if input.retry_interrupted || input.decision_retry.is_some() {
         Vec::new()
     } else {
-        runtime
-            .load_completed_chat_history(input.scope.project(), input.owner, Some(input.task))
-            .await?
+        match input.work {
+            Some((scope, task)) => {
+                runtime
+                    .load_completed_chat_history(scope.project(), input.owner, Some(task))
+                    .await?
+            }
+            None => runtime.load_host_chat_history().await?,
+        }
     };
 
     let state = if input.retry_interrupted {
@@ -165,7 +170,7 @@ async fn prepare_seat_model_selection(
     input: &mut GenerateInnerInput,
     route_registry: &mut Option<crate::RouteRegistry>,
 ) -> Result<(), RuntimeError> {
-    let project = input.scope.project();
+    let project = input.project().ok_or(RuntimeError::InvalidRouteSet)?;
     let owner = input.owner;
     let registry = match route_registry.take() {
         Some(registry) => registry,
@@ -220,18 +225,14 @@ async fn prepare_retry_admission(
     input: &GenerateInnerInput,
     routes: &PreparedGenerationRoutes,
 ) -> Result<AdmissionState, RuntimeError> {
-    let project = input.scope.project();
+    let project = input.project().ok_or(RuntimeError::InvalidRouteSet)?;
     let run = input.run;
     let record = runtime
         .store_call(move |store| store.run_record(project, run))
         .await?
         .ok_or(RuntimeError::StartupReconciliationRequired)?;
-    let target = RunTarget::Project {
-        project,
-        task: input.task,
-    };
     if record.state != RunState::Interrupted
-        || record.context.target != target
+        || record.context.target != input.target()
         || record.context.owner != input.owner
         || record.route_id != routes.route.id.as_str()
         || record.model != routes.route.model
@@ -276,8 +277,7 @@ async fn prepare_first_admission(
         run: input.run,
         route_id: routes.route.id.as_str().to_owned(),
         model: routes.route.model.clone(),
-        task: input.task,
-        scope: input.scope,
+        target: input.target(),
         route_source: input.route_source.clone(),
         portable_instruction_source: input.portable_instruction_source.clone(),
         owner: input.owner,
@@ -306,8 +306,7 @@ fn admit_first_generate(
         run,
         route_id,
         model,
-        task,
-        scope,
+        target,
         route_source,
         portable_instruction_source,
         owner,
@@ -329,10 +328,7 @@ fn admit_first_generate(
         command_id,
         &hull_store::NewRun {
             id: run,
-            target: RunTarget::Project {
-                project: scope.project(),
-                task,
-            },
+            target,
             seat: owner,
             route_id,
             model,

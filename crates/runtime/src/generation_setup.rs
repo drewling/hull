@@ -1,13 +1,14 @@
 use crate::{
     ProviderRegistration, Route, RouteId, RouteRegistry, Runtime, RuntimeError, ToolDispatchMode,
 };
-use hull_core::Scope;
+use hull_core::ProjectId;
 use std::collections::HashSet;
 
 type CandidateRoute = (Route, ProviderRegistration);
 
 pub(super) struct RoutePreparationInput<'a> {
-    pub(super) scope: &'a Scope,
+    /// None for the Hull lead, whose tools are all built in.
+    pub(super) project: Option<ProjectId>,
     pub(super) route_id: &'a RouteId,
     pub(super) route_source: &'a hull_core::SourceRevision,
     pub(super) route_plan: Option<&'a [RouteId]>,
@@ -84,11 +85,12 @@ fn resolve_primary_route(
         .cloned()
         .ok_or(RuntimeError::UnknownRoute)?;
     let has_tools = input.tool_dispatch == ToolDispatchMode::Enabled
-        && (runtime
-            .inner
-            .tools
-            .keys()
-            .any(|(project, _)| project.is_none() || *project == Some(input.scope.project()))
+        && (input.project.is_none()
+            || runtime
+                .inner
+                .tools
+                .keys()
+                .any(|(project, _)| project.is_none() || *project == input.project)
             || runtime.inner.tools.values().any(|registration| {
                 matches!(
                     registration.backend,
@@ -99,7 +101,11 @@ fn resolve_primary_route(
                 .inner
                 .project_host_contexts
                 .read()
-                .is_ok_and(|contexts| contexts.contains_key(&input.scope.project())));
+                .is_ok_and(|contexts| {
+                    input
+                        .project
+                        .is_some_and(|project| contexts.contains_key(&project))
+                }));
     let provider = registry
         .providers
         .get(&route.provider)

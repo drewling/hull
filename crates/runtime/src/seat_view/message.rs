@@ -8,8 +8,8 @@ use tokio::sync::{broadcast, oneshot};
 #[derive(Clone, Debug, PartialEq)]
 pub struct SeatMessageExecution {
     pub run: RunId,
-    pub task: TaskId,
-    pub scope: Scope,
+    /// None for the Hull lead, which runs with no project and no task.
+    pub work: Option<(Scope, TaskId)>,
     pub route: RouteId,
     pub route_source: SourceRevision,
     pub max_output_tokens: Option<u32>,
@@ -19,10 +19,15 @@ pub struct SeatMessageExecution {
 #[derive(Clone, Debug, PartialEq)]
 pub struct DeliverSeatMessageInput {
     pub command_id: CommandId,
-    pub project: ProjectId,
     pub seat: SeatId,
     pub message: Message,
     pub execution: SeatMessageExecution,
+}
+
+impl DeliverSeatMessageInput {
+    pub(crate) fn project(&self) -> Option<ProjectId> {
+        self.execution.work.map(|(scope, _)| scope.project())
+    }
 }
 
 /// Result of a seat-message send.
@@ -32,7 +37,7 @@ pub enum SeatMessageDelivery {
     },
     Queued {
         run: RunId,
-        task: TaskId,
+        task: Option<TaskId>,
         started: tokio::sync::oneshot::Receiver<Result<crate::RunAdmitted, RuntimeError>>,
         completion: tokio::sync::oneshot::Receiver<Result<(), RuntimeError>>,
     },
@@ -79,8 +84,7 @@ impl Runtime {
         if use_seat_model_selection {
             input.execution.max_output_tokens = None;
         }
-        if input.execution.scope.project() != input.project
-            || input.message.role() != hull_core::Role::User
+        if input.message.role() != hull_core::Role::User
             || input.message.content().is_empty()
             || input.message.content().iter().any(|block| {
                 !matches!(block, hull_core::ContentBlock::Text { text } if !text.trim().is_empty())
@@ -90,8 +94,8 @@ impl Runtime {
         }
 
         let run = input.execution.run;
-        let task = input.execution.task;
-        let key = (input.project, input.seat);
+        let task = input.execution.work.map(|(_, task)| task);
+        let key = (input.project(), input.seat);
         {
             let active = self
                 .inner
