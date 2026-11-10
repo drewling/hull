@@ -144,7 +144,7 @@ CREATE TABLE routine_occurrences(
     routine_id TEXT NOT NULL,
     revision INTEGER NOT NULL CHECK(revision > 0),
     occurrence_key_json TEXT NOT NULL,
-    disposition TEXT NOT NULL CHECK(disposition IN ('pending','held','skipped','coalesced','enqueued','delivered','running','interrupted','completed','cancelled','failed')),
+    disposition TEXT NOT NULL CHECK(disposition IN ('pending','held','skipped','coalesced','delivered','running','interrupted','completed','cancelled','failed')),
     command_id TEXT NOT NULL UNIQUE,
     occurrence_json TEXT NOT NULL,
     created_at TEXT NOT NULL,
