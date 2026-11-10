@@ -5,10 +5,7 @@ use hull_core::{
     AttemptId, ContentBlock, Message, MessageId, Role, RunId, TokenUsage, ToolOutcome, ToolResult,
     ToolSchema,
 };
-use hull_providers::{
-    ModelCapabilities, Provider, ProviderEffort, ProviderError, ProviderRequest, Route,
-    model_capabilities,
-};
+use hull_providers::{Provider, ProviderEffort, ProviderError, ProviderRequest, Route, model_info};
 use std::{collections::HashSet, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
@@ -38,17 +35,18 @@ pub(super) struct CompactionLimits {
 
 impl CompactionLimits {
     pub(super) fn for_model(model_id: &str, configured_output: Option<u32>) -> Self {
-        let capabilities = model_capabilities(model_id).unwrap_or(ModelCapabilities {
-            context_window_tokens: UNKNOWN_MODEL_CONTEXT_TOKENS,
-            max_output_tokens: UNKNOWN_MODEL_OUTPUT_RESERVE_TOKENS,
-        });
-        let output_reserve = configured_output.map_or(capabilities.max_output_tokens, |tokens| {
-            tokens.min(capabilities.max_output_tokens)
-        });
+        let (context_window, max_output) = model_info(model_id).map_or(
+            (
+                UNKNOWN_MODEL_CONTEXT_TOKENS,
+                UNKNOWN_MODEL_OUTPUT_RESERVE_TOKENS,
+            ),
+            |info| (info.context_window_tokens, info.max_output_tokens),
+        );
+        let output_reserve = configured_output.map_or(max_output, |tokens| tokens.min(max_output));
         Self {
-            context_window: capabilities.context_window_tokens,
+            context_window,
             output_reserve,
-            max_output: capabilities.max_output_tokens,
+            max_output,
             recent_target: TARGET_RECENT_TOKENS,
             summary_output: 4_000,
         }

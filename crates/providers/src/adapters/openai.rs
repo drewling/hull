@@ -168,10 +168,7 @@ impl Provider for OpenAiAdapter {
         (route.provider == self.provider_id
             && route.endpoint().trim_end_matches('/') == self.base_url
             && self.base_url == "https://api.openai.com/v1"
-            && matches!(
-                route.model.as_str(),
-                "gpt-6-luna" | "gpt-6-astra" | "gpt-6.1-sol"
-            )
+            && crate::model_info_for("openai", &route.model).is_some_and(|info| info.native_search)
             && route.credential.is_some())
         .then_some("openai")
     }
@@ -197,10 +194,8 @@ impl Provider for OpenAiAdapter {
             if route.provider != provider_id
                 || route.endpoint().trim_end_matches('/') != base_url
                 || base_url != "https://api.openai.com/v1"
-                || !matches!(
-                    route.model.as_str(),
-                    "gpt-6-luna" | "gpt-6-astra" | "gpt-6.1-sol"
-                )
+                || !crate::model_info_for("openai", &route.model)
+                    .is_some_and(|info| info.native_search)
                 || !(1..=20).contains(&max_results)
                 || query.trim().is_empty()
                 || query.len() > 512
@@ -278,7 +273,8 @@ impl Provider for OpenAiAdapter {
             if request.route().provider != provider_id
                 || request.route().endpoint().trim_end_matches('/') != base_url
                 || base_url != "https://api.openai.com/v1"
-                || request.route().model != "gpt-6-luna"
+                || !crate::model_info_for("openai", &request.route().model)
+                    .is_some_and(|info| info.exact_token_count)
                 || !request.tools().is_empty()
             {
                 return Err(ProviderError::UnsupportedCapability);

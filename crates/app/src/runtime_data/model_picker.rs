@@ -589,7 +589,7 @@ mod tests {
                 route_id: RouteId::from("openai:current"),
                 provider_id: "openai".to_owned(),
                 provider_name: "OpenAI".to_owned(),
-                model: "gpt-6-luna".to_owned(),
+                model: "gpt-test".to_owned(),
             },
             pending_route: Some(hull_runtime::SeatModelRouteStatus::Unavailable {
                 reason: hull_runtime::SeatModelUnavailableReason::RouteRemoved,
@@ -599,7 +599,7 @@ mod tests {
         assert_eq!(
             selection_notice(&selection, "Builder", "No model").as_deref(),
             Some(
-                "Couldn't change the model. Builder still uses gpt-6-luna. Choose a model to try again."
+                "Couldn't change the model. Builder still uses gpt-test. Choose a model to try again."
             )
         );
     }
