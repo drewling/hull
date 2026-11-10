@@ -141,6 +141,15 @@ fn current_event_cursor(
     )?))
 }
 
+fn empty_receipt(cursor: EventCursor) -> CommitReceipt {
+    CommitReceipt {
+        first_cursor: Some(cursor),
+        last_cursor: Some(cursor),
+        task: None,
+        queue_item: None,
+    }
+}
+
 pub(super) fn ensure_delivery_paused(
     transaction: &Transaction<'_>,
     project: ProjectId,
@@ -251,9 +260,7 @@ fn append_control_event(
             reason,
         },
     )?;
-    Ok(CommitReceipt {
-        last_cursor: Some(cursor),
-    })
+    Ok(empty_receipt(cursor))
 }
 
 pub(super) fn timestamp_text(timestamp: Timestamp) -> String {

@@ -179,6 +179,7 @@ impl Store {
                 },
             )?;
             let receipt = CommitReceipt {
+                first_cursor: Some(cursor),
                 last_cursor: Some(cursor),
             };
             transaction.commit()?;
@@ -469,6 +470,7 @@ impl Store {
                 },
             )?;
             let receipt = CommitReceipt {
+                first_cursor: Some(cursor),
                 last_cursor: Some(cursor),
             };
             transaction.commit()?;
@@ -561,6 +563,7 @@ impl Store {
                 },
             )?;
             let receipt = CommitReceipt {
+                first_cursor: Some(run_cursor),
                 last_cursor: Some(attempt_cursor),
             };
             transaction.commit()?;
@@ -701,6 +704,7 @@ impl Store {
                 DomainEvent::RunTransitioned { run, state },
             )?;
             let receipt = CommitReceipt {
+                first_cursor: Some(cursor),
                 last_cursor: Some(cursor),
             };
             transaction.commit()?;

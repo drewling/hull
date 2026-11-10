@@ -120,6 +120,7 @@ impl Store {
                 last_cursor = Some(cursor);
             }
             let receipt = CommitReceipt {
+                first_cursor,
                 last_cursor,
             };
             transaction.commit()?;
@@ -159,6 +160,7 @@ impl Store {
             )?;
             increment_work_revision(&transaction, task, expected_work_revision)?;
             let receipt = CommitReceipt {
+                first_cursor: Some(cursor),
                 last_cursor: Some(cursor),
             };
             transaction.commit()?;
@@ -229,6 +231,7 @@ impl Store {
                 },
             )?;
             let receipt = CommitReceipt {
+                first_cursor,
                 last_cursor: Some(close_cursor),
             };
             transaction.commit()?;
@@ -328,6 +331,7 @@ impl Store {
                 },
             )?;
             let receipt = CommitReceipt {
+                first_cursor: Some(cursor),
                 last_cursor: Some(cursor),
             };
             transaction.commit()?;
@@ -439,6 +443,7 @@ impl Store {
                 },
             )?;
             let receipt = CommitReceipt {
+                first_cursor: Some(cursor),
                 last_cursor: Some(cursor),
             };
             transaction.commit()?;
@@ -524,6 +529,7 @@ impl Store {
                 },
             )?;
             let receipt = CommitReceipt {
+                first_cursor: Some(cursor),
                 last_cursor: Some(cursor),
             };
             transaction.commit()?;

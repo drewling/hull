@@ -232,6 +232,7 @@ fn persist_declaration(
         },
     )?;
     let receipt = CommitReceipt {
+        first_cursor: Some(outcome_cursor),
         last_cursor: Some(close_cursor),
     };
     Ok(receipt)

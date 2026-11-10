@@ -86,6 +86,7 @@ impl Store {
             let input_cursor =
                 append_lead_work_events(&transaction, work, artifact, hull_core::Actor::User)?;
             let receipt = CommitReceipt {
+                first_cursor: Some(first),
                 last_cursor: Some(input_cursor),
             };
             transaction.commit()?;
@@ -130,6 +131,7 @@ impl Store {
                 hull_core::Actor::Seat(input.owner),
             )?;
             let receipt = CommitReceipt {
+                first_cursor: Some(first),
                 last_cursor: Some(input_cursor),
             };
             transaction.commit()?;

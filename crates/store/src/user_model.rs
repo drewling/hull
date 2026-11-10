@@ -464,12 +464,18 @@ fn changed_receipt(
         },
     )?;
     Ok(super::CommitReceipt {
+        first_cursor: Some(event_cursor),
         last_cursor: Some(event_cursor),
     })
 }
 
 fn empty_receipt() -> super::CommitReceipt {
-    super::CommitReceipt { last_cursor: None }
+    super::CommitReceipt {
+        first_cursor: None,
+        last_cursor: None,
+        task: None,
+        queue_item: None,
+    }
 }
 
 fn read_state_controls(

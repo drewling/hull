@@ -249,6 +249,7 @@ fn provision_lead(
             DomainEvent::ProjectLeadDesignated { seat: new_seat },
         )?;
         let receipt = CommitReceipt {
+            first_cursor: Some(seat_cursor),
             last_cursor: Some(project_cursor),
         };
         transaction.commit()?;
