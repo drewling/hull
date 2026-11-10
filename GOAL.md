@@ -110,8 +110,8 @@ Each has observable acceptance lines. "A seat" includes the Hull lead and projec
 18. **Model change at turn end.** Changing a seat's provider or model while it runs applies from its next run and
     survives restart. The picker shows current, pending and error state.
 19. **Agent-run team.** The lead creates, assigns and briefs seats through lead-only tools on the same Runtime
-    commands, covering pods, seats, missions, slices, delegation and asking a lead. Seats hand work over through
-    queues, including an atomic close-and-successor handoff. A proactive default lead prompt, and the sidebar and briefing change live. There is no seat-count or spend cap. The only manual team
+    commands, covering pods, seats, missions, slices, delegation and asking a lead. The lead coordinates seats by
+    messaging; a seat closes its own task and messages the next seat. A proactive default lead prompt, and the sidebar and briefing change live. There is no seat-count or spend cap. The only manual team
     control is a seat's provider/model. File undo stays; team undo does not.
     - Asking the lead for a new seat shows it in the sidebar with its first task.
 20. **No hidden work ceilings.** Nothing silently cuts off work: no hidden size, count or time ceilings on files,

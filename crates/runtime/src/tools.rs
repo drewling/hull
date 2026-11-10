@@ -18,6 +18,7 @@ use tokio_util::sync::CancellationToken;
 pub(crate) mod delegation;
 pub(crate) mod handoff;
 mod mcp;
+pub(crate) mod messaging;
 mod project;
 pub(crate) mod routine;
 pub(crate) mod work_outcome;
@@ -73,6 +74,7 @@ pub(crate) fn host_tool_registrations_with_user_root(
     tools.push(ToolRegistration::project_set_seat_pod(project));
     tools.push(ToolRegistration::project_delegate_work(project));
     tools.push(ToolRegistration::project_handoff_work(project));
+    tools.push(ToolRegistration::project_send_message(project));
     tools.push(ToolRegistration::project_complete_work(project));
     tools.push(ToolRegistration::project_cancel_work(project));
     tools.push(ToolRegistration::project_list_seats(project));
@@ -270,6 +272,9 @@ pub(crate) enum ToolBackend {
     ProjectHandoffWork {
         project: ProjectId,
     },
+    ProjectSendMessage {
+        project: ProjectId,
+    },
     ProjectCompleteWork {
         project: ProjectId,
     },
@@ -389,6 +394,7 @@ impl ToolRegistration {
             | ToolBackend::ProjectSetWorkingDirectory { project, .. }
             | ToolBackend::ProjectDelegateWork { project }
             | ToolBackend::ProjectHandoffWork { project }
+            | ToolBackend::ProjectSendMessage { project }
             | ToolBackend::ProjectCompleteWork { project }
             | ToolBackend::ProjectCancelWork { project }
             | ToolBackend::ProjectListSeats { project }
