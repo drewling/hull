@@ -16,7 +16,7 @@ use hull_providers::{
     ProviderStream, Route, RouteId,
 };
 use hull_runtime::{
-    ProcessLimits, ProviderRegistration, Runtime, RuntimeCommand, RuntimeError, ToolRegistration,
+    ProcessLimits, ProviderRegistration, Runtime, RuntimeCommand, ToolRegistration,
 };
 use hull_store::Store;
 use std::{

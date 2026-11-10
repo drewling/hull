@@ -137,27 +137,10 @@ pub(super) fn validate_cancel_run_attempt_owner(
         Ok((_, handed_off_source)) => Ok(handed_off_source),
         Err(StoreError::WrongOwner) => {
             validate_completed_outcome_attempt_owner(transaction, run, attempt, owner)?;
-            ensure_no_unsettled_effects(transaction, run)?;
             Ok(true)
         }
         Err(error) => Err(error),
     }
-}
-
-pub(super) fn ensure_no_unsettled_effects(
-    transaction: &Transaction<'_>,
-    run: RunId,
-) -> Result<(), StoreError> {
-    let has_unsettled_effect: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM effects WHERE run_id=?1
-            AND state IN ('intent','dispatched','unknown'))",
-        [run.to_string()],
-        |row| row.get(0),
-    )?;
-    if has_unsettled_effect {
-        return Err(StoreError::InvalidTransition);
-    }
-    Ok(())
 }
 
 pub(super) fn validate_run_terminal_owner(
@@ -201,7 +184,6 @@ pub(super) fn validate_run_terminal_owner(
             if current_attempt.is_some()
                 && completed_outcome_matches_source(transaction, task_id, source, owner)?
             {
-                ensure_no_unsettled_effects(transaction, run)?;
                 false
             } else {
                 return Err(StoreError::WrongOwner);
@@ -317,7 +299,7 @@ pub(super) fn validate_run_attempt_owner(
 
 /// Allows a running attempt to terminalize after the latest whole-work outcome closes its source
 /// assignment. This authority is deliberately separate from the ownership check used for dispatch
-/// and other effectful operations.
+/// and other tool operations.
 pub(super) fn validate_completed_outcome_attempt_owner(
     transaction: &Transaction<'_>,
     run: RunId,
@@ -483,7 +465,6 @@ pub(super) fn run_state_text(state: RunState) -> &'static str {
         RunState::Completed => "completed",
         RunState::Failed => "failed",
         RunState::Cancelled => "cancelled",
-        RunState::Uncertain => "uncertain",
     }
 }
 
@@ -494,7 +475,6 @@ pub(super) fn parse_run_state(value: &str) -> Result<RunState, StoreError> {
         "completed" => Ok(RunState::Completed),
         "failed" => Ok(RunState::Failed),
         "cancelled" => Ok(RunState::Cancelled),
-        "uncertain" => Ok(RunState::Uncertain),
         _ => Err(StoreError::MalformedRecord),
     }
 }

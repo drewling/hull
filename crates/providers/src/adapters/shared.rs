@@ -97,7 +97,7 @@ pub(super) fn tool_result_text(outcome: &ToolOutcome) -> String {
             .collect::<Vec<_>>()
             .join("\n"),
         ToolOutcome::Error { message, .. } => message.clone(),
-        ToolOutcome::Denied { reason } | ToolOutcome::Unknown { reason } => reason.clone(),
+        ToolOutcome::Denied { reason } => reason.clone(),
         ToolOutcome::Cancelled => "Tool call cancelled".to_owned(),
     }
 }
@@ -379,12 +379,6 @@ mod tests {
                 reason: "permission denied".to_owned(),
             }),
             "permission denied"
-        );
-        assert_eq!(
-            tool_result_text(&ToolOutcome::Unknown {
-                reason: "result unavailable".to_owned(),
-            }),
-            "result unavailable"
         );
         assert_eq!(
             tool_result_text(&ToolOutcome::Cancelled),

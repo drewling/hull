@@ -151,8 +151,9 @@ pub(super) async fn edit(
     cancellation: CancellationToken,
 ) -> ToolOutcome {
     if cancellation.is_cancelled() {
-        return ToolOutcome::Unknown {
-            reason: "edit was admitted but did not start".into(),
+        return ToolOutcome::Error {
+            code: "outcome_unknown".into(),
+            message: "edit was admitted but did not start".into(),
         };
     }
     if run.scope.project() != project {
@@ -250,8 +251,9 @@ pub(super) async fn edit(
                 );
             }
             Ok(Err(PageEditError::Cancelled)) => {
-                return ToolOutcome::Unknown {
-                    reason: "edit was admitted but did not start".into(),
+                return ToolOutcome::Error {
+                    code: "outcome_unknown".into(),
+                    message: "edit was admitted but did not start".into(),
                 };
             }
             Ok(Err(PageEditError::Io)) | Err(_) => {
@@ -341,15 +343,7 @@ pub(super) async fn edit(
         }
         Err(ProjectMutationWriteError::Runtime(RuntimeError::Provider(
             hull_providers::ProviderError::Cancelled,
-        ))) => ToolOutcome::Unknown {
-            reason: "edit was admitted but did not start".into(),
-        },
-        Err(ProjectMutationWriteError::Runtime(RuntimeError::EffectOutcomeUncertain)) => {
-            ToolOutcome::Unknown {
-                reason: "project edit may have been installed; read the file before retrying"
-                    .into(),
-            }
-        }
+        ))) => ToolOutcome::Cancelled,
         Err(ProjectMutationWriteError::InvalidPath) => {
             error("edit_failed", "project edit target is no longer valid")
         }

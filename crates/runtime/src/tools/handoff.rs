@@ -63,8 +63,9 @@ pub(crate) async fn handoff_work(
     cancellation: CancellationToken,
 ) -> ToolOutcome {
     if cancellation.is_cancelled() {
-        return ToolOutcome::Unknown {
-            reason: "work handoff was admitted but did not start".into(),
+        return ToolOutcome::Error {
+            code: "outcome_unknown".into(),
+            message: "work handoff was admitted but did not start".into(),
         };
     }
     let Ok(arguments) = serde_json::from_value::<HandoffWorkArguments>(call.arguments().clone())
@@ -174,8 +175,9 @@ fn command_failure(error: RuntimeError) -> ToolOutcome {
         {
             handoff_rejected()
         }
-        _ => ToolOutcome::Unknown {
-            reason: "handoff outcome is uncertain; read project work before retrying".into(),
+        _ => ToolOutcome::Error {
+            code: "outcome_unknown".into(),
+            message: "handoff outcome is uncertain; read project work before retrying".into(),
         },
     }
 }

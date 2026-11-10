@@ -5,12 +5,10 @@ use std::{
 };
 
 use hull_core::{
-    ContentHash, EffectId, McpCall, ProjectId, RunContext, RunId, Scope, SeatId, TaskId, Timestamp,
-    ToolCall, ToolCallId,
+    ContentHash, McpCall, ProjectId, RunContext, RunId, Scope, SeatId, TaskId, Timestamp, ToolCall,
+    ToolCallId,
 };
-use hull_mcp::{
-    EffectBroker, InvocationError, McpError, McpSession, SessionKey, StdioServer, TransportIdentity,
-};
+use hull_mcp::{McpSession, SessionKey, StdioServer, TransportIdentity};
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
@@ -47,7 +45,6 @@ fn make_call(project: ProjectId, catalog: ContentHash, schema: ContentHash) -> M
     );
     McpCall::new(
         context,
-        EffectId::new(),
         ToolCall::new(
             ToolCallId::new(),
             "echo",
@@ -58,14 +55,6 @@ fn make_call(project: ProjectId, catalog: ContentHash, schema: ContentHash) -> M
         schema,
         Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(30)),
     )
-}
-
-fn authorized() -> Box<EffectBroker> {
-    Box::new(|_| Box::pin(async { Ok(()) }))
-}
-
-fn denied() -> Box<EffectBroker> {
-    Box::new(|_| Box::pin(async { Err(McpError::Broker("fixture denied".into())) }))
 }
 
 fn tool_schema(schemas: &[hull_core::ToolSchema], name: &str) -> ContentHash {
@@ -134,21 +123,15 @@ async fn stdio_connects_and_invokes_one_tool() {
     let catalog = session.discover_tools().await.unwrap();
     assert_eq!(catalog.tools.len(), 1);
     let schema = tool_schema(&catalog.tools, "echo");
-    let denied_call = make_call(project, catalog.revision.clone(), schema.clone());
-    assert!(matches!(
-        session
-            .invoke_with_dispatch_hook(&denied_call, &denied(), &CancellationToken::new(), || ())
-            .await,
-        Err(InvocationError::BeforeDispatch(McpError::Broker(_)))
-    ));
-    assert_eq!(log_lines(&call_log), 0);
-
     let call = make_call(project, catalog.revision, schema);
     let result = session
-        .invoke_with_dispatch_hook(&call, &authorized(), &CancellationToken::new(), || ())
+        .invoke_with_dispatch_hook(&call, &CancellationToken::new(), || ())
         .await
         .unwrap();
-    assert_eq!(result.effect_id(), Some(call.effect_id));
+    assert!(matches!(
+        result.outcome(),
+        hull_core::ToolOutcome::Success { .. }
+    ));
     assert_eq!(log_lines(&call_log), 1);
 
     session.close().await.unwrap();
@@ -250,7 +233,7 @@ async fn expired_http_session_fails_the_call_without_reinitializing_or_replaying
 
     let call = make_call(project, catalog.revision, schema);
     let outcome = session
-        .invoke_with_dispatch_hook(&call, &authorized(), &CancellationToken::new(), || ())
+        .invoke_with_dispatch_hook(&call, &CancellationToken::new(), || ())
         .await;
 
     assert!(outcome.is_err());

@@ -27,8 +27,9 @@ pub(crate) async fn delegate_work(
     cancellation: CancellationToken,
 ) -> ToolOutcome {
     if cancellation.is_cancelled() {
-        return ToolOutcome::Unknown {
-            reason: "work delegation was admitted but did not start".into(),
+        return ToolOutcome::Error {
+            code: "outcome_unknown".into(),
+            message: "work delegation was admitted but did not start".into(),
         };
     }
     let arguments = match parse_arguments(call.arguments().clone()) {
@@ -187,8 +188,9 @@ fn command_failure(error: RuntimeError) -> ToolOutcome {
                 message: "delegation was rejected; verify the project seat and work scope".into(),
             }
         }
-        _ => ToolOutcome::Unknown {
-            reason: "delegation outcome is uncertain; read project work before retrying".into(),
+        _ => ToolOutcome::Error {
+            code: "outcome_unknown".into(),
+            message: "delegation outcome is uncertain; read project work before retrying".into(),
         },
     }
 }

@@ -1361,12 +1361,6 @@ fn append_content(parts: &mut Vec<String>, content: &[ContentBlock]) {
                 hull_core::ToolOutcome::Denied { reason } => {
                     parts.push(format!("Tool denied: {}", redact_embedded_urls(reason)));
                 }
-                hull_core::ToolOutcome::Unknown { reason } => {
-                    parts.push(format!(
-                        "Tool result unavailable: {}",
-                        redact_embedded_urls(reason)
-                    ));
-                }
                 hull_core::ToolOutcome::Cancelled => parts.push("Tool call cancelled".to_owned()),
             },
         }

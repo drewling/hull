@@ -40,17 +40,6 @@ async fn public_runtime_process_uses_fixed_executable_and_stdin_and_returns_outp
             hull_core::ContentBlock::Text { text } if text.contains("plain stdin; not a command")
         ))
     ));
-    let events = h
-        .runtime
-        .events_after(project, EventCursor::ZERO)
-        .await
-        .unwrap()
-        .events;
-    assert!(events.iter().any(|event| matches!(
-        &event.event,
-        hull_core::DomainEvent::EffectSettled { outcome: ToolOutcome::Success { content }, .. }
-            if content.iter().any(|block| matches!(block, hull_core::ContentBlock::Text { text } if text.contains("plain stdin; not a command")))
-    )));
 }
 
 #[tokio::test]
@@ -138,17 +127,6 @@ async fn public_runtime_process_output_limit_is_a_recorded_error() {
         h.provider.observed_result.lock().unwrap().as_ref(),
         Some(ToolOutcome::Error { code, .. }) if code == "process_output_limit"
     ));
-    let events = h
-        .runtime
-        .events_after(project, EventCursor::ZERO)
-        .await
-        .unwrap()
-        .events;
-    assert!(events.iter().any(|event| matches!(
-        &event.event,
-        hull_core::DomainEvent::EffectSettled { outcome: ToolOutcome::Error { code, .. }, .. }
-            if code == "process_output_limit"
-    )));
 }
 
 #[tokio::test]
@@ -192,17 +170,6 @@ async fn public_runtime_process_input_limit_rejects_before_launch() {
     assert!(
         !side_effect.exists(),
         "oversized input must not start the command"
-    );
-    let events = h
-        .runtime
-        .events_after(project, EventCursor::ZERO)
-        .await
-        .unwrap()
-        .events;
-    assert!(
-        !events
-            .iter()
-            .any(|event| matches!(&event.event, hull_core::DomainEvent::EffectIntent { .. }))
     );
     assert!(matches!(
         h.provider.observed_result.lock().unwrap().as_ref(),

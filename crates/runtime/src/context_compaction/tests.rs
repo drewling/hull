@@ -4,9 +4,7 @@ use super::{
 };
 use crate::{ContextSourceCause, RuntimeError};
 use futures_util::stream;
-use hull_core::{
-    ContentBlock, EffectId, Message, MessageId, Role, ToolCall, ToolOutcome, ToolResult,
-};
+use hull_core::{ContentBlock, Message, MessageId, Role, ToolCall, ToolOutcome, ToolResult};
 use hull_providers::{
     Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
     ProviderStream, Route, RouteId,
@@ -186,7 +184,7 @@ fn project_instruction_error_retains_io_source_without_exposing_its_text() {
 #[test]
 fn projection_keeps_native_tool_call_and_result_in_the_same_suffix() {
     let call = ToolCall::new(hull_core::ToolCallId::new(), "inspect", json!({"p":"x"})).unwrap();
-    let result = ToolResult::new(call.id(), None, ToolOutcome::Cancelled);
+    let result = ToolResult::new(call.id(), ToolOutcome::Cancelled);
     let messages = vec![
         text_message("old"),
         Message::new(
@@ -208,16 +206,14 @@ fn projection_keeps_native_tool_call_and_result_in_the_same_suffix() {
 }
 
 #[test]
-fn pruning_changes_only_prompt_copy_and_preserves_effect_and_call_ids() {
+fn pruning_changes_only_prompt_copy_and_preserves_call_ids() {
     let call_id = hull_core::ToolCallId::new();
-    let effect_id = EffectId::new();
     let output = "x".repeat(2_100);
     let mut messages = vec![Message::new(
         MessageId::new(),
         Role::Tool,
         vec![ContentBlock::ToolResult(ToolResult::new(
             call_id,
-            Some(effect_id),
             ToolOutcome::Success {
                 content: vec![ContentBlock::Text { text: output }],
             },
@@ -228,7 +224,6 @@ fn pruning_changes_only_prompt_copy_and_preserves_effect_and_call_ids() {
         panic!("tool result retained")
     };
     assert_eq!(result.call_id(), call_id);
-    assert_eq!(result.effect_id(), Some(effect_id));
     let ToolOutcome::Success { content } = result.outcome() else {
         panic!("successful output retained")
     };

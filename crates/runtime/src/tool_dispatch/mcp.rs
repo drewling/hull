@@ -1,157 +1,24 @@
-use super::{
-    Arc, AtomicBool, AttemptId, CancellationToken, CommandId, ContentHash, EffectBroker, EffectId,
-    InvocationError, McpCall, McpError, McpSession, Ordering, ProviderError, RunContext, Runtime,
-    RuntimeError, ToolCall, ToolCallNoDispatchOutcome, ToolOutcome,
-};
-use hull_core::Timestamp;
-use std::{future::Future, pin::Pin};
+use super::{CancellationToken, McpCall, McpError, McpSession, RuntimeError, ToolOutcome};
 
-impl Runtime {
-    #[allow(
-        clippy::too_many_arguments,
-        clippy::too_many_lines,
-        reason = "Scope validation, durable dispatch admission, and uncertain-result mapping form one broker state machine."
-    )]
-    pub(super) async fn invoke_mcp_tool(
-        &self,
-        context: &RunContext,
-        attempt: AttemptId,
-        call: &ToolCall,
-        effect: EffectId,
-        arguments_hash: ContentHash,
-        schema_hash: &ContentHash,
-        catalog_revision: &ContentHash,
-        session: &McpSession,
-        cancellation: CancellationToken,
-        dispatch_started: impl FnOnce() -> Option<super::super::tool_activity::ToolActivityGuard> + Send,
-    ) -> Result<ToolOutcome, RuntimeError> {
-        const MCP_CALL_TIMEOUT: i64 = 30;
-        let request = McpCall::new(
-            context.clone(),
-            effect,
-            call.clone(),
-            catalog_revision.clone(),
-            schema_hash.clone(),
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(MCP_CALL_TIMEOUT)),
-        );
-        let expected_context = context.clone();
-        let expected_call = call.clone();
-        let expected_schema = schema_hash.clone();
-        let expected_catalog = catalog_revision.clone();
-        let intent_attempted = Arc::new(AtomicBool::new(false));
-        let dispatch_attempted = Arc::new(AtomicBool::new(false));
-        let intent_attempted_for_callback = intent_attempted.clone();
-        let dispatch_attempted_for_callback = dispatch_attempted.clone();
-        let runtime = self.clone();
-        let cancellation_for_callback = cancellation.clone();
-        let session_project = session.key().project();
-        let broker: &EffectBroker = &move |request: &McpCall| -> Pin<
-            Box<dyn Future<Output = Result<(), McpError>> + Send + '_>,
-        > {
-            let request = request.clone();
-            let runtime = runtime.clone();
-            let expected_context = expected_context.clone();
-            let expected_call = expected_call.clone();
-            let expected_schema = expected_schema.clone();
-            let expected_catalog = expected_catalog.clone();
-            let intent_attempted = intent_attempted_for_callback.clone();
-            let dispatch_attempted = dispatch_attempted_for_callback.clone();
-            let cancellation = cancellation_for_callback.clone();
-            let arguments_hash = arguments_hash.clone();
-            Box::pin(async move {
-                if request.context != expected_context
-                    || request.effect_id != effect
-                    || request.call != expected_call
-                    || request.schema_hash != expected_schema
-                    || request.catalog_revision != expected_catalog
-                    || request.context.scope.project() != session_project
-                {
-                    return Err(McpError::Broker("Runtime scope validation failed".into()));
-                }
-                let run = request.context.run;
-                let owner = request.context.owner;
-                let call_id = request.call.id();
-                let tool_name = request.call.name().to_owned();
-                intent_attempted.store(true, Ordering::Release);
-                runtime
-                    .store_call(move |store| {
-                        store.record_effect_intent(
-                            CommandId::new(),
-                            run,
-                            attempt,
-                            effect,
-                            call_id,
-                            &tool_name,
-                            arguments_hash,
-                            owner,
-                        )
-                    })
-                    .await
-                    .map_err(|_| McpError::Broker("Runtime could not record tool intent".into()))?;
-                if cancellation.is_cancelled() {
-                    return Err(McpError::Broker(
-                        "Runtime cancellation prevented dispatch".into(),
-                    ));
-                }
-                dispatch_attempted.store(true, Ordering::Release);
-                let admission = runtime
-                    .store_call(move |store| {
-                        store.mark_effect_dispatched(CommandId::new(), effect, owner)
-                    })
-                    .await;
-                if admission.is_err() {
-                    return Err(McpError::Broker(
-                        "Runtime dispatch admission is uncertain".into(),
-                    ));
-                }
-                Ok(())
-            })
-        };
-
-        match session
-            .invoke_with_dispatch_hook(&request, broker, &cancellation, dispatch_started)
-            .await
-        {
-            Ok(result) => Ok(result.outcome().clone()),
-            Err(InvocationError::Uncertain { .. }) => Ok(ToolOutcome::Unknown {
-                reason: "MCP dispatch outcome is uncertain; the call will not be replayed".into(),
-            }),
-            Err(InvocationError::BeforeDispatch(
-                McpError::CancelledBeforeDispatch | McpError::Closed,
-            )) if !intent_attempted.load(Ordering::Acquire) => {
-                self.record_tool_call_not_dispatched(
-                    context,
-                    attempt,
-                    call,
-                    ToolCallNoDispatchOutcome::Cancelled,
-                )
-                .await?;
-                Err(RuntimeError::Provider(ProviderError::Cancelled))
-            }
-            Err(InvocationError::BeforeDispatch(
-                McpError::CancelledBeforeDispatch | McpError::Closed,
-            )) => Err(RuntimeError::EffectOutcomeUncertain),
-            Err(InvocationError::BeforeDispatch(_))
-                if dispatch_attempted.load(Ordering::Acquire) =>
-            {
-                Ok(ToolOutcome::Unknown {
-                    reason: "MCP dispatch admission is uncertain; the call will not be replayed"
-                        .into(),
-                })
-            }
-            Err(InvocationError::BeforeDispatch(_)) if intent_attempted.load(Ordering::Acquire) => {
-                Err(RuntimeError::EffectOutcomeUncertain)
-            }
-            Err(InvocationError::BeforeDispatch(_)) => {
-                self.record_tool_call_not_dispatched(
-                    context,
-                    attempt,
-                    call,
-                    ToolCallNoDispatchOutcome::Error,
-                )
-                .await?;
-                Err(RuntimeError::McpCallRejected)
-            }
-        }
+pub(super) async fn invoke_mcp_tool(
+    request: &McpCall,
+    session: &McpSession,
+    cancellation: CancellationToken,
+    dispatch_started: impl FnOnce() -> Option<super::super::tool_activity::ToolActivityGuard> + Send,
+) -> Result<ToolOutcome, RuntimeError> {
+    match session
+        .invoke_with_dispatch_hook(request, &cancellation, dispatch_started)
+        .await
+    {
+        Ok(result) => Ok(result.outcome().clone()),
+        Err(McpError::CancelledBeforeDispatch | McpError::Closed) => Ok(ToolOutcome::Cancelled),
+        Err(McpError::CallFailed(_)) if cancellation.is_cancelled() => Ok(ToolOutcome::Cancelled),
+        Err(McpError::CallFailed(_)) => Ok(ToolOutcome::Error {
+            code: "mcp_call_failed".into(),
+            message:
+                "MCP call may have been sent; check state before retrying. It is not replayed."
+                    .into(),
+        }),
+        Err(_) => Err(RuntimeError::McpCallRejected),
     }
 }

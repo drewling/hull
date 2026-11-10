@@ -1,50 +1,7 @@
 use super::{create_project, start_run};
-use hull_core::{Actor, CommandId, ContentHash, EffectId, SeatId, ToolCallId};
-use hull_store::{Store, StoreError};
+use hull_core::{Actor, CommandId, SeatId};
+use hull_store::Store;
 use tempfile::TempDir;
-
-#[test]
-fn unsettled_completion_effect_rejects_cancellation() {
-    let directory = TempDir::new().unwrap();
-    let database = directory.path().join("cancel-after-outcome.sqlite3");
-    let store = Store::open(&database).unwrap();
-    let project = create_project(&store, "Cancellation outcome project");
-    let owner = SeatId::new();
-    let (task, item, run, attempt, _) = start_run(&store, project, owner);
-    let effect = EffectId::new();
-    store
-        .record_effect_intent(
-            CommandId::new(),
-            run,
-            attempt,
-            effect,
-            ToolCallId::new(),
-            "project.complete_work",
-            ContentHash::sha256(b"completion arguments"),
-            owner,
-        )
-        .unwrap();
-    store
-        .mark_effect_dispatched(CommandId::new(), effect, owner)
-        .unwrap();
-    store
-        .declare_work_completed(
-            CommandId::new(),
-            task,
-            item,
-            run,
-            attempt,
-            1,
-            owner,
-            "Work completed".to_owned(),
-            Vec::new(),
-        )
-        .unwrap();
-    assert!(matches!(
-        store.cancel_run_attempt(CommandId::new(), run, attempt, owner),
-        Err(StoreError::InvalidTransition)
-    ));
-}
 
 #[test]
 fn declared_work_cancellation_is_durable_after_reopen() {

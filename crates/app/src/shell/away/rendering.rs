@@ -228,7 +228,7 @@ fn briefing_item(
         BriefingKind::Failure => "A failure was recorded",
         BriefingKind::Blocked => "Work is blocked",
         BriefingKind::Waiting => "Waiting for a response",
-        BriefingKind::Uncertain => "Outcome uncertain",
+        BriefingKind::Interrupted => "Interrupted by a restart",
     };
     let project_reference = project.map_or_else(
         || "Project activity".to_owned(),
@@ -236,7 +236,7 @@ fn briefing_item(
     );
     let marker_color = match item.kind {
         BriefingKind::Failure => theme.status_error,
-        BriefingKind::Blocked | BriefingKind::Uncertain => theme.status_waiting,
+        BriefingKind::Blocked | BriefingKind::Interrupted => theme.status_waiting,
         BriefingKind::WorkCompleted | BriefingKind::DecisionAnswered | BriefingKind::Waiting => {
             theme.text_faint
         }

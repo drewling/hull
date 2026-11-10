@@ -1,9 +1,9 @@
 use hull_core::{
-    AttemptId, AttemptRouteSnapshot, AttemptState, CommandId, ContentBlock, ContentHash, EffectId,
-    Message, MessageId, ProjectId, ProjectRelativePath, QueueItemId, Role, RunContext, RunId,
-    RunState, Scope, SeatId, SourceRevision, TaskId, ToolCall, ToolCallId, ToolOutcome, ToolResult,
+    AttemptId, AttemptRouteSnapshot, AttemptState, CommandId, ContentBlock, ContentHash, Message,
+    MessageId, ProjectId, ProjectRelativePath, QueueItemId, Role, RunContext, RunId, RunState,
+    Scope, SeatId, SourceRevision, TaskId, ToolCall, ToolCallId, ToolOutcome, ToolResult,
 };
-use hull_store::{Store, StoreError};
+use hull_store::Store;
 use serde_json::json;
 use tempfile::TempDir;
 
@@ -61,7 +61,7 @@ fn restart_mid_tool_appends_interrupted_result_and_never_reruns_tool() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let store = Store::open(&database).unwrap();
-    let (project, run, owner, route) = setup(&store);
+    let (project, run, _owner, route) = setup(&store);
     let attempt = AttemptId::new();
     store
         .start_attempt(run, attempt, route.clone(), None)
@@ -79,7 +79,6 @@ fn restart_mid_tool_appends_interrupted_result_and_never_reruns_tool() {
         .unwrap();
     let finished = ContentBlock::ToolResult(ToolResult::new(
         finished_call,
-        None,
         ToolOutcome::Success { content: vec![] },
     ));
     store
@@ -88,22 +87,6 @@ fn restart_mid_tool_appends_interrupted_result_and_never_reruns_tool() {
             attempt,
             Message::new(MessageId::new(), Role::Tool, vec![finished]),
         )
-        .unwrap();
-    let effect = EffectId::new();
-    store
-        .record_effect_intent(
-            CommandId::new(),
-            run,
-            attempt,
-            effect,
-            interrupted_call,
-            "fixture_tool",
-            ContentHash::sha256(b"arguments"),
-            owner,
-        )
-        .unwrap();
-    store
-        .mark_effect_dispatched(CommandId::new(), effect, owner)
         .unwrap();
     drop(store);
 
@@ -126,10 +109,6 @@ fn restart_mid_tool_appends_interrupted_result_and_never_reruns_tool() {
     assert!(matches!(
         result.outcome(),
         ToolOutcome::Error { message, .. } if message.starts_with("Interrupted by app restart")
-    ));
-    assert!(matches!(
-        store.mark_effect_dispatched(CommandId::new(), effect, owner),
-        Err(StoreError::InvalidTransition)
     ));
     store
         .start_attempt(run, AttemptId::new(), route, None)

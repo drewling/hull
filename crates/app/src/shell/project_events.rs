@@ -546,10 +546,7 @@ impl AppShell {
             matches!(
                 &envelope.event,
                 DomainEvent::RunTransitioned {
-                    state: RunState::Completed
-                        | RunState::Cancelled
-                        | RunState::Failed
-                        | RunState::Uncertain,
+                    state: RunState::Completed | RunState::Cancelled | RunState::Failed,
                     ..
                 }
             )

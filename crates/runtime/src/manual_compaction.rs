@@ -70,7 +70,6 @@ impl Runtime {
                 dispatch_context: crate::provider_dispatch::ProviderDispatchContext::Store {
                     project: input.project,
                     owner: input.seat,
-                    completed_landing: None,
                 },
             })
             .await

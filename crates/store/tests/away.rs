@@ -1,8 +1,8 @@
 use hull_core::{
     Actor, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, AwayIntervalId, AwayPolicy,
-    AwayPolicyRevision, CommandId, ContentHash, EffectId, PresenceMode, ProjectId,
-    ProjectRelativePath, QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SetPresenceInput,
-    SourceRevision, TaskId, ToolCallId,
+    AwayPolicyRevision, CommandId, ContentHash, PresenceMode, ProjectId, ProjectRelativePath,
+    QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SetPresenceInput, SourceRevision,
+    TaskId,
 };
 use hull_store::{CreateWorkInput, Store, StoreError};
 use tempfile::TempDir;
@@ -204,22 +204,6 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
         .unwrap();
 
     let declaration = CommandId::new();
-    let completion_effect = EffectId::new();
-    store
-        .record_effect_intent(
-            CommandId::new(),
-            run,
-            attempt,
-            completion_effect,
-            ToolCallId::new(),
-            "project.complete_work",
-            ContentHash::sha256(b"completion arguments"),
-            owner,
-        )
-        .unwrap();
-    store
-        .mark_effect_dispatched(CommandId::new(), completion_effect, owner)
-        .unwrap();
     store
         .declare_work_completed(
             declaration,
@@ -258,18 +242,6 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
             run,
             attempt,
             AttemptState::Completed,
-            owner,
-        )
-        .unwrap();
-    let error = store
-        .transition_run(CommandId::new(), run, RunState::Completed, owner)
-        .expect_err("unsettled completion effect must prevent run terminalization");
-    assert!(matches!(error, StoreError::InvalidTransition), "{error:?}");
-    store
-        .settle_effect(
-            CommandId::new(),
-            completion_effect,
-            hull_core::ToolOutcome::Success { content: vec![] },
             owner,
         )
         .unwrap();

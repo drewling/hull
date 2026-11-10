@@ -1,9 +1,8 @@
 use crate::{
     ArtifactRef, AttemptId, AwayPolicyEvent, CommandId, DecisionAnswer, DecisionId,
-    DecisionRequest, EffectId, EventCursor, EventId, Message, ProjectId, ProjectRelativePath,
-    QueueItemId, RoutineDefinition, RoutineId, RoutineRevision, RunId, Scope, SeatId, TaskId,
-    Timestamp, TodoPlan, ToolActivityCategory, ToolCallId, ToolCallNoDispatchOutcome,
-    UserModelChange, UserModelId,
+    DecisionRequest, EventCursor, EventId, Message, ProjectId, ProjectRelativePath, QueueItemId,
+    RoutineDefinition, RoutineId, RoutineRevision, RunId, Scope, SeatId, TaskId, Timestamp,
+    TodoPlan, UserModelChange, UserModelId,
 };
 use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -165,7 +164,6 @@ pub enum AggregateId {
     QueueItem(crate::QueueItemId),
     Run(RunId),
     Attempt(AttemptId),
-    Effect(EffectId),
     Decision(DecisionId),
     Routine(RoutineId),
     AwayPolicy,
@@ -362,30 +360,6 @@ pub enum DomainEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         failure_detail: Option<String>,
     },
-    EffectIntent {
-        run: RunId,
-        attempt: AttemptId,
-        effect: EffectId,
-        call: ToolCallId,
-        tool_name: String,
-        arguments_hash: crate::ContentHash,
-    },
-    ToolCallNotDispatched {
-        run: RunId,
-        attempt: AttemptId,
-        call: ToolCallId,
-        category: ToolActivityCategory,
-        outcome: ToolCallNoDispatchOutcome,
-    },
-    EffectDispatchAdmitted {
-        run: RunId,
-        attempt: AttemptId,
-        effect: EffectId,
-    },
-    EffectSettled {
-        effect: EffectId,
-        outcome: crate::ToolOutcome,
-    },
     TranscriptCommitted {
         run: RunId,
         message: Message,
@@ -570,7 +544,6 @@ pub enum RunState {
     Completed,
     Failed,
     Cancelled,
-    Uncertain,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

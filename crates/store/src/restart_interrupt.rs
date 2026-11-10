@@ -56,18 +56,6 @@ fn interrupt_run(transaction: &Transaction<'_>, run: RunId) -> Result<(), StoreE
         }
     }
 
-    // The effects table goes away with the effect ledger; until then an open row would block
-    // the next attempt, so it is settled as unknown.
-    transaction.execute(
-        "UPDATE effects SET state='settled',outcome_json=?2
-          WHERE run_id=?1 AND state IN ('intent','dispatched','unknown')",
-        params![
-            run_text,
-            serde_json::to_string(&hull_core::ToolOutcome::Unknown {
-                reason: INTERRUPTED_RESULT.to_owned(),
-            })?
-        ],
-    )?;
     transaction.execute(
         "UPDATE runs SET state='interrupted' WHERE id=?1",
         [&run_text],
@@ -148,7 +136,6 @@ fn append_missing_tool_results(
     for call in unmatched {
         let result = ContentBlock::ToolResult(ToolResult::new(
             call,
-            None,
             ToolOutcome::Error {
                 code: "interrupted".to_owned(),
                 message: INTERRUPTED_RESULT.to_owned(),

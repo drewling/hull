@@ -59,9 +59,7 @@ pub(super) async fn run_bounded_process_with_output(
         };
     }
     if cancellation.is_cancelled() {
-        return ToolOutcome::Unknown {
-            reason: "process was admitted but did not start".into(),
-        };
+        return ToolOutcome::Cancelled;
     }
     #[cfg(not(unix))]
     {
@@ -120,15 +118,17 @@ pub(super) async fn run_bounded_process_with_output(
             };
         };
         let Some(process_group) = child.id() else {
-            return ToolOutcome::Unknown {
-                reason: "process started without a recoverable process identity".into(),
+            return ToolOutcome::Error {
+                code: "outcome_unknown".into(),
+                message: "process started without a recoverable process identity".into(),
             };
         };
         let Some(mut stdin) = child.stdin.take() else {
             let _ = signal_process_group(process_group, libc::SIGKILL);
             let _ = child.wait().await;
-            return ToolOutcome::Unknown {
-                reason: "process stdin could not be established".into(),
+            return ToolOutcome::Error {
+                code: "outcome_unknown".into(),
+                message: "process stdin could not be established".into(),
             };
         };
         let stdout = child.stdout.take();
@@ -136,15 +136,17 @@ pub(super) async fn run_bounded_process_with_output(
         let Some(stdout) = stdout else {
             let _ = signal_process_group(process_group, libc::SIGKILL);
             let _ = child.wait().await;
-            return ToolOutcome::Unknown {
-                reason: "process stdout could not be established".into(),
+            return ToolOutcome::Error {
+                code: "outcome_unknown".into(),
+                message: "process stdout could not be established".into(),
             };
         };
         let Some(stderr) = stderr else {
             let _ = signal_process_group(process_group, libc::SIGKILL);
             let _ = child.wait().await;
-            return ToolOutcome::Unknown {
-                reason: "process stderr could not be established".into(),
+            return ToolOutcome::Error {
+                code: "outcome_unknown".into(),
+                message: "process stderr could not be established".into(),
             };
         };
         let mut stdin_task = tokio::spawn(async move {
@@ -178,9 +180,7 @@ pub(super) async fn run_bounded_process_with_output(
                 stdin_task.abort();
                 stdout_task.abort();
                 stderr_task.abort();
-                return ToolOutcome::Unknown {
-                    reason: "process was cancelled and its effect is not replayable".into(),
-                };
+                return ToolOutcome::Cancelled;
             }
             ProcessWait::TimedOut => {
                 let cleanup_complete = terminate_process_group(&mut child, process_group).await;
@@ -208,9 +208,10 @@ pub(super) async fn run_bounded_process_with_output(
                         None
                     }
                 };
-                return ToolOutcome::Unknown {
-                    reason: format!(
-                        "process timed out and its effect is not replayable{}",
+                return ToolOutcome::Error {
+                    code: "process_timeout".into(),
+                    message: format!(
+                        "process timed out; it may have partly run and is not retried{}",
                         partial_output.unwrap_or_default()
                     ),
                 };
@@ -233,9 +234,7 @@ pub(super) async fn run_bounded_process_with_output(
                     stdin_task.abort();
                     stdout_task.abort();
                     stderr_task.abort();
-                    return ToolOutcome::Unknown {
-                        reason: "process was cancelled while descendants were stopping; reconciliation is required".into(),
-                    };
+                    return ToolOutcome::Cancelled;
                 }
                 if deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
                     let cleanup_complete = terminate_process_group(&mut child, process_group).await;
@@ -245,8 +244,9 @@ pub(super) async fn run_bounded_process_with_output(
                     stdin_task.abort();
                     stdout_task.abort();
                     stderr_task.abort();
-                    return ToolOutcome::Unknown {
-                        reason: "process descendants did not quiesce before the deadline; reconciliation is required".into(),
+                    return ToolOutcome::Error {
+ code: "outcome_unknown".into(),
+ message: "process descendants did not quiesce before the deadline; reconciliation is required".into(),
                     };
                 }
                 tokio::select! {
@@ -278,8 +278,9 @@ pub(super) async fn run_bounded_process_with_output(
             stdin_task.abort();
             stdout_task.abort();
             stderr_task.abort();
-            return ToolOutcome::Unknown {
-                reason: if cancellation.is_cancelled() {
+            return ToolOutcome::Error {
+                code: "outcome_unknown".into(),
+                message: if cancellation.is_cancelled() {
                     "process pipe drain was cancelled; reconciliation is required".into()
                 } else {
                     "process pipe drain exceeded the deadline; reconciliation is required".into()
@@ -327,8 +328,9 @@ pub(super) async fn run_bounded_process_with_output(
                     message,
                 }
             }
-            None => ToolOutcome::Unknown {
-                reason: "process exit status is unavailable; reconciliation is required".into(),
+            None => ToolOutcome::Error {
+                code: "outcome_unknown".into(),
+                message: "process exit status is unavailable; reconciliation is required".into(),
             },
         }
     }
@@ -434,9 +436,14 @@ mod tests {
         )
         .await;
 
-        let ToolOutcome::Unknown { reason } = outcome else {
-            panic!("timed-out process should have an uncertain result");
+        let ToolOutcome::Error {
+            code,
+            message: reason,
+        } = outcome
+        else {
+            panic!("timed-out process should be an error");
         };
+        assert_eq!(code, "process_timeout");
         assert!(reason.contains("process timed out"));
         assert!(reason.contains("before-timeout"));
         assert!(reason.contains("stderr-before-timeout"));

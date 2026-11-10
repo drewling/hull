@@ -51,8 +51,9 @@ pub(super) async fn create_mission(
     cancellation: CancellationToken,
 ) -> ToolOutcome {
     if cancellation.is_cancelled() {
-        return ToolOutcome::Unknown {
-            reason: "mission creation was admitted but did not start".into(),
+        return ToolOutcome::Error {
+            code: "outcome_unknown".into(),
+            message: "mission creation was admitted but did not start".into(),
         };
     }
     let Ok(arguments) = serde_json::from_value::<CreateMissionArguments>(call.arguments().clone())
@@ -83,8 +84,9 @@ pub(super) async fn create_mission(
         };
     }
     if cancellation.is_cancelled() {
-        return ToolOutcome::Unknown {
-            reason: "mission creation did not start; no change was applied".into(),
+        return ToolOutcome::Error {
+            code: "outcome_unknown".into(),
+            message: "mission creation did not start; no change was applied".into(),
         };
     }
     let mission = MissionId::from_uuid(call.id().as_uuid());
@@ -114,8 +116,9 @@ pub(super) async fn create_slice(
     cancellation: CancellationToken,
 ) -> ToolOutcome {
     if cancellation.is_cancelled() {
-        return ToolOutcome::Unknown {
-            reason: "slice creation was admitted but did not start".into(),
+        return ToolOutcome::Error {
+            code: "outcome_unknown".into(),
+            message: "slice creation was admitted but did not start".into(),
         };
     }
     let Ok(arguments) = serde_json::from_value::<CreateSliceArguments>(call.arguments().clone())
@@ -126,8 +129,9 @@ pub(super) async fn create_slice(
         return invalid_slice_arguments();
     }
     if cancellation.is_cancelled() {
-        return ToolOutcome::Unknown {
-            reason: "slice creation did not start; no change was applied".into(),
+        return ToolOutcome::Error {
+            code: "outcome_unknown".into(),
+            message: "slice creation did not start; no change was applied".into(),
         };
     }
     let Ok(parent) = Scope::new(project, Some(arguments.mission_id), None) else {
@@ -159,8 +163,9 @@ pub(super) async fn create_seat(
     cancellation: CancellationToken,
 ) -> ToolOutcome {
     if cancellation.is_cancelled() {
-        return ToolOutcome::Unknown {
-            reason: "seat creation was admitted but did not start".into(),
+        return ToolOutcome::Error {
+            code: "outcome_unknown".into(),
+            message: "seat creation was admitted but did not start".into(),
         };
     }
     let arguments = match parse_create_seat_arguments(call.arguments()) {
@@ -193,8 +198,9 @@ pub(super) async fn create_seat(
         Err(outcome) => return outcome,
     };
     if cancellation.is_cancelled() {
-        return ToolOutcome::Unknown {
-            reason: "seat creation did not start; no change was applied".into(),
+        return ToolOutcome::Error {
+            code: "outcome_unknown".into(),
+            message: "seat creation did not start; no change was applied".into(),
         };
     }
 
@@ -226,8 +232,9 @@ pub(super) async fn create_seat(
             .await
             .is_err()
         {
-            return ToolOutcome::Unknown {
-                reason: "the seat was created, but pod assignment is uncertain; read the project roster before retrying".into(),
+            return ToolOutcome::Error {
+ code: "outcome_unknown".into(),
+ message: "the seat was created, but pod assignment is uncertain; read the project roster before retrying".into(),
             };
         }
     }
@@ -370,8 +377,9 @@ async fn create_first_instruction_work(
         )
         .await;
     if work.is_err() {
-        return Err(ToolOutcome::Unknown {
-            reason: "the seat was created, but delivery of its first instructions is uncertain; read project work before retrying".into(),
+        return Err(ToolOutcome::Error {
+ code: "outcome_unknown".into(),
+ message: "the seat was created, but delivery of its first instructions is uncertain; read project work before retrying".into(),
         });
     }
     Ok(task)
@@ -408,8 +416,9 @@ pub(super) async fn create_pod(
     cancellation: CancellationToken,
 ) -> ToolOutcome {
     if cancellation.is_cancelled() {
-        return ToolOutcome::Unknown {
-            reason: "pod creation was admitted but did not start".into(),
+        return ToolOutcome::Error {
+            code: "outcome_unknown".into(),
+            message: "pod creation was admitted but did not start".into(),
         };
     }
     let command_id = CommandId::from_uuid(call.id().as_uuid());
@@ -453,8 +462,9 @@ pub(super) async fn set_seat_pod(
     cancellation: CancellationToken,
 ) -> ToolOutcome {
     if cancellation.is_cancelled() {
-        return ToolOutcome::Unknown {
-            reason: "seat assignment was admitted but did not start".into(),
+        return ToolOutcome::Error {
+            code: "outcome_unknown".into(),
+            message: "seat assignment was admitted but did not start".into(),
         };
     }
     let Ok(arguments) = serde_json::from_value::<SetSeatPodArguments>(call.arguments().clone())
@@ -496,8 +506,9 @@ pub(super) async fn rename_pod(
     cancellation: CancellationToken,
 ) -> ToolOutcome {
     if cancellation.is_cancelled() {
-        return ToolOutcome::Unknown {
-            reason: "pod rename was admitted but did not start".into(),
+        return ToolOutcome::Error {
+            code: "outcome_unknown".into(),
+            message: "pod rename was admitted but did not start".into(),
         };
     }
     let Ok(arguments) = serde_json::from_value::<RenamePodArguments>(call.arguments().clone())
@@ -537,8 +548,9 @@ pub(super) async fn rename_seat(
     cancellation: CancellationToken,
 ) -> ToolOutcome {
     if cancellation.is_cancelled() {
-        return ToolOutcome::Unknown {
-            reason: "seat rename was admitted but did not start".into(),
+        return ToolOutcome::Error {
+            code: "outcome_unknown".into(),
+            message: "seat rename was admitted but did not start".into(),
         };
     }
     let Ok(arguments) = serde_json::from_value::<RenameSeatArguments>(call.arguments().clone())
@@ -622,8 +634,9 @@ fn seat_command_failure(error: RuntimeError) -> ToolOutcome {
                         .into(),
             }
         }
-        _ => ToolOutcome::Unknown {
-            reason: "seat creation outcome is uncertain; read the project roster before retrying"
+        _ => ToolOutcome::Error {
+            code: "outcome_unknown".into(),
+            message: "seat creation outcome is uncertain; read the project roster before retrying"
                 .into(),
         },
     }
@@ -668,8 +681,9 @@ fn command_failure(error: RuntimeError) -> ToolOutcome {
                         .into(),
             }
         }
-        _ => ToolOutcome::Unknown {
-            reason: "team command outcome is uncertain; read the project roster before retrying"
+        _ => ToolOutcome::Error {
+ code: "outcome_unknown".into(),
+ message: "team command outcome is uncertain; read the project roster before retrying"
                 .into(),
         },
     }
@@ -696,8 +710,9 @@ fn mission_command_failure(error: RuntimeError) -> ToolOutcome {
                 message: "mission creation was rejected; inspect the current project's mission list before issuing a new creation".into(),
             }
         }
-        _ => ToolOutcome::Unknown {
-            reason: "mission creation outcome is uncertain; read the current project's mission list before retrying".into(),
+        _ => ToolOutcome::Error {
+ code: "outcome_unknown".into(),
+ message: "mission creation outcome is uncertain; read the current project's mission list before retrying".into(),
         },
     }
 }
@@ -734,8 +749,9 @@ fn slice_command_failure(error: RuntimeError) -> ToolOutcome {
                 message: "slice creation was rejected; verify the mission belongs to this project and inspect the mission list before retrying".into(),
             }
         }
-        _ => ToolOutcome::Unknown {
-            reason: "slice creation outcome is uncertain; read the current project's mission list before retrying".into(),
+        _ => ToolOutcome::Error {
+ code: "outcome_unknown".into(),
+ message: "slice creation outcome is uncertain; read the current project's mission list before retrying".into(),
         },
     }
 }

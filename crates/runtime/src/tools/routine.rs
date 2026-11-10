@@ -47,8 +47,9 @@ pub(crate) async fn list_own_routines(
     cancellation: CancellationToken,
 ) -> ToolOutcome {
     if cancellation.is_cancelled() {
-        return ToolOutcome::Unknown {
-            reason: "routine listing was admitted but did not start".into(),
+        return ToolOutcome::Error {
+            code: "outcome_unknown".into(),
+            message: "routine listing was admitted but did not start".into(),
         };
     }
     let Ok(arguments) =
@@ -72,8 +73,9 @@ pub(crate) async fn list_own_routines(
                 text: format_own_routines(page, context.run.owner),
             }],
         },
-        Err(_) => ToolOutcome::Unknown {
-            reason: "could not confirm the saved routines for this seat; do not assume the list is empty".into(),
+        Err(_) => ToolOutcome::Error {
+ code: "outcome_unknown".into(),
+ message: "could not confirm the saved routines for this seat; do not assume the list is empty".into(),
         },
     }
 }
@@ -116,7 +118,6 @@ fn format_routine_item(item: RoutineListItem) -> String {
             let state = match last_run.state {
                 RoutineLastRunState::Ok => "completed",
                 RoutineLastRunState::Failed => "failed",
-                RoutineLastRunState::Uncertain => "outcome uncertain",
             };
             format!("{state} at {} UTC", last_run.at.as_utc().to_rfc3339())
         },
@@ -151,8 +152,9 @@ pub(crate) async fn cancel_own_routine(
     cancellation: CancellationToken,
 ) -> ToolOutcome {
     if cancellation.is_cancelled() {
-        return ToolOutcome::Unknown {
-            reason: "routine cancellation was admitted but did not start".into(),
+        return ToolOutcome::Error {
+            code: "outcome_unknown".into(),
+            message: "routine cancellation was admitted but did not start".into(),
         };
     }
     let Ok(arguments) =
@@ -169,8 +171,9 @@ pub(crate) async fn cancel_own_routine(
         Ok(Some(item)) if item.definition.target == seat => item,
         Ok(_) => return own_routine_not_found(),
         Err(_) => {
-            return ToolOutcome::Unknown {
-                reason: "routine ownership could not be verified; no cancellation was applied; list your routines before retrying".into(),
+            return ToolOutcome::Error {
+ code: "outcome_unknown".into(),
+ message: "routine ownership could not be verified; no cancellation was applied; list your routines before retrying".into(),
             };
         }
     };
@@ -178,8 +181,9 @@ pub(crate) async fn cancel_own_routine(
         return cancelled_routine(arguments.routine_id, true);
     }
     if cancellation.is_cancelled() {
-        return ToolOutcome::Unknown {
-            reason: "routine cancellation did not start; no change was applied".into(),
+        return ToolOutcome::Error {
+            code: "outcome_unknown".into(),
+            message: "routine cancellation did not start; no change was applied".into(),
         };
     }
     let input = hull_store::DeleteOwnRoutineInput {
@@ -201,8 +205,9 @@ pub(crate) async fn cancel_own_routine(
                 message: "routine changed before cancellation; no change was applied; list your routines and retry".into(),
             }
         }
-        Err(_) => ToolOutcome::Unknown {
-            reason: "routine cancellation was not confirmed; check your routine list before retrying".into(),
+        Err(_) => ToolOutcome::Error {
+ code: "outcome_unknown".into(),
+ message: "routine cancellation was not confirmed; check your routine list before retrying".into(),
         },
     }
 }
@@ -236,8 +241,9 @@ pub(crate) async fn create_routine(
     cancellation: CancellationToken,
 ) -> ToolOutcome {
     if cancellation.is_cancelled() {
-        return ToolOutcome::Unknown {
-            reason: "routine creation was admitted but did not start".into(),
+        return ToolOutcome::Error {
+            code: "outcome_unknown".into(),
+            message: "routine creation was admitted but did not start".into(),
         };
     }
     let Ok(arguments) = serde_json::from_value::<CreateRoutineArguments>(call.arguments().clone())
@@ -261,8 +267,9 @@ pub(crate) async fn create_routine(
         .author_routine_input_for_tool(project, arguments.instruction.clone(), message_id)
         .await
     else {
-        return ToolOutcome::Unknown {
-            reason: "routine input could not be pinned; check project routines before retrying"
+        return ToolOutcome::Error {
+            code: "outcome_unknown".into(),
+            message: "routine input could not be pinned; check project routines before retrying"
                 .into(),
         };
     };
@@ -309,8 +316,9 @@ pub(crate) async fn create_routine(
                 }],
             }
         }
-        Err(_) => ToolOutcome::Unknown {
-            reason: "routine creation was not confirmed; read project routines before retrying"
+        Err(_) => ToolOutcome::Error {
+            code: "outcome_unknown".into(),
+            message: "routine creation was not confirmed; read project routines before retrying"
                 .into(),
         },
     }
@@ -323,8 +331,9 @@ pub(crate) async fn create_own_routine(
     cancellation: CancellationToken,
 ) -> ToolOutcome {
     if cancellation.is_cancelled() {
-        return ToolOutcome::Unknown {
-            reason: "routine creation was admitted but did not start".into(),
+        return ToolOutcome::Error {
+            code: "outcome_unknown".into(),
+            message: "routine creation was admitted but did not start".into(),
         };
     }
     let Ok(arguments) =
@@ -373,8 +382,9 @@ pub(crate) async fn create_own_routine(
             definition,
         };
         if submit_cancellation.is_cancelled() {
-            return ToolOutcome::Unknown {
-                reason: "routine creation stopped after input pinning and before this submission; check your routine list before retrying".into(),
+            return ToolOutcome::Error {
+ code: "outcome_unknown".into(),
+ message: "routine creation stopped after input pinning and before this submission; check your routine list before retrying".into(),
             };
         }
         match runtime
@@ -403,11 +413,13 @@ pub(crate) async fn create_own_routine(
                     }],
                 }
             }
-            Ok(None) => ToolOutcome::Unknown {
-                reason: "routine creation stopped during payload verification, before Store submission; check your routine list before retrying".into(),
+            Ok(None) => ToolOutcome::Error {
+ code: "outcome_unknown".into(),
+ message: "routine creation stopped during payload verification, before Store submission; check your routine list before retrying".into(),
             },
-            Err(_) => ToolOutcome::Unknown {
-                reason: "routine creation was not confirmed; list your routines before retrying".into(),
+            Err(_) => ToolOutcome::Error {
+ code: "outcome_unknown".into(),
+ message: "routine creation was not confirmed; list your routines before retrying".into(),
             },
         }
     })
@@ -424,14 +436,16 @@ where
     Fut: Future<Output = ToolOutcome>,
 {
     let Ok(authored) = pin.await else {
-        return ToolOutcome::Unknown {
-            reason: "routine input could not be pinned; check your routine list before retrying"
+        return ToolOutcome::Error {
+            code: "outcome_unknown".into(),
+            message: "routine input could not be pinned; check your routine list before retrying"
                 .into(),
         };
     };
     if cancellation.is_cancelled() {
-        return ToolOutcome::Unknown {
-            reason: "routine creation stopped after input pinning and before this submission; check your routine list before retrying".into(),
+        return ToolOutcome::Error {
+ code: "outcome_unknown".into(),
+ message: "routine creation stopped after input pinning and before this submission; check your routine list before retrying".into(),
         };
     }
     submit(authored).await
@@ -611,8 +625,9 @@ mod tests {
         let submit_count = Arc::clone(&submissions);
         let submit = move |_| {
             submit_count.fetch_add(1, Ordering::SeqCst);
-            std::future::ready(ToolOutcome::Unknown {
-                reason: "submission reached".into(),
+            std::future::ready(ToolOutcome::Error {
+                code: "outcome_unknown".into(),
+                message: "submission reached".into(),
             })
         };
         let mut outcome = Box::pin(pin_then_submit_own_routine(&cancellation, pin, submit));
@@ -627,8 +642,8 @@ mod tests {
         let outcome = outcome.await;
         assert!(matches!(
             outcome,
-            ToolOutcome::Unknown { reason }
-                if reason.contains("stopped after input pinning")
+            ToolOutcome::Error { message, .. }
+                if message.contains("stopped after input pinning")
         ));
         assert_eq!(submissions.load(Ordering::SeqCst), 0);
     }

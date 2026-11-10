@@ -560,7 +560,6 @@ fn seed_transcript(
             Role::Tool,
             vec![ContentBlock::ToolResult(ToolResult::new(
                 ToolCallId::new(),
-                None,
                 ToolOutcome::Success {
                     content: vec![ContentBlock::Text { text: response }],
                 },

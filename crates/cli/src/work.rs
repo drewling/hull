@@ -429,7 +429,6 @@ fn run_state_name(state: RunState) -> &'static str {
         RunState::Completed => "completed",
         RunState::Failed => "failed",
         RunState::Cancelled => "cancelled",
-        RunState::Uncertain => "uncertain",
     }
 }
 

@@ -16,7 +16,7 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns an error for stale ownership, active or uncertain effects, invalid decision data,
+    /// Returns an error for stale ownership, invalid decision data,
     /// or persistence failure.
     #[allow(
         clippy::needless_pass_by_value,
@@ -79,14 +79,6 @@ impl Store {
             )?;
             if attempt_project != project {
                 return Err(StoreError::ProjectNotFound);
-            }
-            let unresolved_effect: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM effects WHERE run_id=?1 AND state IN ('intent','dispatched','unknown'))",
-                [input.run.to_string()],
-                |row| row.get(0),
-            )?;
-            if unresolved_effect {
-                return Err(StoreError::InvalidTransition);
             }
 
             if context.scope != request.scope {

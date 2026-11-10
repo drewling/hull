@@ -251,15 +251,15 @@ async fn project_writes_wait_for_each_other_but_not_for_other_projects() {
     let runtime = test_runtime(root.path());
     let project = ProjectId::new();
 
-    let held = runtime.project_write_admission_gate(project).await;
-    let same_project = runtime.project_write_admission_gate(project);
+    let held = runtime.project_write_lock(project).await;
+    let same_project = runtime.project_write_lock(project);
     tokio::pin!(same_project);
     assert!(
         tokio::time::timeout(std::time::Duration::ZERO, &mut same_project)
             .await
             .is_err()
     );
-    drop(runtime.project_write_admission_gate(ProjectId::new()).await);
+    drop(runtime.project_write_lock(ProjectId::new()).await);
 
     drop(held);
     drop(same_project.await);

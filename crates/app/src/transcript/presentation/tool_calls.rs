@@ -185,7 +185,6 @@ fn tool_call_status(result: Option<&ToolResult>, theme: &Theme) -> (&'static str
         }
         Some(hull_core::ToolOutcome::Error { .. }) => ("Failed", theme.status_error),
         Some(hull_core::ToolOutcome::Denied { .. }) => ("Denied", theme.status_waiting),
-        Some(hull_core::ToolOutcome::Unknown { .. }) => ("Unavailable", theme.status_waiting),
         Some(hull_core::ToolOutcome::Cancelled) => ("Cancelled", theme.text_muted),
         None => ("Running", theme.status_waiting),
     }
@@ -249,7 +248,6 @@ pub(in crate::transcript) fn tool_result_details_text(result: Option<&ToolResult
             }
         }
         hull_core::ToolOutcome::Denied { reason } => format!("Tool denied: {reason}"),
-        hull_core::ToolOutcome::Unknown { reason } => format!("Unavailable: {reason}"),
         hull_core::ToolOutcome::Cancelled => "Tool call was cancelled.".to_owned(),
     };
     let redacted = redact_embedded_urls(&details);
@@ -289,12 +287,6 @@ pub(in crate::transcript) fn hook_tool_result_details_text(result: Option<&ToolR
                 return String::new();
             }
             format!("Tool denied: {reason}")
-        }
-        hull_core::ToolOutcome::Unknown { reason } => {
-            if reason.trim().is_empty() {
-                return String::new();
-            }
-            format!("Unavailable: {reason}")
         }
         hull_core::ToolOutcome::Cancelled => return String::new(),
     };
@@ -492,7 +484,6 @@ mod denial_status_tests {
         let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
         let result = ToolResult::new(
             hull_core::ToolCallId::new(),
-            None,
             hull_core::ToolOutcome::Denied {
                 reason: "A project rule stopped this.".to_owned(),
             },

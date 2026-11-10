@@ -167,7 +167,6 @@ where
     let state = match last_run.state {
         hull_runtime::RoutineLastRunState::Ok => "Succeeded",
         hull_runtime::RoutineLastRunState::Failed => "Failed",
-        hull_runtime::RoutineLastRunState::Uncertain => "Outcome uncertain",
     };
     let (compact, full) = crate::format::format_local_timestamp(last_run.at, now, timezone);
     (
@@ -203,14 +202,10 @@ pub(in crate::routines_view) fn render_last_run(
 ) -> impl IntoElement {
     let failed = !queued
         && last_run.is_some_and(|run| run.state == hull_runtime::RoutineLastRunState::Failed);
-    let uncertain = !queued
-        && last_run.is_some_and(|run| run.state == hull_runtime::RoutineLastRunState::Uncertain);
     let run_label = if queued {
         Some("Run status")
     } else if one_off && last_run.is_some() {
         None
-    } else if uncertain {
-        Some("Latest run")
     } else {
         Some("Last run")
     };
@@ -258,7 +253,7 @@ pub(in crate::routines_view) fn render_last_run(
             .text_size(px(META_SIZE))
             .text_color(if failed {
                 theme.status_error
-            } else if uncertain || queued {
+            } else if queued {
                 theme.status_waiting
             } else {
                 theme.text_muted

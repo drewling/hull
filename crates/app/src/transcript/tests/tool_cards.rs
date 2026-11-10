@@ -11,7 +11,6 @@ fn file_tool_card_preview_omits_repeated_path_and_shows_line_count() {
     .expect("valid file tool call");
     let read_result = ToolResult::new(
         read_id,
-        None,
         ToolOutcome::Success {
             content: vec![ContentBlock::Text {
                 text: "PRIVATE_CONTENT_MARKER\nsecond line\nthird line".to_owned(),
@@ -43,7 +42,6 @@ fn file_tool_card_preview_omits_repeated_path_and_shows_line_count() {
     .expect("valid file tool call");
     let write_result = ToolResult::new(
         write_id,
-        None,
         ToolOutcome::Success {
             content: vec![ContentBlock::Text {
                 text: "File installed".to_owned(),
@@ -78,7 +76,6 @@ fn denied_file_tool_card_names_the_blocked_action_and_shows_the_plain_reason() {
     .expect("valid file tool call");
     let result = ToolResult::new(
         call_id,
-        None,
         ToolOutcome::Denied {
             reason: "A project rule stopped this.".to_owned(),
         },
@@ -105,7 +102,6 @@ fn file_tool_card_preview_counts_complete_page_text_and_hides_partial_page_count
     let result_for_page = |text: String| {
         ToolResult::new(
             call_id,
-            None,
             ToolOutcome::Success {
                 content: vec![ContentBlock::Text { text }],
             },
@@ -155,7 +151,6 @@ fn file_tool_card_preview_suppresses_empty_failed_invalid_and_hook_results() {
     .expect("valid file tool call");
     let empty_result = ToolResult::new(
         empty_id,
-        None,
         ToolOutcome::Success {
             content: vec![ContentBlock::Text {
                 text: "  \n".to_owned(),
@@ -180,7 +175,6 @@ fn file_tool_card_preview_suppresses_empty_failed_invalid_and_hook_results() {
     .expect("valid file tool call");
     let failed_result = ToolResult::new(
         failed_id,
-        None,
         ToolOutcome::Error {
             code: "write_failed".to_owned(),
             message: "write failed".to_owned(),
@@ -220,7 +214,6 @@ fn file_tool_card_path_and_preview_stay_bounded() {
     .expect("valid long project-relative path");
     let result = ToolResult::new(
         call_id,
-        None,
         ToolOutcome::Success {
             content: vec![ContentBlock::Text {
                 text: "line\n".repeat(1_000),

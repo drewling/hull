@@ -31,8 +31,9 @@ pub(super) async fn list_dir(
         };
     }
     if cancellation.is_cancelled() {
-        return ToolOutcome::Unknown {
-            reason: "directory listing was admitted but did not start".into(),
+        return ToolOutcome::Error {
+            code: "outcome_unknown".into(),
+            message: "directory listing was admitted but did not start".into(),
         };
     }
     let args = call.arguments();

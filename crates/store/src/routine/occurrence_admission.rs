@@ -300,9 +300,7 @@ impl Store {
             let active: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM routine_occurrences
                  WHERE project_id=?1 AND routine_id=?2
-                   AND (disposition IN ('pending','enqueued','delivered','running','interrupted')
-                        OR (disposition='failed'
-                            AND json_extract(occurrence_json,'$.disposition.state.reason')='effect_uncertain'))) ",
+                   AND (disposition IN ('pending','enqueued','delivered','running','interrupted')) ",
                 params![project.to_string(), input.routine.to_string()],
                 |row| row.get(0),
             )?;

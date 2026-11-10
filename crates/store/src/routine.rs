@@ -125,12 +125,6 @@ pub(super) fn occurrence_run_transition(
                 reason: OccurrenceFailureReason::ExecutionFailed,
             };
         }
-        RunState::Uncertain => {
-            occurrence.finished_at = Some(at);
-            occurrence.disposition = OccurrenceDisposition::Failed {
-                reason: OccurrenceFailureReason::EffectUncertain,
-            };
-        }
     }
     persist_occurrence_transition(transaction, &id, &prior_label, &occurrence)
 }
@@ -227,7 +221,6 @@ pub struct RoutineListItem {
 pub enum RoutineLastRunState {
     Ok,
     Failed,
-    Uncertain,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -724,9 +717,6 @@ fn latest_terminal_run(
             let occurrence: Occurrence = serde_json::from_str(&json)?;
             let state = match occurrence.disposition {
                 OccurrenceDisposition::Completed => RoutineLastRunState::Ok,
-                OccurrenceDisposition::Failed {
-                    reason: OccurrenceFailureReason::EffectUncertain,
-                } => RoutineLastRunState::Uncertain,
                 OccurrenceDisposition::Cancelled | OccurrenceDisposition::Failed { .. } => {
                     RoutineLastRunState::Failed
                 }

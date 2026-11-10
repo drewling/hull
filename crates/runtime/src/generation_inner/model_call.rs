@@ -17,7 +17,7 @@ pub(super) struct ProviderCallInput<'a> {
     pub(super) project: ProjectId,
     pub(super) owner: SeatId,
     pub(super) call_kind: super::turn_loop::CallKind,
-    pub(super) completed_landing: Option<u64>,
+    pub(super) completed_landing: bool,
 }
 
 pub(super) struct ProviderCallState<'a> {
@@ -59,7 +59,6 @@ pub(super) async fn run(
             crate::provider_dispatch::ProviderDispatchContext::Store {
                 project: input.project,
                 owner: input.owner,
-                completed_landing: input.completed_landing,
             },
             input.call_kind != super::turn_loop::CallKind::Landing,
         )
@@ -82,7 +81,7 @@ pub(super) async fn run(
                 crate::usage_counts_overflow(state.tokens.as_ref(), partial.tokens.as_ref());
             *state.tokens = crate::merge_usage(std::mem::take(state.tokens), partial.tokens);
             if retryable_context_error
-                && input.completed_landing.is_none()
+                && !input.completed_landing
                 && !*state.context_window_retry_used
                 && !*state.generation_activity_started
             {
