@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-autotests = false
 
 [dependencies]
 chrono.workspace = true
@@ -15,10 +14,6 @@ sha2.workspace = true
 thiserror.workspace = true
 url.workspace = true
 uuid.workspace = true
-
-[[test]]
-name = "core_contracts"
-path = "tests/core_contracts.rs"
 
 [lints]
 workspace = true

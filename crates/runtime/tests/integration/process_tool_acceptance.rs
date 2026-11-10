@@ -1,8 +1,5 @@
-#[path = "process_tool_acceptance/cancellation.rs"]
 mod cancellation;
-#[path = "process_tool_acceptance/limits.rs"]
 mod limits;
-#[path = "process_tool_acceptance/timeouts.rs"]
 mod timeouts;
 
 use futures_util::{StreamExt, stream};
@@ -305,7 +302,7 @@ fn child_checkpoint_args(
     vec![
         "--ignored".into(),
         "--exact".into(),
-        "child_process_checkpoint_waits_for_parent_cancel".into(),
+        "process_tool_acceptance::child_process_checkpoint_waits_for_parent_cancel".into(),
         "--nocapture".into(),
         "--".into(),
         marker.to_string_lossy().into_owned(),
