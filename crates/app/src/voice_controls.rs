@@ -243,14 +243,6 @@ fn finish_pointer_record_hold(
         .set(!ended_outside && held_for.is_some_and(|duration| duration >= HOLD_TO_TALK_THRESHOLD));
 }
 
-fn record_tooltip(reason: &str, shortcut: Option<&str>, enabled: bool) -> String {
-    if enabled {
-        shortcut.map_or_else(|| reason.to_owned(), |chord| format!("{reason} · {chord}"))
-    } else {
-        reason.to_owned()
-    }
-}
-
 fn dictate_button_presentation(
     button: Button,
     props: &VoiceControlProps<'_>,
@@ -282,8 +274,12 @@ fn voice_button_tooltip(
     tooltip: String,
     show_shortcut: bool,
 ) -> String {
-    if show_shortcut {
-        record_tooltip(&tooltip, props.shortcut.as_deref(), props.record_enabled)
+    if !show_shortcut || !props.record_enabled {
+        return tooltip;
+    }
+
+    if let Some(shortcut) = props.shortcut.as_deref() {
+        format!("{tooltip} · {shortcut}")
     } else {
         tooltip
     }
@@ -747,14 +743,6 @@ mod tests {
         assert_eq!(
             MODEL_MISSING_TOOLTIP,
             "To record, run hull voice install in Terminal."
-        );
-        assert_eq!(
-            record_tooltip(MODEL_MISSING_TOOLTIP, Some("⌘⇧D"), false),
-            MODEL_MISSING_TOOLTIP
-        );
-        assert_eq!(
-            record_tooltip("Dictate", Some("⌘⇧D"), true),
-            "Dictate · ⌘⇧D"
         );
     }
 
