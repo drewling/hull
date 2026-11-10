@@ -453,6 +453,7 @@ pub struct RunRecord {
     pub route_id: String,
     pub model: String,
     pub error: Option<String>,
+    pub source_queue_item_id: Option<QueueItemId>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

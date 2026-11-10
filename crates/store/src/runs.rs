@@ -20,7 +20,7 @@ pub struct NewRun {
 }
 
 pub(crate) const RUN_COLUMNS: &str =
-    "id,project_id,task_id,seat_id,state,attempt,route_id,model,error";
+    "id,project_id,task_id,seat_id,state,attempt,route_id,model,error,source_queue_item_id";
 
 type RawRun = (
     String,
@@ -31,6 +31,7 @@ type RawRun = (
     i64,
     String,
     String,
+    Option<String>,
     Option<String>,
 );
 
@@ -45,11 +46,12 @@ pub(crate) fn raw_run(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawRun> {
         row.get(6)?,
         row.get(7)?,
         row.get(8)?,
+        row.get(9)?,
     ))
 }
 
 pub(crate) fn parse_run(raw: RawRun) -> Result<RunRecord, StoreError> {
-    let (id, project, task, seat, state, attempt, route_id, model, error) = raw;
+    let (id, project, task, seat, state, attempt, route_id, model, error, source) = raw;
     let target = match (project, task) {
         (Some(project), Some(task)) => RunTarget::Project {
             project: parse_id(&project)?,
@@ -72,6 +74,7 @@ pub(crate) fn parse_run(raw: RawRun) -> Result<RunRecord, StoreError> {
         route_id,
         model,
         error,
+        source_queue_item_id: source.as_deref().map(parse_id).transpose()?,
     })
 }
 
@@ -136,14 +139,6 @@ pub(crate) fn append_run_event(
     )
 }
 
-fn source_item(transaction: &Transaction<'_>, run: RunId) -> Result<Option<String>, StoreError> {
-    Ok(transaction.query_row(
-        "SELECT source_queue_item_id FROM runs WHERE id=?1",
-        [run.to_string()],
-        |row| row.get(0),
-    )?)
-}
-
 /// Links the run to its routine occurrence, if the task came from one.
 fn start_occurrence(transaction: &Transaction<'_>, context: &RunContext) -> Result<(), StoreError> {
     let (Some(project), Some(task)) = (context.project(), context.task()) else {
@@ -190,14 +185,6 @@ pub(crate) fn begin_run_in_transaction(
             (None, None, None)
         }
     };
-    let existing: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM runs WHERE id=?1)",
-        [new.id.to_string()],
-        |row| row.get(0),
-    )?;
-    if existing {
-        return Err(StoreError::InvalidTransition);
-    }
     transaction.execute(
         "INSERT INTO runs(id,project_id,task_id,seat_id,state,route_id,model,started_at,source_queue_item_id)
          VALUES(?1,?2,?3,?4,'running',?5,?6,?7,?8)",
@@ -211,7 +198,8 @@ pub(crate) fn begin_run_in_transaction(
             timestamp_text(Timestamp::now()),
             source_queue_item.map(|item| item.to_string()),
         ],
-    )?;
+    )
+    .map_err(run_conflict)?;
     let context = RunContext {
         run: new.id,
         owner: new.seat,
@@ -299,10 +287,8 @@ impl Store {
             let record = load_run(&transaction, run)?;
             let context = record.context;
             if let RunTarget::Project { project, task } = context.target {
-                let source = source_item(&transaction, run)?;
                 if execution_source_queue_item_id(&transaction, task, context.owner)?
-                    .map(|item| item.to_string())
-                    != source
+                    != record.source_queue_item_id
                 {
                     return Err(StoreError::WrongOwner);
                 }
@@ -326,10 +312,12 @@ impl Store {
             };
             let attempt = record.attempt.next().ok_or(StoreError::LimitExceeded)?;
             if restarting {
-                transaction.execute(
-                    "UPDATE runs SET state='running',ended_at=NULL,error=NULL WHERE id=?1",
-                    [run.to_string()],
-                )?;
+                transaction
+                    .execute(
+                        "UPDATE runs SET state='running',ended_at=NULL,error=NULL WHERE id=?1",
+                        [run.to_string()],
+                    )
+                    .map_err(run_conflict)?;
                 start_occurrence(&transaction, &context)?;
                 append_run_event(
                     &transaction,
@@ -393,9 +381,7 @@ impl Store {
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
             validate_run_attempt_owner(&transaction, run, attempt, owner)?;
-            source_item(&transaction, run)?
-                .map(|item| parse_id(&item))
-                .transpose()
+            Ok(load_run(&transaction, run)?.source_queue_item_id)
         })
     }
 }
@@ -426,7 +412,7 @@ fn validate_live_run(
     let Some(task) = record.context.task() else {
         return Ok(());
     };
-    let source = source_item(transaction, record.context.run)?;
+    let source = record.source_queue_item_id.map(|item| item.to_string());
     validate_source_lineage(transaction, task, source.as_deref(), owner)
 }
 
@@ -476,7 +462,7 @@ fn validate_run_terminal_owner(
         return Err(StoreError::WrongOwner);
     }
     if let Some(task) = record.context.task() {
-        let source = source_item(transaction, run)?;
+        let source = record.source_queue_item_id.map(|item| item.to_string());
         match validate_source_lineage(transaction, task, source.as_deref(), owner) {
             Err(StoreError::WrongOwner) => {
                 let closed = match source.as_deref() {
@@ -585,5 +571,24 @@ fn validate_source_lineage(
         Ok(())
     } else {
         Err(StoreError::WrongOwner)
+    }
+}
+
+/// Maps the runs table's unique indexes: a busy seat, or a run id that already exists.
+fn run_conflict(error: rusqlite::Error) -> StoreError {
+    match &error {
+        rusqlite::Error::SqliteFailure(failure, Some(message))
+            if failure.code == rusqlite::ErrorCode::ConstraintViolation
+                && message.contains("runs.seat_id") =>
+        {
+            StoreError::OwnerBusy
+        }
+        rusqlite::Error::SqliteFailure(failure, Some(message))
+            if failure.code == rusqlite::ErrorCode::ConstraintViolation
+                && message.contains("runs.id") =>
+        {
+            StoreError::InvalidTransition
+        }
+        _ => error.into(),
     }
 }

@@ -82,3 +82,29 @@ fn only_the_run_owner_can_finish_it() {
         Err(StoreError::RunNotFound)
     ));
 }
+
+#[test]
+fn restarting_an_interrupted_run_while_its_seat_is_busy_reports_owner_busy() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (_, _, first) = create_run(&store, project, owner);
+    let first_id = first.id;
+    store.begin_run(&first).unwrap();
+    store
+        .finish_run(
+            CommandId::new(),
+            first_id,
+            hull_core::RunState::Interrupted,
+            owner,
+            None,
+        )
+        .unwrap();
+    let (_, _, second) = create_run(&store, project, owner);
+    store.begin_run(&second).unwrap();
+    assert!(matches!(
+        store.next_attempt(first_id, "route", "model", None),
+        Err(StoreError::OwnerBusy)
+    ));
+}
