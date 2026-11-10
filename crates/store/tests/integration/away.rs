@@ -265,5 +265,4 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
     assert!(outcome.accepted);
 }
 
-#[path = "work_outcome_cancellation.rs"]
 mod work_outcome_cancellation;

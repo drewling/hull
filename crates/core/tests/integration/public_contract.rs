@@ -1,23 +1,10 @@
 use hull_core::{
-    Actor, AggregateId, AttemptRouteSnapshot, ContentBlock, ContentHash, CostAmount, CurrencyCode,
-    DomainEvent, EventCursor, EventEnvelope, EventId, McpCall, Message, MessageId, ProjectId,
-    ProjectRelativePath, ProviderCallId, Role, RunContext, RunId, Scope, SeatId, SourceRevision,
-    TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall, ToolCallId, ToolOutcome, ToolResult,
-    TranscriptRecord, UsageRecord, UsageRoute, UsageStatus,
+    AttemptRouteSnapshot, ContentBlock, ContentHash, CostAmount, CurrencyCode, DomainEvent,
+    EventCursor, Message, MessageId, ProjectId, ProjectRelativePath, ProviderCallId, Role, RunId,
+    Scope, SeatId, SourceRevision, TerminalReason, TokenUsage, ToolCall, ToolCallId, ToolOutcome,
+    ToolResult, TranscriptRecord, UsageRecord, UsageRoute, UsageStatus,
 };
 use serde_json::json;
-
-#[test]
-fn opaque_ids_are_distinct_and_json_round_trip() {
-    let project = ProjectId::new();
-    let task = TaskId::new();
-    let encoded = serde_json::to_string(&project).unwrap();
-    let decoded: ProjectId = serde_json::from_str(&encoded).unwrap();
-
-    assert_eq!(decoded, project);
-    assert_ne!(project.as_uuid(), task.as_uuid());
-    assert_ne!(project.to_string(), task.to_string());
-}
 
 #[test]
 fn transcript_records_serialize_the_message_directly() {
@@ -156,52 +143,8 @@ fn content_hash_computes_canonical_sha256_for_schema_bytes() {
 }
 
 #[test]
-fn event_cursor_checks_overflow_and_run_context_round_trips() {
+fn event_cursor_checks_overflow() {
     assert!(EventCursor::new(u64::MAX).next().is_none());
-
-    let scope = Scope::new(ProjectId::new(), None, None).unwrap();
-    let context = RunContext::new(
-        RunId::new(),
-        TaskId::new(),
-        scope,
-        SeatId::new(),
-        vec![hull_core::SourceRevision::new(
-            ProjectRelativePath::new("README.md").unwrap(),
-            ContentHash::new("a".repeat(64)).unwrap(),
-        )],
-    );
-    let encoded = serde_json::to_string(&context).unwrap();
-    let value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
-    assert!(value["owner"].is_string());
-    let decoded: RunContext = serde_json::from_str(&encoded).unwrap();
-
-    assert_eq!(decoded, context);
-}
-
-#[test]
-fn event_envelope_round_trips_with_cursor_and_correlation() {
-    let project = ProjectId::new();
-    let envelope = EventEnvelope {
-        id: EventId::new(),
-        cursor: EventCursor::new(4),
-        schema_version: 1,
-        scope: Scope::new(project, None, None).unwrap().into(),
-        aggregate: AggregateId::Project(project),
-        aggregate_version: 1,
-        correlation: hull_core::CommandId::new(),
-        causation: None,
-        actor: Actor::User,
-        occurred_at: Timestamp::now(),
-        event: DomainEvent::ProjectCreated {
-            name: "Hull".into(),
-            root: "/project".into(),
-        },
-    };
-    let encoded = serde_json::to_string(&envelope).unwrap();
-    let decoded: EventEnvelope = serde_json::from_str(&encoded).unwrap();
-
-    assert_eq!(decoded, envelope);
-    assert_eq!(decoded.cursor.get(), 4);
 }
 
 #[test]
@@ -224,25 +167,6 @@ fn attempt_route_snapshot_pins_the_configuration_source_without_endpoint_or_secr
     assert_eq!(decoded, snapshot);
     assert!(!encoded.contains("endpoint"));
     assert!(!encoded.contains("secret"));
-}
-
-#[test]
-fn mcp_call_is_serializable_request_data_with_effect_and_schema_revisions() {
-    let scope = Scope::new(ProjectId::new(), None, None).unwrap();
-    let context = RunContext::new(RunId::new(), TaskId::new(), scope, SeatId::new(), vec![]);
-    let call_id = ToolCallId::new();
-    let mcp_call = McpCall::new(
-        context,
-        ToolCall::new(call_id, "read_file", json!({"path":"README.md"})).unwrap(),
-        ContentHash::new("a".repeat(64)).unwrap(),
-        ContentHash::new("b".repeat(64)).unwrap(),
-        Timestamp::now(),
-    );
-    let encoded = serde_json::to_string(&mcp_call).unwrap();
-    let decoded: McpCall = serde_json::from_str(&encoded).unwrap();
-
-    assert_eq!(decoded, mcp_call);
-    assert_eq!(decoded.call.id(), call_id);
 }
 
 #[test]

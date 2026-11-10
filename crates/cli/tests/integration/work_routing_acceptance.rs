@@ -163,5 +163,4 @@ fn persist_artifact(root: &Path, artifact: &ArtifactRef, bytes: &[u8]) -> PathBu
     path
 }
 
-#[path = "work_routing_acceptance/ask_user.rs"]
 mod ask_user;

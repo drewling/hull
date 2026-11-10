@@ -1,4 +1,5 @@
 use super::super::*;
+use super::super::{Composer, ComposerConfig, ComposerEvent, ComposerFocusMode};
 use gpui::{Context, Entity, EntityId, Render, TestAppContext, VisualTestContext, div};
 
 fn explicit_target() -> SeatModelTarget {
@@ -16,69 +17,78 @@ fn explicit_target() -> SeatModelTarget {
 }
 
 struct ModelMenuHarness {
-    props: ComposerPillProps,
+    props: ComposerStatus,
+    composer: Entity<Composer>,
+    _subscription: gpui::Subscription,
     selected: Option<SeatModelTarget>,
     provider_settings_opened: bool,
 }
 
 impl Render for ModelMenuHarness {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let pill = ComposerPill::new(self.props.clone()).handlers(ComposerPillHandlers {
-            model_menu_open: Some(Rc::new(cx.listener(|this, open: &bool, _, cx| {
-                this.props.model_menu_open = *open;
-                if !open {
-                    *this.props.model_menu.borrow_mut() = None;
-                }
-                cx.notify();
-            }))),
-            model_choice: Some(Rc::new(cx.listener(
-                |this, target: &SeatModelTarget, _, cx| {
-                    this.selected = Some(target.clone());
-                    this.props.model_menu_open = false;
-                    cx.notify();
-                },
-            ))),
-            open_provider_settings: Some(Rc::new(cx.listener(|this, _, _, cx| {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let status = self.props.clone();
+        self.composer
+            .update(cx, |composer, cx| composer.set_status(status, cx));
+        div()
+            .on_action(cx.listener(|this, _: &crate::keymap::OpenSettings, _, cx| {
                 this.provider_settings_opened = true;
                 cx.notify();
-            }))),
-            ..ComposerPillHandlers::default()
-        });
-        let chip = pill.model_chip(window, cx);
-        div()
-            .flex()
-            .flex_col()
-            .child(chip)
-            .children(pill.status_messages(window, cx.reduce_motion(), cx))
+            }))
+            .child(self.composer.clone())
     }
 }
 
 fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenuHarness {
-    let focus = cx.focus_handle();
+    let composer = cx.new(|cx| {
+        let editor = cx.new(|cx| TextareaState::new(window, cx));
+        Composer::new(
+            ComposerConfig {
+                id_prefix: "model-menu-test",
+                title: None,
+                show_examples: false,
+                input_size: crate::theme::COMPOSER_INPUT_SIZE,
+                send_label: "Send",
+                empty_send_label: "Write work",
+                max_width: 720.,
+                show_routine: false,
+                show_schedule: false,
+                retry_button: false,
+                show_model_chip: true,
+                provider_sign_in: true,
+                reserve_model_status_line: false,
+                focus_mode: ComposerFocusMode::Inline,
+            },
+            editor,
+            cx,
+        )
+    });
+    let subscription = cx.subscribe(&composer, |this, _, event, cx| {
+        match event {
+            ComposerEvent::ModelMenuOpen(open) => {
+                this.props.model_menu_open = *open;
+                if !open {
+                    *this.props.model_menu.borrow_mut() = None;
+                }
+            }
+            ComposerEvent::ModelChanged(target) => {
+                this.selected = Some(target.clone());
+                this.props.model_menu_open = false;
+            }
+            _ => {}
+        }
+        cx.notify();
+    });
     ModelMenuHarness {
         selected: None,
         provider_settings_opened: false,
-        props: ComposerPillProps {
-            id_prefix: "model-menu-test".to_owned(),
-            title: None,
-            show_examples: false,
-            editor: cx.new(|cx| TextareaState::new(window, cx)),
+        composer,
+        _subscription: subscription,
+        props: ComposerStatus {
             input_label: "Work".to_owned(),
-            input_size: crate::theme::COMPOSER_INPUT_SIZE,
-            send_label: "Send".to_owned(),
-            empty_send_label: "Write work".to_owned(),
-            max_width: 720.,
-            show_schedule: false,
-            show_routine: false,
-            routine_selected: false,
             project: Some("Project".to_owned()),
             seat: Some("Seat".to_owned()),
-            show_model_chip: true,
             model: "Auto".to_owned(),
             model_chip_state: ModelChipState::Ready,
-            model_status_quiet: false,
-            model_status: None,
-            reserve_model_status_line: false,
             model_choices: vec![
                 ModelPickerChoice {
                     label: "Unavailable route".to_owned(),
@@ -102,38 +112,10 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
                     disabled_reason: None,
                 },
             ],
-            model_menu_open: false,
-            model_menu: Rc::default(),
             model_menu_status: Some(
                 "Local session: Unknown. Checked locally when this menu opened.".to_owned(),
             ),
-            recovery_notice: None,
-            error: None,
-            notice: None,
-            send_disabled_reason: None,
-            stop_active: false,
-            stop_disabled: false,
-            editor_disabled: false,
-            progress: None,
-            sending: false,
-            schedule_focus: focus.clone(),
-            routine_focus: focus.clone(),
-            focus_handles: ComposerPillFocusHandles {
-                close: focus.clone(),
-                project: cx.focus_handle(),
-                seat: cx.focus_handle(),
-                model: focus,
-                provider_settings: cx.focus_handle(),
-                model_chip_state: Rc::new(std::cell::Cell::new(ModelChipState::Ready)),
-                voice: cx.focus_handle(),
-                voice_cancel: cx.focus_handle(),
-                voice_stop: cx.focus_handle(),
-                voice_discard: cx.focus_handle(),
-                send: cx.focus_handle(),
-                examples: Vec::new(),
-                recovery_actions: Vec::new(),
-            },
-            focus_mode: ComposerFocusMode::Inline,
+            ..ComposerStatus::default()
         },
     }
 }
@@ -154,7 +136,9 @@ fn model_chip_loading_and_unavailable_states_preserve_sign_in_accessibility(
         view.update(cx, |this, cx| {
             this.props.model_chip_state = ModelChipState::Loading;
             this.props.model_status = None;
-            this.props.reserve_model_status_line = true;
+            this.composer.update(cx, |composer, _| {
+                composer.config.reserve_model_status_line = true
+            });
             cx.notify();
         });
     });
@@ -195,7 +179,13 @@ fn model_chip_loading_and_unavailable_states_preserve_sign_in_accessibility(
         .debug_bounds("model-sign-in-button")
         .expect("explicit unavailable route keeps its sign-in recovery action");
     window.update(|window, cx| {
-        let focus = view.read(cx).props.focus_handles.provider_settings.clone();
+        let focus = view
+            .read(cx)
+            .composer
+            .read(cx)
+            .focus_handles()
+            .provider_settings
+            .clone();
         focus.focus(window, cx);
     });
     window.simulate_keystrokes("enter");
@@ -208,10 +198,7 @@ fn model_chip_loading_and_unavailable_states_preserve_sign_in_accessibility(
             this.props.recovery_notice = Some(ComposerRecoveryNotice {
                 message: "Sign in to Anthropic to use this provider.".to_owned(),
                 action_label: "Sign in to Anthropic".to_owned(),
-                actions: vec![ComposerRecoveryAction {
-                    label: "Sign in to Anthropic".to_owned(),
-                    listener: Rc::new(|_, _, _| {}),
-                }],
+                actions: vec!["Sign in to Anthropic".to_owned()],
                 busy: false,
             });
             cx.notify();
@@ -330,7 +317,14 @@ fn activate_enabled_route_and_restore_focus(
     window.update(|window, cx| {
         assert_eq!(view.read(cx).selected, Some(explicit_target()));
         assert!(!view.read(cx).props.model_menu_open);
-        assert!(view.read(cx).props.focus_handles.model.is_focused(window));
+        assert!(
+            view.read(cx)
+                .composer
+                .read(cx)
+                .focus_handles()
+                .model
+                .is_focused(window)
+        );
     });
     window.simulate_keystrokes("enter");
     window.run_until_parked();
@@ -344,7 +338,14 @@ fn activate_enabled_route_and_restore_focus(
     window.update(|window, cx| {
         assert_eq!(view.read(cx).selected, Some(explicit_target()));
         assert!(!view.read(cx).props.model_menu_open);
-        assert!(view.read(cx).props.focus_handles.model.is_focused(window));
+        assert!(
+            view.read(cx)
+                .composer
+                .read(cx)
+                .focus_handles()
+                .model
+                .is_focused(window)
+        );
     });
 }
 

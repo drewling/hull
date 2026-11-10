@@ -14,7 +14,7 @@
 //! ```text
 //! HULL_SLICE06_EVAL_DATASET=/path/to/authorized/holdout.jsonl \
 //! HULL_SLICE06_EVAL_HOLDOUT_START="${FROZEN_HOLDOUT_START:?set from frozen manifest}" \
-//! cargo test -p hull-runtime --test user_model_learning -- --ignored --exact local_owner_holdout_dataset_emits_aggregates_only_when_configured
+//! cargo test -p hull-runtime --test integration -- --ignored --exact user_model_learning::local_owner_holdout_dataset_emits_aggregates_only_when_configured
 //! ```
 
 use std::collections::HashSet;
