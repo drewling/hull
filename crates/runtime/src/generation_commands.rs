@@ -7,6 +7,24 @@ use hull_core::{
 use hull_providers::{ProviderEffort, RouteId};
 use hull_store::{CommitReceipt, WakeGenerateAdmission};
 
+/// An inert route pin for admission that resolves the route from the seat's saved selection.
+///
+/// This project-relative placeholder gives the common payload hash a stable identity before route
+/// resolution. Admission replaces it with the exact host-local provider-routes snapshot and it is
+/// never persisted as route provenance.
+pub(crate) fn seat_selection_placeholder_route() -> Result<(RouteId, SourceRevision), RuntimeError>
+{
+    let source_path = ProjectRelativePath::new("hull-cli/provider-routes.json")
+        .map_err(|_| RuntimeError::SeatModelRouteUnavailable)?;
+    Ok((
+        RouteId::from("seat-model-selection"),
+        SourceRevision::new(
+            source_path,
+            ContentHash::sha256(b"pending route resolution"),
+        ),
+    ))
+}
+
 impl Runtime {
     /// Generates a fresh turn using the seat's saved route selection, applying any pending target
     /// atomically with Store admission.
@@ -26,11 +44,7 @@ impl Runtime {
         max_output_tokens: Option<u32>,
         effort: Option<ProviderEffort>,
     ) -> Result<(), RuntimeError> {
-        // This inert revision gives the common payload hash a stable command identity before route
-        // resolution. Admission replaces it with the exact host-local provider-routes snapshot;
-        // this project-relative placeholder is never persisted as route provenance.
-        let source_path = ProjectRelativePath::new("hull-cli/provider-routes.json")
-            .map_err(|_| RuntimeError::SeatModelRouteUnavailable)?;
+        let (route, route_source) = seat_selection_placeholder_route()?;
         self.generate(
             CommandId::new(),
             run,
@@ -38,11 +52,8 @@ impl Runtime {
             task,
             scope,
             owner,
-            RouteId::from("seat-model-selection"),
-            SourceRevision::new(
-                source_path,
-                ContentHash::sha256(b"pending route resolution"),
-            ),
+            route,
+            route_source,
             messages,
             max_output_tokens,
             effort,
