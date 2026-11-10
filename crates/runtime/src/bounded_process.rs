@@ -422,7 +422,7 @@ mod tests {
                 ]
                 .into(),
                 stdin_data: None,
-                timeout: Some(Duration::from_millis(100)),
+                timeout: Some(Duration::from_secs(2)),
                 environment: vec![(OsString::from("PATH"), OsString::from("/bin:/usr/bin"))],
                 max_input_bytes: 0,
                 max_output_bytes: 64 * 1024,

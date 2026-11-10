@@ -15,6 +15,7 @@ use std::{
     time::Duration,
 };
 
+use http::{HeaderName, HeaderValue};
 use hull_core::{
     ContentBlock, ContentHash, EffectId, McpCall, ProjectId, ToolOutcome, ToolResult, ToolSchema,
 };
@@ -184,6 +185,28 @@ fn os_bytes(value: &OsStr) -> Vec<u8> {
     value.encode_wide().flat_map(u16::to_le_bytes).collect()
 }
 
+/// Request headers for a Streamable HTTP server. Values are marked sensitive, so Debug hides them.
+#[derive(Debug, Default)]
+pub struct HttpHeaders(HashMap<HeaderName, HeaderValue>);
+
+impl HttpHeaders {
+    /// Validate and collect headers.
+    ///
+    /// # Errors
+    /// Returns [`McpError::Connection`] when a name or value is not valid HTTP.
+    pub fn new(headers: impl IntoIterator<Item = (String, String)>) -> Result<Self, McpError> {
+        let invalid = || McpError::Connection("MCP HTTP header is invalid".into());
+        let mut parsed = HashMap::new();
+        for (name, value) in headers {
+            let name = HeaderName::from_bytes(name.as_bytes()).map_err(|_| invalid())?;
+            let mut value = HeaderValue::from_str(&value).map_err(|_| invalid())?;
+            value.set_sensitive(true);
+            parsed.insert(name, value);
+        }
+        Ok(Self(parsed))
+    }
+}
+
 /// A child MCP server process configuration. Its environment values are not
 /// included in diagnostics and should contain only explicitly scoped values.
 pub struct StdioServer {
@@ -309,13 +332,15 @@ pub type EffectBroker = dyn Fn(
     + Sync;
 
 impl McpSession {
-    /// Launch and initialize a real MCP child process over stdio.
+    /// Launch and initialize a real MCP child process over stdio. The child
+    /// starts from `inherited_environment` with the server's own environment on top.
     ///
     /// # Errors
     /// Returns an error if the child process cannot be started or initialized.
     pub async fn connect_stdio(
         key: SessionKey,
         server: StdioServer,
+        inherited_environment: Vec<(OsString, OsString)>,
         cancellation: CancellationToken,
     ) -> Result<Self, McpError> {
         if key.endpoint != TransportIdentity::stdio(&server) {
@@ -326,6 +351,7 @@ impl McpSession {
             .env_clear()
             .args(server.arguments)
             .current_dir(server.working_directory)
+            .envs(inherited_environment)
             .envs(server.environment);
         let transport = TokioChildProcess::new(command).map_err(|source| {
             McpError::caused(
@@ -336,7 +362,7 @@ impl McpSession {
         Self::from_transport(key, transport, cancellation).await
     }
 
-    /// Connect to a Streamable HTTP MCP endpoint. `bearer_token` is kept out
+    /// Connect to a Streamable HTTP MCP endpoint. `headers` are kept out
     /// of the session key and diagnostics. RMCP's expired-session POST replay
     /// is disabled because tool execution can have external side effects.
     ///
@@ -345,7 +371,7 @@ impl McpSession {
     pub async fn connect_http(
         key: SessionKey,
         endpoint: impl Into<Arc<str>>,
-        bearer_token: Option<String>,
+        headers: HttpHeaders,
         cancellation: CancellationToken,
     ) -> Result<Self, McpError> {
         let endpoint = endpoint.into();
@@ -359,7 +385,7 @@ impl McpSession {
         config.reinit_on_expired_session = false;
         config.max_concurrent_requests = 1;
         config.allow_stateless = false;
-        config.auth_header = bearer_token;
+        config.custom_headers = headers.0;
         let transport = StreamableHttpClientTransport::from_config(config);
         Self::from_transport(key, transport, cancellation).await
     }
