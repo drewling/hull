@@ -245,6 +245,10 @@ impl Store {
     /// Returns an error if the due/revision CAS is stale, the occurrence is not a resolved scheduled
     /// run, an active occurrence already exists, or any linked write fails. All writes roll back.
     #[allow(clippy::too_many_lines)] // Due CAS, linked work, and history share one Immediate transaction.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "Occurrence admission is a one-shot owned Store command committed atomically."
+    )]
     pub fn admit_scheduled_occurrence(
         &self,
         input: AdmitScheduledOccurrenceInput,

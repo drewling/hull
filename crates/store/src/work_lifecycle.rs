@@ -14,6 +14,10 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error for an invalid owner, obligation, or queue version.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "Blocker updates are submitted as one owned Store command."
+    )]
     pub fn set_obligation_blocked(
         &self,
         command_id: CommandId,
@@ -106,6 +110,10 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error if work or obligation ownership, revision, or state is invalid.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "Evidence attachment is submitted as one owned Store command."
+    )]
     pub fn attach_work_evidence(
         &self,
         command_id: CommandId,
@@ -144,6 +152,10 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error if the work revision, owner, obligation, or evidence is invalid.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "Completion evidence is submitted as one owned Store command and committed atomically."
+    )]
     pub fn complete_work_with_evidence(
         &self,
         command_id: CommandId,

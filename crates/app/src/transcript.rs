@@ -442,12 +442,12 @@ impl TranscriptView {
     pub(crate) fn new(
         data: RuntimeProjectData,
         target: SeatViewTarget,
-        seat: RuntimeSeatView,
+        seat: &RuntimeSeatView,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let selection_matches = selection_matches(data.project(), target, &seat);
-        let run = selection_matches.then(|| current_run(&seat)).flatten();
+        let selection_matches = selection_matches(data.project(), target, seat);
+        let run = selection_matches.then(|| current_run(seat)).flatten();
         let history_lookup_allowed = selection_matches;
         let mut view = Self {
             data,
@@ -505,12 +505,12 @@ impl TranscriptView {
         &mut self,
         data: RuntimeProjectData,
         target: SeatViewTarget,
-        seat: RuntimeSeatView,
+        seat: &RuntimeSeatView,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let selection_matches = selection_matches(data.project(), target, &seat);
-        let run = selection_matches.then(|| current_run(&seat)).flatten();
+        let selection_matches = selection_matches(data.project(), target, seat);
+        let run = selection_matches.then(|| current_run(seat)).flatten();
         let history_lookup_allowed = selection_matches;
         if selection_matches
             && self.target == target
@@ -518,7 +518,7 @@ impl TranscriptView {
             && self.history_lookup_allowed == history_lookup_allowed
         {
             self.data = data;
-            self.seat_name = seat.display_name;
+            self.seat_name.clone_from(&seat.display_name);
             return;
         }
 
@@ -533,7 +533,7 @@ impl TranscriptView {
         self.expanded_tool_calls.clear();
         self.data = data;
         self.target = target;
-        self.seat_name = seat.display_name;
+        self.seat_name.clone_from(&seat.display_name);
         self.run = run;
         self.history_lookup_allowed = history_lookup_allowed;
         self.run_descriptors.clear();

@@ -90,6 +90,10 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error for invalid graph input, an existing-project conflict, or a database failure.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "The complete project graph is submitted as one owned import transaction request."
+    )]
     pub fn import_project_definition(
         &self,
         input: ImportProjectDefinition,

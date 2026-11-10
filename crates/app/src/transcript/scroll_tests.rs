@@ -353,7 +353,7 @@ fn older_run_scroll_defers_list_splice(test_cx: &mut gpui::TestAppContext) {
     let older_run = RunId::new();
     let task = TaskId::new();
     let (view, window) = test_cx.add_window_view(move |window, cx| {
-        let mut view = TranscriptView::new(data, target, seat, window, cx);
+        let mut view = TranscriptView::new(data, target, &seat, window, cx);
         seed_loaded_transcript(&mut view, current_run, older_run, task);
         view
     });

@@ -11,6 +11,10 @@ impl super::super::Store {
     ///
     /// # Errors
     /// Returns an error for malformed persisted values or a model ID already bound to another scope.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "The one-shot model query selector is owned at the Store API boundary."
+    )]
     pub fn user_model_snapshot(
         &self,
         model: UserModelId,
@@ -31,6 +35,10 @@ impl super::super::Store {
     /// # Errors
     /// Returns `LimitExceeded` for invalid limits, oversized cursors, or a first episode that
     /// cannot fit the requested byte budget. Invalid query-bound cursors are rejected.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "The Store query accepts an owned scope and one-shot pagination token."
+    )]
     #[allow(clippy::too_many_lines)]
     pub fn evidence_page(
         &self,
@@ -166,6 +174,10 @@ impl super::super::Store {
     /// # Errors
     /// Returns `LimitExceeded` for an invalid page limit/cursor size and rejects cursors whose
     /// model, scope, high-water, or after-member does not match this query.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "The Store query accepts an owned scope and one-shot pagination token."
+    )]
     pub fn model_sources_page(
         &self,
         model: UserModelId,
