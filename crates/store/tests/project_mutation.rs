@@ -613,3 +613,30 @@ fn undo_history_lists_newest_installed_rounds_and_reads_completed_runs() {
         Some(ContentHash::sha256(b"second"))
     );
 }
+
+#[test]
+fn failed_write_leaves_the_original_file_untouched() {
+    struct FailingReader;
+    impl std::io::Read for FailingReader {
+        fn read(&mut self, _buffer: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("disk full"))
+        }
+    }
+
+    let directory = TempDir::new().unwrap();
+    std::fs::write(directory.path().join("notes.txt"), b"original").unwrap();
+
+    let result = atomic_replace_project_file(
+        directory.path(),
+        &ProjectRelativePath::new("notes.txt").unwrap(),
+        Some(&ContentHash::sha256(b"original")),
+        Some(FailingReader),
+    );
+
+    assert_eq!(result, Err(ProjectFileWriteError::Io));
+    assert_eq!(
+        std::fs::read(directory.path().join("notes.txt")).unwrap(),
+        b"original"
+    );
+    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+}

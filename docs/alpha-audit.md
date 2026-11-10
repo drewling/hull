@@ -171,22 +171,15 @@ Do these first. Most are small, and several stop real damage now.
 - How: add captured references for the three apps and point `ia.md` at them.
 - Depends on: none.
 
-**P0-20 Replace ADRs and stale READMEs with one architecture.md**, medium, doc, M
-- Merges: DOC-07, DOC-08, DOC-09, DOC-10, ARCH-22, ARCH-M3, RT-26, STORE-29, APP-27.
-- Evidence: there are 7 ADRs, even though DECISIONS.md:44 says "No ADRs", and AGENTS.md:20 still calls them authoritative. ADR-0003 requires receipts, idempotency and an "unknown" effect state, with acceptance "planned, not implemented". The store README asserts seat-control custody and "Staged installation", which does not exist. Dead links: `runtime/README` points to `src/terminal.rs` and `cli/mission_history.rs`, and `app/README` points to `decisions_view/proposal_actions.rs`. `runtime/README:46` describes held-message writes that are gone. App README says list_state is "Routines only", but 17 files use it. PROVENANCE and CONVENTIONS are dated research logs, and `docs/research` and `docs/qa` hold historical evidence with machine paths.
-- How: write `docs/architecture.md` (at most 100 lines): the crate graph, one SQLite store and process, the invariants from section 2 with the test that guards each, GPUI as a viewport, the ADR-0007 budgets marked as targets, and a GOAL item to modules to LOC budget table. Delete `docs/adr/`, PROVENANCE (after P0-03), CONVENTIONS, `docs/research` and `docs/qa`, and put the footprint command in the doc comment of `examples/footprint.rs`. Cut each crate README to 15 lines or fewer. Change AGENTS.md:20. Add a relative-link check in CI.
-- Depends on: P0-03.
+**P0-20 Add a relative-link check for Markdown**, low, doc, S
+- Evidence: `docs/architecture.md` and the crate READMEs now exist and were link-checked by hand; nothing in CI stops a later move from leaving dead relative links.
+- How: add a check to `scripts/check` that fails when a relative Markdown link in the allowed paths points at a missing file.
+- Depends on: none.
 
 **P0-21 Design docs: short target specs and one rubric**, high, doc, M
 - Merges: UX-24, UX-25, DOC-17, DOC-18.
 - Evidence: `docs/design` is 19,969 words. `seat-view.md` has 2,927 words and `inbox.md` 2,402, with file:line references and numbered fix tickets. `ia.md:78` points at a "Screen fixes" list that does not exist. Status prose appears in specs (`seat-view.md:24`, `hull.md:66`). Slice 11 PROGRESS is 7,746 words. There are two rubrics: `ui-review-rubric.md` (10 criteria, a 9+ gate on every touched screen) and slice 11 "How to judge" (6 criteria). `usage.md` is 193 lines of hedges and adapter internals.
 - How: cap each screen spec at 40 lines (job, primary action, layout sketch, states table, keys), with no file:line references, tickets or status. Cut `ia.md` to about 50 lines and merge `patterns.md` into it. Keep one rubric with 5 criteria, and gate only new or restructured screens (small fixes need a before/after screenshot). Rewrite `usage.md` as about 110 lines of tasks. Add a CI check that fails on spec length and on `:[0-9]+` references in docs/design.
-- Depends on: none.
-
-**P0-22 Name the trust boundaries and safety invariants in code**, medium, rule, S
-- Merges: RT-M06, UX-M5.
-- Evidence: the first drafts of RT-02, RT-03, RT-11 and UX-08 would have deleted `project_write_admission_gate` (used at `project_apply_patch.rs:175`, `project_mutation.rs:93`, `project_undo.rs:43`, `portable_instruction_update.rs:26`), no-auto-replay (`tool_dispatch/mcp.rs:130`), atomic replace, and the link-safety code in `review_links.rs` (`:181-344`, `:537`, `:747-775`).
-- How: add the six invariants from section 2 to the runtime README and architecture.md, each with one behaviour test. Put a `// Trust boundary: agent-supplied URLs/paths` doc line in `review_links.rs`. Deletion PRs must keep those tests green.
 - Depends on: none.
 
 ### Phase 1: delete dead, reversed and test-only code
@@ -245,7 +238,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: APP-19, APP-M03.
 - Evidence: `review_links.rs:748-821` re-checks device and inode before a Finder reveal, and its own comment admits the race remains. `shell/launch_readiness.rs` (170 LOC) is a perf signpost compiled through `build.rs`, `src/launch_signpost.c` and `cc`. SHARED_RUNTIME_HOST is a static Weak singleton (`runtime_host.rs:29-51`).
 - How: reveal the path directly and show any dispatch error. Keep URL confirmation and `safe_reference_text`. Delete the signpost, build.rs, the C file and `cc`, and use a tracing span instead. Hold the host in a gpui Global. About -350 LOC.
-- Depends on: P0-22.
+- Depends on: none.
 
 **P1-10 Misnamed modules and one-line wrappers**, low, simplify, S
 - Merges: APP-24, UX-M4, CORE-07.
@@ -297,7 +290,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: RT-02, RT-03, STORE-05, STORE-M4, ARCH-03, RT-M04.
 - Evidence: three SQLite transactions run per tool call, including read-only ones (`tool_dispatch.rs:394/409`, `455`, `855`). MCP goes through the same path via `hull_mcp::EffectBroker` (`mcp.rs:78,99,130`). The effects table has intent/dispatched/settled/unknown states. There is a `tool_call_no_dispatch` table, `effect_outbox.rs` (378), `completed_outcome_landing.rs` (444), `startup_snapshot*` (about 1.3K), `startup_reconciliation.rs` (255) with bounded passes and DEFAULT_STARTUP_RECOVERY_LIMIT, lazy reconcile calls (`lib.rs:697`, `manual_compaction.rs:56`, `routines.rs:283`, `cli/pipe.rs:418`), recovery-owner validation (`run_state.rs:326`), and 'Uncertain' in 39 files. `hook_runtime.rs:32-60` keeps PreToolUseRetryState keyed by content hash. ADR-0003 says its acceptance tests were "planned, not implemented". GOAL-V2 Decision C says to mark running tasks interrupted on restart.
 - How: move the per-project write lock into `project_mutation.rs` as a plain `HashMap<ProjectId, Arc<Mutex<()>>>` (invariant 1). At Store::open, in one transaction, mark running runs, attempts and wakes interrupted, and append a synthetic tool_result for each unmatched tool_use: "Interrupted by app restart; outcome unknown. Inspect state before retrying." Keep a per-attempt in-memory "tool dispatched" flag, so fallback retries only clean attempts (`attempt_start.rs:170`, `execution.rs:615`). Delete the ledger fns in both dispatch paths, EffectBroker, InvocationError::Uncertain, EffectOutcomeUncertain, ToolOutcome::Unknown, the AdmissionUncertain and DispatchAdmitted stages, the effects and `tool_call_no_dispatch` tables, `startup_snapshot/`, `startup_reconciliation.rs`, the recovery lease and transitions, and PreToolUseRetryState with the non-replayable timeout logic (hook_runtime at most 350 LOC). Keep one test: restart mid-tool, then the next provider request is well-formed and the tool is not re-run. About -4K production and -3K test LOC.
-- Depends on: P0-22.
+- Depends on: none.
 
 **P2-07 Runs: one table with real columns, no attempts aggregate**, high, simplify, L
 - Merges: STORE-06.
@@ -617,7 +610,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: UX-08, UX-26.
 - Evidence: decisions_view is 6,096 LOC. The Elsewhere tab is a store filter for questions owned by others. Snooze lasts only for the session (`decisions_view.rs:193/243/520`). There is a stopped-run retry (`loop_stop_retry` 268). The manual refresh button (`presentation.rs:81-85`) is unnecessary because the view is event-driven. Answer looks disabled while a choice row is focused.
 - How: replace Elsewhere with a collapsed "Hull is handling N" in Waiting, or move it into the briefing. Delete or persist snooze. Move stopped-run retry to an operator-posted question. Keep `review_links`' safety and trim only its presentation. Remove refresh, keep Retry on error, show key hints in tooltips, and make Answer primary whenever a choice is highlighted. About 4.5K LOC.
-- Depends on: P0-22, owner (Q9).
+- Depends on: owner (Q9).
 
 **P3-09 "What Hull has learned" becomes a Settings section**, high, simplify, M
 - Merges: UX-09.
@@ -744,7 +737,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - [ ] Schema identity uses `application_id`. A reopen at CURRENT-1 resets cleanly (P0-01).
 - [ ] An upgrade moves old data aside and shows a notice (P0-02).
 - [ ] Killing the app mid-tool and relaunching marks the run interrupted. The next provider request is well-formed, and the tool is not re-run (P2-06).
-- [ ] Each of the six invariant tests from section 2 passes (P0-22).
 - [ ] No secrets appear in transcripts, logs, error text or headers (grep test over a smoke run's data dir).
 
 **Crash and error handling**

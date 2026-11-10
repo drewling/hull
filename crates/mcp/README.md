@@ -1,11 +1,11 @@
 # hull-mcp
 
-MCP sessions and transports, not a second harness. Start at [src/lib.rs](src/lib.rs). Runtime supplies the effect broker and retains execution authority.
+MCP sessions and transports (stdio and streamable HTTP). Not a second harness.
 
-Session keys isolate project, canonical root, transport/endpoint, credential revision and authorization context. Stdio identity includes program, arguments, working directory and explicit environment. Do not pool across different identities or expose secrets in debug output.
-
-Every invocation calls the Runtime-owned broker immediately before transport dispatch. The broker records durable admission and validates scope, ownership and cancellation. It is a dispatch boundary, not a per-action user approval. The app must not receive a configured session or permissive broker callback.
-
-Before admission, failure is a before-dispatch result. After admission, cancellation, timeout, session closure or ambiguous completion may be uncertain even if no send can be observed. Do not retry an ambiguous call automatically. Reconcile by persisted effect identity through Runtime. Dropping the broker future is not evidence of rollback.
-
-Discovery and invocation use schema/catalog identity. Server annotations do not grant authority, and unsolicited callbacks must not be assigned to whichever seat is selected. [Protocol tests](tests/protocol.rs) exercise real local transports. They are not proof of every Runtime shutdown or recovery path.
+- Entry: [src/lib.rs](src/lib.rs); real-transport tests in [tests/protocol.rs](tests/protocol.rs).
+- Allowed deps: `hull-core`.
+- Session keys isolate project, canonical root, transport, credential revision and authorization.
+  Never pool across different keys or print them.
+- Every invocation goes through the Runtime-owned broker right before dispatch.
+- Trap: a call that may have been sent is uncertain, never retried. An expired HTTP session fails
+  the call; it does not reinitialize and replay.
