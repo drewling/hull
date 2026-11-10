@@ -17,8 +17,8 @@ use hull_providers::{
     CredentialRef, ProviderEffort, ProviderId, Route, RouteId,
     adapters::{
         AnthropicAdapter, AnthropicOAuthError, AnthropicOAuthSessionManager, AuthError,
-        CredentialSource, EnvCredentialSource, OpenAiAdapter, OpenAiSiwcError,
-        OpenAiSiwcSessionManager, Secret,
+        ChatCompletionsAdapter, CredentialSource, EnvCredentialSource, OpenAiAdapter,
+        OpenAiSiwcError, OpenAiSiwcSessionManager, Secret,
     },
 };
 use std::{
@@ -199,7 +199,11 @@ pub struct OAuthRouteProfile {
 /// "https://api.openai.com/v1","model":"model-name","auth":"api_key"}]}`. The optional
 /// `auth` is `api_key` (the legacy default), `openai_siwc`, or
 /// `anthropic_subscription_oauth`. The `openrouter` provider supports only `api_key`, uses the
-/// `OpenRouter` Responses API endpoint, and reads its key only from `OPENROUTER_API_KEY`. Model IDs
+/// `OpenRouter` Responses API endpoint, and reads its key only from `OPENROUTER_API_KEY`. The
+/// `chat_completions` provider speaks the Chat Completions wire format to any compatible server:
+/// `preset` (`ollama`, `lmstudio`, `openrouter`, `groq`, `deepseek`, `together`, `gemini`) fills
+/// `endpoint` and `api_key_env`, which name the base URL and the environment variable holding the
+/// key (none for local servers). Model IDs
 /// may use `OpenRouter`'s namespaced form such as `nvidia/model-name:free`. OAuth modes are
 /// provider-specific and require a Hull-managed Keychain profile bound to the route. API keys
 /// remain in the provider's credential source, not in this file. A missing
@@ -324,6 +328,22 @@ fn load_host_provider_routes_with_sources(
                         stream_idle_timeout,
                     )),
                 ),
+                (ProviderKind::ChatCompletions, RouteAuth::ApiKey) => (
+                    entry
+                        .api_key_env
+                        .is_some()
+                        .then(|| CredentialRef::from(entry.provider_id.as_str())),
+                    Arc::new(ChatCompletionsAdapter::new(
+                        provider_id.clone(),
+                        entry.endpoint.clone(),
+                        entry.api_key_env.clone().map(|variable| {
+                            Arc::new(EnvCredentialSource::named(variable))
+                                as Arc<dyn CredentialSource>
+                        }),
+                        connect_timeout,
+                        stream_idle_timeout,
+                    )),
+                ),
                 (ProviderKind::Openai, RouteAuth::OpenaiSiwc) => {
                     let credential =
                         auth::route_credential_reference(data_dir, AuthProvider::OpenAi, &entry.id)
@@ -411,6 +431,7 @@ fn load_host_provider_routes_with_sources(
                 ProviderKind::Openai => "OpenAI",
                 ProviderKind::Anthropic => "Anthropic",
                 ProviderKind::Openrouter => "OpenRouter",
+                ProviderKind::ChatCompletions => "OpenAI-compatible",
             },
             oauth_provider,
             has_credential_metadata,

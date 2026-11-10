@@ -367,12 +367,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: store `peer: Peer<RoleClient>` for calls and keep the Mutex only for close. Snapshot the catalog revision under the RwLock so StaleCatalog still holds. Key on `{ project, server, config_revision }`. Use one `interrupted()` check before and after the broker. Add a small ClientHandler that sets a dirty flag on list_changed, and map images to a placeholder. Write one `connect_mcp_servers` that returns `McpSetupError{server, cause}` and logs close errors. Net about -150 LOC.
 - Depends on: P2-06.
 
-**P2-35 OpenAI-compatible Chat Completions adapter**, high, fix, M
-- Merges: PRV-10, ARCH-11.
-- Evidence: only Anthropic Messages and OpenAI Responses adapters exist, and nothing in the repo calls `chat/completions`. OpenRouter is accepted only through Responses (`route_config.rs:207-224`). GOAL.md:28 asks for a provider set like jcode's.
-- How: add one `adapters/chat_completions.rs` (about 450-600 LOC) that reuses `shared.rs`, with a configurable base_url and key reference. Ship Ollama, LM Studio, OpenRouter, Groq, DeepSeek, Together and Gemini-OpenAI as config presets.
-- Depends on: none.
-
 #### 2c. Tests
 
 **P2-36 One scripted fake provider**, high, rewrite, M
@@ -654,7 +648,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - [ ] Inbox answer routes back. Away mode answers, logs its reasoning and shows the briefing.
 - [ ] A routine wakes a dormant seat, and the result lands in the inbox or briefing (P2-11).
 - [ ] Per-seat and per-mission cost and cache hit rate are visible for the default models (P2-21).
-- [ ] Fallback works across at least two vendors plus one OpenAI-compatible route (P2-35).
 - [ ] `hull -p` pipe mode works headless. Voice dictation works with the `voice` feature on (P2-32).
 - [ ] The manual pre-release `smoke.sh` passes against a real model (P4-03).
 
