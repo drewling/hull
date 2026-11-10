@@ -26,6 +26,9 @@ use std::{
 };
 use thiserror::Error;
 
+/// Shown to the user when Claude Code has no login to import.
+pub const NO_CLAUDE_CODE_LOGIN_MESSAGE: &str =
+    "No Claude Code login found on this Mac. Sign in with the claude command first.";
 const AUTH_FILE: &str = "provider-auth.json";
 const AUTH_FILE_VERSION: u32 = 1;
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -192,7 +195,7 @@ pub enum AuthError {
     Provider,
     #[error("provider sign-in was cancelled")]
     SignInCancelled,
-    #[error("no Claude Code login found; sign in with the claude command first")]
+    #[error("{}", NO_CLAUDE_CODE_LOGIN_MESSAGE)]
     NoClaudeCodeLogin,
     #[error("could not confirm provider sign-out; the route remains saved for retry")]
     LogoutIncomplete,
@@ -557,9 +560,6 @@ pub async fn login(
         credential_snapshot_async(data_dir, provider, route_profile).await?;
     let credential = match provider {
         AuthProvider::OpenAi => {
-            if import_claude_code {
-                return Err(AuthError::Usage);
-            }
             let sessions = Arc::new(
                 OpenAiSiwcSessionManager::new_with_lock_root(data_dir.join("oauth-refresh-locks"))
                     .map_err(|_| AuthError::Provider)?,

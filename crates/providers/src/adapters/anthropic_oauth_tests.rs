@@ -261,7 +261,7 @@ async fn complete_sign_in_rejects_a_response_without_inference_scope() {
 }
 
 #[tokio::test]
-async fn claude_code_login_file_is_copied_into_hull_store() {
+async fn claude_code_login_imports_wrapped_and_bare_shapes() {
     let directory = tempfile::tempdir().unwrap();
     let file = directory.path().join(".credentials.json");
     std::fs::write(
@@ -269,24 +269,20 @@ async fn claude_code_login_file_is_copied_into_hull_store() {
         r#"{"claudeAiOauth":{"accessToken":"claude-code-access-test","refreshToken":"claude-code-refresh-test","expiresAt":4102444800000,"scopes":["user:inference","user:profile"]}}"#,
     )
     .unwrap();
-    let store = Arc::new(MemoryStore::default());
-    let sessions = manager(Arc::clone(&store), Url::parse(TOKEN_URL).unwrap());
-    let reference = CredentialRef::from("anthropic-claude-code-import");
-    sessions
-        .save_claude_code_login(&reference, &std::fs::read(&file).unwrap())
-        .await
-        .unwrap();
-    let saved = store.load(&reference).unwrap().unwrap();
-    assert_eq!(saved.access_token, "claude-code-access-test");
-    assert_eq!(saved.refresh_token, "claude-code-refresh-test");
-    assert_eq!(saved.expires_at, 4_102_444_800);
-    let no_inference = br#"{"claudeAiOauth":{"accessToken":"a","refreshToken":"r","expiresAt":1,"scopes":["user:profile"]}}"#;
-    assert!(matches!(
-        sessions
-            .save_claude_code_login(&reference, no_inference)
-            .await,
-        Err(AnthropicOAuthError::NoClaudeCodeLogin)
-    ));
+    let wrapped = parse_claude_code_credentials(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(wrapped.access_token, "claude-code-access-test");
+    assert_eq!(wrapped.refresh_token, "claude-code-refresh-test");
+    assert_eq!(wrapped.expires_at, 4_102_444_800);
+
+    let bare = br#"{"accessToken":"a","refreshToken":"r","expiresAt":"2100-01-01T00:00:00Z","scopes":"user:profile user:inference"}"#;
+    let bare = parse_claude_code_credentials(bare).unwrap();
+    assert_eq!(bare.expires_at, 4_102_444_800);
+    assert!(bare.scopes.iter().any(|scope| scope == "user:inference"));
+    let no_scopes = br#"{"accessToken":"a","refreshToken":"r","expiresAt":1000}"#;
+    assert!(parse_claude_code_credentials(no_scopes).is_some());
+    let no_inference =
+        br#"{"accessToken":"a","refreshToken":"r","expiresAt":1000,"scopes":["user:profile"]}"#;
+    assert!(parse_claude_code_credentials(no_inference).is_none());
 }
 
 #[tokio::test]

@@ -500,27 +500,10 @@ impl AnthropicOAuthSessionManager {
         &self,
         reference: &CredentialRef,
     ) -> Result<(), AnthropicOAuthError> {
-        let json = tokio::task::spawn_blocking(read_claude_code_credentials)
+        let tokens = tokio::task::spawn_blocking(read_claude_code_login)
             .await
             .map_err(AnthropicOAuthError::with_source)?
             .ok_or(AnthropicOAuthError::NoClaudeCodeLogin)?;
-        self.save_claude_code_login(reference, &json).await
-    }
-
-    async fn save_claude_code_login(
-        &self,
-        reference: &CredentialRef,
-        json: &[u8],
-    ) -> Result<(), AnthropicOAuthError> {
-        let credentials: ClaudeCodeCredentials =
-            serde_json::from_slice(json).map_err(|_| AnthropicOAuthError::NoClaudeCodeLogin)?;
-        let tokens = StoredTokens {
-            access_token: credentials.oauth.access_token,
-            refresh_token: credentials.oauth.refresh_token,
-            expires_at: credentials.oauth.expires_at_milliseconds / 1000,
-            scopes: credentials.oauth.scopes,
-        };
-        validate_tokens(&tokens).map_err(|_| AnthropicOAuthError::NoClaudeCodeLogin)?;
         let guard = Arc::clone(&profile_lock(reference)).lock_owned().await;
         self.save_locked(reference, tokens, guard).await
     }
@@ -688,28 +671,11 @@ fn random_value(bytes: usize) -> Result<String, AnthropicOAuthError> {
     Ok(URL_SAFE_NO_PAD.encode(value))
 }
 
-#[derive(Deserialize)]
-struct ClaudeCodeCredentials {
-    #[serde(rename = "claudeAiOauth")]
-    oauth: ClaudeCodeOAuth,
-}
-
-#[derive(Deserialize)]
-struct ClaudeCodeOAuth {
-    #[serde(rename = "accessToken")]
-    access_token: String,
-    #[serde(rename = "refreshToken")]
-    refresh_token: String,
-    #[serde(rename = "expiresAt")]
-    expires_at_milliseconds: u64,
-    #[serde(default)]
-    scopes: Vec<String>,
-}
-
-/// Claude Code keeps its login in the macOS Keychain, or in `~/.claude/.credentials.json`.
-fn read_claude_code_credentials() -> Option<Vec<u8>> {
+/// Reads Claude Code's login from the macOS Keychain, else `~/.claude/.credentials.json`. A
+/// Keychain value that does not parse falls through to the file.
+fn read_claude_code_login() -> Option<StoredTokens> {
     #[cfg(target_os = "macos")]
-    if let Some(output) = std::process::Command::new("security")
+    if let Some(tokens) = std::process::Command::new("security")
         .args([
             "find-generic-password",
             "-s",
@@ -719,11 +685,48 @@ fn read_claude_code_credentials() -> Option<Vec<u8>> {
         .output()
         .ok()
         .filter(|output| output.status.success())
+        .and_then(|output| parse_claude_code_credentials(&output.stdout))
     {
-        return Some(output.stdout);
+        return Some(tokens);
     }
     let home = std::env::var_os("HOME")?;
-    std::fs::read(PathBuf::from(home).join(".claude/.credentials.json")).ok()
+    let file = std::fs::read(PathBuf::from(home).join(".claude/.credentials.json")).ok()?;
+    parse_claude_code_credentials(&file)
+}
+
+/// Accepts the wrapped `{"claudeAiOauth": {...}}` form and the bare form the Keychain stores.
+/// `expiresAt` is milliseconds or an RFC 3339 string; missing scopes are accepted as inference.
+fn parse_claude_code_credentials(json: &[u8]) -> Option<StoredTokens> {
+    let value: serde_json::Value = serde_json::from_slice(json).ok()?;
+    let oauth = value.get("claudeAiOauth").unwrap_or(&value);
+    let text = |key: &str| oauth.get(key)?.as_str().map(str::to_owned);
+    let expires_at = match oauth.get("expiresAt")? {
+        serde_json::Value::Number(milliseconds) => milliseconds.as_u64()? / 1000,
+        serde_json::Value::String(timestamp) => u64::try_from(
+            chrono::DateTime::parse_from_rfc3339(timestamp)
+                .ok()?
+                .timestamp(),
+        )
+        .ok()?,
+        _ => return None,
+    };
+    let scopes = match oauth.get("scopes") {
+        None | Some(serde_json::Value::Null) => vec!["user:inference".to_owned()],
+        Some(serde_json::Value::String(scopes)) => parse_scope_tokens(scopes),
+        Some(serde_json::Value::Array(scopes)) => scopes
+            .iter()
+            .filter_map(|scope| scope.as_str().map(str::to_owned))
+            .collect(),
+        Some(_) => return None,
+    };
+    let tokens = StoredTokens {
+        access_token: text("accessToken")?,
+        refresh_token: text("refreshToken")?,
+        expires_at,
+        scopes,
+    };
+    validate_tokens(&tokens).ok()?;
+    Some(tokens)
 }
 
 fn validate_tokens(tokens: &StoredTokens) -> Result<(), AnthropicOAuthError> {

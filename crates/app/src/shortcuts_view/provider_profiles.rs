@@ -858,7 +858,7 @@ fn sign_in_error_completion(error: &ProviderConnectionError) -> ActionCompletion
                 AuthError::Browser | AuthError::BrowserWorker(_),
             ) => "Hull couldn't open the system browser. Try again.",
             ProviderConnectionError::Authentication(AuthError::NoClaudeCodeLogin) => {
-                "No Claude Code login found on this Mac. Sign in with the claude command first."
+                hull_runtime::auth::NO_CLAUDE_CODE_LOGIN_MESSAGE
             }
             ProviderConnectionError::Authentication(AuthError::Provider) => {
                 "Provider sign-in couldn't be completed. Check your provider account and try again."

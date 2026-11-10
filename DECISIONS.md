@@ -13,7 +13,7 @@ Live calls that still shape the build. Older history is in git. Add new entries 
 
 ## Providers and auth
 
-- **2026-11-10 Claude auth (Tayo, replaces 2026-11-09).** Claude by API key, Console credits, or the user's Claude subscription through Hull's own OAuth (or an imported Claude Code login, with consent). The subscription request shape follows jcode: Claude Code's billing marker as the first system block and the oauth beta, no identity sentence. OpenAI keeps Sign in with ChatGPT.
+- **2026-11-10 Claude auth (Tayo, replaces 2026-11-09).** Claude by API key, Console credits, or the user's Claude subscription through Hull's own OAuth (or an imported Claude Code login, with consent). The subscription request shape follows jcode: Claude Code's billing marker as the first system block and the oauth and feature betas, no identity sentence. OpenAI keeps Sign in with ChatGPT.
 - **2026-10-22 One working provider is enough** to keep moving. OpenAI is proven live.
 
 ## Runtime and store
