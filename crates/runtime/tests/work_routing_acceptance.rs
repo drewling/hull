@@ -561,7 +561,6 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
         state: DecisionState::Open,
         urgency: DecisionUrgency::Normal,
         blocked: BlockedWorkContext {
-            count: 0,
             items: Vec::new(),
             summary: String::new(),
         },
@@ -572,14 +571,12 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
             response: DecisionResponseKind::ResolveBlock,
             label: "Continue with the reviewed answer".into(),
             constraints: Vec::new(),
-            action: None,
         }],
         evidence: Vec::new(),
         proposal: None,
         review_links: Vec::new(),
     };
     request.blocked = BlockedWorkContext {
-        count: 1,
         items: vec![BlockedWorkItem {
             task: Some(requester_task),
             obligation: Some(requester_obligation),

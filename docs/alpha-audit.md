@@ -193,12 +193,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: delete it and the SeatLifecycleState revision CAS. Derive "dormant" when a seat has no active run and `last_activity` is older than a configurable `idle_after`. Waking is just delivering a message. Keep the CLI idle exit as a tokio timer. Add the idle setting in P3-15.
 - Depends on: none.
 
-**P1-05 Speculative domain variants, tzdata pinning, duplicate counters and dead branches**, medium, delete, S
-- Merges: CORE-01, CORE-02, CORE-04, STORE-M5.
-- Evidence: `decision.rs:113-118` has three constraints never constructed. PinnedAction is test-only. `BlockedWorkContext.count` duplicates `len()`. `DecisionValue::Count` and `Scope` are only matched (`briefing/projection.rs:263-268`, `presentation.rs:10-11`). `IANA_TZDATA_REVISION` has 18 references even though jiff bundles tzdb. Five hand-rolled revision types and macros exist (Generation, AwayPolicyRevision, DraftRevision, `checked_counter!`, `positive_revision!`, `voice_id!`), and RigId is unused. `tool_activity.rs:53-56` compares a value to itself. `execution.rs:378,590` discards a result. Two StoreError variants are never constructed.
-- How: delete them, keeping zone validation and DST gap and fold handling. Add one `revision!` macro next to `opaque_id!`. Add a fixture test that no stored Count or Scope payloads exist. About -400 LOC.
-- Depends on: none.
-
 **P1-06 Delete dead capability negotiation**, medium, delete, M
 - Merges: PRV-07.
 - Evidence: both adapters return `[Streaming, ToolCalls]` unconditionally (`anthropic.rs:160-164`, `openai.rs:161-165`), as does the only route builder (`provider_routes.rs:385-386`). The runtime checks this in `wake_runtime.rs:549-572`, `host_conversation.rs:194-207` and `manual_compaction.rs:242`, and those checks can never fail. There are 155 `Capability::` references in fixtures.
@@ -425,7 +419,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: CORE-05, CORE-06, ARCH-17.
 - Evidence: HostRunContext has a hand-written Serialize and Deserialize (`context.rs:62,79`). `ViewAvailability<T>` has 4 states with 121 uses. chrono is a dependency of all 7 crates, and jiff of core, runtime and app.
 - How: one RunContext with a tagged `RunTarget`. Replace ViewAvailability with Option or Result once P2-06 removes "Unknown". Change Timestamp to `jiff::Timestamp` and remove chrono one crate at a time, checking with cargo-tree.
-- Depends on: P2-06, P1-05.
+- Depends on: P2-06.
 
 **P2-34 MCP: concurrent calls, a small session key, simpler checks, catalog freshness, one connect helper**, high, fix, S
 - Merges: MCP-02, MCP-03, MCP-04, MCP-05, RT-19.

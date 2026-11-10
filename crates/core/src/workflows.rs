@@ -2,58 +2,8 @@ pub use crate::ids::{DecisionId, DecisionOptionId, OccurrenceId, RoutineId};
 
 use serde::{Deserialize, Serialize};
 
-macro_rules! positive_revision {
-    ($name:ident) => {
-        #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
-        #[serde(transparent)]
-        pub struct $name(std::num::NonZeroU64);
-
-        impl $name {
-            pub const FIRST: Self = Self(std::num::NonZeroU64::MIN);
-
-            /// Creates a revision from a positive integer.
-            ///
-            /// # Errors
-            ///
-            /// Returns [`InvalidWorkflowRevision`] when `value` is zero.
-            pub fn new(value: u64) -> Result<Self, InvalidWorkflowRevision> {
-                std::num::NonZeroU64::new(value)
-                    .map(Self)
-                    .ok_or(InvalidWorkflowRevision)
-            }
-
-            #[must_use]
-            pub const fn get(self) -> u64 {
-                self.0.get()
-            }
-
-            #[must_use]
-            pub fn next(self) -> Option<Self> {
-                self.get()
-                    .checked_add(1)
-                    .and_then(std::num::NonZeroU64::new)
-                    .map(Self)
-            }
-        }
-
-        impl<'de> Deserialize<'de> for $name {
-            fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-            where
-                D: serde::Deserializer<'de>,
-            {
-                let value = u64::deserialize(deserializer)?;
-                Self::new(value).map_err(serde::de::Error::custom)
-            }
-        }
-    };
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("workflow revision must be greater than zero")]
-pub struct InvalidWorkflowRevision;
-
-positive_revision!(DecisionRevision);
-positive_revision!(RoutineRevision);
+crate::ids::revision!(DecisionRevision);
+crate::ids::revision!(RoutineRevision);
 
 pub mod decision;
 pub mod occurrence;
@@ -65,7 +15,7 @@ pub use decision::{
     AnswerOrigin, BlockedWorkContext, BlockedWorkItem, DecisionAnswer, DecisionConstraint,
     DecisionError, DecisionHopState, DecisionOption, DecisionOrigin, DecisionQuestionKind,
     DecisionRequest, DecisionResponseKind, DecisionResponsePayload, DecisionRouteHop,
-    DecisionState, DecisionUrgency, DecisionValue, PinnedAction, PinnedProposal, ReviewLink,
+    DecisionState, DecisionUrgency, DecisionValue, PinnedProposal, ReviewLink,
 };
 pub use occurrence::{
     HoldReason, NominalRange, NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition,
@@ -73,8 +23,8 @@ pub use occurrence::{
     OccurrenceResolutionError, OccurrenceTiming, SkipReason,
 };
 pub use routine::{
-    IANA_TZDATA_REVISION, MissedRunPolicy, NextDue, PausedRange, PinnedRoutineWork, Recurrence,
-    RoutineDefinition, RoutineError, ValidatedZone,
+    MissedRunPolicy, NextDue, PausedRange, PinnedRoutineWork, Recurrence, RoutineDefinition,
+    RoutineError, ValidatedZone,
 };
 pub use work_execution::{WorkExecutionInputPin, WorkExecutionInputV1};
 pub use work_handoff::{

@@ -371,7 +371,6 @@ fn build_decision_request(
             response: DecisionResponseKind::Choose,
             label,
             constraints: Vec::new(),
-            action: None,
         });
     }
 
@@ -395,7 +394,6 @@ fn build_decision_request(
         state: DecisionState::Open,
         urgency: DecisionUrgency::Normal,
         blocked: BlockedWorkContext {
-            count: 0,
             items: Vec::new(),
             summary: String::new(),
         },

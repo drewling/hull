@@ -216,7 +216,6 @@ fn resolve_block_requires_nonempty_editor_text_before_it_can_be_submitted() {
         id: DecisionOptionId::new(),
         response: DecisionResponseKind::ResolveBlock,
         label: "Resolve with an explanation".into(),
-        action: None,
         constraints: vec![],
     };
 
