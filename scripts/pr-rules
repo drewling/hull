@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# PR rules. Env: PR_BODY, LABELS (comma-separated). Arg: base ref (e.g. origin/staging).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+base=${1:?base ref}; fail=0
+diff=$(git diff -U0 "$base"...HEAD -- crates ':(glob,exclude)crates/**/tests/**' ':(glob,exclude)crates/**/tests.rs')
+added=$(grep -E '^\+[^+]' <<<"$diff" || true)
+added_lines=$(grep -c . <<<"$added" || true)
+removed_lines=$(grep -cE '^-[^-]' <<<"$diff" || true)
+has_label() { [[ ",${LABELS:-}," == *",$1,"* ]]; }
+
+# 1. New machinery needs a GOAL item and an observed failure.
+machinery=$(grep -E 'CREATE TABLE|DomainEvent::|broadcast::channel|Semaphore::new|Notify::new|AtomicU64|RwLock<HashMap|expected_revision|CommandId::new|SourceRevision|backoff|const MAX_|_(generation|epoch): u64|enum \w+(State|Phase|Stage|Disposition)\b' <<<"$added" || true)
+if [ -n "$machinery" ] && ! { grep -qE 'GOAL(-V2)? ?[0-9]+' <<<"${PR_BODY:-}" \
+      && grep -qiE 'Observed failure: *(https?://|#[0-9]+)' <<<"${PR_BODY:-}"; }; then
+  echo "FAIL this PR adds machinery. Add 'GOAL <n>' and 'Observed failure: <issue or log link>' to the body, or delete it:"
+  head -20 <<<"$machinery"; fail=1
+fi
+# 2. Size: deletion has no cap; net growth over 400 production lines needs the owner.
+net=$((added_lines - removed_lines))
+if [ "$net" -gt 400 ] && ! has_label large-change; then
+  echo "FAIL net +$net production lines. Split it, delete more, or ask the owner for large-change."; fail=1
+fi
+# 3. Every PR says what it deleted.
+grep -qE '^## Deleted' <<<"${PR_BODY:-}" || { echo "FAIL PR body needs a '## Deleted' section"; fail=1; }
+exit "$fail"
