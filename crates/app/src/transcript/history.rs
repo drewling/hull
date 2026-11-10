@@ -2,9 +2,7 @@ use super::*;
 
 impl TranscriptView {
     pub(super) fn load_history(&mut self, cx: &mut Context<Self>) {
-        if !self.history_lookup_allowed
-            || self.history_load_state == TranscriptHistoryLoadState::Loading
-        {
+        if self.history_load_state == TranscriptHistoryLoadState::Loading {
             return;
         }
         let target = self.target;
@@ -13,7 +11,7 @@ impl TranscriptView {
         self.history_load_state = TranscriptHistoryLoadState::Loading;
         self.error = None;
         self.load_task = Some(cx.spawn(async move |this, cx| {
-            let result = data.load_seat_transcript_runs(target.seat).await;
+            let result = data.load_seat_transcript_runs(target).await;
             let _ = this.update(cx, |this, cx| {
                 if this.target != target || this.request_generation != request_generation {
                     return;
@@ -333,8 +331,7 @@ impl TranscriptView {
     }
 
     pub(super) fn request_older_run(&mut self, cx: &mut Context<Self>) {
-        if !self.history_lookup_allowed
-            || self.history_load_state != TranscriptHistoryLoadState::Loaded
+        if self.history_load_state != TranscriptHistoryLoadState::Loaded
             || matches!(self.older_run_load_state, OlderRunLoadState::Loading(_))
             || self.next_older_run_index >= self.run_descriptors.len()
         {
@@ -384,9 +381,7 @@ impl TranscriptView {
         let data = self.data.clone();
         self.error = None;
         self.load_task = Some(cx.spawn(async move |this, cx| {
-            let result = data
-                .load_transcript_content_page(target.seat, run, cursor)
-                .await;
+            let result = data.load_transcript_content_page(target, run, cursor).await;
             let _ = this.update(cx, |this, cx| {
                 if this.target != target || this.request_generation != request_generation {
                     return;
@@ -551,9 +546,7 @@ impl TranscriptView {
         page: TranscriptContentPage,
         cx: &mut Context<Self>,
     ) -> bool {
-        let project =
-            (self.target.seat != hull_core::SeatId::HULL_LEAD).then_some(self.target.project);
-        if page.project != project
+        if page.project != self.target.project
             || page.run != requested_run
             || !self
                 .loaded_runs

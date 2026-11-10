@@ -1,7 +1,6 @@
 use super::{RunId, SeatViewTarget, ToolActivityPhase, ToolActivitySnapshot, TranscriptView};
-use crate::runtime_data::RuntimeProjectData;
-use hull_core::{AttemptId, CommandId, ProjectId, SeatId};
-use hull_runtime::{Runtime, RuntimeCommand, Store};
+use crate::runtime_data::RuntimeHost;
+use hull_core::{AttemptId, SeatId};
 
 #[gpui::test]
 #[allow(
@@ -12,53 +11,14 @@ fn activity_consumer_clears_terminal_unknown_and_mismatched_work(cx: &mut gpui::
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     let scratch = tempfile::tempdir().expect("scratch directory");
-    let runtime = Runtime::new(
-        Store::open(scratch.path().join("activity.sqlite")).expect("scratch store"),
-        scratch.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .expect("runtime without providers");
-    let executor = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .expect("executor");
-    let project = ProjectId::new();
-    let seat_id = SeatId::new();
-    for command in [
-        RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
-            project,
-            name: "Activity".into(),
-            root: scratch.path().to_owned(),
-        },
-        RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
-            project,
-            seat: seat_id,
-            name: "Builder".into(),
-            role: "implementer".into(),
-        },
-    ] {
-        executor
-            .block_on(runtime.submit(command))
-            .expect("fixture command");
-    }
-    let seat = executor
-        .block_on(runtime.seat_view_snapshot(project, 10))
-        .expect("seat snapshot")
-        .seats
-        .into_iter()
-        .next()
-        .expect("seat");
-    let data =
-        RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Activity");
+    let host = RuntimeHost::start_at(scratch.path().to_owned()).expect("host runtime");
+    let data = host.data();
     let target = SeatViewTarget {
-        project,
-        seat: seat_id,
+        project: None,
+        seat: SeatId::HULL_LEAD,
     };
     let (view, window) =
-        cx.add_window_view(move |window, cx| TranscriptView::new(data, target, seat, window, cx));
+        cx.add_window_view(move |_, cx| TranscriptView::new(data, target, "Hull".into(), cx));
     let run = RunId::new();
     let attempt = AttemptId::FIRST;
     window.update(|_, cx| {

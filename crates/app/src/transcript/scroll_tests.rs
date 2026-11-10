@@ -7,12 +7,10 @@ use super::{
     CompactionDivider, LoadedTranscriptRun, OlderRunLoadState, TranscriptHistoryLoadState,
     TranscriptPageLoadState, TranscriptRow, TranscriptRowKind, TranscriptView, compaction_divider,
 };
-use crate::{runtime_data::RuntimeProjectData, seat_view::SeatViewTarget};
+use crate::{runtime_data::RuntimeHost, seat_view::SeatViewTarget};
 use gpui::px;
-use hull_core::{
-    CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, SeatId, TaskId,
-};
-use hull_runtime::{Runtime, RuntimeCommand, SeatTranscriptRun, Store, TranscriptMessageBlock};
+use hull_core::{ContentBlock, Message, MessageId, Role, RunId, SeatId, TaskId};
+use hull_runtime::{SeatTranscriptRun, TranscriptMessageBlock};
 
 fn seed_loaded_transcript(
     view: &mut TranscriptView,
@@ -22,7 +20,6 @@ fn seed_loaded_transcript(
 ) {
     view.error = None;
     view.run = Some(current_run);
-    view.history_lookup_allowed = true;
     view.history_load_state = TranscriptHistoryLoadState::Loaded;
     view.run_descriptors = vec![
         SeatTranscriptRun {
@@ -310,50 +307,19 @@ fn successive_compactions_in_one_run_say_again_but_a_new_run_starts_over() {
 fn older_run_scroll_defers_list_splice(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(crate::theme::init_test_app);
     let directory = tempfile::tempdir().unwrap();
-    let project = ProjectId::new();
-    let seat_id = SeatId::new();
-    let store = Store::open(directory.path().join("scroll.sqlite")).unwrap();
-    let runtime = Runtime::new(store, directory.path().join("artifacts"), vec![], vec![]).unwrap();
-    let executor = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    executor
-        .block_on(runtime.submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
-            project,
-            name: "Scroll test".into(),
-            root: std::env::temp_dir(),
-        }))
-        .unwrap();
-    executor
-        .block_on(runtime.submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
-            project,
-            seat: seat_id,
-            name: "Builder".into(),
-            role: "implementer".into(),
-        }))
-        .unwrap();
-    let seat = executor
-        .block_on(runtime.seat_view_snapshot(project, 10))
-        .unwrap()
-        .seats
-        .into_iter()
-        .next()
-        .unwrap();
-    let data =
-        RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Scroll test");
-    // Keep the constructor from starting a history request. Enable only synthetic loaded history.
+    let host = RuntimeHost::start_at(directory.path().to_owned()).unwrap();
+    let data = host.data();
     let target = SeatViewTarget {
-        project: ProjectId::new(),
-        seat: seat_id,
+        project: None,
+        seat: SeatId::HULL_LEAD,
     };
     let current_run = RunId::new();
     let older_run = RunId::new();
     let task = TaskId::new();
-    let (view, window) = test_cx.add_window_view(move |window, cx| {
-        let mut view = TranscriptView::new(data, target, seat, window, cx);
+    let (view, window) = test_cx.add_window_view(move |_, cx| {
+        let mut view = TranscriptView::new(data, target, "Hull".into(), cx);
+        view.request_generation += 1;
+        view.load_task = None;
         seed_loaded_transcript(&mut view, current_run, older_run, task);
         view
     });

@@ -182,12 +182,11 @@ impl TranscriptView {
                 .justify_center()
                 .gap_2()
                 .text_color(theme.text_muted)
-                .child(self.error.unwrap_or(if self.history_lookup_allowed {
-                    "No completed run is available for this seat."
-                } else {
-                    "No transcript is available because this seat has no current run."
-                }));
-            if self.error.is_some() && self.history_lookup_allowed {
+                .child(
+                    self.error
+                        .unwrap_or("No completed run is available for this seat."),
+                );
+            if self.error.is_some() {
                 failed = failed.child(
                     Button::new("transcript-history-retry")
                         .label("Retry")

@@ -2,9 +2,9 @@ use super::{
     TranscriptCopyTarget, TranscriptMessageBlock, TranscriptMessageKey, TranscriptRow,
     TranscriptRowKind, TranscriptView,
 };
-use crate::{runtime_data::RuntimeProjectData, seat_view::SeatViewTarget};
-use hull_core::{CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, SeatId};
-use hull_runtime::{Runtime, RuntimeCommand, Store};
+use crate::{runtime_data::RuntimeHost, seat_view::SeatViewTarget};
+use hull_core::{ContentBlock, Message, MessageId, Role, RunId, SeatId};
+
 use std::time::Duration;
 
 #[gpui::test]
@@ -15,51 +15,20 @@ use std::time::Duration;
 fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(crate::theme::init_test_app);
     let directory = tempfile::tempdir().unwrap();
-    let project = ProjectId::new();
-    let seat_id = SeatId::new();
-    let store = Store::open(directory.path().join("copy.sqlite")).unwrap();
-    let runtime = Runtime::new(store, directory.path().join("artifacts"), vec![], vec![]).unwrap();
-    let executor = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    executor
-        .block_on(runtime.submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
-            project,
-            name: "Copy test".into(),
-            root: std::env::temp_dir(),
-        }))
-        .unwrap();
-    executor
-        .block_on(runtime.submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
-            project,
-            seat: seat_id,
-            name: "Builder".into(),
-            role: "implementer".into(),
-        }))
-        .unwrap();
-    let seat = executor
-        .block_on(runtime.seat_view_snapshot(project, 10))
-        .unwrap()
-        .seats
-        .into_iter()
-        .next()
-        .unwrap();
-    let data =
-        RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Copy test");
-    // A mismatched target prevents unrelated asynchronous transcript loads in this UI fixture.
+    let host = RuntimeHost::start_at(directory.path().to_owned()).unwrap();
+    let data = host.data();
     let target = SeatViewTarget {
-        project: ProjectId::new(),
-        seat: seat_id,
+        project: None,
+        seat: SeatId::HULL_LEAD,
     };
     let body = "Before\n```rust\nlet value = 42;\n```\nAfter";
     let clock = test_cx.executor();
     let run = RunId::new();
     let key = TranscriptMessageKey::Block { run, sequence: 1 };
-    let (view, window) = test_cx.add_window_view(move |window, cx| {
-        let mut view = TranscriptView::new(data, target, seat, window, cx);
+    let (view, window) = test_cx.add_window_view(move |_, cx| {
+        let mut view = TranscriptView::new(data, target, "Hull".into(), cx);
+        view.request_generation += 1;
+        view.load_task = None;
         view.error = None;
         view.run = Some(run);
         view.rows = vec![TranscriptRow {

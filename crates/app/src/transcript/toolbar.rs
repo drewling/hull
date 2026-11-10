@@ -126,15 +126,13 @@ impl TranscriptView {
                     .text_color(theme.status_error)
                     .child(error),
             );
-            if self.run.is_some() || self.history_lookup_allowed {
-                toolbar = toolbar.child(
-                    Button::new("transcript-retry-page")
-                        .label("Retry")
-                        .small()
-                        .ghost()
-                        .on_click(cx.listener(|this, _, _, cx| this.retry_load(cx))),
-                );
-            }
+            toolbar = toolbar.child(
+                Button::new("transcript-retry-page")
+                    .label("Retry")
+                    .small()
+                    .ghost()
+                    .on_click(cx.listener(|this, _, _, cx| this.retry_load(cx))),
+            );
         }
         toolbar
     }
