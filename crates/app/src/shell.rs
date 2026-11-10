@@ -80,7 +80,6 @@ mod palette_rendering;
 mod palette_rows;
 mod project_active_work_rendering;
 mod project_events;
-mod project_home_age;
 mod project_home_rendering;
 mod project_lead_recovery;
 mod project_list_events;
