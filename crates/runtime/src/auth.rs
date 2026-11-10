@@ -5,7 +5,10 @@
 
 use hull_providers::{
     CredentialRef,
-    adapters::{AnthropicOAuthSessionManager, OpenAiSiwcSessionManager, RevocationOutcome},
+    adapters::{
+        AnthropicOAuthError, AnthropicOAuthSessionManager, OpenAiSiwcSessionManager,
+        RevocationOutcome,
+    },
 };
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -109,6 +112,7 @@ pub enum AuthCommand {
     Login {
         provider: AuthProvider,
         route: Option<String>,
+        import_claude_code: bool,
     },
     Status {
         check: bool,
@@ -137,10 +141,29 @@ pub fn parse_args(args: &[String]) -> Result<AuthCommand, AuthError> {
         ["auth", "login", provider] => Ok(AuthCommand::Login {
             provider: AuthProvider::parse(provider)?,
             route: None,
+            import_claude_code: false,
         }),
         ["auth", "login", provider, "--route", route] => Ok(AuthCommand::Login {
             provider: AuthProvider::parse(provider)?,
             route: Some((*route).to_owned()),
+            import_claude_code: false,
+        }),
+        ["auth", "login", "anthropic", "--import-claude-code"] => Ok(AuthCommand::Login {
+            provider: AuthProvider::Anthropic,
+            route: None,
+            import_claude_code: true,
+        }),
+        [
+            "auth",
+            "login",
+            "anthropic",
+            "--import-claude-code",
+            "--route",
+            route,
+        ] => Ok(AuthCommand::Login {
+            provider: AuthProvider::Anthropic,
+            route: Some((*route).to_owned()),
+            import_claude_code: true,
         }),
         ["auth", "logout"] => Err(AuthError::MissingProvider { command: "logout" }),
         ["auth", "logout", provider] => Ok(AuthCommand::Logout {
@@ -158,7 +181,7 @@ pub fn parse_args(args: &[String]) -> Result<AuthCommand, AuthError> {
 #[derive(Debug, Error)]
 pub enum AuthError {
     #[error(
-        "Usage: hull auth login PROVIDER [--route ID] | auth logout PROVIDER [--route ID] | auth status [--check]"
+        "Usage: hull auth login PROVIDER [--route ID] | auth login anthropic --import-claude-code | auth logout PROVIDER [--route ID] | auth status [--check]"
     )]
     Usage,
     #[error("missing provider for `hull auth {command}`; choose `openai` or `anthropic`")]
@@ -169,6 +192,8 @@ pub enum AuthError {
     Provider,
     #[error("provider sign-in was cancelled")]
     SignInCancelled,
+    #[error("no Claude Code login found; sign in with the claude command first")]
+    NoClaudeCodeLogin,
     #[error("could not confirm provider sign-out; the route remains saved for retry")]
     LogoutIncomplete,
     #[error("OpenAI local sign-out completed, but remote revocation could not be confirmed")]
@@ -526,11 +551,15 @@ pub async fn login(
     data_dir: &Path,
     provider: AuthProvider,
     route_profile: &str,
+    import_claude_code: bool,
 ) -> Result<(), AuthError> {
     let (existing, expected_revision) =
         credential_snapshot_async(data_dir, provider, route_profile).await?;
     let credential = match provider {
         AuthProvider::OpenAi => {
+            if import_claude_code {
+                return Err(AuthError::Usage);
+            }
             let sessions = Arc::new(
                 OpenAiSiwcSessionManager::new_with_lock_root(data_dir.join("oauth-refresh-locks"))
                     .map_err(|_| AuthError::Provider)?,
@@ -558,18 +587,28 @@ pub async fn login(
             let reference = existing
                 .clone()
                 .unwrap_or_else(|| CredentialRef::from(route_profile));
-            let attempt = sessions
-                .begin_sign_in(reference.clone())
-                .await
-                .map_err(|_| AuthError::Provider)?;
-            open_browser(attempt.authorization_url().as_str()).await?;
-            sessions.complete_sign_in(attempt).await.map_err(|error| {
-                if error.is_user_cancelled() {
-                    AuthError::SignInCancelled
-                } else {
-                    AuthError::Provider
-                }
-            })?;
+            if import_claude_code {
+                sessions
+                    .import_claude_code_login(&reference)
+                    .await
+                    .map_err(|error| match error {
+                        AnthropicOAuthError::NoClaudeCodeLogin => AuthError::NoClaudeCodeLogin,
+                        _ => AuthError::Provider,
+                    })?;
+            } else {
+                let attempt = sessions
+                    .begin_sign_in(reference.clone())
+                    .await
+                    .map_err(|_| AuthError::Provider)?;
+                open_browser(attempt.authorization_url().as_str()).await?;
+                sessions.complete_sign_in(attempt).await.map_err(|error| {
+                    if error.is_user_cancelled() {
+                        AuthError::SignInCancelled
+                    } else {
+                        AuthError::Provider
+                    }
+                })?;
+            }
             reference
         }
     };

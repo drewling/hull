@@ -306,7 +306,7 @@ impl Runtime {
             .into_iter()
             .find(|profile| profile.route_id == route_id.as_str())
             .ok_or(ProviderConnectionError::ProfileUnavailable)?;
-        auth::login(data_dir, profile.provider, &profile.route_id).await?;
+        auth::login(data_dir, profile.provider, &profile.route_id, false).await?;
 
         match set_default_after_connect(data_dir, &route_id, profile.provider, true) {
             Ok(_) => {}
@@ -366,6 +366,7 @@ impl Runtime {
         &self,
         data_dir: &Path,
         route_id: RouteId,
+        import_claude_code: bool,
     ) -> Result<ProviderReconnectOutcome, ProviderConnectionError> {
         let (profile, before, routes_file_existed) = {
             let _config_lock = lock_provider_routes(data_dir)
@@ -379,7 +380,14 @@ impl Runtime {
             (profile, settings, routes_file_existed)
         };
 
-        match auth::login(data_dir, profile.provider, &profile.route_id).await {
+        match auth::login(
+            data_dir,
+            profile.provider,
+            &profile.route_id,
+            import_claude_code,
+        )
+        .await
+        {
             Ok(()) => {}
             Err(auth::AuthError::CredentialChanged) => {
                 return match self.refresh_host_provider_routes(data_dir) {

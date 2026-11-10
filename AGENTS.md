@@ -62,7 +62,7 @@ choreography are team operations; they live in the OpenRig rig spec, not in this
    Cancel with a `CancellationToken` or by dropping the `Task`; no generation/epoch counters.
 10. GPUI: `render` only reads state; commands are gpui actions with a `key_context`; the theme
     is a global; use the gpui-component widget when one exists.
-11. Never print or commit keys or tokens. Never send another product's identity, prompt or headers.
+11. Never print or commit keys or tokens. Never send another product's identity, prompt or headers, except the Claude subscription request shape in DECISIONS.md.
 12. Keep every safety invariant in `docs/RUST.md#invariants`. Removing one needs the owner.
 
 ## Deletion first

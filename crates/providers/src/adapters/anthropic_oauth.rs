@@ -18,6 +18,8 @@ const AUTHORIZATION_URL: &str = "https://claude.com/cai/oauth/authorize";
 const TOKEN_URL: &str = "https://platform.claude.com/v1/oauth/token";
 pub(super) const API_BASE_URL: &str = "https://api.anthropic.com";
 const OAUTH_SCOPE: &str = "org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload";
+const REFRESH_SCOPE: &str =
+    "user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload";
 const OAUTH_BETA: &str = "oauth-2025-04-20";
 pub(super) const HULL_USER_AGENT: &str = concat!("Hull/", env!("CARGO_PKG_VERSION"));
 const KEYCHAIN_SERVICE: &str = "com.hull.desktop.anthropic-claude-subscription-oauth-v1";
@@ -41,6 +43,9 @@ pub enum AnthropicOAuthError {
     /// The user explicitly declined the provider's OAuth consent screen.
     #[error("Anthropic sign-in was cancelled")]
     UserCancelled,
+    /// Claude Code has no saved login with inference access on this Mac.
+    #[error("No Claude Code login found. Sign in with the claude command first.")]
+    NoClaudeCodeLogin,
     /// An operation failure with its original diagnostic retained as a source.
     #[error("Anthropic sign-in failed")]
     OtherCause(#[source] Arc<dyn StdError + Send + Sync>),
@@ -486,6 +491,40 @@ impl AnthropicOAuthSessionManager {
         self.remove_locked(reference, epoch).await
     }
 
+    /// Copies an existing Claude Code login into Hull's own Keychain entry. Calling this is the
+    /// user's consent; token values are never logged.
+    ///
+    /// # Errors
+    /// Returns `NoClaudeCodeLogin` when nothing importable exists, else a redacted error.
+    pub async fn import_claude_code_login(
+        &self,
+        reference: &CredentialRef,
+    ) -> Result<(), AnthropicOAuthError> {
+        let json = tokio::task::spawn_blocking(read_claude_code_credentials)
+            .await
+            .map_err(AnthropicOAuthError::with_source)?
+            .ok_or(AnthropicOAuthError::NoClaudeCodeLogin)?;
+        self.save_claude_code_login(reference, &json).await
+    }
+
+    async fn save_claude_code_login(
+        &self,
+        reference: &CredentialRef,
+        json: &[u8],
+    ) -> Result<(), AnthropicOAuthError> {
+        let credentials: ClaudeCodeCredentials =
+            serde_json::from_slice(json).map_err(|_| AnthropicOAuthError::NoClaudeCodeLogin)?;
+        let tokens = StoredTokens {
+            access_token: credentials.oauth.access_token,
+            refresh_token: credentials.oauth.refresh_token,
+            expires_at: credentials.oauth.expires_at_milliseconds / 1000,
+            scopes: credentials.oauth.scopes,
+        };
+        validate_tokens(&tokens).map_err(|_| AnthropicOAuthError::NoClaudeCodeLogin)?;
+        let guard = Arc::clone(&profile_lock(reference)).lock_owned().await;
+        self.save_locked(reference, tokens, guard).await
+    }
+
     async fn exchange_code(
         &self,
         code: &str,
@@ -522,6 +561,7 @@ impl AnthropicOAuthSessionManager {
                 "grant_type": "refresh_token",
                 "refresh_token": refresh_token,
                 "client_id": CLIENT_ID,
+                "scope": REFRESH_SCOPE,
             }))
             .send()
             .await
@@ -646,6 +686,44 @@ fn random_value(bytes: usize) -> Result<String, AnthropicOAuthError> {
     let mut value = vec![0_u8; bytes];
     getrandom::fill(&mut value).map_err(AnthropicOAuthError::with_source)?;
     Ok(URL_SAFE_NO_PAD.encode(value))
+}
+
+#[derive(Deserialize)]
+struct ClaudeCodeCredentials {
+    #[serde(rename = "claudeAiOauth")]
+    oauth: ClaudeCodeOAuth,
+}
+
+#[derive(Deserialize)]
+struct ClaudeCodeOAuth {
+    #[serde(rename = "accessToken")]
+    access_token: String,
+    #[serde(rename = "refreshToken")]
+    refresh_token: String,
+    #[serde(rename = "expiresAt")]
+    expires_at_milliseconds: u64,
+    #[serde(default)]
+    scopes: Vec<String>,
+}
+
+/// Claude Code keeps its login in the macOS Keychain, or in `~/.claude/.credentials.json`.
+fn read_claude_code_credentials() -> Option<Vec<u8>> {
+    #[cfg(target_os = "macos")]
+    if let Some(output) = std::process::Command::new("security")
+        .args([
+            "find-generic-password",
+            "-s",
+            "Claude Code-credentials",
+            "-w",
+        ])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+    {
+        return Some(output.stdout);
+    }
+    let home = std::env::var_os("HOME")?;
+    std::fs::read(PathBuf::from(home).join(".claude/.credentials.json")).ok()
 }
 
 fn validate_tokens(tokens: &StoredTokens) -> Result<(), AnthropicOAuthError> {
