@@ -159,12 +159,14 @@ impl Runtime {
                 |sender| sender.display_name.clone(),
             );
         // Each message is its own task: sharing a running task's obligation races with that run.
-        let (task, scope) = self.start_task_for_message(project, seat, &text).await?;
+        let (task, scope) = self
+            .start_task_for_message(id, project, seat, &text)
+            .await?;
         let framed = framed_text(&sender, &text);
         let run = RunId::new();
         let (route, route_source) = crate::generation_commands::seat_selection_placeholder_route()?;
         let input = DeliverSeatMessageInput {
-            command_id: CommandId::new(),
+            command_id: CommandId::from_uuid(uuid::Uuid::new_v5(&id.as_uuid(), b"deliver")),
             project,
             seat,
             message: Message::new(
@@ -223,6 +225,7 @@ impl Runtime {
 
     async fn start_task_for_message(
         &self,
+        message: MessageId,
         project: ProjectId,
         seat: SeatId,
         text: &str,
@@ -231,7 +234,7 @@ impl Runtime {
         let scope =
             Scope::new(project, None, None).map_err(|_| RuntimeError::InvalidSeatMessage)?;
         let input = CreateWorkInput {
-            command_id: CommandId::new(),
+            command_id: CommandId::from_uuid(message.as_uuid()),
             task,
             scope,
             title: text

@@ -26,12 +26,6 @@ fn tool_call(name: &str, arguments: serde_json::Value) -> ProviderStream {
 }
 
 impl Provider for MessagingProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming, Capability::ToolCalls]
-            .into_iter()
-            .collect()
-    }
-
     fn stream(
         &self,
         request: ProviderRequest,
@@ -102,7 +96,7 @@ async fn two_seat_project(
             command_id: CommandId::new(),
             project,
             name: "Messaging".into(),
-            root: Some(root.to_path_buf()),
+            root: root.to_path_buf(),
         })
         .await
         .unwrap();
