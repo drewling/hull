@@ -14,7 +14,6 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error for an invalid owner, obligation, or queue version.
-    #[allow(clippy::needless_pass_by_value)]
     pub fn set_obligation_blocked(
         &self,
         command_id: CommandId,
@@ -107,7 +106,6 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error if work or obligation ownership, revision, or state is invalid.
-    #[allow(clippy::needless_pass_by_value)]
     pub fn attach_work_evidence(
         &self,
         command_id: CommandId,
@@ -146,7 +144,6 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error if the work revision, owner, obligation, or evidence is invalid.
-    #[allow(clippy::needless_pass_by_value)]
     pub fn complete_work_with_evidence(
         &self,
         command_id: CommandId,

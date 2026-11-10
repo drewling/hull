@@ -439,7 +439,6 @@ impl TranscriptPageLoadState {
 }
 
 impl TranscriptView {
-    #[allow(clippy::needless_pass_by_value)] // Matches the shared SeatView child contract.
     pub(crate) fn new(
         data: RuntimeProjectData,
         target: SeatViewTarget,
@@ -502,7 +501,6 @@ impl TranscriptView {
         view
     }
 
-    #[allow(clippy::needless_pass_by_value)] // Matches the shared SeatView child contract.
     pub(crate) fn set_target(
         &mut self,
         data: RuntimeProjectData,

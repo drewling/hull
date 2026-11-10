@@ -90,7 +90,6 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error for invalid graph input, an existing-project conflict, or a database failure.
-    #[allow(clippy::needless_pass_by_value)] // Store commands take ownership of their serialized payload.
     pub fn import_project_definition(
         &self,
         input: ImportProjectDefinition,

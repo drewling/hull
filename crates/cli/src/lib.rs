@@ -353,7 +353,6 @@ fn parse_id<T: for<'de> Deserialize<'de>>(value: &str, label: &str) -> Result<T,
         .map_err(|_| CliError(format!("invalid {label} ID")))
 }
 
-#[allow(clippy::needless_pass_by_value)]
 fn json_error(error: serde_json::Error) -> CliError {
     CliError(format!("JSON encoding failed: {error}"))
 }

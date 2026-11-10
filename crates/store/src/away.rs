@@ -30,10 +30,6 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if authorization, revision, interval, or journal validation fails.
-    #[allow(
-        clippy::needless_pass_by_value,
-        reason = "The owned presence command is consumed by the Store's transactional event write."
-    )]
     pub fn set_presence(&self, input: SetPresenceInput) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
