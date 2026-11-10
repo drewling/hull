@@ -321,7 +321,9 @@ impl RoutinesView {
                         view.clear_resolved_conflict_draft(edited_routine);
                         view.reload(cx);
                     }
-                    Err(error) if is_routine_revision_conflict(&error) => {
+                    Err(error)
+                        if matches!(&error, ProjectCommandError::Runtime(error) if error.is_revision_conflict()) =>
+                    {
                         view.pending_command = None;
                         view.refresh_after_revision_conflict(edited_routine, conflict_draft, cx);
                     }
