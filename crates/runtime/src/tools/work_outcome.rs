@@ -112,21 +112,6 @@ enum WorkOutcomeKind {
     Cancellation,
 }
 
-impl WorkOutcomeDeclaration {
-    fn kind(&self) -> WorkOutcomeKind {
-        match self {
-            Self::Completion { .. } => WorkOutcomeKind::Completion,
-            Self::Cancellation { .. } => WorkOutcomeKind::Cancellation,
-        }
-    }
-
-    fn evidence(&self) -> &[ArtifactRef] {
-        match self {
-            Self::Completion { evidence, .. } | Self::Cancellation { evidence, .. } => evidence,
-        }
-    }
-}
-
 impl WorkOutcomeKind {
     fn label(self) -> &'static str {
         match self {
@@ -243,7 +228,10 @@ async fn record_work_outcome(
     call: &ToolCall,
     declaration: WorkOutcomeDeclaration,
 ) -> ToolOutcome {
-    let kind = declaration.kind();
+    let kind = match &declaration {
+        WorkOutcomeDeclaration::Completion { .. } => WorkOutcomeKind::Completion,
+        WorkOutcomeDeclaration::Cancellation { .. } => WorkOutcomeKind::Cancellation,
+    };
     let task = context.run.task;
     let project = context.run.scope.project();
     let command_id = CommandId::from_uuid(call.id().as_uuid());
@@ -272,7 +260,10 @@ async fn record_work_outcome(
     let run = context.run.run;
     let attempt = context.attempt;
     let expected_revision = snapshot.revision;
-    let evidence = declaration.evidence().to_vec();
+    let evidence = match &declaration {
+        WorkOutcomeDeclaration::Completion { evidence, .. }
+        | WorkOutcomeDeclaration::Cancellation { evidence, .. } => evidence.clone(),
+    };
     if runtime
         .verify_work_artifacts(project, task, evidence.clone())
         .await
