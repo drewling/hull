@@ -1,20 +1,21 @@
 //! Provider adapters and shared routing types.
 
+mod catalog;
 mod fallback;
-mod model_capabilities;
-mod pricing;
 mod provider;
 mod rate_limit;
 mod sse;
 
 pub mod adapters;
 
+pub use catalog::{
+    DEFAULT_ANTHROPIC_MODEL, DEFAULT_OPENAI_MODEL, ModelInfo, PRICE_CATALOG_REVISION,
+    calculate_usage_cost, model_info, supports_exact_token_count, supports_native_search,
+};
 pub use fallback::{
     Capability, CapabilityAvailability, CapabilityRequirements, CredentialRef, FailureKind,
     ProviderId, Route, RouteCapabilities, RouteId, parse_retry_after,
 };
-pub use model_capabilities::{ModelCapabilities, model_capabilities};
-pub use pricing::{PRICE_CATALOG_REVISION, calculate_usage_cost};
 pub use provider::{
     AnthropicToolIdShape, AnthropicToolIndexShape, AnthropicToolNameMatch,
     AnthropicToolUseStartDiagnostic, Provider, ProviderEffort, ProviderError, ProviderErrorClass,

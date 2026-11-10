@@ -30,6 +30,11 @@ scripts/check-links || fail=1
 
 # ---- counted metrics ----------------------------------------------------------
 not_test=(--glob '!**/tests/**' --glob '!**/tests.rs' --glob '!**/*_tests.rs' --glob '!**/test_support.rs')
+# Model ids live in the catalog; everything else asks it (tests may name models freely).
+if rg -n '"(gpt-[0-9]|claude-(haiku|sonnet|opus|fable|mythos)-[0-9])' crates --glob '*.rs' \
+  --glob '!crates/providers/src/catalog.rs' "${not_test[@]}"; then
+  hard "model id literal outside crates/providers/src/catalog.rs; look the model up in the catalog"
+fi
 count() {
   local key=$1 regex=$2; shift 2
   printf '%s %s\n' "$key" "$({ rg -c --with-filename -e "$regex" "$@" || true; } | awk -F: '{ s += $NF } END { print s + 0 }')"

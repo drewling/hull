@@ -167,10 +167,7 @@ impl Provider for AnthropicAdapter {
         (route.provider == self.provider_id
             && route.endpoint().trim_end_matches('/') == self.base_url
             && self.base_url == API_BASE_URL.trim_end_matches('/')
-            && matches!(
-                route.model.as_str(),
-                "claude-haiku-5-5" | "claude-sonnet-5-5" | "claude-opus-5-5"
-            )
+            && crate::supports_native_search("anthropic", &route.model)
             && route.credential.is_some())
         .then_some("anthropic")
     }
@@ -195,10 +192,7 @@ impl Provider for AnthropicAdapter {
             if route.provider != provider_id
                 || route.endpoint().trim_end_matches('/') != base_url
                 || base_url != API_BASE_URL.trim_end_matches('/')
-                || !matches!(
-                    route.model.as_str(),
-                    "claude-haiku-5-5" | "claude-sonnet-5-5" | "claude-opus-5-5"
-                )
+                || !crate::supports_native_search("anthropic", &route.model)
                 || !(1..=20).contains(&max_results)
                 || query.trim().is_empty()
                 || query.len() > 512
@@ -670,9 +664,8 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
 
 fn effective_max_output_tokens(request: &ProviderRequest) -> u32 {
     request.max_output_tokens().unwrap_or_else(|| {
-        crate::model_capabilities(&request.route().model).map_or(4096, |limits| {
-            limits
-                .max_output_tokens
+        crate::model_info(&request.route().model).map_or(4096, |info| {
+            info.max_output_tokens
                 .min(DEFAULT_CANONICAL_MAX_OUTPUT_TOKENS)
         })
     })
