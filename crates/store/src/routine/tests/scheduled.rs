@@ -330,13 +330,24 @@ fn completed_and_cancelled_runs_keep_distinct_occurrence_outcomes() {
     }
 }
 
-fn request_control(store: &Store, project: ProjectId, seat: SeatId, acquire_control: bool) {
-    let request = CommandId::new();
-    let holder = hull_core::ControlHolderId::new();
-    store
-        .request_seat_control(
-            request,
-            RequestSeatControlInput {
+#[test]
+fn scheduled_work_stays_linked_but_undeliverable_under_human_control() {
+    let fixture = fixture();
+    let (project, item) = fixture
+        .store
+        .routine_with_project(fixture.input.routine)
+        .unwrap()
+        .unwrap();
+    let seat = item.definition.target;
+    let now = Timestamp::now();
+    let expiry = Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(5));
+    fixture
+        .store
+        .set_human_control_lease(
+            project,
+            seat,
+            0,
+            Some(crate::HumanControlLease {
                 project,
                 seat,
                 expected_control_revision: 0,

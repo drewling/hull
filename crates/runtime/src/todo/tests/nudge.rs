@@ -287,8 +287,7 @@ async fn pending_seat_control_prevents_an_open_todo_nudge_dispatch() {
     let calls_before_hold = provider.calls.load(Ordering::SeqCst);
     let messages_before_hold = provider.observed_messages.lock().unwrap().clone();
     runtime
-        .request_seat_control(
-            CommandId::new(),
+        .set_human_control_lease(
             project,
             seat,
             0,
