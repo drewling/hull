@@ -121,7 +121,7 @@ Do these first. Most are small, and several stop real damage now.
 **P0-03 Anthropic subscription requests impersonate Claude Agent SDK and Claude Code**, blocker, fix, S
 - Merges: PRV-01, DOC-01.
 - Evidence: `providers/src/adapters/anthropic.rs:45-47` defines the beta header `claude-code-20250219,oauth-2025-04-20` and the system string "You are a Claude agent, built on Anthropic's Claude Agent SDK.", injected at `:248`, `:355`, `:454` and asserted in `anthropic_oauth_tests.rs:389-395`. The client ID and scope `user:sessions:claude_code` are at `anthropic_oauth.rs:16,20`. This contradicts DECISIONS.md:16 ("never sends their identity") and PROVENANCE.md:25 and :39. PROVENANCE.md:43 says the identity was added as a 429 probe whose live outcome is still pending.
-- How: this is an owner decision (see Q1). Recommended: remove the identity and the beta header, and support Claude through an API key or Console credits. Drop the unused scopes. Record the outcome as one true DECISIONS line and inject anything that remains in a single helper (P2-28).
+- How: this is an owner decision (see Q1). Recommended: remove the identity and the beta header, and support Claude through an API key or Console credits. Drop the unused scopes. Record the outcome as one true DECISIONS line and inject anything that remains in a single helper.
 - Depends on: owner decision.
 
 
@@ -339,7 +339,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: STORE-17, STORE-M3.
 - Evidence: `usage_records` uses report_key and revision with cursor paging (`usage.rs`, `usage_read.rs`, `mission_usage.rs`, 315 LOC). `mission_usage.rs:30,47` filters by `json_extract(context_json)` and sums JSON in Rust. `seat_usage_page` is the only per-seat read and nothing calls it in production. The app has no cache hit rate or seat cost (GOAL 3 and 14).
 - How: `usage(run_id, attempt, seat_id, mission_id, model, input, output, cache_read, cache_write, cost_usd, at)`, written once per provider response. Add `usage_totals(project, Seat|Mission)` as SQL `SUM ... GROUP BY`, wire it through the Runtime into the seat view and roster, and show "tokens only" when the price is unknown.
-- Depends on: P2-07, P2-28.
+- Depends on: P2-07.
 
 #### 2b. Harness engine
 
@@ -371,12 +371,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: RT-18.
 - Evidence: 60 `const MAX_*` in runtime. Examples are `commands.rs:19-28` (`MAX_COMMAND_METADATA_READ_BYTES = 8*1024+3`, `MAX_CUSTOM_COMMANDS=4096`) and `skills.rs:18-24`.
 - How: keep `MAX_PROJECT_FILE_BYTES`, one count cap per discovered directory, and the context budgets the spec defines (skill index, web_fetch). Delete the rest. Skills plus commands come to about 1.1K LOC.
-- Depends on: none.
-
-**P2-28 One model catalog with prices for every offered model**, high, fix, M
-- Merges: PRV-04, PRV-05.
-- Evidence: both default routes, `gpt-6-luna` and `claude-haiku-5-5` (`provider_routes.rs:60,72`), and opus have no rates. `pricing.rs:40-77` knows 3 models and `model_capabilities.rs` knows 6. Model IDs are also hardcoded at `anthropic.rs:172,200`, `openai.rs:173,202,281`, `model_chip.rs`, `model_picker.rs` and `choices.rs`.
-- How: `providers/src/catalog.rs` holds `const MODELS: &[ModelInfo]` (context window, max output, rates, native_search, exact_token_count). Delete `model_capabilities.rs` and fold pricing into the catalog. Add a test that every default-route and picker model has rates, and a CI grep that model literals appear only in the catalog and tests.
 - Depends on: none.
 
 **P2-29 Provider adapters: shared request helper, real error messages, file split**, medium, simplify, M
@@ -419,7 +413,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: PRV-10, ARCH-11.
 - Evidence: only Anthropic Messages and OpenAI Responses adapters exist, and nothing in the repo calls `chat/completions`. OpenRouter is accepted only through Responses (`route_config.rs:207-224`). GOAL.md:28 asks for a provider set like jcode's.
 - How: add one `adapters/chat_completions.rs` (about 450-600 LOC) that reuses `shared.rs`, with a configurable base_url and key reference. Ship Ollama, LM Studio, OpenRouter, Groq, DeepSeek, Together and Gemini-OpenAI as config presets.
-- Depends on: P2-29, P2-28.
+- Depends on: P2-29.
 
 #### 2c. Tests
 
@@ -704,7 +698,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - [ ] Hull chat delegates, shows delegation rows and answers questions inline (P2-05, P3-03).
 - [ ] Inbox answer routes back. Away mode answers, logs its reasoning and shows the briefing.
 - [ ] A routine wakes a dormant seat, and the result lands in the inbox or briefing (P2-11).
-- [ ] Per-seat and per-mission cost and cache hit rate are visible for the default models (P2-21, P2-28).
+- [ ] Per-seat and per-mission cost and cache hit rate are visible for the default models (P2-21).
 - [ ] Fallback works across at least two vendors plus one OpenAI-compatible route (P2-35).
 - [ ] `hull -p` pipe mode works headless (P2-31). Voice dictation works with the `voice` feature on (P2-32).
 - [ ] The manual pre-release `smoke.sh` passes against a real model (P4-03).
