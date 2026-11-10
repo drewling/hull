@@ -9,6 +9,41 @@ use hull_store::{
 };
 use tempfile::TempDir;
 
+trait CompleteOneSnapshot {
+    fn complete_project_mutation_snapshot(
+        &self,
+        project: ProjectId,
+        run: RunId,
+        seat: SeatId,
+        tool_round: u64,
+        path: &ProjectRelativePath,
+        after_hash: &ContentHash,
+    ) -> Result<(), hull_store::StoreError>;
+}
+
+impl CompleteOneSnapshot for Store {
+    fn complete_project_mutation_snapshot(
+        &self,
+        project: ProjectId,
+        run: RunId,
+        seat: SeatId,
+        tool_round: u64,
+        path: &ProjectRelativePath,
+        after_hash: &ContentHash,
+    ) -> Result<(), hull_store::StoreError> {
+        self.complete_project_mutation_snapshots(
+            project,
+            run,
+            seat,
+            tool_round,
+            &[ProjectMutationAfterImage {
+                path: path.clone(),
+                after_hash: Some(after_hash.clone()),
+            }],
+        )
+    }
+}
+
 fn create_project_and_run(store: &Store, owner: SeatId, project: ProjectId) -> RunContext {
     store
         .create_project(

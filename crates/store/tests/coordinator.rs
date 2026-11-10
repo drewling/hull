@@ -1,5 +1,5 @@
 use hull_store::{Store, StoreError};
-use std::{env, process::Command, time::Duration};
+use std::{env, process::Command};
 use tempfile::TempDir;
 
 const DATABASE: &str = "HULL_STORE_COORDINATOR_DATABASE";
@@ -10,7 +10,7 @@ fn coordinator_child() {
         return;
     };
     assert!(matches!(
-        Store::open_with_lock_wait(database, Duration::ZERO),
+        Store::open(database),
         Err(StoreError::CoordinatorAlreadyRunning)
     ));
     println!("coordinator exclusion checked");
@@ -22,7 +22,7 @@ fn second_process_cannot_open_an_active_store() {
     let database = directory.path().join("coordinator.sqlite3");
     let _store = Store::open(&database).unwrap();
     assert!(matches!(
-        Store::open_with_lock_wait(&database, Duration::ZERO),
+        Store::open(&database),
         Err(StoreError::CoordinatorAlreadyRunning)
     ));
 

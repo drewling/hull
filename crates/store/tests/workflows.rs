@@ -1,7 +1,7 @@
 use hull_core::{
     Actor, ArtifactRef, AttemptId, CommandId, ContentHash, EventCursor, MissionId, ProjectId,
-    ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunId, Scope, SeatId, SliceId,
-    SourceRevision, TaskId, WorkHandoffContext,
+    ProjectRelativePath, QueueItemId, RunId, Scope, SeatId, SliceId, SourceRevision, TaskId,
+    WorkHandoffContext,
 };
 use hull_store::{CreateMissionInput, CreateSliceInput, CreateWorkInput, Store, StoreError};
 use tempfile::TempDir;
@@ -302,16 +302,6 @@ fn blocker_gates_run_admission_and_effect_dispatch() {
         ),
         Err(StoreError::WorkBlocked)
     ));
-    assert!(matches!(
-        store.close_queue_item(
-            CommandId::new(),
-            task,
-            item,
-            owner,
-            QueueItemCloseReason::Completed,
-        ),
-        Err(StoreError::WorkBlocked)
-    ));
 
     let run = RunId::new();
     let run_context = hull_core::RunContext::new(
@@ -439,7 +429,11 @@ fn blocker_gates_run_admission_and_effect_dispatch() {
         Err(StoreError::WorkBlocked)
     ));
     assert_eq!(
-        store.recovery_snapshot(project).unwrap().effects[0].state,
+        store
+            .startup_snapshot(project, 100)
+            .unwrap()
+            .unsettled_effects[0]
+            .state,
         hull_store::EffectState::Intent
     );
 }

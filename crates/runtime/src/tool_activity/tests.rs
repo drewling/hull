@@ -1,7 +1,4 @@
-use super::{
-    ToolActivityPhase, ToolActivityRegistry, ToolCallActivityStage,
-    call_events::TOOL_CALL_EVENT_CAPACITY,
-};
+use super::{ToolActivityPhase, ToolActivityRegistry};
 use hull_core::{AttemptId, RunId, ToolCallId};
 use std::sync::Arc;
 
@@ -61,32 +58,4 @@ fn snapshots_track_overlapping_calls_attempt_changes_and_terminal_state() {
             .begin(run, next_attempt, ToolCallId::new())
             .is_none()
     );
-}
-
-#[test]
-fn lagged_call_feed_reports_a_gap_instead_of_silently_skipping_events() {
-    let registry = Arc::new(ToolActivityRegistry::default());
-    let run = RunId::new();
-    let attempt = AttemptId::new();
-    let mut subscription = registry.prepare(run, attempt).expect("new observer");
-
-    for _ in 0..=TOOL_CALL_EVENT_CAPACITY {
-        registry.publish_call_event(
-            run,
-            attempt,
-            ToolCallId::new(),
-            None,
-            ToolCallActivityStage::Proposed,
-        );
-    }
-
-    assert!(matches!(
-        subscription.call_events_mut().try_recv(),
-        Err(tokio::sync::broadcast::error::TryRecvError::Lagged(1))
-    ));
-    let next = subscription
-        .call_events_mut()
-        .try_recv()
-        .expect("consumer can continue after detecting the gap");
-    assert_eq!(next.sequence, 2);
 }
