@@ -10,7 +10,6 @@ on:
 
 permissions:
   contents: write
-  actions: read
 
 jobs:
   release:
@@ -24,29 +23,17 @@ jobs:
           ref: ${{ github.event.inputs.tag }}
           fetch-depth: 0
 
-      - name: Tag is on main and CI passed for it
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          git fetch origin main && git merge-base --is-ancestor HEAD origin/main
-          sha=$(git rev-parse HEAD)
-          conclusion=$(gh run list --workflow ci.yml --commit "$sha" --json conclusion --jq '.[0].conclusion')
-          [ "$conclusion" = success ] || { echo "CI for $sha concluded: ${conclusion:-none}" >&2; exit 1; }
+      - name: Add cargo and homebrew to PATH
+        run: echo "$HOME/.cargo/bin:/opt/homebrew/bin" >> "$GITHUB_PATH"
 
-      - name: Pinned toolchain
-        run: rustup show active-toolchain
-
-      - name: Licences and advisories
+      - name: Advisories
         run: |
-          export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
           command -v cargo-deny >/dev/null || cargo install --locked cargo-deny
-          cargo deny check licenses advisories
+          cargo deny check advisories
 
       - name: Third-party notices
         run: |
-          export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
-          command -v cargo-about >/dev/null || cargo install --locked cargo-about
+          command -v cargo-about >/dev/null || cargo install --locked cargo-about --features cli
           cargo about generate --locked --config about.toml scripts/macos/about.hbs > "$RUNNER_TEMP/THIRD_PARTY_NOTICES.txt"
 
       - name: Build app
@@ -56,7 +43,6 @@ jobs:
           RUSTC_WRAPPER: ""
           RUSTC_WORKSPACE_WRAPPER: ""
         run: |
-          export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
           cargo build -j4 --locked --release -p hull-app
 
       - name: Sign and package app

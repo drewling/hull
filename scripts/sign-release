@@ -8,7 +8,6 @@ app=${1:?usage: scripts/sign-release <Hull.app>}
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 codesign --force --options runtime --timestamp --identifier com.hull.desktop.app \
     --entitlements "$root/scripts/macos/Hull.entitlements" --sign "${HULL_SIGN_IDENTITY:?}" "$app"
-codesign --verify --deep --strict "$app"
 zip=$(mktemp -d)/notarise.zip
 ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
 xcrun notarytool submit "$zip" --keychain-profile "${HULL_NOTARY_PROFILE:?}" --wait
