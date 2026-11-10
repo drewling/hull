@@ -24,7 +24,6 @@ impl Store {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let record = load_run(&transaction, run)?;
-            let context = record.context;
             validate_transcript_attempt(
                 &record,
                 attempt,
@@ -36,7 +35,7 @@ impl Store {
                         .iter()
                         .all(|block| matches!(block, ContentBlock::ToolResult(_))),
             )?;
-            insert_transcript(&transaction, &context, attempt, message)?;
+            insert_transcript(&transaction, &record.context, attempt, message)?;
             transaction.commit()?;
             Ok(())
         })

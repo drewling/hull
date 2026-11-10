@@ -154,7 +154,7 @@ fn start_routine_run(fixture: &Fixture) -> (Occurrence, RunId, SeatId) {
                 project: routine.definition.scope.project(),
                 task: outcome.task.unwrap(),
             },
-            seat: seat,
+            seat,
             route_id: "route".to_owned(),
             model: "model".to_owned(),
         })

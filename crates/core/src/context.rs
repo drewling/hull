@@ -9,7 +9,7 @@ pub enum RunTarget {
     Host,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RunContext {
     pub run: RunId,
     pub owner: SeatId,

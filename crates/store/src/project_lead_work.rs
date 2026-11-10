@@ -505,10 +505,7 @@ mod tests {
         store
             .begin_run(crate::NewRun {
                 id: run,
-                target: hull_core::RunTarget::Project {
-                    project: project,
-                    task: task,
-                },
+                target: hull_core::RunTarget::Project { project, task },
                 seat: lead,
                 route_id: "route".to_owned(),
                 model: "model".to_owned(),

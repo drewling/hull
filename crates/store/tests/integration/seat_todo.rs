@@ -20,11 +20,8 @@ fn active_run(store: &Store, project: ProjectId, seat: SeatId) -> RunId {
     store
         .begin_run(hull_store::NewRun {
             id: run,
-            target: hull_core::RunTarget::Project {
-                project: project,
-                task: task,
-            },
-            seat: seat,
+            target: hull_core::RunTarget::Project { project, task },
+            seat,
             route_id: "route".to_owned(),
             model: "model".to_owned(),
         })
