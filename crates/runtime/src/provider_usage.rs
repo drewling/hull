@@ -65,7 +65,7 @@ impl Runtime {
             cost_microusd,
         };
         if let Err(error) = self
-            .store_call(move |store| store.record_usage(usage))
+            .store_call(move |store| store.record_usage(&usage))
             .await
         {
             tracing::warn!(error = %error, "could not record provider usage");

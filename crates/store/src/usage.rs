@@ -7,7 +7,7 @@ impl Store {
     ///
     /// # Errors
     /// Returns a database error, such as an unknown run.
-    pub fn record_usage(&self, usage: ResponseUsage) -> Result<(), StoreError> {
+    pub fn record_usage(&self, usage: &ResponseUsage) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             connection.execute(
                 "INSERT INTO usage(run_id,attempt,seat_id,project_id,mission_id,model,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,cost_microusd,at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
@@ -17,7 +17,7 @@ impl Store {
                     usage.seat.to_string(),
                     usage.project.map(|project| project.to_string()),
                     usage.mission.map(|mission| mission.to_string()),
-                    usage.model,
+                    &usage.model,
                     to_sql(usage.tokens.input)?,
                     to_sql(usage.tokens.output)?,
                     to_sql(usage.tokens.cache_read.unwrap_or_default())?,

@@ -157,7 +157,7 @@ fn record_response(
     (output, cost_microusd): (u64, Option<u64>),
 ) {
     store
-        .record_usage(ResponseUsage {
+        .record_usage(&ResponseUsage {
             run,
             attempt,
             seat,
