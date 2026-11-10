@@ -34,7 +34,7 @@ fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
             command_id: CommandId::new(),
             project,
             name: "Inbox stale refresh test".into(),
-            root: Some(root.path().to_owned()),
+            root: root.path().to_owned(),
         }))
         .expect("test project");
     let data = RuntimeProjectData::for_test(
@@ -232,7 +232,7 @@ async fn direct_decisions_answer_only_while_waiting_and_refresh_after_answer(
             command_id: CommandId::new(),
             project,
             name: "Direct decision answer test".into(),
-            root: Some(root.path().to_owned()),
+            root: root.path().to_owned(),
         }))
         .expect("test project");
     let data = RuntimeProjectData::for_test(

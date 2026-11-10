@@ -4,10 +4,7 @@ mod request_errors;
 mod streaming;
 
 use super::{AnthropicAdapter, AuthError, CredentialSource, OpenAiAdapter, Secret};
-use crate::{
-    Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderError,
-    ProviderEvent, ProviderId, ProviderRequest, Route, RouteCapabilities, RouteId,
-};
+use crate::{Provider, ProviderError, ProviderEvent, ProviderId, ProviderRequest, Route, RouteId};
 use futures_util::StreamExt;
 use hull_core::{
     ContentBlock, ContentHash, EffectId, Message, MessageId, ProviderCallId, Role, ToolCall,
@@ -46,14 +43,6 @@ fn route_for_provider(endpoint: String, provider: &str) -> Route {
         endpoint,
         "claude-test-model",
         Some(crate::CredentialRef::from("fixture")),
-        RouteCapabilities {
-            required: [Capability::Streaming]
-                .into_iter()
-                .collect::<CapabilityRequirements>(),
-            available: [Capability::Streaming, Capability::ToolCalls]
-                .into_iter()
-                .collect::<CapabilityAvailability>(),
-        },
     )
 }
 

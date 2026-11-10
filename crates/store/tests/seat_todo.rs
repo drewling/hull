@@ -40,7 +40,12 @@ fn seat_todo_plan_survives_reopen() {
     let project = ProjectId::new();
     let seat = SeatId::new();
     store
-        .create_project(CommandId::new(), project, "Todos")
+        .create_project(
+            CommandId::new(),
+            project,
+            "Todos",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     store
         .create_seat(CommandId::new(), project, seat, "Builder", "builder")
@@ -122,10 +127,20 @@ fn project_lead_plan_read_requires_lead_and_hides_foreign_seats() {
     let foreign_seat = SeatId::new();
     let lead = SeatId::new();
     store
-        .create_project(CommandId::new(), project, "Lead plan")
+        .create_project(
+            CommandId::new(),
+            project,
+            "Lead plan",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     store
-        .create_project(CommandId::new(), foreign_project, "Foreign plan")
+        .create_project(
+            CommandId::new(),
+            foreign_project,
+            "Foreign plan",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     store
         .create_seat(CommandId::new(), project, worker, "Worker", "worker")

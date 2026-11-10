@@ -24,7 +24,7 @@ async fn public_runtime_creates_and_reads_project_roster_across_reopen() {
             command_id: create_project,
             project,
             name: "Runtime project".into(),
-            root: Some(std::env::temp_dir()),
+            root: std::env::temp_dir(),
         })
         .await
         .unwrap();
@@ -81,7 +81,7 @@ async fn public_runtime_rejects_invalid_project_roots_without_committing() {
                     command_id: CommandId::new(),
                     project: ProjectId::new(),
                     name: "Invalid root".into(),
-                    root: Some(root),
+                    root,
                 })
                 .await,
             Err(hull_runtime::RuntimeError::InvalidProjectRoot)

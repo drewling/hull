@@ -31,11 +31,7 @@ pub(super) async fn dispatch(
             .await?;
     }
     let roster = runtime.project_roster(project, 1).await?;
-    let root = roster.project.root.ok_or_else(|| {
-        CliError(
-            "/init requires a registered project root; no instruction files were written".into(),
-        )
-    })?;
+    let root = roster.project.root;
     let name = roster.project.name;
     let (target, existing) = tokio::task::spawn_blocking(move || {
         let root = fs::canonicalize(root)

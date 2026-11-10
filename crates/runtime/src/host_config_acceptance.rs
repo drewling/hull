@@ -222,7 +222,7 @@ async fn configured_openrouter_responses_route_executes_an_inert_tool_locally() 
             command_id: CommandId::new(),
             project,
             name: "OpenRouter fixture".into(),
-            root: Some(temp.path().to_path_buf()),
+            root: temp.path().to_path_buf(),
         })
         .await
         .unwrap();

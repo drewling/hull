@@ -77,7 +77,7 @@ fn completed_new_work_closes_only_its_project_obligation() {
                 command_id: CommandId::new(),
                 project: other_project,
                 name: "Other project".into(),
-                root: None,
+                root: std::env::temp_dir(),
             })
             .await
             .unwrap();

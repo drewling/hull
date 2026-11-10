@@ -37,7 +37,7 @@ pub(super) fn project_creation_from_root(
             command_id: CommandId::new(),
             project,
             name: name.clone(),
-            root: Some(root),
+            root,
         },
         (project, name),
     )

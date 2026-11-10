@@ -375,7 +375,12 @@ mod tests {
     fn seed_paginated_runtime(root: &std::path::Path, selected_project: ProjectId) -> Runtime {
         let store = Store::open(root.join("hull.sqlite")).expect("test Store opens");
         store
-            .create_project(CommandId::new(), selected_project, "Selected project")
+            .create_project(
+                CommandId::new(),
+                selected_project,
+                "Selected project",
+                std::path::Path::new("/project"),
+            )
             .expect("selected project is persisted");
         for index in 0..PROJECT_PAGE_SIZE {
             store
@@ -383,6 +388,7 @@ mod tests {
                     CommandId::new(),
                     ProjectId::new(),
                     &format!("Other project {index:03}"),
+                    std::path::Path::new("/project"),
                 )
                 .expect("sidebar pagination fixture project is persisted");
         }
@@ -432,7 +438,12 @@ mod tests {
         let selected_project = ProjectId::new();
         let store = Store::open(root.path().join("hull.sqlite")).expect("test Store opens");
         store
-            .create_project(CommandId::new(), selected_project, "Selected project")
+            .create_project(
+                CommandId::new(),
+                selected_project,
+                "Selected project",
+                std::path::Path::new("/project"),
+            )
             .expect("selected project is persisted");
         let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![])
             .expect("Runtime starts");
@@ -473,7 +484,7 @@ mod tests {
                 command_id: CommandId::new(),
                 project: created_project,
                 name: "Created elsewhere".to_owned(),
-                root: None,
+                root: std::env::temp_dir(),
             }))
             .expect("a new project is persisted outside AppShell");
         wait_for_project_name(
@@ -551,7 +562,7 @@ mod tests {
                 command_id: CommandId::new(),
                 project: ProjectId::new(),
                 name: "Created elsewhere".to_owned(),
-                root: None,
+                root: std::env::temp_dir(),
             }))
             .expect("an additional project is persisted after the loaded page");
         executor

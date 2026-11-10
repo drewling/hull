@@ -3,10 +3,6 @@ use super::*;
 struct TruncatedReplyProvider;
 
 impl Provider for TruncatedReplyProvider {
-    fn capabilities(&self, _: &Route) -> CapabilityAvailability {
-        [Capability::Streaming].into_iter().collect()
-    }
-
     fn stream(
         &self,
         request: ProviderRequest,
@@ -49,7 +45,7 @@ async fn cli_send_reports_output_limit_without_publishing_partial_answer() {
             command_id: CommandId::new(),
             project,
             name: "Output limit".into(),
-            root: None,
+            root: std::env::temp_dir(),
         })
         .await
         .unwrap();

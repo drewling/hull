@@ -292,7 +292,6 @@ pub(crate) struct ProjectHomeModel {
     pub root_recovery_issue: Option<ProjectRecoveryIssue>,
     pub root_recovery_path: Option<PathBuf>,
     pub root_recovery_feedback: ProjectRootRecoveryFeedback,
-    pub legacy_rootless_fallback_path: Option<PathBuf>,
     pub lead_designation: ProjectHomeSection<ProjectLeadDesignation>,
     pub lead_restore: ProjectLeadRestoreState,
     pub seats: ProjectHomeSection<Vec<ProjectHomeSeat>>,
@@ -376,7 +375,6 @@ impl ProjectHomeModel {
             root_recovery_issue: None,
             root_recovery_path: None,
             root_recovery_feedback: ProjectRootRecoveryFeedback::Idle,
-            legacy_rootless_fallback_path: None,
             lead_designation: ProjectHomeSection::Loading,
             lead_restore: ProjectLeadRestoreState::Idle,
             seats: ProjectHomeSection::Loading,
@@ -915,7 +913,7 @@ impl ProjectHomeModel {
 
     pub(crate) fn project_root(&self) -> Option<&Path> {
         match &self.metadata {
-            ProjectHomeSection::Ready(project) => project.root.as_deref(),
+            ProjectHomeSection::Ready(project) => Some(project.root.as_path()),
             ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => None,
         }
     }

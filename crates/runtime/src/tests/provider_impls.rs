@@ -1,10 +1,6 @@
 use super::*;
 
 impl Provider for PromptCaptureProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming].into_iter().collect()
-    }
-
     fn stream(
         &self,
         request: ProviderRequest,
@@ -23,10 +19,6 @@ impl Provider for PromptCaptureProvider {
 }
 
 impl Provider for StopContinuationProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming].into_iter().collect()
-    }
-
     fn stream(
         &self,
         request: ProviderRequest,
@@ -58,10 +50,6 @@ impl Provider for StopContinuationProvider {
 }
 
 impl Provider for ScriptedProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming].into_iter().collect()
-    }
-
     fn stream(
         &self,
         _request: ProviderRequest,

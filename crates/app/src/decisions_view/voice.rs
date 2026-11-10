@@ -265,7 +265,7 @@ mod tests {
                 command_id: CommandId::new(),
                 project,
                 name: "Inbox voice race test".into(),
-                root: Some(root.path().to_owned()),
+                root: root.path().to_owned(),
             }))
             .expect("test project");
         let data = RuntimeProjectData::for_test(

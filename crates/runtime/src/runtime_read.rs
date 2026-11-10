@@ -254,11 +254,7 @@ impl Runtime {
             }
             hull_core::ReviewLink::ProjectFile { target, .. } => {
                 let roster = self.project_roster(project, 1).await?;
-                let Some(root) = roster.project.root else {
-                    return Ok(Some(ReviewLinkActivation::Unavailable(
-                        ReviewLinkUnavailableReason::CouldNotOpen,
-                    )));
-                };
+                let root = roster.project.root;
                 let target = target.clone();
                 self.blocking_call(move || Ok(Some(review_file_activation(&root, &target))))
                     .await

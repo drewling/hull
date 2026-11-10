@@ -9,10 +9,6 @@ struct RequestCaptureProvider {
 }
 
 impl Provider for RequestCaptureProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming].into_iter().collect()
-    }
-
     fn stream(
         &self,
         request: ProviderRequest,
@@ -61,7 +57,7 @@ async fn cli_send_pins_full_input_before_route_race_and_persists_it_after_reopen
             command_id: CommandId::new(),
             project,
             name: "durable cli input".into(),
-            root: Some(root.path().to_path_buf()),
+            root: root.path().to_path_buf(),
         })
         .await
         .unwrap();
@@ -173,7 +169,7 @@ async fn cli_slash_send_pins_expansion_and_reuses_authored_message_once() {
             command_id: CommandId::new(),
             project,
             name: "slash transcript".into(),
-            root: Some(project_root),
+            root: project_root,
         })
         .await
         .unwrap();
@@ -321,7 +317,7 @@ async fn cli_model_command_selects_only_configured_routes() {
             command_id: CommandId::new(),
             project,
             name: "headless model selection".into(),
-            root: Some(root.path().to_path_buf()),
+            root: root.path().to_path_buf(),
         })
         .await
         .unwrap();

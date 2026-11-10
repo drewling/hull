@@ -60,7 +60,12 @@ fn handoff_rejects_foreign_project_seat_without_mutation() {
     let (project, owner) = create_project_and_owner(&store);
     let other_project = ProjectId::new();
     store
-        .create_project(CommandId::new(), other_project, "Other project")
+        .create_project(
+            CommandId::new(),
+            other_project,
+            "Other project",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     let foreign_owner = SeatId::new();
     store

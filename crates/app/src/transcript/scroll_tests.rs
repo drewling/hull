@@ -323,7 +323,7 @@ fn older_run_scroll_defers_list_splice(test_cx: &mut gpui::TestAppContext) {
             command_id: CommandId::new(),
             project,
             name: "Scroll test".into(),
-            root: None,
+            root: std::env::temp_dir(),
         }))
         .unwrap();
     executor

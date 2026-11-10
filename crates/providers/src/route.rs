@@ -1,5 +1,4 @@
 use std::{
-    collections::BTreeSet,
     fmt,
     time::{Duration, SystemTime},
 };
@@ -59,68 +58,6 @@ impl fmt::Debug for CredentialRef {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[non_exhaustive]
-pub enum Capability {
-    Streaming,
-    ToolCalls,
-}
-
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct CapabilityRequirements(BTreeSet<Capability>);
-
-impl From<BTreeSet<Capability>> for CapabilityRequirements {
-    fn from(capabilities: BTreeSet<Capability>) -> Self {
-        Self(capabilities)
-    }
-}
-
-impl CapabilityRequirements {
-    #[must_use]
-    pub fn contains(&self, capability: Capability) -> bool {
-        self.0.contains(&capability)
-    }
-}
-
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct CapabilityAvailability(BTreeSet<Capability>);
-
-impl From<BTreeSet<Capability>> for CapabilityAvailability {
-    fn from(capabilities: BTreeSet<Capability>) -> Self {
-        Self(capabilities)
-    }
-}
-
-impl CapabilityAvailability {
-    #[must_use]
-    pub fn contains(&self, capability: Capability) -> bool {
-        self.0.contains(&capability)
-    }
-
-    #[must_use]
-    pub fn supports(&self, required: &CapabilityRequirements) -> bool {
-        self.0.is_superset(&required.0)
-    }
-}
-
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct RouteCapabilities {
-    pub required: CapabilityRequirements,
-    pub available: CapabilityAvailability,
-}
-
-impl FromIterator<Capability> for CapabilityRequirements {
-    fn from_iter<T: IntoIterator<Item = Capability>>(capabilities: T) -> Self {
-        Self(capabilities.into_iter().collect())
-    }
-}
-
-impl FromIterator<Capability> for CapabilityAvailability {
-    fn from_iter<T: IntoIterator<Item = Capability>>(capabilities: T) -> Self {
-        Self(capabilities.into_iter().collect())
-    }
-}
-
 #[derive(Clone, Eq, PartialEq)]
 pub struct Route {
     pub id: RouteId,
@@ -128,10 +65,6 @@ pub struct Route {
     endpoint: String,
     pub model: String,
     pub credential: Option<CredentialRef>,
-    /// Capabilities required by the generation request.
-    pub required_capabilities: CapabilityRequirements,
-    /// Capabilities validated as available for this provider/model route.
-    pub available_capabilities: CapabilityAvailability,
 }
 
 impl fmt::Debug for Route {
@@ -143,8 +76,6 @@ impl fmt::Debug for Route {
             .field("endpoint", &"[REDACTED]")
             .field("model", &self.model)
             .field("credential", &self.credential)
-            .field("required_capabilities", &self.required_capabilities)
-            .field("available_capabilities", &self.available_capabilities)
             .finish()
     }
 }
@@ -157,7 +88,6 @@ impl Route {
         endpoint: impl Into<String>,
         model: impl Into<String>,
         credential: Option<CredentialRef>,
-        capabilities: RouteCapabilities,
     ) -> Self {
         Self {
             id,
@@ -165,8 +95,6 @@ impl Route {
             endpoint: endpoint.into(),
             model: model.into(),
             credential,
-            required_capabilities: capabilities.required,
-            available_capabilities: capabilities.available,
         }
     }
 

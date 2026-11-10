@@ -187,7 +187,7 @@ fn later_routine_page_loads_after_the_initial_page(test_cx: &mut gpui::TestAppCo
             command_id: CommandId::new(),
             project,
             name: "Routine pagination test".to_owned(),
-            root: Some(root.path().to_owned()),
+            root: root.path().to_owned(),
         }))
         .expect("test project");
     executor
@@ -315,7 +315,7 @@ fn creating_the_first_routine_on_a_fresh_store_finishes(test_cx: &mut gpui::Test
             command_id: CommandId::new(),
             project,
             name: "Fresh routine test".to_owned(),
-            root: Some(root.path().to_owned()),
+            root: root.path().to_owned(),
         }))
         .expect("test project");
     executor
@@ -423,7 +423,7 @@ fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui::Test
             command_id: CommandId::new(),
             project,
             name: "Routine conflict test".to_owned(),
-            root: Some(root.path().to_owned()),
+            root: root.path().to_owned(),
         }))
         .expect("test project");
     executor
