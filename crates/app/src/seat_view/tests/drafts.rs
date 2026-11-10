@@ -1,6 +1,138 @@
 use super::*;
 
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises the same composer across three targets and recreation"
+)]
+fn navigating_between_host_and_projects_restores_each_draft_after_recreation(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.update(crate::theme::init_test_app);
+    let directory = TempDir::new().unwrap();
+    let runtime = Runtime::new(
+        Store::open(directory.path().join("hull.sqlite")).unwrap(),
+        directory.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .unwrap();
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let first_project = hull_core::ProjectId::new();
+    let second_project = hull_core::ProjectId::new();
+    let seat_id = hull_core::SeatId::new();
+    let first = RuntimeProjectData::for_test_with_data_dir(
+        runtime.clone(),
+        executor.handle().clone(),
+        first_project,
+        "First",
+        directory.path().to_owned(),
+    );
+    let second = RuntimeProjectData::for_test_with_data_dir(
+        runtime.clone(),
+        executor.handle().clone(),
+        second_project,
+        "Second",
+        directory.path().to_owned(),
+    );
+    let host_target = SeatViewTarget {
+        project: None,
+        seat: hull_core::SeatId::HULL_LEAD,
+    };
+    let first_target = SeatViewTarget {
+        project: Some(first_project),
+        seat: seat_id,
+    };
+    let second_target = SeatViewTarget {
+        project: Some(second_project),
+        seat: seat_id,
+    };
+    let mut first_seat = seat_view_with_route(ViewAvailability::Available(None));
+    first_seat.project = first_project;
+    first_seat.seat = seat_id;
+    let mut second_seat = first_seat.clone();
+    second_seat.project = second_project;
+    let preferences = directory.path().join("preferences.json");
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        SeatView::new_with_draft_preferences_path(
+            first.host_data(),
+            host_target,
+            None,
+            preferences.clone(),
+            window,
+            cx,
+        )
+    });
+    window.update(|window, cx| view.read(cx).editor.focus_handle(cx).focus(window, cx));
+    window.simulate_input("host draft");
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.set_target(
+                first.host_data(),
+                first_target,
+                Some((first.clone(), first_seat.clone())),
+                window,
+                cx,
+            )
+            .unwrap();
+            assert_eq!(view.editor.read(cx).value(), "");
+            view.editor.focus_handle(cx).focus(window, cx);
+        })
+    });
+    window.simulate_input("first draft");
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.set_target(
+                second.host_data(),
+                second_target,
+                Some((second.clone(), second_seat.clone())),
+                window,
+                cx,
+            )
+            .unwrap();
+            assert_eq!(view.editor.read(cx).value(), "");
+            view.editor.focus_handle(cx).focus(window, cx);
+        })
+    });
+    window.simulate_input("second draft");
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.set_target(
+                first.host_data(),
+                first_target,
+                Some((first.clone(), first_seat.clone())),
+                window,
+                cx,
+            )
+            .unwrap();
+            assert_eq!(view.editor.read(cx).value(), "first draft");
+            view.set_target(first.host_data(), host_target, None, window, cx)
+                .unwrap();
+            assert_eq!(view.editor.read(cx).value(), "host draft");
+        })
+    });
+    drop(view);
+    let (reopened, reopened_window) = test_cx.add_window_view(|window, cx| {
+        SeatView::new_with_draft_preferences_path(
+            second.host_data(),
+            second_target,
+            Some((second.clone(), second_seat.clone())),
+            preferences.clone(),
+            window,
+            cx,
+        )
+    });
+    reopened_window
+        .update(|_, cx| assert_eq!(reopened.read(cx).editor.read(cx).value(), "second draft"));
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 #[allow(clippy::too_many_lines)] // Covers typing, seat isolation, relaunch, and the failed history path together.
 async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
     test_cx: &mut gpui::TestAppContext,
