@@ -14,14 +14,11 @@ async fn runtime_disconnect_after_server_receipt_never_replays_and_allows_fresh_
     let project = ProjectId::new();
     let registration = McpServerRegistration::streamable_http(
         project,
-        &project_root,
+        "fixture",
+        auth_hash(b"qa credential rev disconnect"),
         endpoint,
         hull_mcp::HttpHeaders::default(),
-        auth_hash(b"qa credential ref disconnect"),
-        auth_hash(b"qa credential rev disconnect"),
-        auth_hash(b"qa auth disconnect"),
-    )
-    .unwrap();
+    );
     let store_path = root.path().join("store.sqlite");
     let artifacts = root.path().join("artifacts");
     let store = Store::open(&store_path).unwrap();
@@ -128,14 +125,11 @@ async fn runtime_cancel_after_mcp_receipt_cancels_the_run_without_replay() {
     let project = ProjectId::new();
     let registration = McpServerRegistration::streamable_http(
         project,
-        &project_root,
+        "fixture",
+        auth_hash(b"qa credential rev cancel"),
         endpoint,
         hull_mcp::HttpHeaders::default(),
-        auth_hash(b"qa credential ref cancel"),
-        auth_hash(b"qa credential rev cancel"),
-        auth_hash(b"qa auth cancel"),
-    )
-    .unwrap();
+    );
     let store_path = root.path().join("store.sqlite");
     let artifacts = root.path().join("artifacts");
     let store = Store::open(&store_path).unwrap();

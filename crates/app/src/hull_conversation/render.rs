@@ -206,7 +206,7 @@ impl HullConversationView {
         messages
     }
 
-    fn render_empty_state(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_empty_state(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
         let prompts = [
             ("hull-example-capabilities", "What can you help me with?"),
@@ -275,7 +275,7 @@ impl HullConversationView {
                     ),
             )
             .child(
-                self.render_composer(window, cx)
+                self.render_composer(cx)
                     .pl(px(spacing::NONE))
                     .pr(px(spacing::NONE))
                     .pb(px(spacing::NONE)),
@@ -285,7 +285,6 @@ impl HullConversationView {
 
     fn render_message_region(
         &self,
-        window: &Window,
         empty_ready: bool,
         messages: gpui::Div,
         find_toolbar: Option<gpui::Div>,
@@ -308,7 +307,7 @@ impl HullConversationView {
                         } else {
                             spacing::XL
                         }))
-                        .child(self.render_empty_state(window, cx)),
+                        .child(self.render_empty_state(cx)),
                 )
             })
             .when(!empty_ready, |view| {
@@ -398,7 +397,7 @@ mod find_toolbar_feedback_tests {
 }
 
 impl Render for HullConversationView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
         let empty_ready = self.turns.is_empty() && self.history_load == HistoryLoad::Ready;
         let find_matches = if self.find_state.is_open() {
@@ -463,7 +462,7 @@ impl Render for HullConversationView {
             .items_center()
             .bg(theme.bg)
             .child(header)
-            .child(self.render_message_region(window, empty_ready, messages, find_toolbar, cx))
+            .child(self.render_message_region(empty_ready, messages, find_toolbar, cx))
             .when(!empty_ready, |view| {
                 view.child(
                     div()
@@ -477,7 +476,7 @@ impl Render for HullConversationView {
                                 cx.stop_propagation();
                             }
                         }))
-                        .child(self.render_composer(window, cx)),
+                        .child(self.render_composer(cx)),
                 )
             })
     }

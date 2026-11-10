@@ -820,10 +820,6 @@ fn reconnect_message(outcome: &ProviderReconnectOutcome) -> &'static str {
         ProviderReconnectOutcome::SignInCompleted { .. } => {
             "Sign-in completed. Provider access is not verified until a request succeeds."
         }
-        ProviderReconnectOutcome::SignInCompletedButCredentialMetadataChanged { .. }
-        | ProviderReconnectOutcome::SignInCompletedButSettingsChanged { .. } => {
-            "Sign-in completed, but provider settings changed. Checking the profile again."
-        }
         ProviderReconnectOutcome::SignInCompletedButRefreshFailed { .. } => {
             "Sign-in is saved, but Hull could not refresh provider routes. Retry routes."
         }
@@ -858,9 +854,6 @@ fn sign_in_error_completion(error: &ProviderConnectionError) -> ActionCompletion
                 | AuthError::MetadataIoCause(_)
                 | AuthError::MetadataWorker(_),
             ) => "Hull couldn't update provider sign-in metadata. Try again.",
-            ProviderConnectionError::Authentication(AuthError::CredentialChanged) => {
-                "Provider settings changed during sign-in. Review the selected route and try again."
-            }
             ProviderConnectionError::Authentication(AuthError::ProfileNotConfigured)
             | ProviderConnectionError::ProfileUnavailable => {
                 "The selected provider profile is no longer configured. Refresh provider settings and try again."
@@ -896,15 +889,10 @@ fn reconnect_completion(outcome: &ProviderReconnectOutcome) -> ActionCompletion 
         outcome,
         ProviderReconnectOutcome::SignInCompletedButRefreshFailed { .. }
     );
-    let settings_changed = matches!(
-        outcome,
-        ProviderReconnectOutcome::SignInCompletedButCredentialMetadataChanged { .. }
-            | ProviderReconnectOutcome::SignInCompletedButSettingsChanged { .. }
-    );
     ActionCompletion {
         feedback: Some(ProfileFeedback {
             message: reconnect_message(outcome),
-            is_error: refresh_failed || settings_changed,
+            is_error: refresh_failed,
             retry_sign_in: false,
             retry_route_refresh: refresh_failed,
         }),

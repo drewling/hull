@@ -4,11 +4,13 @@ import argparse
 import json
 import os
 import sys
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 LIFECYCLE = os.environ.get("MCP_LIFECYCLE", "modern")
 REQUEST_PAUSE_ENTERED = False
+RENDEZVOUS = threading.Barrier(2)
 
 
 def dispatch(message):
@@ -57,6 +59,8 @@ def dispatch(message):
         text = (params.get("arguments") or {}).get("text", "ok")
         if text == "stall":
             time.sleep(0.5)
+        if text == "rendezvous":
+            RENDEZVOUS.wait(timeout=10)
         return {"jsonrpc": "2.0", "id": request_id, "result": {
             "content": [{"type": "text", "text": text}], "isError": False
         }}

@@ -3,11 +3,8 @@ use hull_core::{CommandId, EventCursor, ProjectId, QueueItemId, RunId, RunTarget
 use hull_store::{NewRun, Store, StoreError};
 use tempfile::TempDir;
 
-#[path = "transactions/host_run.rs"]
 mod host_run;
-#[path = "transactions/run_cancellation.rs"]
 mod run_cancellation;
-#[path = "transactions/run_records.rs"]
 mod run_records;
 
 fn create_project(store: &Store) -> ProjectId {

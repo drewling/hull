@@ -1,6 +1,4 @@
-#[path = "user_model/lifecycle.rs"]
 mod lifecycle;
-#[path = "user_model/privacy.rs"]
 mod privacy;
 
 use hull_core::{

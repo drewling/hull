@@ -319,28 +319,21 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: keep `MAX_PROJECT_FILE_BYTES`, one count cap per discovered directory, and the context budgets the spec defines (skill index, web_fetch). Delete the rest. Skills plus commands come to about 1.1K LOC.
 - Depends on: none.
 
-**P2-30 Provider config and auth: shared helpers, one config file, providers owns resolution**, medium, simplify, M
-- Merges: PRV-02, RT-20, ARCH-23.
-- Evidence: two OAuth stacks, `anthropic_oauth.rs` (664) and `openai_siwc.rs` (902), duplicate the error enum, Keychain store, refresh, sign-in and sign-out, with 1.66K test LOC. Runtime holds about 2.9K LOC of config and auth: `provider_connection.rs` (998, a lock file, CAS replace, a TEMP_SEQUENCE counter, "markerless legacy"), `provider_routes.rs` (549), `route_config.rs`, `auth.rs` (838), `seat_credentials.rs` and `startup_env.rs`. Keychain logic sits in both crates. The CLI and the app can both write routes.
-- How: `adapters/oauth/common.rs` (about 300 LOC) holds PKCE and state, a generic JSON-in-Keychain store, `locked_refresh` and one OAuthError. Keep two thin managers, with SIWC keeping registration, id_token and revocation. Do not build a hook framework. Use one providers config written with tempfile and rename, re-read and merged per key before each write. hull-providers exposes `resolve(route) -> Arc<dyn Provider>`, and the runtime keeps seat-to-route selection. About -1.5K LOC net.
+**P2-30 Provider route resolution lives in hull-providers**, low, simplify, S
+- Evidence: `load_host_provider_routes_with_sources` in runtime `host_config/provider_routes.rs` builds each adapter with a 140-line match over provider kind and auth mode, and `route_config.rs` (316) holds the route file schema and presets. The credential reference map (`provider-auth.json`) is a second file next to `provider-routes.json`.
+- How: move the route file schema and the adapter match into hull-providers as `resolve(route) -> Arc<dyn Provider>`. Runtime keeps the file path, credential references, summaries and seat-to-route selection. Fold the credential references into `provider-routes.json` if that deletes `auth.rs` metadata code. Skip it if the move is only churn.
 - Depends on: none.
 
 **P2-32 Voice: a plain transcribe function behind a feature, and a trimmed fork**, medium, simplify, M
 - Merges: RT-21, VOI-01, VOI-02, APP-17, UX-17, APP-M06.
 - Evidence: `runtime/voice.rs` (480) and `voice_model_install.rs` (550) pull bzip2 and tar into the harness. The core voice types are 697 LOC: an AudioDisclosure that only ever holds LocalOnly, a ConsentRequired error for a cloud path that does not exist, a TranscriptionSession trait with one impl, and a 4-state cancellation fence. The vendored sherpa fork is 3.7K LOC, mostly Tauri, Android, iOS and Windows code plus a 836-line README. There are per-screen VoiceHost impls for seat (173), decisions (493), new_work (299) and bootstrap (111). gpui-component 0.8.0 ships a `speech` module.
-- How: move voice and install out of the runtime into hull-voice and the app. Core keeps VoiceTarget, TranscriptText and the ids. Write `transcribe(&ParakeetTranscriber, samples, rate)` run on `spawn_blocking`, and replace the fence with a CancellationToken plus a re-check after capture starts. Gate it behind a default-on `voice` feature so CLI and CI builds skip sherpa and cpal. Trim the fork to the macOS static path (about 300-400 LOC) and record the reason in DECISIONS. Dictation becomes a ComposerPill capability, so the per-screen voice files go away. Spike `gpui_component::speech` and note any gap in a `ponytail:` comment. About -2.5K LOC excluding vendor.
-- Depends on: P2-42.
+- How: move voice and install out of the runtime into hull-voice and the app. Core keeps VoiceTarget, TranscriptText and the ids. Write `transcribe(&ParakeetTranscriber, samples, rate)` run on `spawn_blocking`, and replace the fence with a CancellationToken plus a re-check after capture starts. Gate it behind a default-on `voice` feature so CLI and CI builds skip sherpa and cpal. Trim the fork to the macOS static path (about 300-400 LOC) and record the reason in DECISIONS. Dictation moves into the `Composer` entity (it already emits `ComposerEvent::Voice(VoiceAction)` and the seat and new-work parents still host the capture), so the per-screen voice files go away. Spike `gpui_component::speech` and note any gap in a `ponytail:` comment. About -2.5K LOC excluding vendor.
+- Depends on: none.
 
 **P2-33 Core types and one time library**, low, simplify, L
 - Merges: CORE-05, CORE-06, ARCH-17.
 - Evidence: `ViewAvailability<T>` has 4 states with 121 uses. chrono is a dependency of all 7 crates, and jiff of core, runtime and app.
 - How: replace ViewAvailability with Option or Result (ToolOutcome::Unknown is gone). Change Timestamp to `jiff::Timestamp` and remove chrono one crate at a time, checking with cargo-tree.
-- Depends on: none.
-
-**P2-34 MCP: concurrent calls, a small session key, simpler checks, catalog freshness, one connect helper**, high, fix, S
-- Merges: MCP-02, MCP-03, MCP-04, MCP-05, RT-19.
-- Evidence: one `Mutex<Service>` is held across `call_tool_once` (`lib.rs:209`, `516-548`) together with `max_concurrent_requests=1` (`:365`), so one slow tool blocks every seat. SessionKey has 6 fields, including a constant authorization hash (`project_mcp_config.rs:80-81`), plus TransportIdentity and EndpointMismatch. Cancel, closed and deadline are checked four times (`lib.rs:504-547`). Images are inlined as base64 text, and `list_changed` is ignored (`:385`, `:560-570`). The connect loop is duplicated (`runtime_builder.rs:103-165`, `host_config/project_context.rs:240-310`) with 11 `let _ = close`.
-- How: store `peer: Peer<RoleClient>` for calls and keep the Mutex only for close. Snapshot the catalog revision under the RwLock so StaleCatalog still holds. Key on `{ project, server, config_revision }`. Use one `interrupted()` check before and after the broker. Add a small ClientHandler that sets a dirty flag on list_changed, and map images to a placeholder. Write one `connect_mcp_servers` that returns `McpSetupError{server, cause}` and logs close errors. Net about -150 LOC.
 - Depends on: none.
 
 #### 2c. Tests
@@ -357,12 +350,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: use gpui's `run_until_parked` and `advance_clock`, a paused tokio clock, and channels. Keep one `eventually()` per crate for subprocess tests. Add `disallowed-methods` for `thread::sleep` and `tokio::time::sleep`. Drop `--test-threads=2`.
 - Depends on: P2-36.
 
-**P2-38 One integration binary per crate, and fewer serde round-trips**, low, simplify, S
-- Merges: TC-19.
-- Evidence: `autotests=false` with 16 `[[test]]` targets (runtime 9, store 6, core 1), `#[path]` registries, and 34 round-trip tests (`core/tests/public_contract.rs`).
-- How: one `tests/integration.rs` per crate. Keep round-trips only for persisted and CLI-boundary types. About -300 LOC.
-- Depends on: P0-13.
-
 **P2-39 Delete the tests that pin removed machinery, in the same PR as the machinery**, high, delete, L
 - Merges: RT-24, STORE-26, APP-21, TC-15.
 - Evidence: runtime has about 31.5K test LOC across 9 binaries, with 91 names about uncertain, reconcile, replay or admission. Store has 10,661 test LOC and 152 tests, including 10,001-event and 1 MB replay tests and `transaction_replay.rs` (430). App has about 32K test LOC (`routines_view/tests.rs` 889, `wake_consumer/tests.rs` 792, `project_events/tests.rs` 737). In total 83 test names guard admission, cursor or revision behaviour.
@@ -375,12 +362,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: APP-08.
 - Evidence: Left after the shell part landed: `decisions_view/presentation.rs` render resets its editor and voice state when the selected decision changes. `seat_todo_view.rs` render sets `cue_measure_scheduled`. `user_model_view/render.rs` takes `pending_list_focus_restore`. `shell/seat_selection.rs` still syncs the seat view from a self-observer instead of from each selection site.
 - How: do each reset where the state changes (decision selection, todo expand, list focus), and call `sync_seat_view` from the selection sites so the observer goes. Add a review-checklist rule: no `cx.new` or `set_global` inside render.
-- Depends on: none.
-
-**P2-42 Composer as an Entity**, medium, rewrite, M
-- Merges: APP-14.
-- Evidence: ComposerPillProps has about 40 fields and 19 `Rc<dyn Fn>` handlers (`composer_pill.rs:204-268`, a 1,719-line file). Three parents wire it separately (`new_work.rs:737`, `seat_view/presentation.rs:299`, `hull_conversation/composer.rs:49`).
-- How: an Entity that owns its TextareaState, model chip and voice, and emits `ComposerEvent::{Send, Stop, ModelChanged, OpenProviderSettings}`. About 700 LOC in total.
 - Depends on: none.
 
 **P2-43 Shell becomes a thin Workspace with one Entity per destination, organised by feature**, high, split, XL
@@ -443,7 +424,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: UX-03, UX-M3.
 - Evidence: there is no onboarding. Sign-in is a ghost link on No project. `hull.md:12` defers project-free startup. `seat.webp` stacks 3-4 provider errors. Two recovery implementations disagree on copy (`hull_conversation.rs:387-402` and `seat_view/provider_recovery.rs:145-160`), plus "Saved model unavailable" and "No model" chips.
 - How: one `provider_notice(status) -> (message, action)` rendered as a single composer banner (about -150 LOC). First run: connect a provider, then open a folder, then land in Hull chat with the project lead staffed. About 200 LOC new.
-- Depends on: P2-30 for the profile flows.
+- Depends on: none.
 
 **P3-03 Answer questions in the thread that asked them**, blocker, rewrite, M
 - Merges: UX-04.
@@ -473,7 +454,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: UX-07.
 - Evidence: the modal shows project, "Seat · Auto", "No model", Run now/Schedule, Dictate and Send, plus "model route is unavailable". It is about 3K LOC. AGENTS.md:13 says agents manage the team.
 - How: keep project, text, Send and Schedule, and rely on Auto admission (`new_work.rs:570`). Then decide whether Cmd-N should focus the lead's chat with Schedule in ComposerPill (Q8). About 1.2K LOC.
-- Depends on: P2-47, P2-42.
+- Depends on: P2-47.
 
 **P3-08 Inbox trim**, medium, simplify, M
 - Merges: UX-08, UX-26.

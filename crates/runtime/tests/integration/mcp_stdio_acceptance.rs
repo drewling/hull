@@ -1,4 +1,3 @@
-#[path = "mcp_stdio_acceptance/interrupted.rs"]
 mod interrupted;
 
 use hull_core::{
@@ -265,13 +264,10 @@ fn stdio_registration(
     };
     McpServerRegistration::stdio(
         project,
-        root,
-        server,
-        auth_hash(b"qa credential ref"),
+        "fixture",
         auth_hash(b"qa credential revision"),
-        auth_hash(b"qa auth context"),
+        server,
     )
-    .unwrap()
 }
 
 async fn start_http_fixture(root: &Path, call_log: &Path) -> (tokio::process::Child, String) {
@@ -379,14 +375,11 @@ async fn public_runtime_round_trips_tools_over_real_stdio_and_streamable_http() 
     let http_project = ProjectId::new();
     let registration = McpServerRegistration::streamable_http(
         http_project,
-        &project_root,
+        "fixture",
+        auth_hash(b"qa credential revision http"),
         endpoint,
         hull_mcp::HttpHeaders::default(),
-        auth_hash(b"qa credential ref http"),
-        auth_hash(b"qa credential revision http"),
-        auth_hash(b"qa auth context http"),
-    )
-    .unwrap();
+    );
     exercise_successful_transport(http_project, registration, &http_log).await;
     http_child.kill().await.unwrap();
     let _ = http_child.wait().await;
@@ -458,18 +451,15 @@ async fn public_runtime_returns_explicit_setup_error_when_stdio_server_cannot_st
     let project = ProjectId::new();
     let registration = McpServerRegistration::stdio(
         project,
-        &project_root,
+        "fixture",
+        auth_hash(b"qa missing-server credential revision"),
         StdioServer {
             program: root.path().join("missing-mcp-server"),
             arguments: Vec::new(),
             working_directory: project_root.clone(),
             environment: Vec::new(),
         },
-        auth_hash(b"qa missing-server credential ref"),
-        auth_hash(b"qa missing-server credential revision"),
-        auth_hash(b"qa missing-server auth context"),
-    )
-    .unwrap();
+    );
 
     let result = Runtime::new_with_mcp_servers(
         Store::open(root.path().join("store.sqlite")).unwrap(),

@@ -1,4 +1,3 @@
-#[path = "transaction_replay/decisions.rs"]
 mod decisions;
 
 use hull_core::{

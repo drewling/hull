@@ -1,7 +1,5 @@
 use crate::theme::ActiveHullTheme as _;
-use std::rc::Rc;
-
-use gpui::{ClipboardItem, Context, Focusable, Render, Window, div, prelude::*, px};
+use gpui::{ClipboardItem, Context, Entity, Focusable, Render, Window, div, prelude::*, px};
 use gpui_component::{
     Disableable, IconName, Sizable,
     button::{Button, ButtonVariants},
@@ -9,14 +7,12 @@ use gpui_component::{
 };
 use hull_core::{SeatUsage, UsageCoverage, ViewAvailability};
 
-#[cfg(target_os = "macos")]
-use crate::composer_pill::Listener;
 use crate::{
     composer_pill::{
-        ComposerFocusMode, ComposerPill, ComposerPillHandlers, ComposerPillProps,
-        ComposerRecoveryAction, ComposerRecoveryNotice,
+        Composer, ComposerEvent, ComposerRecoveryNotice, ComposerStatus, ModelChipState,
+        VoiceAction,
     },
-    theme::{CHAT_COLUMN_MAX_WIDTH, COMPOSER_INPUT_SIZE, META_SIZE, TITLE_SIZE, spacing},
+    theme::{META_SIZE, TITLE_SIZE, spacing},
 };
 
 use super::{RuntimeSeatView, SeatView};
@@ -58,78 +54,6 @@ impl SeatView {
                 .disabled(stopping)
                 .on_click(cx.listener(move |this, _, _, cx| this.stop_run(target, run, cx))),
         )
-    }
-
-    fn composer_handlers(cx: &mut Context<Self>) -> ComposerPillHandlers {
-        #[cfg(target_os = "macos")]
-        let voice_hold_press: Option<Listener> = crate::voice_capture::hold_to_talk_enabled(cx)
-            .then(|| {
-                std::rc::Rc::new(cx.listener(|this: &mut Self, _, _, cx| this.hold_press(cx)))
-                    as Listener
-            });
-        ComposerPillHandlers {
-            model_choice: Some(std::rc::Rc::new(cx.listener(
-                |this, target: &hull_core::SeatModelTarget, _, cx| {
-                    this.model_picker
-                        .update(cx, |picker, cx| picker.select(target.clone(), cx));
-                },
-            ))),
-            model_menu_open: Some(std::rc::Rc::new(cx.listener(|this, open: &bool, _, cx| {
-                this.model_picker
-                    .update(cx, |picker, cx| picker.set_open(*open, cx));
-            }))),
-            #[cfg(target_os = "macos")]
-            voice_hold_press,
-            #[cfg(target_os = "macos")]
-            voice_hold_release: Some(std::rc::Rc::new(
-                cx.listener(|this, _, _, cx| this.hold_button_release(cx)),
-            )),
-            send: Some(std::rc::Rc::new(
-                cx.listener(|this, _, _, cx| this.send_message(cx)),
-            )),
-            ..ComposerPillHandlers::default()
-        }
-    }
-
-    fn voice_composer_handlers(cx: &mut Context<Self>) -> ComposerPillHandlers {
-        ComposerPillHandlers {
-            voice_record: Some(Rc::new(cx.listener(|this, _, _, cx| {
-                this.begin_voice_capture(cx);
-            }))),
-            voice_stop: Some(Rc::new(cx.listener(|this, _, _, cx| {
-                this.stop_voice_capture(cx);
-            }))),
-            voice_cancel: Some(Rc::new(cx.listener(|this, _, _, cx| {
-                this.cancel_voice_capture(cx);
-            }))),
-            voice_discard: Some(Rc::new(cx.listener(|this, _, window, cx| {
-                this.discard_voice_draft(window, cx);
-            }))),
-            capture_key_down: Some(Rc::new(cx.listener(|this, event, window, cx| {
-                this.handle_voice_key_down(event, window, cx);
-            }))),
-            ..Self::composer_handlers(cx)
-        }
-    }
-
-    fn sync_recovery_focus(
-        &mut self,
-        notice: Option<&ComposerRecoveryNotice>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let count =
-            usize::from(notice.is_some_and(|notice| !notice.busy && !notice.actions.is_empty()));
-        self.composer_focus_handles.recovery_actions = (0..count)
-            .map(|index| {
-                window
-                    .use_keyed_state(format!("seat-chat.recovery-action-{index}"), cx, |_, cx| {
-                        cx.focus_handle()
-                    })
-                    .read(cx)
-                    .clone()
-            })
-            .collect();
     }
 
     fn render_seat_overflow(&self, window: &Window, cx: &gpui::App) -> impl IntoElement {
@@ -277,10 +201,9 @@ impl SeatView {
             })
     }
 
-    fn composer_pill(&mut self, window: &mut Window, cx: &mut Context<Self>) -> ComposerPill {
+    fn sync_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let is_run_unknown = super::unknown_run_blocks_send(&self.seat.current_run);
         let (voice_state, voice_status) = self.voice_presentation(cx);
-        let voice_unavailable = self.voice_model_availability.is_missing();
         self.model_picker.update(cx, |picker, cx| {
             picker.set_target(self.data.clone(), Some(self.target.seat), cx);
         });
@@ -288,35 +211,16 @@ impl SeatView {
         let has_recovery_notice = recovery_notice.is_some();
         let provider_recovery_primary =
             !is_run_unknown && self.provider_recovery_blocks_send_now(cx);
-        self.sync_recovery_focus(recovery_notice.as_ref(), window, cx);
         self.sync_send_blocked_placeholder(window, cx);
         let model_picker = self.model_picker.read(cx);
-        let send_disabled_reason = self.composer_send_disabled_reason(model_picker);
-        ComposerPill::new(ComposerPillProps {
-            id_prefix: "seat-chat".to_owned(),
-            title: None,
-            show_examples: false,
-            editor: self.editor.clone(),
+        let status = ComposerStatus {
             input_label: format!("Message {}", self.seat.display_name),
-            input_size: COMPOSER_INPUT_SIZE,
-            send_label: "Send message".to_owned(),
-            empty_send_label: "Send message unavailable: Write a message".to_owned(),
-            max_width: CHAT_COLUMN_MAX_WIDTH,
-            show_schedule: false,
-            show_routine: false,
-            routine_selected: false,
-            project: None,
-            seat: None,
-            show_model_chip: true,
             model: model_picker.label(),
             model_chip_state: if provider_recovery_primary {
-                crate::composer_pill::ModelChipState::Quiet
+                ModelChipState::Quiet
             } else {
                 model_picker.chip_state()
             },
-            model_status_quiet: false,
-            model_status: None,
-            reserve_model_status_line: false,
             model_choices: model_picker.choices(),
             model_menu_open: model_picker.open,
             model_menu: model_picker.menu.clone(),
@@ -331,36 +235,55 @@ impl SeatView {
                     .then(|| model_picker.error.clone())
                     .flatten(),
             ),
-            send_disabled_reason,
-            stop_active: false,
-            stop_disabled: false,
+            send_disabled_reason: self.composer_send_disabled_reason(model_picker),
             editor_disabled: self.composer_sending,
             notice: self.composer_notice.clone().or_else(|| {
                 (!has_recovery_notice)
                     .then(|| model_picker.notice(Some(self.seat.display_name.as_str())))
                     .flatten()
             }),
-            progress: None,
             sending: self.composer_sending,
-            schedule_focus: self.schedule_focus.clone(),
-            routine_focus: self.schedule_focus.clone(),
-            focus_handles: self.composer_focus_handles.clone(),
-            focus_mode: ComposerFocusMode::Inline,
-        })
-        .voice_controls(voice_state, voice_status)
-        .voice_disabled_reason(
-            voice_unavailable.then(|| super::voice::MODEL_MISSING_TOOLTIP.to_owned()),
-        )
-        .voice_record_enabled(crate::voice_controls::voice_record_enabled(
-            voice_unavailable,
-        ))
-        .handlers(Self::voice_composer_handlers(cx))
+            voice_state,
+            voice_status,
+            voice_model_missing: self.voice_model_availability.is_missing(),
+            ..ComposerStatus::default()
+        };
+        self.composer
+            .update(cx, |composer, cx| composer.set_status(status, cx));
+    }
+
+    pub(super) fn on_composer_event(
+        &mut self,
+        _: &Entity<Composer>,
+        event: &ComposerEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            ComposerEvent::Send => self.send_message(cx),
+            ComposerEvent::ModelMenuOpen(open) => self
+                .model_picker
+                .update(cx, |picker, cx| picker.set_open(*open, cx)),
+            ComposerEvent::ModelChanged(target) => self
+                .model_picker
+                .update(cx, |picker, cx| picker.select(target.clone(), cx)),
+            ComposerEvent::RecoveryAction(index) => self.run_recovery_action(*index, window, cx),
+            ComposerEvent::Voice(action) => match action {
+                VoiceAction::Record => self.begin_voice_capture(cx),
+                VoiceAction::Stop => self.stop_voice_capture(cx),
+                VoiceAction::Cancel => self.cancel_voice_capture(cx),
+                VoiceAction::Discard => self.discard_voice_draft(window, cx),
+                VoiceAction::HoldPress => self.hold_press(cx),
+                VoiceAction::HoldRelease => self.hold_button_release(cx),
+            },
+            _ => {}
+        }
     }
 }
 
 impl Render for SeatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let composer = self.composer_pill(window, cx);
+        self.sync_composer(window, cx);
         div()
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
                 if event.keystroke.key.eq_ignore_ascii_case("escape")
@@ -386,9 +309,14 @@ impl Render for SeatView {
                     .flex()
                     .flex_col()
                     .items_center()
+                    .capture_key_down(cx.listener(
+                        |this, event: &gpui::KeyDownEvent, window, cx| {
+                            this.handle_voice_key_down(event, window, cx);
+                        },
+                    ))
                     .px(px(spacing::MD))
                     .py(px(spacing::SM))
-                    .child(composer),
+                    .child(self.composer.clone()),
             )
     }
 }
@@ -420,31 +348,25 @@ impl SeatView {
                 .is_some_and(|recovery| recovery.blocks_send || self.provider_recovery_busy)
     }
 
-    fn recovery_notice(&self, cx: &mut Context<Self>) -> Option<ComposerRecoveryNotice> {
+    fn recovery_notice(&self, cx: &Context<Self>) -> Option<ComposerRecoveryNotice> {
         if super::unknown_run_blocks_send(&self.seat.current_run) {
-            let refresh_action = self.refresh_project_home.as_ref().map(|listener| {
-                crate::composer_pill::ComposerRecoveryAction {
-                    label: "Refresh".to_owned(),
-                    listener: listener.clone(),
-                }
-            });
+            let has_refresh = self.refresh_project_home.is_some();
             return Some(ComposerRecoveryNotice {
                 message: super::unknown_run_send_message(&self.seat.display_name),
-                action_label: if refresh_action.is_some() {
-                    "Refresh".to_owned()
+                action_label: if has_refresh { "Refresh" } else { "" }.to_owned(),
+                actions: if has_refresh {
+                    vec!["Refresh".to_owned()]
                 } else {
-                    String::new()
+                    Vec::new()
                 },
-                actions: refresh_action.into_iter().collect(),
                 busy: false,
             });
         }
 
         // The route is unknown until the saved model selection loads, so say nothing yet.
-        let model_loading = self.model_picker.read(cx).is_loading();
         self.provider_recovery
             .as_ref()
-            .filter(|_| !model_loading)
+            .filter(|_| !self.model_picker.read(cx).is_loading())
             .map(|recovery| ComposerRecoveryNotice {
                 message: recovery.message.clone(),
                 action_label: if self.provider_recovery_busy {
@@ -455,43 +377,43 @@ impl SeatView {
                 actions: recovery
                     .actions
                     .iter()
-                    .map(|action| {
-                        let action_for_listener = action.clone();
-                        let label = match action {
-                            super::provider_recovery::Action::Connect { provider_name, .. } => {
-                                format!("Sign in to {provider_name}")
-                            }
-                            super::provider_recovery::Action::UseRoute {
-                                provider_name, ..
-                            } => format!("Use {provider_name}"),
-                            super::provider_recovery::Action::Refresh { .. } => {
-                                "Refresh provider settings".to_owned()
-                            }
-                        };
-                        let listener = std::rc::Rc::new(cx.listener(move |this, _, window, cx| {
-                            if matches!(
-                                &action_for_listener,
-                                super::provider_recovery::Action::Connect { .. }
-                            ) {
-                                window.dispatch_action(Box::new(crate::keymap::OpenSettings), cx);
-                                return;
-                            }
-                            let restore_focus = this
-                                .composer_focus_handles
-                                .recovery_actions
-                                .iter()
-                                .any(|focus| focus.is_focused(window));
-                            this.run_provider_recovery_action(
-                                action_for_listener.clone(),
-                                restore_focus,
-                                cx,
-                            );
-                        }));
-                        ComposerRecoveryAction { label, listener }
+                    .map(|action| match action {
+                        super::provider_recovery::Action::Connect { provider_name, .. } => {
+                            format!("Sign in to {provider_name}")
+                        }
+                        super::provider_recovery::Action::UseRoute { provider_name, .. } => {
+                            format!("Use {provider_name}")
+                        }
+                        super::provider_recovery::Action::Refresh { .. } => {
+                            "Refresh provider settings".to_owned()
+                        }
                     })
                     .collect(),
                 busy: self.provider_recovery_busy,
             })
+    }
+
+    fn run_recovery_action(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if super::unknown_run_blocks_send(&self.seat.current_run) {
+            if let Some(refresh) = &self.refresh_project_home {
+                refresh(&gpui::ClickEvent::default(), window, cx);
+            }
+            return;
+        }
+        let Some(action) = self
+            .provider_recovery
+            .as_ref()
+            .and_then(|recovery| recovery.actions.get(index))
+            .cloned()
+        else {
+            return;
+        };
+        if matches!(action, super::provider_recovery::Action::Connect { .. }) {
+            window.dispatch_action(Box::new(crate::keymap::OpenSettings), cx);
+            return;
+        }
+        let restore_focus = self.composer.read(cx).recovery_action_focused(window);
+        self.run_provider_recovery_action(action, restore_focus, cx);
     }
 }
 

@@ -1,16 +1,18 @@
 //! Anchored model picker using the same cached-menu lifecycle as the workspace switcher.
 use crate::theme::ActiveHullTheme as _;
-use gpui::{Anchor, AnyElement, Focusable, Window, div, prelude::*, px};
+use gpui::{Anchor, AnyElement, Context, Focusable, Window, div, prelude::*, px};
 use gpui_component::{
     Icon, IconName, Sizable,
     button::{Button, ButtonVariants},
     popover::Popover,
     spinner::Spinner,
 };
+use std::rc::Rc;
 
+use super::focus::{ModelFocusTarget, UnavailablePickerPolicy, model_focus_target};
 use super::{
-    CHIP_LABEL_MAX_CHARS, CHIP_LABEL_MAX_WIDTH, CHIP_MAX_WIDTH, ComposerPill, ModelChipState,
-    ModelFocusTarget, UnavailablePickerPolicy, model_menu,
+    CHIP_LABEL_MAX_CHARS, CHIP_LABEL_MAX_WIDTH, CHIP_MAX_WIDTH, Composer, ComposerEvent,
+    ModelChipState, model_menu,
 };
 use crate::theme::{CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE, spacing};
 
@@ -127,8 +129,8 @@ struct ModelChipPresentation {
 
 #[derive(Clone, Copy)]
 struct ModelChipFocusActions {
-    has_model_menu_handler: bool,
-    has_provider_settings_handler: bool,
+    has_model_menu: bool,
+    has_provider_settings: bool,
     unavailable_picker_policy: UnavailablePickerPolicy,
 }
 
@@ -141,10 +143,10 @@ fn restore_model_chip_focus(
     window: &mut Window,
     cx: &mut gpui::App,
 ) {
-    let focus_target = super::model_focus_target(
+    let focus_target = model_focus_target(
         state.get(),
-        actions.has_model_menu_handler,
-        actions.has_provider_settings_handler,
+        actions.has_model_menu,
+        actions.has_provider_settings,
         actions.unavailable_picker_policy,
     );
     match focus_target {
@@ -160,11 +162,11 @@ fn restore_model_chip_focus(
     }
 }
 
-impl ComposerPill {
+impl Composer {
     fn model_chip_presentation(&self) -> ModelChipPresentation {
-        let state = self.props.model_chip_state;
-        self.props.focus_handles.model_chip_state.set(state);
-        let model = self.props.model.as_str();
+        let state = self.status.model_chip_state;
+        self.focus.model_chip_state.set(state);
+        let model = self.status.model.as_str();
         let label = match state {
             ModelChipState::Loading if model.trim().is_empty() => "Loading model…",
             ModelChipState::Unavailable if model == "Saved model unavailable" => "No model",
@@ -174,7 +176,7 @@ impl ComposerPill {
         .to_owned();
         ModelChipPresentation {
             label,
-            can_open: self.model_menu_actionable(),
+            can_open: self.model_focus_target() == Some(ModelFocusTarget::Picker),
         }
     }
 
@@ -182,7 +184,7 @@ impl ComposerPill {
         event: &gpui::KeyDownEvent,
         open: bool,
         can_open: bool,
-        handler: Option<&super::ModelMenuOpenListener>,
+        handler: &OpenListener,
         window: &mut Window,
         cx: &mut gpui::App,
     ) {
@@ -190,7 +192,6 @@ impl ComposerPill {
             && !open
             && can_open
             && matches!(event.keystroke.key.as_str(), "enter" | "down" | "space")
-            && let Some(handler) = handler
         {
             handler(&true, window, cx);
             window.prevent_default();
@@ -198,26 +199,26 @@ impl ComposerPill {
         }
     }
 
-    pub(super) fn model_chip(&self, window: &Window, cx: &gpui::App) -> AnyElement {
+    pub(super) fn model_chip(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.hull_theme();
-        let id = format!("{}.model", self.props.id_prefix);
+        let id = format!("{}.model", self.config.id_prefix);
         let presentation = self.model_chip_presentation();
-        let quiet = self.props.model_status_quiet
+        let quiet = self.status.model_status_quiet
             || self.unavailable_picker_policy() == UnavailablePickerPolicy::KeepPicker;
         if !presentation.can_open {
             let mut chip = inactive_model_chip(
                 id,
                 &presentation.label,
-                self.props.model_chip_state,
-                self.props.reserve_model_status_line,
+                self.status.model_chip_state,
+                self.config.reserve_model_status_line,
                 quiet,
                 cx,
             );
-            if self.props.model_chip_state == ModelChipState::Unavailable
-                && self.props.reserve_model_status_line
+            if self.status.model_chip_state == ModelChipState::Unavailable
+                && self.config.reserve_model_status_line
                 && !quiet
             {
-                let focus = &self.props.focus_handles.model;
+                let focus = &self.focus.model;
                 chip = div()
                     .min_w_0()
                     .flex_shrink_1()
@@ -239,8 +240,8 @@ impl ComposerPill {
                 .min_w_0()
                 .flex_shrink_0()
                 .child(chip);
-            if self.props.model_chip_state == ModelChipState::Unavailable
-                && self.props.reserve_model_status_line
+            if self.status.model_chip_state == ModelChipState::Unavailable
+                && self.config.reserve_model_status_line
                 && !quiet
                 && let Some(sign_in) = self.provider_settings_control(window, true, cx)
             {
@@ -256,8 +257,8 @@ impl ComposerPill {
             window,
             cx,
         );
-        if self.props.model_chip_state == ModelChipState::Unavailable
-            && self.props.reserve_model_status_line
+        if self.status.model_chip_state == ModelChipState::Unavailable
+            && self.config.reserve_model_status_line
             && !quiet
             && let Some(sign_in) = self.provider_settings_control(window, true, cx)
         {
@@ -282,28 +283,32 @@ impl ComposerPill {
         can_open: bool,
         quiet: bool,
         window: &Window,
-        cx: &gpui::App,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let _theme = cx.hull_theme();
-        let choices = self.props.model_choices.clone();
-        let status = self.props.model_menu_status.clone();
-        let open = self.props.model_menu_open;
-        let handler = self.handlers.model_choice.clone();
-        let open_handler = self.handlers.model_menu_open.clone();
-        let focus = self.props.focus_handles.model.clone();
+        let choices = self.status.model_choices.clone();
+        let status = self.status.model_menu_status.clone();
+        let open = self.status.model_menu_open;
+        let handler: super::ModelChoiceListener = Rc::new(cx.listener(
+            |_, target: &hull_core::SeatModelTarget, _, cx| {
+                cx.emit(ComposerEvent::ModelChanged(target.clone()));
+            },
+        ));
+        let open_handler = Self::open_listener(cx);
+        let focus = self.focus.model.clone();
         let trigger = model_trigger(
             id.to_owned(),
             label,
-            self.props.reserve_model_status_line,
+            self.config.reserve_model_status_line,
             quiet,
             cx,
         );
         let return_focus = focus.clone();
-        let provider_focus = self.props.focus_handles.provider_settings.clone();
-        let focus_state = self.props.focus_handles.model_chip_state.clone();
+        let provider_focus = self.focus.provider_settings.clone();
+        let focus_state = self.focus.model_chip_state.clone();
         let focus_actions = self.model_chip_focus_actions();
-        let editor = self.props.editor.clone();
-        let content_menu = self.props.model_menu.clone();
+        let editor = self.editor.clone();
+        let content_menu = self.status.model_menu.clone();
         let open_menu = content_menu.clone();
         let popover = Popover::new(format!("{id}.popover"))
             .appearance(false)
@@ -315,9 +320,7 @@ impl ComposerPill {
                 if !open {
                     *open_menu.borrow_mut() = None;
                 }
-                if let Some(handler) = &open_handler {
-                    handler(open, window, cx);
-                }
+                open_handler(open, window, cx);
             })
             .content(move |_, window, cx| {
                 if let Some(menu) = content_menu.borrow().clone() {
@@ -327,7 +330,7 @@ impl ComposerPill {
                     model_menu::ModelMenu::new(
                         choices.clone(),
                         status.clone(),
-                        handler.clone(),
+                        Some(handler.clone()),
                         return_focus.clone(),
                         cx,
                     )
@@ -377,23 +380,16 @@ impl ComposerPill {
         popover: Popover,
         focus: &gpui::FocusHandle,
         window: &Window,
-        cx: &gpui::App,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
-        let open = self.props.model_menu_open;
-        let keyboard_open = self.handlers.model_menu_open.clone();
+        let open = self.status.model_menu_open;
+        let keyboard_open = Self::open_listener(cx);
         div()
             .id(format!("{id}.keyboard"))
             .min_w_0()
             .flex_shrink_1()
             .on_key_down(move |event, window, cx| {
-                Self::handle_model_menu_key(
-                    event,
-                    open,
-                    can_open,
-                    keyboard_open.as_ref(),
-                    window,
-                    cx,
-                );
+                Self::handle_model_menu_key(event, open, can_open, &keyboard_open, window, cx);
             })
             .child(crate::theme::focus_ring(popover, focus, window, cx))
             .into_any_element()
@@ -406,10 +402,15 @@ impl ComposerPill {
         cx: &gpui::App,
     ) -> Option<AnyElement> {
         let theme = cx.hull_theme();
-        let handler = self.handlers.open_provider_settings.clone()?;
+        if !self.config.provider_sign_in {
+            return None;
+        }
+        let handler: super::Listener = Rc::new(|_, window, cx| {
+            window.dispatch_action(Box::new(crate::keymap::OpenSettings), cx);
+        });
         let key_handler = handler.clone();
-        let focus = &self.props.focus_handles.provider_settings;
-        let button_id = format!("{}.provider-sign-in", self.props.id_prefix);
+        let focus = &self.focus.provider_settings;
+        let button_id = format!("{}.provider-sign-in", self.config.id_prefix);
         let button = Button::new(button_id.clone())
             .accessibility_id(button_id)
             .debug_selector(|| "model-sign-in-button".to_owned())
@@ -450,9 +451,17 @@ impl ComposerPill {
 
     fn model_chip_focus_actions(&self) -> ModelChipFocusActions {
         ModelChipFocusActions {
-            has_model_menu_handler: self.handlers.model_menu_open.is_some(),
-            has_provider_settings_handler: self.handlers.open_provider_settings.is_some(),
+            has_model_menu: self.config.show_model_chip,
+            has_provider_settings: self.config.provider_sign_in,
             unavailable_picker_policy: self.unavailable_picker_policy(),
         }
+    }
+}
+
+type OpenListener = Rc<dyn Fn(&bool, &mut Window, &mut gpui::App)>;
+
+impl Composer {
+    fn open_listener(cx: &Context<Self>) -> OpenListener {
+        Rc::new(cx.listener(|_, open: &bool, _, cx| cx.emit(ComposerEvent::ModelMenuOpen(*open))))
     }
 }

@@ -255,6 +255,13 @@ async fn leave_missing_lead_history_input(
                 route_id: "route".to_owned(),
                 model: "model".to_owned(),
             })?;
+            store.finish_run(
+                CommandId::new(),
+                run,
+                hull_core::RunState::Completed,
+                lead,
+                None,
+            )?;
             Ok(())
         })
         .await

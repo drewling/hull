@@ -185,9 +185,8 @@ pub use hull_store::{
 };
 pub use manual_compaction::CompactContextInput;
 pub use tools::{
-    McpRegistrationError, McpServerRegistration, McpTransportConfig, NativeSearchContext,
-    ProcessLimits, RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration,
-    ToolRegistrationError,
+    McpServerRegistration, McpTransportConfig, NativeSearchContext, ProcessLimits, RuntimeTool,
+    ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration, ToolRegistrationError,
 };
 pub use wake_backoff::WakeRetryDecision;
 pub use wake_runtime::{WakeDispatchInput, WakeDispatchOutcome, WakeUnavailableReason};
