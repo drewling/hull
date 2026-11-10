@@ -5,7 +5,7 @@ mission: hull-v1
 status: active
 stage: wip
 created: 2026-10-21
-intent: "App shell to the Zed and Zeron standard, keyboard-first with a command palette, and a seat view of every seat in a project: live activity, one chat per seat, message each seat directly with no control mode. Screenshot-reviewed against references."
+intent: "App shell to the Zed and Zeron standard, keyboard-first with a command palette, and a seat view of every seat in a project: live activity and one chat per seat. Screenshot-reviewed against references."
 depends_on: []
 ---
 
@@ -18,7 +18,7 @@ Phase 2: UI and seat view from GOAL.md, working end to end and verified before t
 ## Mini-requirements
 
 1. App shell to the Zed/Zeron standard, keyboard-first, command palette from day one. Mobbin and Zed/Zeron references cited.
-2. Seat view: every seat in a project, live status, open its chat and message it normally. No take-control or hand-back mode (Tayo, 2026-11-06).
+2. Seat view: every seat in a project, live status, open its chat and message it normally.
 3. Automatic messages never touch the user's unsent composer draft. A mid-run message goes in for the seat's next turn.
 4. Fast: launch to usable shell under 500 ms median, no dropped frames while scrolling, measured on the release build.
 

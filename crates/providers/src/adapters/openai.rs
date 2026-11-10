@@ -393,7 +393,21 @@ impl Provider for OpenAiAdapter {
                 })
                 .await
                 .map_err(|error| match error {
-                    ProviderError::Protocol => http_protocol_diagnostic(http_status),
+                    ProviderError::Protocol => ProviderError::ProtocolDiagnostic {
+                        diagnostic: Box::new(ProviderProtocolDiagnostic {
+                            http_status: Some(http_status),
+                            error_type: Some("http_protocol_error"),
+                            event_type: "http_response",
+                            block_type: None,
+                            delta_type: None,
+                            event_types: vec!["http_response"].into_boxed_slice(),
+                            open_tool_blocks: 0,
+                            stop_reason: None,
+                            stop_seen: false,
+                            anthropic_tool_use_start: None,
+                        }),
+                        source: None,
+                    },
                     other => other,
                 })?;
             let rate_limits = if siwc {
@@ -882,24 +896,6 @@ fn output_index(event: &Value) -> Result<u32, ProviderError> {
         .and_then(Value::as_u64)
         .ok_or(ProviderError::Protocol)?;
     response_u32(value)
-}
-
-fn http_protocol_diagnostic(status: u16) -> ProviderError {
-    ProviderError::ProtocolDiagnostic {
-        diagnostic: Box::new(ProviderProtocolDiagnostic {
-            http_status: Some(status),
-            error_type: Some("http_protocol_error"),
-            event_type: "http_response",
-            block_type: None,
-            delta_type: None,
-            event_types: vec!["http_response"].into_boxed_slice(),
-            open_tool_blocks: 0,
-            stop_reason: None,
-            stop_seen: false,
-            anthropic_tool_use_start: None,
-        }),
-        source: None,
-    }
 }
 
 fn safe_openai_event_type(value: &str) -> &'static str {
