@@ -26,7 +26,7 @@ Open **Inbox** (⌘I). Rows are grouped by project. Select one to see the questi
 
 ## Leave and come back
 
-Turn on **Away** from the sidebar footer. Seats then make ordinary decisions on their own. When you return, the briefing lists what was decided and why, results, failures and anything still waiting. Every decision can be reviewed.
+Away mode's switch (sidebar footer) and return briefing exist; automatic decisions are not built yet, so seats still wait for your answers. The briefing lists results, failures and anything still waiting.
 
 Unattended work has no turn cap by default. To cap one seat, run `hull seat SEAT_ID turn-limit N`; after N tool rounds the seat makes one final reply without tools. Use `unlimited` or `default` to remove the cap.
 

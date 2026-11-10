@@ -21,6 +21,7 @@ Build with `crates/app/src/components/` and `theme.rs` tokens. Use the gpui-comp
 - **Messages:** user turns in bordered raised cards, assistant text on the background, tool and system detail compact and expandable.
 - **Buttons:** one high-contrast primary per screen, bordered secondary, ghost icons with tooltips, danger style for destructive.
 - **Radius:** `CONTROL_RADIUS` for controls, `SURFACE_RADIUS` for cards and dialogs, square full-width interactive rows, full round pills. No one-off radii or raw colours.
+- **Portable import notice:** one bordered raised notice in the screen's centred column with the result, "Choose another folder" when available and "Dismiss" (Esc); only Dismiss while another project change runs.
 - **Wording:** the user's work and next action. No scheduler, store or runtime internals in labels.
 
 ## Screens

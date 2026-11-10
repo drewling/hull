@@ -20,7 +20,6 @@ First result is selected on open and after each keystroke. Enter chip reads Run,
 | State | What shows |
 |---|---|
 | Empty query | All rows; the first one is selected. |
-| Loading | Panel opens at once with the rows already known; no spinner row. |
 | No match | Centred "No matches for "{query}"" (query cut to 32 characters with an ellipsis) and "Try a seat, command, skill or action name." No rows, nothing selected, footer "0 results" with no Enter action. Search keeps focus and the query. |
 | Unavailable command | Stays listed, muted, with its reason as second text, never hidden. Enter chip reads "Unavailable" and Enter does nothing. |
 | Skipped definitions | One muted row, "{n} definition(s) skipped", second text "Check the command and skill definitions." Enter chip "Details". |

@@ -694,7 +694,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **Install and first run**
 - [ ] A downloaded zip opens without a Gatekeeper override.
 - [ ] First run leads to: connect a provider, open a folder, land in Hull chat with the project lead staffed (P3-01, P3-02).
-- [ ] The README quick start works for someone outside the team,.
+- [ ] The README quick start works for someone outside the team.
 - [ ] A bad `.mcp.json` entry is shown in the UI while the rest load (P4-01).
 
 **Data safety and restart**
