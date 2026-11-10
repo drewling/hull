@@ -30,6 +30,7 @@ use std::{fs, path::PathBuf, process::ExitCode};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CaptureFixture {
     Standard,
+    HullChat,
     ProjectHome,
     BusySeatSend,
     Sidebar,
@@ -161,6 +162,10 @@ fn parse_args(
             CaptureFixture::ProjectHome,
             args.next().map(PathBuf::from).ok_or(())?,
         ),
+        Some("--hull-chat-fixture") => (
+            CaptureFixture::HullChat,
+            args.next().map(PathBuf::from).ok_or(())?,
+        ),
         Some("--sidebar-fixture") => (
             CaptureFixture::Sidebar,
             args.next().map(PathBuf::from).ok_or(())?,
@@ -196,7 +201,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--project-home-fixture|--busy-seat-send-fixture|--sidebar-fixture|--revoked-lead-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--hull-chat-fixture|--project-home-fixture|--busy-seat-send-fixture|--sidebar-fixture|--revoked-lead-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -214,6 +219,14 @@ async fn seed(
         CaptureFixture::Sidebar | CaptureFixture::RevokedLead
     );
     fs::create_dir_all(root)?;
+    if fixture == CaptureFixture::HullChat {
+        let store = Store::open(root.join("hull.sqlite"))?;
+        seed_hull_chat_transcript(&store)?;
+        return Ok(format!(
+            "seeded {} with project-free Hull chat transcript",
+            root.display()
+        ));
+    }
     let project = ProjectId::new();
     fs::write(root.join("project-id"), project.as_uuid().to_string())?;
     let store = Store::open(root.join("hull.sqlite"))?;
@@ -285,6 +298,59 @@ async fn seed(
     runtime.shutdown(ShutdownMode::Drain).await?;
     let summary = format_seed_summary(root, project, fixture, questions.len());
     Ok(summary)
+}
+
+fn seed_hull_chat_transcript(store: &Store) -> Result<(), Box<dyn std::error::Error>> {
+    let run = RunId::new();
+    store.begin_run(&hull_store::NewRun {
+        id: run,
+        target: hull_core::RunTarget::Host,
+        seat: SeatId::HULL_LEAD,
+        route_id: "capture-seed".to_owned(),
+        model: "capture-seed".to_owned(),
+    })?;
+    let messages = [
+        (
+            Role::User,
+            "Help me plan a safe release checklist for the new command-line importer. I want a concise summary first, then concrete verification steps.",
+        ),
+        (
+            Role::Assistant,
+            "## Release plan\n\nTreat the importer as a boundary: validate inputs before writing, stage output before replacing files, and make recovery explicit. The checklist below keeps the first rollout reversible.",
+        ),
+        (
+            Role::User,
+            "Show the core validation flow as Rust code, including how to report an invalid path without panicking.",
+        ),
+        (
+            Role::Assistant,
+            "```rust\nfn validate_input(path: &Path) -> Result<(), ImportError> {\n    if !path.is_file() {\n        return Err(ImportError::InputNotFound(path.to_path_buf()));\n    }\n    Ok(())\n}\n```\n\nReturn a typed error to the caller and leave the destination untouched until validation succeeds.",
+        ),
+        (
+            Role::User,
+            "I also need something useful to find later. Please explain the recovery and verification plan in detail, with searchable terms like dry run, checksum, atomic rename, rollback, and partial failure.",
+        ),
+        (
+            Role::Assistant,
+            "### Verification and recovery\n\nStart with a **dry run** that parses every source record and reports the destination paths without writing. For each staged output, calculate a checksum and compare the staged bytes with the expected content before installation. Keep the original destination available until the new file is ready, then use an atomic rename so readers see either the old file or the complete replacement.\n\nIf validation fails, stop before creating output. If a checksum differs, report the affected input and preserve the staged file for diagnosis. If installation encounters a partial failure, restore the prior file from the staging backup and report whether rollback completed. Never label a partial import successful.\n\nFor the first release, test empty input, malformed records, duplicate paths, permission errors, checksum mismatch, interrupted writes, and rollback failure. Record the exact source and destination in the final summary so a future Find search for `atomic rename` or `partial failure` lands on this decision.",
+        ),
+    ];
+    for (role, text) in messages {
+        let message = Message::new(
+            MessageId::new(),
+            role,
+            vec![ContentBlock::Text { text: text.into() }],
+        );
+        store.append_transcript(run, AttemptId::FIRST, message)?;
+    }
+    store.finish_run(
+        CommandId::new(),
+        run,
+        RunState::Completed,
+        SeatId::HULL_LEAD,
+        None,
+    )?;
+    Ok(())
 }
 
 /// Starts or ends the app-wide Away interval as the user, so the questions and transcript seeded
