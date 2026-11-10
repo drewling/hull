@@ -57,7 +57,7 @@ const DEFAULT_OAUTH_ROUTES: &str = r#"{
       "provider_id": "openai-siwc",
       "provider": "openai",
       "endpoint": "https://api.openai.com/v1",
-      "model": "gpt-6-luna",
+      "model": "OPENAI_DEFAULT_MODEL",
       "auth": "openai_siwc",
       "effort": "low",
       "max_output_tokens": 8192,
@@ -69,7 +69,7 @@ const DEFAULT_OAUTH_ROUTES: &str = r#"{
       "provider_id": "anthropic-subscription",
       "provider": "anthropic",
       "endpoint": "https://api.anthropic.com",
-      "model": "claude-haiku-5-5",
+      "model": "ANTHROPIC_DEFAULT_MODEL",
       "auth": "anthropic_subscription_oauth",
       "effort": "low",
       "max_output_tokens": 8192,
@@ -78,6 +78,15 @@ const DEFAULT_OAUTH_ROUTES: &str = r#"{
     }
   ]
 }"#;
+
+fn default_oauth_routes() -> String {
+    DEFAULT_OAUTH_ROUTES
+        .replace("OPENAI_DEFAULT_MODEL", hull_providers::DEFAULT_OPENAI_MODEL)
+        .replace(
+            "ANTHROPIC_DEFAULT_MODEL",
+            hull_providers::DEFAULT_ANTHROPIC_MODEL,
+        )
+}
 
 /// Configured host provider routes, adapters, and their default selection.
 ///
@@ -510,7 +519,7 @@ pub(crate) fn initialize_host_provider_routes_unlocked(
         {
             Ok(mut file) => {
                 if let Err(error) = file
-                    .write_all(DEFAULT_OAUTH_ROUTES.as_bytes())
+                    .write_all(default_oauth_routes().as_bytes())
                     .and_then(|()| file.sync_all())
                 {
                     let _ = fs::remove_file(&path);
