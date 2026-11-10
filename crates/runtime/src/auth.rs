@@ -5,7 +5,10 @@
 
 use hull_providers::{
     CredentialRef,
-    adapters::{AnthropicOAuthSessionManager, OpenAiSiwcSessionManager, RevocationOutcome},
+    adapters::{
+        AnthropicOAuthError, AnthropicOAuthSessionManager, OpenAiSiwcSessionManager,
+        RevocationOutcome,
+    },
 };
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -23,6 +26,9 @@ use std::{
 };
 use thiserror::Error;
 
+/// Shown to the user when Claude Code has no login to import.
+pub const NO_CLAUDE_CODE_LOGIN_MESSAGE: &str =
+    "No Claude Code login found on this Mac. Sign in with the claude command first.";
 const AUTH_FILE: &str = "provider-auth.json";
 const AUTH_FILE_VERSION: u32 = 1;
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -109,6 +115,7 @@ pub enum AuthCommand {
     Login {
         provider: AuthProvider,
         route: Option<String>,
+        import_claude_code: bool,
     },
     Status {
         check: bool,
@@ -137,10 +144,29 @@ pub fn parse_args(args: &[String]) -> Result<AuthCommand, AuthError> {
         ["auth", "login", provider] => Ok(AuthCommand::Login {
             provider: AuthProvider::parse(provider)?,
             route: None,
+            import_claude_code: false,
         }),
         ["auth", "login", provider, "--route", route] => Ok(AuthCommand::Login {
             provider: AuthProvider::parse(provider)?,
             route: Some((*route).to_owned()),
+            import_claude_code: false,
+        }),
+        ["auth", "login", "anthropic", "--import-claude-code"] => Ok(AuthCommand::Login {
+            provider: AuthProvider::Anthropic,
+            route: None,
+            import_claude_code: true,
+        }),
+        [
+            "auth",
+            "login",
+            "anthropic",
+            "--import-claude-code",
+            "--route",
+            route,
+        ] => Ok(AuthCommand::Login {
+            provider: AuthProvider::Anthropic,
+            route: Some((*route).to_owned()),
+            import_claude_code: true,
         }),
         ["auth", "logout"] => Err(AuthError::MissingProvider { command: "logout" }),
         ["auth", "logout", provider] => Ok(AuthCommand::Logout {
@@ -169,6 +195,8 @@ pub enum AuthError {
     Provider,
     #[error("provider sign-in was cancelled")]
     SignInCancelled,
+    #[error("{}", NO_CLAUDE_CODE_LOGIN_MESSAGE)]
+    NoClaudeCodeLogin,
     #[error("could not confirm provider sign-out; the route remains saved for retry")]
     LogoutIncomplete,
     #[error("OpenAI local sign-out completed, but remote revocation could not be confirmed")]
@@ -526,6 +554,7 @@ pub async fn login(
     data_dir: &Path,
     provider: AuthProvider,
     route_profile: &str,
+    import_claude_code: bool,
 ) -> Result<(), AuthError> {
     let (existing, expected_revision) =
         credential_snapshot_async(data_dir, provider, route_profile).await?;
@@ -549,27 +578,10 @@ pub async fn login(
             })?
         }
         AuthProvider::Anthropic => {
-            let sessions = Arc::new(
-                AnthropicOAuthSessionManager::new_with_lock_root(
-                    data_dir.join("oauth-refresh-locks"),
-                )
-                .map_err(|_| AuthError::Provider)?,
-            );
             let reference = existing
                 .clone()
                 .unwrap_or_else(|| CredentialRef::from(route_profile));
-            let attempt = sessions
-                .begin_sign_in(reference.clone())
-                .await
-                .map_err(|_| AuthError::Provider)?;
-            open_browser(attempt.authorization_url().as_str()).await?;
-            sessions.complete_sign_in(attempt).await.map_err(|error| {
-                if error.is_user_cancelled() {
-                    AuthError::SignInCancelled
-                } else {
-                    AuthError::Provider
-                }
-            })?;
+            login_anthropic(data_dir, &reference, import_claude_code).await?;
             reference
         }
     };
@@ -582,6 +594,40 @@ pub async fn login(
         &credential,
     )
     .await
+}
+
+async fn login_anthropic(
+    data_dir: &Path,
+    reference: &CredentialRef,
+    import_claude_code: bool,
+) -> Result<(), AuthError> {
+    let sessions = Arc::new(
+        AnthropicOAuthSessionManager::new_with_lock_root(data_dir.join("oauth-refresh-locks"))
+            .map_err(|_| AuthError::Provider)?,
+    );
+    if import_claude_code {
+        sessions
+            .import_claude_code_login(reference)
+            .await
+            .map_err(|error| match error {
+                AnthropicOAuthError::NoClaudeCodeLogin => AuthError::NoClaudeCodeLogin,
+                _ => AuthError::Provider,
+            })?;
+    } else {
+        let attempt = sessions
+            .begin_sign_in(reference.clone())
+            .await
+            .map_err(|_| AuthError::Provider)?;
+        open_browser(attempt.authorization_url().as_str()).await?;
+        sessions.complete_sign_in(attempt).await.map_err(|error| {
+            if error.is_user_cancelled() {
+                AuthError::SignInCancelled
+            } else {
+                AuthError::Provider
+            }
+        })?;
+    }
+    Ok(())
 }
 
 /// Observe local credential state for one explicitly identified OAuth route.
