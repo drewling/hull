@@ -15,7 +15,7 @@ pub struct RuntimeHost {
     data: RuntimeHostData,
     selected_project: Option<(ProjectId, String)>,
     root: PathBuf,
-    data_reset: bool,
+    data_reset: Option<String>,
     stop: Option<oneshot::Sender<()>>,
     driver: Option<thread::JoinHandle<()>>,
 }
@@ -25,7 +25,7 @@ struct InitializedRuntime {
     route_settings: HostProviderRouteSettings,
     selected_project: Option<(ProjectId, String)>,
     legacy_rootless_project: Option<(ProjectId, PathBuf)>,
-    data_reset: bool,
+    data_reset: Option<String>,
 }
 
 static SHARED_RUNTIME_HOST: OnceLock<Mutex<Weak<RuntimeHost>>> = OnceLock::new();
@@ -156,8 +156,8 @@ impl RuntimeHost {
         })
     }
 
-    pub(crate) fn data_reset(&self) -> bool {
-        self.data_reset
+    pub(crate) fn data_reset(&self) -> Option<&str> {
+        self.data_reset.as_deref()
     }
 
     pub fn data(&self) -> RuntimeHostData {

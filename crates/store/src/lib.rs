@@ -444,7 +444,7 @@ pub struct EffectSettlementProgress {
 
 struct StoreInner {
     connection: Mutex<Connection>,
-    reset_from_version: Option<i64>,
+    moved_aside_as: Option<String>,
     _coordinator_lock: File,
 }
 

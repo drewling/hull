@@ -33,7 +33,7 @@ pub async fn open_project_free_host_runtime(
     .await
     .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))??;
     let route_settings = host_routes.settings();
-    let data_reset = store.reset_from_version().is_some();
+    let data_reset = store.moved_aside_as().map(str::to_owned);
     let runtime = Runtime::new_with_mcp_servers_and_hooks(
         store,
         data_dir.join("artifacts"),
@@ -108,7 +108,7 @@ pub async fn open_host_runtime(
     .await
     .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))??;
     let route_settings = host_routes.settings();
-    let data_reset = store.reset_from_version().is_some();
+    let data_reset = store.moved_aside_as().map(str::to_owned);
     let tools = host_tool_registrations(project, &project_root, &runtime_data_dir);
     let mcp_project_root = project_root.clone();
     let servers =

@@ -59,7 +59,7 @@ impl Store {
                 found: rusqlite::version().to_owned(),
             });
         }
-        let (mut connection, reset_from_version) = open_hull_database(path)?;
+        let (mut connection, moved_aside_as) = open_hull_database(path)?;
         connection.busy_timeout(BUSY_TIMEOUT)?;
         connection.execute_batch(
             "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;",
@@ -68,22 +68,22 @@ impl Store {
         Ok(Self {
             inner: Arc::new(StoreInner {
                 connection: Mutex::new(connection),
-                reset_from_version,
+                moved_aside_as,
                 _coordinator_lock: lock,
             }),
         })
     }
 
-    /// The schema version of the database that was moved aside when this open started fresh.
-    pub fn reset_from_version(&self) -> Option<i64> {
-        self.inner.reset_from_version
+    /// The file name the previous database was moved to when this open started fresh.
+    pub fn moved_aside_as(&self) -> Option<&str> {
+        self.inner.moved_aside_as.as_deref()
     }
 }
 
-/// Opens the database file, first moving a Hull database of another schema version aside.
+/// Opens the database file, first moving any other non-empty file at that path aside.
 ///
-/// Only reads happen before the file is known to be Hull's, so a foreign file is left untouched.
-fn open_hull_database(path: &Path) -> Result<(Connection, Option<i64>), StoreError> {
+/// Only reads happen before the file is moved, and it is renamed, never deleted.
+fn open_hull_database(path: &Path) -> Result<(Connection, Option<String>), StoreError> {
     let connection = Connection::open(path)?;
     connection.busy_timeout(BUSY_TIMEOUT)?;
     let application_id: i64 =
@@ -95,24 +95,21 @@ fn open_hull_database(path: &Path) -> Result<(Connection, Option<i64>), StoreErr
         [],
         |row| row.get(0),
     )?;
-    if application_id != HULL_APPLICATION_ID {
-        if is_empty {
-            return Ok((connection, None));
-        }
-        return Err(StoreError::SchemaVersionMismatch);
-    }
-    if schema_version == CURRENT_SCHEMA_VERSION {
+    if is_empty
+        || (application_id == HULL_APPLICATION_ID && schema_version == CURRENT_SCHEMA_VERSION)
+    {
         return Ok((connection, None));
     }
     connection
         .close()
         .map_err(|(_, error)| StoreError::Sqlite(error))?;
-    move_database_aside(path, schema_version)?;
-    Ok((Connection::open(path)?, Some(schema_version)))
+    let backup = move_database_aside(path, schema_version)?;
+    Ok((Connection::open(path)?, Some(backup)))
 }
 
-/// Renames the database to `<name>.v<version>.bak`, keeping only that one backup.
-fn move_database_aside(path: &Path, schema_version: i64) -> Result<(), StoreError> {
+/// Renames the database to `<name>.v<version>.bak`, keeping only that one backup, and returns
+/// the backup's file name.
+fn move_database_aside(path: &Path, schema_version: i64) -> Result<String, StoreError> {
     let backup_prefix = format!("{}.v", path.as_os_str().to_string_lossy());
     let backup = PathBuf::from(format!("{backup_prefix}{schema_version}.bak"));
     std::fs::rename(path, &backup)?;
@@ -141,7 +138,10 @@ fn move_database_aside(path: &Path, schema_version: i64) -> Result<(), StoreErro
             std::fs::remove_file(stale)?;
         }
     }
-    Ok(())
+    Ok(backup
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default())
 }
 
 fn initialize_schema(connection: &mut Connection) -> Result<(), StoreError> {
@@ -208,42 +208,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn open_does_not_remove_an_unrecognized_database_with_hull_table_names() {
+    fn open_moves_a_file_without_the_hull_id_aside_instead_of_rejecting_it() {
         let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("old-store.sqlite3");
+        let path = directory.path().join("hull.sqlite3");
         let connection = Connection::open(&path).unwrap();
         connection
-            .execute_batch(
-                "CREATE TABLE events(cursor INTEGER, event_id TEXT, project_id TEXT, payload TEXT);
-                 CREATE TABLE projects(id TEXT, name TEXT);
-                 CREATE TABLE receipts(command_id TEXT, receipt_json TEXT);
-                 CREATE TABLE seats(id TEXT, project_id TEXT, name TEXT, role TEXT, created_at TEXT);
-                 CREATE TABLE preserved_data(value TEXT NOT NULL);
-                 INSERT INTO preserved_data VALUES('keep');",
-            )
+            .execute_batch("CREATE TABLE preserved_data(value TEXT); INSERT INTO preserved_data VALUES('keep');")
             .unwrap();
         connection
-            .pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION - 1)
+            .pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)
             .unwrap();
         drop(connection);
 
-        let Err(error) = Store::open(&path) else {
-            panic!("a different schema version must be rejected");
-        };
-        assert_eq!(
-            error.to_string(),
-            "Hull could not safely open this data folder. Its contents were not changed."
-        );
-        assert!(matches!(error, StoreError::SchemaVersionMismatch));
+        let store = Store::open(&path).unwrap();
+        let backup_name = format!("hull.sqlite3.v{CURRENT_SCHEMA_VERSION}.bak");
+        assert_eq!(store.moved_aside_as(), Some(backup_name.as_str()));
+        drop(store);
 
-        let connection = Connection::open(&path).unwrap();
-        let version: i64 = connection
-            .pragma_query_value(None, "user_version", |row| row.get(0))
-            .unwrap();
-        let marker: String = connection
+        let marker: String = Connection::open(directory.path().join(backup_name))
+            .unwrap()
             .query_row("SELECT value FROM preserved_data", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, CURRENT_SCHEMA_VERSION - 1);
         assert_eq!(marker, "keep");
     }
 
@@ -319,7 +304,10 @@ mod tests {
         std::fs::write(&stale_backup, "old").unwrap();
 
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.reset_from_version(), Some(older));
+        assert_eq!(
+            store.moved_aside_as(),
+            Some(format!("hull.sqlite3.v{older}.bak").as_str())
+        );
         drop(store);
 
         let backup = directory.path().join(format!("hull.sqlite3.v{older}.bak"));
@@ -329,6 +317,6 @@ mod tests {
             .unwrap();
         assert_eq!(backup_version, older);
         assert!(!stale_backup.exists());
-        assert_eq!(Store::open(&path).unwrap().reset_from_version(), None);
+        assert_eq!(Store::open(&path).unwrap().moved_aside_as(), None);
     }
 }
