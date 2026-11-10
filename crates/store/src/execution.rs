@@ -179,10 +179,7 @@ impl Store {
                 },
             )?;
             let receipt = CommitReceipt {
-                first_cursor: Some(cursor),
                 last_cursor: Some(cursor),
-                task: None,
-                queue_item: None,
             };
             transaction.commit()?;
             Ok(receipt)
@@ -433,10 +430,7 @@ impl Store {
                 },
             )?;
             let receipt = CommitReceipt {
-                first_cursor: Some(cursor),
                 last_cursor: Some(cursor),
-                task: Some(context.task),
-                queue_item: None,
             };
             transaction.commit()?;
             Ok(receipt)
@@ -497,7 +491,7 @@ impl Store {
                 "UPDATE runs SET state='cancelled',current_attempt_id=NULL WHERE id=?1 AND state='running'",
                 [run.to_string()],
             )?;
-            let run_cursor = append_event(
+            append_event(
                 &transaction,
                 &context.scope,
                 AggregateId::Run(run),
@@ -528,10 +522,7 @@ impl Store {
                 },
             )?;
             let receipt = CommitReceipt {
-                first_cursor: Some(run_cursor),
                 last_cursor: Some(attempt_cursor),
-                task: Some(context.task),
-                queue_item: None,
             };
             transaction.commit()?;
             Ok(receipt)
@@ -671,10 +662,7 @@ impl Store {
                 DomainEvent::RunTransitioned { run, state },
             )?;
             let receipt = CommitReceipt {
-                first_cursor: Some(cursor),
                 last_cursor: Some(cursor),
-                task: Some(context.task),
-                queue_item: None,
             };
             transaction.commit()?;
             Ok(receipt)
