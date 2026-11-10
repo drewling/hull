@@ -14,7 +14,6 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 
-const MAX_FILE_BYTES: u64 = 1_048_576;
 const DEFAULT_RESULTS: usize = 250;
 const MAX_LINE_CHARS: usize = 500;
 const MAX_DISCLOSED_OVERSIZED_PATHS: usize = 5;
@@ -174,7 +173,7 @@ fn grep_sync(
             continue;
         }
         match fs::metadata(entry.path()) {
-            Ok(metadata) if metadata.len() > MAX_FILE_BYTES => {
+            Ok(metadata) if metadata.len() > crate::MAX_PROJECT_FILE_BYTES as u64 => {
                 oversized_file_count += 1;
                 if oversized_paths.len() < MAX_DISCLOSED_OVERSIZED_PATHS {
                     oversized_paths.push(relative_display(&canonical_root, entry.path()));

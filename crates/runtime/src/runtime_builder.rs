@@ -1,7 +1,8 @@
+use super::tools::{close_logged, connect_mcp_servers};
 use super::{
-    ContentHash, McpServerRegistration, McpSession, McpTransportConfig, ProviderRegistration,
-    Route, Runtime, RuntimeError, RuntimeInner, Store, ToolBackend, ToolRegistration, ask_user,
-    close_mcp_sessions, hooks, project_edit, shell, store_workers::StoreWorkerPool, todo,
+    ContentHash, McpServerRegistration, McpSession, ProviderRegistration, Route, Runtime,
+    RuntimeError, RuntimeInner, Store, ToolBackend, ToolRegistration, ask_user, hooks,
+    project_edit, shell, store_workers::StoreWorkerPool, todo,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -12,7 +13,6 @@ use std::{
     },
 };
 use tokio::sync::{Mutex as AsyncMutex, broadcast};
-use tokio_util::sync::CancellationToken;
 
 fn ensure_project_tool_names_do_not_collide(
     tool_map: &HashMap<(Option<super::ProjectId>, String), ToolRegistration>,
@@ -109,48 +109,22 @@ impl Runtime {
         servers: Vec<McpServerRegistration>,
         hook_config_paths: Option<hooks::HookConfigPaths>,
     ) -> Result<Self, RuntimeError> {
-        let mut sessions = Vec::with_capacity(servers.len());
-        let mut session_keys = HashSet::new();
-        for registration in servers {
-            if !session_keys.insert(registration.key.clone()) {
-                let _ = close_mcp_sessions(&sessions).await;
-                return Err(RuntimeError::McpSetup);
-            }
-            let connected = match registration.transport {
-                McpTransportConfig::Stdio(server) => {
-                    McpSession::connect_stdio(
-                        registration.key,
-                        server,
-                        crate::project_shell_environment(std::env::vars_os()),
-                        CancellationToken::new(),
-                    )
-                    .await
-                }
-                McpTransportConfig::StreamableHttp { endpoint, headers } => {
-                    McpSession::connect_http(
-                        registration.key,
-                        endpoint,
-                        headers,
-                        CancellationToken::new(),
-                    )
-                    .await
-                }
-            };
-            let Ok(session) = connected else {
-                let _ = close_mcp_sessions(&sessions).await;
-                return Err(RuntimeError::McpSetup);
-            };
-            let session = Arc::new(session);
-            let Ok(catalog) = session.discover_tools().await else {
-                let _ = session.close().await;
-                let _ = close_mcp_sessions(&sessions).await;
-                return Err(RuntimeError::McpSetup);
-            };
-            let project = session.key().project();
-            tools.extend(catalog.tools.into_iter().map(|schema| {
-                ToolRegistration::mcp(project, session.clone(), catalog.revision.clone(), schema)
+        let connected = connect_mcp_servers(servers).await.map_err(|error| {
+            tracing::warn!(%error, "MCP setup failed");
+            RuntimeError::McpSetup
+        })?;
+        let mut sessions = Vec::with_capacity(connected.len());
+        for entry in connected {
+            let project = entry.session.key().project();
+            tools.extend(entry.catalog.tools.into_iter().map(|schema| {
+                ToolRegistration::mcp(
+                    project,
+                    entry.session.clone(),
+                    entry.catalog.revision.clone(),
+                    schema,
+                )
             }));
-            sessions.push(session);
+            sessions.push(entry.session);
         }
         match Self::build_with_sessions(
             store,
@@ -163,7 +137,7 @@ impl Runtime {
         ) {
             Ok(runtime) => Ok(runtime),
             Err(error) => {
-                let _ = close_mcp_sessions(&sessions).await;
+                close_logged(&sessions).await;
                 Err(error)
             }
         }
