@@ -1,6 +1,6 @@
 use std::{env, error::Error as StdError, fmt, sync::Arc};
 
-use crate::{ProviderError, ProviderErrorClass};
+use crate::{FailureKind, ProviderError};
 
 /// Resolves a local credential reference without exposing the underlying value in diagnostics.
 pub trait CredentialSource: Send + Sync {
@@ -48,7 +48,7 @@ impl AuthError {
     }
 
     pub(crate) fn into_provider_error(self) -> ProviderError {
-        ProviderError::with_source(ProviderErrorClass::Authentication, self)
+        ProviderError::with_source(FailureKind::Authentication, self)
     }
 }
 

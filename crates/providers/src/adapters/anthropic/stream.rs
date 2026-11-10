@@ -1,9 +1,4 @@
-use super::{MAX_DIAGNOSTIC_EVENT_TYPES, safe_anthropic_error_type};
-use crate::{
-    AnthropicToolIdShape, AnthropicToolIndexShape, AnthropicToolNameMatch,
-    AnthropicToolUseStartDiagnostic, ProviderError, ProviderErrorClass, ProviderEvent,
-    ProviderProtocolDiagnostic, ProviderRateLimitWindow,
-};
+use crate::{FailureKind, ProviderError, ProviderEvent, ProviderRateLimitWindow};
 use hull_core::{ProviderCallId, TokenUsage};
 use reqwest::Response;
 use serde_json::{Value, json};
@@ -23,15 +18,12 @@ pub(super) struct AnthropicStreamState {
     tools: BTreeMap<u32, ActiveTool>,
     ignored_blocks: HashSet<u32>,
     tool_names: BTreeMap<String, String>,
-    event_types: Vec<&'static str>,
-    stop_reason: Option<&'static str>,
+    hit_max_tokens: bool,
     stop_seen: bool,
     http_status: u16,
     max_output_tokens: u32,
-    error_type: Option<&'static str>,
     usage: TokenUsage,
     done: bool,
-    anthropic_tool_use_start: Option<AnthropicToolUseStartDiagnostic>,
 }
 
 impl AnthropicStreamState {
@@ -54,15 +46,12 @@ impl AnthropicStreamState {
             tools: BTreeMap::new(),
             ignored_blocks: HashSet::new(),
             tool_names,
-            event_types: Vec::with_capacity(MAX_DIAGNOSTIC_EVENT_TYPES),
             max_output_tokens,
-            stop_reason: None,
+            hit_max_tokens: false,
             stop_seen: false,
             http_status,
-            error_type: None,
             usage: TokenUsage::default(),
             done: false,
-            anthropic_tool_use_start: None,
         }
     }
 
@@ -107,122 +96,50 @@ impl AnthropicStreamState {
     }
 
     fn consume_event(&mut self, data: &str) -> Result<(), ProviderError> {
-        self.anthropic_tool_use_start = None;
-        let event: Value = if let Ok(event) = serde_json::from_str(data) {
-            event
-        } else {
-            self.record_event_type("other");
-            return Err(self.protocol_diagnostic("other", None, None));
+        let Ok(event) = serde_json::from_str::<Value>(data) else {
+            return Err(self.protocol_error("other"));
         };
         let Some(event_type) = event.get("type").and_then(Value::as_str) else {
-            self.record_event_type("other");
-            return Err(self.protocol_diagnostic("other", None, None));
+            return Err(self.protocol_error("other"));
         };
         if event_type == "message_stop" && self.stop_seen {
             return Ok(());
         }
-        let safe_type = safe_event_type(event_type);
-        self.record_event_type(safe_type);
         if event_type == "message_stop" {
             self.stop_seen = true;
         }
-        if event_type == "message_delta"
-            && let Some(stop_reason) = event.pointer("/delta/stop_reason").and_then(Value::as_str)
+        if let Some(stop_reason) = event.pointer("/delta/stop_reason").and_then(Value::as_str)
+            && event_type == "message_delta"
         {
-            self.stop_reason = Some(safe_stop_reason(stop_reason));
-        }
-        if event_type == "content_block_start"
-            && event.pointer("/content_block/type").and_then(Value::as_str) == Some("tool_use")
-        {
-            let id = event.pointer("/content_block/id");
-            let name = event.pointer("/content_block/name");
-            self.anthropic_tool_use_start = Some(AnthropicToolUseStartDiagnostic {
-                index: if event_index(&event).is_ok() {
-                    AnthropicToolIndexShape::Valid
-                } else {
-                    AnthropicToolIndexShape::Invalid
-                },
-                id: match id {
-                    None => AnthropicToolIdShape::Missing,
-                    Some(value) => match value.as_str() {
-                        None => AnthropicToolIdShape::NotString,
-                        Some("") => AnthropicToolIdShape::Empty,
-                        Some(_) => AnthropicToolIdShape::NonEmpty,
-                    },
-                },
-                name: match name {
-                    None => AnthropicToolNameMatch::Missing,
-                    Some(value) => match value.as_str() {
-                        None => AnthropicToolNameMatch::NotString,
-                        Some(name) if self.tool_names.contains_key(name) => {
-                            AnthropicToolNameMatch::Requested
-                        }
-                        Some(_) => AnthropicToolNameMatch::NotRequested,
-                    },
-                },
-            });
+            self.hit_max_tokens = stop_reason == "max_tokens";
         }
         let result = self.consume_typed_event(event_type, &event);
-        result.map_err(|error| match error {
-            ProviderError::Caused {
-                class: ProviderErrorClass::Protocol,
-                source,
-            } => self
-                .protocol_diagnostic(
-                    safe_type,
-                    event
-                        .pointer("/content_block/type")
-                        .and_then(Value::as_str)
-                        .map(safe_block_type),
-                    event
-                        .pointer("/delta/type")
-                        .and_then(Value::as_str)
-                        .map(safe_delta_type),
-                )
-                .with_protocol_diagnostic_source(*source),
-            ProviderError::Protocol | ProviderError::ProtocolDiagnostic { .. } => self
-                .protocol_diagnostic(
-                    safe_type,
-                    event
-                        .pointer("/content_block/type")
-                        .and_then(Value::as_str)
-                        .map(safe_block_type),
-                    event
-                        .pointer("/delta/type")
-                        .and_then(Value::as_str)
-                        .map(safe_delta_type),
-                ),
-            other => other,
-        })
+        if matches!(
+            result,
+            Err(ProviderError::Protocol
+                | ProviderError::Caused {
+                    kind: FailureKind::Other,
+                    ..
+                })
+        ) {
+            self.log_protocol_error(safe_event_type(event_type));
+        }
+        result
     }
 
-    fn record_event_type(&mut self, event_type: &'static str) {
-        if self.event_types.len() < MAX_DIAGNOSTIC_EVENT_TYPES {
-            self.event_types.push(event_type);
-        }
+    fn protocol_error(&self, event_type: &str) -> ProviderError {
+        self.log_protocol_error(event_type);
+        ProviderError::Protocol
     }
 
-    fn protocol_diagnostic(
-        &self,
-        event_type: &'static str,
-        block_type: Option<&'static str>,
-        delta_type: Option<&'static str>,
-    ) -> ProviderError {
-        ProviderError::ProtocolDiagnostic {
-            diagnostic: Box::new(ProviderProtocolDiagnostic {
-                http_status: Some(self.http_status),
-                error_type: self.error_type,
-                event_type,
-                block_type,
-                delta_type,
-                event_types: self.event_types.clone().into_boxed_slice(),
-                open_tool_blocks: self.tools.len(),
-                stop_reason: self.stop_reason,
-                stop_seen: self.stop_seen,
-                anthropic_tool_use_start: self.anthropic_tool_use_start,
-            }),
-            source: None,
-        }
+    fn log_protocol_error(&self, event_type: &str) {
+        tracing::debug!(
+            event_type,
+            http_status = self.http_status,
+            stop_seen = self.stop_seen,
+            open_tool_blocks = self.tools.len(),
+            "anthropic stream protocol error"
+        );
     }
 
     fn consume_typed_event(
@@ -266,7 +183,7 @@ impl AnthropicStreamState {
             }
             "message_stop" => {
                 self.stop_seen = true;
-                if self.stop_reason == Some("max_tokens") {
+                if self.hit_max_tokens {
                     self.pending.push_back(Ok(ProviderEvent::Usage(self.usage)));
                     return Err(ProviderError::MaxTokens {
                         max_output_tokens: self.max_output_tokens,
@@ -281,9 +198,7 @@ impl AnthropicStreamState {
                         } else {
                             serde_json::from_str(&tool.arguments)
                         }
-                        .map_err(|source| {
-                            ProviderError::with_source(ProviderErrorClass::Protocol, source)
-                        })?;
+                        .map_err(|source| ProviderError::with_source(FailureKind::Other, source))?;
                         Ok((*index, tool.id.clone(), tool.name.clone(), arguments))
                     })
                     .collect::<Result<Vec<_>, ProviderError>>()?;
@@ -304,7 +219,6 @@ impl AnthropicStreamState {
                     .pointer("/error/type")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
-                self.error_type = Some(safe_anthropic_error_type(error_type));
                 return Err(match error_type {
                     "authentication_error" | "permission_error" => ProviderError::Authentication,
                     "rate_limit_error" => ProviderError::RateLimited { retry_after: None },
@@ -354,9 +268,8 @@ impl AnthropicStreamState {
             let name = requested_name
                 .cloned()
                 .unwrap_or_else(|| wire_name.to_owned());
-            let id = ProviderCallId::new(id).map_err(|source| {
-                ProviderError::with_source(ProviderErrorClass::Protocol, source)
-            })?;
+            let id = ProviderCallId::new(id)
+                .map_err(|source| ProviderError::with_source(FailureKind::Other, source))?;
             self.tools.insert(
                 index,
                 ActiveTool {
@@ -453,45 +366,6 @@ fn safe_event_type(value: &str) -> &'static str {
         "message_stop" => "message_stop",
         "error" => "error",
         "ping" => "ping",
-        _ => "other",
-    }
-}
-
-fn safe_block_type(value: &str) -> &'static str {
-    match value {
-        "text" => "text",
-        "tool_use" => "tool_use",
-        "server_tool_use" => "server_tool_use",
-        "thinking" => "thinking",
-        "redacted_thinking" => "redacted_thinking",
-        "web_search_tool_result" => "web_search_tool_result",
-        "bash_code_execution_tool_result" => "bash_code_execution_tool_result",
-        "text_editor_code_execution_tool_result" => "text_editor_code_execution_tool_result",
-        _ => "other",
-    }
-}
-
-fn safe_delta_type(value: &str) -> &'static str {
-    match value {
-        "text_delta" => "text_delta",
-        "input_json_delta" => "input_json_delta",
-        "thinking_delta" => "thinking_delta",
-        "signature_delta" => "signature_delta",
-        "citations_delta" => "citations_delta",
-        "text_signature" => "text_signature",
-        _ => "other",
-    }
-}
-
-fn safe_stop_reason(value: &str) -> &'static str {
-    match value {
-        "end_turn" => "end_turn",
-        "max_tokens" => "max_tokens",
-        "stop_sequence" => "stop_sequence",
-        "tool_use" => "tool_use",
-        "pause_turn" => "pause_turn",
-        "refusal" => "refusal",
-        "model_context_window_exceeded" => "model_context_window_exceeded",
         _ => "other",
     }
 }
