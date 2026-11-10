@@ -333,8 +333,8 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P2-32 Voice: a plain transcribe function behind a feature, and a trimmed fork**, medium, simplify, M
 - Merges: RT-21, VOI-01, VOI-02, APP-17, UX-17, APP-M06.
 - Evidence: `runtime/voice.rs` (480) and `voice_model_install.rs` (550) pull bzip2 and tar into the harness. The core voice types are 697 LOC: an AudioDisclosure that only ever holds LocalOnly, a ConsentRequired error for a cloud path that does not exist, a TranscriptionSession trait with one impl, and a 4-state cancellation fence. The vendored sherpa fork is 3.7K LOC, mostly Tauri, Android, iOS and Windows code plus a 836-line README. There are per-screen VoiceHost impls for seat (173), decisions (493), new_work (299) and bootstrap (111). gpui-component 0.8.0 ships a `speech` module.
-- How: move voice and install out of the runtime into hull-voice and the app. Core keeps VoiceTarget, TranscriptText and the ids. Write `transcribe(&ParakeetTranscriber, samples, rate)` run on `spawn_blocking`, and replace the fence with a CancellationToken plus a re-check after capture starts. Gate it behind a default-on `voice` feature so CLI and CI builds skip sherpa and cpal. Trim the fork to the macOS static path (about 300-400 LOC) and record the reason in DECISIONS. Dictation becomes a ComposerPill capability, so the per-screen voice files go away. Spike `gpui_component::speech` and note any gap in a `ponytail:` comment. About -2.5K LOC excluding vendor.
-- Depends on: P2-42.
+- How: move voice and install out of the runtime into hull-voice and the app. Core keeps VoiceTarget, TranscriptText and the ids. Write `transcribe(&ParakeetTranscriber, samples, rate)` run on `spawn_blocking`, and replace the fence with a CancellationToken plus a re-check after capture starts. Gate it behind a default-on `voice` feature so CLI and CI builds skip sherpa and cpal. Trim the fork to the macOS static path (about 300-400 LOC) and record the reason in DECISIONS. Dictation moves into the `Composer` entity (it already emits `ComposerEvent::Voice(VoiceAction)` and the seat and new-work parents still host the capture), so the per-screen voice files go away. Spike `gpui_component::speech` and note any gap in a `ponytail:` comment. About -2.5K LOC excluding vendor.
+- Depends on: none.
 
 **P2-33 Core types and one time library**, low, simplify, L
 - Merges: CORE-05, CORE-06, ARCH-17.
@@ -374,12 +374,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: APP-08.
 - Evidence: Left after the shell part landed: `decisions_view/presentation.rs` render resets its editor and voice state when the selected decision changes. `seat_todo_view.rs` render sets `cue_measure_scheduled`. `user_model_view/render.rs` takes `pending_list_focus_restore`. `shell/seat_selection.rs` still syncs the seat view from a self-observer instead of from each selection site.
 - How: do each reset where the state changes (decision selection, todo expand, list focus), and call `sync_seat_view` from the selection sites so the observer goes. Add a review-checklist rule: no `cx.new` or `set_global` inside render.
-- Depends on: none.
-
-**P2-42 Composer as an Entity**, medium, rewrite, M
-- Merges: APP-14.
-- Evidence: ComposerPillProps has about 40 fields and 19 `Rc<dyn Fn>` handlers (`composer_pill.rs:204-268`, a 1,719-line file). Three parents wire it separately (`new_work.rs:737`, `seat_view/presentation.rs:299`, `hull_conversation/composer.rs:49`).
-- How: an Entity that owns its TextareaState, model chip and voice, and emits `ComposerEvent::{Send, Stop, ModelChanged, OpenProviderSettings}`. About 700 LOC in total.
 - Depends on: none.
 
 **P2-43 Shell becomes a thin Workspace with one Entity per destination, organised by feature**, high, split, XL
@@ -472,7 +466,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: UX-07.
 - Evidence: the modal shows project, "Seat · Auto", "No model", Run now/Schedule, Dictate and Send, plus "model route is unavailable". It is about 3K LOC. AGENTS.md:13 says agents manage the team.
 - How: keep project, text, Send and Schedule, and rely on Auto admission (`new_work.rs:570`). Then decide whether Cmd-N should focus the lead's chat with Schedule in ComposerPill (Q8). About 1.2K LOC.
-- Depends on: P2-47, P2-42.
+- Depends on: P2-47.
 
 **P3-08 Inbox trim**, medium, simplify, M
 - Merges: UX-08, UX-26.
