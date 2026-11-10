@@ -49,7 +49,6 @@ fn send_test_fixture(
     let target = SeatViewTarget {
         project,
         seat: seat_id,
-        epoch: 1,
     };
     (runtime, data, target, seat)
 }
@@ -486,7 +485,6 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
     let target = SeatViewTarget {
         project,
         seat: seat_id,
-        epoch: 1,
     };
     let data = RuntimeProjectData::for_test(
         runtime.clone(),

@@ -537,7 +537,6 @@ impl RoutinesView {
 
     fn render_page_header(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let theme = cx.hull_theme();
-        let weak_shell = self.shell.clone();
         div()
             .w_full()
             .min_w_0()
@@ -560,9 +559,9 @@ impl RoutinesView {
                             .px_0()
                             .text_size(px(META_SIZE))
                             .text_color(theme.text_muted)
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                let _ = weak_shell.update(cx, AppShell::show_project_home);
-                            })),
+                            .on_click(
+                                cx.listener(|_, _, _, cx| cx.emit(RoutinesEvent::ShowProjectHome)),
+                            ),
                     )
                     .child(
                         div()

@@ -24,7 +24,6 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
     let target = SeatViewTarget {
         project,
         seat: seat_id,
-        epoch: 1,
     };
     let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
         runtime.clone(),
@@ -152,7 +151,6 @@ fn seat_composer_reports_draft_persistence_failures(test_cx: &mut gpui::TestAppC
     let target = SeatViewTarget {
         project,
         seat: seat_id,
-        epoch: 1,
     };
     let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
         runtime.clone(),
@@ -253,7 +251,6 @@ fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::TestAp
     let target = SeatViewTarget {
         project,
         seat: seat_id,
-        epoch: 1,
     };
     let first_data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
         first_runtime.clone(),
