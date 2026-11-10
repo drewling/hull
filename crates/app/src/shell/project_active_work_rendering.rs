@@ -8,7 +8,7 @@ use super::{
 use crate::components::empty_state_note;
 use crate::components::section_heading;
 use gpui::prelude::FluentBuilder;
-use gpui::{IntoElement, ParentElement, Styled, div, px};
+use gpui::{InteractiveElement, IntoElement, ParentElement, Styled, div, px};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{Sizable, h_flex};
 
@@ -179,10 +179,11 @@ fn project_home_active_work_row(
                         .justify_between()
                         .gap(px(spacing::SM))
                         .child(
-                            div()
+                            h_flex()
                                 .min_w_0()
                                 .truncate()
                                 .text_size(px(BODY_SIZE))
+                                .tooltip(title.clone())
                                 .child(title),
                         )
                         .child(
