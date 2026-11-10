@@ -10,17 +10,26 @@ impl SeatView {
         if message.is_empty() || self.composer_sending || self.dictation_active(cx) {
             return;
         }
-        if unknown_run_blocks_send(&self.seat.current_run) {
+        if unknown_run_blocks_send(&self.current_run) {
             cx.notify();
             return;
         }
-        let model_picker = self.model_picker.read(cx);
-        let model_blocker = model_picker
-            .submission_blocker()
-            .or_else(|| model_picker.first_load_blocker());
-        if let Some(reason) = model_blocker {
-            self.composer_error = Some(reason.to_owned());
-            cx.notify();
+        if let Some(picker) = &self.model_picker {
+            let picker = picker.read(cx);
+            if let Some(reason) = picker
+                .submission_blocker()
+                .or_else(|| picker.first_load_blocker())
+            {
+                self.composer_error = Some(reason.to_owned());
+                cx.notify();
+                return;
+            }
+        }
+        if self
+            .provider_recovery
+            .as_ref()
+            .is_some_and(|recovery| recovery.blocks_send)
+        {
             return;
         }
         let run = RunId::new();
@@ -29,12 +38,14 @@ impl SeatView {
         self.composer_error = None;
         self.composer_notice = None;
         let data = self.data.clone();
-        let seat = self.seat.clone();
+        let project_seat = self.project_seat.clone();
         let target = self.target;
         let submitted_run = run;
         let window_handle = self.window_handle;
         self.message_task = Some(cx.spawn(async move |this, cx| {
-            let result = data.send_seat_message(seat, message, submitted_run).await;
+            let result = data
+                .send_seat_message(target, project_seat, message, submitted_run)
+                .await;
             let _ = window_handle.update(cx, |_, _, cx| {
                 let _ = this.update(cx, |this, cx| {
                     if this.target != target {
@@ -81,13 +92,13 @@ impl SeatView {
                 self.attach_started_run(started, None, cx);
             }
             Ok(crate::runtime_data::SeatMessageResult::Compacted) => {
-                self.discard_pending_sent_draft(run);
+                self.complete_pending_sent_draft(run, cx);
                 self.composer_notice = Some(
                     "Context compacted. Future responses will use the saved summary.".to_owned(),
                 );
             }
             Ok(crate::runtime_data::SeatMessageResult::Cleared) => {
-                self.discard_pending_sent_draft(run);
+                self.complete_pending_sent_draft(run, cx);
                 self.composer_notice =
                     Some("Context cleared. Transcript history and work are unchanged.".to_owned());
             }
@@ -97,6 +108,16 @@ impl SeatView {
             }
         }
         cx.notify();
+    }
+
+    fn complete_pending_sent_draft(&mut self, run: RunId, cx: &mut Context<Self>) {
+        if let Some(pending) = self.pending_sent_draft.take() {
+            if pending.run == run {
+                self.clear_submitted_draft(&pending, cx);
+            } else {
+                self.pending_sent_draft = Some(pending);
+            }
+        }
     }
 
     fn discard_pending_sent_draft(&mut self, run: RunId) {

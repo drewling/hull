@@ -47,7 +47,7 @@ fn send_test_fixture(
         "Seat view test project",
     );
     let target = SeatViewTarget {
-        project,
+        project: Some(project),
         seat: seat_id,
     };
     (runtime, data, target, seat)
@@ -63,7 +63,9 @@ fn focusing_a_seat_opens_keyboard_focus_in_the_composer(test_cx: &mut gpui::Test
         .expect("test executor starts");
     let (runtime, data, target, seat) = send_test_fixture(root.path(), &executor);
     let (harness, window) = test_cx.add_window_view(|window, cx| {
-        let view = cx.new(|cx| SeatView::new(data, None, target, seat, window, cx));
+        let view = cx.new(|cx| {
+            SeatView::new(data.host_data(), target, Some((data, seat)), window, cx).unwrap()
+        });
         SeatViewFocusHarness { view }
     });
     let view = window.update(|_, cx| harness.read(cx).view.clone());
@@ -104,7 +106,16 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
         .unwrap();
     let (runtime, data, target, seat) = send_test_fixture(root.path(), &executor);
     let (harness, window) = test_cx.add_window_view(|window, cx| {
-        let view = cx.new(|cx| SeatView::new(data.clone(), None, target, seat.clone(), window, cx));
+        let view = cx.new(|cx| {
+            SeatView::new(
+                data.host_data(),
+                target,
+                Some((data.clone(), seat.clone())),
+                window,
+                cx,
+            )
+            .unwrap()
+        });
         SeatViewFocusHarness { view }
     });
     let view = window.update(|_, cx| harness.read(cx).view.clone());
@@ -196,14 +207,23 @@ fn unknown_run_blocks_send_and_preserves_the_draft(test_cx: &mut gpui::TestAppCo
         .unwrap();
     let (runtime, data, target, seat) = send_test_fixture(root.path(), &executor);
     let (harness, window) = test_cx.add_window_view(|window, cx| {
-        let view = cx.new(|cx| SeatView::new(data.clone(), None, target, seat.clone(), window, cx));
+        let view = cx.new(|cx| {
+            SeatView::new(
+                data.host_data(),
+                target,
+                Some((data.clone(), seat.clone())),
+                window,
+                cx,
+            )
+            .unwrap()
+        });
         SeatViewFocusHarness { view }
     });
     let view = window.update(|_, cx| harness.read(cx).view.clone());
 
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.seat.current_run = ViewAvailability::Unknown;
+            view.current_run = ViewAvailability::Unknown;
             view.editor.update(cx, |editor, editor_cx| {
                 editor.set_value("keep this draft", window, editor_cx);
             });
@@ -232,24 +252,40 @@ fn seat_send_waits_for_initial_model_selection(test_cx: &mut gpui::TestAppContex
         .unwrap();
     let (runtime, data, target, seat) = send_test_fixture(root.path(), &executor);
     let (harness, window) = test_cx.add_window_view(|window, cx| {
-        let view = cx.new(|cx| SeatView::new(data.clone(), None, target, seat.clone(), window, cx));
+        let view = cx.new(|cx| {
+            SeatView::new(
+                data.host_data(),
+                target,
+                Some((data.clone(), seat.clone())),
+                window,
+                cx,
+            )
+            .unwrap()
+        });
         SeatViewFocusHarness { view }
     });
     let view = window.update(|_, cx| harness.read(cx).view.clone());
 
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            let data = view.data.clone();
+            let data = view.project_seat.as_ref().unwrap().0.clone();
             let seat = view.target.seat;
-            view.model_picker.update(cx, |picker, cx| {
-                picker.set_target(data, Some(seat), cx);
-            });
+            view.model_picker
+                .as_ref()
+                .unwrap()
+                .update(cx, |picker, cx| {
+                    picker.set_target(data, Some(seat), cx);
+                });
             view.editor.update(cx, |editor, editor_cx| {
                 editor.set_value("keep this draft", window, editor_cx);
             });
 
             assert_eq!(
-                view.model_picker.read(cx).first_load_blocker(),
+                view.model_picker
+                    .as_ref()
+                    .unwrap()
+                    .read(cx)
+                    .first_load_blocker(),
                 Some("Waiting for the model to load.")
             );
             view.send_message(cx);
@@ -424,7 +460,7 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
         .seats
         .remove(0);
     let target = SeatViewTarget {
-        project,
+        project: Some(project),
         seat: seat_id,
     };
     let data = RuntimeProjectData::for_test(
@@ -434,7 +470,9 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
         "Seat stop test",
     );
     let (harness, window) = test_cx.add_window_view(|window, cx| {
-        let view = cx.new(|cx| SeatView::new(data, None, target, seat, window, cx));
+        let view = cx.new(|cx| {
+            SeatView::new(data.host_data(), target, Some((data, seat)), window, cx).unwrap()
+        });
         SeatViewFocusHarness { view }
     });
     let view = window.update(|_, cx| harness.read(cx).view.clone());

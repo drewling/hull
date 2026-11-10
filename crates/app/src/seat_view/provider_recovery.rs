@@ -7,7 +7,7 @@ use hull_runtime::{
     ProviderConnectionOption, ProviderRecoveryStatus, ProviderRouteSelectionOutcome, RouteId,
 };
 
-use crate::runtime_data::RuntimeProjectData;
+use crate::runtime_data::RuntimeHostData;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Action {
@@ -40,7 +40,7 @@ pub(super) enum OperationResult {
     Refreshed(Result<(), String>),
 }
 
-pub(super) async fn perform_action(data: RuntimeProjectData, action: Action) -> OperationResult {
+pub(super) async fn perform_action(data: RuntimeHostData, action: Action) -> OperationResult {
     let request_id = CommandId::new();
     match action {
         Action::Connect { route_id, .. } => {
@@ -102,7 +102,7 @@ pub(super) struct Feedback {
     pub blocks_send: bool,
 }
 
-pub(super) fn load(data: &RuntimeProjectData) -> Option<Feedback> {
+pub(super) fn load(data: &RuntimeHostData) -> Option<Feedback> {
     let status = data.provider_recovery_status();
     let options = data.provider_connection_options();
     match options {

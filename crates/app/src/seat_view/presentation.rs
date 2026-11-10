@@ -75,20 +75,30 @@ impl SeatView {
     }
 
     fn render_header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let title = match &self.seat.current_task {
+        let Some(seat) = self.seat() else {
+            return div()
+                .w_full()
+                .px(px(spacing::MD))
+                .py(px(spacing::SM))
+                .text_size(px(TITLE_SIZE))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child("Hull")
+                .into_any_element();
+        };
+        let title = match &seat.current_task {
             ViewAvailability::Available(Some(task)) => task.title.clone(),
-            _ => self.seat.display_name.clone(),
+            _ => seat.display_name.clone(),
         };
         let metadata = [
             self.role.as_deref().map(header_role),
-            model_label(&self.seat).map(str::to_owned),
-            crate::format::usage_label(&self.seat.usage),
+            model_label(seat).map(str::to_owned),
+            crate::format::usage_label(&seat.usage),
         ]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
         .join(" · ");
-        let seat_status = crate::fixtures::app_seat_status_for_view(&self.seat);
+        let seat_status = crate::fixtures::app_seat_status_for_view(seat);
         let status = div()
             .flex()
             .justify_center()
@@ -140,6 +150,7 @@ impl SeatView {
                     .text_color(cx.hull_theme().text_muted)
                     .child(metadata),
             )
+            .into_any_element()
     }
 }
 
@@ -155,8 +166,8 @@ impl SeatView {
         &self,
         model_picker: &crate::runtime_data::model_picker::ModelPicker,
     ) -> Option<String> {
-        if super::unknown_run_blocks_send(&self.seat.current_run) {
-            return Some(super::unknown_run_send_message(&self.seat.display_name));
+        if super::unknown_run_blocks_send(&self.current_run) {
+            return Some(super::unknown_run_send_message(self.seat_name()));
         }
         model_picker
             .submission_blocker()
@@ -172,46 +183,67 @@ impl SeatView {
     }
 
     fn sync_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let is_run_unknown = super::unknown_run_blocks_send(&self.seat.current_run);
-        self.model_picker.update(cx, |picker, cx| {
-            picker.set_target(self.data.clone(), Some(self.target.seat), cx);
-        });
+        let is_run_unknown = super::unknown_run_blocks_send(&self.current_run);
+        if let (Some(picker), Some((project, _))) = (&self.model_picker, &self.project_seat) {
+            picker.update(cx, |picker, cx| {
+                picker.set_target(project.clone(), Some(self.target.seat), cx)
+            });
+        }
         let recovery_notice = self.recovery_notice(cx);
         let has_recovery_notice = recovery_notice.is_some();
         let provider_recovery_primary =
             !is_run_unknown && self.provider_recovery_blocks_send_now(cx);
         self.sync_send_blocked_placeholder(window, cx);
-        let model_picker = self.model_picker.read(cx);
+        let picker = self.model_picker.as_ref().map(|picker| picker.read(cx));
         let status = ComposerStatus {
-            input_label: format!("Message {}", self.seat.display_name),
-            model: model_picker.label(),
-            model_chip_state: if provider_recovery_primary {
-                ModelChipState::Quiet
-            } else {
-                model_picker.chip_state()
-            },
-            model_choices: model_picker.choices(),
-            model_menu_open: model_picker.open,
-            model_menu: model_picker.menu.clone(),
-            model_menu_status: model_picker
-                .error
-                .clone()
-                .or_else(|| model_picker.status.clone())
-                .or_else(|| model_picker.credential_notice.clone()),
+            input_label: format!("Message {}", self.seat_name()),
+            model: picker.map_or_else(Default::default, |picker| picker.label()),
+            model_chip_state: picker.map_or(ModelChipState::Quiet, |picker| {
+                if provider_recovery_primary {
+                    ModelChipState::Quiet
+                } else {
+                    picker.chip_state()
+                }
+            }),
+            model_choices: picker.map_or_else(Default::default, |picker| picker.choices()),
+            model_menu_open: picker.is_some_and(|picker| picker.open),
+            model_menu: picker.map_or_else(Default::default, |picker| picker.menu.clone()),
+            model_menu_status: picker.and_then(|picker| {
+                picker
+                    .error
+                    .clone()
+                    .or_else(|| picker.status.clone())
+                    .or_else(|| picker.credential_notice.clone())
+            }),
             recovery_notice,
-            error: self.composer_error.clone().or(self.active_stop_error()).or(
-                (!has_recovery_notice)
-                    .then(|| model_picker.error.clone())
-                    .flatten(),
-            ),
-            send_disabled_reason: self.composer_send_disabled_reason(model_picker),
+            error: self
+                .composer_error
+                .clone()
+                .or(self.active_stop_error())
+                .or_else(|| {
+                    (!has_recovery_notice)
+                        .then(|| picker.and_then(|picker| picker.error.clone()))
+                        .flatten()
+                }),
+            send_disabled_reason: if let Some(picker) = picker {
+                self.composer_send_disabled_reason(picker)
+            } else if is_run_unknown {
+                Some(super::unknown_run_send_message(self.seat_name()))
+            } else {
+                self.provider_recovery
+                    .as_ref()
+                    .filter(|recovery| recovery.blocks_send || self.provider_recovery_busy)
+                    .map(|recovery| recovery.message.clone())
+            },
             editor_disabled: self.composer_sending,
             notice: self.composer_notice.clone().or_else(|| {
                 (!has_recovery_notice)
-                    .then(|| model_picker.notice(Some(self.seat.display_name.as_str())))
+                    .then(|| picker.and_then(|picker| picker.notice(Some(self.seat_name()))))
                     .flatten()
             }),
             sending: self.composer_sending,
+            stop_active: self.target.project.is_none() && self.active_run().is_some(),
+            stop_disabled: self.stop_requested_for.is_some(),
             ..ComposerStatus::default()
         };
         self.composer
@@ -227,12 +259,21 @@ impl SeatView {
     ) {
         match event {
             ComposerEvent::Send => self.send_message(cx),
-            ComposerEvent::ModelMenuOpen(open) => self
-                .model_picker
-                .update(cx, |picker, cx| picker.set_open(*open, cx)),
-            ComposerEvent::ModelChanged(target) => self
-                .model_picker
-                .update(cx, |picker, cx| picker.select(target.clone(), cx)),
+            ComposerEvent::ModelMenuOpen(open) => {
+                if let Some(picker) = &self.model_picker {
+                    picker.update(cx, |picker, cx| picker.set_open(*open, cx));
+                }
+            }
+            ComposerEvent::ModelChanged(target) => {
+                if let Some(picker) = &self.model_picker {
+                    picker.update(cx, |picker, cx| picker.select(target.clone(), cx));
+                }
+            }
+            ComposerEvent::Stop => {
+                if let Some(run) = self.active_run() {
+                    self.stop_run(self.target, run, cx);
+                }
+            }
             ComposerEvent::RecoveryAction(index) => self.run_recovery_action(*index, window, cx),
             _ => {}
         }
@@ -259,7 +300,7 @@ impl Render for SeatView {
             .flex_col()
             .bg(cx.hull_theme().bg)
             .child(self.render_header(window, cx))
-            .child(self.todo_view.clone())
+            .when_some(self.todo_view.clone(), gpui::ParentElement::child)
             .child(self.transcript.clone())
             .child(
                 div()
@@ -277,13 +318,13 @@ impl Render for SeatView {
 impl SeatView {
     /// Typing stays possible so drafts keep saving, but the placeholder says what to do first.
     fn sync_send_blocked_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let send_blocked = !super::unknown_run_blocks_send(&self.seat.current_run)
+        let send_blocked = !super::unknown_run_blocks_send(&self.current_run)
             && self.provider_recovery_blocks_send_now(cx);
         if send_blocked == self.send_blocked_placeholder {
             return;
         }
         self.send_blocked_placeholder = send_blocked;
-        let name = self.seat.display_name.clone();
+        let name = self.seat_name().to_owned();
         let placeholder = if send_blocked {
             format!("Connect a provider to message {name}")
         } else {
@@ -294,7 +335,9 @@ impl SeatView {
         });
     }
     fn provider_recovery_blocks_send_now(&self, cx: &Context<Self>) -> bool {
-        !self.model_picker.read(cx).is_loading()
+        self.model_picker
+            .as_ref()
+            .is_none_or(|picker| !picker.read(cx).is_loading())
             && self
                 .provider_recovery
                 .as_ref()
@@ -302,10 +345,10 @@ impl SeatView {
     }
 
     fn recovery_notice(&self, cx: &Context<Self>) -> Option<ComposerRecoveryNotice> {
-        if super::unknown_run_blocks_send(&self.seat.current_run) {
+        if super::unknown_run_blocks_send(&self.current_run) {
             let has_refresh = self.refresh_project_home.is_some();
             return Some(ComposerRecoveryNotice {
-                message: super::unknown_run_send_message(&self.seat.display_name),
+                message: super::unknown_run_send_message(self.seat_name()),
                 action_label: if has_refresh { "Refresh" } else { "" }.to_owned(),
                 actions: if has_refresh {
                     vec!["Refresh".to_owned()]
@@ -319,7 +362,11 @@ impl SeatView {
         // The route is unknown until the saved model selection loads, so say nothing yet.
         self.provider_recovery
             .as_ref()
-            .filter(|_| !self.model_picker.read(cx).is_loading())
+            .filter(|_| {
+                self.model_picker
+                    .as_ref()
+                    .is_none_or(|picker| !picker.read(cx).is_loading())
+            })
             .map(|recovery| ComposerRecoveryNotice {
                 message: recovery.message.clone(),
                 action_label: if self.provider_recovery_busy {
@@ -347,7 +394,7 @@ impl SeatView {
     }
 
     fn run_recovery_action(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if super::unknown_run_blocks_send(&self.seat.current_run) {
+        if super::unknown_run_blocks_send(&self.current_run) {
             if let Some(refresh) = &self.refresh_project_home {
                 refresh(&gpui::ClickEvent::default(), window, cx);
             }

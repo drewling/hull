@@ -13,7 +13,7 @@ use hull_core::{CommandId, RunId, RunState, SeatView as RuntimeSeatView, ViewAva
 use crate::{
     composer_pill::{Composer, ComposerConfig, ComposerFocusMode, Listener},
     dictation::Dictation,
-    runtime_data::RuntimeProjectData,
+    runtime_data::{RuntimeHostData, RuntimeProjectData},
 };
 
 const DRAFT_LOAD_ERROR: &str = "Couldn't load the saved draft. The composer started empty.";
@@ -33,16 +33,41 @@ fn load_seat_composer_draft(
     ) {
         Ok(draft) => (draft.unwrap_or_default(), None),
         Err(error) => {
-            tracing::warn!(%error, project = %target.project, seat = %target.seat, "failed to load seat composer draft");
+            tracing::warn!(%error, project = ?target.project, seat = %target.seat, "failed to load seat composer draft");
             (String::new(), Some(DRAFT_LOAD_ERROR.to_owned()))
         }
     }
 }
 
+fn composer_config(show_model_chip: bool) -> ComposerConfig {
+    ComposerConfig {
+        id_prefix: "seat-chat",
+        title: None,
+        show_examples: false,
+        input_size: crate::theme::COMPOSER_INPUT_SIZE,
+        send_label: "Send message",
+        empty_send_label: "Send message unavailable: Write a message",
+        max_width: crate::theme::CHAT_COLUMN_MAX_WIDTH,
+        show_routine: false,
+        show_schedule: false,
+        retry_button: false,
+        show_model_chip: show_model_chip,
+        provider_sign_in: false,
+        reserve_model_status_line: false,
+        focus_mode: ComposerFocusMode::Inline,
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct SeatViewTarget {
-    pub project: hull_core::ProjectId,
+    pub project: Option<hull_core::ProjectId>,
     pub seat: hull_core::SeatId,
+}
+
+impl SeatViewTarget {
+    pub(crate) fn is_valid(self) -> bool {
+        self.project.is_none() == (self.seat == hull_core::SeatId::HULL_LEAD)
+    }
 }
 
 #[derive(Clone)]
@@ -62,15 +87,16 @@ fn unknown_run_blocks_send(current_run: &ViewAvailability<Option<RunId>>) -> boo
 }
 
 pub(crate) struct SeatView {
-    data: RuntimeProjectData,
+    data: RuntimeHostData,
+    project_seat: Option<(RuntimeProjectData, RuntimeSeatView)>,
+    current_run: ViewAvailability<Option<RunId>>,
     refresh_project_home: Option<Listener>,
     target: SeatViewTarget,
-    seat: RuntimeSeatView,
     role: Option<String>,
     overflow_focus: FocusHandle,
     message_task: Option<Task<()>>,
     transcript: Entity<crate::transcript::TranscriptView>,
-    todo_view: Entity<crate::seat_todo_view::SeatTodoView>,
+    todo_view: Option<Entity<crate::seat_todo_view::SeatTodoView>>,
     editor: Entity<TextareaState>,
     draft_preferences_path: PathBuf,
     restoring_draft: Option<String>,
@@ -79,7 +105,7 @@ pub(crate) struct SeatView {
     composer: Entity<Composer>,
     _composer_subscription: Subscription,
     window_handle: gpui::AnyWindowHandle,
-    model_picker: Entity<crate::runtime_data::model_picker::ModelPicker>,
+    model_picker: Option<Entity<crate::runtime_data::model_picker::ModelPicker>>,
     composer_sending: bool,
     composer_send_generation: u64,
     pending_sent_draft: Option<PendingSentDraft>,
@@ -90,6 +116,8 @@ pub(crate) struct SeatView {
     provider_recovery_busy: bool,
     provider_recovery_task: Option<Task<()>>,
     composer_notice: Option<String>,
+    active: bool,
+    unread: bool,
 }
 
 impl SeatView {
@@ -102,8 +130,12 @@ impl SeatView {
             .is_some_and(|dictation| dictation.read(cx).is_active(cx))
     }
 
-    pub(crate) fn seat(&self) -> &RuntimeSeatView {
-        &self.seat
+    pub(crate) fn seat(&self) -> Option<&RuntimeSeatView> {
+        self.project_seat.as_ref().map(|(_, seat)| seat)
+    }
+
+    fn seat_name(&self) -> &str {
+        self.seat().map_or("Hull", |seat| &seat.display_name)
     }
 
     pub(crate) fn composer_contains_focus(&self, window: &Window, cx: &gpui::App) -> bool {
@@ -111,7 +143,7 @@ impl SeatView {
     }
 
     fn active_run(&self) -> Option<RunId> {
-        match &self.seat.current_run {
+        match &self.current_run {
             ViewAvailability::Available(Some(run)) => Some(*run),
             _ => None,
         }
@@ -150,54 +182,59 @@ impl SeatView {
     }
 
     pub(crate) fn new(
-        data: RuntimeProjectData,
-        refresh_project_home: Option<Listener>,
+        data: RuntimeHostData,
         target: SeatViewTarget,
-        seat: RuntimeSeatView,
+        project_seat: Option<(RuntimeProjectData, RuntimeSeatView)>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Self {
+    ) -> Result<Self, &'static str> {
         Self::new_with_draft_preferences_path(
             data,
-            refresh_project_home,
             target,
-            seat,
+            project_seat,
             crate::voice_preferences::preferences_path(),
             window,
             cx,
         )
     }
 
-    #[allow(clippy::too_many_arguments, clippy::too_many_lines)] // Keeps view setup in one path and permits isolated preference-path tests.
     fn new_with_draft_preferences_path(
-        data: RuntimeProjectData,
-        refresh_project_home: Option<Listener>,
+        data: RuntimeHostData,
         target: SeatViewTarget,
-        seat: RuntimeSeatView,
+        project_seat: Option<(RuntimeProjectData, RuntimeSeatView)>,
         draft_preferences_path: PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Self {
+    ) -> Result<Self, &'static str> {
+        Self::validate_target(target, project_seat.as_ref())?;
         let (initial_draft, initial_draft_error) =
             load_seat_composer_draft(&draft_preferences_path, data.data_dir(), target);
-        let transcript_data = data.clone();
-        let transcript_seat = seat.clone();
+        let seat_name = project_seat
+            .as_ref()
+            .map_or("Hull", |(_, seat)| seat.display_name.as_str())
+            .to_owned();
+        let current_run = project_seat
+            .as_ref()
+            .map_or(ViewAvailability::Unknown, |(_, seat)| {
+                seat.current_run.clone()
+            });
         let overflow_focus = cx.focus_handle().tab_stop(true);
         let transcript = cx.new(|cx| {
-            crate::transcript::TranscriptView::new(
-                transcript_data,
-                target,
-                transcript_seat,
-                window,
-                cx,
-            )
+            crate::transcript::TranscriptView::new(data.clone(), target, seat_name.clone(), cx)
         });
-        let todo_view = cx.new(|cx| {
-            crate::seat_todo_view::SeatTodoView::new(data.clone(), target, seat.attention, cx)
+        let todo_view = project_seat.as_ref().map(|(project, seat)| {
+            cx.new(|cx| {
+                crate::seat_todo_view::SeatTodoView::new(
+                    project.clone(),
+                    target,
+                    seat.attention,
+                    cx,
+                )
+            })
         });
         let editor = cx.new(|cx| {
-            let mut editor = TextareaState::new(window, cx)
-                .placeholder(format!("Message {}…", seat.display_name));
+            let mut editor =
+                TextareaState::new(window, cx).placeholder(format!("Message {seat_name}…"));
             if !initial_draft.is_empty() {
                 editor.set_value(initial_draft, window, cx);
             }
@@ -225,7 +262,7 @@ impl SeatView {
                     view.target.seat,
                     &raw_text,
                 ) {
-                    tracing::warn!(%error, project = %view.target.project, seat = %view.target.seat, "failed to save seat composer draft");
+                    tracing::warn!(%error, project = ?view.target.project, seat = %view.target.seat, "failed to save seat composer draft");
                     view.composer_error = Some(DRAFT_SAVE_ERROR.to_owned());
                 }
                 cx.notify();
@@ -240,38 +277,27 @@ impl SeatView {
         let composer_focus = editor.read(cx).focus_handle(cx);
         composer_focus.focus(window, cx);
         let provider_recovery = provider_recovery::load(&data);
-        let model_picker = crate::runtime_data::model_picker::create(data.clone(), cx);
-        cx.observe(&model_picker, |_, _, cx| cx.notify()).detach();
+        let model_picker = project_seat.as_ref().map(|(project, _)| {
+            let picker = crate::runtime_data::model_picker::create(project.clone(), cx);
+            cx.observe(&picker, |_, _, cx| cx.notify()).detach();
+            picker
+        });
         let dictation = cx.new(|cx| Dictation::new(editor.clone(), &data, window, cx));
         let composer = cx.new(|cx| {
             Composer::new(
-                ComposerConfig {
-                    id_prefix: "seat-chat",
-                    title: None,
-                    show_examples: false,
-                    input_size: crate::theme::COMPOSER_INPUT_SIZE,
-                    send_label: "Send message",
-                    empty_send_label: "Send message unavailable: Write a message",
-                    max_width: crate::theme::CHAT_COLUMN_MAX_WIDTH,
-                    show_routine: false,
-                    show_schedule: false,
-                    retry_button: false,
-                    show_model_chip: true,
-                    provider_sign_in: false,
-                    reserve_model_status_line: false,
-                    focus_mode: ComposerFocusMode::Inline,
-                },
+                composer_config(project_seat.is_some()),
                 editor.clone(),
                 Some(dictation),
                 cx,
             )
         });
         let composer_subscription = cx.subscribe_in(&composer, window, Self::on_composer_event);
-        Self {
+        let mut view = Self {
             data,
-            refresh_project_home,
+            project_seat,
+            current_run,
+            refresh_project_home: None,
             target,
-            seat,
             role: None,
             overflow_focus,
             message_task: None,
@@ -296,32 +322,53 @@ impl SeatView {
             provider_recovery_busy: false,
             provider_recovery_task: None,
             composer_notice: None,
+            active: true,
+            unread: false,
+        };
+        view.refresh_run_state(cx);
+        Ok(view)
+    }
+
+    fn validate_target(
+        target: SeatViewTarget,
+        project_seat: Option<&(RuntimeProjectData, RuntimeSeatView)>,
+    ) -> Result<(), &'static str> {
+        if !target.is_valid()
+            || match project_seat {
+                Some((project, seat)) => {
+                    target.project != Some(project.project())
+                        || seat.project != project.project()
+                        || seat.seat != target.seat
+                }
+                None => target.project.is_some(),
+            }
+        {
+            return Err("Invalid seat view target");
         }
+        Ok(())
+    }
+
+    pub(crate) fn set_refresh_project_home(&mut self, refresh: Option<Listener>) {
+        self.refresh_project_home = refresh;
     }
 
     pub(crate) fn set_target(
         &mut self,
-        data: RuntimeProjectData,
+        data: RuntimeHostData,
         target: SeatViewTarget,
-        seat: RuntimeSeatView,
+        project_seat: Option<(RuntimeProjectData, RuntimeSeatView)>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        let transcript_data = data.clone();
-        let transcript_seat = seat.clone();
+    ) -> Result<(), &'static str> {
+        Self::validate_target(target, project_seat.as_ref())?;
+        let name = project_seat
+            .as_ref()
+            .map_or("Hull", |(_, seat)| seat.display_name.as_str())
+            .to_owned();
         self.transcript.update(cx, |transcript, cx| {
-            transcript.set_target(transcript_data, target, transcript_seat, window, cx);
-        });
-        self.todo_view.update(cx, |todo_view, cx| {
-            todo_view.set_target(data.clone(), target, seat.attention, cx);
+            transcript.set_target(data.clone(), target, name.clone(), cx)
         });
         let target_changed = self.target != target;
-        let refresh_provider_recovery = target_changed
-            || (!self.provider_recovery_busy
-                && self
-                    .provider_recovery
-                    .as_ref()
-                    .is_some_and(|recovery| recovery.blocks_send));
         if target_changed {
             if let Some(dictation) = self.dictation(cx) {
                 dictation.update(cx, |dictation, cx| dictation.cancel(cx));
@@ -330,44 +377,104 @@ impl SeatView {
             self.pending_sent_draft = None;
             self.target = target;
             self.message_task = None;
+            self.composer_sending = false;
             self.stop_requested_for = None;
             self.stop_error = None;
             self.provider_recovery_busy = false;
             self.provider_recovery_task = None;
             self.composer_notice = None;
-            let (draft, draft_error) =
+            let (draft, error) =
                 load_seat_composer_draft(&self.draft_preferences_path, data.data_dir(), target);
             self.restoring_draft = Some(draft.clone());
             self.send_blocked_placeholder = false;
-            let placeholder = format!("Message {}…", seat.display_name);
-            self.editor.update(cx, |editor, editor_cx| {
-                editor.set_placeholder(placeholder, window, editor_cx);
-                editor.set_value(draft, window, editor_cx);
+            self.editor.update(cx, |editor, cx| {
+                editor.set_placeholder(format!("Message {name}…"), window, cx);
+                editor.set_value(draft, window, cx);
             });
-            self.composer_error = draft_error;
+            self.composer_error = error;
+        }
+        if target_changed {
+            self.todo_view = project_seat.as_ref().map(|(project, seat)| {
+                cx.new(|cx| {
+                    crate::seat_todo_view::SeatTodoView::new(
+                        project.clone(),
+                        target,
+                        seat.attention,
+                        cx,
+                    )
+                })
+            });
+            self.model_picker = project_seat.as_ref().map(|(project, _)| {
+                let picker = crate::runtime_data::model_picker::create(project.clone(), cx);
+                cx.observe(&picker, |_, _, cx| cx.notify()).detach();
+                picker
+            });
+            let dictation = self.dictation(cx);
+            let composer = cx.new(|cx| {
+                Composer::new(
+                    composer_config(project_seat.is_some()),
+                    self.editor.clone(),
+                    dictation,
+                    cx,
+                )
+            });
+            self._composer_subscription =
+                cx.subscribe_in(&composer, window, Self::on_composer_event);
+            self.composer = composer;
+            self.current_run = ViewAvailability::Unknown;
+        } else if let (Some(todo), Some((project, seat))) = (&self.todo_view, &project_seat) {
+            todo.update(cx, |todo, cx| {
+                todo.set_target(project.clone(), target, seat.attention, cx)
+            });
         }
         self.data = data;
-        if !target_changed && let ViewAvailability::Available(current_run) = &seat.current_run {
-            if self.stop_requested_for.is_some_and(|(stop_target, run)| {
-                stop_target != target || Some(run) != *current_run
-            }) {
-                self.stop_requested_for = None;
-            }
-            if self
-                .stop_error
-                .as_ref()
-                .is_some_and(|(error_target, run, _)| {
-                    *error_target != target || Some(*run) != *current_run
-                })
-            {
-                self.stop_error = None;
-            }
-        }
-        self.seat = seat;
-        if refresh_provider_recovery && !self.provider_recovery_busy {
-            self.provider_recovery = provider_recovery::load(&self.data);
+        self.project_seat = project_seat;
+        self.provider_recovery = provider_recovery::load(&self.data);
+        self.refresh_run_state(cx);
+        cx.notify();
+        Ok(())
+    }
+
+    fn refresh_run_state(&mut self, cx: &mut Context<Self>) {
+        let target = self.target;
+        let data = self.data.clone();
+        cx.spawn(async move |this, cx| {
+            let state = data.seat_run_state(target).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.target == target {
+                    if let ViewAvailability::Available(current) = &state {
+                        if this
+                            .stop_requested_for
+                            .is_some_and(|(_, run)| Some(run) != *current)
+                        {
+                            this.stop_requested_for = None;
+                        }
+                        if this
+                            .stop_error
+                            .as_ref()
+                            .is_some_and(|(_, run, _)| Some(*run) != *current)
+                        {
+                            this.stop_error = None;
+                        }
+                    }
+                    this.current_run = state;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
+        self.active = active;
+        if active {
+            self.unread = false;
         }
         cx.notify();
+    }
+
+    pub(crate) fn has_unread(&self) -> bool {
+        self.unread
     }
 
     pub(crate) fn set_role(&mut self, role: Option<String>, cx: &mut Context<Self>) {
@@ -417,8 +524,9 @@ impl SeatView {
         events: &[hull_core::EventEnvelope],
         cx: &mut Context<Self>,
     ) {
-        self.model_picker
-            .update(cx, |picker, cx| picker.refresh_for_events(events, cx));
+        if let Some(picker) = &self.model_picker {
+            picker.update(cx, |picker, cx| picker.refresh_for_events(events, cx));
+        }
     }
 
     pub(crate) fn apply_todo_plan(
@@ -430,20 +538,46 @@ impl SeatView {
         if self.target != target {
             return;
         }
-        self.todo_view.update(cx, |todo_view, cx| {
-            todo_view.apply_projection(target, plan, cx);
-        });
+        if let Some(todo_view) = &self.todo_view {
+            todo_view.update(cx, |todo_view, cx| {
+                todo_view.apply_projection(target, plan, cx);
+            });
+        }
     }
 
     pub(crate) fn attach_started_run(
         &mut self,
-        started: crate::runtime_data::StartedRun,
+        mut started: crate::runtime_data::StartedRun,
         authored_message: Option<hull_core::Message>,
         cx: &mut Context<Self>,
     ) {
         if started.project != self.target.project || started.owner != self.target.seat {
             return;
         }
+        let run = started.run;
+        let target = self.target;
+        self.current_run = ViewAvailability::Available(Some(run));
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        let completion = std::mem::replace(&mut started.completion, receiver);
+        cx.spawn(async move |this, cx| {
+            let result = completion.await;
+            let succeeded = matches!(&result, Ok(Ok(())));
+            if let Ok(result) = result {
+                let _ = sender.send(result);
+            }
+            let _ = this.update(cx, |this, cx| {
+                if this.target == target {
+                    if succeeded {
+                        if !this.active {
+                            this.unread = true;
+                        }
+                        this.apply_run_transition(target, run, RunState::Completed, cx);
+                    }
+                    this.refresh_run_state(cx);
+                }
+            });
+        })
+        .detach();
         self.transcript.update(cx, |transcript, cx| {
             transcript.attach_started_run(started, authored_message, cx);
         });
