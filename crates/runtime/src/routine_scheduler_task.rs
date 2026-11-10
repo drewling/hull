@@ -264,7 +264,7 @@ async fn resume_project_learning(
             | Err(crate::RuntimeError::Store(
                 hull_store::StoreError::UserModelNotFound
                 | hull_store::StoreError::UserBehaviorCursorMissing
-                | hull_store::StoreError::ControlBlocked,
+                | hull_store::StoreError::UserModelNotAuthorized,
             )) => {}
             Err(crate::RuntimeError::ShuttingDown) => {
                 return Err(crate::RuntimeError::ShuttingDown);

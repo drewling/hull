@@ -163,12 +163,6 @@ Do these first. Most are small, and several stop real damage now.
 
 These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
-**P1-01 Remove take-control residue**, high, delete, M
-- Merges: RT-07, STORE-10, ARCH-05.
-- Evidence: DECISIONS.md:8 rules out take-control. Still present: the tables `seat_control_sessions` and `seat_delivery_controls` (`current_schema.sql:193-213`), read in 8 store modules (`occurrence_admission.rs:312`, `lifecycle.rs:101`, `seat_view.rs:175`, and others); `request/acquire/handback_seat_control` (`runtime seat_view.rs:187-323`, reached only from tests); `seat_control_observations`; ControlHolderId, QuiescenceState, DeliveryGuardState and `control_revision` (80 hits); the ControlBlocked error, raised at 15 sites and matched in `app bootstrap.rs:875`; and app `fixtures.rs:188-237`.
-- How: delete all of it, including the EXISTS subqueries, the types, the error variant and its app handling, and `store/seat_view/control.rs`. Seat state becomes running, idle or interrupted, derived from runs. About -1.5K LOC.
-- Depends on: none.
-
 **P1-02 Delete public APIs and enum variants nothing uses**, medium, delete, S
 - Merges: ARCH-16, STORE-27, RT-14, PRV-09.
 - Evidence: `set_seat_working_directory` has zero references. `close_queue_item`, `handoff`, `recovery_snapshot`, `load_host_run_context`, `complete_project_mutation_snapshot`, `open_with_lock_wait` and `seat_usage_page` have no production caller. `call_events_mut` is test-only. Thirteen RuntimeCommand variants have no producer: AcceptWork, AttachWorkEvidence, CancelDecision, CreateMission, CreatePod, CreateSlice, GenerateRoutes, HandoffWork, RenamePod, RenameSeat, RetryInterrupted, SetObligationBlocked and SetSeatPod, behind a `#[allow(too_many_lines)]` match at `lib.rs:640`. Eleven providers items have no external use: the Keychain stores, `parse_retry_after`, SseDecoder/SseError, ProviderProtocolDiagnostic, SafeProviderHttpErrorMessage and the four Anthropic*Shape enums.
@@ -179,12 +173,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: ARCH-15, STORE-24, APP-18, APP-M01.
 - Evidence: `runtime_host.rs:210-212` returns `std::env::current_dir()` as the root of a rootless project, which is `/` when launched from Finder. `projects.root` is nullable (`current_schema.sql:116`) and `create_project` takes no root (`project_work.rs:235`). Also: `LEGACY_SEAT_SYSTEM_PROMPT` (`lib.rs:234`, matched at `generation_activation.rs:184`); `legacy_rootless_*` and `start_at_with_legacy_fallback` (`runtime_host.rs:24-58`, `project_home.rs:295,379`, `project_contexts.rs:74`); `manifest_hash` as an Option "for old imports" (`project_definition.rs:80`); the legacy bare scope JSON and its test (`core events.rs:29,493-498`); the v57 detection; 27 `serde(default)` on persisted-only types; "markerless legacy" provider defaults (`provider_connection.rs:294`); and the test `legacy_rootless_project_recovers_when_fallback_folder_returns`.
 - How: make `projects.root` and `manifest_hash` NOT NULL, require a root in create_project, delete every legacy path and its tests, and show only the missing-folder notice. Add a CI ban list for removed identifiers. About -600 LOC.
-- Depends on: none.
-
-**P1-04 Delete the idle and dormancy state machine**, high, delete, S
-- Merges: RT-08.
-- Evidence: `lifecycle.rs:1` ("policy for F5b"), IdleBlockers, IdlePolicy, IdleDecision and `reconcile_seat_idle` (8 arguments). Its only caller is `cli/pipe.rs:392`, which discards the result and feeds it a synthetic revision (`:421`). The app never calls it, and the app has no idle setting, which is a GOAL 11 gap.
-- How: delete it and the SeatLifecycleState revision CAS. Derive "dormant" when a seat has no active run and `last_activity` is older than a configurable `idle_after`. Waking is just delivering a message. Keep the CLI idle exit as a tokio timer. Add the idle setting in P3-15.
 - Depends on: none.
 
 **P1-05 Speculative domain variants, tzdata pinning, duplicate counters and dead branches**, medium, delete, S
@@ -598,8 +586,8 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P3-14 Configurable idle setting (GOAL 11 gap)**, medium, fix, S
 - Merges: none (gap recorded in the RT-08 review).
 - Evidence: GOAL.md:40 asks for configurable idle shutdown, and the app has no setting.
-- How: an `idle_after` value in Settings, read by the derived dormancy rule from P1-04.
-- Depends on: P1-04.
+- How: an `idle_after` value in Settings. A seat is dormant when it has no running run and its `last_activity` is older than `idle_after`; `SeatView` already carries `execution` and `last_activity`.
+- Depends on: none.
 
 ### Phase 4: release hardening
 

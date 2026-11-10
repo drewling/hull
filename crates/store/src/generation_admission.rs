@@ -68,11 +68,6 @@ impl Store {
         if parse_id::<ProjectId>(&project_text)? != scope.project() {
             return Err(StoreError::ProjectNotFound);
         }
-        seat_view::ensure_automatic_admission(
-            &transaction,
-            scope.project(),
-            owner,
-        )?;
         let source_queue_item = super::run_state::execution_source_queue_item_id(
             &transaction,
             task,
