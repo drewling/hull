@@ -21,7 +21,7 @@ The graph and the edge rules are in [RUST.md#layering](RUST.md#layering), enforc
   Test: `database_symlink_cannot_bypass_an_active_store` (store/tests/coordinator.rs) and
   `concurrent_pipe_reports_lock_before_opening_store` (runtime/tests/pipe_process.rs).
 - The schema is fresh data in alpha. `Store::open` resets only a database it can identify as
-  Hull's and rejects anything else; see invariant 9.
+  Hull's and rejects anything else; see RUST.md invariant 9.
 - Every conversation (Hull chat, project leads, seats, the CLI) runs the one harness in
   `hull-runtime`. A crash loses at most the in-flight turn.
 
@@ -34,20 +34,7 @@ Screens and references: [design/ia.md](design/ia.md).
 
 ## Safety invariants
 
-Owned by [RUST.md#invariants](RUST.md#invariants); removing one needs the owner. Each row names
-the behaviour test that fails if it breaks.
-
-| # | Invariant | Test |
-|---|---|---|
-| 1 | Writes in one project are serialized | `project_writes_wait_for_each_other_but_not_for_other_projects` (runtime/src/tests/project_file_tools.rs) |
-| 2 | File writes are atomic | `failed_write_leaves_the_original_file_untouched` (store/tests/project_mutation.rs) |
-| 3 | An unsettled tool call is never re-dispatched | `unsettled_effect_survives_reopen_and_blocks_retry` (store/tests/restart_recovery.rs), `public_runtime_does_not_fallback_after_committing_a_tool_effect` (runtime/tests/route_fallback/stopping.rs) |
-| 4 | Secrets stay out of logs, Debug and fetched URLs | `route_debug_redacts_configured_secrets` (providers/src/lib.rs), `fetch_returns_readable_content_without_exposing_query_secrets` (runtime/src/web_fetch/tests.rs) |
-| 5 | Project-root and symlink escapes are rejected | `project_file_reads_reject_symlink_targets` (runtime/src/project_apply_patch/tests.rs), `pinned_seat_instruction_cannot_escape_project_root_through_symlink` (runtime/src/prompt_context/tests.rs) |
-| 6 | web_fetch pins DNS and blocks local redirects | `fetch_pins_connections_to_the_validated_dns_addresses`, `fetch_stops_a_public_to_loopback_redirect_before_the_second_request` (runtime/src/web_fetch/tests.rs) |
-| 7 | Agent-supplied URLs and paths are confirmed and shown without control or bidi characters | `review_link_display_formats_destinations_and_removes_display_controls`, `changed_review_file_identity_suppresses_finder_dispatch` (app/src/decisions_view/detail/review_links.rs) |
-| 8 | MCP never reinitializes and replays a call after an expired session | `expired_http_session_fails_the_call_without_reinitializing_or_replaying_it` (mcp/tests/protocol.rs) |
-| 9 | Store open never deletes a database it cannot identify as Hull's | `open_does_not_remove_an_unrecognized_database_with_hull_table_names`, `opening_unrecognized_v56_database_preserves_its_contents` (store/src/persistence.rs) |
+The nine invariants and the test guarding each are in [RUST.md#invariants](RUST.md#invariants).
 
 ## Performance budgets
 
