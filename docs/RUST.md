@@ -5,7 +5,7 @@ Each rule names its check. "ratchet" means a `scripts/check` count that may only
 
 ## Size
 - Production file: at most 600 lines, counted before a trailing inline `#[cfg(test)] mod tests {`.
-  Check: `size:<path>` ratchet.
+  Check: `files_over_600` ratchet.
 - An inline test module over 150 lines moves to `<module>/tests.rs`. Test-only files are named
   `tests.rs`, `tests/*.rs` or `test_support.rs` so size counts skip them.
 - Function: at most 60 lines, at most 5 arguments, at most 1 bool parameter; structs at most 2 bool fields.
@@ -13,7 +13,7 @@ Each rule names its check. "ratchet" means a `scripts/check` count that may only
   `struct_excessive_bools` ratchet (strict config in `scripts/ratchet/clippy.toml`). CI's hard gate
   is 100 lines / 7 args until the ratchet reaches 0.
 - Split a large file by feature (`inbox/{model,view,detail}.rs`), not by technical layer.
-- Crate README: at most 15 lines. Check: `size:crates/*/README.md` ratchet.
+- Crate README: at most 15 lines (review).
 
 ## Modules
 - `name.rs` plus `name/`. No new `mod.rs` (ratchet `mod_rs`; deny `mod_module_files` at 0), never `#[path]` (ratchet `path_attr`).
@@ -109,7 +109,7 @@ backoff state machines, per-field byte or count caps on local files, capability 
 extra broadcast channels, many-state enums (`State|Phase|Stage|Disposition`).
 
 Allowed only when all three hold:
-1. The PR body names the GOAL item and links an observed failure (issue or log). Check: `scripts/pr-rules`.
+1. The PR body names the GOAL item and links an observed failure (issue or log). Checked in review.
 2. The definition has a `// why: <race or failure it prevents>` comment.
 3. A behaviour test fails without it.
 
