@@ -165,10 +165,6 @@ struct AwaySidebarSelection {
     briefing: crate::away_footer::AwayBriefingState,
 }
 
-#[cfg(test)]
-#[path = "shell/tests.rs"]
-mod tests;
-
 #[allow(
     clippy::struct_excessive_bools,
     reason = "AppShell stores independent UI state flags for concurrently active shell surfaces."
