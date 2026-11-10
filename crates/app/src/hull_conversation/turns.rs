@@ -89,17 +89,6 @@ impl HullConversationView {
                 cx.notify();
                 StreamDisposition::Reconcile
             }
-            HostConversationStreamUpdate::TextDelta(_)
-                if self.stream_reconciling == Some(command) =>
-            {
-                StreamDisposition::Continue
-            }
-            HostConversationStreamUpdate::TextDelta(text) => {
-                self.streaming_text.push_str(&text);
-                self.refresh_turn_row(command);
-                cx.notify();
-                StreamDisposition::Continue
-            }
         }
     }
 

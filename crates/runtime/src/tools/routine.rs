@@ -575,10 +575,9 @@ mod tests {
         AuthoredRoutineInput, ContentBlock, RoutineListItem, RoutineListPage, ToolOutcome,
     };
     use hull_core::{
-        ArtifactRef, ContentHash, IANA_TZDATA_REVISION, MissedRunPolicy, NextDue,
-        NominalScheduledOccurrenceKey, PinnedRoutineWork, ProjectId, ProjectRelativePath,
-        Recurrence, RoutineDefinition, RoutineId, RoutineRevision, Scope, SeatId, SourceRevision,
-        Timestamp, ValidatedZone,
+        ArtifactRef, ContentHash, MissedRunPolicy, NextDue, NominalScheduledOccurrenceKey,
+        PinnedRoutineWork, ProjectId, ProjectRelativePath, Recurrence, RoutineDefinition,
+        RoutineId, RoutineRevision, Scope, SeatId, SourceRevision, Timestamp, ValidatedZone,
     };
     use std::sync::{
         Arc,
@@ -709,7 +708,6 @@ mod tests {
                 revision: definition.revision,
                 local,
                 zone_name: zone.name().to_owned(),
-                tzdata_revision: IANA_TZDATA_REVISION.to_owned(),
             },
             resolved_at: Some(resolved_at),
         };

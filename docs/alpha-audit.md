@@ -175,12 +175,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: make `projects.root` and `manifest_hash` NOT NULL, require a root in create_project, delete every legacy path and its tests, and show only the missing-folder notice. Add a CI ban list for removed identifiers. About -600 LOC.
 - Depends on: none.
 
-**P1-05 Speculative domain variants, tzdata pinning, duplicate counters and dead branches**, medium, delete, S
-- Merges: CORE-01, CORE-02, CORE-04, STORE-M5.
-- Evidence: `decision.rs:113-118` has three constraints never constructed. PinnedAction is test-only. `BlockedWorkContext.count` duplicates `len()`. `DecisionValue::Count` and `Scope` are only matched (`briefing/projection.rs:263-268`, `presentation.rs:10-11`). `IANA_TZDATA_REVISION` has 18 references even though jiff bundles tzdb. Five hand-rolled revision types and macros exist (Generation, AwayPolicyRevision, DraftRevision, `checked_counter!`, `positive_revision!`, `voice_id!`), and RigId is unused. `tool_activity.rs:53-56` compares a value to itself. `execution.rs:378,590` discards a result. Two StoreError variants are never constructed.
-- How: delete them, keeping zone validation and DST gap and fold handling. Add one `revision!` macro next to `opaque_id!`. Add a fixture test that no stored Count or Scope payloads exist. About -400 LOC.
-- Depends on: none.
-
 **P1-07 Test-only files, seams and ticket names out of production**, medium, fix, M
 - Merges: RT-22, RT-23, TC-16, TC-18, TC-24, APP-20, PRV-11.
 - Evidence: `src/host_config_acceptance.rs` and `src/fallback_shutdown_regression.rs` are mounted with `#[path]` and supply most of the runtime's "53 prod unwraps". `lib.rs:447-448` has a duplicated `#[cfg(test)]` and test hook fields in RuntimeInner. `app_tool_flow.rs` (877 lines), `bootstrap/fixtures.rs` and `cli/pipe_foreground_tests.rs` (566 lines) are test-only but look like production. There are 144 `#[cfg(test)]` in app production files, 18 `*_for_test` fns, and 6 fault hooks in `project_event_subscription.rs:30-73`. RuntimeHostData has 5 cfg(test) fields. `PROJECT_PAGE_SIZE = if cfg!(test){2}` sits at `shell.rs:55`. Env names include `HULL_F5C_*`, `slice05-*`, F5b and Slice04. `tests/user_model_learning.rs` is an `#[ignore]` private-data eval. `openai_siwc.rs:33-35` reads `HULL_DISABLE_OPENAI_SIWC_KEYCHAIN` in production, and `shared.rs:24,205` has a cfg(test) task_local.
@@ -395,7 +389,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: CORE-05, CORE-06, ARCH-17.
 - Evidence: HostRunContext has a hand-written Serialize and Deserialize (`context.rs:62,79`). `ViewAvailability<T>` has 4 states with 121 uses. chrono is a dependency of all 7 crates, and jiff of core, runtime and app.
 - How: one RunContext with a tagged `RunTarget`. Replace ViewAvailability with Option or Result once P2-06 removes "Unknown". Change Timestamp to `jiff::Timestamp` and remove chrono one crate at a time, checking with cargo-tree.
-- Depends on: P2-06, P1-05.
+- Depends on: P2-06.
 
 **P2-34 MCP: concurrent calls, a small session key, simpler checks, catalog freshness, one connect helper**, high, fix, S
 - Merges: MCP-02, MCP-03, MCP-04, MCP-05, RT-19.

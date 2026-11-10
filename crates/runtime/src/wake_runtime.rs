@@ -304,7 +304,7 @@ impl Runtime {
             Err(error) => return Err(error),
         };
         let selected_route_id = RouteId::from(selected_route.route_id.as_str());
-        if !self.wake_route_ready(
+        if !Self::wake_route_ready(
             &route_registry,
             &selected_route_id,
             &selected_route.source_revision,
@@ -526,7 +526,6 @@ impl Runtime {
     }
 
     fn wake_route_ready(
-        &self,
         registry: &super::RouteRegistry,
         route_id: &RouteId,
         route_source: &hull_core::SourceRevision,

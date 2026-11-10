@@ -840,7 +840,7 @@ async fn lagged_host_stream_reconciles_the_lost_terminal_from_history() {
     for _ in 0..crate::PROVISIONAL_CAPACITY {
         runtime.publish_host_conversation_update(
             CommandId::new(),
-            HostConversationStreamUpdate::TextDelta("later update".into()),
+            HostConversationStreamUpdate::ReconcileRequired,
         );
     }
 
