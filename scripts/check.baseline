@@ -16,8 +16,8 @@ clippy:unwrap_used 387
 command_id_new 282
 const_max 136
 dead_pub_fn 8
-docs_md_lines 3122
-docs_unlisted_md 13
+docs_md_lines 2184
+docs_unlisted_md 0
 fake_provider 51
 files_over_600 56
 for_test_fn 11
