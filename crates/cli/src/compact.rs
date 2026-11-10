@@ -1,7 +1,7 @@
 //! Explicit CLI compaction dispatch, never an ordinary seat message.
 
 use super::{CliError, Runtime};
-use crate::CompactContextInput;
+use hull_runtime::CompactContextInput;
 use serde_json::{Value, json};
 
 pub(super) async fn dispatch(

@@ -1,6 +1,6 @@
-#[path = "hull/pipe.rs"]
-mod pipe;
-use pipe::run_pipe;
+mod pipe_command;
+mod startup_env;
+use pipe_command::run_pipe;
 
 use std::{
     env,
@@ -8,89 +8,96 @@ use std::{
     process::ExitCode,
 };
 
-use hull_runtime::{
-    auth::{self, AuthCommand, AuthProvider},
-    cli::{self, CliCommand},
-};
+use hull_cli::{self as cli, AuthCommand, CliCommand, ParseError};
+use hull_runtime::auth::{self, AuthProvider};
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
+use tracing_subscriber::{EnvFilter, fmt::format::FmtSpan};
+
+const USAGE_EXIT: u8 = 2;
+const DEFAULT_LOG_FILTER: &str = "hull_runtime=info,hull_providers=info,hull_mcp=info";
 
 fn main() -> ExitCode {
     let args = env::args().skip(1).collect::<Vec<_>>();
-    if print_global_help(&args) {
-        return ExitCode::SUCCESS;
-    }
-    if let Err(error) = unsafe { hull_runtime::startup_env::load_startup_dotenv() } {
+    let json_output = args.iter().any(|arg| arg == "--json");
+    let request = match cli::parse_args(&args) {
+        Ok(request) => request,
+        Err(ParseError::Display(text)) => {
+            print!("{text}");
+            return ExitCode::SUCCESS;
+        }
+        Err(ParseError::Usage(message)) => return fail(&args, &message, json_output, USAGE_EXIT),
+        Err(ParseError::Invalid(error)) => {
+            return fail(&args, &error.to_string(), json_output, 1);
+        }
+    };
+    if let Err(error) = unsafe { startup_env::load_startup_dotenv() } {
         eprintln!("hull: {error}");
     }
-    tokio_main()
+    let (pipe_mode, verbose) = match &request.command {
+        CliCommand::Pipe { verbose, .. } => (true, *verbose),
+        _ => (false, false),
+    };
+    init_tracing(pipe_mode, verbose);
+    match tokio_main(request) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err((message, json_output)) => fail(&args, &message, json_output, 1),
+    }
 }
 
-fn print_global_help(args: &[String]) -> bool {
-    match args {
-        [arg] if arg == "--help" || arg == "help" => {
-            println!("{}", cli::usage());
-            true
-        }
-        [arg] if arg == "--version" => {
-            println!("hull {}", env!("CARGO_PKG_VERSION"));
-            true
-        }
-        _ => false,
+// A valid RUST_LOG stays authoritative. Pipe mode logs errors only unless verbose.
+fn init_tracing(pipe_mode: bool, verbose: bool) {
+    let default_filter = if pipe_mode && !verbose {
+        "error"
+    } else {
+        DEFAULT_LOG_FILTER
+    };
+    let filter =
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_filter));
+    // A second subscriber install is harmless, so the result is ignored.
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .with_span_events(FmtSpan::CLOSE)
+        .try_init();
+}
+
+// Exit 2 is a usage error, 1 anything else.
+fn fail(args: &[String], message: &str, json_output: bool, exit_code: u8) -> ExitCode {
+    let usage_error = exit_code == USAGE_EXIT;
+    if args.iter().any(|arg| arg == "-p") && args.iter().any(|arg| arg == "--output-format") {
+        println!(
+            "{}",
+            cli::render_stream_event(&json!({"type": "error", "message": message}))
+                .unwrap_or_else(|_| "{\"type\":\"error\",\"message\":\"pipe mode failed\"}".into())
+        );
+        return ExitCode::FAILURE;
     }
+    let rendered = if json_output {
+        json!({ "error": message }).to_string()
+    } else if usage_error {
+        message.trim_end().to_owned()
+    } else {
+        format!("hull: {message}")
+    };
+    eprintln!("{rendered}");
+    ExitCode::from(exit_code)
 }
 
 #[tokio::main]
-async fn tokio_main() -> ExitCode {
-    let args = env::args().skip(1).collect::<Vec<_>>();
-    let pipe_mode = args.first().is_some_and(|arg| arg == "-p");
-    let verbose = pipe_mode && args.iter().any(|arg| arg == "-v");
-    hull_runtime::diagnostics::init_for_cli(pipe_mode, verbose);
-    match Box::pin(run(args)).await {
-        Ok(()) => ExitCode::SUCCESS,
-        Err((message, json_output)) => {
-            let usage_error = cli::is_usage_error(&message);
-            if env::args().any(|arg| arg == "-p") && env::args().any(|arg| arg == "--output-format")
-            {
-                println!(
-                    "{}",
-                    cli::render_stream_event(&json!({"type": "error", "message": message}))
-                        .unwrap_or_else(|_| {
-                            "{\"type\":\"error\",\"message\":\"pipe mode failed\"}".into()
-                        })
-                );
-                return ExitCode::FAILURE;
-            }
-            let rendered = if json_output {
-                json!({ "error": message }).to_string()
-            } else {
-                format!("hull: {message}")
-            };
-            eprintln!("{rendered}");
-            if usage_error {
-                ExitCode::from(2)
-            } else {
-                ExitCode::FAILURE
-            }
-        }
-    }
+async fn tokio_main(request: cli::CliRequest) -> Result<(), (String, bool)> {
+    Box::pin(run(request)).await
 }
 
-async fn run(args: Vec<String>) -> Result<(), (String, bool)> {
-    let json_output = args.iter().any(|arg| arg == "--json");
-    if print_voice_install_help(&args) {
-        return Ok(());
-    }
-    if args.first().is_some_and(|arg| arg == "auth") {
-        return run_auth(&args, json_output).await;
-    }
-    let request = cli::parse_args(&args)
-        .map_err(|error| (error.to_string(), args.iter().any(|arg| arg == "--json")))?;
+async fn run(request: cli::CliRequest) -> Result<(), (String, bool)> {
     let json_output = request.json;
     let data_dir = env::var_os("HULL_DATA_DIR")
         .map(PathBuf::from)
         .map_or_else(cli::default_data_dir, Ok)
         .map_err(|error| (error.to_string(), json_output))?;
+    if let CliCommand::Auth(command) = request.command {
+        return run_auth(&data_dir, command, json_output).await;
+    }
     if request.command == CliCommand::VoiceInstall {
         return install_voice_model(&data_dir, json_output).await;
     }
@@ -162,19 +169,13 @@ async fn run(args: Vec<String>) -> Result<(), (String, bool)> {
     Ok(())
 }
 
-async fn run_auth(args: &[String], json_output: bool) -> Result<(), (String, bool)> {
-    let auth_args = args
-        .iter()
-        .filter(|arg| *arg != "--json")
-        .cloned()
-        .collect::<Vec<_>>();
-    let command = auth::parse_args(&auth_args).map_err(|error| (error.to_string(), json_output))?;
+async fn run_auth(
+    data_dir: &Path,
+    command: AuthCommand,
+    json_output: bool,
+) -> Result<(), (String, bool)> {
     let human_auth_status = matches!(&command, AuthCommand::Status { .. }) && !json_output;
-    let data_dir = env::var_os("HULL_DATA_DIR")
-        .map(PathBuf::from)
-        .map_or_else(cli::default_data_dir, Ok)
-        .map_err(|error| (error.to_string(), json_output))?;
-    let value = execute_auth(&data_dir, command)
+    let value = execute_auth(data_dir, command)
         .await
         .map_err(|error| (error.clone(), json_output))?;
     if human_auth_status {
@@ -187,20 +188,6 @@ async fn run_auth(args: &[String], json_output: bool) -> Result<(), (String, boo
         );
     }
     Ok(())
-}
-
-fn print_voice_install_help(args: &[String]) -> bool {
-    if !args
-        .iter()
-        .map(String::as_str)
-        .eq(["voice", "install", "--help"])
-    {
-        return false;
-    }
-    println!(
-        "Usage: hull voice install\nDownloads and installs the Parakeet v3 int8 speech recognition model.\nThe model is licensed under CC BY 4.0."
-    );
-    true
 }
 
 async fn open_command_runtime(

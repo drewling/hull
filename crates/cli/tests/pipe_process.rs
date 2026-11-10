@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use hull_runtime::cli::PipeRunLock;
+use hull_cli::PipeRunLock;
 use tempfile::TempDir;
 
 fn launch_pipe(data_dir: &std::path::Path) -> Child {

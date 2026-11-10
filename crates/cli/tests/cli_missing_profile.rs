@@ -25,6 +25,43 @@ async fn cli_send_reports_missing_oauth_profile_without_partial_answer() {
     }
 }
 
+#[tokio::test]
+async fn cli_send_to_an_unknown_route_creates_no_task() {
+    let fixture = create_fixture(
+        "openai",
+        "openai_siwc",
+        "https://api.openai.com/v1",
+        "gpt-6",
+    )
+    .await;
+    let output = Command::new(env!("CARGO_BIN_EXE_hull"))
+        .current_dir(&fixture.project_root)
+        .env("HOME", &fixture.home)
+        .env("HULL_DATA_DIR", &fixture.data)
+        .args([
+            "seat",
+            &fixture.seat.to_string(),
+            "send",
+            "--route",
+            "nope",
+            "hi",
+        ])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("no task was created"));
+    let store = Store::open(fixture.data.join("hull.sqlite")).unwrap();
+    let events = store
+        .events_after(fixture.project, EventCursor::ZERO, 1000)
+        .unwrap();
+    assert!(
+        !events
+            .events
+            .iter()
+            .any(|entry| matches!(entry.event, DomainEvent::TaskCreated { .. }))
+    );
+}
+
 struct MissingProfileFixture {
     _root: TempDir,
     data: PathBuf,

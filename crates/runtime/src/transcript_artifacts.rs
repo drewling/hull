@@ -146,7 +146,7 @@ impl Runtime {
             .await
     }
 
-    pub(super) async fn write_work_evidence_artifact(
+    pub async fn write_work_evidence_artifact(
         &self,
         project: ProjectId,
         run: RunId,
