@@ -8,7 +8,7 @@ use super::{
 use crate::components::empty_state_note;
 use crate::components::section_heading;
 use gpui::prelude::FluentBuilder;
-use gpui::{InteractiveElement, IntoElement, ParentElement, Styled, div, px};
+use gpui::{IntoElement, ParentElement, Styled, div, px};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{Sizable, h_flex};
 
@@ -37,7 +37,7 @@ pub(super) fn project_home_active_work(
                 )
             });
             active_work_section(
-                format!("Active work · {}", snapshot.items.len()),
+                active_work_heading(snapshot.items.len(), false),
                 content,
                 scopes_unavailable,
                 theme,
@@ -121,6 +121,10 @@ fn active_work_section(
         .child(content)
 }
 
+fn active_work_heading(item_count: usize, _has_more: bool) -> String {
+    format!("Active work · {item_count}")
+}
+
 fn project_home_active_work_row(
     index: usize,
     item: &hull_runtime::ProjectActiveWorkItem,
@@ -179,11 +183,10 @@ fn project_home_active_work_row(
                         .justify_between()
                         .gap(px(spacing::SM))
                         .child(
-                            h_flex()
+                            div()
                                 .min_w_0()
                                 .truncate()
                                 .text_size(px(BODY_SIZE))
-                                .tooltip(title.clone())
                                 .child(title),
                         )
                         .child(
@@ -506,6 +509,13 @@ fn running_seats_label(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn active_work_heading_shows_item_total() {
+        assert_eq!(active_work_heading(3, false), "Active work · 3");
+        assert_eq!(active_work_heading(3, true), "Active work · 3");
+        assert_eq!(active_work_heading(0, false), "Active work · 0");
+    }
 
     #[test]
     fn active_work_meta_drops_segments_with_nothing_to_say() {
