@@ -65,6 +65,14 @@ CREATE TABLE missions(
     done_condition TEXT,
     UNIQUE(project_id,id)
 );
+-- GOAL 19: a message to a seat survives a crash until it is handed to the seat's turn.
+CREATE TABLE pending_messages(
+    id TEXT PRIMARY KEY,
+    seat_id TEXT NOT NULL REFERENCES seats(id) ON DELETE CASCADE,
+    from_seat TEXT NOT NULL,
+    text TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 CREATE TABLE pods(
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id),
