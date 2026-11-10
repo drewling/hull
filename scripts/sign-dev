@@ -1,122 +1,15 @@
 #!/bin/sh
+# Sign local dev binaries with the machine's Apple Development identity so Keychain access
+# and microphone prompts stay stable across rebuilds. Usage: scripts/sign-dev <binary>...
 set -eu
-
-script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-
-usage() {
-    printf '%s\n' "usage: scripts/sign-dev <auto|live-proof|app> <binary-or-app-path>" >&2
-    exit 2
-}
-
-select_dev_identity() {
-    identity=${HULL_DEV_SIGN_IDENTITY:-}
-    if [ -z "$identity" ]; then
-        command -v security >/dev/null 2>&1 || return 1
-        identity=$(security find-identity -v -p codesigning 2>/dev/null |
-            awk '/"Apple Development:/ { print $2; exit }')
-    fi
-    [ -n "$identity" ]
-}
-
-ci_adhoc_allowed() {
-    case "${CI:-}" in
-        1|true|TRUE|yes|YES) return 0 ;;
-        *) return 1 ;;
+identity=${HULL_DEV_SIGN_IDENTITY:-$(security find-identity -v -p codesigning |
+    awk '/"Apple Development:/ { print $2; exit }')}
+[ -n "$identity" ] || { echo 'sign-dev: no Apple Development identity found' >&2; exit 1; }
+for binary in "$@"; do
+    case ${binary##*/} in
+        hull-app) identifier=com.hull.desktop.app ;;
+        *) identifier=com.hull.desktop.dev ;;
     esac
-}
-
-[ "$#" -eq 2 ] || usage
-kind=$1
-target=$2
-[ -n "$target" ] || usage
-
-case "$kind" in
-    auto)
-        # rustc links into deps/ using a crate name plus a hexadecimal hash.
-        # Do not sign dependencies, build scripts or unrelated executables.
-        name=${target##*/}
-        case "$name" in
-            hull|hull-app) ;;
-            hull-*|hull_app-*)
-                hash=${name##*-}
-                case "$hash" in
-                    ''|*[!0-9a-f]*) exit 0 ;;
-                esac
-                name=${name%-*}
-                ;;
-            *) exit 0 ;;
-        esac
-        case "$name" in
-            hull) identifier=com.hull.desktop.dev ;;
-            hull-app|hull_app) identifier=com.hull.desktop.app ;;
-            *) exit 0 ;;
-        esac
-        # Select a valid certificate fingerprint, not an ambiguous display name.
-        # CI may keep rustc's ad-hoc signature, but local app builds must be signed.
-        if ! command -v codesign >/dev/null 2>&1; then
-            if ci_adhoc_allowed; then exit 0; fi
-            printf '%s\n' 'sign-dev: codesign is unavailable for a local Hull build' >&2
-            exit 127
-        fi
-        if ! select_dev_identity; then
-            if ci_adhoc_allowed; then exit 0; fi
-            printf '%s\n' 'sign-dev: no valid Apple Development identity is available for a local Hull build' >&2
-            exit 1
-        fi
-        ;;
-    live-proof)
-        identifier=com.hull.desktop.live-proof
-        identity='Apple Development'
-        ;;
-    app)
-        identifier=com.hull.desktop.app
-        entitlements="$script_dir/macos/Hull.entitlements"
-        select_dev_identity || {
-            printf '%s\n' 'sign-dev: no valid Apple Development identity is available for the app bundle' >&2
-            exit 1
-        }
-        [ -f "$entitlements" ] || {
-            printf '%s\n' 'sign-dev: app entitlements file is missing' >&2
-            exit 2
-        }
-        ;;
-    *)
-        usage
-        ;;
-esac
-
-[ -e "$target" ] || {
-    printf '%s\n' 'sign-dev: target does not exist' >&2
-    exit 2
-}
-command -v codesign >/dev/null 2>&1 || {
-    printf '%s\n' 'sign-dev: codesign is unavailable' >&2
-    exit 127
-}
-
-# rustc treats successful linker stderr as a warning, including codesign's
-# routine "replacing existing signature" message. Keep diagnostics on failure.
-# `app` is the packaged release app only; compiler-linked executables keep the
-# existing stable identifiers and do not receive sandbox audio privileges.
-if [ "$kind" = app ]; then
-    if diagnostics=$(codesign --force --timestamp=none --sign "$identity" --identifier "$identifier" --entitlements "$entitlements" "$target" 2>&1); then
-        :
-    else
-        status=$?
-        printf '%s\n' "$diagnostics" >&2
-        exit "$status"
-    fi
-else
-    if diagnostics=$(codesign --force --timestamp=none --sign "$identity" --identifier "$identifier" "$target" 2>&1); then
-        :
-    else
-        status=$?
-        printf '%s\n' "$diagnostics" >&2
-        exit "$status"
-    fi
-fi
-if [ "$kind" = app ]; then
-    codesign --verify --deep --strict "$target"
-else
-    codesign --verify --strict "$target"
-fi
+    codesign --force --timestamp=none --sign "$identity" --identifier "$identifier" "$binary" 2>/dev/null
+    codesign --verify --strict "$binary"
+done

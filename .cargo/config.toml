@@ -1,18 +1,4 @@
-# One shared build directory for every seat worktree, so dependencies compile once
-# and disk use stays small (was ~4 GB per worktree).
-[build]
-target-dir = "/Users/light/.hull-target"
-# sccache caches compiled dependencies across seats and CI (brew install sccache).
-# Cargo runs it first, then the workspace wrapper below, so a cached signed output
-# stays signed. If a signed output breaks, delete the next line.
-rustc-wrapper = "sccache"
-# Only workspace outputs need signing. Do not change registry dependencies'
-# linker paths and invalidate the dependency cache for each seat worktree.
-rustc-workspace-wrapper = "scripts/dev-rustc"
-
-[env]
-SCCACHE_CACHE_SIZE = "30G"
-
-# Use Xcode's newer linker for Apple Silicon. This changes Rust build fingerprints.
+# Per-machine settings (target-dir, sccache) live in ~/.cargo/config.toml; see scripts/setup-dev.
+# Use Xcode's newer linker for Apple Silicon.
 [target.aarch64-apple-darwin]
 rustflags = ["-C", "link-arg=-Wl,-ld_new"]
