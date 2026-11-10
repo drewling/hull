@@ -5,7 +5,10 @@
 
 use hull_providers::{
     CredentialRef,
-    adapters::{AnthropicOAuthSessionManager, OpenAiSiwcSessionManager, RevocationOutcome},
+    adapters::{
+        AnthropicOAuthError, AnthropicOAuthSessionManager, OpenAiSiwcSessionManager,
+        RevocationOutcome,
+    },
 };
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -23,6 +26,9 @@ use std::{
 };
 use thiserror::Error;
 
+/// Shown to the user when Claude Code has no login to import.
+pub const NO_CLAUDE_CODE_LOGIN_MESSAGE: &str =
+    "No Claude Code login found on this Mac. Sign in with the claude command first.";
 const AUTH_FILE: &str = "provider-auth.json";
 const AUTH_FILE_VERSION: u32 = 1;
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -104,71 +110,16 @@ pub struct OAuthProfileCredentialObservation {
     pub state: OAuthCredentialObservationState,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum AuthCommand {
-    Login {
-        provider: AuthProvider,
-        route: Option<String>,
-    },
-    Status {
-        check: bool,
-    },
-    Logout {
-        provider: AuthProvider,
-        route: Option<String>,
-    },
-}
-
-/// Parses only the `hull auth` command family. Provider selection is exact and never infers
-/// credentials from a shell environment variable.
-///
-/// # Errors
-/// Returns an error when the command does not match the supported auth grammar.
-pub fn parse_args(args: &[String]) -> Result<AuthCommand, AuthError> {
-    match args
-        .iter()
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .as_slice()
-    {
-        ["auth", "status"] => Ok(AuthCommand::Status { check: false }),
-        ["auth", "status", "--check"] => Ok(AuthCommand::Status { check: true }),
-        ["auth", "login"] => Err(AuthError::MissingProvider { command: "login" }),
-        ["auth", "login", provider] => Ok(AuthCommand::Login {
-            provider: AuthProvider::parse(provider)?,
-            route: None,
-        }),
-        ["auth", "login", provider, "--route", route] => Ok(AuthCommand::Login {
-            provider: AuthProvider::parse(provider)?,
-            route: Some((*route).to_owned()),
-        }),
-        ["auth", "logout"] => Err(AuthError::MissingProvider { command: "logout" }),
-        ["auth", "logout", provider] => Ok(AuthCommand::Logout {
-            provider: AuthProvider::parse(provider)?,
-            route: None,
-        }),
-        ["auth", "logout", provider, "--route", route] => Ok(AuthCommand::Logout {
-            provider: AuthProvider::parse(provider)?,
-            route: Some((*route).to_owned()),
-        }),
-        _ => Err(AuthError::Usage),
-    }
-}
-
 #[derive(Debug, Error)]
 pub enum AuthError {
-    #[error(
-        "Usage: hull auth login PROVIDER [--route ID] | auth logout PROVIDER [--route ID] | auth status [--check]"
-    )]
-    Usage,
-    #[error("missing provider for `hull auth {command}`; choose `openai` or `anthropic`")]
-    MissingProvider { command: &'static str },
     #[error("unsupported provider '{0}'; choose 'openai' or 'anthropic'")]
     UnsupportedProvider(String),
     #[error("provider authentication failed; check Keychain access and try again")]
     Provider,
     #[error("provider sign-in was cancelled")]
     SignInCancelled,
+    #[error("{}", NO_CLAUDE_CODE_LOGIN_MESSAGE)]
+    NoClaudeCodeLogin,
     #[error("could not confirm provider sign-out; the route remains saved for retry")]
     LogoutIncomplete,
     #[error("OpenAI local sign-out completed, but remote revocation could not be confirmed")]
@@ -526,6 +477,7 @@ pub async fn login(
     data_dir: &Path,
     provider: AuthProvider,
     route_profile: &str,
+    import_claude_code: bool,
 ) -> Result<(), AuthError> {
     let (existing, expected_revision) =
         credential_snapshot_async(data_dir, provider, route_profile).await?;
@@ -549,27 +501,10 @@ pub async fn login(
             })?
         }
         AuthProvider::Anthropic => {
-            let sessions = Arc::new(
-                AnthropicOAuthSessionManager::new_with_lock_root(
-                    data_dir.join("oauth-refresh-locks"),
-                )
-                .map_err(|_| AuthError::Provider)?,
-            );
             let reference = existing
                 .clone()
                 .unwrap_or_else(|| CredentialRef::from(route_profile));
-            let attempt = sessions
-                .begin_sign_in(reference.clone())
-                .await
-                .map_err(|_| AuthError::Provider)?;
-            open_browser(attempt.authorization_url().as_str()).await?;
-            sessions.complete_sign_in(attempt).await.map_err(|error| {
-                if error.is_user_cancelled() {
-                    AuthError::SignInCancelled
-                } else {
-                    AuthError::Provider
-                }
-            })?;
+            login_anthropic(data_dir, &reference, import_claude_code).await?;
             reference
         }
     };
@@ -582,6 +517,40 @@ pub async fn login(
         &credential,
     )
     .await
+}
+
+async fn login_anthropic(
+    data_dir: &Path,
+    reference: &CredentialRef,
+    import_claude_code: bool,
+) -> Result<(), AuthError> {
+    let sessions = Arc::new(
+        AnthropicOAuthSessionManager::new_with_lock_root(data_dir.join("oauth-refresh-locks"))
+            .map_err(|_| AuthError::Provider)?,
+    );
+    if import_claude_code {
+        sessions
+            .import_claude_code_login(reference)
+            .await
+            .map_err(|error| match error {
+                AnthropicOAuthError::NoClaudeCodeLogin => AuthError::NoClaudeCodeLogin,
+                _ => AuthError::Provider,
+            })?;
+    } else {
+        let attempt = sessions
+            .begin_sign_in(reference.clone())
+            .await
+            .map_err(|_| AuthError::Provider)?;
+        open_browser(attempt.authorization_url().as_str()).await?;
+        sessions.complete_sign_in(attempt).await.map_err(|error| {
+            if error.is_user_cancelled() {
+                AuthError::SignInCancelled
+            } else {
+                AuthError::Provider
+            }
+        })?;
+    }
+    Ok(())
 }
 
 /// Observe local credential state for one explicitly identified OAuth route.

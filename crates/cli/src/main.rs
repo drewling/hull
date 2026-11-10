@@ -254,9 +254,13 @@ async fn execute_auth(
         .map_err(|_| "provider route configuration is invalid".to_owned())?;
     match command {
         AuthCommand::Status { check } => execute_auth_status(data_dir, &profiles, check).await,
-        AuthCommand::Login { provider, route } => {
+        AuthCommand::Login {
+            provider,
+            route,
+            import_claude_code,
+        } => {
             let profile = select_profile(&profiles, provider, route.as_deref())?;
-            auth::login(data_dir, provider, &profile.route_id)
+            auth::login(data_dir, provider, &profile.route_id, import_claude_code)
                 .await
                 .map_err(|error| error.to_string())?;
             Ok(
