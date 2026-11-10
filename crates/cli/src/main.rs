@@ -14,6 +14,7 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 use tracing_subscriber::{EnvFilter, fmt::format::FmtSpan};
 
+const USAGE_EXIT: u8 = 2;
 const DEFAULT_LOG_FILTER: &str = "hull_runtime=info,hull_providers=info,hull_mcp=info";
 
 fn main() -> ExitCode {
@@ -25,9 +26,9 @@ fn main() -> ExitCode {
             print!("{text}");
             return ExitCode::SUCCESS;
         }
-        Err(ParseError::Usage(message)) => return fail(&args, &message, json_output, true),
+        Err(ParseError::Usage(message)) => return fail(&args, &message, json_output, USAGE_EXIT),
         Err(ParseError::Invalid(error)) => {
-            return fail(&args, &error.to_string(), json_output, false);
+            return fail(&args, &error.to_string(), json_output, 1);
         }
     };
     if let Err(error) = unsafe { startup_env::load_startup_dotenv() } {
@@ -40,7 +41,7 @@ fn main() -> ExitCode {
     init_tracing(pipe_mode, verbose);
     match tokio_main(request) {
         Ok(()) => ExitCode::SUCCESS,
-        Err((message, json_output)) => fail(&args, &message, json_output, false),
+        Err((message, json_output)) => fail(&args, &message, json_output, 1),
     }
 }
 
@@ -61,7 +62,9 @@ fn init_tracing(pipe_mode: bool, verbose: bool) {
         .try_init();
 }
 
-fn fail(args: &[String], message: &str, json_output: bool, usage_error: bool) -> ExitCode {
+// Exit 2 is a usage error, 1 anything else.
+fn fail(args: &[String], message: &str, json_output: bool, exit_code: u8) -> ExitCode {
+    let usage_error = exit_code == USAGE_EXIT;
     if args.iter().any(|arg| arg == "-p") && args.iter().any(|arg| arg == "--output-format") {
         println!(
             "{}",
@@ -78,11 +81,7 @@ fn fail(args: &[String], message: &str, json_output: bool, usage_error: bool) ->
         format!("hull: {message}")
     };
     eprintln!("{rendered}");
-    if usage_error {
-        ExitCode::from(2)
-    } else {
-        ExitCode::FAILURE
-    }
+    ExitCode::from(exit_code)
 }
 
 #[tokio::main]

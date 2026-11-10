@@ -3507,7 +3507,6 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "serde_json",
  "tempfile",
- "thiserror 2.0.21",
  "tokio",
  "tokio-util",
  "tracing",

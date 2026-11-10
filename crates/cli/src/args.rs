@@ -227,17 +227,18 @@ fn parse_turn_limit(value: &str) -> Result<TurnLimitValue, String> {
 pub fn parse_args(args: &[String]) -> Result<CliRequest, ParseError> {
     let words = args.iter().map(String::as_str);
     if args.first().map(String::as_str) == Some("-p") {
-        let pipe = PipeArgs::try_parse_from(words).map_err(clap_failure)?;
+        let pipe = PipeArgs::try_parse_from(words).map_err(|error| clap_failure(&error))?;
         return pipe_request(pipe);
     }
-    let cli = Cli::try_parse_from(std::iter::once("hull").chain(words)).map_err(clap_failure)?;
+    let cli = Cli::try_parse_from(std::iter::once("hull").chain(words))
+        .map_err(|error| clap_failure(&error))?;
     Ok(CliRequest {
         json: cli.json,
         command: command_request(cli.command)?,
     })
 }
 
-fn clap_failure(error: clap::Error) -> ParseError {
+fn clap_failure(error: &clap::Error) -> ParseError {
     let text = error.render().to_string();
     if error.use_stderr() || error.kind() == ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand {
         ParseError::Usage(text)
