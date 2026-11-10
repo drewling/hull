@@ -307,6 +307,11 @@ impl StreamState {
             self.usage.cache_read = usage
                 .pointer("/prompt_tokens_details/cached_tokens")
                 .and_then(Value::as_u64);
+            // The API counts cached tokens inside `prompt_tokens`; report uncached input.
+            self.usage.input = self
+                .usage
+                .input
+                .saturating_sub(self.usage.cache_read.unwrap_or_default());
         }
         let Some(choice) = chunk.pointer("/choices/0") else {
             return Ok(());

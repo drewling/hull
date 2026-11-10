@@ -229,3 +229,53 @@ async fn refreshed_route_source_rejects_generation_before_dispatch_or_run_creati
     let after = runtime.snapshot(project).await.unwrap().cursor;
     assert_eq!(after, before);
 }
+
+#[tokio::test]
+async fn usage_rows_store_the_uncached_input_the_provider_reported_whatever_the_route_id() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime_with(
+        root.path(),
+        Arc::new(ScriptedProvider::new(vec![vec![
+            Ok(ProviderEvent::Usage(hull_core::TokenUsage {
+                input: 10,
+                output: 3,
+                cache_read: Some(90),
+                cache_write: Some(0),
+                cache_write_details: None,
+            })),
+            Ok(ProviderEvent::Incomplete),
+        ]])),
+    );
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+    drop(
+        runtime
+            .submit(RuntimeCommand::Generate {
+                command_id: CommandId::new(),
+                run: RunId::new(),
+                task,
+                scope: Scope::new(project, None, None).unwrap(),
+                owner: seat,
+                route: RouteId::from("scripted-route"),
+                route_source: SourceRevision::new(
+                    ProjectRelativePath::new("route.toml").unwrap(),
+                    ContentHash::sha256(b"route"),
+                ),
+                messages: Vec::new(),
+                effort: None,
+                max_output_tokens: Some(16),
+            })
+            .await,
+    );
+    let totals = runtime
+        .usage_totals(project, hull_core::UsageBy::Seat)
+        .await
+        .unwrap();
+    assert_eq!(
+        (totals[0].input_tokens, totals[0].cache_read_tokens),
+        (10, 90)
+    );
+    assert_eq!(totals[0].cache_hit_percent(), Some(90));
+}

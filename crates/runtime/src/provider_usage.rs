@@ -45,15 +45,6 @@ impl Runtime {
         let cost_microusd = tokens
             .and_then(|tokens| calculate_usage_cost(source.provider, source.model, tokens))
             .map(|cost| cost.micros);
-        let mut tokens = tokens.unwrap_or_default();
-        if source.provider != "anthropic" {
-            // Other providers count cached tokens inside `input`; rows store uncached input.
-            let cached = tokens
-                .cache_read
-                .unwrap_or_default()
-                .saturating_add(tokens.cache_write.unwrap_or_default());
-            tokens.input = tokens.input.saturating_sub(cached);
-        }
         let usage = ResponseUsage {
             run: source.run,
             attempt: source.attempt,
@@ -61,7 +52,7 @@ impl Runtime {
             project: Some(source.scope.project()),
             mission: source.scope.mission(),
             model: source.model.to_owned(),
-            tokens,
+            tokens: tokens.unwrap_or_default(),
             cost_microusd,
         };
         if let Err(error) = self

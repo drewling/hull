@@ -163,7 +163,7 @@ async fn streams_text_and_usage_with_bearer_key() {
     };
     assert_eq!(
         (usage.input, usage.output, usage.cache_read),
-        (7, 3, Some(2))
+        (5, 3, Some(2))
     );
     assert!(matches!(events.last(), Some(ProviderEvent::Completed)));
 }

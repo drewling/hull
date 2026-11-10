@@ -80,6 +80,8 @@ pub struct ResponseUsage {
     pub run: RunId,
     pub attempt: AttemptId,
     pub seat: SeatId,
+    // ponytail: nullable so Host runs (the Hull lead, once it is a seat) can record usage with no
+    // project; make it ProjectId when every run has one.
     pub project: Option<ProjectId>,
     pub mission: Option<MissionId>,
     pub model: String,
