@@ -62,7 +62,6 @@ UI building rules:
 - Every interactive row and button has hover (spanning the full row), selected, pressed and focus states, short transitions, a tooltip on icon-only buttons, and a keyboard path. Put new state styling in `theme.rs` so every screen gets it.
 - Prefer shared components for repeated UI. Check awkward states and alignment across window sizes where relevant.
 
-
 ## Research before building
 
 Code references in `~/.openrig/workspace/reference`: zed, zeron, opencode, t3code, openbot, jcode, openrig and openhuman. Use gpui-component where it fits. When unsure, read references and current docs, then write our own code. Learn only, never copy. Name sources in the PR.
@@ -84,6 +83,7 @@ Code references in `~/.openrig/workspace/reference`: zed, zeron, opencode, t3cod
 - Delete outright. Never move things to backup or archive folders. Git history is the backup.
 - No em dashes in docs or UI copy. Plain wording.
 - Never print or commit keys or tokens.
-- Production code should handle errors from its own state without panicking. Prefer returning an error or degrading gracefully. Fix `unwrap()` and `expect()` paths you touch.
-- Prefer `libc::kill` to shelling out to `/bin/kill`.
-- Keep test-only helpers and SQL in test modules, not production files.
+- Rust: propagate errors with `?`. No `unwrap()`, `expect()` or unchecked indexing in production code, and never `let _ =` on a fallible call: handle it, or log it. Errors reach the UI so the user sees what failed.
+- Rust: full words for names. Comments explain only why, never what. No `mod.rs`. Put code in an existing file unless it is a new logical component. No creative additions that were not asked for.
+- Rust: no wrapper, one-impl trait, builder, or helper used once. Inline it. No speculative generality, no error enum variant nothing constructs.
+- Rust: prefer `libc::kill` to shelling out. Keep test-only helpers and SQL in test modules.
