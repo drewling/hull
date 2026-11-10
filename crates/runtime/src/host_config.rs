@@ -4,4 +4,4 @@ mod provider_routes;
 
 pub(crate) use project_context::ProjectContextRegistrationGate;
 pub use provider_routes::*;
-pub(crate) use provider_routes::{initialize_host_provider_routes_unlocked, valid_endpoint};
+pub(crate) use provider_routes::{set_default_route, valid_endpoint, write_atomically};

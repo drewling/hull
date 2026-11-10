@@ -16,19 +16,16 @@ use hull_core::{ContentHash, ProjectRelativePath, SourceRevision};
 use hull_providers::{
     CredentialRef, ProviderEffort, ProviderId, Route, RouteId,
     adapters::{
-        AnthropicAdapter, AnthropicOAuthError, AnthropicOAuthSessionManager, AuthError,
-        ChatCompletionsAdapter, CredentialSource, EnvCredentialSource, OpenAiAdapter,
-        OpenAiSiwcError, OpenAiSiwcSessionManager, Secret,
+        AnthropicAdapter, AnthropicOAuthSessionManager, AuthError, ChatCompletionsAdapter,
+        CredentialSource, EnvCredentialSource, OAuthError, OpenAiAdapter, OpenAiSiwcSessionManager,
+        Secret,
     },
 };
 use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::Arc,
 };
 use thiserror::Error;
 
@@ -48,7 +45,6 @@ impl CredentialSource for UnavailableCredentials {
     }
 }
 
-static TEMP_CONFIG_ID: AtomicU64 = AtomicU64::new(0);
 const DEFAULT_OAUTH_ROUTES: &str = r#"{
   "default_route": "openai_siwc",
   "routes": [
@@ -176,9 +172,7 @@ pub enum HostProviderConfigError {
     #[error("provider route configuration is invalid")]
     AuthMetadata(#[source] auth::AuthError),
     #[error("provider route configuration is invalid")]
-    OpenAiSession(#[source] OpenAiSiwcError),
-    #[error("provider route configuration is invalid")]
-    AnthropicSession(#[source] AnthropicOAuthError),
+    OAuthSession(#[source] OAuthError),
     #[error("provider route configuration could not be fingerprinted")]
     Fingerprint,
     #[error("provider route configuration could not be refreshed in Runtime")]
@@ -239,10 +233,8 @@ pub(super) fn load_host_provider_routes_with_siwc_policy(
     allow_siwc_keychain: bool,
     new_siwc_manager: impl Fn(
         &Path,
-    ) -> Result<
-        OpenAiSiwcSessionManager,
-        hull_providers::adapters::OpenAiSiwcError,
-    >,
+    )
+        -> Result<OpenAiSiwcSessionManager, hull_providers::adapters::OAuthError>,
 ) -> Result<HostProviderRoutes, HostProviderConfigError> {
     let openrouter_credentials: Arc<dyn CredentialSource> =
         Arc::new(EnvCredentialSource::openrouter());
@@ -263,10 +255,8 @@ fn load_host_provider_routes_with_sources(
     allow_siwc_keychain: bool,
     new_siwc_manager: impl Fn(
         &Path,
-    ) -> Result<
-        OpenAiSiwcSessionManager,
-        hull_providers::adapters::OpenAiSiwcError,
-    >,
+    )
+        -> Result<OpenAiSiwcSessionManager, hull_providers::adapters::OAuthError>,
     openrouter_credentials: &Arc<dyn CredentialSource>,
 ) -> Result<HostProviderRoutes, HostProviderConfigError> {
     let Some((file, contents)) = RouteFile::read(&host_provider_routes_path(data_dir))? else {
@@ -352,7 +342,7 @@ fn load_host_provider_routes_with_sources(
                         Some(_) if allow_siwc_keychain => {
                             let sessions = Arc::new(
                                 new_siwc_manager(&data_dir.join("oauth-refresh-locks"))
-                                    .map_err(HostProviderConfigError::OpenAiSession)?,
+                                    .map_err(HostProviderConfigError::OAuthSession)?,
                             );
                             Arc::new(OpenAiAdapter::with_siwc_and_timeouts(
                                 provider_id.clone(),
@@ -384,7 +374,7 @@ fn load_host_provider_routes_with_sources(
                                 AnthropicOAuthSessionManager::new_with_lock_root(
                                     data_dir.join("oauth-refresh-locks"),
                                 )
-                                .map_err(HostProviderConfigError::AnthropicSession)?,
+                                .map_err(HostProviderConfigError::OAuthSession)?,
                             );
                             Arc::new(AnthropicAdapter::with_subscription_oauth_and_timeouts(
                                 provider_id.clone(),
@@ -510,61 +500,56 @@ pub fn host_provider_routes_path(data_dir: &Path) -> PathBuf {
 /// Returns an error if the data directory cannot be created or the default config cannot be
 /// written atomically.
 pub fn initialize_host_provider_routes(data_dir: &Path) -> Result<(), HostProviderConfigError> {
-    let _lock = crate::provider_connection::lock_provider_routes(data_dir)
-        .map_err(HostProviderConfigError::Read)?;
-    initialize_host_provider_routes_unlocked(data_dir)
-}
-
-pub(crate) fn initialize_host_provider_routes_unlocked(
-    data_dir: &Path,
-) -> Result<(), HostProviderConfigError> {
-    fs::create_dir_all(data_dir).map_err(HostProviderConfigError::Read)?;
-    let destination = host_provider_routes_path(data_dir);
-    if destination.exists() {
+    if host_provider_routes_path(data_dir).exists() {
         return Ok(());
     }
-
-    let temporary = loop {
-        let id = TEMP_CONFIG_ID.fetch_add(1, Ordering::Relaxed);
-        let path = data_dir.join(format!(".{CONFIG_FILE}.{}.{id}.tmp", std::process::id()));
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
-            Ok(mut file) => {
-                if let Err(error) = file
-                    .write_all(default_oauth_routes().as_bytes())
-                    .and_then(|()| file.sync_all())
-                {
-                    let _ = fs::remove_file(&path);
-                    return Err(HostProviderConfigError::Read(error));
-                }
-                break path;
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(HostProviderConfigError::Read(error)),
-        }
-    };
-
-    let install = fs::hard_link(&temporary, &destination);
-    let cleanup = fs::remove_file(temporary);
-    match install {
-        Ok(()) => {
-            cleanup.map_err(HostProviderConfigError::Read)?;
-            let contents =
-                read_route_config(&destination).map_err(HostProviderConfigError::Read)?;
-            crate::provider_connection::mark_generated_default_state(data_dir, &contents)
-                .map_err(HostProviderConfigError::Read)
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            cleanup.map_err(HostProviderConfigError::Read)
-        }
-        Err(error) => {
-            let _ = cleanup;
-            Err(HostProviderConfigError::Read(error))
-        }
+    fs::create_dir_all(data_dir).map_err(HostProviderConfigError::Read)?;
+    let mut file =
+        tempfile::NamedTempFile::new_in(data_dir).map_err(HostProviderConfigError::Read)?;
+    file.write_all(default_oauth_routes().as_bytes())
+        .map_err(HostProviderConfigError::Read)?;
+    match file.persist_noclobber(host_provider_routes_path(data_dir)) {
+        Ok(_) => Ok(()),
+        Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(HostProviderConfigError::Read(error.error)),
     }
+}
+
+/// Makes `route_id` the default route. The file is re-read first so other edits are kept.
+pub(crate) fn set_default_route(
+    data_dir: &Path,
+    route_id: &RouteId,
+) -> Result<(), HostProviderConfigError> {
+    initialize_host_provider_routes(data_dir)?;
+    let path = host_provider_routes_path(data_dir);
+    let mut config: serde_json::Value =
+        serde_json::from_slice(&read_route_config(&path).map_err(HostProviderConfigError::Read)?)
+            .map_err(HostProviderConfigError::InvalidJson)?;
+    let route_exists = config["routes"].as_array().is_some_and(|routes| {
+        routes
+            .iter()
+            .any(|route| route["id"].as_str() == Some(route_id.as_str()))
+    });
+    if !route_exists {
+        return Err(HostProviderConfigError::Invalid);
+    }
+    config["default_route"] = route_id.as_str().into();
+    let bytes = serde_json::to_vec_pretty(&config).map_err(HostProviderConfigError::InvalidJson)?;
+    write_atomically(&path, &bytes).map_err(HostProviderConfigError::Read)
+}
+
+/// Replaces `path` with `bytes` through a temporary file in the same directory, so a reader sees
+/// the old file or the new one and never a partial write.
+pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let directory = path.parent().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has no parent")
+    })?;
+    fs::create_dir_all(directory)?;
+    let mut file = tempfile::NamedTempFile::new_in(directory)?;
+    file.write_all(bytes)?;
+    file.as_file().sync_all()?;
+    file.persist(path).map_err(|error| error.error)?;
+    Ok(())
 }
 
 #[cfg(test)]

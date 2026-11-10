@@ -14,15 +14,11 @@ struct MemoryStore {
 }
 
 impl OAuthStore for MemoryStore {
-    fn load(&self, reference: &CredentialRef) -> Result<Option<StoredTokens>, AnthropicOAuthError> {
+    fn load(&self, reference: &CredentialRef) -> Result<Option<StoredTokens>, OAuthError> {
         Ok(self.tokens.lock().unwrap().get(reference.as_str()).cloned())
     }
 
-    fn save(
-        &self,
-        reference: &CredentialRef,
-        tokens: &StoredTokens,
-    ) -> Result<(), AnthropicOAuthError> {
+    fn save(&self, reference: &CredentialRef, tokens: &StoredTokens) -> Result<(), OAuthError> {
         self.tokens
             .lock()
             .unwrap()
@@ -30,7 +26,7 @@ impl OAuthStore for MemoryStore {
         Ok(())
     }
 
-    fn remove(&self, reference: &CredentialRef) -> Result<(), AnthropicOAuthError> {
+    fn remove(&self, reference: &CredentialRef) -> Result<(), OAuthError> {
         self.tokens.lock().unwrap().remove(reference.as_str());
         Ok(())
     }
@@ -63,7 +59,7 @@ async fn complete_with_callback(
     sessions: AnthropicOAuthSessionManager,
     attempt: AnthropicOAuthSignInAttempt,
     query: &str,
-) -> Result<(), AnthropicOAuthError> {
+) -> Result<(), OAuthError> {
     let redirect_uri = Url::parse(&attempt.redirect_uri).unwrap();
     let port = redirect_uri.port().unwrap();
     let task = tokio::spawn(async move { sessions.complete_sign_in(attempt).await });
@@ -220,7 +216,7 @@ async fn explicit_consent_denial_is_reported_as_user_cancellation() {
             &format!("error=access_denied&state={state}")
         )
         .await,
-        Err(AnthropicOAuthError::UserCancelled)
+        Err(OAuthError::UserCancelled)
     ));
 }
 
@@ -515,7 +511,9 @@ fn keychain_store_isolates_subscription_tokens_and_secret_debug_is_redacted() {
         scopes: vec!["user:inference".to_owned()],
     };
     store.save(&reference, &tokens).unwrap();
-    let entry = store.entry(&reference).unwrap();
+    let entry = backend
+        .build(KEYCHAIN_SERVICE, reference.as_str(), None)
+        .unwrap();
     let value = entry.get_password().unwrap();
     assert!(value.contains("hidden-access-value"));
     assert!(!format!("{tokens:?}").contains("hidden-access-value"));
@@ -553,6 +551,6 @@ async fn valid_access_token_preserves_keychain_access_denial_without_exposing_de
         panic!("Keychain denial must reach the caller");
     };
     assert!(error.is_keychain_denied());
-    assert_eq!(error.to_string(), "Anthropic sign-in failed");
+    assert_eq!(error.to_string(), "sign-in failed");
     assert!(!format!("{error:?}").contains("private platform detail"));
 }
