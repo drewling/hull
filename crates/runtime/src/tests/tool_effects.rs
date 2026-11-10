@@ -5,24 +5,18 @@ async fn traversal_project_write_is_rejected_without_changing_files() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
-    let provider_calls = Arc::new(AtomicUsize::new(0));
-    let saw_result = Arc::new(AtomicBool::new(false));
+    let provider = tool_then_done(
+        "project.write_file",
+        serde_json::json!({
+            "path": "../outside.txt",
+            "content": "must not escape",
+            "expected_hash": null
+        }),
+    );
     let project = ProjectId::new();
     let runtime = test_runtime_with_tools(
         root.path(),
-        Arc::new(ConfigurableToolProvider {
-            calls: provider_calls.clone(),
-            saw_tool_result: saw_result.clone(),
-            tool_name: "project.write_file",
-            arguments: serde_json::json!({
-                "path": "../outside.txt",
-                "content": "must not escape",
-                "expected_hash": null
-            }),
-            fragment:
-                r#"{"path":"../outside.txt","content":"must not escape","expected_hash":null}"#
-                    .into(),
-        }),
+        provider.clone(),
         vec![ToolRegistration::project_file_write(
             project,
             project_root.clone(),
@@ -56,17 +50,21 @@ async fn traversal_project_write_is_rejected_without_changing_files() {
                 if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "invalid_tool_arguments"))
         })
     }));
-    assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
-    assert!(saw_result.load(Ordering::SeqCst));
+    assert_eq!(provider.request_count(), 2);
+    assert!(provider.requests(|requests| has_tool_result(&requests[1])));
     assert!(!project_root.parent().unwrap().join("outside.txt").exists());
 }
 
 #[tokio::test]
 async fn malformed_tool_argument_fragments_never_dispatch_the_tool() {
     let root = tempfile::tempdir().unwrap();
-    let calls = Arc::new(AtomicUsize::new(0));
+    let mut malformed = tool_turn("file-call-1", "echo", serde_json::json!({"text": "hello"}));
+    malformed[1] = Ok(ProviderEvent::ToolCallArgumentsDelta {
+        index: 0,
+        fragment: "{".into(),
+    });
+    let provider = Arc::new(ScriptedProvider::new(vec![malformed, text_turn("done")]));
     let tool_calls = Arc::new(AtomicUsize::new(0));
-    let saw_result = Arc::new(AtomicBool::new(false));
     let project = ProjectId::new();
     let schema_value = serde_json::json!({
         "type": "object",
@@ -76,13 +74,7 @@ async fn malformed_tool_argument_fragments_never_dispatch_the_tool() {
     });
     let runtime = test_runtime_with_tools(
         root.path(),
-        Arc::new(ConfigurableToolProvider {
-            calls: calls.clone(),
-            saw_tool_result: saw_result,
-            tool_name: "echo",
-            arguments: serde_json::json!({"text": "hello"}),
-            fragment: "{".into(),
-        }),
+        provider.clone(),
         vec![ToolRegistration::new(Arc::new(EchoTool {
             schema: ToolSchema {
                 name: "echo".into(),
@@ -114,16 +106,15 @@ async fn malformed_tool_argument_fragments_never_dispatch_the_tool() {
         result,
         Err(RuntimeError::Provider(ProviderError::Protocol))
     ));
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(provider.request_count(), 1);
     assert_eq!(tool_calls.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]
 async fn tool_schema_min_length_is_enforced_before_dispatch() {
     let root = tempfile::tempdir().unwrap();
-    let provider_calls = Arc::new(AtomicUsize::new(0));
+    let provider = tool_then_done("echo", serde_json::json!({"text": ""}));
     let tool_calls = Arc::new(AtomicUsize::new(0));
-    let saw_tool_result = Arc::new(AtomicBool::new(false));
     let project = ProjectId::new();
     let schema_value = serde_json::json!({
         "type": "object",
@@ -133,13 +124,7 @@ async fn tool_schema_min_length_is_enforced_before_dispatch() {
     });
     let runtime = test_runtime_with_tools(
         root.path(),
-        Arc::new(ConfigurableToolProvider {
-            calls: provider_calls.clone(),
-            saw_tool_result: saw_tool_result.clone(),
-            tool_name: "echo",
-            arguments: serde_json::json!({"text": ""}),
-            fragment: r#"{"text":""}"#.into(),
-        }),
+        provider.clone(),
         vec![ToolRegistration::new(Arc::new(EchoTool {
             schema: ToolSchema {
                 name: "echo".into(),
@@ -169,73 +154,24 @@ async fn tool_schema_min_length_is_enforced_before_dispatch() {
         ))
         .await;
     assert!(result.is_ok());
-    assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
-    assert!(saw_tool_result.load(Ordering::SeqCst));
+    assert_eq!(provider.request_count(), 2);
+    assert!(provider.requests(|requests| has_tool_result(&requests[1])));
     assert_eq!(tool_calls.load(Ordering::SeqCst), 0);
-}
-
-struct UnknownToolProvider {
-    calls: Arc<AtomicUsize>,
-    saw_tool_error: Arc<AtomicBool>,
-}
-
-impl Provider for UnknownToolProvider {
-    fn stream(
-        &self,
-        request: ProviderRequest,
-        _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        let call_index = self.calls.fetch_add(1, Ordering::SeqCst);
-        let saw_tool_error = self.saw_tool_error.clone();
-        Box::pin(async move {
-            if call_index > 0 {
-                saw_tool_error.store(
-                    request.messages().iter().any(|message| {
-                        message.content().iter().any(|block| matches!(
-                            block,
-                            ContentBlock::ToolResult(result)
-                                if matches!(result.outcome(), ToolOutcome::Error { code, message }
-                                    if code == "tool_unavailable"
-                                        && message.contains("echo")
-                                        && !message.contains("unregistered_tool"))
-                        ))
-                    }),
-                    Ordering::SeqCst,
-                );
-                return Ok(Box::pin(stream::iter(vec![
-                    Ok(ProviderEvent::TextDelta("recovered".to_owned())),
-                    Ok(ProviderEvent::Completed),
-                ])) as ProviderStream);
-            }
-            let provider_call_id = ProviderCallId::new("unknown-tool-call").unwrap();
-            Ok(Box::pin(stream::iter(vec![
-                Ok(ProviderEvent::ToolCallStarted {
-                    index: 0,
-                    provider_call_id: provider_call_id.clone(),
-                    name: "unregistered_tool".to_owned(),
-                }),
-                Ok(ProviderEvent::ToolCallNotRequested { index: 0 }),
-                Ok(ProviderEvent::ToolCallArgumentsDelta {
-                    index: 0,
-                    fragment: "{}".to_owned(),
-                }),
-                Ok(ProviderEvent::ToolCallComplete {
-                    index: 0,
-                    provider_call_id,
-                    name: "unregistered_tool".to_owned(),
-                    arguments: serde_json::json!({}),
-                }),
-                Ok(ProviderEvent::Completed),
-            ])) as ProviderStream)
-        })
-    }
 }
 
 #[tokio::test]
 async fn unknown_tool_call_returns_error_and_continues() {
     let root = tempfile::tempdir().unwrap();
-    let provider_calls = Arc::new(AtomicUsize::new(0));
-    let saw_tool_error = Arc::new(AtomicBool::new(false));
+    let mut proposal = tool_turn(
+        "unknown-tool-call",
+        "unregistered_tool",
+        serde_json::json!({}),
+    );
+    proposal.insert(1, Ok(ProviderEvent::ToolCallNotRequested { index: 0 }));
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        proposal,
+        text_turn("recovered"),
+    ]));
     let project = ProjectId::new();
     let schema_value = serde_json::json!({
         "type": "object",
@@ -245,10 +181,7 @@ async fn unknown_tool_call_returns_error_and_continues() {
     });
     let runtime = test_runtime_with_tools(
         root.path(),
-        Arc::new(UnknownToolProvider {
-            calls: provider_calls.clone(),
-            saw_tool_error: saw_tool_error.clone(),
-        }),
+        provider.clone(),
         vec![ToolRegistration::new(Arc::new(EchoTool {
             schema: ToolSchema {
                 name: "echo".into(),
@@ -279,14 +212,34 @@ async fn unknown_tool_call_returns_error_and_continues() {
         ))
         .await;
     assert!(result.is_ok());
-    assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
-    assert!(saw_tool_error.load(Ordering::SeqCst));
+    assert_eq!(provider.request_count(), 2);
+    assert!(provider.requests(|requests| {
+        requests[1]
+            .messages
+            .iter()
+            .flat_map(Message::content)
+            .any(|block| {
+                matches!(block, ContentBlock::ToolResult(result)
+                if matches!(result.outcome(), ToolOutcome::Error { code, message }
+                    if code == "tool_unavailable"
+                        && message.contains("echo")
+                        && !message.contains("unregistered_tool")))
+            })
+    }));
 }
 
 #[tokio::test]
 async fn duplicate_provider_call_ids_reject_the_complete_proposal_set_before_dispatch() {
     let root = tempfile::tempdir().unwrap();
-    let provider_calls = Arc::new(AtomicUsize::new(0));
+    let call = (
+        "same-native-call",
+        "echo",
+        serde_json::json!({"text": "hello"}),
+    );
+    let provider = Arc::new(ScriptedProvider::new(vec![tool_calls_turn(&[
+        call.clone(),
+        call,
+    ])]));
     let tool_calls = Arc::new(AtomicUsize::new(0));
     let project = ProjectId::new();
     let schema_value = serde_json::json!({
@@ -297,9 +250,7 @@ async fn duplicate_provider_call_ids_reject_the_complete_proposal_set_before_dis
     });
     let runtime = test_runtime_with_tools(
         root.path(),
-        Arc::new(DuplicateNativeIdProvider {
-            calls: provider_calls.clone(),
-        }),
+        provider.clone(),
         vec![ToolRegistration::new(Arc::new(EchoTool {
             schema: ToolSchema {
                 name: "echo".into(),
@@ -331,15 +282,14 @@ async fn duplicate_provider_call_ids_reject_the_complete_proposal_set_before_dis
         result,
         Err(RuntimeError::Provider(ProviderError::Protocol))
     ));
-    assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(provider.request_count(), 1);
     assert_eq!(tool_calls.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]
 async fn cancelled_tool_cancels_the_run() {
     let root = tempfile::tempdir().unwrap();
-    let provider_calls = Arc::new(AtomicUsize::new(0));
-    let saw_result = Arc::new(AtomicBool::new(false));
+    let provider = tool_then_done("echo", serde_json::json!({"text": "hello"}));
     let schema_value = serde_json::json!({
         "type": "object",
         "properties": {"text": {"type": "string"}},
@@ -349,13 +299,7 @@ async fn cancelled_tool_cancels_the_run() {
     let project = ProjectId::new();
     let runtime = test_runtime_with_tools(
         root.path(),
-        Arc::new(ConfigurableToolProvider {
-            calls: provider_calls.clone(),
-            saw_tool_result: saw_result,
-            tool_name: "echo",
-            arguments: serde_json::json!({"text": "hello"}),
-            fragment: r#"{"text":"hello"}"#.into(),
-        }),
+        provider.clone(),
         vec![ToolRegistration::new(Arc::new(CancelledTool {
             schema: ToolSchema {
                 name: "echo".into(),
@@ -386,7 +330,7 @@ async fn cancelled_tool_cancels_the_run() {
         result,
         Err(RuntimeError::Provider(ProviderError::Cancelled))
     ));
-    assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(provider.request_count(), 1);
     let events = runtime
         .events_after(project, EventCursor::ZERO)
         .await
@@ -404,13 +348,8 @@ async fn cancelled_tool_cancels_the_run() {
 #[tokio::test]
 async fn failed_start_attempt_is_terminalized_releases_owner_and_keeps_seat() {
     let root = tempfile::tempdir().unwrap();
-    let calls = Arc::new(AtomicUsize::new(0));
-    let runtime = test_runtime_with(
-        root.path(),
-        Arc::new(ScriptedProvider {
-            calls: Some(calls.clone()),
-        }),
-    );
+    let provider = Arc::new(ScriptedProvider::new(vec![durable_answer()]));
+    let runtime = test_runtime_with(root.path(), provider.clone());
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
@@ -482,5 +421,5 @@ async fn failed_start_attempt_is_terminalized_releases_owner_and_keeps_seat() {
         ))
         .await
         .unwrap();
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(provider.request_count(), 1);
 }

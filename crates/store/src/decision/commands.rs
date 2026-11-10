@@ -71,7 +71,7 @@ impl Store {
                 .validate()
                 .map_err(|_| StoreError::InvalidDecision)?;
             crate::validate_seat_membership(&transaction, project, input.owner)?;
-            let (attempt_project, _) = crate::validate_run_attempt_owner(
+            let attempt_project = crate::validate_run_attempt_owner(
                 &transaction,
                 input.run,
                 input.attempt,

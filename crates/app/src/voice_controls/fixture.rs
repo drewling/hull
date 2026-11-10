@@ -1,4 +1,5 @@
 #[cfg(any(debug_assertions, feature = "offscreen-capture"))]
+use crate::theme::ActiveHullTheme as _;
 use std::sync::OnceLock;
 
 use gpui::{AnyElement, ParentElement, Styled, div, prelude::*, px};
@@ -119,13 +120,14 @@ pub(super) fn render(
         focus_handles: props.focus_handles,
         action_focus: props.action_focus,
         stop_focus: props.stop_focus,
-        theme: props.theme,
+        cx: props.cx,
         window: props.window,
     };
     super::render_voice_controls_inner(&fixture)
 }
 
-pub(crate) fn simulated_marker(theme: &crate::theme::Theme, id_prefix: &str) -> AnyElement {
+pub(crate) fn simulated_marker(id_prefix: &str, cx: &gpui::App) -> AnyElement {
+    let theme = cx.hull_theme();
     let id = format!("{id_prefix}.voice-simulated");
     let selector = id.clone();
     div()

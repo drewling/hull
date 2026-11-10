@@ -2,6 +2,7 @@
 //! loading, empty and failed with Retry. Screens pass their own words so the
 //! copy stays specific, while spacing, colour and the Retry control match.
 
+use crate::theme::ActiveHullTheme as _;
 use gpui::{
     App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Window, div, px,
@@ -9,10 +10,11 @@ use gpui::{
 use gpui_component::{Disableable, Icon, IconName, Sizable, button::Button, h_flex};
 use gpui_kit::TestSupportExt;
 
-use crate::theme::{ICON_SIZE, META_SIZE, Theme, spacing};
+use crate::theme::{ICON_SIZE, META_SIZE, spacing};
 
 /// A muted one-line note while the first page is on its way.
-pub(crate) fn loading_state(label: &'static str, theme: &Theme) -> impl IntoElement {
+pub(crate) fn loading_state(label: &'static str, cx: &gpui::App) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     h_flex()
         .py(px(spacing::SM))
         .gap(px(spacing::SM))
@@ -20,14 +22,15 @@ pub(crate) fn loading_state(label: &'static str, theme: &Theme) -> impl IntoElem
         .text_color(theme.text_muted)
         .child(crate::hull_spinner::hull_spinner(
             crate::theme::HULL_SPINNER_INLINE_SIZE,
-            theme,
             true,
+            cx,
         ))
         .child(label)
 }
 
 /// A muted, single-line empty state inside an existing list or section.
-pub(crate) fn empty_state_note(label: &'static str, theme: &Theme) -> gpui::Div {
+pub(crate) fn empty_state_note(label: &'static str, cx: &gpui::App) -> gpui::Div {
+    let theme = cx.hull_theme();
     div()
         .py(px(spacing::SM))
         .text_size(px(META_SIZE))
@@ -40,26 +43,27 @@ pub(crate) fn empty_state(
     icon: IconName,
     title: &'static str,
     body: &'static str,
-    theme: &Theme,
-) -> impl IntoElement {
-    empty_state_inner(Some(icon), title, body, theme)
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
+    empty_state_inner(Some(icon), title, body, cx)
 }
 
 /// A short title and one sentence for empty states that should not use an icon.
 pub(crate) fn empty_state_without_icon(
     title: &'static str,
     body: &'static str,
-    theme: &Theme,
-) -> impl IntoElement {
-    empty_state_inner(None, title, body, theme)
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
+    empty_state_inner(None, title, body, cx)
 }
 
 fn empty_state_inner(
     icon: Option<IconName>,
     title: &'static str,
     body: &'static str,
-    theme: &Theme,
-) -> impl IntoElement {
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     let title_element = div().font_weight(gpui::FontWeight::MEDIUM).child(title);
     let title_element = if icon.is_some() {
         title_element.mt(px(spacing::SM))
@@ -94,9 +98,9 @@ pub(crate) fn error_state(
     message: &'static str,
     retry_disabled: bool,
     on_retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    theme: &Theme,
+    cx: &gpui::App,
 ) -> impl IntoElement {
-    error_state_inner(id, message, retry_disabled, on_retry, theme, None)
+    error_state_inner(id, message, retry_disabled, on_retry, None, cx)
 }
 
 pub(crate) fn error_state_with_debug_selector(
@@ -104,16 +108,16 @@ pub(crate) fn error_state_with_debug_selector(
     message: &'static str,
     retry_disabled: bool,
     on_retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    theme: &Theme,
     debug_selector: &'static str,
+    cx: &gpui::App,
 ) -> impl IntoElement {
     error_state_inner(
         id,
         message,
         retry_disabled,
         on_retry,
-        theme,
         Some(debug_selector),
+        cx,
     )
 }
 
@@ -122,9 +126,10 @@ fn error_state_inner(
     message: &'static str,
     retry_disabled: bool,
     on_retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    theme: &Theme,
     debug_selector: Option<&'static str>,
+    cx: &gpui::App,
 ) -> impl IntoElement {
+    let theme = cx.hull_theme();
     let retry_id = id.into();
     let message_id = ElementId::NamedChild(std::sync::Arc::new(retry_id.clone()), "message".into());
     let retry_button = Button::new(retry_id)

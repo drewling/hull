@@ -1,12 +1,5 @@
 use super::*;
-use std::{
-    fs,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
-    },
-    time::Duration,
-};
+use std::{fs, sync::Arc, time::Duration};
 use tokio::time::{sleep, timeout};
 
 fn hook_transcript_text(messages: &[Message]) -> String {
@@ -41,24 +34,17 @@ async fn post_tool_use_failure_keeps_the_written_file_and_recorded_result() {
     );
 
     let project = ProjectId::new();
-    let calls = Arc::new(AtomicUsize::new(0));
-    let saw_tool_result = Arc::new(AtomicBool::new(false));
     let arguments = serde_json::json!({
         "path": "durable.txt",
         "content": "written before the hook failed",
         "expected_hash": null
     });
+    let provider = tool_then_done("project.write_file", arguments);
     let runtime = test_runtime_with_hooks_and_tools(
         root.path(),
         &project_root,
         &user_data_dir,
-        Arc::new(ConfigurableToolProvider {
-            calls: calls.clone(),
-            saw_tool_result: saw_tool_result.clone(),
-            tool_name: "project.write_file",
-            fragment: serde_json::to_string(&arguments).unwrap(),
-            arguments,
-        }),
+        provider.clone(),
         vec![ToolRegistration::project_file_write(
             project,
             project_root.clone(),
@@ -85,8 +71,8 @@ async fn post_tool_use_failure_keeps_the_written_file_and_recorded_result() {
         .await
         .unwrap();
 
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
-    assert!(saw_tool_result.load(Ordering::SeqCst));
+    assert_eq!(provider.request_count(), 2);
+    assert!(provider.requests(|requests| has_tool_result(&requests[1])));
     assert_eq!(
         fs::read_to_string(project_root.join("durable.txt")).unwrap(),
         "written before the hook failed"
@@ -119,16 +105,9 @@ async fn timed_out_prompt_hook_is_recorded_and_prevents_provider_dispatch() {
             }
         }),
     );
-    let requests = Arc::new(Mutex::new(Vec::new()));
-    let runtime = test_runtime_with_hooks(
-        root.path(),
-        &project_root,
-        &user_data_dir,
-        Arc::new(PromptCaptureProvider {
-            requests: requests.clone(),
-        }),
-    )
-    .await;
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("command accepted")]));
+    let runtime =
+        test_runtime_with_hooks(root.path(), &project_root, &user_data_dir, provider.clone()).await;
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
@@ -158,7 +137,7 @@ async fn timed_out_prompt_hook_is_recorded_and_prevents_provider_dispatch() {
         )
     );
     assert!(detail.contains("provider was not dispatched"));
-    assert!(requests.lock().unwrap().is_empty());
+    assert_eq!(provider.request_count(), 0);
     let transcript = runtime.load_transcript_history(run).await.unwrap();
     assert!(transcript.iter().any(|message| {
         message.content().iter().any(|block| {
@@ -202,19 +181,13 @@ async fn cancelling_pre_tool_use_hook_pairs_outer_call_with_cancelled_result() {
         "content": "cancel before dispatch",
         "expected_hash": null
     });
-    let provider_calls = Arc::new(AtomicUsize::new(0));
+    let provider = tool_then_done("project.write_file", arguments);
     let project = ProjectId::new();
     let runtime = test_runtime_with_hooks_and_tools(
         root.path(),
         &project_root,
         &user_data_dir,
-        Arc::new(ConfigurableToolProvider {
-            calls: provider_calls.clone(),
-            saw_tool_result: Arc::new(AtomicBool::new(false)),
-            tool_name: "project.write_file",
-            arguments: arguments.clone(),
-            fragment: serde_json::to_string(&arguments).unwrap(),
-        }),
+        provider.clone(),
         vec![ToolRegistration::project_file_write(
             project,
             project_root.clone(),
@@ -260,7 +233,7 @@ async fn cancelling_pre_tool_use_hook_pairs_outer_call_with_cancelled_result() {
         .unwrap();
     assert!(generation.await.unwrap().is_err());
 
-    assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(provider.request_count(), 1);
     assert!(!project_root.join("must-not-be-written.txt").exists());
     let transcript = runtime.load_transcript_history(run).await.unwrap();
     let cancelled_call = transcript
@@ -304,17 +277,12 @@ async fn stop_continuation_respects_the_terminal_unattended_turn_limit() {
             }
         }),
     );
-    let provider_calls = Arc::new(AtomicUsize::new(0));
-    let runtime = test_runtime_with_hooks(
-        root.path(),
-        &project_root,
-        &user_data_dir,
-        Arc::new(StopContinuationProvider {
-            calls: provider_calls.clone(),
-            saw_reason: Arc::new(AtomicBool::new(false)),
-        }),
-    )
-    .await;
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        text_turn("Initial answer"),
+        text_turn("Finished after the requested check"),
+    ]));
+    let runtime =
+        test_runtime_with_hooks(root.path(), &project_root, &user_data_dir, provider.clone()).await;
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
@@ -340,7 +308,7 @@ async fn stop_continuation_respects_the_terminal_unattended_turn_limit() {
         .await
         .unwrap();
 
-    assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(provider.request_count(), 1);
     let transcript = runtime.load_transcript_history(run).await.unwrap();
     assert!(hook_transcript_text(&transcript).contains("continuation was not admitted"));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
@@ -363,17 +331,12 @@ async fn stop_continuation_is_not_admitted_after_cancellation_during_the_hook() 
         &project_root,
         &serde_json::json!({"hooks":{"Stop":[{"hooks":[{"type":"command","command":command}]}]}}),
     );
-    let provider_calls = Arc::new(AtomicUsize::new(0));
-    let runtime = test_runtime_with_hooks(
-        root.path(),
-        &project_root,
-        &user_data_dir,
-        Arc::new(StopContinuationProvider {
-            calls: provider_calls.clone(),
-            saw_reason: Arc::new(AtomicBool::new(false)),
-        }),
-    )
-    .await;
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        text_turn("Initial answer"),
+        text_turn("Finished after the requested check"),
+    ]));
+    let runtime =
+        test_runtime_with_hooks(root.path(), &project_root, &user_data_dir, provider.clone()).await;
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
@@ -414,7 +377,7 @@ async fn stop_continuation_is_not_admitted_after_cancellation_during_the_hook() 
     let result = generation.await.unwrap();
 
     assert!(result.is_err());
-    assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(provider.request_count(), 1);
     assert_eq!(fs::read_to_string(marker).unwrap(), "started");
     let transcript = runtime.load_transcript_history(run).await.unwrap();
     assert!(transcript.iter().any(|message| {

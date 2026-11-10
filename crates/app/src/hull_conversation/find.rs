@@ -1,9 +1,8 @@
+use crate::theme::ActiveHullTheme as _;
 use std::ops::Range;
 
 use gpui::{Element, HighlightStyle, StyledText};
 use hull_runtime::HostConversationTurn;
-
-use crate::theme::Theme;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum ChatFindTarget {
@@ -100,8 +99,9 @@ pub(super) fn highlight_styles(
     active_match: Option<usize>,
     turn_index: usize,
     target: ChatFindTarget,
-    theme: &Theme,
+    cx: &gpui::App,
 ) -> Vec<(Range<usize>, HighlightStyle)> {
+    let theme = cx.hull_theme();
     matches
         .iter()
         .enumerate()

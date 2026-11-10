@@ -26,14 +26,7 @@ async fn runtime_disconnect_after_server_receipt_never_replays_and_allows_fresh_
     let artifacts = root.path().join("artifacts");
     let store = Store::open(&store_path).unwrap();
     let store_observer = store.clone();
-    let observation = Arc::new(Mutex::new(None));
-    let provider = Arc::new(McpProvider {
-        requests: AtomicUsize::new(0),
-        observation,
-        observed_schemas: Arc::new(Mutex::new(Vec::new())),
-        call_text: "stall".into(),
-        propose_call: true,
-    });
+    let provider = mcp_provider("stall");
     let (route, provider_registration, _) = route_and_provider(provider.clone());
     let runtime = Runtime::new_with_mcp_servers(
         store,
@@ -96,13 +89,7 @@ async fn runtime_disconnect_after_server_receipt_never_replays_and_allows_fresh_
     drop(store_observer);
 
     let reopened_store = Store::open(&store_path).unwrap();
-    let fresh_provider = Arc::new(McpProvider {
-        requests: AtomicUsize::new(0),
-        observation: Arc::new(Mutex::new(None)),
-        observed_schemas: Arc::new(Mutex::new(Vec::new())),
-        call_text: "no call".into(),
-        propose_call: false,
-    });
+    let fresh_provider = idle_mcp_provider();
     let (fresh_route, fresh_registration, _) = route_and_provider(fresh_provider.clone());
     let reopened = Runtime::new(
         reopened_store,
@@ -117,7 +104,7 @@ async fn runtime_disconnect_after_server_receipt_never_replays_and_allows_fresh_
         .await
         .expect("new work should start while the prior MCP outcome remains unknown");
     assert_eq!(
-        fresh_provider.requests.load(Ordering::SeqCst),
+        fresh_provider.request_count(),
         1,
         "fresh work should reach its provider"
     );
@@ -155,13 +142,7 @@ async fn runtime_cancel_after_mcp_receipt_cancels_the_run_without_replay() {
     let artifacts = root.path().join("artifacts");
     let store = Store::open(&store_path).unwrap();
     let store_observer = store.clone();
-    let provider = Arc::new(McpProvider {
-        requests: AtomicUsize::new(0),
-        observation: Arc::new(Mutex::new(None)),
-        observed_schemas: Arc::new(Mutex::new(Vec::new())),
-        call_text: "stall".into(),
-        propose_call: true,
-    });
+    let provider = mcp_provider("stall");
     let (route, provider_registration, _) = route_and_provider(provider.clone());
     let runtime = Runtime::new_with_mcp_servers(
         store,

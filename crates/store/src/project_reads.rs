@@ -14,29 +14,49 @@ impl Store {
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
             let cursor = current_cursor(&transaction)?;
-            let mut task_statement = transaction.prepare("SELECT id,title FROM tasks WHERE project_id=?1 ORDER BY id")?;
-            let task_rows = task_statement.query_map([project.to_string()], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+            let mut task_statement = transaction
+                .prepare("SELECT id,title FROM tasks WHERE project_id=?1 ORDER BY id")?;
+            let task_rows = task_statement.query_map([project.to_string()], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
             let mut tasks = Vec::new();
             for row in task_rows {
                 let (id, title) = row?;
                 let task_id = parse_id::<TaskId>(&id)?;
-                let mut queue_statement = transaction.prepare("SELECT id,owner,state,predecessor,successor FROM queue_items WHERE task_id=?1 ORDER BY rowid")?;
-                let rows = queue_statement.query_map([id], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,Option<String>>(3)?,row.get::<_,Option<String>>(4)?)))?;
+                let mut queue_statement = transaction.prepare(
+                    "SELECT id,owner,state FROM queue_items WHERE task_id=?1 ORDER BY rowid",
+                )?;
+                let rows = queue_statement.query_map([id], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                })?;
                 let mut queue_items = Vec::new();
                 for row in rows {
-                    let (id, owner, state, predecessor, successor) = row?;
+                    let (id, owner, state) = row?;
                     queue_items.push(QueueItemSnapshot {
-                        id: parse_id(&id)?, task: task_id, owner: parse_id(&owner)?, state,
-                        predecessor: predecessor.map(|value| parse_id(&value)).transpose()?,
-                        successor: successor.map(|value| parse_id(&value)).transpose()?,
+                        id: parse_id(&id)?,
+                        task: task_id,
+                        owner: parse_id(&owner)?,
+                        state,
                     });
                 }
                 drop(queue_statement);
-                tasks.push(TaskSnapshot { id: task_id, title, queue_items });
+                tasks.push(TaskSnapshot {
+                    id: task_id,
+                    title,
+                    queue_items,
+                });
             }
             drop(task_statement);
             transaction.commit()?;
-            Ok(SnapshotWithCursor { project, cursor, tasks })
+            Ok(SnapshotWithCursor {
+                project,
+                cursor,
+                tasks,
+            })
         })
     }
 

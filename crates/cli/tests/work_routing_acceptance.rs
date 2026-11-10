@@ -2,31 +2,23 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::Arc,
 };
 
-use futures_util::stream;
 use hull_cli::{self as cli, CliCommand, parse_args};
 use hull_core::{
     Actor, AnswerOrigin, ArtifactRef, AttemptId, CommandId, ContentBlock, ContentHash,
     DecisionResponsePayload, DecisionValue, Message, MessageId, ProjectId, ProjectRelativePath,
-    ProviderCallId, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId, Timestamp,
-    WakeId,
+    QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId, Timestamp, WakeId,
 };
-use hull_providers::{
-    Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
-    ProviderStream, Route, RouteId,
-};
+use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
     ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, WakeDispatchInput,
     WakeDispatchOutcome, WorkExecutionInputV1,
+    testing::{ScriptedProvider, text_turn, tool_turn},
 };
 use hull_store::{AnswerDecisionInput, CreateWorkInput, DecisionInboxFilter, Store};
 use tempfile::TempDir;
-use tokio_util::sync::CancellationToken;
 
 #[test]
 fn work_create_reports_when_the_app_holds_the_project_store() {
@@ -142,56 +134,18 @@ fn run_json_command(data_dir: &Path, args: &[&str]) -> (String, serde_json::Valu
     (stdout, json)
 }
 
-struct AskUserProvider(Arc<AtomicUsize>);
-
-impl Provider for AskUserProvider {
-    fn stream(
-        &self,
-        request: ProviderRequest,
-        _: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        let call = self.0.fetch_add(1, Ordering::SeqCst);
-        let has_ask_user = request
-            .tools()
-            .iter()
-            .any(|schema| schema.name == "project.ask_user");
-        Box::pin(async move {
-            assert!(
-                has_ask_user,
-                "Runtime must expose its built-in Ask User tool"
-            );
-            if call == 0 {
-                let provider_call_id = ProviderCallId::new("ask-user-generate-call").unwrap();
-                let arguments = serde_json::json!({
-                    "question": "Should the task continue?",
-                    "options": ["Continue", "Stop"]
-                });
-                let fragment = serde_json::to_string(&arguments).unwrap();
-                Ok(Box::pin(stream::iter([
-                    Ok(ProviderEvent::ToolCallStarted {
-                        index: 0,
-                        provider_call_id: provider_call_id.clone(),
-                        name: "project.ask_user".into(),
-                    }),
-                    Ok(ProviderEvent::ToolCallArgumentsDelta { index: 0, fragment }),
-                    Ok(ProviderEvent::ToolCallComplete {
-                        index: 0,
-                        provider_call_id,
-                        name: "project.ask_user".into(),
-                        arguments,
-                    }),
-                    Ok(ProviderEvent::Completed),
-                ])) as ProviderStream)
-            } else {
-                Ok(Box::pin(stream::iter([
-                    Ok(ProviderEvent::TextDelta(
-                        "Continued after the user answered.".into(),
-                    )),
-                    Ok(ProviderEvent::Completed),
-                ])) as ProviderStream)
-            }
-        })
-    }
+fn ask_user_provider() -> Arc<ScriptedProvider> {
+    Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "ask-user-generate-call",
+            "project.ask_user",
+            serde_json::json!({
+                "question": "Should the task continue?",
+                "options": ["Continue", "Stop"]
+            }),
+        ),
+        text_turn("Continued after the user answered."),
+    ]))
 }
 
 fn artifact(project: ProjectId, relative: &str, bytes: &[u8]) -> ArtifactRef {

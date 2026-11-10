@@ -273,6 +273,7 @@ async fn todo_store_calls_share_bounded_workers_and_drain_after_cancellation() {
 
 type ObservedRequests = Arc<Mutex<Vec<Vec<(Role, Vec<String>)>>>>;
 
+// Bespoke: derives its tool calls from the todo list and blocks one call until the run is cancelled.
 struct TodoToolProvider {
     calls: AtomicUsize,
     observed_outcomes: Arc<std::sync::Mutex<Vec<ToolOutcome>>>,

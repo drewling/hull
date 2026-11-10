@@ -99,9 +99,9 @@ pub(crate) use run_state::{
 };
 pub(crate) use work_validation::{
     increment_work_revision, insert_work_evidence, load_work_artifacts, parse_queue_item_state,
-    task_event_scope, validate_evidence_obligation, validate_handoff_target_membership,
-    validate_scope_parents, validate_seat_membership, validate_unblocked_pending_obligation,
-    validate_work_not_cancelled, validate_work_revision, work_scope,
+    validate_evidence_obligation, validate_scope_parents, validate_seat_membership,
+    validate_unblocked_pending_obligation, validate_work_not_cancelled, validate_work_revision,
+    work_scope,
 };
 // Stable read DTOs for the project mission and slice tree.
 pub use project_tree::{ProjectMission, ProjectMissionSnapshot, ProjectSlice};
@@ -110,7 +110,7 @@ pub use project_work::{
     CreateMissionInput, CreateSliceInput, CreateWorkInput, PodRecord, ProjectListItem,
     ProjectListPage, ProjectListSnapshot, ProjectRecord, ProjectRoster, ProjectSeatCursor,
     ProjectSeatPage, QueueItemState, SeatRecord, WorkAcceptanceRecord, WorkCancellationRecord,
-    WorkEvidenceRecord, WorkHandoffRecord, WorkObligationRecord, WorkOutcomeRecord, WorkSnapshot,
+    WorkEvidenceRecord, WorkObligationRecord, WorkOutcomeRecord, WorkSnapshot,
 };
 pub use routine::{
     AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, CreateRoutineInput,
@@ -140,14 +140,12 @@ pub use work_outcome::{MAX_WORK_OUTCOME_BYTES, MAX_WORK_OUTCOME_EVIDENCE_REFS};
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 70;
+pub const CURRENT_SCHEMA_VERSION: i64 = 71;
 /// SQLite `application_id` stamped on every Hull database ("HULL" in ASCII).
 const HULL_APPLICATION_ID: i64 = 0x4855_4C4C;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
-
-type HandoffQueueRow = (String, String, String, Option<String>, Option<String>);
 
 #[derive(Debug, Error)]
 pub enum StoreError {
@@ -187,10 +185,6 @@ pub enum StoreError {
     InvalidProjectName,
     #[error("project root must be an absolute UTF-8 path")]
     InvalidProjectRoot,
-    #[error("handoff context is invalid or exceeds its limits")]
-    InvalidHandoffContext,
-    #[error("selected handoff evidence is not attached to the source obligation")]
-    InvalidHandoffEvidence,
     #[error("portable project definition conflicts with the local project or existing IDs")]
     ProjectDefinitionConflict,
     #[error("portable source reference changed since it was read")]
@@ -277,12 +271,6 @@ pub enum StoreError {
     StaleFence,
     #[error("seat already has an active owner")]
     OwnerBusy,
-    #[error("handoff source and successor must differ")]
-    SelfHandoff,
-    #[error("handoff must transfer to a different seat")]
-    SameOwnerHandoff,
-    #[error("close reason and successor do not agree")]
-    InvalidCloseSuccessor,
     #[error("snapshot or event query exceeded the configured limit")]
     LimitExceeded,
     #[error("due-wake cursor does not belong to the requested project")]
@@ -421,8 +409,6 @@ pub struct QueueItemSnapshot {
     pub task: TaskId,
     pub owner: SeatId,
     pub state: String,
-    pub predecessor: Option<QueueItemId>,
-    pub successor: Option<QueueItemId>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

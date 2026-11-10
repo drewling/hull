@@ -120,7 +120,7 @@ pub(super) async fn run_bounded_process_with_output(
         let Some(process_group) = child.id() else {
             return ToolOutcome::Error {
                 code: "outcome_unknown".into(),
-                message: "process started without a recoverable process identity".into(),
+                message: "process started without a recoverable process identity; outcome unknown; it may have partly run. Inspect state before retrying.".into(),
             };
         };
         let Some(mut stdin) = child.stdin.take() else {
@@ -128,7 +128,7 @@ pub(super) async fn run_bounded_process_with_output(
             let _ = child.wait().await;
             return ToolOutcome::Error {
                 code: "outcome_unknown".into(),
-                message: "process stdin could not be established".into(),
+                message: "process stdin could not be established; outcome unknown; it may have partly run. Inspect state before retrying.".into(),
             };
         };
         let stdout = child.stdout.take();
@@ -138,7 +138,7 @@ pub(super) async fn run_bounded_process_with_output(
             let _ = child.wait().await;
             return ToolOutcome::Error {
                 code: "outcome_unknown".into(),
-                message: "process stdout could not be established".into(),
+                message: "process stdout could not be established; outcome unknown; it may have partly run. Inspect state before retrying.".into(),
             };
         };
         let Some(stderr) = stderr else {
@@ -146,7 +146,7 @@ pub(super) async fn run_bounded_process_with_output(
             let _ = child.wait().await;
             return ToolOutcome::Error {
                 code: "outcome_unknown".into(),
-                message: "process stderr could not be established".into(),
+                message: "process stderr could not be established; outcome unknown; it may have partly run. Inspect state before retrying.".into(),
             };
         };
         let mut stdin_task = tokio::spawn(async move {
@@ -245,8 +245,8 @@ pub(super) async fn run_bounded_process_with_output(
                     stdout_task.abort();
                     stderr_task.abort();
                     return ToolOutcome::Error {
- code: "outcome_unknown".into(),
- message: "process descendants did not quiesce before the deadline; reconciliation is required".into(),
+                        code: "outcome_unknown".into(),
+                            message: "process descendants did not quiesce before the deadline; outcome unknown; it may have partly run. Inspect state before retrying.".into(),
                     };
                 }
                 tokio::select! {
@@ -281,9 +281,9 @@ pub(super) async fn run_bounded_process_with_output(
             return ToolOutcome::Error {
                 code: "outcome_unknown".into(),
                 message: if cancellation.is_cancelled() {
-                    "process pipe drain was cancelled; reconciliation is required".into()
+                    "process pipe drain was cancelled; outcome unknown; it may have partly run. Inspect state before retrying.".into()
                 } else {
-                    "process pipe drain exceeded the deadline; reconciliation is required".into()
+                    "process pipe drain exceeded the deadline; outcome unknown; it may have partly run. Inspect state before retrying.".into()
                 },
             };
         };
@@ -330,7 +330,7 @@ pub(super) async fn run_bounded_process_with_output(
             }
             None => ToolOutcome::Error {
                 code: "outcome_unknown".into(),
-                message: "process exit status is unavailable; reconciliation is required".into(),
+                message: "process exit status is unavailable; outcome unknown; it may have partly run. Inspect state before retrying.".into(),
             },
         }
     }

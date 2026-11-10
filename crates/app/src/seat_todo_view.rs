@@ -1,5 +1,6 @@
 //! Compact presentation of the persisted plan shared by a seat and its project lead.
 
+use crate::theme::ActiveHullTheme as _;
 use gpui::{
     Context, MouseButton, Render, ScrollHandle, StatefulInteractiveElement, Task, Window, div,
     prelude::*, px,
@@ -15,7 +16,7 @@ use crate::{
     seat_view::SeatViewTarget,
     theme::{
         BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE,
-        TODO_PLAN_ITEM_ROW_HEIGHT, TODO_PLAN_SCROLL_MAX_HEIGHT, Theme, spacing,
+        TODO_PLAN_ITEM_ROW_HEIGHT, TODO_PLAN_SCROLL_MAX_HEIGHT, spacing,
     },
 };
 
@@ -30,7 +31,6 @@ pub(crate) struct SeatTodoView {
     has_completed_initial_load: bool,
     initial_expansion_override: Option<bool>,
     plan_scroll: ScrollHandle,
-    theme: Theme,
     load_task: Option<Task<()>>,
     load_generation: u64,
     cue_measure_scheduled: bool,
@@ -42,7 +42,6 @@ impl SeatTodoView {
         data: RuntimeProjectData,
         target: SeatViewTarget,
         attention: SeatAttention,
-        theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut view = Self {
@@ -53,7 +52,6 @@ impl SeatTodoView {
             has_completed_initial_load: false,
             initial_expansion_override: None,
             plan_scroll: ScrollHandle::new(),
-            theme: *theme,
             load_task: None,
             load_generation: 0,
             cue_measure_scheduled: false,
@@ -87,11 +85,6 @@ impl SeatTodoView {
         self.plan_scroll = ScrollHandle::new();
         self.cue_measure_scheduled = false;
         self.load(cx);
-    }
-
-    pub(crate) fn set_theme(&mut self, theme: &Theme, cx: &mut Context<Self>) {
-        self.theme = *theme;
-        cx.notify();
     }
 
     pub(crate) fn apply_projection(
@@ -163,9 +156,9 @@ impl SeatTodoView {
             }
         };
         let summary_color = match error {
-            Some(_) => self.theme.status_error,
-            None if waiting => self.theme.status_waiting,
-            None => self.theme.text_muted,
+            Some(_) => cx.hull_theme().status_error,
+            None if waiting => cx.hull_theme().status_waiting,
+            None => cx.hull_theme().text_muted,
         };
         let refresh = matches!(&self.state, TodoPlanLoadState::Failed(_))
             .then(|| self.render_plan_refresh(cx));
@@ -186,7 +179,7 @@ impl SeatTodoView {
         cx: &mut Context<Self>,
     ) -> Button {
         let expanded = self.expanded;
-        let theme = self.theme;
+        let theme = cx.hull_theme();
         Button::new("toggle-seat-todo-plan")
             .flex_1()
             .min_w_0()
@@ -237,8 +230,8 @@ impl SeatTodoView {
                             .children(matches!(self.state, TodoPlanLoadState::Loading).then(|| {
                                 crate::hull_spinner::hull_spinner(
                                     crate::theme::HULL_SPINNER_INLINE_SIZE,
-                                    &theme,
                                     true,
+                                    cx,
                                 )
                             }))
                             .child(summary),
@@ -257,7 +250,7 @@ impl SeatTodoView {
     }
 
     fn render_plan_refresh(&mut self, cx: &mut Context<Self>) -> Button {
-        let theme = self.theme;
+        let theme = cx.hull_theme();
         let label = if matches!(&self.state, TodoPlanLoadState::Failed(_)) {
             "Retry loading saved steps"
         } else {
@@ -290,17 +283,17 @@ impl SeatTodoView {
                 TodoPlanLoadState::Loading => div()
                     .py(px(spacing::XS))
                     .text_size(px(META_SIZE))
-                    .text_color(self.theme.text_muted)
+                    .text_color(cx.hull_theme().text_muted)
                     .child("Reading the saved plan")
                     .into_any_element(),
                 TodoPlanLoadState::Failed(error) => div()
                     .w_full()
                     .rounded(px(crate::theme::CONTROL_RADIUS))
-                    .bg(self.theme.raised)
+                    .bg(cx.hull_theme().raised)
                     .px(px(spacing::SM))
                     .py(px(spacing::XS))
                     .text_size(px(META_SIZE))
-                    .text_color(self.theme.status_error)
+                    .text_color(cx.hull_theme().status_error)
                     .child(match error {
                         ProjectLoadError::Busy => "Hull is busy. Try again shortly.",
                         ProjectLoadError::Runtime(_) | ProjectLoadError::TaskFailed(_) => {
@@ -344,11 +337,7 @@ impl SeatTodoView {
                             cx.on_next_frame(window, |_, _, cx| cx.notify());
                         }),
                     )
-                    .child(render_plan(
-                        plan,
-                        &self.theme,
-                        seat_needs_restart(self.attention),
-                    ))
+                    .child(render_plan(plan, seat_needs_restart(self.attention), cx))
                     .into_any_element(),
             })
             .when(has_more_steps, |content| {
@@ -356,7 +345,7 @@ impl SeatTodoView {
                     div()
                         .pt(px(spacing::XS))
                         .text_size(px(META_SIZE))
-                        .text_color(self.theme.text_muted)
+                        .text_color(cx.hull_theme().text_muted)
                         .child("More steps below"),
                 )
             })
@@ -399,10 +388,10 @@ impl Render for SeatTodoView {
     }
 }
 
-fn render_plan(plan: &TodoPlan, theme: &Theme, needs_restart: bool) -> impl IntoElement {
+fn render_plan(plan: &TodoPlan, needs_restart: bool, cx: &gpui::App) -> impl IntoElement + use<> {
     let mut content = div().w_full().flex().flex_col().gap(px(spacing::XXS));
     for item in &plan.items {
-        content = content.child(todo_item_row(item, theme, needs_restart));
+        content = content.child(todo_item_row(item, needs_restart, cx));
     }
     content
 }
@@ -478,7 +467,8 @@ fn selected_plan_step(plan: &TodoPlan) -> Option<&TodoItem> {
         })
 }
 
-fn todo_item_row(item: &TodoItem, theme: &Theme, needs_restart: bool) -> impl IntoElement {
+fn todo_item_row(item: &TodoItem, needs_restart: bool, cx: &gpui::App) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     let recovery_wait = is_seat_recovery_wait(item, needs_restart);
     let (title, reason) = plan_item_copy(item, needs_restart);
     let (icon, color) = if item.blocked_reason.is_some() {

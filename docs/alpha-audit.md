@@ -223,8 +223,8 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-08 Work: one tasks table**, high, rewrite, L
 - Merges: STORE-07, ARCH-04.
-- Evidence: work is spread over `tasks`, `queue_items` (a linked list with DEFERRABLE FKs), `work_intents`, `work_execution_inputs`, `work_evidence`, `work_outcomes`, `work_acceptances`, `work_cancellations` and `away_interval_blockers`, with about 11 events and about 20 errors, including "task does not have a W2a work intent". It totals about 2.4K to 6.8K LOC. `handoff_with_context` is production code (`lib.rs:700`, `tools/handoff.rs:104`).
-- How: one tasks table (section 2). Handoff is one transaction that closes the row, inserts the successor, and appends the handoff context as a pending message for the new seat. Edit GOAL.md item 19 ("task rows" instead of queues) in the same PR if it names the mechanism. Target about 1.5-2K LOC.
+- Evidence: work is spread over `tasks`, `queue_items` (with DEFERRABLE FKs), `work_intents`, `work_execution_inputs`, `work_evidence`, `work_outcomes`, `work_acceptances`, `work_cancellations` and `away_interval_blockers`, with about 11 events and about 20 errors, including "task does not have a W2a work intent". Delegation and handoff are already plain `send_message` (`project.handoff_work` and `project.delegate_work` are gone), so no queue successor, handoff context or handed-off state remains.
+- How: one tasks table (section 2): a task is what a seat tracks for itself, with no delegation or handoff transaction. Edit GOAL.md item 19 ("task rows" instead of queues) in the same PR if it names the mechanism. Target about 1.5-2K LOC.
 - Depends on: P2-07.
 
 **P2-09 Decisions: one mutable row per question**, high, rewrite, L
@@ -241,7 +241,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-11 Routines and the scheduler: one flat table and one loop owned by the runtime**, high, simplify, L
 - Merges: RT-25, STORE-12, STORE-13, ARCH-07, ARCH-18.
-- Evidence: runtime has `routines.rs` (771), `routine_scheduler.rs` (407), `routine_scheduler_task.rs` (292), `tools/routine.rs` (791) and `wake_runtime.rs` (656), about 2.9K. Store routines are about 3K, with 11 occurrence dispositions and 3 `json_extract` indexes. `wake_intents` has attempts, backoff and `attempts_exhausted`, with continuation_context carrying handoff and answer context. There are three loops: app `wake_consumer.rs` (5s poll, plus 792 test LOC), `cli/pipe.rs:332-356` (its own 30s retry), and the SchedulerClock task. `lib.rs:191` publicly exports the backoff policy.
+- Evidence: runtime has `routines.rs` (771), `routine_scheduler.rs` (407), `routine_scheduler_task.rs` (292), `tools/routine.rs` (791) and `wake_runtime.rs` (656), about 2.9K. Store routines are about 3K, with 11 occurrence dispositions and 3 `json_extract` indexes. `wake_intents` has attempts, backoff and `attempts_exhausted`, with continuation_context carrying answer context. There are three loops: app `wake_consumer.rs` (5s poll, plus 792 test LOC), `cli/pipe.rs:332-356` (its own 30s retry), and the SchedulerClock task. `lib.rs:191` publicly exports the backoff policy.
 - How: use `routines(id, project_id, seat_id, prompt, schedule, tz, paused, next_due_at, last_run_id, deleted_at)` plus `runs.routine_id`. One runtime scheduler started by `Runtime::start` on the handle it is given, driven by Notify plus `sleep_until`. On each tick, in one transaction: create a task for each due routine (missed occurrences collapse into one run), advance `next_due_at`, dispatch tasks whose `wake_at` has passed, and compute "due" seats with one query. Wake context becomes `pending_messages`. Keep the DST rules. Delete `wake_intents`, `occurrence_*`, `wake_consumer.rs`, the CLI loop, the public backoff API and SchedulerClock. About 900 LOC runtime and about 500 store.
 - Depends on: P2-08, P2-13.
 
@@ -361,18 +361,12 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: store `peer: Peer<RoleClient>` for calls and keep the Mutex only for close. Snapshot the catalog revision under the RwLock so StaleCatalog still holds. Key on `{ project, server, config_revision }`. Use one `interrupted()` check before and after the broker. Add a small ClientHandler that sets a dirty flag on list_changed, and map images to a placeholder. Write one `connect_mcp_servers` that returns `McpSetupError{server, cause}` and logs close errors. Net about -150 LOC.
 - Depends on: none.
 
-**P2-35 OpenAI-compatible Chat Completions adapter**, high, fix, M
-- Merges: PRV-10, ARCH-11.
-- Evidence: only Anthropic Messages and OpenAI Responses adapters exist, and nothing in the repo calls `chat/completions`. OpenRouter is accepted only through Responses (`route_config.rs:207-224`). GOAL.md:28 asks for a provider set like jcode's.
-- How: add one `adapters/chat_completions.rs` (about 450-600 LOC) that reuses `shared.rs`, with a configurable base_url and key reference. Ship Ollama, LM Studio, OpenRouter, Groq, DeepSeek, Together and Gemini-OpenAI as config presets.
-- Depends on: none.
-
 #### 2c. Tests
 
-**P2-36 One scripted fake provider**, high, rewrite, M
+**P2-36 One scripted fake provider (part b)**, high, rewrite, S
 - Merges: TC-11.
-- Evidence: there are 51 `impl .*Provider for`, and only three of them are real. Examples: `runtime/src/tests.rs` 6 and `route_fallback.rs` 5, with app fakes such as ParallelSeatProvider, AppToolFlowProvider and BlockingSeatProvider. There is no test-support feature.
-- How: `hull_providers::testing::ScriptedProvider` (turns, recorded requests, an optional Notify gate) behind `test-support`, re-exported as `hull_runtime::testing`. Migrate file by file and keep bespoke fakes only where needed. About -2K LOC.
+- Evidence: `hull_runtime::testing::ScriptedProvider` exists and the runtime's simple fakes use it. Runtime keeps nine bespoke fakes that need request-dependent behaviour (token counts, edits built from earlier tool results, a stream that never ends). The app still has its own fakes, such as ParallelSeatProvider, AppToolFlowProvider and BlockingSeatProvider.
+- How: move the app fakes to ScriptedProvider and keep bespoke ones only where it cannot express them. About -1K LOC.
 - Depends on: none.
 
 **P2-37 Deterministic tests instead of wall-clock polling**, medium, rewrite, L
@@ -395,29 +389,23 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 #### 2d. App architecture
 
-**P2-40 Theme as a gpui Global**, high, rewrite, L
-- Merges: APP-09.
-- Evidence: 262 `theme: &Theme` parameters. `set_theme` exists on SeatView, TranscriptView and SeatTodoView. `Theme::for_appearance` is rebuilt in `about.rs`, `transcript.rs`, `shortcuts_view.rs` and per frame. There are zero `cx.theme()` uses.
-- How: `impl Global for Theme`, set in main and from an appearance and contrast handler that calls `apply_to_kit` only there. Add an `ActiveHullTheme` trait and replace the parameters mechanically. About -600 LOC.
-- Depends on: none.
-
 **P2-41 render() reads only**, high, fix, M
 - Merges: APP-08.
-- Evidence: `render.rs:63-73` sets the window title, rebuilds the theme and calls `apply_to_kit` every frame. `theme.rs:173-185` has an AppliedKitTheme guard against an infinite re-render. `render.rs:674-760` bumps `seat_view_epoch` and creates SeatView inside render.
-- How: create or replace SeatView in `select_seat`, set the title on destination change, and apply the theme in the appearance handler. Delete `seat_view_theme_key`, `seat_view_dto` and the epoch. Add a review-checklist rule: no `cx.new` or `set_global` inside render.
-- Depends on: P2-40.
+- Evidence: `render.rs:63-68` sets the window title in render. `render.rs` bumps `seat_view_epoch` and creates SeatView inside render.
+- How: create or replace SeatView in `select_seat` and set the title on destination change. Delete `seat_view_dto` and the epoch. Add a review-checklist rule: no `cx.new` or `set_global` inside render.
+- Depends on: none.
 
 **P2-42 Composer as an Entity**, medium, rewrite, M
 - Merges: APP-14.
 - Evidence: ComposerPillProps has about 40 fields and 19 `Rc<dyn Fn>` handlers (`composer_pill.rs:204-268`, a 1,719-line file). Three parents wire it separately (`new_work.rs:737`, `seat_view/presentation.rs:299`, `hull_conversation/composer.rs:49`).
 - How: an Entity that owns its TextareaState, model chip and voice, and emits `ComposerEvent::{Send, Stop, ModelChanged, OpenProviderSettings}`. About 700 LOC in total.
-- Depends on: P2-40.
+- Depends on: none.
 
 **P2-43 Shell becomes a thin Workspace with one Entity per destination, organised by feature**, high, split, XL
 - Merges: APP-01, APP-23, ARCH-24.
 - Evidence: AppShell (`shell.rs:176-265`) has about 86 fields, 10 tasks, 5 epochs and a `struct_excessive_bools` allow. The shell module is 15,782 LOC. Project home spans 4 files (about 3.2K LOC), and so does the Inbox (about 6K). 23 files are over 800 lines and 52 over 500.
 - How, one PR each with tests moved: (1) Sidebar entity, (2) ProjectHomeView, (3) AwayView, (4) CommandPalette, (5) `active: Destination`, holding one Entity per destination. Use one folder per surface (`inbox/{model,view,detail}.rs`) with production files at 600 lines or fewer. Remove each allow when its function is split. The target shell is 2K LOC or less.
-- Depends on: P2-40, P2-41.
+- Depends on: P2-41.
 
 **P2-44 Keyboard handling on GPUI actions and key contexts**, high, rewrite, L
 - Merges: APP-10, UX-14, UX-15.
@@ -435,7 +423,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: APP-13, UX-16, UX-M1.
 - Evidence: the pinned 0.8.0 ships sidebar, command, list, setting, title_bar, spinner, empty, skeleton, notification, tab, dialog, virtual_list, diff, questionnaire, message_scroller and speech. Hull uses only input, button, tooltip, menu, scroll, switch, kbd and text. It hand-builds the sidebar (about 2K LOC), the palette (about 2.4K), `hull_spinner`, empty and loading states (duplicated at `shell/widgets.rs:597`), tabs (4 renderers), the title bar, focus_trap and list_nav. `components/` is only 362 LOC. There are 138 raw `px(<digit>)`.
 - How: adopt one module at a time, verified with capture and score, in order of least risk: Spinner, Empty/Skeleton, TitleBar, List+ListDelegate for palette results, setting::Settings, tab, dialog and notification, message_scroller, then try SidebarMenu. Add `page_header` and `row` to components. Each kept hand-roll gets a `ponytail:` comment naming the gap. Add a check that bans `px(<digit>` outside `theme.rs` and components. Record a keep or adopt verdict per module in architecture.md. Roughly -3K LOC.
-- Depends on: P2-40.
+- Depends on: none.
 
 **P2-47 View code out of the data layer**, high, split, M
 - Merges: APP-05, UX-20.
@@ -648,7 +636,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - [ ] Inbox answer routes back. Away mode answers, logs its reasoning and shows the briefing.
 - [ ] A routine wakes a dormant seat, and the result lands in the inbox or briefing (P2-11).
 - [ ] Per-seat and per-mission cost and cache hit rate are visible for the default models (P2-21).
-- [ ] Fallback works across at least two vendors plus one OpenAI-compatible route (P2-35).
 - [ ] `hull -p` pipe mode works headless. Voice dictation works with the `voice` feature on (P2-32).
 - [ ] The manual pre-release `smoke.sh` passes against a real model (P4-03).
 

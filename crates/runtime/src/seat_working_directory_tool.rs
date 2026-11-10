@@ -138,8 +138,8 @@ fn store_error(store_error: &RuntimeError) -> ToolOutcome {
             "not authorized to update this working directory",
         ),
         _ => ToolOutcome::Error {
- code: "outcome_unknown".into(),
- message: "working-directory update may have completed; inspect the current CWD before retrying"
+            code: "outcome_unknown".into(),
+                message: "working-directory update may have completed; inspect the current CWD before retrying"
                 .into(),
         },
     }

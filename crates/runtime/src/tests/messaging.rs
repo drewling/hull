@@ -1,6 +1,7 @@
 use super::*;
 
-/// Scripts two seats: Alpha messages Bravo, Bravo replies, and Alpha's next turn sees the reply.
+/// Bespoke: two seats interleave their turns, so it answers by request content, not call order.
+/// Alpha messages Bravo, Bravo replies, and Alpha's next turn sees the reply.
 struct MessagingProvider {
     user_texts: Mutex<Vec<String>>,
     reply_seen: tokio::sync::mpsc::UnboundedSender<()>,

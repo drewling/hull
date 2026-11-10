@@ -198,8 +198,9 @@ pub(in crate::routines_view) fn render_last_run(
     compact: bool,
     queued: bool,
     one_off: bool,
-    theme: &Theme,
-) -> impl IntoElement {
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     let failed = !queued
         && last_run.is_some_and(|run| run.state == hull_runtime::RoutineLastRunState::Failed);
     let run_label = if queued {

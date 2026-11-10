@@ -1,5 +1,6 @@
 use super::*;
 use crate::components::page_title;
+use crate::theme::ActiveHullTheme as _;
 use gpui_component::IconName;
 
 pub(crate) fn option_button_label(option_label: &str, payload: &DecisionResponsePayload) -> String {
@@ -17,11 +18,8 @@ pub(crate) fn option_button_label(option_label: &str, payload: &DecisionResponse
 }
 
 impl DecisionsView {
-    fn render_snooze_toast(
-        &mut self,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::Stateful<gpui::Div>> {
+    fn render_snooze_toast(&mut self, cx: &mut Context<Self>) -> Option<gpui::Stateful<gpui::Div>> {
+        let theme = cx.hull_theme();
         let toast_text = self.notices.toast.as_ref()?.text.clone();
         let mut toast_view = div()
             .id("inbox-toast")
@@ -83,7 +81,8 @@ impl DecisionsView {
             )
     }
 
-    fn render_tabs(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_tabs(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = cx.hull_theme();
         let mut tabs = div()
             .h(px(LIST_ROW_HEIGHT + spacing::XS))
             .pt(px(spacing::XS))
@@ -208,10 +207,7 @@ impl Render for DecisionsView {
             self.editor
                 .update(cx, |editor, cx| editor.set_value(draft, window, cx));
         }
-        let theme = Theme::for_appearance(
-            crate::theme::effective_appearance(window.appearance()),
-            false,
-        );
+        let theme = cx.hull_theme();
         let detail_visible = self.inbox_detail_is_visible(window);
         if self.detail_visible && !detail_visible {
             self.invalidate_review_link_activation();
@@ -219,9 +215,9 @@ impl Render for DecisionsView {
         self.detail_visible = detail_visible;
         self.schedule_pending_row_focus(window, cx);
         self.focus_confirmation_if_pending(window, cx);
-        let tabs = self.render_tabs(&theme, cx);
-        let list = self.render_list(window, &theme, cx);
-        let detail = self.render_detail(window, &theme, cx);
+        let tabs = self.render_tabs(cx);
+        let list = self.render_list(window, cx);
+        let detail = self.render_detail(window, cx);
         let narrow = window.bounds().size.width < px(INBOX_DETAIL_BREAKPOINT);
         let content = if narrow && self.detail_open {
             div()
@@ -259,10 +255,10 @@ impl Render for DecisionsView {
             .child(Self::render_header(cx))
             .child(tabs)
             .when_some(self.state.answer_confirmation.as_ref(), |root, message| {
-                root.child(render_answer_confirmation(message, &theme))
+                root.child(render_answer_confirmation(message, cx))
             })
             .child(content);
-        if let Some(toast_view) = self.render_snooze_toast(&theme, cx) {
+        if let Some(toast_view) = self.render_snooze_toast(cx) {
             root = root.child(toast_view);
         }
         root.key_context("Inbox")
@@ -275,7 +271,8 @@ impl Render for DecisionsView {
     }
 }
 
-fn render_answer_confirmation(message: &str, theme: &Theme) -> impl IntoElement {
+fn render_answer_confirmation(message: &str, cx: &gpui::App) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     div()
         .id("inbox-accepted-confirmation")
         .role(gpui::Role::Status)

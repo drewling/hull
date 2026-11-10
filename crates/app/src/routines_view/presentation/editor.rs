@@ -5,9 +5,9 @@ use super::*;
 impl RoutinesView {
     pub(in crate::routines_view) fn render_editor(
         &self,
-        theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
+        let theme = cx.hull_theme();
         if !self.editor_open {
             return div().into_any_element();
         }
@@ -54,7 +54,7 @@ impl RoutinesView {
                                 "New routine"
                             }),
                     )
-                    .child(self.render_editor_fields(target_name, theme, cx))
+                    .child(self.render_editor_fields(target_name, cx))
                     .when_some(self.editor_error, |panel, error| {
                         panel.child(
                             div()
@@ -70,9 +70,9 @@ impl RoutinesView {
 
     pub(in crate::routines_view) fn render_delete_confirmation(
         &self,
-        theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
+        let theme = cx.hull_theme();
         let Some(routine) = self.confirm_delete.as_ref() else {
             return div().into_any_element();
         };
@@ -143,9 +143,9 @@ impl RoutinesView {
     pub(in crate::routines_view) fn render_editor_fields(
         &self,
         target_name: &str,
-        theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
+        let theme = cx.hull_theme();
         div()
             .flex()
             .flex_col()
@@ -167,7 +167,7 @@ impl RoutinesView {
                     )
                     .child(Textarea::new(&self.instruction_input).w_full().h(px(96.)))
             })
-            .child(self.render_editor_schedule(theme, cx))
+            .child(self.render_editor_schedule(cx))
             .child(
                 h_flex()
                     .items_center()
@@ -191,9 +191,9 @@ impl RoutinesView {
 
     pub(in crate::routines_view) fn render_editor_schedule(
         &self,
-        theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
+        let theme = cx.hull_theme();
         let recurrence = self.editing.as_ref().map(|item| &item.recurrence);
         let frequency_changed = self.frequency_change == super::FrequencyChange::UserSelected;
         let frequency_label = editor_frequency_label(self.weekly, frequency_changed, recurrence);

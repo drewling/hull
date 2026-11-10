@@ -78,15 +78,12 @@ fn validate_declaration(
         declaration.task,
         declaration.expected_work_revision,
     )?;
-    let (run_project, handed_off) = validate_run_attempt_owner(
+    let run_project = validate_run_attempt_owner(
         transaction,
         declaration.run,
         declaration.attempt,
         declaration.owner,
     )?;
-    if handed_off {
-        return Err(StoreError::WrongOwner);
-    }
     if project != run_project {
         return Err(StoreError::ProjectNotFound);
     }

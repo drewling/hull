@@ -5,7 +5,7 @@ use hull_runtime::{Runtime, ShutdownMode, Store};
 #[gpui::test]
 fn rejected_run_retry_preserves_exact_request_and_unanswered_draft(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
-    cx.update(gpui_kit::init);
+    cx.update(crate::theme::init_test_app);
     cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
     let root = tempfile::tempdir().unwrap();
     let runtime = Runtime::new(

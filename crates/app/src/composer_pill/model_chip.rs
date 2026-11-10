@@ -1,4 +1,5 @@
 //! Anchored model picker using the same cached-menu lifecycle as the workspace switcher.
+use crate::theme::ActiveHullTheme as _;
 use gpui::{Anchor, AnyElement, Focusable, Window, div, prelude::*, px};
 use gpui_component::{
     Icon, IconName, Sizable,
@@ -11,7 +12,7 @@ use super::{
     CHIP_LABEL_MAX_CHARS, CHIP_LABEL_MAX_WIDTH, CHIP_MAX_WIDTH, ComposerPill, ModelChipState,
     ModelFocusTarget, UnavailablePickerPolicy, model_menu,
 };
-use crate::theme::{CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE, Theme, spacing};
+use crate::theme::{CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE, spacing};
 
 const CHIP_STABLE_WIDTH: f32 = CHIP_LABEL_MAX_WIDTH + ICON_SIZE_SM + spacing::ICON_GAP * 2.0;
 
@@ -20,8 +21,9 @@ fn model_trigger(
     label: &str,
     stable_width: bool,
     quiet: bool,
-    theme: &Theme,
+    cx: &gpui::App,
 ) -> Button {
+    let theme = cx.hull_theme();
     Button::new(id.clone())
         .accessibility_id(id)
         .debug_selector(|| "model-menu-trigger-button".to_owned())
@@ -58,8 +60,9 @@ fn inactive_model_chip(
     state: ModelChipState,
     stable_width: bool,
     quiet: bool,
-    theme: &Theme,
+    cx: &gpui::App,
 ) -> AnyElement {
+    let theme = cx.hull_theme();
     let unavailable = state == ModelChipState::Unavailable && !quiet;
     let color = if unavailable {
         theme.status_waiting
@@ -195,7 +198,8 @@ impl ComposerPill {
         }
     }
 
-    pub(super) fn model_chip(&self, window: &Window, theme: &Theme) -> AnyElement {
+    pub(super) fn model_chip(&self, window: &Window, cx: &gpui::App) -> AnyElement {
+        let theme = cx.hull_theme();
         let id = format!("{}.model", self.props.id_prefix);
         let presentation = self.model_chip_presentation();
         let quiet = self.props.model_status_quiet
@@ -207,7 +211,7 @@ impl ComposerPill {
                 self.props.model_chip_state,
                 self.props.reserve_model_status_line,
                 quiet,
-                theme,
+                cx,
             );
             if self.props.model_chip_state == ModelChipState::Unavailable
                 && self.props.reserve_model_status_line
@@ -225,7 +229,7 @@ impl ComposerPill {
                             .border_color(theme.focus)
                             .rounded(px(CONTROL_RADIUS))
                     })
-                    .child(crate::theme::focus_ring(chip, focus, window, theme))
+                    .child(crate::theme::focus_ring(chip, focus, window, cx))
                     .into_any_element();
             }
             let mut row = div()
@@ -238,7 +242,7 @@ impl ComposerPill {
             if self.props.model_chip_state == ModelChipState::Unavailable
                 && self.props.reserve_model_status_line
                 && !quiet
-                && let Some(sign_in) = self.provider_settings_control(window, theme, true)
+                && let Some(sign_in) = self.provider_settings_control(window, true, cx)
             {
                 row = row.child(sign_in);
             }
@@ -250,12 +254,12 @@ impl ComposerPill {
             presentation.can_open,
             quiet,
             window,
-            theme,
+            cx,
         );
         if self.props.model_chip_state == ModelChipState::Unavailable
             && self.props.reserve_model_status_line
             && !quiet
-            && let Some(sign_in) = self.provider_settings_control(window, theme, true)
+            && let Some(sign_in) = self.provider_settings_control(window, true, cx)
         {
             div()
                 .flex()
@@ -278,8 +282,9 @@ impl ComposerPill {
         can_open: bool,
         quiet: bool,
         window: &Window,
-        theme: &Theme,
+        cx: &gpui::App,
     ) -> AnyElement {
+        let _theme = cx.hull_theme();
         let choices = self.props.model_choices.clone();
         let status = self.props.model_menu_status.clone();
         let open = self.props.model_menu_open;
@@ -291,14 +296,13 @@ impl ComposerPill {
             label,
             self.props.reserve_model_status_line,
             quiet,
-            theme,
+            cx,
         );
         let return_focus = focus.clone();
         let provider_focus = self.props.focus_handles.provider_settings.clone();
         let focus_state = self.props.focus_handles.model_chip_state.clone();
         let focus_actions = self.model_chip_focus_actions();
         let editor = self.props.editor.clone();
-        let row_theme = *theme;
         let content_menu = self.props.model_menu.clone();
         let open_menu = content_menu.clone();
         let popover = Popover::new(format!("{id}.popover"))
@@ -325,7 +329,6 @@ impl ComposerPill {
                         status.clone(),
                         handler.clone(),
                         return_focus.clone(),
-                        &row_theme,
                         cx,
                     )
                 });
@@ -364,7 +367,7 @@ impl ComposerPill {
                 *content_menu.borrow_mut() = Some(menu.clone());
                 menu
             });
-        self.model_menu_keyboard_wrapper(id, can_open, popover, &focus, window, theme)
+        self.model_menu_keyboard_wrapper(id, can_open, popover, &focus, window, cx)
     }
 
     fn model_menu_keyboard_wrapper(
@@ -374,7 +377,7 @@ impl ComposerPill {
         popover: Popover,
         focus: &gpui::FocusHandle,
         window: &Window,
-        theme: &Theme,
+        cx: &gpui::App,
     ) -> AnyElement {
         let open = self.props.model_menu_open;
         let keyboard_open = self.handlers.model_menu_open.clone();
@@ -392,16 +395,17 @@ impl ComposerPill {
                     cx,
                 );
             })
-            .child(crate::theme::focus_ring(popover, focus, window, theme))
+            .child(crate::theme::focus_ring(popover, focus, window, cx))
             .into_any_element()
     }
 
     pub(super) fn provider_settings_control(
         &self,
         window: &Window,
-        theme: &Theme,
         outline: bool,
+        cx: &gpui::App,
     ) -> Option<AnyElement> {
+        let theme = cx.hull_theme();
         let handler = self.handlers.open_provider_settings.clone()?;
         let key_handler = handler.clone();
         let focus = &self.props.focus_handles.provider_settings;
@@ -439,7 +443,7 @@ impl ComposerPill {
                         cx.stop_propagation();
                     }
                 })
-                .child(crate::theme::focus_ring(button, focus, window, theme))
+                .child(crate::theme::focus_ring(button, focus, window, cx))
                 .into_any_element(),
         )
     }

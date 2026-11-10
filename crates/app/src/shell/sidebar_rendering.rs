@@ -1,5 +1,6 @@
-#[allow(clippy::wildcard_imports)]
 use super::*;
+#[allow(clippy::wildcard_imports)]
+use crate::theme::ActiveHullTheme as _;
 use gpui_component::menu::ContextMenuExt as _;
 
 mod missions;
@@ -17,14 +18,13 @@ pub(super) fn project_list_rows(
     command_busy: bool,
     open_menu: Option<ProjectId>,
     notice: Option<&str>,
-    theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
     seats: &[AppSeat],
     project_home: Option<&crate::project_home::ProjectHomeModel>,
     sidebar_width: f32,
     selection: &SidebarSelection,
 ) -> impl IntoElement {
-    let theme = *theme;
+    let theme = cx.hull_theme();
     let mut rows = div().w_full().flex().flex_col().child(
         h_flex()
             .group("projects-header")
@@ -91,7 +91,7 @@ pub(super) fn project_list_rows(
                 ),
         );
     } else if projects.is_empty() && !loading && !error {
-        rows = rows.child(projects_status("No projects yet", &theme));
+        rows = rows.child(projects_status("No projects yet", cx));
     }
     for project in projects {
         let project_id = project.id;
@@ -118,62 +118,61 @@ pub(super) fn project_list_rows(
                 ));
         let weak_select = shell.clone();
         let row_group = format!("project-row-group-{project_id:?}");
-        let row =
-            crate::hull_row::HullRow::new(format!("project-row-container-{project_id:?}"), &theme)
-                .selected(selected)
-                .group(row_group.clone())
-                .w(px(sidebar_width))
-                .h(px(PROJECT_LIST_ROW_HEIGHT))
-                .items_center()
-                .child(
-                    Button::new(format!("project-row-{project_id:?}"))
-                        .ghost()
-                        .h(px(PROJECT_LIST_ROW_HEIGHT))
-                        .flex_1()
-                        .min_w_0()
-                        .px(px(crate::theme::SIDEBAR_ROW_PAD_X))
-                        .text_size(px(BODY_SIZE))
-                        .justify_start()
-                        .focus_visible(crate::theme::inset_focus_ring(&theme))
-                        .accessibility_label(project_accessibility_label)
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .min_w_0()
-                                .gap(px(crate::theme::SIDEBAR_STATUS_GAP))
-                                .child(
-                                    Icon::new(IconName::Folder)
-                                        .size(px(16.))
-                                        .text_color(theme.text_faint),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate()
-                                        .font_weight(if is_current_project {
-                                            FontWeight::MEDIUM
-                                        } else {
-                                            FontWeight::NORMAL
-                                        })
-                                        .child(project.name.clone())
-                                        .when(!active, |this| this.text_color(theme.text_muted)),
-                                )
-                                .when_some(
-                                    project_needs_you_count.filter(|count| *count > 0),
-                                    |this, count| this.child(sidebar_tree_count(count, &theme)),
-                                ),
-                        )
-                        .on_click(move |event, window, cx| {
-                            let _ = weak_select.update(cx, |shell, cx| {
-                                if event.click_count() == 2 {
-                                    shell.rename_project(project_id, window, cx);
-                                } else if active {
-                                    shell.switch_project(project_id, project_name.clone(), cx);
-                                }
-                            });
-                        }),
-                );
+        let row = crate::hull_row::HullRow::new(format!("project-row-container-{project_id:?}"))
+            .selected(selected)
+            .group(row_group.clone())
+            .w(px(sidebar_width))
+            .h(px(PROJECT_LIST_ROW_HEIGHT))
+            .items_center()
+            .child(
+                Button::new(format!("project-row-{project_id:?}"))
+                    .ghost()
+                    .h(px(PROJECT_LIST_ROW_HEIGHT))
+                    .flex_1()
+                    .min_w_0()
+                    .px(px(crate::theme::SIDEBAR_ROW_PAD_X))
+                    .text_size(px(BODY_SIZE))
+                    .justify_start()
+                    .focus_visible(crate::theme::inset_focus_ring(cx))
+                    .accessibility_label(project_accessibility_label)
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .gap(px(crate::theme::SIDEBAR_STATUS_GAP))
+                            .child(
+                                Icon::new(IconName::Folder)
+                                    .size(px(16.))
+                                    .text_color(theme.text_faint),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_weight(if is_current_project {
+                                        FontWeight::MEDIUM
+                                    } else {
+                                        FontWeight::NORMAL
+                                    })
+                                    .child(project.name.clone())
+                                    .when(!active, |this| this.text_color(theme.text_muted)),
+                            )
+                            .when_some(
+                                project_needs_you_count.filter(|count| *count > 0),
+                                |this, count| this.child(sidebar_tree_count(count, cx)),
+                            ),
+                    )
+                    .on_click(move |event, window, cx| {
+                        let _ = weak_select.update(cx, |shell, cx| {
+                            if event.click_count() == 2 {
+                                shell.rename_project(project_id, window, cx);
+                            } else if active {
+                                shell.switch_project(project_id, project_name.clone(), cx);
+                            }
+                        });
+                    }),
+            );
         let menu = super::sidebar_project_menu::ProjectMenuPresentation {
             project_id,
             active,
@@ -184,7 +183,7 @@ pub(super) fn project_list_rows(
         };
         let actions = menu.actions();
         let row = row.child(div().flex_none().mr(px(crate::theme::spacing::XS)).child(
-            super::sidebar_project_menu::project_actions_button(menu, &theme, shell),
+            super::sidebar_project_menu::project_actions_button(menu, shell, cx),
         ));
         let weak = shell.clone();
         let row = div()
@@ -204,14 +203,13 @@ pub(super) fn project_list_rows(
                 current_home,
                 seats,
                 sidebar_width,
-                &theme,
                 selection,
                 shell,
             ));
         }
     }
     if let Some(notice) = notice {
-        rows = rows.child(projects_status(notice, &theme));
+        rows = rows.child(projects_status(notice, cx));
     }
     if error && !projects.is_empty() {
         let weak = shell.clone();
@@ -254,13 +252,14 @@ pub(super) fn project_list_rows(
 }
 
 pub(super) fn project_navigation_rows(
-    theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
     selection: &SidebarSelection,
     has_project: bool,
-) -> impl IntoElement {
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     let weak_routines = shell.clone();
-    let routines = crate::hull_row::HullRow::new("project-routines", theme)
+    let routines = crate::hull_row::HullRow::new("project-routines")
         .selected(selection.destination == super::AppDestination::Routines)
         .h(px(crate::theme::SIDEBAR_NAV_ROW_HEIGHT))
         .w_full()
@@ -291,7 +290,7 @@ pub(super) fn project_navigation_rows(
             let _ = weak_routines.update(cx, |shell, cx| shell.open_routines(window, cx));
         });
     let weak_user_model = shell.clone();
-    let user_model = crate::hull_row::HullRow::new("project-user-model", theme)
+    let user_model = crate::hull_row::HullRow::new("project-user-model")
         .selected(has_project && selection.destination == super::AppDestination::UserModel)
         .h(px(crate::theme::SIDEBAR_NAV_ROW_HEIGHT))
         .w_full()
@@ -353,7 +352,6 @@ fn project_sidebar_tree(
     home: Option<&crate::project_home::ProjectHomeModel>,
     seats: &[AppSeat],
     sidebar_width: f32,
-    theme: &Theme,
     selection: &SidebarSelection,
     shell: &gpui::WeakEntity<AppShell>,
 ) -> impl IntoElement {
@@ -362,35 +360,34 @@ fn project_sidebar_tree(
             .w_full()
             .flex()
             .flex_col()
-            .child(sidebar_tree_status("Loading project sections…", theme));
+            .child(sidebar_tree_status("Loading project sections…", cx));
     };
 
     let status_unconfirmed = home.folder_issue.is_some() || home.recovery_issue.is_some();
     let sidebar_seats = sidebar_seats_for_unconfirmed_status(seats, status_unconfirmed);
 
-    let root_status = project_root_sidebar_status(home, theme);
+    let root_status = project_root_sidebar_status(home, cx);
     div()
         .w_full()
         .flex()
         .flex_col()
         .when_some(root_status, gpui::ParentElement::child)
-        .child(mission_sidebar_section(
-            window, cx, home, theme, selection, shell,
-        ))
+        .child(mission_sidebar_section(window, cx, home, selection, shell))
         .child(seats_sidebar_section(
             home,
             &sidebar_seats,
             sidebar_width,
-            theme,
             selection,
             shell,
+            cx,
         ))
 }
 
 fn project_root_sidebar_status(
     home: &crate::project_home::ProjectHomeModel,
-    theme: &Theme,
+    cx: &gpui::App,
 ) -> Option<AnyElement> {
+    let theme = cx.hull_theme();
     let (message, _) = project_root_sidebar_copy(home)?;
 
     Some(
@@ -460,30 +457,30 @@ fn seats_sidebar_section(
     home: &crate::project_home::ProjectHomeModel,
     seats: &[AppSeat],
     sidebar_width: f32,
-    theme: &Theme,
     selection: &SidebarSelection,
     shell: &gpui::WeakEntity<AppShell>,
-) -> impl IntoElement {
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
     use crate::project_home::ProjectHomeSection;
 
     let mut section = div().w_full().flex().flex_col();
     match (&home.pods, &home.seats) {
         (ProjectHomeSection::Loading, _) | (_, ProjectHomeSection::Loading) => {
-            section = section.child(sidebar_tree_status("Loading seats…", theme));
+            section = section.child(sidebar_tree_status("Loading seats…", cx));
         }
         (ProjectHomeSection::Failed(_), ProjectHomeSection::Ready(_)) => {
-            section = section.child(sidebar_tree_group_heading("Seats", theme));
+            section = section.child(sidebar_tree_group_heading("Seats", cx));
             let flat_seats = seats.iter().cloned().enumerate().collect::<Vec<_>>();
             section = section.child(sidebar_seat_roster(
                 &flat_seats,
                 sidebar_width,
-                theme,
                 selection,
                 shell,
+                cx,
             ));
         }
         (_, ProjectHomeSection::Failed(_)) => {
-            section = section.child(sidebar_tree_status("Seats unavailable", theme));
+            section = section.child(sidebar_tree_status("Seats unavailable", cx));
         }
         (ProjectHomeSection::Ready(pods), ProjectHomeSection::Ready(project_seats)) => {
             if pods.len() > 1 {
@@ -502,13 +499,13 @@ fn seats_sidebar_section(
                     if grouped.is_empty() {
                         continue;
                     }
-                    section = section.child(sidebar_tree_group_heading(&pod.name, theme));
+                    section = section.child(sidebar_tree_group_heading(&pod.name, cx));
                     section = section.child(sidebar_seat_roster(
                         &grouped,
                         sidebar_width,
-                        theme,
                         selection,
                         shell,
+                        cx,
                     ));
                 }
                 let ungrouped = project_seats
@@ -523,24 +520,24 @@ fn seats_sidebar_section(
                     })
                     .collect::<Vec<_>>();
                 if !ungrouped.is_empty() {
-                    section = section.child(sidebar_tree_group_heading("Ungrouped", theme));
+                    section = section.child(sidebar_tree_group_heading("Ungrouped", cx));
                     section = section.child(sidebar_seat_roster(
                         &ungrouped,
                         sidebar_width,
-                        theme,
                         selection,
                         shell,
+                        cx,
                     ));
                 }
             } else if !seats.is_empty() {
-                section = section.child(sidebar_tree_group_heading("Seats", theme));
+                section = section.child(sidebar_tree_group_heading("Seats", cx));
                 let flat_seats = seats.iter().cloned().enumerate().collect::<Vec<_>>();
                 section = section.child(sidebar_seat_roster(
                     &flat_seats,
                     sidebar_width,
-                    theme,
                     selection,
                     shell,
+                    cx,
                 ));
             }
         }
@@ -548,7 +545,8 @@ fn seats_sidebar_section(
     section
 }
 
-pub(super) fn sidebar_tree_group_heading(label: &str, theme: &Theme) -> impl IntoElement {
+pub(super) fn sidebar_tree_group_heading(label: &str, cx: &gpui::App) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     h_flex()
         .w_full()
         .h(px(24.))
@@ -562,14 +560,19 @@ pub(super) fn sidebar_tree_group_heading(label: &str, theme: &Theme) -> impl Int
         .child(label.to_owned())
 }
 
-pub(super) fn sidebar_tree_count(count: impl std::fmt::Display, theme: &Theme) -> impl IntoElement {
+pub(super) fn sidebar_tree_count(
+    count: impl std::fmt::Display,
+    cx: &gpui::App,
+) -> impl IntoElement {
+    let theme = cx.hull_theme();
     div()
         .text_size(px(LABEL_SIZE))
         .text_color(theme.text_muted)
         .child(count.to_string())
 }
 
-pub(super) fn sidebar_tree_status(message: &str, theme: &Theme) -> impl IntoElement {
+pub(super) fn sidebar_tree_status(message: &str, cx: &gpui::App) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     div()
         .w_full()
         .h(px(SEAT_ROW_HEIGHT))

@@ -1,79 +1,36 @@
-use futures_util::stream;
 use hull_core::{
     AttemptId, CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId,
-    ProjectRelativePath, ProviderCallId, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision,
-    TaskId, TokenUsage,
+    ProjectRelativePath, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId,
 };
-use hull_providers::{
-    Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
-    ProviderStream, Route, RouteId,
+use hull_providers::{ProviderId, Route, RouteId};
+use hull_runtime::{
+    ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, ToolRegistration,
+    testing::{ScriptedProvider, text_turn, tool_turn, with_usage},
 };
-use hull_runtime::{ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, ToolRegistration};
 use hull_store::Store;
-use std::{
-    fs,
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
-};
-use tokio_util::sync::CancellationToken;
+use std::{fs, sync::Arc};
 
 const PROVIDER_CALL_ID: &str = "provider-tool-01";
 const FILE_PATH: &str = "notes/generated.txt";
 const FILE_CONTENT: &str = "written through the public Runtime broker";
 
-struct FileToolProvider {
-    calls: AtomicUsize,
-}
-
-impl Provider for FileToolProvider {
-    fn stream(
-        &self,
-        _request: ProviderRequest,
-        _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        let call_number = self.calls.fetch_add(1, Ordering::SeqCst);
-        Box::pin(async move {
-            if call_number == 0 {
-                let provider_call_id = ProviderCallId::new(PROVIDER_CALL_ID).unwrap();
-                let arguments = serde_json::json!({
+fn file_tool_provider() -> Arc<ScriptedProvider> {
+    Arc::new(ScriptedProvider::new(vec![
+        with_usage(
+            tool_turn(
+                PROVIDER_CALL_ID,
+                "project.write_file",
+                serde_json::json!({
                     "path": FILE_PATH,
                     "content": FILE_CONTENT,
                     "expected_hash": null
-                });
-                let fragment = serde_json::to_string(&arguments).unwrap();
-                let events = vec![
-                    Ok(ProviderEvent::ToolCallStarted {
-                        index: 0,
-                        provider_call_id: provider_call_id.clone(),
-                        name: "project.write_file".into(),
-                    }),
-                    Ok(ProviderEvent::ToolCallArgumentsDelta { index: 0, fragment }),
-                    Ok(ProviderEvent::ToolCallComplete {
-                        index: 0,
-                        provider_call_id,
-                        name: "project.write_file".into(),
-                        arguments,
-                    }),
-                    Ok(ProviderEvent::Usage(TokenUsage {
-                        input: 5,
-                        output: 3,
-                        cache_read: Some(0),
-                        cache_write: Some(0),
-                        cache_write_details: None,
-                    })),
-                    Ok(ProviderEvent::Completed),
-                ];
-                Ok(Box::pin(stream::iter(events)) as ProviderStream)
-            } else {
-                Ok(Box::pin(stream::iter(vec![
-                    Ok(ProviderEvent::TextDelta("file write completed".into())),
-                    Ok(ProviderEvent::Completed),
-                ])) as ProviderStream)
-            }
-        })
-    }
+                }),
+            ),
+            5,
+            3,
+        ),
+        text_turn("file write completed"),
+    ]))
 }
 
 #[tokio::test]
@@ -97,7 +54,7 @@ async fn public_runtime_file_tool_persists_effect_and_restart_does_not_repeat_it
                 if matches!(result.outcome(), hull_core::ToolOutcome::Success { .. })
         ))
     ));
-    assert_eq!(acceptance.provider.calls.load(Ordering::SeqCst), 2);
+    assert_eq!(acceptance.provider.request_count(), 2);
 
     fs::write(
         acceptance.project_root.join(FILE_PATH),
@@ -135,7 +92,7 @@ async fn public_runtime_file_tool_persists_effect_and_restart_does_not_repeat_it
         )],
     )
     .unwrap();
-    assert_eq!(provider.calls.load(Ordering::SeqCst), 2);
+    assert_eq!(provider.request_count(), 2);
     assert_eq!(
         fs::read_to_string(project_root.join(FILE_PATH)).unwrap(),
         "external edit after first execution"
@@ -152,7 +109,7 @@ struct FileAcceptance {
     project: ProjectId,
     runtime: Runtime,
     store_observer: Store,
-    provider: Arc<FileToolProvider>,
+    provider: Arc<ScriptedProvider>,
     task: TaskId,
     owner: SeatId,
     route_id: RouteId,
@@ -170,9 +127,7 @@ async fn setup_file_acceptance() -> FileAcceptance {
     let store_path = root.path().join("store.sqlite");
     let store = Store::open(&store_path).unwrap();
     let store_observer = store.clone();
-    let provider = Arc::new(FileToolProvider {
-        calls: AtomicUsize::new(0),
-    });
+    let provider = file_tool_provider();
     let route_id = RouteId::from("qa-file-route");
     let provider_id = ProviderId::from("qa-scripted-provider");
     let route = file_route(&route_id, &provider_id);

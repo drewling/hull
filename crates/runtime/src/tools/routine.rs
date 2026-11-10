@@ -74,8 +74,8 @@ pub(crate) async fn list_own_routines(
             }],
         },
         Err(_) => ToolOutcome::Error {
- code: "outcome_unknown".into(),
- message: "could not confirm the saved routines for this seat; do not assume the list is empty".into(),
+            code: "outcome_unknown".into(),
+                message: "could not confirm the saved routines for this seat; do not assume the list is empty".into(),
         },
     }
 }
@@ -172,8 +172,8 @@ pub(crate) async fn cancel_own_routine(
         Ok(_) => return own_routine_not_found(),
         Err(_) => {
             return ToolOutcome::Error {
- code: "outcome_unknown".into(),
- message: "routine ownership could not be verified; no cancellation was applied; list your routines before retrying".into(),
+                code: "outcome_unknown".into(),
+                    message: "routine ownership could not be verified; no cancellation was applied; list your routines before retrying".into(),
             };
         }
     };
@@ -206,8 +206,8 @@ pub(crate) async fn cancel_own_routine(
             }
         }
         Err(_) => ToolOutcome::Error {
- code: "outcome_unknown".into(),
- message: "routine cancellation was not confirmed; check your routine list before retrying".into(),
+            code: "outcome_unknown".into(),
+                message: "routine cancellation was not confirmed; check your routine list before retrying".into(),
         },
     }
 }
@@ -383,8 +383,8 @@ pub(crate) async fn create_own_routine(
         };
         if submit_cancellation.is_cancelled() {
             return ToolOutcome::Error {
- code: "outcome_unknown".into(),
- message: "routine creation stopped after input pinning and before this submission; check your routine list before retrying".into(),
+                code: "outcome_unknown".into(),
+                    message: "routine creation stopped after input pinning and before this submission; check your routine list before retrying".into(),
             };
         }
         match runtime
@@ -414,12 +414,12 @@ pub(crate) async fn create_own_routine(
                 }
             }
             Ok(None) => ToolOutcome::Error {
- code: "outcome_unknown".into(),
- message: "routine creation stopped during payload verification, before Store submission; check your routine list before retrying".into(),
+                code: "outcome_unknown".into(),
+                    message: "routine creation stopped during payload verification, before Store submission; check your routine list before retrying".into(),
             },
             Err(_) => ToolOutcome::Error {
- code: "outcome_unknown".into(),
- message: "routine creation was not confirmed; list your routines before retrying".into(),
+                code: "outcome_unknown".into(),
+                    message: "routine creation was not confirmed; list your routines before retrying".into(),
             },
         }
     })
@@ -444,8 +444,8 @@ where
     };
     if cancellation.is_cancelled() {
         return ToolOutcome::Error {
- code: "outcome_unknown".into(),
- message: "routine creation stopped after input pinning and before this submission; check your routine list before retrying".into(),
+            code: "outcome_unknown".into(),
+                message: "routine creation stopped after input pinning and before this submission; check your routine list before retrying".into(),
         };
     }
     submit(authored).await

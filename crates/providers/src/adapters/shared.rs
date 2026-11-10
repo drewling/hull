@@ -98,7 +98,9 @@ pub(super) fn tool_result_text(outcome: &ToolOutcome) -> String {
             .join("\n"),
         ToolOutcome::Error { message, .. } => message.clone(),
         ToolOutcome::Denied { reason } => reason.clone(),
-        ToolOutcome::Cancelled => "Tool call cancelled".to_owned(),
+        ToolOutcome::Cancelled => {
+            "Tool call cancelled; it may have partly run. Inspect state before retrying.".to_owned()
+        }
     }
 }
 
@@ -382,7 +384,7 @@ mod tests {
         );
         assert_eq!(
             tool_result_text(&ToolOutcome::Cancelled),
-            "Tool call cancelled"
+            "Tool call cancelled; it may have partly run. Inspect state before retrying."
         );
     }
 

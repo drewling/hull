@@ -39,6 +39,7 @@ struct ProcessPlan {
     arguments: serde_json::Value,
 }
 
+// Bespoke: pauses before its first event so the test can cancel while the tool call starts.
 struct ProcessProvider {
     calls: AtomicUsize,
     plan: ProcessPlan,

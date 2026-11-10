@@ -167,7 +167,7 @@ impl Runtime {
                     return ToolOutcome::Error {
                         code: "outcome_unknown".into(),
                         message:
-                            "background task was admitted but its worker could not be attached"
+                            "background task was admitted but its worker could not be attached; outcome unknown; it may have partly run. Inspect state before retrying."
                                 .into(),
                     };
                 }
@@ -347,15 +347,15 @@ fn shell_task_outcome(
             }],
         },
         Err(shell::ShellTaskAccessError::Missing) => ToolOutcome::Error {
- code: "outcome_unknown".into(),
- message: "background task handle is unavailable; execution state is uncertain and it was not restarted".into(),
+            code: "outcome_unknown".into(),
+                message: "background task handle is unavailable; execution state is uncertain and it was not restarted".into(),
         },
         Err(shell::ShellTaskAccessError::Denied) => ToolOutcome::Denied {
             reason: "background task belongs to a different project or seat generation".into(),
         },
         Err(shell::ShellTaskAccessError::Unavailable) => ToolOutcome::Error {
- code: "outcome_unknown".into(),
- message: "background task state could not be read".into(),
+            code: "outcome_unknown".into(),
+                message: "background task state could not be read".into(),
         },
     }
 }

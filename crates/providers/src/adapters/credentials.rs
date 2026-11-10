@@ -1,4 +1,4 @@
-use std::{env, error::Error as StdError, fmt, sync::Arc};
+use std::{borrow::Cow, env, error::Error as StdError, fmt, sync::Arc};
 
 use crate::{FailureKind, ProviderError};
 
@@ -74,35 +74,45 @@ impl StdError for AuthError {
 
 /// Development/test credential lookup through an explicitly selected environment variable.
 pub struct EnvCredentialSource {
-    variable: &'static str,
+    variable: Cow<'static, str>,
 }
 
 impl EnvCredentialSource {
     #[must_use]
     pub const fn anthropic() -> Self {
         Self {
-            variable: "ANTHROPIC_API_KEY",
+            variable: Cow::Borrowed("ANTHROPIC_API_KEY"),
         }
     }
 
     #[must_use]
     pub const fn openai() -> Self {
         Self {
-            variable: "OPENAI_API_KEY",
+            variable: Cow::Borrowed("OPENAI_API_KEY"),
         }
     }
 
     #[must_use]
     pub const fn openrouter() -> Self {
         Self {
-            variable: "OPENROUTER_API_KEY",
+            variable: Cow::Borrowed("OPENROUTER_API_KEY"),
+        }
+    }
+}
+
+impl EnvCredentialSource {
+    /// Reads the key from the environment variable a route names.
+    #[must_use]
+    pub fn named(variable: impl Into<String>) -> Self {
+        Self {
+            variable: Cow::Owned(variable.into()),
         }
     }
 }
 
 impl CredentialSource for EnvCredentialSource {
     fn resolve(&self, _reference: &crate::CredentialRef) -> Result<Secret, AuthError> {
-        let value = env::var(self.variable).map_err(AuthError::with_source)?;
+        let value = env::var(&*self.variable).map_err(AuthError::with_source)?;
         if value.trim().is_empty() {
             return Err(AuthError::unavailable());
         }

@@ -233,8 +233,8 @@ pub(super) async fn create_seat(
             .is_err()
         {
             return ToolOutcome::Error {
- code: "outcome_unknown".into(),
- message: "the seat was created, but pod assignment is uncertain; read the project roster before retrying".into(),
+                code: "outcome_unknown".into(),
+                    message: "the seat was created, but pod assignment is uncertain; read the project roster before retrying".into(),
             };
         }
     }
@@ -378,8 +378,8 @@ async fn create_first_instruction_work(
         .await;
     if work.is_err() {
         return Err(ToolOutcome::Error {
- code: "outcome_unknown".into(),
- message: "the seat was created, but delivery of its first instructions is uncertain; read project work before retrying".into(),
+            code: "outcome_unknown".into(),
+                message: "the seat was created, but delivery of its first instructions is uncertain; read project work before retrying".into(),
         });
     }
     Ok(task)
@@ -682,8 +682,8 @@ fn command_failure(error: RuntimeError) -> ToolOutcome {
             }
         }
         _ => ToolOutcome::Error {
- code: "outcome_unknown".into(),
- message: "team command outcome is uncertain; read the project roster before retrying"
+            code: "outcome_unknown".into(),
+                message: "team command outcome is uncertain; read the project roster before retrying"
                 .into(),
         },
     }
@@ -711,8 +711,8 @@ fn mission_command_failure(error: RuntimeError) -> ToolOutcome {
             }
         }
         _ => ToolOutcome::Error {
- code: "outcome_unknown".into(),
- message: "mission creation outcome is uncertain; read the current project's mission list before retrying".into(),
+            code: "outcome_unknown".into(),
+                message: "mission creation outcome is uncertain; read the current project's mission list before retrying".into(),
         },
     }
 }
@@ -750,8 +750,8 @@ fn slice_command_failure(error: RuntimeError) -> ToolOutcome {
             }
         }
         _ => ToolOutcome::Error {
- code: "outcome_unknown".into(),
- message: "slice creation outcome is uncertain; read the current project's mission list before retrying".into(),
+            code: "outcome_unknown".into(),
+                message: "slice creation outcome is uncertain; read the current project's mission list before retrying".into(),
         },
     }
 }

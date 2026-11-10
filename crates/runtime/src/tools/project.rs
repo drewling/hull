@@ -335,33 +335,6 @@ impl ToolRegistration {
         }
     }
 
-    /// Registers project work delegation, available only to the designated project lead.
-    #[must_use]
-    pub fn project_delegate_work(project: ProjectId) -> Self {
-        let schema = schema(
-            "project.delegate_work",
-            serde_json::json!({
-                "type": "object",
-                "description": "Create work for another seat in this project. Supply all seven required fields; use null for mission and slice when no such scope applies.",
-                "properties": {
-                    "title": {"type": "string", "description": "Required: the work title."},
-                    "outcome": {"type": "string", "description": "Required: the intended work result."},
-                    "done_condition": {"type": "string", "description": "Required: how completion will be verified."},
-                    "instruction": {"type": "string", "description": "Required: the authored instructions the worker should follow."},
-                    "owner": {"type": "string", "description": "Required: the ID of an existing seat in this project."},
-                    "mission": {"type": ["string", "null"], "description": "Required: a mission ID, or null when the work is not mission-scoped."},
-                    "slice": {"type": ["string", "null"], "description": "Required: a slice ID, or null when the work is not slice-scoped. A slice requires a mission."}
-                },
-                "required": ["title", "outcome", "done_condition", "instruction", "owner", "mission", "slice"],
-                "additionalProperties": false
-            }),
-        );
-        Self {
-            backend: ToolBackend::ProjectDelegateWork { project },
-            schema,
-        }
-    }
-
     /// Registers routine creation, available only to the designated project lead.
     #[must_use]
     pub fn project_create_routine(project: ProjectId) -> Self {

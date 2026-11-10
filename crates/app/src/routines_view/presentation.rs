@@ -1,4 +1,5 @@
 use super::*;
+use crate::theme::ActiveHullTheme as _;
 mod editor;
 mod labels;
 use crate::components::{empty_state_note, page_title};
@@ -11,7 +12,8 @@ pub(super) use editor::{editor_frequency_label, recurrence_zone_name};
 use labels::{next_run_label, next_run_tooltip, recurrence_label, render_last_run};
 
 impl RoutinesView {
-    fn render_rows(&self, compact: bool, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_rows(&self, compact: bool, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = cx.hull_theme();
         let mut rows = div()
             .flex()
             .flex_col()
@@ -27,14 +29,7 @@ impl RoutinesView {
                     && detail.routine == routine.id
                     && Some(detail.last_run) == last_run
             });
-            rows = rows.child(self.render_row(
-                routine,
-                detail,
-                index + 1 < row_count,
-                compact,
-                theme,
-                cx,
-            ));
+            rows = rows.child(self.render_row(routine, detail, index + 1 < row_count, compact, cx));
         }
         rows.mr(px(spacing::XS))
     }
@@ -45,9 +40,9 @@ impl RoutinesView {
         detail: Option<&DeclaredResultDetail>,
         has_bottom_border: bool,
         compact: bool,
-        theme: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let theme = cx.hull_theme();
         let last_run = self.state.last_runs.get(&routine.id).copied().flatten();
         let schedule_label = recurrence_label(&routine.recurrence);
         let seat = self
@@ -65,7 +60,7 @@ impl RoutinesView {
             .child(routine.work.outcome.clone())
             .into_any_element();
         let schedule =
-            render_schedule_and_seat(schedule_label, seat, routine.id, theme).into_any_element();
+            render_schedule_and_seat(schedule_label, seat, routine.id, cx).into_any_element();
         let status = h_flex()
             .flex_shrink_0()
             .items_center()
@@ -87,7 +82,7 @@ impl RoutinesView {
                     .child(if routine.enabled { "Active" } else { "Paused" }),
             )
             .into_any_element();
-        let next = self.render_next_run_cell(routine, theme);
+        let next = self.render_next_run_cell(routine, cx);
         let result_last_run = last_run;
         let queued = accepted_run_is_queued(
             self.accepted_runs.get(&routine.id).copied(),
@@ -98,8 +93,8 @@ impl RoutinesView {
         let command_busy = self.commands_blocked();
         let run_now_blocked_reason = run_now_blocked_reason(command_busy, queued);
         let one_off = matches!(routine.recurrence, hull_core::Recurrence::OneOff { .. });
-        let last_run = render_last_run(last_run, routine.id, compact, queued, one_off, theme)
-            .into_any_element();
+        let last_run =
+            render_last_run(last_run, routine.id, compact, queued, one_off, cx).into_any_element();
         let expanded = detail.is_some();
         let actions = Self::render_routine_actions(
             routine,
@@ -115,7 +110,7 @@ impl RoutinesView {
         } else {
             wide_routine_row_content(title, schedule, status, next, last_run, actions)
         };
-        let row = crate::hull_row::HullRow::new(format!("routine-row-{}", routine.id), theme)
+        let row = crate::hull_row::HullRow::new(format!("routine-row-{}", routine.id))
             .focusable()
             .w_full()
             .min_w_0()
@@ -131,12 +126,17 @@ impl RoutinesView {
             })
             .child(row.child(content));
         if let Some(detail) = detail {
-            item = item.child(self.render_declared_result_detail(routine.id, detail, theme, cx));
+            item = item.child(self.render_declared_result_detail(routine.id, detail, cx));
         }
         item
     }
 
-    fn render_next_run_cell(&self, routine: &RoutineDefinition, theme: &Theme) -> gpui::AnyElement {
+    fn render_next_run_cell(
+        &self,
+        routine: &RoutineDefinition,
+        cx: &gpui::App,
+    ) -> gpui::AnyElement {
+        let theme = cx.hull_theme();
         let already_ran = self
             .state
             .last_runs
@@ -176,10 +176,10 @@ impl RoutinesView {
         &self,
         routine: RoutineId,
         detail: &DeclaredResultDetail,
-        theme: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let body = self.render_declared_result_body(routine, detail, theme, cx);
+        let theme = cx.hull_theme();
+        let body = self.render_declared_result_body(routine, detail, cx);
         div()
             .id(format!("routine-result-detail-{routine}"))
             .w_full()
@@ -203,9 +203,9 @@ impl RoutinesView {
         &self,
         routine: RoutineId,
         detail: &DeclaredResultDetail,
-        theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
+        let theme = cx.hull_theme();
         let last_run = detail.last_run;
         match &detail.load {
             DeclaredResultLoad::Loading => div()
@@ -253,12 +253,10 @@ impl RoutinesView {
                         .child(result)
                         .into_any_element(),
                     DeclaredResultValue::NoDeclaration => {
-                        empty_state_note("No declared result for this run.", theme)
-                            .into_any_element()
+                        empty_state_note("No declared result for this run.", cx).into_any_element()
                     }
                     DeclaredResultValue::DifferentSource | DeclaredResultValue::BindingMismatch => {
-                        empty_state_note("No result is linked to this run.", theme)
-                            .into_any_element()
+                        empty_state_note("No result is linked to this run.", cx).into_any_element()
                     }
                 }
             }
@@ -357,22 +355,17 @@ impl RoutinesView {
             )
     }
 
-    fn render_content(
-        &self,
-        compact: bool,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+    fn render_content(&self, compact: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
         let mut content = div().flex().flex_col().w_full().gap(px(spacing::MD));
         if self.state.loading && self.state.rows.is_empty() {
-            content = content.child(loading_state("Loading routines…", theme));
+            content = content.child(loading_state("Loading routines…", cx));
         } else if self.state.error && self.state.rows.is_empty() {
             content = content.child(error_state(
                 "routines-retry",
                 "Couldn't load routines.",
                 self.state.loading,
                 cx.listener(|this, _, _, cx| this.reload(cx)),
-                theme,
+                cx,
             ));
         } else if self.state.rows.is_empty() && self.state.next_offset.is_none() {
             content = content.child(
@@ -385,22 +378,22 @@ impl RoutinesView {
                         IconName::Calendar,
                         "No routines yet",
                         "Schedule work to run on its own, like a daily review.",
-                        theme,
+                        cx,
                     )),
             );
         } else if !self.state.rows.is_empty() {
-            content = content.child(self.render_rows(compact, theme, cx));
+            content = content.child(self.render_rows(compact, cx));
         }
         if self.state.next_offset.is_some() {
             let control = if self.state.paging_state == super::RoutinePagingState::Loading {
-                loading_state("Loading more routines…", theme).into_any_element()
+                loading_state("Loading more routines…", cx).into_any_element()
             } else if self.state.paging_state == super::RoutinePagingState::Error {
                 error_state(
                     "routines-page-retry",
                     "Couldn't load more routines.",
                     false,
                     cx.listener(|this, _, _, cx| this.load_more_routines(cx)),
-                    theme,
+                    cx,
                 )
                 .into_any_element()
             } else {
@@ -415,7 +408,7 @@ impl RoutinesView {
             content = content.child(h_flex().w_full().mt(px(spacing::XS)).child(control));
         }
         if let Some(notice) = self.revision_conflict {
-            content = content.child(Self::render_revision_conflict_notice(notice, theme, cx));
+            content = content.child(Self::render_revision_conflict_notice(notice, cx));
         } else if let Some(error) = self.mutation_error {
             content = content.child(error_state(
                 "routine-mutation-retry",
@@ -423,19 +416,19 @@ impl RoutinesView {
                 self.mutation_busy
                     || (self.pending_command.is_none() && self.pending_author.is_none()),
                 cx.listener(|this, _, _, cx| this.retry_command(cx)),
-                theme,
+                cx,
             ));
         } else if self.mutation_busy {
-            content = content.child(loading_state("Saving routine…", theme));
+            content = content.child(loading_state("Saving routine…", cx));
         }
         content.into_any_element()
     }
 
     fn render_revision_conflict_notice(
         notice: super::RevisionConflictNotice,
-        theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
+        let theme = cx.hull_theme();
         let (message, color) = match notice.stage {
             super::RevisionConflictStage::Refreshing => (
                 "This routine changed elsewhere. Refreshing the current version…",
@@ -508,7 +501,8 @@ impl RoutinesView {
         notice_row.into_any_element()
     }
 
-    fn render_page_header(&mut self, theme: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_page_header(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let theme = cx.hull_theme();
         let weak_shell = self.shell.clone();
         div()
             .w_full()
@@ -600,17 +594,14 @@ impl RoutinesView {
 impl Render for RoutinesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.schedule_title_focus(window, cx);
-        let theme = Theme::for_appearance(
-            crate::theme::effective_appearance(window.appearance()),
-            false,
-        );
+        let theme = cx.hull_theme();
         let content_max_width = (window.bounds().size.width - px(2. * ROUTINES_WINDOW_SIDE_GUTTER))
             .min(px(ROUTINES_MAX_WIDTH));
-        let header = self.render_page_header(&theme, cx);
+        let header = self.render_page_header(cx);
         let compact = window.bounds().size.width < px(1_000.);
-        let content = self.render_content(compact, &theme, cx);
-        let editor = self.render_editor(&theme, cx);
-        let delete_confirmation = self.render_delete_confirmation(&theme, cx);
+        let content = self.render_content(compact, cx);
+        let editor = self.render_editor(cx);
+        let delete_confirmation = self.render_delete_confirmation(cx);
 
         div()
             .id("routines-view")
@@ -681,8 +672,9 @@ fn render_schedule_and_seat(
     schedule: String,
     seat: String,
     routine_id: RoutineId,
-    theme: &Theme,
+    cx: &gpui::App,
 ) -> gpui::Div {
+    let theme = cx.hull_theme();
     let full_schedule = schedule.clone();
     h_flex()
         .min_w_0()

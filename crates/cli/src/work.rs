@@ -170,7 +170,6 @@ pub(super) async fn work_status(
         task_status(work.obligations.iter().map(|item| match item.state {
             hull_runtime::QueueItemState::Completed => "completed",
             hull_runtime::QueueItemState::Cancelled => "cancelled",
-            hull_runtime::QueueItemState::HandedOff => "handed_off",
             hull_runtime::QueueItemState::Pending => "pending",
         }))
     };
@@ -378,7 +377,6 @@ fn work_obligations_status(obligations: &[hull_runtime::WorkObligationRecord]) -
     task_status(obligations.iter().map(|item| match item.state {
         QueueItemState::Completed => "completed",
         QueueItemState::Cancelled => "cancelled",
-        QueueItemState::HandedOff => "handed_off",
         QueueItemState::Pending => "pending",
     }))
 }
@@ -447,8 +445,6 @@ fn task_status<'a>(states: impl Iterator<Item = &'a str>) -> &'static str {
         "unknown"
     } else if states.contains(&"pending") {
         "queued"
-    } else if states.contains(&"handed_off") {
-        "handed_off"
     } else if states.contains(&"cancelled") {
         "cancelled"
     } else {
