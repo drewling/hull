@@ -5,6 +5,7 @@ use super::{
     schedule_composer_on_next_frame, set_keyboard_navigation_active, sidebar_is_visible,
     step_roster_index, step_wide_focus_target, toggle_sidebar_state,
 };
+use crate::sidebar::Sidebar;
 
 impl AppShell {
     pub(super) fn handle_key_down(
@@ -162,7 +163,7 @@ impl AppShell {
                 .as_ref()
                 .is_none_or(|composer| !composer.read(cx).is_open())
         {
-            self.ui.switcher_open = !self.ui.switcher_open;
+            self.sidebar.update(cx, Sidebar::toggle_switcher);
             window.prevent_default();
             cx.notify();
             return true;

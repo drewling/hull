@@ -348,8 +348,8 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-43 Shell becomes a thin Workspace with one Entity per destination, organised by feature**, high, split, XL
 - Merges: APP-01, APP-23, ARCH-24.
-- Evidence: The command palette is now a `CommandPalette` Entity (`palette.rs`). The Away view is now an `AwayView` Entity (`away.rs`, `away/`). AppShell still holds the sidebar, project home and workspace state in one struct, and the shell module is still large. Project home spans 4 files (about 3.2K LOC), and so does the Inbox (about 6K). Many files are over 500 lines.
-- How, one PR each with tests moved: (1) Sidebar entity, (2) ProjectHomeView, (3) `active: Destination`, holding one Entity per destination. Use one folder per surface (`inbox/{model,view,detail}.rs`) with production files at 600 lines or fewer. Remove each allow when its function is split. The target shell is 2K LOC or less.
+- Evidence: The command palette (`palette.rs`), the Away view (`away.rs`) and the sidebar (`sidebar.rs`, `sidebar/`) are Entities. AppShell still holds seat selection, the roster keyboard state (`rail_index`, `selected_index`, focus targets) and mirrors it into the sidebar after each change (`shell/sidebar_events.rs`). It also holds project home and workspace state in one struct, and the shell module is still large. Project home spans 4 files (about 3.2K LOC), and so does the Inbox (about 6K). Many files are over 500 lines.
+- How, one PR each with tests moved: (1) ProjectHomeView, (2) `active: Destination`, holding one Entity per destination; seat selection and roster keys move with it so the sidebar stops taking mirrored props. Use one folder per surface (`inbox/{model,view,detail}.rs`) with production files at 600 lines or fewer. Remove each allow when its function is split. The target shell is 2K LOC or less.
 - Depends on: P2-41.
 
 **P2-44 Keyboard handling on GPUI actions and key contexts**, high, rewrite, L
@@ -426,12 +426,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: operator shows as "Operator". Rename the fixture project. Drop the duplicate workspace label. When there is no task, the title is the display name and the role is omitted if it matches. Show model and cost only when known. Put the 5 user-facing nouns in ia.md.
 - Depends on: none.
 
-**P3-06 Sidebar: one-line seat rows and fewer sections**, high, fix, M
-- Merges: UX-11, UX-10, UX-05.
-- Evidence: "No current task" appears 5 times as the primary line (`sidebar_rows.rs:424`), mandated by `sidebar.md:45`. There is a TOOLS section with Routines and Learned (`sidebar_rendering.rs:343`). There is a Missions tree (`missions.rs` 218, `project_scope_slices.rs` 94) with pods and an "Ungrouped" group. ProjectScope is a destination. GOAL 3 needs per-mission cost and GOAL 6 keeps missions optional.
-- How: one 28-32px line per seat, with the role as primary text and the task trailing in muted text when present. Delete the "No current task" string. Remove TOOLS: Routines goes in the project menu and palette, Learned in Settings. Remove the sidebar Missions tree and pod grouping. A mission shows as an Active work row with cost and waiting count that opens the ProjectScope view. About -300 LOC.
-- Depends on: P2-43, owner (Q5).
-
 **P3-07 New work: drop the seat and model pickers**, high, simplify, M
 - Merges: UX-07.
 - Evidence: the modal shows project, "Seat · Auto", "No model", Run now/Schedule, Dictate and Send, plus "model route is unavailable". It is about 3K LOC. AGENTS.md:13 says agents manage the team.
@@ -466,7 +460,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: UX-22.
 - Evidence: screenshots show a sidebar "Needs you" list that no code renders and grey dots on idle seats (the code draws Running only). There is no Hull chat shot. They were last changed at `41630279a`.
 - How: recapture with `scripts/ui-capture/dev.sh` in the order Hull chat with delegation, seat with tool rows and a diff, Inbox, palette. Put the build SHA in the caption.
-- Depends on: P3-01 to P3-06.
+- Depends on: P3-01 to P3-05.
 
 **P3-14 Configurable idle setting (GOAL 11 gap)**, medium, fix, S
 - Merges: none (gap recorded in the RT-08 review).

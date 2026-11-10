@@ -1,6 +1,6 @@
 use super::ProjectEventProgress;
-use crate::shell::PROJECT_PAGE_SIZE;
 use crate::shell::ProjectSelection;
+use crate::sidebar::PROJECT_PAGE_SIZE;
 use gpui::{AppContext as _, IntoElement, ParentElement, Render, Styled};
 use hull_core::{
     Actor, AggregateId, BlockedWorkContext, CommandId, DecisionId, DecisionOption,
@@ -575,12 +575,13 @@ fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
         let shell_entity = harness.read(cx).shell.clone();
         let shell = shell_entity.read(cx);
         assert!(shell.destination == super::super::AppDestination::ProjectHome);
-        assert!(shell.project_list_next_offset.is_some());
+        assert!(shell.sidebar.read(cx).next_offset.is_some());
         assert!(
             shell.inbox.is_none(),
             "startup must not initialize the Inbox view"
         );
-        assert!(!shell.project_items.iter().any(|item| item.id == project));
+        let listed = shell.sidebar.read(cx).projects();
+        assert!(listed.iter().all(|item| item.id != project));
     });
 
     for index in 1..105 {
@@ -621,7 +622,8 @@ fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
     window.update(|_, cx| {
         let shell = harness.read(cx).shell.read(cx);
         assert!(shell.destination == super::super::AppDestination::Inbox);
-        assert!(!shell.project_items.iter().any(|item| item.id == project));
+        let listed = shell.sidebar.read(cx).projects();
+        assert!(listed.iter().all(|item| item.id != project));
     });
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))

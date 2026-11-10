@@ -1,19 +1,15 @@
 use gpui::{
-    Anchor, AnyElement, Context, DismissEvent, Entity, FocusHandle, Focusable, FontWeight,
-    InteractiveElement, Keystroke, PathPromptOptions, Render, ScrollHandle, Subscription, Task,
-    WeakFocusHandle, Window, WindowAppearance, div, prelude::*, px, svg, uniform_list,
+    AnyElement, Context, Entity, FocusHandle, FontWeight, InteractiveElement, Keystroke,
+    PathPromptOptions, Render, ScrollHandle, Subscription, Task, WeakFocusHandle, Window,
+    WindowAppearance, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::kbd::Kbd;
-use gpui_component::{
-    Disableable, Icon, IconName, Sizable, h_flex, menu::PopupMenu, menu::PopupMenuItem,
-    popover::Popover, tooltip::Tooltip,
-};
-use std::cell::RefCell;
+use gpui_component::{Disableable, Icon, IconName, Sizable, h_flex, tooltip::Tooltip};
 use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::Duration;
-use std::{rc::Rc, sync::Arc};
 
 #[cfg(target_os = "macos")]
 use objc2_app_kit::NSWorkspace;
@@ -23,16 +19,15 @@ use hull_runtime::RuntimeCommand;
 
 use crate::{
     fixtures::{AppScreen, AppSeat, AppSeatStatus, AppSnapshot},
-    hull_row::HullRow,
     launch::AppLaunch,
     palette::CommandPalette,
     theme::{
         BODY_SIZE, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, DIALOG_WIDTH, ICON_SIZE,
         LABEL_SIZE, META_SIZE, PROJECT_HOME_DECISION_ROW_HEIGHT, PROJECT_HOME_MAX_WIDTH,
-        PROJECT_HOME_ROW_HEIGHT, PROJECT_HOME_SECTION_GAP, PROJECT_LIST_ROW_HEIGHT,
-        SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, SURFACE_RADIUS, TITLE_SIZE,
-        TITLEBAR_CONTENT_LEADING_INSET, TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT,
-        TITLEBAR_TOP_PAD, TITLEBAR_WINDOWED_LEADING_INSET, spacing,
+        PROJECT_HOME_ROW_HEIGHT, PROJECT_HOME_SECTION_GAP, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH,
+        SURFACE_RADIUS, TITLE_SIZE, TITLEBAR_CONTENT_LEADING_INSET,
+        TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD,
+        TITLEBAR_WINDOWED_LEADING_INSET, spacing,
     },
 };
 
@@ -43,63 +38,40 @@ use crate::project_home::{
     ProjectHomeSection,
 };
 
-pub(super) const PROJECT_PAGE_SIZE: usize = if cfg!(test) { 2 } else { 500 };
-
 mod away_events;
 mod helpers;
-mod hull_conversation_sidebar;
 mod key_handling;
 mod palette_events;
 mod render;
 mod seat_selection;
+mod sidebar_events;
 mod widgets;
+use crate::sidebar::{Sidebar, status_dot};
 use helpers::{
-    DetailLayout, FocusVisibility, PaletteFocusTarget, ShellLayout, WideFocusTarget,
-    consume_palette_enter_key_up, focus_narrow_detail, focus_ring_visibility, focus_roster_seat,
-    move_narrow_focus_for_tab, project_creation_from_root, roster_handles_vertical_navigation,
-    schedule_composer_on_next_frame, selected_seat_position, set_keyboard_navigation_active,
-    sidebar_is_visible, step_wide_focus_target, toggle_sidebar_state, watch_contrast_preference,
+    DetailLayout, PaletteFocusTarget, ShellLayout, WideFocusTarget, consume_palette_enter_key_up,
+    focus_narrow_detail, focus_roster_seat, move_narrow_focus_for_tab, project_creation_from_root,
+    roster_handles_vertical_navigation, schedule_composer_on_next_frame, selected_seat_position,
+    set_keyboard_navigation_active, sidebar_is_visible, step_roster_index, step_wide_focus_target,
+    toggle_sidebar_state, watch_contrast_preference,
 };
-use widgets::{projects_status, sidebar_seat_roster, status_dot};
 mod destination_navigation;
 mod project_active_work_rendering;
 mod project_events;
 mod project_home_rendering;
 mod project_lead_recovery;
-mod project_list_events;
 mod project_management;
 mod project_root_recovery;
 mod project_scope_slices;
-mod sidebar_project_menu;
-mod sidebar_rendering;
-mod sidebar_rows;
 use crate::routines_view::RoutinesView;
 use crate::runtime_data::new_work::NewWorkComposer;
 use crate::runtime_data::{
-    PortableProjectFolderOutcome, ProjectListSnapshotLoadOutcome, ProjectLoadError,
-    ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch, RuntimeHost, RuntimeProjectData,
-    StartedRun, valid_project_event_page,
+    PortableProjectFolderOutcome, ProjectLoadError, ProjectLoadOutcome, ProjectSelection,
+    ProjectSelectionEpoch, RuntimeHost, RuntimeProjectData, StartedRun, valid_project_event_page,
 };
 use crate::seat_view::{SeatView as SeatViewEntity, SeatViewTarget};
 use crate::user_model_view::UserModelView;
 pub(in crate::shell) use destination_navigation::AppDestination;
 use destination_navigation::initial_destination;
-#[allow(
-    clippy::wildcard_imports,
-    reason = "Keeps the established sidebar row variants in scope without repeating each name."
-)]
-use sidebar_rows::*;
-
-#[derive(Clone)]
-enum SidebarEntry {
-    Seat { fixture_index: usize, seat: AppSeat },
-}
-
-#[derive(Clone, Copy)]
-struct RowState {
-    selected: bool,
-    keyboard_focused: bool,
-}
 
 #[derive(Clone)]
 struct PortableImportNotice {
@@ -130,17 +102,6 @@ struct SettingsReturnState {
     focus: Option<WeakFocusHandle>,
 }
 
-#[derive(Clone)]
-struct SidebarSelection {
-    rail_index: usize,
-    keyboard_navigation_active: bool,
-    selected_index: Option<usize>,
-    hull_conversation_unread: bool,
-    away: crate::away::footer::AwayFooterState,
-    overlay_focus: Option<(usize, FocusHandle)>,
-    destination: AppDestination,
-}
-
 #[allow(
     clippy::struct_excessive_bools,
     reason = "AppShell stores independent UI state flags for concurrently active shell surfaces."
@@ -169,19 +130,13 @@ pub struct AppShell {
     snapshot: AppSnapshot,
     capture_mode: bool,
     away: Entity<crate::away::AwayView>,
+    sidebar: Entity<Sidebar>,
     away_return_destination: Option<AppDestination>,
     away_return_focus: Option<FocusHandle>,
     runtime_data_dir: Option<std::path::PathBuf>,
     runtime_host: Option<Arc<RuntimeHost>>,
     runtime_startup_error: Option<String>,
     runtime_data: Option<RuntimeProjectData>,
-    project_items: Vec<hull_runtime::ProjectListItem>,
-    project_list_next_offset: Option<usize>,
-    project_list_loading: bool,
-    project_list_refreshing: bool,
-    project_list_error: bool,
-    project_list_task: Option<Task<()>>,
-    project_list_event_task: Option<Task<()>>,
     project_picker_task: Option<Task<()>>,
     inbox_count: crate::decisions::InboxCountState,
     session_snoozed_decisions: HashSet<hull_core::DecisionId>,
@@ -189,8 +144,6 @@ pub struct AppShell {
     inbox_count_task: Option<Task<()>>,
     inbox_count_epoch: u64,
     project_command_task: Option<Task<()>>,
-    project_menu: Option<ProjectId>,
-    switcher_menu: Rc<RefCell<Option<Entity<PopupMenu>>>>,
     rename_project: Option<ProjectId>,
     rename_input: Entity<InputState>,
     _rename_subscription: Subscription,
@@ -236,7 +189,6 @@ pub struct AppShell {
 struct ShellUiState {
     increase_contrast: bool,
     appearance_override: Option<WindowAppearance>,
-    switcher_open: bool,
     roster: RosterUiState,
     palette_enter_key_up_pending: bool,
     loading_scroll_handle: ScrollHandle,
@@ -364,6 +316,9 @@ impl AppShell {
                 cx.notify();
             }
         });
+        let sidebar = cx.new(|_| Sidebar::new(project_items));
+        cx.subscribe_in(&sidebar, window, Self::on_sidebar_event)
+            .detach();
         let away = cx.new(|_| crate::away::AwayView::default());
         cx.subscribe_in(&away, window, Self::on_away_event).detach();
         cx.observe(&away, |_, _, cx| cx.notify()).detach();
@@ -396,13 +351,7 @@ impl AppShell {
             runtime_host: None,
             runtime_startup_error: None,
             runtime_data: None,
-            project_items,
-            project_list_next_offset: None,
-            project_list_loading: false,
-            project_list_refreshing: false,
-            project_list_error: false,
-            project_list_task: None,
-            project_list_event_task: None,
+            sidebar,
             project_picker_task: None,
             inbox_count: crate::decisions::InboxCountState::Loading,
             session_snoozed_decisions: HashSet::new(),
@@ -410,8 +359,6 @@ impl AppShell {
             inbox_count_task: None,
             inbox_count_epoch: 0,
             project_command_task: None,
-            project_menu: None,
-            switcher_menu: Rc::new(RefCell::new(None)),
             rename_project: None,
             rename_input,
             _rename_subscription: rename_subscription,
@@ -475,16 +422,20 @@ impl AppShell {
                 shell.window_title_is_settings = settings_title;
             }
             shell.sync_seat_view(window, cx);
+            shell.sync_sidebar(cx);
             let away = shell.away.read(cx).is_away();
             if let Some(chat) = &shell.hull_conversation {
                 chat.update(cx, |chat, _| chat.set_away(away));
             }
             if shell.destination == AppDestination::AwayBriefing {
-                let projects = &shell.project_items;
-                shell.away.update(cx, |away, _| away.set_projects(projects));
+                let projects = shell.sidebar.read(cx).projects().to_vec();
+                shell
+                    .away
+                    .update(cx, |away, _| away.set_projects(&projects));
             }
         })
         .detach();
+        shell.sync_sidebar(cx);
         shell
     }
 
@@ -603,10 +554,6 @@ impl AppShell {
             cx.notify();
         }
     }
-}
-
-fn inbox_count_project_ids(projects: &[hull_runtime::ProjectListItem]) -> Vec<ProjectId> {
-    projects.iter().map(|project| project.id).collect()
 }
 
 fn selected_seat_unavailability(snapshot: &AppSnapshot, seat_id: &str) -> Option<&'static str> {

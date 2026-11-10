@@ -8,7 +8,9 @@ use crate::components::empty_state_note;
 use crate::components::section_heading;
 use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::FluentBuilder;
-use gpui::{IntoElement, ParentElement, Styled, div, px};
+use gpui::{
+    InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px,
+};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{Sizable, h_flex};
 
@@ -25,10 +27,20 @@ pub(super) fn project_home_active_work(
             project_home_error_section("Active work", shell, cx).into_any_element()
         }
         ProjectHomeSection::Ready(snapshot) => {
-            let content = if snapshot.items.is_empty() {
+            let missions = mission_rows(model, shell, cx);
+            let content = if snapshot.items.is_empty() && missions.is_none() {
                 empty_state_note("Nothing running here yet", cx).into_any_element()
             } else {
-                project_home_active_work_rows(snapshot, model, shell, cx).into_any_element()
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::XS))
+                    .when(!snapshot.items.is_empty(), |content| {
+                        content.child(project_home_active_work_rows(snapshot, model, shell, cx))
+                    })
+                    .when_some(missions, ParentElement::child)
+                    .into_any_element()
             };
             let scopes_unavailable = snapshot.items.iter().any(|item| {
                 matches!(
@@ -45,6 +57,61 @@ pub(super) fn project_home_active_work(
             .into_any_element()
         }
     }
+}
+
+/// One row per mission, so a mission opens its scope view without a sidebar tree.
+fn mission_rows(
+    model: &ProjectHomeModel,
+    shell: &gpui::WeakEntity<AppShell>,
+    cx: &gpui::App,
+) -> Option<gpui::AnyElement> {
+    let theme = cx.hull_theme();
+    let ProjectHomeSection::Ready(tree) = &model.mission_tree else {
+        return None;
+    };
+    if tree.missions.is_empty() {
+        return None;
+    }
+    let mut list = div().w_full().flex().flex_col();
+    for (index, mission) in tree.missions.iter().enumerate() {
+        let scope = hull_core::Scope::new(model.project, Some(mission.id), None).ok()?;
+        let weak = shell.clone();
+        let waiting = mission.needs_you_count;
+        list = list.child(
+            h_flex()
+                .id(format!("project-home-mission-{}", mission.id))
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap(px(spacing::SM))
+                .px(px(spacing::MD))
+                .py(px(spacing::SM))
+                .cursor_pointer()
+                .hover(|row| row.bg(theme.hover))
+                .when(index > 0, |row| row.border_t_1().border_color(theme.border))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(BODY_SIZE))
+                        .child(format!("Mission: {}", mission.name)),
+                )
+                .child(
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(if waiting == 0 {
+                            "Open".to_owned()
+                        } else {
+                            format!("{waiting} waiting on you")
+                        }),
+                )
+                .on_click(move |_, _, cx| {
+                    let _ = weak.update(cx, |shell, cx| shell.open_project_scope(scope, cx));
+                }),
+        );
+    }
+    Some(project_home_raised_group(list, cx).into_any_element())
 }
 
 fn project_home_active_work_rows(
