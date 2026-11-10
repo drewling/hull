@@ -22,7 +22,6 @@ pub struct ProjectActiveWorkItem {
     pub title: String,
     pub scope: ViewAvailability<hull_core::Scope>,
     /// Persisted cancellation declaration, separate from execution and pending-obligation facts.
-    #[serde(default)]
     pub cancellation: Option<WorkCancellationRecord>,
     /// Seats whose active execution is observed in this Runtime process.
     /// A non-empty list preserves positive observations even when other seats are unknown.
