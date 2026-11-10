@@ -86,9 +86,3 @@ Opened from a mission or slice row. It replaces the line "Scoped work items and 
 ## Keyboard
 
 J and K move through the selectable rows in page order (Needs you and others, not Active work until work detail exists), Enter opens the selected row, Cmd-N New work, Esc returns to the sidebar.
-
-## Evidence
-
-Window-only light and dark frames from the shared dev build: populated with mixed statuses (running, waiting, failed), a row with unavailable scope, two seats sharing a role, long titles, and the loading, error and empty states. Stills do not show hover or keyboard focus, so include one frame with focus on a row.
-
-Code: `crates/app/src/shell/project_home_rendering.rs`, `project_active_work_rendering.rs`.

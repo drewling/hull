@@ -58,12 +58,6 @@ Links remain with the question across restart and do not change its answer, draf
 
 J and K move, Enter opens or accepts, Cmd-Return answers, X rejects, R retries, H snoozes, Esc returns from detail to list, Tab order is list, then detail top to bottom.
 
-## Evidence
-
-Window-only light and dark frames from the shared dev build: populated with both tabs, empty, loading, load error, refresh error, and one focused row. Stills cannot prove hover or motion.
-
-Code: `crates/app/src/decisions_view.rs`, `decisions_view/`.
-
 ## Polish fixes I1 to I5, exact values (for ui-impl-2)
 
 Source read at origin/main: `decisions_view/detail.rs` (`render_decision_row`, `render_answer_choices`, `render_answer_footer`), `decisions_view/presentation.rs` (`render_tabs`), tokens in `theme.rs`. No new tokens needed except one, named below. Existing words only.
