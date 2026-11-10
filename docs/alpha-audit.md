@@ -159,12 +159,6 @@ Do these first. Most are small, and several stop real damage now.
 - How: add a check to `scripts/check` that fails when a relative Markdown link in the allowed paths points at a missing file.
 - Depends on: none.
 
-**P0-21 Design docs: short target specs and one rubric**, high, doc, M
-- Merges: UX-24, UX-25, DOC-17, DOC-18.
-- Evidence: `docs/design` is 19,969 words. `seat-view.md` has 2,927 words and `inbox.md` 2,402, with file:line references and numbered fix tickets. `ia.md:78` points at a "Screen fixes" list that does not exist. Status prose appears in specs (`seat-view.md:24`, `hull.md:66`). Slice 11 PROGRESS is 7,746 words. There are two rubrics: `ui-review-rubric.md` (10 criteria, a 9+ gate on every touched screen) and slice 11 "How to judge" (6 criteria). `usage.md` is 193 lines of hedges and adapter internals.
-- How: cap each screen spec at 40 lines (job, primary action, layout sketch, states table, keys), with no file:line references, tickets or status. Cut `ia.md` to about 50 lines and merge `patterns.md` into it. Keep one rubric with 5 criteria, and gate only new or restructured screens (small fixes need a before/after screenshot). Rewrite `usage.md` as about 110 lines of tasks. Add a CI check that fails on spec length and on `:[0-9]+` references in docs/design.
-- Depends on: none.
-
 ### Phase 1: delete dead, reversed and test-only code
 
 These are small, low-risk PRs. Each one deletes its tests in the same PR.
@@ -688,7 +682,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **Install and first run**
 - [ ] A downloaded zip opens without a Gatekeeper override.
 - [ ] First run leads to: connect a provider, open a folder, land in Hull chat with the project lead staffed (P3-01, P3-02).
-- [ ] The README quick start works for someone outside the team, and `usage.md` is a task guide (P0-21).
+- [ ] The README quick start works for someone outside the team.
 - [ ] A bad `.mcp.json` entry is shown in the UI while the rest load (P4-01).
 
 **Data safety and restart**
@@ -716,7 +710,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - [ ] The manual pre-release `smoke.sh` passes against a real model (P4-03).
 
 **Docs and repo hygiene**
-- [ ] About 9 maintained docs, link check green, no `missions/` and no ADRs (P0-17 to P0-21).
+- [ ] About 9 maintained docs, link check green, no `missions/` and no ADRs (P0-17 to P0-20).
 - [ ] README screenshots are recaptured from the release SHA (P3-13).
 - [ ] CI green with PR tests, the ratchet script and the lint denies, and ratchet baselines no worse than at freeze.
 
