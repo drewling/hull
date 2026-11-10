@@ -21,7 +21,7 @@ Synchronous SQLite authority for operational state. Start at [src/lib.rs](src/li
 
 The target send contract persists accepted seat messages without per-message artifact files and serves user and agent sends through one Runtime path. A busy seat receives its message on the next turn. Seat-control custody and delivery-policy pause controls remain, with their persisted send-admission and Store/local quiescence guards.
 
-State, matching events, command receipt and required wake intent commit together. Exact receipt replay precedes current-state checks. Changed command payloads conflict. Queue handoff closes the source as handed off, creates its linked successor and wake in the same transaction. A failed transaction leaves neither half accepted. Queue closure does not accept the task, and a later notification failure does not undo a committed handoff.
+Commands commit state, matching events and any required wake intent together. Queue handoff closes the source as handed off, creates its linked successor and wake intent in the same transaction. A failed transaction leaves neither half accepted. Queue closure does not accept the task, and a later notification failure does not undo a committed handoff.
 
 Recovery reads a coherent cursor with persisted runs, attempts and unsettled effects. Claiming a wake is atomic. An admitted effect without a result is uncertain, not evidence that nothing happened. New dispatch requires a cancellation check. Late usage, transcript and external receipts instead validate the original persisted attempt/run/dispatch identity, without granting new execution authority.
 
