@@ -15,16 +15,15 @@ resolver = "3"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
+license = "Apache-2.0"
 
 [profile.dev]
 debug = "line-tables-only"
 split-debuginfo = "unpacked"
-incremental = false
 
 [profile.test]
 debug = "line-tables-only"
 split-debuginfo = "unpacked"
-incremental = false
 
 [workspace.dependencies]
 apple-native-keyring-store = { version = "=1.0.2", default-features = false, features = ["keychain"] }

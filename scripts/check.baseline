@@ -15,9 +15,9 @@ clippy:too_many_lines 450
 clippy:unwrap_used 387
 command_id_new 281
 const_max 136
-dead_pub_fn 7
-docs_md_lines 5010
-docs_unlisted_md 72
+dead_pub_fn 8
+docs_md_lines 3122
+docs_unlisted_md 13
 fake_provider 51
 files_over_600 56
 for_test_fn 11

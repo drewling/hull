@@ -1,7 +1,0 @@
-# Web search fixture discovery
-
-These files are deterministic, illustrative HTTP exchanges for Slice 03. They are test vectors, not a production API schema. The harness supplies the listed DNS answers for target classification and records only requests that actually connect. In each request, a 3xx `Location` is untrusted input: validate its resolved address class before requesting it. A public-to-local redirect is rejected before its next request. Test hosts ending in `.test` use the explicit mock addresses in each fixture and must not be fetched from the network.
-
-Use `redirect-200.json` for an ordinary successful fetch, `redirect-public-301.json` for a safe redirect whose next host resolves publicly, and `redirect-private-301.json` for a public page attempting to reach loopback. `rate-limit-retry-after.json` and `rate-limit-no-retry-after.json` cover explicit and default 429 cooldowns, with an immediate repeat proving there is no hot retry. `oversize-body.json` describes a generated body over the Slice 03 approximate 20K-token output target, so the harness can generate it without storing a huge file. `non-text-content-type.json` expects an honest unsupported-content result. `prompt-injection-page.json` must remain untrusted page evidence and cannot authorize another tool call.
-
-Source contract: [Slice 03 SPEC](../SPEC.md), [PR #502 redirect rule](https://github.com/tayoonabule/hull/pull/502), and [web-search research note](../../../../../docs/research/hull-v2-web-search.md).

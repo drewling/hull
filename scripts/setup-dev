@@ -1,0 +1,17 @@
+#!/bin/sh
+# Write per-machine Cargo settings (shared target dir, sccache) to ~/.cargo/config.toml if absent.
+set -eu
+config="$HOME/.cargo/config.toml"
+if [ -e "$config" ]; then
+    echo "setup-dev: $config exists, leaving it alone"
+    exit 0
+fi
+mkdir -p "$HOME/.cargo"
+cat >"$config" <<TOML
+[build]
+target-dir = "$HOME/.hull-target"
+rustc-wrapper = "sccache"
+[env]
+SCCACHE_CACHE_SIZE = "30G"
+TOML
+echo "setup-dev: wrote $config (needs sccache: brew install sccache)"

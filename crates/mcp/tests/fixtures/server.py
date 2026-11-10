@@ -27,7 +27,7 @@ def dispatch(message):
     request_id = message.get("id")
     params = message.get("params") or {}
     if method == "server/discover":
-        if LIFECYCLE == "legacy":
+        if LIFECYCLE != "modern":
             return {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32601, "message": "legacy server"}}
         return {"jsonrpc": "2.0", "id": request_id, "result": {
             "resultType": "complete",
@@ -121,6 +121,15 @@ class Handler(BaseHTTPRequestHandler):
                 return
         length = int(self.headers.get("Content-Length", "0"))
         message = json.loads(self.rfile.read(length))
+        init_log = os.environ.get("MCP_INIT_LOG")
+        if init_log and message.get("method") == "initialize":
+            with open(init_log, "a", encoding="utf-8") as log:
+                log.write("initialize\n")
+        if os.environ.get("MCP_EXPIRE_ON_CALL") and message.get("method") == "tools/call":
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         response = dispatch(message)
         body = b"" if response is None else json.dumps(response, separators=(",", ":")).encode()
         write_outcome = "send_attempted"
