@@ -125,11 +125,6 @@ Do these first. Most are small, and several stop real damage now.
 - Depends on: owner decision.
 
 
-**P0-08 MCP and shell tools must see the user's real PATH**, blocker, fix, S
-- Merges: MCP-01, HE-M2.
-- Evidence: `crates/mcp/src/lib.rs:331` calls `.env_clear()`, and `project_mcp_config.rs:127-136` passes only the configured `env`, so npx and uvx are not found. Shell, background process and hook execution use `project_shell_environment(std::env::vars_os())` (`project_shell.rs:287-312`). That only appends `/usr/bin:/bin:/usr/sbin:/sbin`, so a Hull.app launched from Finder has no `/opt/homebrew/bin`, volta or `~/.cargo/bin`. There is no login-shell capture anywhere.
-- How: at startup, run `$SHELL -l -i -c 'env -0'` once with a 5s timeout, cache the result in a OnceLock, and fall back to `vars_os()`. `project_shell_environment` reads from that cache. `parse_stdio_server` overlays the configured env on top, and McpSession keeps `env_clear`. Add one test that launches a server by bare name through a non-standard PATH directory. About 50 LOC. Reference: `zed/crates/util/src/util.rs:393`.
-- Depends on: none.
 
 **P0-12 Clippy reset: drop pedantic, keep a short deny list, use `#[expect]` not `#[allow]`**, medium, simplify, M
 - Merges: TC-07, TC-21, TC-14, RT-27.
@@ -162,12 +157,6 @@ Do these first. Most are small, and several stop real damage now.
 **P0-20 Add a relative-link check for Markdown**, low, doc, S
 - Evidence: `docs/architecture.md` and the crate READMEs now exist and were link-checked by hand; nothing in CI stops a later move from leaving dead relative links.
 - How: add a check to `scripts/check` that fails when a relative Markdown link in the allowed paths points at a missing file.
-- Depends on: none.
-
-**P0-21 Design docs: short target specs and one rubric**, high, doc, M
-- Merges: UX-24, UX-25, DOC-17, DOC-18.
-- Evidence: `docs/design` is 19,969 words. `seat-view.md` has 2,927 words and `inbox.md` 2,402, with file:line references and numbered fix tickets. `ia.md:78` points at a "Screen fixes" list that does not exist. Status prose appears in specs (`seat-view.md:24`, `hull.md:66`). Slice 11 PROGRESS is 7,746 words. There are two rubrics: `ui-review-rubric.md` (10 criteria, a 9+ gate on every touched screen) and slice 11 "How to judge" (6 criteria). `usage.md` is 193 lines of hedges and adapter internals.
-- How: cap each screen spec at 40 lines (job, primary action, layout sketch, states table, keys), with no file:line references, tickets or status. Cut `ia.md` to about 50 lines and merge `patterns.md` into it. Keep one rubric with 5 criteria, and gate only new or restructured screens (small fixes need a before/after screenshot). Rewrite `usage.md` as about 110 lines of tasks. Add a CI check that fails on spec length and on `:[0-9]+` references in docs/design.
 - Depends on: none.
 
 ### Phase 1: delete dead, reversed and test-only code
@@ -232,12 +221,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: APP-24, UX-M4, CORE-07.
 - Evidence: ShortcutsView is the whole Settings screen (`shortcuts_view.rs:431`, 1,986 LOC with provider_profiles), and it exports `reveal_file_in_file_manager`, which the Inbox uses (`review_links.rs:410`). `src/sidebar.rs` holds 10 constants. `project_home_age.rs`, `fixture_appearance` and `work_start_error.rs` are one-line wrappers. The `hull_` prefixes are redundant. `core/formatting.rs` is used only by `app routines_view`.
 - How: rename to `settings_view/sections/{providers,shortcuts}.rs`. Move reveal to `platform.rs`, `formatting.rs` to `app/format.rs`, and the sidebar constants to `theme.rs`. Inline the wrappers and add a one-line crate doc for core ("no IO, UI, device or provider code").
-- Depends on: none.
-
-**P1-11 MCP build script that only probes python3**, low, delete, S
-- Merges: MCP-06.
-- Evidence: `crates/mcp/build.rs` spawns `python3 --version` on every build only to set `cfg(has_python3)` for `tests/protocol.rs:100`.
-- How: check for python3 at test start, or use an rmcp in-process server as a dev-dependency, and delete build.rs.
 - Depends on: none.
 
 ### Phase 2: rewrite and collapse
@@ -626,11 +609,10 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 ### Phase 4: release hardening
 
-**P4-01 A tolerant `.mcp.json`**, high, fix, S
-- Merges: HE-M1.
-- Evidence: `deny_unknown_fields` on file and server (`project_mcp_config.rs:24,31`). One bad server fails the whole file (`:61-67`). Only stdio and http are accepted (`:82-96`). Exactly one `Authorization: Bearer` header is allowed (`:186-200`).
-- How: warn on unknown keys. Return a Result per server and show each failure in the UI while the rest load. Allow arbitrary headers, keeping their values out of Debug output. Give "sse" a clear per-server error.
-- Depends on: P0-08.
+**P4-01 Show each skipped `.mcp.json` server in the UI**, medium, fix, S
+- Evidence: the loader skips a bad server and logs its name and reason with `tracing::warn`, but nothing in the app shows it. The only MCP status the app has is the single open-time error in `runtime_host.rs`.
+- How: carry the per-server failures from `load_project_mcp_servers` to the project status surface and list them there. A server that parses but fails to connect still fails the whole open (`RuntimeError::McpSetup`); make that per-server too.
+- Depends on: none.
 
 **P4-02 Default web search must not impersonate a browser**, medium, fix, S
 - Merges: RT-M03.
@@ -706,8 +688,8 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **Install and first run**
 - [ ] A downloaded zip opens without a Gatekeeper override.
 - [ ] First run leads to: connect a provider, open a folder, land in Hull chat with the project lead staffed (P3-01, P3-02).
-- [ ] The README quick start works for someone outside the team, and `usage.md` is a task guide (P0-21).
-- [ ] A Finder-launched app finds `cargo`, `node`, `npx`, `uv` and `gh` for shell, hooks and MCP (P0-08). A typical Claude Code `.mcp.json` loads, and a bad entry fails alone (P4-01).
+- [ ] The README quick start works for someone outside the team.
+- [ ] A bad `.mcp.json` entry is shown in the UI while the rest load (P4-01).
 
 **Data safety and restart**
 - [ ] Killing the app mid-tool and relaunching marks the run interrupted. The next provider request is well-formed, and the tool is not re-run (P2-06).
@@ -734,7 +716,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - [ ] The manual pre-release `smoke.sh` passes against a real model (P4-03).
 
 **Docs and repo hygiene**
-- [ ] About 9 maintained docs, link check green, no `missions/` and no ADRs (P0-17 to P0-21).
+- [ ] About 9 maintained docs, link check green, no `missions/` and no ADRs (P0-17 to P0-20).
 - [ ] README screenshots are recaptured from the release SHA (P3-13).
 - [ ] CI green with PR tests, the ratchet script and the lint denies, and ratchet baselines no worse than at freeze.
 

@@ -1,5 +1,5 @@
 use hull_core::{ContentHash, ProjectId};
-use hull_mcp::{SessionKey, StdioServer, TransportIdentity};
+use hull_mcp::{HttpHeaders, SessionKey, StdioServer, TransportIdentity};
 
 /// A connection registration failed before the Runtime could admit any tool calls.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
@@ -8,12 +8,12 @@ pub struct McpRegistrationError;
 
 /// Transport configuration for one Runtime-owned MCP session.
 ///
-/// HTTP bearer values and stdio environment values are deliberately not formatted or logged.
+/// HTTP header values and stdio environment values are deliberately not formatted or logged.
 pub enum McpTransportConfig {
     Stdio(StdioServer),
     StreamableHttp {
         endpoint: String,
-        bearer_token: Option<String>,
+        headers: HttpHeaders,
     },
 }
 
@@ -62,7 +62,7 @@ impl McpServerRegistration {
         project: ProjectId,
         root: impl AsRef<std::path::Path>,
         endpoint: String,
-        bearer_token: Option<String>,
+        headers: HttpHeaders,
         credential_reference: ContentHash,
         credential_revision: ContentHash,
         authorization_context: ContentHash,
@@ -79,10 +79,7 @@ impl McpServerRegistration {
         .map_err(|_| McpRegistrationError)?;
         Ok(Self {
             key,
-            transport: McpTransportConfig::StreamableHttp {
-                endpoint,
-                bearer_token,
-            },
+            transport: McpTransportConfig::StreamableHttp { endpoint, headers },
         })
     }
 }

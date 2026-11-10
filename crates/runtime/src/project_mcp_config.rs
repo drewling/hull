@@ -1,5 +1,5 @@
 use hull_core::{ContentHash, ProjectId};
-use hull_mcp::StdioServer;
+use hull_mcp::{HttpHeaders, StdioServer};
 use serde::Deserialize;
 use std::{collections::BTreeMap, ffi::OsString, fs, path::Path};
 use thiserror::Error;
@@ -13,7 +13,7 @@ const PROJECT_MCP_CONFIG: &str = ".mcp.json";
 pub enum HostMcpConfigError {
     #[error("could not read project MCP configuration")]
     Read(#[source] std::io::Error),
-    #[error("project MCP configuration is invalid")]
+    #[error("project MCP server entry is invalid")]
     Invalid,
     #[error("project MCP configuration is invalid")]
     InvalidJson(#[source] serde_json::Error),
@@ -22,14 +22,12 @@ pub enum HostMcpConfigError {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct ProjectMcpFile {
-    #[serde(rename = "mcpServers")]
-    servers: BTreeMap<String, ProjectMcpServer>,
+    #[serde(default, rename = "mcpServers")]
+    servers: BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct ProjectMcpServer {
     #[serde(default, rename = "type")]
     transport: Option<String>,
@@ -45,6 +43,8 @@ struct ProjectMcpServer {
     headers: BTreeMap<String, String>,
 }
 
+/// Loads every server that parses. A bad entry is logged by name and skipped so the rest still
+/// load. Unknown keys are ignored, so configs written for other tools work.
 pub(crate) fn load_project_mcp_servers(
     project: ProjectId,
     project_root: &Path,
@@ -58,13 +58,19 @@ pub(crate) fn load_project_mcp_servers(
     let config: ProjectMcpFile =
         serde_json::from_slice(&contents).map_err(HostMcpConfigError::InvalidJson)?;
     let revision = ContentHash::sha256(&contents);
-    config
-        .servers
-        .into_iter()
-        .map(|(name, server)| {
-            parse_project_server(project, project_root, &name, &server, &revision)
-        })
-        .collect()
+    let mut registrations = Vec::new();
+    for (name, value) in config.servers {
+        let parsed = serde_json::from_value::<ProjectMcpServer>(value)
+            .map_err(|_| HostMcpConfigError::Invalid)
+            .and_then(|server| {
+                parse_project_server(project, project_root, &name, &server, &revision)
+            });
+        match parsed {
+            Ok(registration) => registrations.push(registration),
+            Err(error) => tracing::warn!(server = %name, %error, "project MCP server skipped"),
+        }
+    }
+    Ok(registrations)
 }
 
 fn parse_project_server(
@@ -170,36 +176,22 @@ fn parse_http_server(
     if !crate::host_config::valid_endpoint(&endpoint) {
         return Err(HostMcpConfigError::Invalid);
     }
-    let bearer_token = parse_bearer_header(&server.headers)?;
+    let headers = server
+        .headers
+        .iter()
+        .map(|(name, value)| expand_mcp_value(value).map(|value| (name.clone(), value)))
+        .collect::<Result<Vec<_>, _>>()?;
+    let headers = HttpHeaders::new(headers).map_err(|_| HostMcpConfigError::Invalid)?;
     McpServerRegistration::streamable_http(
         project,
         project_root,
         endpoint,
-        bearer_token,
+        headers,
         reference,
         revision,
         authorization,
     )
     .map_err(|_| HostMcpConfigError::Registration)
-}
-
-fn parse_bearer_header(
-    headers: &BTreeMap<String, String>,
-) -> Result<Option<String>, HostMcpConfigError> {
-    match headers.iter().next() {
-        Some((name, value)) if name.eq_ignore_ascii_case("authorization") && headers.len() == 1 => {
-            let value = expand_mcp_value(value)?;
-            let Some(token) = value.strip_prefix("Bearer ") else {
-                return Err(HostMcpConfigError::Invalid);
-            };
-            if token.trim().is_empty() || token.contains(['\r', '\n']) {
-                return Err(HostMcpConfigError::Invalid);
-            }
-            Ok(Some(token.to_owned()))
-        }
-        None => Ok(None),
-        Some(_) => Err(HostMcpConfigError::Invalid),
-    }
 }
 
 fn expand_mcp_value(value: &str) -> Result<String, HostMcpConfigError> {
@@ -235,7 +227,7 @@ fn expand_mcp_value(value: &str) -> Result<String, HostMcpConfigError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{HostMcpConfigError, load_project_mcp_servers};
+    use super::load_project_mcp_servers;
     use hull_core::ProjectId;
     use std::{fs, process::Command};
 
@@ -291,12 +283,8 @@ mod tests {
         assert_eq!(servers.len(), 1);
         assert_eq!(servers[0].key.project(), project);
         match &servers[0].transport {
-            crate::McpTransportConfig::StreamableHttp {
-                endpoint,
-                bearer_token,
-            } => {
+            crate::McpTransportConfig::StreamableHttp { endpoint, .. } => {
                 assert_eq!(endpoint, "https://mcp.example/tools");
-                assert_eq!(bearer_token.as_deref(), Some("fixture-token"));
             }
             crate::McpTransportConfig::Stdio(_) => {
                 panic!("HTTP config should register a Streamable HTTP transport");
@@ -322,20 +310,39 @@ mod tests {
     }
 
     #[test]
-    fn rejects_invalid_project_mcp_config_without_echoing_values() {
+    fn a_bad_server_entry_fails_alone_and_the_rest_load() {
         let directory = tempfile::tempdir().unwrap();
         fs::write(
             directory.path().join(".mcp.json"),
-            r#"{"mcpServers":{"fixture":{"command":"","env":{"TOKEN":"secret"}}}}"#,
+            r#"{"mcpServers":{
+                "empty-command":{"command":"","env":{"TOKEN":"secret"}},
+                "not-an-object":42,
+                "events":{"type":"sse","url":"https://mcp.example/sse"},
+                "good":{"command":"fixture-server"}
+            }}"#,
         )
         .unwrap();
 
-        let Err(error) = load_project_mcp_servers(ProjectId::new(), directory.path()) else {
-            panic!("invalid MCP config should be rejected");
-        };
+        let servers = load_project_mcp_servers(ProjectId::new(), directory.path()).unwrap();
 
-        assert!(matches!(error, HostMcpConfigError::Invalid));
-        assert!(!error.to_string().contains("secret"));
+        assert_eq!(servers.len(), 1);
+    }
+
+    #[test]
+    fn unknown_keys_and_arbitrary_headers_are_accepted() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(
+            directory.path().join(".mcp.json"),
+            r#"{"$schema":"x","mcpServers":{
+                "local":{"command":"fixture-server","timeout":30},
+                "remote":{"type":"http","url":"https://mcp.example/tools","headers":{"X-Api-Key":"k","Authorization":"Bearer t"}}
+            }}"#,
+        )
+        .unwrap();
+
+        let servers = load_project_mcp_servers(ProjectId::new(), directory.path()).unwrap();
+
+        assert_eq!(servers.len(), 2);
     }
 
     #[test]
@@ -385,11 +392,11 @@ mod tests {
         .unwrap();
 
         for directory in [http_directory, bearer_directory, stdio_directory] {
-            let Err(error) = load_project_mcp_servers(ProjectId::new(), directory.path()) else {
-                panic!("host environment variables must not be expanded from project config");
-            };
-            assert!(matches!(error, HostMcpConfigError::Invalid));
-            assert!(!error.to_string().contains("fixture-host-secret"));
+            let servers = load_project_mcp_servers(ProjectId::new(), directory.path()).unwrap();
+            assert!(
+                servers.is_empty(),
+                "host environment variables must not be expanded from project config"
+            );
         }
     }
 }

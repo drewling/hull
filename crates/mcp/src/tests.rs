@@ -175,8 +175,13 @@ async fn stdio_start_failure_keeps_its_source_without_exposing_process_details()
         "authorization-context",
     );
 
-    let Err(error) =
-        McpSession::connect_stdio(key, server, tokio_util::sync::CancellationToken::new()).await
+    let Err(error) = McpSession::connect_stdio(
+        key,
+        server,
+        Vec::new(),
+        tokio_util::sync::CancellationToken::new(),
+    )
+    .await
     else {
         panic!("the fixture executable does not exist");
     };
