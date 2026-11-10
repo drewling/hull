@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Hull crates depend only along core <- store/providers/mcp/voice <- runtime <- app/cli.
-# Surface-only externals stay in hull-app and hull-cli. Exceptions name the finding that removes them.
+# Surface-only externals stay in hull-app and hull-cli.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 cargo metadata --locked --format-version 1 --no-deps | jq -r '
@@ -12,12 +12,10 @@ cargo metadata --locked --format-version 1 --no-deps | jq -r '
   };
   def surface_only: ["gpui-pre", "gpui-pre-platform", "gpui-component", "gpui-kit",
                      "tracing-subscriber", "dotenvy", "anyhow", "clap"];
-  def exceptions: { "hull-runtime": ["tracing-subscriber", "dotenvy"] };   # removed by the hull-cli split
   .packages[] | .name as $p | select(allowed | has($p))
   | .dependencies[] | select(.kind == null) | .name as $d
   | if ($d | startswith("hull-")) and (allowed[$p] | index($d)) == null
       then "FAIL \($p) -> \($d): not an allowed edge"
     elif (surface_only | index($d)) != null and ($p != "hull-app" and $p != "hull-cli")
-         and ((exceptions[$p] // []) | index($d)) == null
       then "FAIL \($p) -> \($d): surface-only dependency"
     else empty end' | { if grep .; then exit 1; fi; }

@@ -623,6 +623,7 @@ async fn cancelling_host_stream_settles_with_durable_uncertainty() {
             Ok(ProviderEvent::TextDelta("partial".into())),
             Ok(ProviderEvent::Completed),
         ]])
+        // The gate holds the stream open after the first delta and is never released.
         .with_gate(Arc::default(), Arc::default()),
     );
     let runtime = configured_runtime(&directory, provider.clone());

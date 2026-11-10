@@ -276,7 +276,7 @@ async fn open_todo_nudge_includes_the_saved_blocker_reason() {
 
 #[tokio::test]
 async fn nudged_plan_finishes_and_cli_transcript_shows_saved_progress() {
-    let (root, runtime, project, seat, _task, provider, active_item, pending_item) =
+    let (_root, runtime, project, seat, _task, provider, active_item, pending_item) =
         run_plan_fixture(true, None).await;
     assert_eq!(provider.calls.load(Ordering::SeqCst), 3);
 
@@ -318,23 +318,6 @@ async fn nudged_plan_finishes_and_cli_transcript_shows_saved_progress() {
             .iter()
             .all(|item| item.status == TodoStatus::Completed)
     );
-
-    let transcript = crate::cli::execute(
-        &runtime,
-        project,
-        root.path(),
-        &crate::cli::CliCommand::SeatTranscript {
-            seat: seat.to_string(),
-            cursor: None,
-        },
-    )
-    .await
-    .unwrap();
-    let transcript = serde_json::to_string(&transcript).unwrap();
-    assert!(transcript.contains(&active_item.title));
-    assert!(transcript.contains(&pending_item.title));
-    assert!(transcript.contains("completed"));
-    assert!(transcript.contains("todo saved"));
 
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }

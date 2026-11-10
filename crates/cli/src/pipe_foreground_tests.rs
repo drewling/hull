@@ -1,16 +1,15 @@
-use crate::testing::{ScriptedProvider, text_turn};
 use std::{collections::HashMap, fs, path::Path, sync::Arc};
 
-use crate::{
-    HostProviderRouteSettings, HostProviderRoutes, ProviderRegistration, Runtime, RuntimeCommand,
-    ShutdownMode, Store,
-};
 use hull_core::{
     AttemptId, AttemptRouteSnapshot, AttemptState, CommandId, ContentHash, MissedRunPolicy,
     ProjectId, ProjectRelativePath, QueueItemId, Recurrence, RunContext, RunId, RunState, Scope,
     SeatId, SourceRevision, TaskId, Timestamp, WakeId,
 };
-use hull_providers::{Provider, ProviderId, Route, RouteId};
+use hull_runtime::{
+    HostProviderRouteSettings, HostProviderRoutes, Provider, ProviderId, ProviderRegistration,
+    Route, RouteId, Runtime, RuntimeCommand, ShutdownMode, Store,
+    testing::{ScriptedProvider, text_turn},
+};
 use tokio::time::Duration;
 
 struct ForegroundFixture {
@@ -115,7 +114,7 @@ async fn create_due_routine(
         .expect("author routine input");
     let routine = RoutineId::new();
     runtime
-        .create_routine(crate::CreateRoutineInput {
+        .create_routine(hull_runtime::CreateRoutineInput {
             command_id: CommandId::new(),
             scheduled_at,
             definition: RoutineDefinition {
@@ -313,7 +312,15 @@ async fn create_abandoned_foreground(directory: &Path) -> AbandonedForeground {
         .await
         .expect("create task");
 
-    seed_running_attempt(&runtime, project, seat, task, run, attempt).await;
+    runtime
+        .shutdown(ShutdownMode::Drain)
+        .await
+        .expect("release the Store before seeding");
+    drop(runtime);
+    let store = Store::open(directory.join("hull.sqlite")).expect("reopen test Store");
+    seed_running_attempt(&store, project, seat, task, run, attempt);
+    let runtime = Runtime::new(store, directory.join("artifacts"), Vec::new(), Vec::new())
+        .expect("construct test Runtime without providers");
 
     AbandonedForeground {
         runtime,
@@ -323,8 +330,8 @@ async fn create_abandoned_foreground(directory: &Path) -> AbandonedForeground {
     }
 }
 
-async fn seed_running_attempt(
-    runtime: &Runtime,
+fn seed_running_attempt(
+    store: &Store,
     project: ProjectId,
     seat: SeatId,
     task: TaskId,
@@ -349,13 +356,9 @@ async fn seed_running_attempt(
         source_revision,
         credential_ref: None,
     };
-    runtime
-        .store_call(move |store| {
-            store.begin_run(context)?;
-            store.start_attempt(run, attempt, route, None)?;
-            Ok(())
-        })
-        .await
+    store.begin_run(context).expect("seed run");
+    store
+        .start_attempt(run, attempt, route, None)
         .expect("seed persisted running state without submitting Generate");
 }
 
@@ -384,7 +387,7 @@ async fn foreground_route_load_failure_is_reported_before_startup_reconciliation
     )
     .expect("construct test Runtime");
 
-    let error = crate::cli::run_foreground(
+    let error = crate::run_foreground(
         &runtime,
         hull_core::ProjectId::new(),
         directory.path(),
@@ -411,7 +414,7 @@ async fn foreground_startup_interrupts_an_abandoned_attempt_without_provider_dis
     let foreground_runtime = runtime.clone();
     let data_dir = directory.path().to_path_buf();
     let mut foreground = tokio::spawn(async move {
-        crate::cli::run_foreground(&foreground_runtime, project, &data_dir, None).await
+        crate::run_foreground(&foreground_runtime, project, &data_dir, None).await
     });
     let recovered =
         tokio::time::timeout(Duration::from_secs(5), async {

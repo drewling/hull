@@ -7,12 +7,10 @@
 mod ask_user;
 pub mod auth;
 mod bounded_process;
-pub mod cli;
 mod command_submission;
 pub mod commands;
 mod context_compaction;
 mod delegation;
-pub mod diagnostics;
 mod generation_activation;
 mod generation_admission;
 mod generation_commands;
@@ -40,6 +38,7 @@ mod project_definition;
 mod project_edit;
 mod project_events;
 mod project_file_read;
+pub use project_file_read::open_project_file;
 mod project_lead;
 mod project_list_dir;
 mod project_list_events;
@@ -74,7 +73,6 @@ mod shell;
 mod skill_preparation;
 mod skill_tool;
 pub mod skills;
-pub mod startup_env;
 mod startup_reconciliation;
 mod store_workers;
 mod team_composition;
@@ -111,8 +109,8 @@ pub use hull_core::{
 #[cfg(feature = "test-support")]
 pub use hull_providers::testing;
 pub use hull_providers::{
-    CredentialRef, Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
-    ProviderRequest, ProviderStream, Route, RouteId,
+    CredentialRef, Provider, ProviderEffort, ProviderError, ProviderEvent, ProviderFuture,
+    ProviderId, ProviderRequest, ProviderStream, Route, RouteId,
 };
 pub use project_active_work::{
     ActiveWorkSeatFreshness, ProjectActiveWorkItem, ProjectActiveWorkSnapshot,
@@ -183,7 +181,8 @@ pub use hull_store::{
     RenamePodInput, RenameSeatInput, ReplaceSeatTodoPlanInput, RoutineLastRun, RoutineLastRunState,
     RoutineListItem, RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput,
     RunRoutineNowOutcome, SeatRecord, SeatTurnLimit, SetRoutinePausedInput, SetSeatPodInput, Store,
-    StoreError, UserModelSnapshot, WakeFailure, WakeIntent, WorkCancellationRecord, WorkSnapshot,
+    StoreError, UserModelSnapshot, WakeFailure, WakeIntent, WorkCancellationRecord,
+    WorkObligationRecord, WorkSnapshot,
 };
 pub use manual_compaction::CompactContextInput;
 pub use tools::{
@@ -205,9 +204,7 @@ use hull_core::{
     ToolOutcome, ToolResult, UsageRecord, UsageRoute, UsageStatus, WakeId,
 };
 use hull_mcp::{McpError, McpSession};
-use hull_providers::{
-    PRICE_CATALOG_REVISION, ProviderEffort, ProviderRateLimitWindow, calculate_usage_cost,
-};
+use hull_providers::{PRICE_CATALOG_REVISION, ProviderRateLimitWindow, calculate_usage_cost};
 use hull_store::{SnapshotWithCursor, StartupSnapshot, WakeState, WakeStopReason};
 use project_mutation::ProjectMutationContext;
 use project_shell::project_shell_environment;
@@ -431,10 +428,7 @@ struct RuntimeInner {
     #[cfg(target_os = "macos")]
     voice: voice::VoiceRuntime,
     #[cfg(test)]
-    #[cfg(test)]
     wake_before_admission_hook: Mutex<Option<WakeBeforeAdmissionHook>>,
-    #[cfg(test)]
-    cli_task_created_hook: Mutex<Option<CliTaskCreatedHook>>,
 }
 
 impl RuntimeInner {
@@ -450,9 +444,6 @@ impl RuntimeInner {
 #[cfg(test)]
 type WakeBeforeAdmissionHook =
     Box<dyn FnOnce(ProjectId, SeatId) -> futures_util::future::BoxFuture<'static, ()> + Send>;
-
-#[cfg(test)]
-type CliTaskCreatedHook = Box<dyn FnOnce(TaskId) + Send>;
 
 #[derive(Clone, Default)]
 pub(crate) struct RouteRegistry {

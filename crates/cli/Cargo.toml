@@ -1,0 +1,58 @@
+[package]
+name = "hull-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+autotests = false
+
+[[bin]]
+name = "hull"
+path = "src/main.rs"
+
+[dependencies]
+hull-core = { path = "../core" }
+hull-runtime = { path = "../runtime" }
+chrono.workspace = true
+clap.workspace = true
+dotenvy.workspace = true
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework.workspace = true
+security-framework-sys.workspace = true
+
+[dev-dependencies]
+hull-runtime = { path = "../runtime", features = ["test-support"] }
+futures-util.workspace = true
+hull-providers = { path = "../providers" }
+hull-store = { path = "../store" }
+rusqlite.workspace = true
+tempfile.workspace = true
+
+[[test]]
+name = "cli_acceptance"
+path = "tests/cli_acceptance.rs"
+
+[[test]]
+name = "work_routing_acceptance"
+path = "tests/work_routing_acceptance.rs"
+
+[[test]]
+name = "hooks_cli_acceptance"
+path = "tests/hooks_cli_acceptance.rs"
+
+[[test]]
+name = "interrupted_run_recovery"
+path = "tests/interrupted_run_recovery.rs"
+
+[lints]
+workspace = true

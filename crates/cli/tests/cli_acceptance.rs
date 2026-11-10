@@ -6,12 +6,10 @@ mod compact_cli;
 
 use std::{fs, path::Path, process::Command, sync::Arc};
 
+use hull_cli::{self as cli, parse_args};
 use hull_core::{CommandId, ContentBlock, EventCursor, Message, ProjectId, Role, SeatId};
 use hull_providers::{ProviderError, ProviderEvent, ProviderId, Route, RouteId};
-use hull_runtime::{
-    ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, ToolRegistration,
-    cli::{self, parse_args},
-};
+use hull_runtime::{ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, ToolRegistration};
 use hull_store::Store;
 use tempfile::TempDir;
 

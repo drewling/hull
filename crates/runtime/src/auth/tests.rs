@@ -1,10 +1,10 @@
 use super::{
-    AuthCommand, AuthError, AuthProvider, CredentialLookupUnavailable, CredentialUninspectable,
+    AuthError, AuthProvider, CredentialLookupUnavailable, CredentialUninspectable,
     OAuthCredentialObservationState, OAuthProfileCredentialObservation, classify_auth_error,
     classify_lookup_error, credential_for_async, credential_reference_configured, metadata_worker,
-    observe_oauth_profile_credentials, open_browser_with, parse_args, read_metadata,
-    remove_credential_async, route_credential_reference, session_state, set_credential,
-    set_credential_async, set_credential_if_unchanged, spawn_logout_operation,
+    observe_oauth_profile_credentials, open_browser_with, read_metadata, remove_credential_async,
+    route_credential_reference, session_state, set_credential, set_credential_async,
+    set_credential_if_unchanged, spawn_logout_operation,
 };
 use hull_providers::CredentialRef;
 use std::fs;
@@ -47,33 +47,11 @@ async fn route_retry_selects_saved_profile_without_repeating_sign_in() {
 }
 
 #[test]
-fn auth_parser_explains_usage_and_missing_provider() {
-    let usage = parse_args(&["auth".into()]).unwrap_err();
+fn unsupported_provider_names_the_supported_choices() {
     assert_eq!(
-        usage.to_string(),
-        "Usage: hull auth login PROVIDER [--route ID] | auth logout PROVIDER [--route ID] | auth status [--check]"
-    );
-    assert!(crate::cli::is_usage_error(&usage.to_string()));
-
-    let missing = parse_args(&["auth".into(), "login".into()]).unwrap_err();
-    assert_eq!(
-        missing.to_string(),
-        "missing provider for `hull auth login`; choose `openai` or `anthropic`"
-    );
-    assert!(crate::cli::is_usage_error(&missing.to_string()));
-
-    let missing_logout = parse_args(&["auth".into(), "logout".into()]).unwrap_err();
-    assert_eq!(
-        missing_logout.to_string(),
-        "missing provider for `hull auth logout`; choose `openai` or `anthropic`"
-    );
-
-    let unsupported = parse_args(&["auth".into(), "login".into(), "unknown".into()]).unwrap_err();
-    assert_eq!(
-        unsupported.to_string(),
+        AuthProvider::parse("unknown").unwrap_err().to_string(),
         "unsupported provider 'unknown'; choose 'openai' or 'anthropic'"
     );
-    assert!(!crate::cli::is_usage_error(&unsupported.to_string()));
 }
 
 #[tokio::test]
@@ -252,57 +230,6 @@ fn observation_serialization_excludes_credentials_and_marks_expired_access_only(
     assert!(!text.contains("refresh_token"));
     assert!(!text.contains("opaque-client-ref"));
     assert!(!text.contains("refresh-token-value"));
-}
-
-#[test]
-fn auth_command_parser_handles_login_status_logout_and_route_selection() {
-    assert_eq!(
-        parse_args(&["auth".into(), "login".into(), "openai".into()]).unwrap(),
-        AuthCommand::Login {
-            provider: AuthProvider::OpenAi,
-            route: None,
-            import_claude_code: false,
-        }
-    );
-    assert_eq!(
-        parse_args(&[
-            "auth".into(),
-            "login".into(),
-            "anthropic".into(),
-            "--route".into(),
-            "claude-main".into(),
-        ])
-        .unwrap(),
-        AuthCommand::Login {
-            provider: AuthProvider::Anthropic,
-            route: Some("claude-main".into()),
-            import_claude_code: false,
-        }
-    );
-    assert_eq!(
-        parse_args(&[
-            "auth".into(),
-            "login".into(),
-            "anthropic".into(),
-            "--import-claude-code".into(),
-        ])
-        .unwrap(),
-        AuthCommand::Login {
-            provider: AuthProvider::Anthropic,
-            route: None,
-            import_claude_code: true,
-        }
-    );
-    assert_eq!(
-        parse_args(&["auth".into(), "status".into()]).unwrap(),
-        AuthCommand::Status { check: false }
-    );
-    assert_eq!(
-        parse_args(&["auth".into(), "status".into(), "--check".into()]).unwrap(),
-        AuthCommand::Status { check: true }
-    );
-    assert!(parse_args(&["auth".into(), "login".into(), "unknown".into()]).is_err());
-    assert!(parse_args(&["auth".into(), "status".into(), "openai".into()]).is_err());
 }
 
 #[test]

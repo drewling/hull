@@ -100,7 +100,7 @@ fn validate_scratch_dir(path: &Path, fixture_mode: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn owner_data_dir() -> Result<PathBuf, String> {
+pub(crate) fn owner_data_dir() -> Result<PathBuf, String> {
     let home = env::var_os("HOME").ok_or_else(|| "Home directory is unavailable".to_owned())?;
     Ok(PathBuf::from(home).join("Library/Application Support/Hull"))
 }

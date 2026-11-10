@@ -219,22 +219,10 @@ async fn project_patch_installs_files_and_undo_restores_previous_contents() {
     assert_file_contents(&project_root.join("updated.txt"), "after\n");
     assert_eq!(provider.request_count(), 2);
     assert!(provider.requests(|requests| has_tool_result(&requests[1])));
-    let undo = crate::cli::execute(
-        &runtime,
-        project,
-        &project_root,
-        &crate::cli::CliCommand::SeatSend {
-            seat: seat.to_string(),
-            text: "/undo".into(),
-            route: None,
-            source: None,
-            effort: None,
-            max_output_tokens: None,
-        },
-    )
-    .await
-    .unwrap();
-    let undo: crate::ProjectUndoResult = serde_json::from_value(undo).unwrap();
+    let undo = runtime
+        .undo_latest_project_turn(project, seat)
+        .await
+        .unwrap();
     assert_eq!(undo.restored_paths.len(), 2, "undo result: {undo:?}");
     assert!(
         undo.restored_paths
