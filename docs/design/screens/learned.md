@@ -37,12 +37,6 @@ Any link to Settings, Shortcuts reads as text with an underline on hover, `accen
 
 Tab follows Scope, Learn, Suggest, Update when visible, then the belief list and detail actions. When Update is hidden, Tab skips it from Suggest to the belief list. Backwards Tab follows the same route in reverse.
 
-## Evidence
-
-Window-only light and dark frames from the shared dev build: populated, nested with breadcrumb, Update now in ready, running, disabled and failed states, empty, loading, error. Stills cannot prove motion.
-
-Code: `crates/app/src/user_model_view/`.
-
 ## Empty and evidence wording (Slice 06 honesty rule)
 
 No scored labels exist yet. Manual Inbox answers and corrections feed the model through Hull's project journal; the screen must not claim a measured quality result.

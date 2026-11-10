@@ -30,9 +30,3 @@ This state is only for `AppScreen::NoProject`. Keep the current loading and load
 - [Gemini agent home](../references/mobbin/15-gemini-agent-home.webp): use as the reference for a clear primary task and project navigation context. Do not copy its web composer or its project-specific content.
 - [Perplexity agent home](../references/mobbin/16-perplexity-agent-home.webp): compare its clear starting point, not its product-specific content.
 - Hull's existing `empty_state` component and theme tokens remain the visual source of truth.
-
-## Evidence
-
-Capture the no-project state on Project Home, Inbox and Routines in light and dark from the shared dev build. Include a keyboard-focused Open folder frame and one frame with picker feedback visible. These frames prove only the state shown.
-
-Code: `crates/app/src/shell/widgets.rs`, `crates/app/src/shell/render.rs`, `crates/app/src/shell/destination_navigation.rs`.
