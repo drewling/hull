@@ -11,7 +11,7 @@ pub(super) fn schedule_composer_on_next_frame(
     });
 }
 
-pub(crate) fn selected_seat_position(
+pub(super) fn selected_seat_position(
     seats: &[AppSeat],
     started_seat: &mut Option<String>,
     previously_selected: Option<&str>,

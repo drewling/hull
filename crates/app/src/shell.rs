@@ -55,7 +55,7 @@ pub(super) const PROJECT_PAGE_SIZE: usize = if cfg!(test) { 2 } else { 500 };
 mod away;
 #[cfg(any(test, feature = "offscreen-capture"))]
 mod away_capture;
-pub(crate) mod helpers;
+mod helpers;
 mod hull_conversation_sidebar;
 mod key_handling;
 mod render;
@@ -230,8 +230,6 @@ pub struct AppShell {
     mission_usage_task: Option<Task<()>>,
     mission_usage_refresh: crate::project_home::MissionUsageRefresh,
     project_root_recovery_task: Option<Task<()>>,
-    // Closed on the first rendered frame; a subscriber with span-close timing reads cold launch from it.
-    launch_span: tracing::Span,
     project_event_task: Option<Task<()>>,
     project_event_generation: u64,
     project_event_progress: project_events::ProjectEventProgress,
@@ -481,7 +479,6 @@ impl AppShell {
             mission_usage_task: None,
             mission_usage_refresh: crate::project_home::MissionUsageRefresh::default(),
             project_root_recovery_task: None,
-            launch_span: tracing::info_span!("launch_to_first_frame"),
             project_event_task: None,
             project_event_generation: 0,
             project_event_progress: project_events::ProjectEventProgress::default(),

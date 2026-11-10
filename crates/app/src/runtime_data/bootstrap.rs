@@ -58,23 +58,6 @@ use tokio_util::sync::CancellationToken;
 pub const PROJECT_SEAT_LIMIT: usize = 500;
 pub const MAX_ACTIVE_READS: usize = 4;
 
-#[derive(Debug)]
-struct WorkStartError(String);
-
-impl WorkStartError {
-    fn new(message: impl Into<String>) -> Self {
-        Self(message.into())
-    }
-}
-
-impl std::fmt::Display for WorkStartError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for WorkStartError {}
-
 #[derive(Clone)]
 pub(crate) struct WorkStartPlan {
     pub create: CreateWorkInput,
@@ -657,7 +640,7 @@ impl RuntimeHostData {
 
 impl RuntimeProjectData {
     #[cfg(test)]
-    async fn start_work(&self, plan: WorkStartPlan) -> Result<StartedRun, WorkStartError> {
+    async fn start_work(&self, plan: WorkStartPlan) -> Result<StartedRun, String> {
         self.start_work_with_progress(plan, None).await
     }
 
@@ -665,10 +648,10 @@ impl RuntimeProjectData {
         &self,
         plan: WorkStartPlan,
         seat_ready: Option<oneshot::Sender<()>>,
-    ) -> Result<StartedRun, WorkStartError> {
+    ) -> Result<StartedRun, String> {
         match self.start_work_with_outcome(plan, seat_ready).await? {
             WorkStartOutcome::Started(run) => Ok(run),
-            WorkStartOutcome::Queued { .. } => Err(WorkStartError::new(
+            WorkStartOutcome::Queued { .. } => Err(String::from(
                 "The work was queued because the seat cannot receive delivery right now.",
             )),
         }
@@ -678,21 +661,19 @@ impl RuntimeProjectData {
         &self,
         plan: WorkStartPlan,
         seat_ready: Option<oneshot::Sender<()>>,
-    ) -> Result<WorkStartOutcome, WorkStartError> {
+    ) -> Result<WorkStartOutcome, String> {
         if plan.create.scope.project() != self.project || plan.authored_message.content().is_empty()
         {
-            return Err(WorkStartError::new(
+            return Err(String::from(
                 "The work request is invalid. Review it and try again.",
             ));
         }
         let project = self.project;
         let context = self.project_runtime_context(project).await.map_err(|_| {
-            WorkStartError::new(
-                "The project runtime is unavailable. Reopen the project and try again.",
-            )
+            String::from("The project runtime is unavailable. Reopen the project and try again.")
         })?;
         // Reject a missing sign-in before any seat or task is created.
-        self.resolve_start_route().map_err(WorkStartError::new)?;
+        self.resolve_start_route()?;
         let runtime = context.runtime;
         let ensure_seat = hull_runtime::EnsureNativeSeatForStart {
             request_id: plan.seat_request_id,
@@ -717,9 +698,10 @@ impl RuntimeProjectData {
         }
         let mut dispatch_plan = plan;
         dispatch_plan.create.owner = seat;
-        let guard = self.tracker.begin_operation().ok_or_else(|| {
-            WorkStartError::new("Hull is shutting down. Reopen the project to retry.")
-        })?;
+        let guard = self
+            .tracker
+            .begin_operation()
+            .ok_or_else(|| String::from("Hull is shutting down. Reopen the project to retry."))?;
         self.persist_start_work(&runtime, &dispatch_plan).await?;
         self.dispatch_start_run(runtime, dispatch_plan, guard).await
     }
@@ -728,7 +710,7 @@ impl RuntimeProjectData {
         &self,
         runtime: &Runtime,
         plan: &WorkStartPlan,
-    ) -> Result<(), WorkStartError> {
+    ) -> Result<(), String> {
         let project = self.project;
         let create = plan.create.clone();
         let task = plan.create.task;
@@ -797,7 +779,7 @@ impl RuntimeProjectData {
         runtime: Runtime,
         plan: WorkStartPlan,
         guard: ReadGuard,
-    ) -> Result<WorkStartOutcome, WorkStartError> {
+    ) -> Result<WorkStartOutcome, String> {
         let mut admitted = runtime.subscribe_run_admitted();
         let provisional = runtime.subscribe_provisional();
         let project = self.project;
@@ -834,13 +816,13 @@ impl RuntimeProjectData {
                         return Ok(WorkStartOutcome::Started(StartedRun { project, task, owner, run, attempt, tool_activity, provisional, completion }));
                     }
                     Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {},
-                    Err(broadcast::error::RecvError::Closed) => return Err(WorkStartError::new(
+                    Err(broadcast::error::RecvError::Closed) => return Err(String::from(
                         "The run could not be observed after dispatch.",
                     )),
                 },
                 result = &mut completion => {
                     let Ok(result) = result else {
-                        return Err(WorkStartError::new(
+                        return Err(String::from(
                             "Hull stopped before the run could be confirmed.",
                         ));
                     };
@@ -856,10 +838,10 @@ impl RuntimeProjectData {
                                 hull_runtime::StoreError::ControlBlocked
                             )
                         ) => return Ok(WorkStartOutcome::Queued { project, owner }),
-                        Err(_) => return Err(WorkStartError::new(
+                        Err(_) => return Err(String::from(
                             "The work was saved, but the provider run did not start. Retry the same work.",
                         )),
-                        Ok(()) => return Err(WorkStartError::new(
+                        Ok(()) => return Err(String::from(
                             "The run could not be confirmed for this work. Reload the seat and check its transcript.",
                         )),
                     }
@@ -874,7 +856,7 @@ async fn execute_work_start_operation<T, F>(
     runtime_message: &'static str,
     executor_message: &'static str,
     future: F,
-) -> Result<T, WorkStartError>
+) -> Result<T, String>
 where
     T: Send + 'static,
     F: Future<Output = Result<T, RuntimeError>> + Send + 'static,
@@ -882,14 +864,14 @@ where
     executor
         .spawn(future)
         .await
-        .map_err(|_| WorkStartError::new(executor_message))?
+        .map_err(|_| String::from(executor_message))?
         .map_err(|error| {
             let message = if error.is_project_archived() {
                 "This project is archived. Unarchive it before starting work."
             } else {
                 runtime_message
             };
-            WorkStartError::new(message)
+            String::from(message)
         })
 }
 

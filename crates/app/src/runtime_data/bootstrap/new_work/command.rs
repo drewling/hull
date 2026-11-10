@@ -428,7 +428,7 @@ impl NewWorkComposer {
 
     pub(super) fn complete_start(
         &mut self,
-        result: Result<WorkStartOutcome, super::super::WorkStartError>,
+        result: Result<WorkStartOutcome, String>,
         project: ProjectId,
         task: TaskId,
         project_name: String,

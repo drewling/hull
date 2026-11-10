@@ -60,23 +60,15 @@ pub(crate) fn local_month_day_time(at: hull_core::Timestamp) -> String {
         .to_string()
 }
 
-/// A compact local timestamp for lists and a complete local value for tooltips.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct LocalTimestampDisplay {
-    pub compact: String,
-    pub full: String,
-}
-
 /// Format a timestamp relative to an injected clock and timezone.
 ///
 /// Today uses a time; older dates use a month and day. The compact label omits
-/// the timezone abbreviation while the full label keeps it for an unambiguous tooltip.
-#[must_use]
-pub fn format_local_timestamp<Tz: TimeZone>(
+/// the timezone abbreviation (first value) while the full label (second) keeps it for an unambiguous tooltip.
+pub(crate) fn format_local_timestamp<Tz: TimeZone>(
     timestamp: Timestamp,
     now: Timestamp,
     timezone: &Tz,
-) -> LocalTimestampDisplay
+) -> (String, String)
 where
     Tz::Offset: std::fmt::Display,
 {
@@ -88,10 +80,10 @@ where
         local.format("%b %-d").to_string()
     };
 
-    LocalTimestampDisplay {
+    (
         compact,
-        full: local.format("%B %-d, %Y at %-I:%M:%S %p %Z").to_string(),
-    }
+        local.format("%B %-d, %Y at %-I:%M:%S %p %Z").to_string(),
+    )
 }
 
 #[cfg(test)]
@@ -146,11 +138,13 @@ mod tests {
         let timezone = FixedOffset::east_opt(2 * 60 * 60).expect("valid offset");
         let now = timestamp("2026-10-25T00:30:00Z");
 
-        let today = format_local_timestamp(timestamp("2026-10-24T23:15:00Z"), now, &timezone);
-        assert_eq!(today.compact, "1:15 AM");
-        assert_eq!(today.full, "October 25, 2026 at 1:15:00 AM +02:00");
+        let (today_compact, today_full) =
+            format_local_timestamp(timestamp("2026-10-24T23:15:00Z"), now, &timezone);
+        assert_eq!(today_compact, "1:15 AM");
+        assert_eq!(today_full, "October 25, 2026 at 1:15:00 AM +02:00");
 
-        let older = format_local_timestamp(timestamp("2026-10-23T23:15:00Z"), now, &timezone);
-        assert_eq!(older.compact, "Oct 24");
+        let (older_compact, _) =
+            format_local_timestamp(timestamp("2026-10-23T23:15:00Z"), now, &timezone);
+        assert_eq!(older_compact, "Oct 24");
     }
 }

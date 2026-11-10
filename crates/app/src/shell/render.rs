@@ -169,7 +169,6 @@ impl Render for AppShell {
                 cx.entity().downgrade(),
             ));
         }
-        self.launch_span = tracing::Span::none();
         root.on_action(
             cx.listener(|this, _: &crate::decisions_view::ShowInbox, window, cx| {
                 this.enter_inbox(window, cx);

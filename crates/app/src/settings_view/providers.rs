@@ -5,7 +5,7 @@ use gpui::{Context, FocusHandle, InteractiveElement, IntoElement, ParentElement,
 use gpui_component::button::Button;
 use gpui_component::{Disableable, Sizable, h_flex};
 
-use super::shortcuts::SettingsView;
+use super::SettingsView;
 use crate::{
     components::settings_section,
     runtime_data::RuntimeHostData,

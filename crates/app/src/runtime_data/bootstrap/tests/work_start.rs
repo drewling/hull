@@ -45,7 +45,7 @@ fn missing_route_credentials_reject_start_before_creating_a_seat() {
     );
     assert!(matches!(
         result,
-        Err(error) if error.to_string() == "Sign in to OpenAI to start work."
+        Err(error) if error == "Sign in to OpenAI to start work."
     ));
 
     let snapshot = fixture

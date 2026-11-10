@@ -139,8 +139,7 @@ fails if it breaks (paths under `crates/`):
    Tests: `fetch_pins_connections_to_the_validated_dns_addresses`,
    `fetch_stops_a_public_to_loopback_redirect_before_the_second_request` (runtime/src/web_fetch/tests.rs).
 7. Agent-supplied URLs are confirmed before opening and displayed with control/bidi characters stripped.
-   Tests: `review_link_display_formats_destinations_and_removes_display_controls`,
-   `changed_review_file_identity_suppresses_finder_dispatch` (app/src/decisions_view/detail/review_links.rs).
+   Test: `review_link_display_formats_destinations_and_removes_display_controls` (app/src/decisions_view/detail/review_links.rs).
 8. MCP sessions never reinitialize and replay a call after an expired session.
    Test: `expired_http_session_fails_the_call_without_reinitializing_or_replaying_it` (mcp/tests/protocol.rs).
 9. Store open never deletes a file it cannot identify as Hull's (schema identity check in `persistence.rs`).
