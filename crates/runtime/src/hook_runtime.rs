@@ -666,10 +666,8 @@ impl Runtime {
         let effect_id = EffectId::new();
         let command_hash = ContentHash::sha256(handler.command.as_bytes());
         let arguments = serde_json::json!({
-            "event": handler.event.as_str(),
-            "source": handler.source,
-            "order": handler.order,
-            "effect_id": effect_id.to_string(),
+            "event": handler.event.as_str(), "source": handler.source,
+            "order": handler.order, "effect_id": effect_id.to_string(),
             "arguments_hash": command_hash.as_str(),
         });
         let call = ToolCall::new(

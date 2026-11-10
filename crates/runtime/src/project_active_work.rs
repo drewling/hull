@@ -288,6 +288,323 @@ mod tests {
     use hull_core::{CommandId, ProjectId, QueueItemId};
     use hull_store::{ProjectActiveWorkCandidate, Store};
 
+    fn seat_view(
+        project: ProjectId,
+        seat: SeatId,
+        task: ViewAvailability<Option<SeatTaskSummary>>,
+    ) -> hull_core::SeatView {
+        hull_core::SeatView {
+            project,
+            seat,
+            pod: ViewAvailability::Unknown,
+            generation: ViewAvailability::Unknown,
+            display_name: "Builder".to_owned(),
+            lifecycle: ViewAvailability::Available(SeatLifecycleState::Awake),
+            attention: SeatAttention::None,
+            current_task: task,
+            current_run: ViewAvailability::Available(Some(hull_core::RunId::new())),
+            route_label: ViewAvailability::Unknown,
+            last_activity: LastActivity::NeverActive,
+            usage: ViewAvailability::Unknown,
+            delivery: SeatDeliveryControl {
+                desired_policy: ViewAvailability::Available(DeliveryPolicy::Automatic),
+                effective_guard: DeliveryGuardState::Open,
+                execution: ExecutionState::Active,
+                quiescence: hull_core::QuiescenceState::Quiescent,
+                control_revision: ViewAvailability::Available(0),
+                reason: None,
+            },
+        }
+    }
+
+    #[test]
+    fn active_work_keeps_running_and_pending_facts_separate() {
+        let project = ProjectId::new();
+        let task = TaskId::new();
+        let seat = SeatId::new();
+        let page = ProjectActiveWorkPage {
+            project,
+            items: vec![ProjectActiveWorkCandidate {
+                task,
+                title: "Ship feature".to_owned(),
+                scope: ViewAvailability::Available(Scope::new(project, None, None).unwrap()),
+                cancellation: None,
+                pending_obligations: ViewAvailability::Available(PendingWorkObligations {
+                    count: 1,
+                    owner_seat_ids: vec![seat],
+                }),
+            }],
+            has_more: false,
+            work_cursor: EventCursor::new(12),
+        };
+        let observed_at = Timestamp::now();
+        let seat_snapshot = SeatViewSnapshot {
+            project,
+            cursor: EventCursor::new(10),
+            observed_at,
+            availability: ViewAvailability::Available(()),
+            seats: vec![seat_view(
+                project,
+                seat,
+                ViewAvailability::Available(Some(SeatTaskSummary {
+                    id: task,
+                    title: "Ship feature".to_owned(),
+                })),
+            )],
+        };
+
+        let snapshot = project_active_work_snapshot_with_seat_view(page, &seat_snapshot);
+        assert_eq!(snapshot.work_cursor, EventCursor::new(12));
+        assert_eq!(
+            snapshot.seat_snapshot,
+            ViewAvailability::Available(ActiveWorkSeatFreshness {
+                cursor: EventCursor::new(10),
+                observed_at,
+            })
+        );
+        let item = &snapshot.items[0];
+        assert_eq!(
+            item.observed_active_seat_ids,
+            ViewAvailability::Available(vec![seat])
+        );
+        assert_eq!(
+            item.observed_active_seat_ids_coverage,
+            ViewAvailability::Available(())
+        );
+        assert_eq!(
+            item.recorded_running_seat_ids,
+            ViewAvailability::Available(vec![seat])
+        );
+        assert_eq!(
+            item.recorded_running_seat_ids_coverage,
+            ViewAvailability::Available(())
+        );
+        assert_eq!(
+            item.pending_obligations,
+            ViewAvailability::Available(PendingWorkObligations {
+                count: 1,
+                owner_seat_ids: vec![seat],
+            })
+        );
+    }
+
+    #[test]
+    fn persisted_running_row_is_recorded_without_claiming_local_execution() {
+        let project = ProjectId::new();
+        let task = TaskId::new();
+        let seat = SeatId::new();
+        let page = ProjectActiveWorkPage {
+            project,
+            items: vec![ProjectActiveWorkCandidate {
+                task,
+                title: "Ship feature".to_owned(),
+                scope: ViewAvailability::Unknown,
+                cancellation: None,
+                pending_obligations: ViewAvailability::Available(PendingWorkObligations {
+                    count: 1,
+                    owner_seat_ids: vec![seat],
+                }),
+            }],
+            has_more: false,
+            work_cursor: EventCursor::new(3),
+        };
+        let mut seat = seat_view(
+            project,
+            seat,
+            ViewAvailability::Available(Some(SeatTaskSummary {
+                id: task,
+                title: "Ship feature".to_owned(),
+            })),
+        );
+        let seat_id = seat.seat;
+        seat.delivery.execution = ExecutionState::Unknown;
+        let snapshot = SeatViewSnapshot {
+            project,
+            cursor: EventCursor::new(4),
+            observed_at: Timestamp::now(),
+            availability: ViewAvailability::Available(()),
+            seats: vec![seat],
+        };
+
+        let item = &project_active_work_snapshot_with_seat_view(page, &snapshot).items[0];
+
+        assert_eq!(item.observed_active_seat_ids, ViewAvailability::Unknown);
+        assert_eq!(
+            item.observed_active_seat_ids_coverage,
+            ViewAvailability::Unknown
+        );
+        assert_eq!(
+            item.recorded_running_seat_ids,
+            ViewAvailability::Available(vec![seat_id])
+        );
+        assert_eq!(
+            item.recorded_running_seat_ids_coverage,
+            ViewAvailability::Available(())
+        );
+    }
+
+    #[test]
+    fn positive_active_seats_survive_incomplete_task_membership() {
+        let project = ProjectId::new();
+        let task = TaskId::new();
+        let local_seat = SeatId::new();
+        let recorded_seat = SeatId::new();
+        let unknown_seat = SeatId::new();
+        let mut recorded_only = seat_view(
+            project,
+            recorded_seat,
+            ViewAvailability::Available(Some(SeatTaskSummary {
+                id: task,
+                title: "Ship feature".to_owned(),
+            })),
+        );
+        recorded_only.delivery.execution = ExecutionState::Unknown;
+        let mut unknown_association = seat_view(project, unknown_seat, ViewAvailability::Unknown);
+        unknown_association.delivery.execution = ExecutionState::Unknown;
+        let snapshot = SeatViewSnapshot {
+            project,
+            cursor: EventCursor::new(4),
+            observed_at: Timestamp::now(),
+            availability: ViewAvailability::Available(()),
+            seats: vec![
+                seat_view(
+                    project,
+                    local_seat,
+                    ViewAvailability::Available(Some(SeatTaskSummary {
+                        id: task,
+                        title: "Ship feature".to_owned(),
+                    })),
+                ),
+                recorded_only,
+                unknown_association,
+            ],
+        };
+        let page = ProjectActiveWorkPage {
+            project,
+            items: vec![ProjectActiveWorkCandidate {
+                task,
+                title: "Ship feature".to_owned(),
+                scope: ViewAvailability::Unknown,
+                cancellation: None,
+                pending_obligations: ViewAvailability::Available(PendingWorkObligations {
+                    count: 1,
+                    owner_seat_ids: vec![local_seat],
+                }),
+            }],
+            has_more: false,
+            work_cursor: EventCursor::new(3),
+        };
+
+        let item = &project_active_work_snapshot_with_seat_view(page, &snapshot).items[0];
+
+        assert_eq!(
+            item.observed_active_seat_ids,
+            ViewAvailability::Available(vec![local_seat])
+        );
+        assert_eq!(
+            item.observed_active_seat_ids_coverage,
+            ViewAvailability::Unknown
+        );
+        assert_eq!(
+            item.recorded_running_seat_ids,
+            ViewAvailability::Available(vec![local_seat, recorded_seat])
+        );
+        assert_eq!(
+            item.recorded_running_seat_ids_coverage,
+            ViewAvailability::Unknown
+        );
+    }
+
+    #[test]
+    fn reused_seat_snapshot_from_another_project_is_not_trusted() {
+        let project = ProjectId::new();
+        let other_project = ProjectId::new();
+        let seat_snapshot = SeatViewSnapshot {
+            project: other_project,
+            cursor: EventCursor::new(10),
+            observed_at: Timestamp::now(),
+            availability: ViewAvailability::Available(()),
+            seats: Vec::new(),
+        };
+        let work = ProjectActiveWorkPage {
+            project,
+            items: Vec::new(),
+            has_more: false,
+            work_cursor: EventCursor::new(12),
+        };
+
+        let snapshot = project_active_work_snapshot_with_seat_view(work, &seat_snapshot);
+
+        assert_eq!(snapshot.work_cursor, EventCursor::new(12));
+        assert_eq!(snapshot.seat_snapshot, ViewAvailability::Unknown);
+    }
+
+    #[test]
+    fn active_seats_remain_unknown_when_task_association_is_unavailable() {
+        let project = ProjectId::new();
+        let task = TaskId::new();
+        let seat = SeatId::new();
+        let snapshot = SeatViewSnapshot {
+            project,
+            cursor: EventCursor::new(4),
+            observed_at: Timestamp::now(),
+            availability: ViewAvailability::Available(()),
+            seats: vec![seat_view(project, seat, ViewAvailability::Unknown)],
+        };
+
+        let active_work = project_active_work_snapshot(
+            ProjectActiveWorkPage {
+                project,
+                items: vec![ProjectActiveWorkCandidate {
+                    task,
+                    title: "Ship feature".to_owned(),
+                    scope: ViewAvailability::Unavailable,
+                    cancellation: None,
+                    pending_obligations: ViewAvailability::Available(PendingWorkObligations {
+                        count: 1,
+                        owner_seat_ids: vec![seat],
+                    }),
+                }],
+                has_more: false,
+                work_cursor: EventCursor::new(3),
+            },
+            &ViewAvailability::Available(snapshot),
+        );
+
+        assert_eq!(
+            active_work.items[0].observed_active_seat_ids,
+            ViewAvailability::Unknown
+        );
+        assert_eq!(
+            active_work.items[0].pending_obligations,
+            ViewAvailability::Available(PendingWorkObligations {
+                count: 1,
+                owner_seat_ids: vec![seat],
+            })
+        );
+    }
+
+    #[test]
+    fn active_execution_without_task_association_keeps_running_unknown() {
+        let project = ProjectId::new();
+        let task = TaskId::new();
+        let seat = SeatId::new();
+        let mut seat = seat_view(project, seat, ViewAvailability::Available(None));
+        seat.delivery.execution = ExecutionState::Active;
+        let snapshot = SeatViewSnapshot {
+            project,
+            cursor: EventCursor::new(4),
+            observed_at: Timestamp::now(),
+            availability: ViewAvailability::Available(()),
+            seats: vec![seat],
+        };
+
+        assert_eq!(
+            active_seats_for_task(project, SeatSnapshotSource::Available(&snapshot), task).seat_ids,
+            ViewAvailability::Unknown
+        );
+    }
+
     #[test]
     fn unavailable_seat_snapshot_preserves_store_work_and_pending_facts() {
         let project = ProjectId::new();
