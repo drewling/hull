@@ -327,19 +327,13 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P2-32 Voice: a plain transcribe function behind a feature, and a trimmed fork**, medium, simplify, M
 - Merges: RT-21, VOI-01, VOI-02, APP-17, UX-17, APP-M06.
 - Evidence: `runtime/voice.rs` (480) and `voice_model_install.rs` (550) pull bzip2 and tar into the harness. The core voice types are 697 LOC: an AudioDisclosure that only ever holds LocalOnly, a ConsentRequired error for a cloud path that does not exist, a TranscriptionSession trait with one impl, and a 4-state cancellation fence. The vendored sherpa fork is 3.7K LOC, mostly Tauri, Android, iOS and Windows code plus a 836-line README. There are per-screen VoiceHost impls for seat (173), decisions (493), new_work (299) and bootstrap (111). gpui-component 0.8.0 ships a `speech` module.
-- How: move voice and install out of the runtime into hull-voice and the app. Core keeps VoiceTarget, TranscriptText and the ids. Write `transcribe(&ParakeetTranscriber, samples, rate)` run on `spawn_blocking`, and replace the fence with a CancellationToken plus a re-check after capture starts. Gate it behind a default-on `voice` feature so CLI and CI builds skip sherpa and cpal. Trim the fork to the macOS static path (about 300-400 LOC) and record the reason in DECISIONS. Dictation becomes a ComposerPill capability, so the per-screen voice files go away. Spike `gpui_component::speech` and note any gap in a `ponytail:` comment. About -2.5K LOC excluding vendor.
-- Depends on: P2-42.
+- How: move voice and install out of the runtime into hull-voice and the app. Core keeps VoiceTarget, TranscriptText and the ids. Write `transcribe(&ParakeetTranscriber, samples, rate)` run on `spawn_blocking`, and replace the fence with a CancellationToken plus a re-check after capture starts. Gate it behind a default-on `voice` feature so CLI and CI builds skip sherpa and cpal. Trim the fork to the macOS static path (about 300-400 LOC) and record the reason in DECISIONS. Dictation moves into the `Composer` entity (it already emits `ComposerEvent::Voice(VoiceAction)` and the seat and new-work parents still host the capture), so the per-screen voice files go away. Spike `gpui_component::speech` and note any gap in a `ponytail:` comment. About -2.5K LOC excluding vendor.
+- Depends on: none.
 
 **P2-33 Core types and one time library**, low, simplify, L
 - Merges: CORE-05, CORE-06, ARCH-17.
 - Evidence: HostRunContext has a hand-written Serialize and Deserialize (`context.rs:62,79`). `ViewAvailability<T>` has 4 states with 121 uses. chrono is a dependency of all 7 crates, and jiff of core, runtime and app.
 - How: one RunContext with a tagged `RunTarget`. Replace ViewAvailability with Option or Result (ToolOutcome::Unknown is gone). Change Timestamp to `jiff::Timestamp` and remove chrono one crate at a time, checking with cargo-tree.
-- Depends on: none.
-
-**P2-34 MCP: concurrent calls, a small session key, simpler checks, catalog freshness, one connect helper**, high, fix, S
-- Merges: MCP-02, MCP-03, MCP-04, MCP-05, RT-19.
-- Evidence: one `Mutex<Service>` is held across `call_tool_once` (`lib.rs:209`, `516-548`) together with `max_concurrent_requests=1` (`:365`), so one slow tool blocks every seat. SessionKey has 6 fields, including a constant authorization hash (`project_mcp_config.rs:80-81`), plus TransportIdentity and EndpointMismatch. Cancel, closed and deadline are checked four times (`lib.rs:504-547`). Images are inlined as base64 text, and `list_changed` is ignored (`:385`, `:560-570`). The connect loop is duplicated (`runtime_builder.rs:103-165`, `host_config/project_context.rs:240-310`) with 11 `let _ = close`.
-- How: store `peer: Peer<RoleClient>` for calls and keep the Mutex only for close. Snapshot the catalog revision under the RwLock so StaleCatalog still holds. Key on `{ project, server, config_revision }`. Use one `interrupted()` check before and after the broker. Add a small ClientHandler that sets a dirty flag on list_changed, and map images to a placeholder. Write one `connect_mcp_servers` that returns `McpSetupError{server, cause}` and logs close errors. Net about -150 LOC.
 - Depends on: none.
 
 #### 2c. Tests
@@ -368,12 +362,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: APP-08.
 - Evidence: Left after the shell part landed: `decisions_view/presentation.rs` render resets its editor and voice state when the selected decision changes. `seat_todo_view.rs` render sets `cue_measure_scheduled`. `user_model_view/render.rs` takes `pending_list_focus_restore`. `shell/seat_selection.rs` still syncs the seat view from a self-observer instead of from each selection site.
 - How: do each reset where the state changes (decision selection, todo expand, list focus), and call `sync_seat_view` from the selection sites so the observer goes. Add a review-checklist rule: no `cx.new` or `set_global` inside render.
-- Depends on: none.
-
-**P2-42 Composer as an Entity**, medium, rewrite, M
-- Merges: APP-14.
-- Evidence: ComposerPillProps has about 40 fields and 19 `Rc<dyn Fn>` handlers (`composer_pill.rs:204-268`, a 1,719-line file). Three parents wire it separately (`new_work.rs:737`, `seat_view/presentation.rs:299`, `hull_conversation/composer.rs:49`).
-- How: an Entity that owns its TextareaState, model chip and voice, and emits `ComposerEvent::{Send, Stop, ModelChanged, OpenProviderSettings}`. About 700 LOC in total.
 - Depends on: none.
 
 **P2-43 Shell becomes a thin Workspace with one Entity per destination, organised by feature**, high, split, XL
@@ -466,7 +454,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: UX-07.
 - Evidence: the modal shows project, "Seat · Auto", "No model", Run now/Schedule, Dictate and Send, plus "model route is unavailable". It is about 3K LOC. AGENTS.md:13 says agents manage the team.
 - How: keep project, text, Send and Schedule, and rely on Auto admission (`new_work.rs:570`). Then decide whether Cmd-N should focus the lead's chat with Schedule in ComposerPill (Q8). About 1.2K LOC.
-- Depends on: P2-47, P2-42.
+- Depends on: P2-47.
 
 **P3-08 Inbox trim**, medium, simplify, M
 - Merges: UX-08, UX-26.

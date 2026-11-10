@@ -14,7 +14,7 @@ use gpui_component::input::{InputEvent, TextareaState};
 use hull_core::{CommandId, RunId, RunState, SeatView as RuntimeSeatView, ViewAvailability};
 
 use crate::{
-    composer_pill::{ComposerPillFocusHandles, Listener},
+    composer_pill::{Composer, ComposerConfig, ComposerFocusMode, Listener},
     runtime_data::RuntimeProjectData,
 };
 
@@ -79,8 +79,8 @@ pub(crate) struct SeatView {
     restoring_draft: Option<String>,
     send_blocked_placeholder: bool,
     _editor_subscription: Subscription,
-    schedule_focus: FocusHandle,
-    composer_focus_handles: ComposerPillFocusHandles,
+    composer: Entity<Composer>,
+    _composer_subscription: Subscription,
     window_handle: gpui::AnyWindowHandle,
     model_picker: Entity<crate::runtime_data::model_picker::ModelPicker>,
     composer_sending: bool,
@@ -105,23 +105,7 @@ impl SeatView {
     }
 
     pub(crate) fn composer_contains_focus(&self, window: &Window, cx: &gpui::App) -> bool {
-        let editor_focus = self.editor.read(cx).focus_handle(cx);
-        let handles = &self.composer_focus_handles;
-        [
-            &editor_focus,
-            &self.schedule_focus,
-            &handles.project,
-            &handles.seat,
-            &handles.model,
-            &handles.voice,
-            &handles.send,
-        ]
-        .into_iter()
-        .any(|focus| focus.is_focused(window))
-            || handles
-                .recovery_actions
-                .iter()
-                .any(|focus| focus.is_focused(window))
+        self.composer.read(cx).contains_focus(window, cx)
     }
 
     fn active_run(&self) -> Option<RunId> {
@@ -257,6 +241,29 @@ impl SeatView {
         let provider_recovery = provider_recovery::load(&data);
         let model_picker = crate::runtime_data::model_picker::create(data.clone(), cx);
         cx.observe(&model_picker, |_, _, cx| cx.notify()).detach();
+        let composer = cx.new(|cx| {
+            Composer::new(
+                ComposerConfig {
+                    id_prefix: "seat-chat",
+                    title: None,
+                    show_examples: false,
+                    input_size: crate::theme::COMPOSER_INPUT_SIZE,
+                    send_label: "Send message",
+                    empty_send_label: "Send message unavailable: Write a message",
+                    max_width: crate::theme::CHAT_COLUMN_MAX_WIDTH,
+                    show_routine: false,
+                    show_schedule: false,
+                    retry_button: false,
+                    show_model_chip: true,
+                    provider_sign_in: false,
+                    reserve_model_status_line: false,
+                    focus_mode: ComposerFocusMode::Inline,
+                },
+                editor.clone(),
+                cx,
+            )
+        });
+        let composer_subscription = cx.subscribe_in(&composer, window, Self::on_composer_event);
         Self {
             data,
             refresh_project_home,
@@ -272,24 +279,8 @@ impl SeatView {
             restoring_draft: None,
             send_blocked_placeholder: false,
             _editor_subscription: editor_subscription,
-            schedule_focus: composer_focus.clone(),
-            composer_focus_handles: ComposerPillFocusHandles {
-                close: composer_focus.clone(),
-                project: cx.focus_handle(),
-                seat: cx.focus_handle(),
-                model: cx.focus_handle(),
-                provider_settings: cx.focus_handle(),
-                model_chip_state: std::rc::Rc::new(std::cell::Cell::new(
-                    crate::composer_pill::ModelChipState::Ready,
-                )),
-                voice: cx.focus_handle(),
-                voice_cancel: cx.focus_handle(),
-                voice_stop: cx.focus_handle(),
-                voice_discard: cx.focus_handle(),
-                send: cx.focus_handle(),
-                examples: Vec::new(),
-                recovery_actions: Vec::new(),
-            },
+            composer,
+            _composer_subscription: composer_subscription,
             window_handle,
             model_picker,
             composer_sending: false,

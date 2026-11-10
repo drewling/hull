@@ -19,7 +19,8 @@ mod project;
 pub(crate) mod routine;
 pub(crate) mod work_outcome;
 
-pub use mcp::{McpRegistrationError, McpServerRegistration, McpTransportConfig};
+pub use mcp::{McpServerRegistration, McpTransportConfig};
+pub(crate) use mcp::{close_logged, connect_mcp_servers};
 
 /// Builds the host-authorized tool set shared by app and CLI Runtime instances.
 ///

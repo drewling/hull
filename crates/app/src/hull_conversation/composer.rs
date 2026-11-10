@@ -1,10 +1,11 @@
 use super::*;
+use crate::composer_pill::ComposerStatus;
 use crate::theme::ActiveHullTheme as _;
 use gpui_component::Sizable;
 const MAX_COMMAND_SUGGESTION_HEIGHT: f32 = 8.0 * crate::theme::LIST_ROW_HEIGHT;
 
 impl HullConversationView {
-    pub(super) fn render_composer(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+    pub(super) fn render_composer(&self, cx: &mut Context<Self>) -> gpui::Div {
         let response_active = self.sending || self.streaming_command.is_some();
         let send_disabled_reason = if response_active {
             None
@@ -15,15 +16,20 @@ impl HullConversationView {
         } else {
             None
         };
-        let provider_notice = self.provider_notice.clone().map(|notice| {
-            ComposerPill::recovery_notice_view(
-                notice,
-                std::slice::from_ref(&self.provider_notice_action_focus),
-                window,
-                "hull-chat-provider",
+        self.composer.update(cx, |composer, cx| {
+            composer.set_status(
+                ComposerStatus {
+                    input_label: "Message Hull".to_owned(),
+                    recovery_notice: self.provider_notice.clone(),
+                    send_disabled_reason,
+                    stop_active: response_active,
+                    stop_disabled: self.stop_requested_for.is_some() || self.cancellation.is_none(),
+                    sending: self.sending,
+                    model_status_quiet: true,
+                    ..ComposerStatus::default()
+                },
                 cx,
-            )
-            .into_any_element()
+            );
         });
         div()
             .w_full()
@@ -33,7 +39,6 @@ impl HullConversationView {
             .flex()
             .flex_col()
             .gap(px(spacing::SM))
-            .when_some(provider_notice, gpui::ParentElement::child)
             .when_some(self.render_composer_status(cx), |content, status| {
                 content.child(status)
             })
@@ -41,57 +46,7 @@ impl HullConversationView {
                 self.render_command_suggestions(cx),
                 gpui::ParentElement::child,
             )
-            .child(
-                ComposerPill::new(ComposerPillProps {
-                    id_prefix: "hull-chat".to_owned(),
-                    title: None,
-                    show_examples: false,
-                    editor: self.editor.clone(),
-                    input_label: "Message Hull".to_owned(),
-                    input_size: crate::theme::COMPOSER_INPUT_SIZE,
-                    send_label: "Send message".to_owned(),
-                    empty_send_label: "Send message unavailable: Write a message".to_owned(),
-                    max_width: CHAT_COLUMN_MAX_WIDTH,
-                    show_schedule: false,
-                    show_routine: false,
-                    routine_selected: false,
-                    project: None,
-                    seat: None,
-                    show_model_chip: false,
-                    model: String::new(),
-                    model_chip_state: ModelChipState::Quiet,
-                    model_status_quiet: true,
-                    model_status: None,
-                    reserve_model_status_line: false,
-                    model_choices: Vec::new(),
-                    model_menu_open: false,
-                    model_menu: std::rc::Rc::new(std::cell::RefCell::new(None)),
-                    model_menu_status: None,
-                    recovery_notice: None,
-                    error: None,
-                    notice: None,
-                    send_disabled_reason,
-                    stop_active: response_active,
-                    stop_disabled: self.stop_requested_for.is_some() || self.cancellation.is_none(),
-                    editor_disabled: false,
-                    progress: None,
-                    sending: self.sending,
-                    schedule_focus: self.composer_focus_handles.close.clone(),
-                    routine_focus: self.composer_focus_handles.close.clone(),
-                    focus_handles: self.composer_focus_handles.clone(),
-                    focus_mode: ComposerFocusMode::Inline,
-                })
-                .handlers(ComposerPillHandlers {
-                    send: Some(std::rc::Rc::new(cx.listener(|this, _, _, cx| {
-                        if this.sending || this.streaming_command.is_some() {
-                            this.stop(cx);
-                        } else {
-                            this.submit(cx);
-                        }
-                    }))),
-                    ..ComposerPillHandlers::default()
-                }),
-            )
+            .child(self.composer.clone())
     }
 
     fn render_command_suggestions(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
