@@ -1,17 +1,20 @@
 //! Runtime-brokered MCP client sessions.
 //!
-//! A session is scoped to a project, canonical project root, endpoint/transport,
-//! credential revision, and authorization context. Tool calls are always passed through the required broker callback
-//! immediately before the one transport dispatch. A transport error or
-//! cancellation after that point is uncertain and is never retried here.
+//! A session is scoped to a project, a server name and the revision of the config that declared
+//! it. Tool calls are passed through the required broker callback immediately before the one
+//! transport dispatch. A transport error or cancellation after that point is uncertain and is
+//! never retried here. Calls share one connection and run concurrently.
 
 use std::{
     collections::HashMap,
     error::Error as StdError,
-    ffi::{OsStr, OsString},
+    ffi::OsString,
     fmt,
-    path::{Path, PathBuf},
-    sync::Arc,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -20,9 +23,9 @@ use hull_core::{
     ContentBlock, ContentHash, McpCall, ProjectId, ToolOutcome, ToolResult, ToolSchema,
 };
 use rmcp::{
-    ClientLifecycleMode, ClientServiceExt, RoleClient,
+    ClientHandler, ClientLifecycleMode, ClientServiceExt, Peer, RoleClient,
     model::{CallToolRequestParams, ProtocolVersion},
-    service::RunningService,
+    service::{NotificationContext, RunningService},
     transport::{StreamableHttpClientTransport, TokioChildProcess, TransportAdapterIdentity},
 };
 use thiserror::Error;
@@ -32,157 +35,54 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-type Service = RunningService<RoleClient, ()>;
+/// Sets a flag when the server says its tool list changed, so the next call refreshes the catalog.
+#[derive(Clone, Default)]
+struct ToolListChanged(Arc<AtomicBool>);
 
-/// An opaque identity for credentials or a local auth profile.
-///
-/// Supply a content hash of the auth-profile identity, never a credential
-/// value. This value participates in connection reuse and is safe to log.
-#[derive(Clone, Eq, Hash, PartialEq)]
+impl ClientHandler for ToolListChanged {
+    fn on_tool_list_changed(
+        &self,
+        _context: NotificationContext<RoleClient>,
+    ) -> impl std::future::Future<Output = ()> + Send + '_ {
+        self.0.store(true, Ordering::SeqCst);
+        std::future::ready(())
+    }
+}
+
+type Service = RunningService<RoleClient, ToolListChanged>;
+
+/// Identifies one server of one project at one revision of the config that declared it.
+/// A session is never shared across different keys.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct SessionKey {
     project: ProjectId,
-    root: PathBuf,
-    endpoint: TransportIdentity,
-    credential_reference: ContentHash,
-    credential_revision: ContentHash,
-    authorization_context: ContentHash,
-}
-
-/// Opaque identity for a transport endpoint. The digest includes the transport
-/// kind and configuration, but never exposes the configured URL or process
-/// environment through debug output.
-#[derive(Clone, Eq, Hash, PartialEq)]
-pub struct TransportIdentity {
-    kind: TransportKind,
-    digest: ContentHash,
-}
-
-#[derive(Clone, Copy, Eq, Hash, PartialEq)]
-enum TransportKind {
-    Stdio,
-    StreamableHttp,
-}
-
-impl TransportKind {
-    const fn label(self) -> &'static str {
-        match self {
-            Self::Stdio => "MCP stdio",
-            Self::StreamableHttp => "Streamable HTTP",
-        }
-    }
-}
-
-impl fmt::Debug for SessionKey {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SessionKey")
-            .field("project", &self.project)
-            .field("root", &self.root)
-            .field("endpoint", &"[opaque]")
-            .field("credential_reference", &"[opaque]")
-            .field("credential_revision", &"[opaque]")
-            .field("authorization_context", &"[opaque]")
-            .finish()
-    }
-}
-
-impl fmt::Debug for TransportIdentity {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let kind = match self.kind {
-            TransportKind::Stdio => "stdio",
-            TransportKind::StreamableHttp => "streamable_http",
-        };
-        f.debug_struct("TransportIdentity")
-            .field("kind", &kind)
-            .field("endpoint", &"[opaque]")
-            .finish_non_exhaustive()
-    }
+    server: String,
+    config_revision: ContentHash,
 }
 
 impl SessionKey {
-    /// Create a session key using a canonicalized project root and all
-    /// isolation dimensions: transport endpoint, credential reference and
-    /// revision, and capability/authorization context. Hash the credential
-    /// reference rather than storing or logging a credential value.
-    ///
-    /// # Errors
-    /// Returns an I/O error when the project root cannot be canonicalized.
+    #[must_use]
     pub fn new(
         project: ProjectId,
-        root: impl AsRef<Path>,
-        endpoint: TransportIdentity,
-        credential_reference: ContentHash,
-        credential_revision: ContentHash,
-        authorization_context: ContentHash,
-    ) -> Result<Self, std::io::Error> {
-        Ok(Self {
+        server: impl Into<String>,
+        config_revision: ContentHash,
+    ) -> Self {
+        Self {
             project,
-            root: std::fs::canonicalize(root)?,
-            endpoint,
-            credential_reference,
-            credential_revision,
-            authorization_context,
-        })
+            server: server.into(),
+            config_revision,
+        }
     }
 
     #[must_use]
     pub const fn project(&self) -> ProjectId {
         self.project
     }
-}
 
-impl TransportIdentity {
-    /// Derive the identity of a stdio server from its exact executable,
-    /// arguments, working directory, and explicit environment.
     #[must_use]
-    pub fn stdio(server: &StdioServer) -> Self {
-        let mut bytes = b"hull-mcp-stdio-v1".to_vec();
-        append_identity_field(&mut bytes, &os_bytes(server.program.as_os_str()));
-        append_identity_field(&mut bytes, &os_bytes(server.working_directory.as_os_str()));
-        append_identity_field(&mut bytes, &(server.arguments.len() as u64).to_be_bytes());
-        for argument in &server.arguments {
-            append_identity_field(&mut bytes, &os_bytes(argument));
-        }
-        append_identity_field(&mut bytes, &(server.environment.len() as u64).to_be_bytes());
-        for (name, value) in &server.environment {
-            append_identity_field(&mut bytes, &os_bytes(name));
-            append_identity_field(&mut bytes, &os_bytes(value));
-        }
-        Self {
-            kind: TransportKind::Stdio,
-            digest: ContentHash::sha256(&bytes),
-        }
+    pub fn server(&self) -> &str {
+        &self.server
     }
-
-    /// Derive the identity of a Streamable HTTP endpoint. The raw URL is
-    /// hashed and is never retained or included in diagnostics.
-    #[must_use]
-    pub fn streamable_http(endpoint: &str) -> Self {
-        let mut bytes = b"hull-mcp-streamable-http-v1".to_vec();
-        append_identity_field(&mut bytes, endpoint.as_bytes());
-        Self {
-            kind: TransportKind::StreamableHttp,
-            digest: ContentHash::sha256(&bytes),
-        }
-    }
-}
-
-fn append_identity_field(target: &mut Vec<u8>, value: &[u8]) {
-    target.extend_from_slice(&(value.len() as u64).to_be_bytes());
-    target.extend_from_slice(value);
-}
-
-#[cfg(unix)]
-fn os_bytes(value: &OsStr) -> Vec<u8> {
-    use std::os::unix::ffi::OsStrExt;
-
-    value.as_bytes().to_vec()
-}
-
-#[cfg(windows)]
-fn os_bytes(value: &OsStr) -> Vec<u8> {
-    use std::os::windows::ffi::OsStrExt;
-
-    value.encode_wide().flat_map(u16::to_le_bytes).collect()
 }
 
 /// Request headers for a Streamable HTTP server. Values are marked sensitive, so Debug hides them.
@@ -225,7 +125,10 @@ pub struct McpToolCatalog {
 /// An MCP server connection managed by RMCP.
 pub struct McpSession {
     key: SessionKey,
+    peer: Peer<RoleClient>,
+    /// Held only to close the connection; calls go through `peer`.
     service: Mutex<Service>,
+    catalog_dirty: Arc<AtomicBool>,
     catalog: RwLock<Catalog>,
     cancellation: CancellationToken,
 }
@@ -261,8 +164,6 @@ pub enum McpError {
     CancelledBeforeDispatch,
     #[error("MCP session is closed")]
     Closed,
-    #[error("MCP session key does not match the configured endpoint and transport")]
-    EndpointMismatch,
     #[error("{context}")]
     Caused {
         context: Box<Self>,
@@ -320,9 +221,6 @@ impl McpSession {
         inherited_environment: Vec<(OsString, OsString)>,
         cancellation: CancellationToken,
     ) -> Result<Self, McpError> {
-        if key.endpoint != TransportIdentity::stdio(&server) {
-            return Err(McpError::EndpointMismatch);
-        }
         let mut command = Command::new(server.program);
         command
             .env_clear()
@@ -352,15 +250,11 @@ impl McpSession {
         cancellation: CancellationToken,
     ) -> Result<Self, McpError> {
         let endpoint = endpoint.into();
-        if key.endpoint != TransportIdentity::streamable_http(&endpoint) {
-            return Err(McpError::EndpointMismatch);
-        }
         let mut config =
             rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig::with_uri(
                 Arc::clone(&endpoint),
             );
         config.reinit_on_expired_session = false;
-        config.max_concurrent_requests = 1;
         config.allow_stateless = false;
         config.custom_headers = headers.0;
         let transport = StreamableHttpClientTransport::from_config(config);
@@ -376,32 +270,29 @@ impl McpSession {
         T: rmcp::transport::IntoTransport<RoleClient, E, TransportAdapterIdentity> + Send + 'static,
         E: std::error::Error + Send + Sync + 'static,
     {
-        let kind = key.endpoint.kind;
         let cancellation = cancellation.child_token();
         let lifecycle = ClientLifecycleMode::Auto {
             preferred_versions: vec![ProtocolVersion::LATEST],
             legacy_version: Some(ProtocolVersion::LATEST_WITH_INITIALIZE),
         };
+        let handler = ToolListChanged::default();
+        let catalog_dirty = Arc::clone(&handler.0);
         let service = tokio::select! {
             () = cancellation.cancelled() => Err(McpError::Closed),
-            result = ().serve_with_lifecycle(transport, lifecycle) => {
+            result = handler.serve_with_lifecycle(transport, lifecycle) => {
                 result.map_err(|source| {
-                    McpError::caused(
-                        McpError::Connection(format!("{} initialization failed", kind.label())),
-                        source,
-                    )
+                    McpError::caused(McpError::Connection("MCP initialization failed".into()), source)
                 })
             }
         }?;
         service.peer_info().ok_or_else(|| {
-            McpError::Connection(format!(
-                "{} server did not negotiate a protocol version",
-                kind.label()
-            ))
+            McpError::Connection("MCP server did not negotiate a protocol version".into())
         })?;
         Ok(Self {
             key,
+            peer: service.peer().clone(),
             service: Mutex::new(service),
+            catalog_dirty,
             catalog: RwLock::new(Catalog::default()),
             cancellation,
         })
@@ -418,20 +309,12 @@ impl McpSession {
     /// # Errors
     /// Returns an error if discovery fails or the server exposes duplicate tools.
     pub async fn discover_tools(&self) -> Result<McpToolCatalog, McpError> {
-        let tools = {
-            let service = self.service.lock().await;
-            tokio::select! {
-                () = self.cancellation.cancelled() => return Err(McpError::Closed),
-                result = service.peer().list_all_tools() => result.map_err(|source| {
-                    McpError::caused(
-                        McpError::Discovery(format!(
-                            "{} tool discovery failed",
-                            self.key.endpoint.kind.label()
-                        )),
-                        source,
-                    )
-                })?,
-            }
+        self.catalog_dirty.store(false, Ordering::SeqCst);
+        let tools = tokio::select! {
+            () = self.cancellation.cancelled() => return Err(McpError::Closed),
+            result = self.peer.list_all_tools() => result.map_err(|source| {
+                McpError::caused(McpError::Discovery("MCP tool discovery failed".into()), source)
+            })?,
         };
         let mut schemas = tools
             .into_iter()
@@ -499,9 +382,6 @@ impl McpSession {
         F: FnOnce() -> G + Send,
         G: Send,
     {
-        if cancellation.is_cancelled() || self.cancellation.is_cancelled() {
-            return Err(McpError::CancelledBeforeDispatch);
-        }
         let remaining = call.deadline.as_utc() - chrono::Utc::now();
         let timeout = remaining
             .to_std()
@@ -510,15 +390,8 @@ impl McpSession {
         if call.context.scope.project() != self.key.project {
             return Err(McpError::ScopeMismatch);
         }
-        let service = tokio::select! {
-            biased;
-            () = cancellation.cancelled() => return Err(McpError::CancelledBeforeDispatch),
-            () = self.cancellation.cancelled() => return Err(McpError::Closed),
-            () = tokio::time::sleep_until(deadline) => return Err(McpError::DeadlineBeforeDispatch),
-            service = self.service.lock() => service,
-        };
-        if tokio::time::Instant::now() >= deadline {
-            return Err(McpError::DeadlineBeforeDispatch);
+        if self.catalog_dirty.load(Ordering::SeqCst) {
+            self.discover_tools().await?;
         }
         {
             let catalog = self.catalog.read().await;
@@ -539,14 +412,8 @@ impl McpSession {
             .as_object()
             .cloned()
             .ok_or(McpError::InvalidArguments)?;
-        if cancellation.is_cancelled() {
-            return Err(McpError::CancelledBeforeDispatch);
-        }
-        if self.cancellation.is_cancelled() {
-            return Err(McpError::Closed);
-        }
-        if tokio::time::Instant::now() >= deadline {
-            return Err(McpError::DeadlineBeforeDispatch);
+        if let Some(error) = self.interrupted(cancellation, deadline) {
+            return Err(error);
         }
         let _dispatch_guard = on_dispatch();
         let request =
@@ -556,11 +423,8 @@ impl McpSession {
             () = cancellation.cancelled() => return Err(McpError::CallFailed("cancelled after dispatch".into())),
             () = self.cancellation.cancelled() => return Err(McpError::CallFailed("session closed after dispatch".into())),
             () = tokio::time::sleep_until(deadline) => return Err(McpError::CallFailed("deadline elapsed after dispatch".into())),
-            result = service.call_tool_once(request) => result.map_err(|source| {
-                McpError::caused(
-                    McpError::CallFailed(format!("{} tool call failed", self.key.endpoint.kind.label())),
-                    source,
-                )
+            result = self.peer.call_tool_once(request) => result.map_err(|source| {
+                McpError::caused(McpError::CallFailed("MCP tool call failed".into()), source)
             })?,
         };
         let rmcp::model::CallToolResponse::Complete(response) = response else {
@@ -572,11 +436,14 @@ impl McpSession {
             .content
             .iter()
             .map(|block| {
-                block
-                    .as_text()
-                    .map(|text| text.text.clone())
-                    .or_else(|| serde_json::to_string(block).ok())
-                    .unwrap_or_else(|| "[unserializable MCP content]".into())
+                if let Some(text) = block.as_text() {
+                    text.text.clone()
+                } else if let Some(image) = block.as_image() {
+                    format!("[image: {}]", image.mime_type)
+                } else {
+                    serde_json::to_string(block)
+                        .unwrap_or_else(|_| "[unserializable MCP content]".into())
+                }
             })
             .collect::<Vec<_>>();
         let outcome = if response.is_error.unwrap_or(false) {
@@ -595,6 +462,23 @@ impl McpSession {
         Ok(ToolResult::new(call.call.id(), outcome))
     }
 
+    /// The one pre-dispatch check: cancelled, closed or past the deadline.
+    fn interrupted(
+        &self,
+        cancellation: &CancellationToken,
+        deadline: tokio::time::Instant,
+    ) -> Option<McpError> {
+        if cancellation.is_cancelled() {
+            Some(McpError::CancelledBeforeDispatch)
+        } else if self.cancellation.is_cancelled() {
+            Some(McpError::Closed)
+        } else if tokio::time::Instant::now() >= deadline {
+            Some(McpError::DeadlineBeforeDispatch)
+        } else {
+            None
+        }
+    }
+
     /// Close the transport and owned child process. The session cannot be reused.
     ///
     /// # Errors
@@ -607,13 +491,7 @@ impl McpSession {
             .await
             .map(|_| ())
             .map_err(|source| {
-                McpError::caused(
-                    McpError::Connection(format!(
-                        "{} close failed",
-                        self.key.endpoint.kind.label()
-                    )),
-                    source,
-                )
+                McpError::caused(McpError::Connection("MCP close failed".into()), source)
             })
     }
 }

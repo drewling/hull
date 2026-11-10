@@ -17,8 +17,6 @@ pub enum HostMcpConfigError {
     Invalid,
     #[error("project MCP configuration is invalid")]
     InvalidJson(#[source] serde_json::Error),
-    #[error("project MCP server registration is invalid")]
-    Registration,
 }
 
 #[derive(Deserialize)]
@@ -83,25 +81,9 @@ fn parse_project_server(
     if name.trim().is_empty() {
         return Err(HostMcpConfigError::Invalid);
     }
-    let reference = ContentHash::sha256(name.as_bytes());
-    let authorization = ContentHash::sha256(b"project-mcp-config-v1");
     match server.transport.as_deref().unwrap_or("stdio") {
-        "stdio" => parse_stdio_server(
-            project,
-            project_root,
-            server,
-            reference,
-            revision.clone(),
-            authorization,
-        ),
-        "http" => parse_http_server(
-            project,
-            project_root,
-            server,
-            reference,
-            revision.clone(),
-            authorization,
-        ),
+        "stdio" => parse_stdio_server(project, project_root, name, server, revision.clone()),
+        "http" => parse_http_server(project, name, server, revision.clone()),
         _ => Err(HostMcpConfigError::Invalid),
     }
 }
@@ -109,10 +91,9 @@ fn parse_project_server(
 fn parse_stdio_server(
     project: ProjectId,
     project_root: &Path,
+    name: &str,
     server: &ProjectMcpServer,
-    reference: ContentHash,
     revision: ContentHash,
-    authorization: ContentHash,
 ) -> Result<McpServerRegistration, HostMcpConfigError> {
     if server.url.is_some() || !server.headers.is_empty() {
         return Err(HostMcpConfigError::Invalid);
@@ -146,24 +127,16 @@ fn parse_stdio_server(
         working_directory: project_root.to_path_buf(),
         environment,
     };
-    McpServerRegistration::stdio(
-        project,
-        project_root,
-        config,
-        reference,
-        revision,
-        authorization,
-    )
-    .map_err(|_| HostMcpConfigError::Registration)
+    Ok(McpServerRegistration::stdio(
+        project, name, revision, config,
+    ))
 }
 
 fn parse_http_server(
     project: ProjectId,
-    project_root: &Path,
+    name: &str,
     server: &ProjectMcpServer,
-    reference: ContentHash,
     revision: ContentHash,
-    authorization: ContentHash,
 ) -> Result<McpServerRegistration, HostMcpConfigError> {
     if server.command.is_some() || !server.args.is_empty() || !server.env.is_empty() {
         return Err(HostMcpConfigError::Invalid);
@@ -182,16 +155,9 @@ fn parse_http_server(
         .map(|(name, value)| expand_mcp_value(value).map(|value| (name.clone(), value)))
         .collect::<Result<Vec<_>, _>>()?;
     let headers = HttpHeaders::new(headers).map_err(|_| HostMcpConfigError::Invalid)?;
-    McpServerRegistration::streamable_http(
-        project,
-        project_root,
-        endpoint,
-        headers,
-        reference,
-        revision,
-        authorization,
-    )
-    .map_err(|_| HostMcpConfigError::Registration)
+    Ok(McpServerRegistration::streamable_http(
+        project, name, revision, endpoint, headers,
+    ))
 }
 
 fn expand_mcp_value(value: &str) -> Result<String, HostMcpConfigError> {
