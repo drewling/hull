@@ -6,6 +6,7 @@ mod chat_completions;
 mod credentials;
 mod keychain;
 mod oauth_callback;
+mod oauth_common;
 mod oauth_file_lock;
 mod openai;
 mod openai_siwc;
@@ -22,13 +23,10 @@ fn unix_now() -> u64 {
 mod tests;
 
 pub use anthropic::AnthropicAdapter;
-pub use anthropic_oauth::{
-    AnthropicOAuthError, AnthropicOAuthSessionManager, AnthropicOAuthSignInAttempt,
-};
+pub use anthropic_oauth::{AnthropicOAuthSessionManager, AnthropicOAuthSignInAttempt};
 pub use chat_completions::{ChatCompletionsAdapter, PRESETS, Preset};
 pub use credentials::{AuthError, CredentialSource, EnvCredentialSource, Secret};
 
+pub use oauth_common::OAuthError;
 pub use openai::OpenAiAdapter;
-pub use openai_siwc::{
-    OpenAiSiwcError, OpenAiSiwcSessionManager, OpenAiSiwcSignInAttempt, RevocationOutcome,
-};
+pub use openai_siwc::{OpenAiSiwcSessionManager, OpenAiSiwcSignInAttempt, RevocationOutcome};
