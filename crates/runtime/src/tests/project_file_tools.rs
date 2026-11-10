@@ -165,20 +165,12 @@ async fn project_patch_installs_files_and_undo_restores_previous_contents() {
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
     fs::write(project_root.join("updated.txt"), "before\n").unwrap();
-    let provider_calls = Arc::new(AtomicUsize::new(0));
-    let saw_result = Arc::new(AtomicBool::new(false));
     let project = ProjectId::new();
     let patch = "*** Begin Patch\n*** Add File: created.txt\n+created\n*** Update File: updated.txt\n@@\n-before\n+after\n*** End Patch";
-    let arguments = serde_json::json!({"patch": patch});
+    let provider = tool_then_done("project.apply_patch", serde_json::json!({"patch": patch}));
     let runtime = test_runtime_with_tools(
         root.path(),
-        Arc::new(ConfigurableToolProvider {
-            calls: provider_calls.clone(),
-            saw_tool_result: saw_result.clone(),
-            tool_name: "project.apply_patch",
-            fragment: serde_json::to_string(&arguments).unwrap(),
-            arguments,
-        }),
+        provider.clone(),
         vec![ToolRegistration::project_apply_patch(
             project,
             project_root.clone(),
@@ -225,8 +217,8 @@ async fn project_patch_installs_files_and_undo_restores_previous_contents() {
 
     assert_file_contents(&project_root.join("created.txt"), "created\n");
     assert_file_contents(&project_root.join("updated.txt"), "after\n");
-    assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
-    assert!(saw_result.load(Ordering::SeqCst));
+    assert_eq!(provider.request_count(), 2);
+    assert!(provider.requests(|requests| has_tool_result(&requests[1])));
     let undo = crate::cli::execute(
         &runtime,
         project,

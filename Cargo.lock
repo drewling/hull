@@ -3545,6 +3545,7 @@ dependencies = [
  "hull-core",
  "hull-mcp",
  "hull-providers",
+ "hull-runtime",
  "hull-store",
  "hull-voice",
  "ignore",

@@ -1,0 +1,180 @@
+//! The one fake provider: replays scripted turns and records every request it receives.
+
+use crate::{
+    Provider, ProviderEffort, ProviderError, ProviderEvent, ProviderFuture, ProviderRequest,
+    ProviderStream, RouteId,
+};
+use futures_util::{StreamExt, stream};
+use hull_core::{Message, ProviderCallId, TokenUsage, ToolSchema};
+use std::sync::{Arc, Mutex, PoisonError};
+use tokio::sync::Notify;
+use tokio_util::sync::CancellationToken;
+
+/// The events one `stream` call yields.
+pub type Turn = Vec<Result<ProviderEvent, ProviderError>>;
+
+/// A turn that answers with `text`.
+#[must_use]
+pub fn text_turn(text: &str) -> Turn {
+    vec![
+        Ok(ProviderEvent::TextDelta(text.to_owned())),
+        Ok(ProviderEvent::Completed),
+    ]
+}
+
+/// A turn that proposes one tool call.
+#[must_use]
+pub fn tool_turn(call_id: &str, name: &str, arguments: serde_json::Value) -> Turn {
+    tool_calls_turn(&[(call_id, name, arguments)])
+}
+
+/// A turn that proposes several tool calls, as `(call id, name, arguments)`.
+#[must_use]
+pub fn tool_calls_turn(calls: &[(&str, &str, serde_json::Value)]) -> Turn {
+    let mut events = Vec::new();
+    for (index, (call_id, name, arguments)) in (0..).zip(calls) {
+        let Ok(provider_call_id) = ProviderCallId::new(*call_id) else {
+            return vec![Err(ProviderError::InvalidRequest)];
+        };
+        events.extend([
+            Ok(ProviderEvent::ToolCallStarted {
+                index,
+                provider_call_id: provider_call_id.clone(),
+                name: (*name).to_owned(),
+            }),
+            Ok(ProviderEvent::ToolCallArgumentsDelta {
+                index,
+                fragment: arguments.to_string(),
+            }),
+            Ok(ProviderEvent::ToolCallComplete {
+                index,
+                provider_call_id,
+                name: (*name).to_owned(),
+                arguments: arguments.clone(),
+            }),
+        ]);
+    }
+    events.push(Ok(ProviderEvent::Completed));
+    events
+}
+
+/// Inserts token usage before the turn's final event.
+#[must_use]
+pub fn with_usage(mut turn: Turn, input: u64, output: u64) -> Turn {
+    let usage = TokenUsage {
+        input,
+        output,
+        cache_read: Some(0),
+        cache_write: Some(0),
+        cache_write_details: None,
+    };
+    turn.insert(
+        turn.len().saturating_sub(1),
+        Ok(ProviderEvent::Usage(usage)),
+    );
+    turn
+}
+
+/// What a provider was asked to generate.
+pub struct RecordedRequest {
+    pub route: RouteId,
+    pub messages: Vec<Message>,
+    pub tools: Vec<ToolSchema>,
+    pub effort: Option<ProviderEffort>,
+    pub max_output_tokens: Option<u32>,
+}
+
+struct Gate {
+    started: Arc<Notify>,
+    release: Arc<Notify>,
+}
+
+/// Replays `turns` in order and repeats the last one after that.
+pub struct ScriptedProvider {
+    turns: Vec<Turn>,
+    input_tokens: Option<u32>,
+    gate: Option<Gate>,
+    requests: Mutex<Vec<RecordedRequest>>,
+}
+
+impl ScriptedProvider {
+    #[must_use]
+    pub fn new(turns: Vec<Turn>) -> Self {
+        Self {
+            turns,
+            input_tokens: None,
+            gate: None,
+            requests: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// Answers `count_input_tokens` with a fixed count instead of failing closed.
+    #[must_use]
+    pub const fn with_input_tokens(mut self, tokens: u32) -> Self {
+        self.input_tokens = Some(tokens);
+        self
+    }
+
+    /// Notifies `started` when a stream opens, then holds back each turn's final event until
+    /// `release` is notified.
+    #[must_use]
+    pub fn with_gate(mut self, started: Arc<Notify>, release: Arc<Notify>) -> Self {
+        self.gate = Some(Gate { started, release });
+        self
+    }
+
+    /// Reads the requests received so far, oldest first.
+    pub fn requests<T>(&self, read: impl FnOnce(&[RecordedRequest]) -> T) -> T {
+        read(&self.requests.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    pub fn request_count(&self) -> usize {
+        self.requests(<[RecordedRequest]>::len)
+    }
+}
+
+impl Provider for ScriptedProvider {
+    fn count_input_tokens(
+        &self,
+        _request: ProviderRequest,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<u32, ProviderError>> {
+        let tokens = self.input_tokens;
+        Box::pin(async move { tokens.ok_or(ProviderError::UnsupportedCapability) })
+    }
+
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        let mut requests = self.requests.lock().unwrap_or_else(PoisonError::into_inner);
+        let index = requests.len().min(self.turns.len().saturating_sub(1));
+        requests.push(RecordedRequest {
+            route: request.route().id.clone(),
+            messages: request.messages().to_vec(),
+            tools: request.tools().to_vec(),
+            effort: request.effort(),
+            max_output_tokens: request.max_output_tokens(),
+        });
+        drop(requests);
+        let mut events = self.turns.get(index).cloned().unwrap_or_default();
+        let gate = self
+            .gate
+            .as_ref()
+            .map(|gate| (gate.started.clone(), gate.release.clone()));
+        Box::pin(async move {
+            let Some((started, release)) = gate else {
+                return Ok(Box::pin(stream::iter(events)) as ProviderStream);
+            };
+            started.notify_one();
+            let last = events.pop();
+            let held = stream::once(async move {
+                release.notified().await;
+                last
+            })
+            .filter_map(|event| async move { event });
+            Ok(Box::pin(stream::iter(events).chain(held)) as ProviderStream)
+        })
+    }
+}

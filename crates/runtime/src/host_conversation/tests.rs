@@ -1,30 +1,20 @@
 use super::*;
-use crate::{
-    HostProviderRouteSettings, Provider, ProviderError, ProviderFuture, ProviderRegistration,
-    ProviderStream, Route,
-};
-use futures_util::{StreamExt, stream};
+use crate::testing::{ScriptedProvider, Turn};
+use crate::{HostProviderRouteSettings, Provider, ProviderError, ProviderRegistration, Route};
 use hull_providers::{ProviderId, RouteId};
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicUsize, Ordering},
-    mpsc,
-};
+use std::sync::{Arc, mpsc};
 use tokio::sync::broadcast;
 
-struct FailingProvider(Arc<AtomicUsize>);
-
-struct StreamingProvider {
-    calls: Arc<AtomicUsize>,
-    wait_after_delta: bool,
-    fail_after_delta: bool,
+fn turn(events: Vec<ProviderEvent>) -> Turn {
+    events.into_iter().map(Ok).collect()
 }
 
-struct ScriptedToolProvider {
-    calls: Arc<AtomicUsize>,
-    tools: Arc<Mutex<Vec<ToolSchema>>>,
-    events: Vec<ProviderEvent>,
-    project_events: Option<Vec<ProviderEvent>>,
+fn streaming_provider() -> Arc<ScriptedProvider> {
+    Arc::new(ScriptedProvider::new(vec![vec![
+        Ok(ProviderEvent::TextDelta("Hello".into())),
+        Ok(ProviderEvent::TextDelta(" world".into())),
+        Ok(ProviderEvent::Completed),
+    ]]))
 }
 
 fn configured_runtime(directory: &tempfile::TempDir, provider: Arc<dyn Provider>) -> Runtime {
@@ -128,66 +118,6 @@ async fn host_turn_read_waits_for_previously_tracked_store_workers() {
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
 
-impl Provider for StreamingProvider {
-    fn stream(
-        &self,
-        _request: ProviderRequest,
-        _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
-        let events = if self.fail_after_delta {
-            vec![
-                Ok(ProviderEvent::TextDelta("partial".into())),
-                Err(ProviderError::Cancelled),
-            ]
-        } else if self.wait_after_delta {
-            vec![Ok(ProviderEvent::TextDelta("partial".into()))]
-        } else {
-            vec![
-                Ok(ProviderEvent::TextDelta("Hello".into())),
-                Ok(ProviderEvent::TextDelta(" world".into())),
-                Ok(ProviderEvent::Completed),
-            ]
-        };
-        let wait_after_delta = self.wait_after_delta;
-        Box::pin(async move {
-            let stream: ProviderStream = if wait_after_delta {
-                Box::pin(
-                    stream::iter(events)
-                        .chain(stream::pending::<Result<ProviderEvent, ProviderError>>()),
-                )
-            } else {
-                Box::pin(stream::iter(events))
-            };
-            Ok(stream)
-        })
-    }
-}
-
-impl Provider for ScriptedToolProvider {
-    fn stream(
-        &self,
-        request: ProviderRequest,
-        _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        let call = self.calls.fetch_add(1, Ordering::SeqCst);
-        if call == 0 {
-            *self.tools.lock().unwrap() = request.tools().to_vec();
-        }
-        let events = if call == 0 {
-            self.events.clone()
-        } else {
-            self.project_events
-                .clone()
-                .unwrap_or_else(|| self.events.clone())
-        }
-        .into_iter()
-        .map(Ok)
-        .collect::<Vec<_>>();
-        Box::pin(async move { Ok(Box::pin(stream::iter(events)) as ProviderStream) })
-    }
-}
-
 fn delegate_tool_events(include_clarification: bool, project: Option<&str>) -> Vec<ProviderEvent> {
     let mut arguments = serde_json::json!({
         "title": "Review release readiness"
@@ -225,7 +155,7 @@ fn delegate_tool_events(include_clarification: bool, project: Option<&str>) -> V
 fn host_delegation_fixture(
     directory: &tempfile::TempDir,
     events: Vec<ProviderEvent>,
-) -> (Runtime, Arc<AtomicUsize>, Arc<Mutex<Vec<ToolSchema>>>) {
+) -> (Runtime, Arc<ScriptedProvider>) {
     host_delegation_fixture_with_project_events(directory, events, None)
 }
 
@@ -233,16 +163,10 @@ fn host_delegation_fixture_with_project_events(
     directory: &tempfile::TempDir,
     events: Vec<ProviderEvent>,
     project_events: Option<Vec<ProviderEvent>>,
-) -> (Runtime, Arc<AtomicUsize>, Arc<Mutex<Vec<ToolSchema>>>) {
-    let calls = Arc::new(AtomicUsize::new(0));
-    let tools = Arc::new(Mutex::new(Vec::new()));
-    let provider = Arc::new(ScriptedToolProvider {
-        calls: calls.clone(),
-        tools: tools.clone(),
-        events,
-        project_events,
-    });
-    (tool_capable_runtime(directory, provider), calls, tools)
+) -> (Runtime, Arc<ScriptedProvider>) {
+    let followup = project_events.unwrap_or_else(|| events.clone());
+    let provider = Arc::new(ScriptedProvider::new(vec![turn(events), turn(followup)]));
+    (tool_capable_runtime(directory, provider.clone()), provider)
 }
 
 #[test]
@@ -401,7 +325,7 @@ async fn host_delegation_returns_lead_reply_despite_unrelated_missing_input() {
         .unwrap();
     drop(store);
 
-    let (runtime, calls, registered_tools) = host_delegation_fixture_with_project_events(
+    let (runtime, provider) = host_delegation_fixture_with_project_events(
         &directory,
         delegate_tool_events(false, None),
         Some(vec![
@@ -436,13 +360,13 @@ async fn host_delegation_returns_lead_reply_despite_unrelated_missing_input() {
             .unwrap()
             .contains("Release readiness is sound.")
     );
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
-    {
-        let tools = registered_tools.lock().unwrap();
+    assert_eq!(provider.request_count(), 2);
+    provider.requests(|requests| {
+        let tools = &requests[0].tools;
         assert_eq!(tools.len(), 1);
         assert_eq!(tools[0].name, HOST_DELEGATION_TOOL_NAME);
         assert_eq!(tools[0].schema["properties"].as_object().unwrap().len(), 2);
-    }
+    });
 
     let (snapshot, wakes) = runtime
         .store_call(move |store| {
@@ -505,7 +429,7 @@ async fn host_clarification_settles_turn_without_creating_delegated_work() {
         .unwrap();
     drop(store);
 
-    let (runtime, calls, _) = host_delegation_fixture(
+    let (runtime, provider) = host_delegation_fixture(
         &directory,
         delegate_tool_events(true, Some("Atlas Project")),
     );
@@ -521,7 +445,7 @@ async fn host_clarification_settles_turn_without_creating_delegated_work() {
         Some("Which project do you mean?")
     );
 
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(provider.request_count(), 1);
     assert!(
         runtime
             .store_call(move |store| { Ok(store.pending_wakes(project)?.is_empty()) })
@@ -558,7 +482,7 @@ async fn host_tool_call_without_project_argument_is_ambiguous_when_multiple_proj
         .unwrap();
     drop(store);
 
-    let (runtime, _, _) = host_delegation_fixture(&directory, delegate_tool_events(false, None));
+    let (runtime, _) = host_delegation_fixture(&directory, delegate_tool_events(false, None));
     let submission = runtime
         .send_host_conversation_message(
             CommandId::new(),
@@ -614,21 +538,12 @@ async fn unconfigured_host_chat_retains_input_without_requiring_a_project() {
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
 
-impl Provider for FailingProvider {
-    fn stream(
-        &self,
-        _request: ProviderRequest,
-        _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        self.0.fetch_add(1, Ordering::SeqCst);
-        Box::pin(async { Err(ProviderError::Transient) })
-    }
-}
-
 #[tokio::test]
 async fn ambiguous_host_provider_failure_is_uncertain() {
     let directory = tempfile::tempdir().unwrap();
-    let calls = Arc::new(AtomicUsize::new(0));
+    let provider = Arc::new(ScriptedProvider::new(vec![vec![Err(
+        ProviderError::Transient,
+    )]]));
     let route_id = RouteId::from("host-failure-test");
     let route = Route::new(
         route_id.clone(),
@@ -644,7 +559,7 @@ async fn ambiguous_host_provider_failure_is_uncertain() {
         vec![ProviderRegistration {
             id: ProviderId::from("fixture"),
             name: "Fixture provider".into(),
-            adapter: Arc::new(FailingProvider(calls.clone())),
+            adapter: provider.clone(),
         }],
     )
     .unwrap();
@@ -665,7 +580,7 @@ async fn ambiguous_host_provider_failure_is_uncertain() {
         .await
         .unwrap();
     assert_eq!(first.state, HostConversationTurnState::Uncertain);
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(provider.request_count(), 1);
 
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
@@ -673,15 +588,8 @@ async fn ambiguous_host_provider_failure_is_uncertain() {
 #[tokio::test]
 async fn host_conversation_stream_orders_deltas_and_persists_completed_turn() {
     let directory = tempfile::tempdir().unwrap();
-    let calls = Arc::new(AtomicUsize::new(0));
-    let runtime = configured_runtime(
-        &directory,
-        Arc::new(StreamingProvider {
-            calls: calls.clone(),
-            wait_after_delta: false,
-            fail_after_delta: false,
-        }),
-    );
+    let provider = streaming_provider();
+    let runtime = configured_runtime(&directory, provider.clone());
     let command_id = CommandId::new();
     let mut events = runtime.subscribe_host_conversation();
 
@@ -703,22 +611,21 @@ async fn host_conversation_stream_orders_deltas_and_persists_completed_turn() {
         "the durable turn is authoritative"
     );
 
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(provider.request_count(), 1);
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
 async fn cancelling_host_stream_settles_with_durable_uncertainty() {
     let directory = tempfile::tempdir().unwrap();
-    let calls = Arc::new(AtomicUsize::new(0));
-    let runtime = configured_runtime(
-        &directory,
-        Arc::new(StreamingProvider {
-            calls: calls.clone(),
-            wait_after_delta: true,
-            fail_after_delta: false,
-        }),
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![vec![
+            Ok(ProviderEvent::TextDelta("partial".into())),
+            Ok(ProviderEvent::Completed),
+        ]])
+        .with_gate(Arc::default(), Arc::default()),
     );
+    let runtime = configured_runtime(&directory, provider.clone());
     let command_id = CommandId::new();
     let mut events = runtime.subscribe_host_conversation();
     let cancellation = CancellationToken::new();
@@ -733,7 +640,7 @@ async fn cancelling_host_stream_settles_with_durable_uncertainty() {
     };
 
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
-        while calls.load(Ordering::SeqCst) == 0 {
+        while provider.request_count() == 0 {
             tokio::task::yield_now().await;
         }
     })
@@ -756,22 +663,15 @@ async fn cancelling_host_stream_settles_with_durable_uncertainty() {
         runtime.host_conversation_history().await.unwrap(),
         vec![submitted]
     );
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(provider.request_count(), 1);
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
 async fn pre_dispatch_cancellation_is_uncertain_without_claiming_provider_receipt() {
     let directory = tempfile::tempdir().unwrap();
-    let calls = Arc::new(AtomicUsize::new(0));
-    let runtime = configured_runtime(
-        &directory,
-        Arc::new(StreamingProvider {
-            calls: calls.clone(),
-            wait_after_delta: false,
-            fail_after_delta: false,
-        }),
-    );
+    let provider = streaming_provider();
+    let runtime = configured_runtime(&directory, provider.clone());
     let command_id = CommandId::new();
     let mut events = runtime.subscribe_host_conversation();
     let cancellation = CancellationToken::new();
@@ -783,7 +683,7 @@ async fn pre_dispatch_cancellation_is_uncertain_without_claiming_provider_receip
         .unwrap();
 
     assert_eq!(submitted.state, HostConversationTurnState::Uncertain);
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(provider.request_count(), 0);
     assert!(matches!(
         events.recv().await.unwrap().update,
         HostConversationStreamUpdate::TurnSettled(HostConversationTurn {
@@ -801,15 +701,11 @@ async fn pre_dispatch_cancellation_is_uncertain_without_claiming_provider_receip
 #[tokio::test]
 async fn failed_host_stream_does_not_publish_unfinished_text() {
     let directory = tempfile::tempdir().unwrap();
-    let calls = Arc::new(AtomicUsize::new(0));
-    let runtime = configured_runtime(
-        &directory,
-        Arc::new(StreamingProvider {
-            calls: calls.clone(),
-            wait_after_delta: false,
-            fail_after_delta: true,
-        }),
-    );
+    let provider = Arc::new(ScriptedProvider::new(vec![vec![
+        Ok(ProviderEvent::TextDelta("partial".into())),
+        Err(ProviderError::Cancelled),
+    ]]));
+    let runtime = configured_runtime(&directory, provider.clone());
     let command_id = CommandId::new();
     let mut events = runtime.subscribe_host_conversation();
 
@@ -825,21 +721,14 @@ async fn failed_host_stream_does_not_publish_unfinished_text() {
         terminal.update,
         HostConversationStreamUpdate::TurnSettled(submitted)
     );
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(provider.request_count(), 1);
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
 async fn lagged_host_stream_reconciles_the_lost_terminal_from_history() {
     let directory = tempfile::tempdir().unwrap();
-    let runtime = configured_runtime(
-        &directory,
-        Arc::new(StreamingProvider {
-            calls: Arc::new(AtomicUsize::new(0)),
-            wait_after_delta: false,
-            fail_after_delta: false,
-        }),
-    );
+    let runtime = configured_runtime(&directory, streaming_provider());
     let command_id = CommandId::new();
     let mut events = runtime.subscribe_host_conversation();
     let submitted = runtime

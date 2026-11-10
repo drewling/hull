@@ -1,35 +1,5 @@
 use super::*;
-use futures_util::stream;
 use hull_core::{SeatModelRoute, SeatModelTarget};
-
-type RequestObservation = (String, Option<ProviderEffort>, Option<u32>, Vec<Message>);
-
-struct RequestCaptureProvider {
-    requests: Arc<Mutex<Vec<RequestObservation>>>,
-}
-
-impl Provider for RequestCaptureProvider {
-    fn stream(
-        &self,
-        request: ProviderRequest,
-        _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        let requests = self.requests.clone();
-        let observed = (
-            request.route().id.as_str().to_owned(),
-            request.effort(),
-            request.max_output_tokens(),
-            request.messages().to_vec(),
-        );
-        Box::pin(async move {
-            requests.lock().unwrap().push(observed);
-            Ok(Box::pin(stream::iter(vec![
-                Ok(ProviderEvent::TextDelta("retry accepted".into())),
-                Ok(ProviderEvent::Completed),
-            ])) as ProviderStream)
-        })
-    }
-}
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
@@ -45,13 +15,8 @@ async fn cli_send_pins_full_input_before_route_race_and_persists_it_after_reopen
     };
     let source_before = route_source(b"route source before preflight");
     let source_after = route_source(b"route source changed after task creation");
-    let requests = Arc::new(Mutex::new(Vec::new()));
-    let runtime = test_runtime_with(
-        root.path(),
-        Arc::new(PromptCaptureProvider {
-            requests: requests.clone(),
-        }),
-    );
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("command accepted")]));
+    let runtime = test_runtime_with(root.path(), provider.clone());
     runtime
         .submit(RuntimeCommand::CreateProject {
             command_id: CommandId::new(),
@@ -120,11 +85,14 @@ async fn cli_send_pins_full_input_before_route_race_and_persists_it_after_reopen
     assert!(error.contains(&task.to_string()));
     assert!(error.contains("full request saved"));
     assert!(error.contains("no provider request was sent"));
-    assert!(requests.lock().unwrap().is_empty());
+    assert_eq!(provider.request_count(), 0);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
 
-    let reopened = test_runtime_with(root.path(), Arc::new(ScriptedProvider { calls: None }));
+    let reopened = test_runtime_with(
+        root.path(),
+        Arc::new(ScriptedProvider::new(vec![durable_answer()])),
+    );
     let recovered = reopened.task_execution_input(project, task).await.unwrap();
     let recovered_messages = recovered.messages;
     assert_eq!(recovered_messages.len(), 1);
@@ -157,13 +125,8 @@ async fn cli_slash_send_pins_expansion_and_reuses_authored_message_once() {
 
     let project = ProjectId::new();
     let seat = SeatId::new();
-    let requests = Arc::new(Mutex::new(Vec::new()));
-    let runtime = test_runtime_with(
-        root.path(),
-        Arc::new(RequestCaptureProvider {
-            requests: requests.clone(),
-        }),
-    );
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("retry accepted")]));
+    let runtime = test_runtime_with(root.path(), provider.clone());
     runtime
         .submit(RuntimeCommand::CreateProject {
             command_id: CommandId::new(),
@@ -226,11 +189,10 @@ async fn cli_slash_send_pins_expansion_and_reuses_authored_message_once() {
         &authored.messages[0].content()[1],
         ContentBlock::Text { text } if text == "/say Bob @notes.txt"
     ));
-    {
-        let captured = requests.lock().unwrap();
+    provider.requests(|captured| {
         assert_eq!(captured.len(), 1);
-        assert!(captured[0].3.contains(&authored.messages[0]));
-    }
+        assert!(captured[0].messages.contains(&authored.messages[0]));
+    });
 
     let malformed = crate::cli::execute(
         &runtime,
@@ -249,7 +211,7 @@ async fn cli_slash_send_pins_expansion_and_reuses_authored_message_once() {
     .unwrap_err();
     assert_eq!(malformed.to_string(), "command content could not be read");
     assert_eq!(
-        requests.lock().unwrap().len(),
+        provider.request_count(),
         1,
         "malformed command is rejected before provider dispatch"
     );
@@ -270,19 +232,18 @@ async fn cli_slash_send_pins_expansion_and_reuses_authored_message_once() {
     .await
     .unwrap();
     assert!(follow_up["completed"].as_bool().unwrap());
-    {
-        let captured = requests.lock().unwrap();
+    provider.requests(|captured| {
         assert_eq!(captured.len(), 2);
         assert_eq!(
             captured[1]
-                .3
+                .messages
                 .iter()
                 .filter(|message| message.id() == authored.messages[0].id())
                 .count(),
             1,
             "completed history merges task input and transcript by message ID"
         );
-    }
+    });
 
     let follow_up_task = serde_json::from_value::<TaskId>(follow_up["task"].clone()).unwrap();
     let history = runtime.seat_transcript_runs(project, seat).await.unwrap();

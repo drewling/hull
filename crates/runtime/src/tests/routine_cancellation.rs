@@ -1,74 +1,10 @@
 use super::*;
-use futures_util::stream;
 use hull_core::{
     ArtifactRef, ContentHash, DomainEvent, EventCursor, MissedRunPolicy, NextDue,
     NominalScheduledOccurrenceKey, PinnedRoutineWork, ProjectRelativePath, Recurrence,
     RoutineDefinition, RoutineId, RoutineRevision, SourceRevision, Timestamp,
 };
 use hull_store::CreateRoutineInput;
-
-struct RoutineCancellationProvider {
-    calls: Arc<AtomicUsize>,
-    own_routine: RoutineId,
-    foreign_routine: RoutineId,
-    observed_results: Arc<Mutex<Vec<(String, String)>>>,
-}
-
-impl Provider for RoutineCancellationProvider {
-    fn stream(
-        &self,
-        request: ProviderRequest,
-        _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        let invocation = self.calls.fetch_add(1, Ordering::SeqCst);
-        let own_routine = self.own_routine;
-        let foreign_routine = self.foreign_routine;
-        let observed_results = self.observed_results.clone();
-        Box::pin(async move {
-            if invocation == 3 {
-                *observed_results
-                    .lock()
-                    .map_err(|_| ProviderError::Transient)? = tool_results(&request);
-                return Ok(Box::pin(stream::iter(vec![
-                    Ok(ProviderEvent::TextDelta(
-                        "routine cancellation checks complete".into(),
-                    )),
-                    Ok(ProviderEvent::Completed),
-                ])) as ProviderStream);
-            }
-
-            let routine = match invocation {
-                0 => foreign_routine,
-                1 => RoutineId::new(),
-                _ => own_routine,
-            };
-            let name = "project.cancel_own_routine";
-            if !request.tools().iter().any(|tool| tool.name == name) {
-                return Err(ProviderError::Transient);
-            }
-            let arguments = serde_json::json!({ "routine_id": routine.to_string() });
-            let provider_call_id = ProviderCallId::new(format!("routine-cancel-{invocation}"))
-                .map_err(|_| ProviderError::Transient)?;
-            let fragment =
-                serde_json::to_string(&arguments).map_err(|_| ProviderError::Transient)?;
-            Ok(Box::pin(stream::iter(vec![
-                Ok(ProviderEvent::ToolCallStarted {
-                    index: 0,
-                    provider_call_id: provider_call_id.clone(),
-                    name: name.into(),
-                }),
-                Ok(ProviderEvent::ToolCallArgumentsDelta { index: 0, fragment }),
-                Ok(ProviderEvent::ToolCallComplete {
-                    index: 0,
-                    provider_call_id,
-                    name: name.into(),
-                    arguments,
-                }),
-                Ok(ProviderEvent::Completed),
-            ])) as ProviderStream)
-        })
-    }
-}
 
 #[tokio::test]
 async fn seat_can_cancel_only_its_routine_without_dispatching_or_leaking_foreign_data() {
@@ -79,17 +15,22 @@ async fn seat_can_cancel_only_its_routine_without_dispatching_or_leaking_foreign
     let task = TaskId::new();
     let own_routine = RoutineId::new();
     let foreign_routine = RoutineId::new();
-    let calls = Arc::new(AtomicUsize::new(0));
-    let observed_results = Arc::new(Mutex::new(Vec::new()));
-    let provider = Arc::new(RoutineCancellationProvider {
-        calls: calls.clone(),
-        own_routine,
-        foreign_routine,
-        observed_results: observed_results.clone(),
-    });
+    let cancel = |call_id: &str, routine: RoutineId| {
+        tool_turn(
+            call_id,
+            "project.cancel_own_routine",
+            serde_json::json!({ "routine_id": routine.to_string() }),
+        )
+    };
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        cancel("routine-cancel-0", foreign_routine),
+        cancel("routine-cancel-1", RoutineId::new()),
+        cancel("routine-cancel-2", own_routine),
+        text_turn("routine cancellation checks complete"),
+    ]));
     let runtime = test_runtime_with_tools(
         root.path(),
-        provider,
+        provider.clone(),
         vec![ToolRegistration::project_cancel_own_routine(project)],
     );
     create_project_and_task(&runtime, project, seat, task).await;
@@ -133,19 +74,16 @@ async fn seat_can_cancel_only_its_routine_without_dispatching_or_leaking_foreign
         ))
         .await
         .unwrap();
-    assert_eq!(calls.load(Ordering::SeqCst), 4);
+    assert_eq!(provider.request_count(), 4);
 
-    assert_tool_results(&observed_results, foreign_routine);
+    assert_tool_results(&provider, foreign_routine);
 
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     assert_persisted_cancellation(root.path(), project, seat, own_routine, foreign_routine);
 }
 
-fn assert_tool_results(
-    observed_results: &Mutex<Vec<(String, String)>>,
-    foreign_routine: RoutineId,
-) {
-    let results = observed_results.lock().unwrap();
+fn assert_tool_results(provider: &ScriptedProvider, foreign_routine: RoutineId) {
+    let results = provider.requests(|requests| tool_results(&requests[3]));
     assert_eq!(results.len(), 3);
     assert_eq!(results[0].0, "routine_not_found_or_not_owned");
     assert_eq!(results[0], results[1]);
@@ -214,9 +152,9 @@ fn assert_persisted_cancellation(
     );
 }
 
-fn tool_results(request: &ProviderRequest) -> Vec<(String, String)> {
+fn tool_results(request: &RecordedRequest) -> Vec<(String, String)> {
     request
-        .messages()
+        .messages
         .iter()
         .flat_map(hull_core::Message::content)
         .filter_map(|block| {

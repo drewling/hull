@@ -53,6 +53,7 @@ enum ProviderMode {
     CompleteRetry,
 }
 
+// Bespoke: its second stream never ends and prints a marker the crash test waits on.
 struct InterruptedProvider {
     mode: ProviderMode,
     calls: AtomicUsize,

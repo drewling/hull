@@ -388,10 +388,10 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 #### 2c. Tests
 
-**P2-36 One scripted fake provider**, high, rewrite, M
+**P2-36 One scripted fake provider (part b)**, high, rewrite, S
 - Merges: TC-11.
-- Evidence: there are 51 `impl .*Provider for`, and only three of them are real. Examples: `runtime/src/tests.rs` 6 and `route_fallback.rs` 5, with app fakes such as ParallelSeatProvider, AppToolFlowProvider and BlockingSeatProvider. There is no test-support feature.
-- How: `hull_providers::testing::ScriptedProvider` (turns, recorded requests, an optional Notify gate) behind `test-support`, re-exported as `hull_runtime::testing`. Migrate file by file and keep bespoke fakes only where needed. About -2K LOC.
+- Evidence: `hull_runtime::testing::ScriptedProvider` exists and the runtime's simple fakes use it. Runtime keeps eight bespoke fakes that need request-dependent behaviour (token counts, edits built from earlier tool results, a stream that never ends). The app still has its own fakes, such as ParallelSeatProvider, AppToolFlowProvider and BlockingSeatProvider.
+- How: move the app fakes to ScriptedProvider and keep bespoke ones only where it cannot express them. About -1K LOC.
 - Depends on: none.
 
 **P2-37 Deterministic tests instead of wall-clock polling**, medium, rewrite, L

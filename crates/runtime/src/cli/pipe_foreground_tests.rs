@@ -1,12 +1,5 @@
-use std::{
-    collections::HashMap,
-    fs,
-    path::Path,
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
-};
+use crate::testing::{ScriptedProvider, text_turn};
+use std::{collections::HashMap, fs, path::Path, sync::Arc};
 
 use crate::{
     HostProviderRouteSettings, HostProviderRoutes, ProviderRegistration, Runtime, RuntimeCommand,
@@ -17,38 +10,15 @@ use hull_core::{
     ProjectId, ProjectRelativePath, QueueItemId, Recurrence, RunContext, RunId, RunState, Scope,
     SeatId, SourceRevision, TaskId, Timestamp, WakeId,
 };
-use hull_providers::{
-    Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
-    ProviderStream, Route, RouteId,
-};
+use hull_providers::{Provider, ProviderId, Route, RouteId};
 use tokio::time::Duration;
-use tokio_util::sync::CancellationToken;
-
-struct ForegroundCountingProvider(Arc<AtomicUsize>);
-
-impl Provider for ForegroundCountingProvider {
-    fn stream(
-        &self,
-        _request: ProviderRequest,
-        _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        self.0.fetch_add(1, Ordering::SeqCst);
-        Box::pin(async {
-            let events = futures_util::stream::iter([
-                Ok(ProviderEvent::TextDelta("hi".into())),
-                Ok(ProviderEvent::Completed),
-            ]);
-            Ok(Box::pin(events) as ProviderStream)
-        })
-    }
-}
 
 struct ForegroundFixture {
     runtime: Runtime,
     project: ProjectId,
     seat: SeatId,
     host_routes: HostProviderRoutes,
-    calls: Arc<AtomicUsize>,
+    provider: Arc<ScriptedProvider>,
 }
 
 async fn foreground_fixture(directory: &Path) -> ForegroundFixture {
@@ -60,8 +30,8 @@ async fn foreground_fixture(directory: &Path) -> ForegroundFixture {
         ProjectRelativePath::new("provider-routes.json").expect("valid route source path"),
         ContentHash::sha256(b"foreground test route"),
     );
-    let calls = Arc::new(AtomicUsize::new(0));
-    let adapter: Arc<dyn Provider> = Arc::new(ForegroundCountingProvider(calls.clone()));
+    let scripted = Arc::new(ScriptedProvider::new(vec![text_turn("hi")]));
+    let adapter: Arc<dyn Provider> = scripted.clone();
     let route = Route::new(
         route_id.clone(),
         provider_id.clone(),
@@ -126,7 +96,7 @@ async fn foreground_fixture(directory: &Path) -> ForegroundFixture {
         project,
         seat,
         host_routes,
-        calls,
+        provider: scripted,
     }
 }
 
@@ -206,7 +176,7 @@ async fn routine_wakes_idle_seat() {
     .await
     .expect("dispatch routine wake through foreground tick");
 
-    assert_eq!(fixture.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.provider.request_count(), 1);
     assert_eq!(
         fixture
             .runtime
@@ -271,7 +241,7 @@ async fn foreground_tick_dispatches_routine_that_becomes_due_after_an_empty_tick
         .expect("dispatch newly due routine through foreground tick")
     );
 
-    assert_eq!(fixture.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.provider.request_count(), 1);
     assert_eq!(
         fixture
             .runtime

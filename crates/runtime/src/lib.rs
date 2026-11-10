@@ -108,6 +108,8 @@ pub use hull_core::{
     SeatModelSelection, SeatModelSelectionOutcome, SeatModelTarget, SetPresenceInput, UserModelId,
     WorkExecutionInputPin, WorkExecutionInputV1,
 };
+#[cfg(feature = "test-support")]
+pub use hull_providers::testing;
 pub use hull_providers::{
     CredentialRef, Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
     ProviderRequest, ProviderStream, Route, RouteId,

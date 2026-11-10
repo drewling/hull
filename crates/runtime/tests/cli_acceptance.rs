@@ -4,31 +4,16 @@ mod cli_missing_profile;
 mod cli_truncation;
 mod compact_cli;
 
-use std::{
-    fs,
-    path::Path,
-    process::Command,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
-    },
-};
+use std::{fs, path::Path, process::Command, sync::Arc};
 
-use futures_util::stream;
-use hull_core::{
-    CommandId, ContentBlock, EventCursor, Message, ProjectId, ProviderCallId, Role, SeatId,
-};
-use hull_providers::{
-    Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
-    ProviderStream, Route, RouteId,
-};
+use hull_core::{CommandId, ContentBlock, EventCursor, Message, ProjectId, Role, SeatId};
+use hull_providers::{ProviderError, ProviderEvent, ProviderId, Route, RouteId};
 use hull_runtime::{
     ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, ToolRegistration,
     cli::{self, parse_args},
 };
 use hull_store::Store;
 use tempfile::TempDir;
-use tokio_util::sync::CancellationToken;
 
 #[test]
 fn unusable_data_directory_prints_one_plain_error_and_exits_nonzero() {
