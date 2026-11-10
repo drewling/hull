@@ -1,7 +1,7 @@
 use super::{CliError, ROSTER_LIMIT, parse_id};
 use hull_core::{
-    Actor, AttemptId, ContentBlock, Message, MessageId, ProjectId, QueueItemId, Role, RunId,
-    RunState, Scope, SeatId, SeatViewSnapshot, SourceRevision, TaskId, ViewAvailability,
+    Actor, ContentBlock, Message, MessageId, ProjectId, QueueItemId, Role, RunId, RunState, Scope,
+    SeatId, SeatViewSnapshot, SourceRevision, TaskId, ViewAvailability,
 };
 use hull_runtime::ProviderEffort;
 use hull_runtime::{CreateWorkInput, QueueItemState};
@@ -116,7 +116,9 @@ pub(super) async fn work_list(
             .latest_runs_for_tasks(project, batch.to_vec())
             .await?;
         for record in run_records {
-            runs_by_task.insert(record.context.task, (record.context.run, record.state));
+            if let Some(task) = record.context.task() {
+                runs_by_task.insert(task, (record.context.run, record.state));
+            }
         }
     }
     let works = work_tasks
@@ -273,7 +275,6 @@ async fn start_created_work(
         .submit(RuntimeCommand::Generate {
             command_id: hull_core::CommandId::new(),
             run,
-            attempt: AttemptId::new(),
             task,
             scope,
             owner: seat,
@@ -293,7 +294,7 @@ async fn start_created_work(
     let Some(run_record) = run_record else {
         return Ok((run, "unknown", "queued"));
     };
-    if run_record.context.task != task {
+    if run_record.context.task() != Some(task) {
         return Err(CliError(format!(
             "work {task} was created, but Runtime did not confirm its provider run"
         )));

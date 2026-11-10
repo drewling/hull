@@ -31,7 +31,6 @@ async fn provider_failure_is_persisted_without_a_transcript() {
         .submit(RuntimeCommand::Generate {
             command_id: CommandId::new(),
             run,
-            attempt: AttemptId::new(),
             task,
             scope: Scope::new(project, None, None).unwrap(),
             owner: seat,
@@ -66,16 +65,11 @@ async fn provider_failure_is_persisted_without_a_transcript() {
         hull_core::DomainEvent::UsageRecorded { ref usage, .. }
             if usage.run == run && usage.status == UsageStatus::Unknown
     )));
-    assert!(events.events.iter().any(|event| matches!(
-        &event.event,
-        hull_core::DomainEvent::AttemptTransitioned {
-            run: event_run,
-            state: AttemptState::Failed,
-            failure_detail: Some(detail),
-            ..
-        } if *event_run == run
-            && detail == "The provider could not complete the request. Try again in a moment."
-    )));
+    let record = runtime.run_record(project, run).await.unwrap().unwrap();
+    assert_eq!(
+        record.error.as_deref(),
+        Some("The provider could not complete the request. Try again in a moment.")
+    );
     assert!(!events.events.iter().any(|event| matches!(
         event.event,
         hull_core::DomainEvent::TranscriptCommitted { run: event_run, .. } if event_run == run
@@ -102,7 +96,6 @@ async fn incomplete_provider_event_preserves_reported_usage_without_transcript()
         .submit(RuntimeCommand::Generate {
             command_id: CommandId::new(),
             run,
-            attempt: AttemptId::new(),
             task,
             scope: Scope::new(project, None, None).unwrap(),
             owner: seat,
@@ -161,7 +154,6 @@ async fn unconfigured_route_is_rejected_before_provider_dispatch_or_run_creation
         .submit(RuntimeCommand::Generate {
             command_id: CommandId::new(),
             run: RunId::new(),
-            attempt: AttemptId::new(),
             task,
             scope: Scope::new(project, None, None).unwrap(),
             owner: seat,
@@ -211,7 +203,6 @@ async fn refreshed_route_source_rejects_generation_before_dispatch_or_run_creati
         .submit(RuntimeCommand::Generate {
             command_id: CommandId::new(),
             run: RunId::new(),
-            attempt: AttemptId::new(),
             task,
             scope: Scope::new(project, None, None).unwrap(),
             owner: seat,

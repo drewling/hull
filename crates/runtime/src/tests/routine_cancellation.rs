@@ -64,7 +64,6 @@ async fn seat_can_cancel_only_its_routine_without_dispatching_or_leaking_foreign
         .submit(generate_command(
             CommandId::new(),
             RunId::new(),
-            AttemptId::new(),
             task,
             Scope::new(project, None, None).unwrap(),
             seat,

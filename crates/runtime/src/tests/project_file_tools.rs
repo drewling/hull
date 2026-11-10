@@ -37,7 +37,6 @@ async fn project_edit_accepts_a_read_from_the_same_run_in_the_previous_tool_roun
         .submit(generate_command(
             CommandId::new(),
             run,
-            AttemptId::new(),
             task,
             Scope::new(project, None, None).unwrap(),
             seat,
@@ -90,7 +89,6 @@ async fn public_project_edit_replaces_a_match_from_a_large_file_page() {
         .submit(generate_command(
             CommandId::new(),
             run,
-            AttemptId::new(),
             task,
             Scope::new(project, None, None).unwrap(),
             seat,
@@ -142,7 +140,6 @@ async fn project_edit_rejects_a_file_changed_after_the_authorized_read() {
         .submit(generate_command(
             CommandId::new(),
             RunId::new(),
-            AttemptId::new(),
             task,
             Scope::new(project, None, None).unwrap(),
             seat,
@@ -204,7 +201,6 @@ async fn project_patch_installs_files_and_undo_restores_previous_contents() {
         .submit(generate_command(
             CommandId::new(),
             RunId::new(),
-            AttemptId::new(),
             task,
             Scope::new(project, None, None).unwrap(),
             seat,

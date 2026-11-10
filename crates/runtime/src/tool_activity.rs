@@ -172,11 +172,7 @@ impl ToolActivityRegistry {
             .cloned()
     }
 
-    pub(crate) fn prepare(
-        self: &Arc<Self>,
-        run: RunId,
-        attempt: AttemptId,
-    ) -> Option<ToolActivitySubscription> {
+    pub(crate) fn prepare(self: &Arc<Self>, run: RunId) -> Option<ToolActivitySubscription> {
         let mut sessions = self
             .sessions
             .lock()
@@ -184,7 +180,7 @@ impl ToolActivityRegistry {
         if sessions.contains_key(&run) {
             return None;
         }
-        let session = Arc::new(ActivitySession::new(run, attempt));
+        let session = Arc::new(ActivitySession::new(run, AttemptId::FIRST));
         sessions.insert(run, session.clone());
         let receiver = session.sender.subscribe();
         Some(ToolActivitySubscription {

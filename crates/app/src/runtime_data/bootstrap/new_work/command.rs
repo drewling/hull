@@ -76,7 +76,7 @@ pub(super) fn work_start_plan(
     draft: &WorkDraft,
     owner: SeatId,
 ) -> Option<crate::runtime_data::WorkStartPlan> {
-    use hull_core::{AttemptId, ContentBlock, Message, MessageId, Role, RunId};
+    use hull_core::{ContentBlock, Message, MessageId, Role, RunId};
 
     let create = work_input(draft, owner)?;
     Some(crate::runtime_data::WorkStartPlan {
@@ -106,7 +106,6 @@ pub(super) fn work_start_plan(
         ),
         pin_command: CommandId::new(),
         run: RunId::new(),
-        attempt: AttemptId::new(),
     })
 }
 
@@ -525,7 +524,6 @@ mod tests {
             authored_message: message.clone(),
             pin_command: CommandId::new(),
             run: hull_core::RunId::new(),
-            attempt: hull_core::AttemptId::new(),
         };
 
         assert_eq!(

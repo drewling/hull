@@ -84,13 +84,12 @@ async fn failed_pending_route_keeps_the_current_route_available_for_next_generat
         })
         .unwrap();
 
-    let generate = |run, attempt, prompt: &'static str| {
+    let generate = |run, prompt: &'static str| {
         let runtime = runtime.clone();
         async move {
             runtime
                 .generate_with_seat_model_selection(
                     run,
-                    attempt,
                     task,
                     Scope::new(project, None, None).unwrap(),
                     seat,
@@ -107,11 +106,7 @@ async fn failed_pending_route_keeps_the_current_route_available_for_next_generat
                 .await
         }
     };
-    let active_generation = tokio::spawn(generate(
-        RunId::new(),
-        AttemptId::new(),
-        "hold the current route",
-    ));
+    let active_generation = tokio::spawn(generate(RunId::new(), "hold the current route"));
     tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
         .await
         .expect("the active generation should start");
@@ -140,12 +135,7 @@ async fn failed_pending_route_keeps_the_current_route_available_for_next_generat
     release.notify_one();
     active_generation.await.unwrap().unwrap();
     assert!(matches!(
-        generate(
-            RunId::new(),
-            AttemptId::new(),
-            "reject the unavailable route"
-        )
-        .await,
+        generate(RunId::new(), "reject the unavailable route").await,
         Err(RuntimeError::SeatModelRouteUnavailable)
     ));
     let failed = runtime.seat_model_selection(project, seat).await.unwrap();
@@ -157,18 +147,12 @@ async fn failed_pending_route_keeps_the_current_route_available_for_next_generat
     );
 
     let run = RunId::new();
-    let attempt = AttemptId::new();
-    let next_generation = tokio::spawn(generate(run, attempt, "use the current route"));
+    let next_generation = tokio::spawn(generate(run, "use the current route"));
     tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
         .await
         .expect("the next generation should start on the current route");
-    let snapshot = runtime
-        .store_call(move |store| store.generation_retry_snapshot(project, run, attempt))
-        .await
-        .unwrap();
-    let admitted = snapshot.latest_attempt.unwrap();
-    assert_eq!(admitted.route.route, current_route.as_str());
-    assert_eq!(admitted.route.source_revision, current_source);
+    let admitted = runtime.run_record(project, run).await.unwrap().unwrap();
+    assert_eq!(admitted.route_id, current_route.as_str());
     release.notify_one();
     next_generation.await.unwrap().unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
@@ -526,7 +510,6 @@ async fn create_project_and_task(
 fn generate_command(
     command_id: CommandId,
     run: RunId,
-    attempt: AttemptId,
     task: TaskId,
     scope: Scope,
     owner: SeatId,
@@ -537,7 +520,6 @@ fn generate_command(
     RuntimeCommand::Generate {
         command_id,
         run,
-        attempt,
         task,
         scope,
         owner,

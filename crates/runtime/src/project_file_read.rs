@@ -27,7 +27,7 @@ impl Runtime {
         call: &ToolCall,
         cancellation: CancellationToken,
     ) -> Result<ToolOutcome, RuntimeError> {
-        if context.scope.project() != project || cancellation.is_cancelled() {
+        if context.project() != Some(project) || cancellation.is_cancelled() {
             return Ok(ToolOutcome::Denied {
                 reason: "project file read is outside the authorized project".into(),
             });

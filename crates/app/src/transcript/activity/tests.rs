@@ -60,7 +60,7 @@ fn activity_consumer_clears_terminal_unknown_and_mismatched_work(cx: &mut gpui::
     let (view, window) =
         cx.add_window_view(move |window, cx| TranscriptView::new(data, target, seat, window, cx));
     let run = RunId::new();
-    let attempt = AttemptId::new();
+    let attempt = AttemptId::FIRST;
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
             view.request_generation += 1;

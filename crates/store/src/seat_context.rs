@@ -1,8 +1,9 @@
 use super::{
-    ArtifactRef, AttemptId, ProjectId, RunId, SeatId, Store, StoreError, TranscriptRecord,
-    is_queue_less_execution_task, parse_id, validate_project_seat,
+    ArtifactRef, ProjectId, RUN_COLUMNS, RunId, RunRecord, SeatId, Store, StoreError,
+    TranscriptRecord, is_queue_less_execution_task, parse_id, parse_run, raw_run,
+    validate_project_seat,
 };
-use hull_core::{AttemptRouteSnapshot, TaskId};
+use hull_core::TaskId;
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use std::collections::HashMap;
 
@@ -86,7 +87,7 @@ impl Store {
         &self,
         project: ProjectId,
         seat: SeatId,
-    ) -> Result<(RunId, AttemptId, AttemptRouteSnapshot), StoreError> {
+    ) -> Result<RunRecord, StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
@@ -94,24 +95,19 @@ impl Store {
             if seat_has_active_run(&transaction, project, seat)? {
                 return Err(StoreError::InvalidTransition);
             }
-            let latest: Option<(String, String, String)> = transaction
+            transaction
                 .query_row(
-                    "SELECT r.id,a.attempt_id,a.route_json
-                       FROM runs r
-                       JOIN attempts a ON a.run_id=r.id
-                      WHERE r.project_id=?1 AND r.owner_seat=?2 AND a.owner_seat=?2
-                        AND r.state='completed' AND a.state='completed'
-                      ORDER BY r.rowid DESC,a.rowid DESC LIMIT 1",
+                    &format!(
+                        "SELECT {RUN_COLUMNS} FROM runs
+                          WHERE project_id=?1 AND seat_id=?2 AND state='completed'
+                          ORDER BY rowid DESC LIMIT 1"
+                    ),
                     params![project.to_string(), seat.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    raw_run,
                 )
-                .optional()?;
-            let (run, attempt, route) = latest.ok_or(StoreError::RunNotFound)?;
-            Ok((
-                parse_id(&run)?,
-                parse_id(&attempt)?,
-                serde_json::from_str(&route)?,
-            ))
+                .optional()?
+                .ok_or(StoreError::RunNotFound)
+                .and_then(parse_run)
         })
     }
 
@@ -146,8 +142,7 @@ fn seat_has_active_run(
 ) -> Result<bool, StoreError> {
     transaction
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM runs WHERE project_id=?1 AND owner_seat=?2 AND state IN ('running','uncertain'))
-             OR EXISTS(SELECT 1 FROM attempts a JOIN runs r ON r.id=a.run_id WHERE r.project_id=?1 AND a.owner_seat=?2 AND a.state='running')",
+            "SELECT EXISTS(SELECT 1 FROM runs WHERE project_id=?1 AND seat_id=?2 AND state='running')",
             params![project.to_string(), seat.to_string()],
             |row| row.get(0),
         )
@@ -166,7 +161,7 @@ fn load_chat_history(
            FROM runs r
            JOIN tasks t ON t.id=r.task_id
            JOIN work_execution_inputs wi ON wi.task_id=t.id AND wi.project_id=r.project_id
-          WHERE r.project_id=?1 AND r.owner_seat=?2 AND r.state='completed'
+          WHERE r.project_id=?1 AND r.seat_id=?2 AND r.state='completed'
           ORDER BY r.rowid",
     )?;
     let rows = statement.query_map(

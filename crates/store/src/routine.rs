@@ -53,7 +53,7 @@ pub(super) fn occurrence_started(
     task: TaskId,
     run: RunId,
     at: Timestamp,
-) -> Result<(), StoreError> {
+) -> Result<Option<RoutineId>, StoreError> {
     let row: Option<(String, String, String)> = transaction
         .query_row(
             "SELECT occurrence_id,occurrence_json,disposition FROM routine_occurrences
@@ -63,7 +63,7 @@ pub(super) fn occurrence_started(
         )
         .optional()?;
     let Some((id, json, prior_label)) = row else {
-        return Ok(());
+        return Ok(None);
     };
     let mut occurrence: Occurrence = serde_json::from_str(&json)?;
     if occurrence.task != Some(task) {
@@ -83,7 +83,8 @@ pub(super) fn occurrence_started(
     occurrence.delivered_at.get_or_insert(at);
     occurrence.started_at.get_or_insert(at);
     occurrence.disposition = OccurrenceDisposition::Running;
-    persist_occurrence_transition(transaction, &id, &prior_label, &occurrence)
+    persist_occurrence_transition(transaction, &id, &prior_label, &occurrence)?;
+    Ok(Some(occurrence.routine))
 }
 
 pub(super) fn occurrence_run_transition(

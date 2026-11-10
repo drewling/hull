@@ -1,11 +1,10 @@
 use super::{
-    ActiveRun, AttemptRouteSnapshot, AttemptState, CommandId, CommitReceipt, ContentBlock, Message,
-    MessageId, NativeSearchContext, PRICE_CATALOG_REVISION, ProviderError, Role, RunState, Runtime,
-    RuntimeError, SeatTurnLimit, TerminalReason, ToolDispatchMode, ToolOutcome, ToolResult,
-    UsageRecord, UsageRoute, UsageStatus, calculate_usage_cost, context_compaction,
-    generation_activation, generation_finalization, generation_payload, hook_runtime, hooks,
-    is_route_fallback_error, loop_stop, merge_usage, prompt_context, turn_loop,
-    usage_counts_overflow,
+    CommandId, CommitReceipt, ContentBlock, Message, MessageId, NativeSearchContext,
+    PRICE_CATALOG_REVISION, ProviderError, Role, RunState, Runtime, RuntimeError, SeatTurnLimit,
+    TerminalReason, ToolDispatchMode, ToolOutcome, ToolResult, UsageRecord, UsageRoute,
+    UsageStatus, calculate_usage_cost, context_compaction, generation_activation,
+    generation_finalization, generation_payload, hook_runtime, hooks, is_route_fallback_error,
+    loop_stop, merge_usage, prompt_context, turn_loop, usage_counts_overflow,
 };
 use std::sync::atomic::Ordering;
 
@@ -25,7 +24,6 @@ impl Runtime {
         skip_all,
         fields(
             run_id = %input.run,
-            attempt_id = %input.attempt,
             task_id = %input.task,
             project_id = %input.scope.project(),
             seat_id = %input.owner,
@@ -44,10 +42,9 @@ impl Runtime {
         let generation_activation::GenerationActivation {
             _tool_activity,
             run,
-            attempt: _,
+            attempt: first_attempt,
             scope,
             owner,
-            route_source,
             messages,
             max_output_tokens,
             effort,
@@ -69,9 +66,12 @@ impl Runtime {
             _active_guard,
         } = activation;
 
+        let task = context
+            .task()
+            .ok_or(RuntimeError::Store(hull_store::StoreError::TaskNotFound))?;
+        let mut attempt = first_attempt;
         let mut max_turns_stop_requested = false;
-        for (route_index, (attempt, route, provider)) in candidate_routes.iter().enumerate() {
-            let attempt = *attempt;
+        for (route_index, (route, provider)) in candidate_routes.iter().enumerate() {
             let route = route.clone();
             let provider = provider.clone();
             let provider_name = provider.name.clone();
@@ -561,7 +561,7 @@ impl Runtime {
                 && !committed_turn
                 && (!generation_activity_started || max_tokens_text_fallback)
                 && provider_error.as_ref().is_some_and(is_route_fallback_error);
-            let mut attempt_settled_for_fallback = false;
+            let mut fallback_usage_recorded = false;
             if may_fallback {
                 let cost = (!usage_aggregation_overflowed && every_provider_turn_reported_usage)
                     .then_some(tokens)
@@ -587,81 +587,26 @@ impl Runtime {
                     },
                     terminal_reason: TerminalReason::Failed,
                 };
-                if let Err(error) = self
+                match self
                     .store_call(move |store| store.record_usage(CommandId::new(), usage, owner))
                     .await
                 {
-                    finalization_error.get_or_insert(error);
-                }
-                if finalization_error.is_none() {
-                    let failed_attempt = attempt;
-                    let failure_detail =
-                        generation_finalization::provider_failure_detail(provider_error.as_ref());
-                    if let Err(error) = self
-                        .store_call(move |store| {
-                            if let Some(detail) = failure_detail {
-                                store.fail_attempt_with_detail(
-                                    CommandId::new(),
-                                    run,
-                                    failed_attempt,
-                                    detail,
-                                    owner,
-                                )
-                            } else {
-                                store.transition_attempt(
-                                    CommandId::new(),
-                                    run,
-                                    failed_attempt,
-                                    AttemptState::Failed,
-                                    owner,
-                                )
-                            }
-                        })
-                        .await
-                    {
+                    Ok(_) => fallback_usage_recorded = true,
+                    Err(error) => {
                         finalization_error.get_or_insert(error);
-                    } else {
-                        attempt_settled_for_fallback = true;
                     }
                 }
                 if finalization_error.is_none() && !cancellation.is_cancelled() {
-                    let (next_attempt, next_route, next_provider) =
-                        &candidate_routes[route_index + 1];
-                    let next_snapshot = AttemptRouteSnapshot {
-                        provider: next_provider.name.clone(),
-                        route: next_route.id.as_str().to_owned(),
-                        model: next_route.model.clone(),
-                        source_revision: route_source.clone(),
-                        credential_ref: None,
-                    };
-                    let next_attempt_id = *next_attempt;
+                    let (next_route, _) = &candidate_routes[route_index + 1];
+                    let (route_id, model) =
+                        (next_route.id.as_str().to_owned(), next_route.model.clone());
                     match self
-                        .store_call(move |store| {
-                            store.start_attempt(run, next_attempt_id, next_snapshot, None)
-                        })
+                        .store_call(move |store| store.next_attempt(run, &route_id, &model, None))
                         .await
                     {
-                        Ok(()) => {
-                            self.inner.tool_activity.set_attempt(run, next_attempt_id);
-                            let next_active = ActiveRun {
-                                cancellation: cancellation.clone(),
-                                owner,
-                                project: active_run.project,
-                                attempt: Some(next_attempt_id),
-                                cancellation_committed: active_run.cancellation_committed.clone(),
-                                cancellation_receipt: active_run.cancellation_receipt.clone(),
-                                terminal_persisted: active_run.terminal_persisted.clone(),
-                                provider_stopped: active_run.provider_stopped.clone(),
-                                provider_stopped_notify: active_run.provider_stopped_notify.clone(),
-                                generation_finished: active_run.generation_finished.clone(),
-                                cancel_waiters: active_run.cancel_waiters.clone(),
-                                finalization: active_run.finalization.clone(),
-                            };
-                            if let Ok(mut active) = self.inner.active.lock() {
-                                active.insert(run, next_active);
-                            } else {
-                                finalization_error.get_or_insert(RuntimeError::StoreWorkerFailed);
-                            }
+                        Ok(next_attempt) => {
+                            attempt = next_attempt;
+                            self.inner.tool_activity.set_attempt(run, next_attempt);
                         }
                         Err(error) => {
                             finalization_error.get_or_insert(error);
@@ -711,7 +656,7 @@ impl Runtime {
             } else {
                 TerminalReason::Failed
             };
-            if !attempt_settled_for_fallback {
+            if !fallback_usage_recorded {
                 let cost = (!usage_aggregation_overflowed && every_provider_turn_reported_usage)
                     .then_some(tokens)
                     .flatten()
@@ -756,12 +701,7 @@ impl Runtime {
                 && let Some(message) = final_assistant_message
             {
                 match generation_finalization::source_work_to_complete(
-                    self,
-                    project,
-                    context.task,
-                    run,
-                    attempt,
-                    owner,
+                    self, project, task, run, attempt, owner,
                 )
                 .await
                 {
@@ -802,48 +742,27 @@ impl Runtime {
                 self,
                 generation_finalization::TerminalStateInput {
                     run,
-                    attempt,
                     owner,
                     transition: if cancellation_committed {
                         generation_finalization::TerminalTransition::CancellationAlreadyCommitted
-                    } else if attempt_settled_for_fallback {
-                        generation_finalization::TerminalTransition::FallbackSettled(
-                            if was_cancelled {
-                                RunState::Cancelled
-                            } else {
-                                RunState::Failed
-                            },
-                        )
                     } else {
-                        let attempt = if was_cancelled {
-                            AttemptState::Cancelled
+                        let state = if was_cancelled {
+                            RunState::Cancelled
                         } else if predispatch_failure {
-                            AttemptState::Interrupted
-                        } else if completed {
-                            AttemptState::Completed
+                            RunState::Interrupted
+                        } else if completed && finalization_error.is_none() {
+                            RunState::Completed
                         } else {
-                            AttemptState::Failed
+                            RunState::Failed
                         };
-                        let failure_detail = if attempt == AttemptState::Failed {
-                            generation_finalization::provider_failure_detail(
-                                provider_error.as_ref(),
-                            )
-                        } else {
-                            None
-                        };
-                        generation_finalization::TerminalTransition::AttemptAndRun {
-                            attempt,
-                            run: if was_cancelled {
-                                RunState::Cancelled
-                            } else if predispatch_failure {
-                                RunState::Interrupted
-                            } else if completed && finalization_error.is_none() {
-                                RunState::Completed
-                            } else {
-                                RunState::Failed
-                            },
-                            failure_detail,
-                        }
+                        let error = (state == RunState::Failed)
+                            .then(|| {
+                                generation_finalization::provider_failure_detail(
+                                    provider_error.as_ref(),
+                                )
+                            })
+                            .flatten();
+                        generation_finalization::TerminalTransition::Finish { state, error }
                     },
                 },
                 &active_run,
@@ -863,12 +782,7 @@ impl Runtime {
                 && !cancellation.is_cancelled()
                 && let Some((item, evidence)) = source_work_item
                 && let Err(error) = generation_finalization::complete_source_work(
-                    self,
-                    project,
-                    context.task,
-                    item,
-                    owner,
-                    evidence,
+                    self, project, task, item, owner, evidence,
                 )
                 .await
             {

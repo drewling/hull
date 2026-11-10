@@ -151,7 +151,7 @@ impl Runtime {
         call: &ToolCall,
         cancellation: CancellationToken,
     ) -> ToolOutcome {
-        if context.run.scope.project() != project {
+        if context.run.project() != Some(project) {
             return patch_error("project_denied", "patch is outside the authorized project");
         }
         if cancellation.is_cancelled() {

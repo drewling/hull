@@ -9,13 +9,13 @@
 mod root_preflight;
 
 use hull_core::{
-    Actor, AttemptId, AttemptRouteSnapshot, AwayIntervalId, BlockedWorkContext, CommandId,
-    ContentBlock, ContentHash, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId,
-    DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionRevision,
+    Actor, AttemptId, AwayIntervalId, BlockedWorkContext, CommandId, ContentBlock, ContentHash,
+    DecisionHopState, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
+    DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionRevision,
     DecisionRouteHop, DecisionState, DecisionUrgency, Message, MessageId, MissionId, PodId,
-    PresenceMode, ProjectId, ProjectRelativePath, QueueItemId, Role, RunContext, RunId, RunState,
-    Scope, SeatId, SetPresenceInput, SliceId, SourceRevision, TaskId, Timestamp, TodoItem,
-    TodoItemId, TodoPlanContent, TodoStatus, ToolCallId, ToolOutcome, ToolResult,
+    PresenceMode, ProjectId, ProjectRelativePath, QueueItemId, Role, RunId, RunState, Scope,
+    SeatId, SetPresenceInput, SliceId, SourceRevision, TaskId, Timestamp, TodoItem, TodoItemId,
+    TodoPlanContent, TodoStatus, ToolCallId, ToolOutcome, ToolResult,
 };
 use hull_runtime::{
     CreateMissionInput, CreatePodInput, CreateSliceInput, ProjectLeadState, Runtime,
@@ -274,7 +274,7 @@ async fn seed(
             owner: designer,
             source_revision: Some(source_revision.clone()),
         })?;
-        seed_failed_project_run(&store, designer, failed_task, scope, source_revision)?;
+        seed_failed_project_run(&store, designer, failed_task, scope)?;
     }
     if matches!(fixture, CaptureFixture::RevokedLead) {
         seed_revoked_lead_fixture(&runtime, project).await?;
@@ -473,17 +473,19 @@ fn seed_failed_project_run(
     seat: SeatId,
     task: TaskId,
     scope: Scope,
-    source_revision: SourceRevision,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let run = RunId::new();
-    store.begin_run(RunContext::new(
-        run,
-        task,
-        scope,
+    store.begin_run(&hull_store::NewRun {
+        id: run,
+        target: hull_core::RunTarget::Project {
+            project: scope.project(),
+            task,
+        },
         seat,
-        vec![source_revision],
-    ))?;
-    store.transition_run(CommandId::new(), run, RunState::Failed, seat)?;
+        route_id: "route".to_owned(),
+        model: "model".to_owned(),
+    })?;
+    store.finish_run(CommandId::new(), run, RunState::Failed, seat, None)?;
     Ok(())
 }
 
@@ -499,30 +501,17 @@ fn seed_transcript(
     fixture: CaptureFixture,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let run = RunId::new();
-    let source_revision = SourceRevision::new(
-        ProjectRelativePath::new("instructions.md")?,
-        ContentHash::sha256(b"capture seed instructions"),
-    );
-    store.begin_run(RunContext::new(
-        run,
-        task,
-        Scope::new(project, None, None)?,
-        seat,
-        vec![source_revision.clone()],
-    ))?;
-    let attempt = AttemptId::new();
-    store.start_attempt(
-        run,
-        attempt,
-        AttemptRouteSnapshot {
-            provider: "capture-seed".into(),
-            route: "capture-seed".into(),
-            model: "capture-seed".into(),
-            source_revision,
-            credential_ref: None,
+    store.begin_run(&hull_store::NewRun {
+        id: run,
+        target: hull_core::RunTarget::Project {
+            project: Scope::new(project, None, None)?.project(),
+            task,
         },
-        None,
-    )?;
+        seat,
+        route_id: "route".to_owned(),
+        model: "model".to_owned(),
+    })?;
+    let attempt = AttemptId::FIRST;
     let commit_message = |message: Message| -> Result<(), Box<dyn std::error::Error>> {
         store.append_transcript(run, attempt, message)?;
         Ok(())

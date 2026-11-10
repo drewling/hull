@@ -1,6 +1,6 @@
 use hull_core::{
-    AttemptId, CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId,
-    ProjectRelativePath, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId,
+    CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath,
+    QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -115,7 +115,6 @@ struct FileAcceptance {
     route_id: RouteId,
     command_id: CommandId,
     run: RunId,
-    attempt: AttemptId,
     message_id: MessageId,
 }
 
@@ -165,7 +164,6 @@ async fn setup_file_acceptance() -> FileAcceptance {
         route_id,
         command_id: CommandId::new(),
         run: RunId::new(),
-        attempt: AttemptId::new(),
         message_id: MessageId::new(),
     }
 }
@@ -226,7 +224,6 @@ fn file_generate_command(acceptance: &FileAcceptance) -> RuntimeCommand {
         route: acceptance.route_id.clone(),
         command_id: acceptance.command_id,
         run: acceptance.run,
-        attempt: acceptance.attempt,
         message_id: acceptance.message_id,
     })
 }
@@ -238,7 +235,6 @@ struct FileCommandIdentity {
     route: RouteId,
     command_id: CommandId,
     run: RunId,
-    attempt: AttemptId,
     message_id: MessageId,
 }
 
@@ -250,13 +246,11 @@ fn file_generate_command_parts(identity: FileCommandIdentity) -> RuntimeCommand 
         route,
         command_id,
         run,
-        attempt,
         message_id,
     } = identity;
     RuntimeCommand::Generate {
         command_id,
         run,
-        attempt,
         task,
         scope: Scope::new(project, None, None).unwrap(),
         owner,

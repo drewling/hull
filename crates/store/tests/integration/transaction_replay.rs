@@ -1,12 +1,11 @@
 mod decisions;
 
 use hull_core::{
-    Actor, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, BlockedWorkContext,
-    CommandId, ContentHash, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId,
-    DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionRevision,
-    DecisionRouteHop, DecisionState, DecisionUrgency, EventCursor, MissionId, ProjectId,
-    ProjectRelativePath, QueueItemId, RunContext, RunId, RunState, RunStopReason, Scope, SeatId,
-    SourceRevision, TaskId, Timestamp, WakeId,
+    Actor, ArtifactRef, AttemptId, BlockedWorkContext, CommandId, ContentHash, DecisionHopState,
+    DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind,
+    DecisionRequest, DecisionResponseKind, DecisionRevision, DecisionRouteHop, DecisionState,
+    DecisionUrgency, EventCursor, MissionId, ProjectId, ProjectRelativePath, QueueItemId, RunId,
+    RunState, RunStopReason, Scope, SeatId, SourceRevision, TaskId, Timestamp, WakeId,
 };
 use hull_store::{
     CancelDecisionInput, CreateDecisionForRunInput, CreateTaskWithInput, CreateWorkInput,
@@ -33,7 +32,7 @@ fn create_run(
     store: &Store,
     project: ProjectId,
     owner: SeatId,
-) -> (TaskId, QueueItemId, RunContext) {
+) -> (TaskId, QueueItemId, hull_store::NewRun) {
     let task = TaskId::new();
     let source_item = QueueItemId::new();
     super::ensure_test_seat(store, project, owner).unwrap();
@@ -50,17 +49,14 @@ fn create_run(
             source_revision: None,
         })
         .unwrap();
-    let context = RunContext::new(
-        RunId::new(),
-        task,
-        Scope::new(project, None, None).unwrap(),
-        owner,
-        vec![SourceRevision::new(
-            ProjectRelativePath::new("instructions.md").unwrap(),
-            ContentHash::sha256(b"pinned instructions"),
-        )],
-    );
-    (task, source_item, context)
+    let run = hull_store::NewRun {
+        id: RunId::new(),
+        target: hull_core::RunTarget::Project { project, task },
+        seat: owner,
+        route_id: "route".to_owned(),
+        model: "model".to_owned(),
+    };
+    (task, source_item, run)
 }
 
 fn start_attempt(store: &Store, project: ProjectId, owner: SeatId) -> (RunId, AttemptId) {
@@ -74,24 +70,9 @@ fn start_attempt_with_source(
     owner: SeatId,
 ) -> (RunId, AttemptId, TaskId, QueueItemId) {
     let (task, source_item, context) = create_run(store, project, owner);
-    let run = context.run;
-    let revision = context.sources[0].clone();
-    store.begin_run(context).unwrap();
-    let attempt = AttemptId::new();
-    store
-        .start_attempt(
-            run,
-            attempt,
-            AttemptRouteSnapshot {
-                provider: "fixture".into(),
-                route: "fixture-route".into(),
-                model: "fixture-model".into(),
-                source_revision: revision,
-                credential_ref: None,
-            },
-            None,
-        )
-        .unwrap();
+    let run = context.id;
+    store.begin_run(&context).unwrap();
+    let attempt = AttemptId::FIRST;
     (run, attempt, task, source_item)
 }
 
@@ -313,14 +294,9 @@ fn max_turns_stop_atomically_interrupts_run_and_creates_one_user_inbox_item() {
             .is_none()
     );
 
-    let snapshot = store
-        .generation_retry_snapshot(project, run, attempt)
-        .unwrap();
-    assert_eq!(snapshot.run.unwrap().state, RunState::Interrupted);
-    assert_eq!(
-        snapshot.requested_attempt.unwrap().state,
-        AttemptState::Interrupted
-    );
+    let record = store.run_record(project, run).unwrap().unwrap();
+    assert_eq!(record.state, RunState::Interrupted);
+    assert_eq!(record.attempt, attempt);
     let inbox = store
         .decision_inbox_page(
             Actor::User,
@@ -381,8 +357,6 @@ fn seat_message_admission_commits_initial_transcript_with_run() {
 
     let command = CommandId::new();
     let run = RunId::new();
-    let attempt = AttemptId::new();
-    let scope = Scope::new(project, None, None).unwrap();
     let source = SourceRevision::new(
         ProjectRelativePath::new("route.toml").unwrap(),
         ContentHash::sha256(b"route source"),
@@ -397,12 +371,14 @@ fn seat_message_admission_commits_initial_transcript_with_run() {
     store
         .admit_generate(
             command,
-            run,
-            attempt,
-            task,
-            &scope,
-            vec![source],
-            owner,
+            &hull_store::NewRun {
+                id: run,
+                target: hull_core::RunTarget::Project { project, task },
+                seat: owner,
+                route_id: "route".to_owned(),
+                model: "model".to_owned(),
+            },
+            &[source],
             hull_store::GenerateAdmissionOptions {
                 selection: None,
                 wake: None,

@@ -31,33 +31,15 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
         )
         .unwrap();
     let run = RunId::new();
-    let attempt = AttemptId::new();
-    let source_revision = SourceRevision::new(
-        ProjectRelativePath::new("instructions.md").unwrap(),
-        ContentHash::sha256(b"runtime transcript instructions"),
-    );
+    let attempt = AttemptId::FIRST;
     store
-        .begin_run(RunContext::new(
-            run,
-            task,
-            Scope::new(project, None, None).unwrap(),
+        .begin_run(&hull_store::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Project { project, task },
             seat,
-            vec![source_revision.clone()],
-        ))
-        .unwrap();
-    store
-        .start_attempt(
-            run,
-            attempt,
-            AttemptRouteSnapshot {
-                provider: "fixture".into(),
-                route: "fixture-route".into(),
-                model: "fixture-model".into(),
-                source_revision,
-                credential_ref: None,
-            },
-            None,
-        )
+            route_id: "route".to_owned(),
+            model: "model".to_owned(),
+        })
         .unwrap();
     let message = |sequence| {
         Message::new(
@@ -154,16 +136,13 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
         ))
     ));
     store
-        .transition_attempt(
+        .finish_run(
             CommandId::new(),
             run,
-            attempt,
-            hull_core::AttemptState::Completed,
+            hull_core::RunState::Completed,
             seat,
+            None,
         )
-        .unwrap();
-    store
-        .transition_run(CommandId::new(), run, hull_core::RunState::Completed, seat)
         .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);

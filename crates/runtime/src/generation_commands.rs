@@ -1,8 +1,8 @@
 use super::{Runtime, RuntimeError, ToolDispatchMode};
 use crate::generation_payload;
 use hull_core::{
-    AttemptId, CommandId, ContentHash, Message, ProjectRelativePath, RunId, Scope, SeatId,
-    SourceRevision, TaskId,
+    CommandId, ContentHash, Message, ProjectRelativePath, RunId, Scope, SeatId, SourceRevision,
+    TaskId,
 };
 use hull_providers::{ProviderEffort, RouteId};
 use hull_store::{CommitReceipt, WakeGenerateAdmission};
@@ -36,7 +36,6 @@ impl Runtime {
     pub async fn generate_with_seat_model_selection(
         &self,
         run: RunId,
-        attempt: AttemptId,
         task: TaskId,
         scope: Scope,
         owner: SeatId,
@@ -48,7 +47,6 @@ impl Runtime {
         self.generate(
             CommandId::new(),
             run,
-            attempt,
             task,
             scope,
             owner,
@@ -75,7 +73,6 @@ impl Runtime {
         &self,
         command_id: CommandId,
         run: RunId,
-        attempt: AttemptId,
         task: TaskId,
         scope: Scope,
         owner: SeatId,
@@ -84,7 +81,7 @@ impl Runtime {
         messages: Vec<Message>,
         max_output_tokens: Option<u32>,
         effort: Option<ProviderEffort>,
-        route_plan: Option<Vec<(AttemptId, RouteId)>>,
+        route_plan: Option<Vec<RouteId>>,
         wake_admission: Option<WakeGenerateAdmission>,
         tool_dispatch: ToolDispatchMode,
         rewrite_pin: Option<super::UserModelRewriteDispatchPin>,
@@ -96,7 +93,6 @@ impl Runtime {
         let result = Box::pin(self.generate_inner(generation_payload::GenerateInnerInput {
             command_id,
             run,
-            attempt,
             task,
             scope,
             owner,
@@ -131,7 +127,6 @@ impl Runtime {
         self.generate(
             input.command_id,
             execution.run,
-            execution.attempt,
             execution.task,
             execution.scope,
             input.seat,

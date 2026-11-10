@@ -69,7 +69,6 @@ struct CompletionFixture {
     provider: Arc<ScriptedProvider>,
     count_calls: Arc<AtomicUsize>,
     command_id: CommandId,
-    attempt: AttemptId,
     message_id: MessageId,
 }
 
@@ -181,7 +180,6 @@ async fn completion_fixture(
         provider: scripted,
         count_calls,
         command_id: CommandId::new(),
-        attempt: AttemptId::new(),
         message_id: MessageId::new(),
     }
 }
@@ -234,7 +232,6 @@ async fn cancellation_tool_records_work_without_closing_assignment_or_stopping_r
         .submit(generate_command(
             CommandId::new(),
             run,
-            AttemptId::new(),
             task,
             Scope::new(project, None, None).unwrap(),
             seat,
@@ -290,14 +287,12 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
         provider,
         count_calls,
         command_id: generation_command_id,
-        attempt: generation_attempt,
         message_id: user_message_id,
     } = completion_fixture(false, false, false).await;
     let generation_result = runtime
         .submit(generate_command(
             generation_command_id,
             run,
-            generation_attempt,
             task,
             Scope::new(project, None, None).unwrap(),
             seat,
@@ -335,7 +330,6 @@ async fn completed_work_landing_rejects_proposed_tools_without_dispatch() {
         .submit(generate_command(
             fixture.command_id,
             fixture.run,
-            fixture.attempt,
             fixture.task,
             Scope::new(fixture.project, None, None).unwrap(),
             fixture.seat,
@@ -385,7 +379,6 @@ async fn same_turn_completion_records_later_proposal_as_not_dispatched() {
         .submit(generate_command(
             fixture.command_id,
             fixture.run,
-            fixture.attempt,
             fixture.task,
             Scope::new(fixture.project, None, None).unwrap(),
             fixture.seat,

@@ -287,10 +287,7 @@ fn validate_project_lead_run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_core::{
-        CommandId, ContentHash, ProjectRelativePath, RunContext, Scope, SeatId, SourceRevision,
-        TaskId,
-    };
+    use hull_core::{CommandId, ContentHash, ProjectRelativePath, Scope, SeatId, TaskId};
 
     #[test]
     fn lead_delegation_pins_authored_input_and_rechecks_revocation_at_mutation() {
@@ -505,18 +502,14 @@ mod tests {
 
     fn start_lead_run(store: &Store, project: ProjectId, lead: SeatId, task: TaskId) -> RunId {
         let run = RunId::new();
-        let source_revision = SourceRevision::new(
-            ProjectRelativePath::new("lead-task.md").unwrap(),
-            ContentHash::sha256(b"lead task"),
-        );
         store
-            .begin_run(RunContext::new(
-                run,
-                task,
-                Scope::new(project, None, None).unwrap(),
-                lead,
-                vec![source_revision],
-            ))
+            .begin_run(&crate::NewRun {
+                id: run,
+                target: hull_core::RunTarget::Project { project, task },
+                seat: lead,
+                route_id: "route".to_owned(),
+                model: "model".to_owned(),
+            })
             .unwrap();
         run
     }

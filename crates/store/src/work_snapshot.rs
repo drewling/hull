@@ -263,10 +263,10 @@ pub(super) fn load_cancellation(
     transaction: &Transaction<'_>,
     task: TaskId,
 ) -> Result<Option<WorkCancellationRecord>, StoreError> {
-    type CancellationRow = (i64, String, String, String, String, String, String, String);
+    type CancellationRow = (i64, String, String, String, String, String, u32, String);
     let row: Option<CancellationRow> = transaction
         .query_row(
-            "SELECT revision,reason,actor_json,declared_at,source_item_id,source_run_id,source_attempt_id,evidence_json FROM work_cancellations WHERE task_id=?1",
+            "SELECT revision,reason,actor_json,declared_at,source_item_id,source_run_id,source_attempt,evidence_json FROM work_cancellations WHERE task_id=?1",
             [task.to_string()],
             |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?)),
         )
@@ -282,7 +282,8 @@ pub(super) fn load_cancellation(
                 declared_at: parse_timestamp(&declared_at)?,
                 source_item: parse_id(&item)?,
                 source_run: parse_id(&run)?,
-                source_attempt: parse_id(&attempt)?,
+                source_attempt: hull_core::AttemptId::from_number(attempt)
+                    .ok_or(StoreError::MalformedRecord)?,
                 evidence: serde_json::from_str(&evidence)?,
                 // Evidence attachment advances work revision but does not supersede cancellation.
                 current: true,

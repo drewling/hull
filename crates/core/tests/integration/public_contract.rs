@@ -1,8 +1,8 @@
 use hull_core::{
-    AttemptRouteSnapshot, ContentBlock, ContentHash, CostAmount, CurrencyCode, DomainEvent,
-    EventCursor, Message, MessageId, ProjectId, ProjectRelativePath, ProviderCallId, Role, RunId,
-    Scope, SeatId, SourceRevision, TerminalReason, TokenUsage, ToolCall, ToolCallId, ToolOutcome,
-    ToolResult, TranscriptRecord, UsageRecord, UsageRoute, UsageStatus,
+    ContentBlock, ContentHash, CostAmount, CurrencyCode, DomainEvent, EventCursor, Message,
+    MessageId, ProjectId, ProjectRelativePath, ProviderCallId, Role, RunId, Scope, SeatId,
+    TerminalReason, TokenUsage, ToolCall, ToolCallId, ToolOutcome, ToolResult, TranscriptRecord,
+    UsageRecord, UsageRoute, UsageStatus,
 };
 use serde_json::json;
 
@@ -148,34 +148,12 @@ fn event_cursor_checks_overflow() {
 }
 
 #[test]
-fn attempt_route_snapshot_pins_the_configuration_source_without_endpoint_or_secret() {
-    let source_revision = SourceRevision::new(
-        ProjectRelativePath::new(".hull/routes.json").unwrap(),
-        ContentHash::new("c".repeat(64)).unwrap(),
-    );
-    let snapshot = AttemptRouteSnapshot {
-        provider: "provider-x".into(),
-        route: "primary".into(),
-        model: "model-y".into(),
-        source_revision,
-        credential_ref: Some("credential-ref".into()),
-    };
-
-    let encoded = serde_json::to_string(&snapshot).unwrap();
-    let decoded: AttemptRouteSnapshot = serde_json::from_str(&encoded).unwrap();
-
-    assert_eq!(decoded, snapshot);
-    assert!(!encoded.contains("endpoint"));
-    assert!(!encoded.contains("secret"));
-}
-
-#[test]
 fn usage_record_keeps_unknowns_explicit_and_costs_exact() {
     let project = ProjectId::new();
     let usage = UsageRecord {
         report_key: "provider-response-1".into(),
         run: RunId::new(),
-        attempt: hull_core::AttemptId::new(),
+        attempt: hull_core::AttemptId::FIRST,
         scope: Scope::new(project, None, None).unwrap(),
         seat: SeatId::new(),
         route: UsageRoute {

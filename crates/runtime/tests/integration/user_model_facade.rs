@@ -1,5 +1,5 @@
 use hull_core::{
-    Actor, AnswerOrigin, AttemptId, BlockedWorkContext, CommandId, ContentHash, DecisionAnswer,
+    Actor, AnswerOrigin, BlockedWorkContext, CommandId, ContentHash, DecisionAnswer,
     DecisionHopState, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
     DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionResponsePayload,
     DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue,
@@ -241,7 +241,6 @@ async fn user_model_rewrite_uses_configured_route_without_disclosure_approval() 
             sources: vec![source],
             task,
             run: RunId::new(),
-            attempt: AttemptId::new(),
             owner,
             route: RouteId::from(REWRITE_ROUTE),
             route_source,

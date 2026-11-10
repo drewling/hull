@@ -2,7 +2,7 @@
 
 use super::{ProjectLoadError, ProjectSelection, ReadAdmission, RuntimeProjectData};
 use hull_core::{
-    AttemptId, CommandId, LearningControls, ModelScope, ModelSourceId, QueueItemId, RunId, SeatId,
+    CommandId, LearningControls, ModelScope, ModelSourceId, QueueItemId, RunId, SeatId,
     SourceStatus, TaskId, Timestamp, UserModelId, UserModelRevisionId,
 };
 use hull_runtime::{
@@ -299,7 +299,6 @@ async fn execute_user_model_update(
             sources,
             task,
             run: RunId::new(),
-            attempt: AttemptId::new(),
             owner: seat,
             route: request.route.route,
             route_source: request.route.route_source,

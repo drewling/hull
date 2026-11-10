@@ -723,7 +723,7 @@ mod tests {
                 declared_at: Timestamp::now(),
                 source_item: QueueItemId::new(),
                 source_run: RunId::new(),
-                source_attempt: AttemptId::new(),
+                source_attempt: AttemptId::FIRST,
                 evidence: Vec::new(),
                 current: true,
             }),

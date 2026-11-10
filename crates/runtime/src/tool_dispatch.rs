@@ -57,7 +57,7 @@ impl Runtime {
         native_search: Option<NativeSearchContext>,
     ) -> Result<(ToolCall, hull_core::ToolResult), RuntimeError> {
         let call_id = call.id();
-        let project = context.scope.project();
+        let project = crate::tools::project_of(context)?;
         let pending_mutation_snapshots = self
             .store_call(move |store| store.project_has_pending_mutation_snapshots(project))
             .await?;
@@ -149,7 +149,7 @@ impl Runtime {
                 },
             );
         }
-        if let Some(paths) = self.hook_paths_for_project(context.scope.project()) {
+        if let Some(paths) = self.hook_paths_for_project(project) {
             let hook_result = self
                 .run_pre_tool_use_hooks(PreToolUseSpec {
                     paths: &paths,
@@ -183,7 +183,7 @@ impl Runtime {
             }
         }
         if let ToolBackend::Mcp { project, .. } = &registration.backend
-            && *project != context.scope.project()
+            && Some(*project) != context.project()
         {
             return not_dispatched(
                 &call,

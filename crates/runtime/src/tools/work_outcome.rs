@@ -1,6 +1,6 @@
 use super::{ToolBackend, ToolRegistration, schema};
 use crate::{CommandId, ContentBlock, Runtime, RuntimeError, ToolExecutionContext};
-use hull_core::{ArtifactRef, ProjectId, TaskId, ToolCall, ToolOutcome};
+use hull_core::{ArtifactRef, ProjectId, RunTarget, TaskId, ToolCall, ToolOutcome};
 use hull_store::QueueItemState;
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
@@ -246,8 +246,9 @@ async fn record_work_outcome(
     declaration: WorkOutcomeDeclaration,
 ) -> ToolOutcome {
     let kind = declaration.kind();
-    let task = context.run.task;
-    let project = context.run.scope.project();
+    let RunTarget::Project { project, task } = context.run.target else {
+        return kind.rejected();
+    };
     let command_id = CommandId::from_uuid(call.id().as_uuid());
     let snapshot = match runtime
         .work_snapshot(project, task, crate::workflows::WORK_SNAPSHOT_LIMIT)

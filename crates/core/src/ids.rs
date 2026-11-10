@@ -96,7 +96,6 @@ opaque_id!(
     TaskId,
     QueueItemId,
     RunId,
-    AttemptId,
     CommandId,
     EventId,
     ToolCallId,
@@ -113,6 +112,37 @@ opaque_id!(
     AwayIntervalId,
     TodoItemId,
 );
+
+/// Which provider attempt of a run is current: 1 at admission, then one more for each fallback
+/// route or restart of an interrupted run.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct AttemptId(std::num::NonZeroU32);
+
+impl AttemptId {
+    pub const FIRST: Self = Self(std::num::NonZeroU32::MIN);
+
+    #[must_use]
+    pub fn from_number(number: u32) -> Option<Self> {
+        std::num::NonZeroU32::new(number).map(Self)
+    }
+
+    #[must_use]
+    pub const fn get(self) -> u32 {
+        self.0.get()
+    }
+
+    #[must_use]
+    pub fn next(self) -> Option<Self> {
+        self.0.checked_add(1).map(Self)
+    }
+}
+
+impl fmt::Display for AttemptId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
 
 impl SeatId {
     /// Stable identity reserved for the project-free Hull lead seat.

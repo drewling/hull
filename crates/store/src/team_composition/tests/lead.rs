@@ -16,34 +16,15 @@ fn lead_run_authority(store: &Store, project: ProjectId, lead: SeatId) -> LeadRu
             lead,
         )
         .unwrap();
-    let source_revision = hull_core::SourceRevision::new(
-        hull_core::ProjectRelativePath::new("instructions.md").unwrap(),
-        hull_core::ContentHash::sha256(b"instructions"),
-    );
     let run = RunId::new();
     store
-        .begin_run(hull_core::RunContext::new(
-            run,
-            task,
-            Scope::new(project, None, None).unwrap(),
-            lead,
-            vec![source_revision.clone()],
-        ))
-        .unwrap();
-    let attempt = hull_core::AttemptId::new();
-    store
-        .start_attempt(
-            run,
-            attempt,
-            hull_core::AttemptRouteSnapshot {
-                provider: "fixture".into(),
-                route: "fixture-route".into(),
-                model: "fixture-model".into(),
-                source_revision,
-                credential_ref: None,
-            },
-            None,
-        )
+        .begin_run(&crate::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Project { project, task },
+            seat: lead,
+            route_id: "route".to_owned(),
+            model: "model".to_owned(),
+        })
         .unwrap();
     LeadRunAuthority { run }
 }

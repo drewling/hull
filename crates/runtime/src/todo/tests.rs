@@ -66,14 +66,15 @@ fn poisoned_todo_store_lock_is_logged_without_exposing_diagnostics_to_tool_outpu
     let project = ProjectId::new();
     let seat = SeatId::new();
     let context = crate::tools::ToolExecutionContext {
-        run: RunContext::new(
-            RunId::new(),
-            TaskId::new(),
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            Vec::new(),
-        ),
-        attempt: AttemptId::new(),
+        run: RunContext {
+            run: RunId::new(),
+            owner: seat,
+            target: hull_core::RunTarget::Project {
+                project,
+                task: TaskId::new(),
+            },
+        },
+        attempt: AttemptId::FIRST,
     };
     let call = ToolCall::new(ToolCallId::new(), TOOL_NAME, json!({"action": "read"})).unwrap();
     let trace_bytes = Arc::new(Mutex::new(Vec::new()));
@@ -130,14 +131,15 @@ async fn todo_replace_explains_uuid_format_for_plain_string_item_ids() {
     let project = ProjectId::new();
     let seat = SeatId::new();
     let context = crate::tools::ToolExecutionContext {
-        run: RunContext::new(
-            RunId::new(),
-            TaskId::new(),
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            Vec::new(),
-        ),
-        attempt: AttemptId::new(),
+        run: RunContext {
+            run: RunId::new(),
+            owner: seat,
+            target: hull_core::RunTarget::Project {
+                project,
+                task: TaskId::new(),
+            },
+        },
+        attempt: AttemptId::FIRST,
     };
     let call = ToolCall::new(
         ToolCallId::new(),
@@ -489,7 +491,6 @@ async fn generate_todo_run_with_message(
         .submit(RuntimeCommand::Generate {
             command_id: CommandId::new(),
             run,
-            attempt: AttemptId::new(),
             task,
             scope: Scope::new(project, None, None).unwrap(),
             owner: seat,

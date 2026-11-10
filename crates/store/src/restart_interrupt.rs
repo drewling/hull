@@ -1,10 +1,9 @@
 use super::{
-    Actor, AggregateId, AttemptId, AttemptState, CommandId, DomainEvent, Message, RunId, RunState,
-    StoreError, Timestamp, append_event, load_run_context, next_aggregate_version, parse_id,
+    AttemptId, CommandId, Message, RunId, RunState, StoreError, load_run, parse_id, runs::end_run,
     transcript::insert_transcript,
 };
 use hull_core::{ContentBlock, MessageId, Role, ToolCallId, ToolOutcome, ToolResult};
-use rusqlite::{Transaction, params};
+use rusqlite::Transaction;
 
 const INTERRUPTED_RESULT: &str =
     "Interrupted by app restart; outcome unknown. Inspect state before retrying.";
@@ -14,8 +13,7 @@ const INTERRUPTED_RESULT: &str =
 /// keeps the next provider request well formed and means the tool is never run again unasked.
 pub(crate) fn interrupt_unfinished(transaction: &Transaction<'_>) -> Result<(), StoreError> {
     let running = {
-        let mut statement = transaction
-            .prepare("SELECT id FROM runs WHERE state='running' AND project_id IS NOT NULL")?;
+        let mut statement = transaction.prepare("SELECT id FROM runs WHERE state='running'")?;
         statement
             .query_map([], |row| row.get::<_, String>(0))?
             .collect::<Result<Vec<_>, _>>()?
@@ -36,75 +34,14 @@ pub(crate) fn interrupt_unfinished(transaction: &Transaction<'_>) -> Result<(), 
 }
 
 fn interrupt_run(transaction: &Transaction<'_>, run: RunId) -> Result<(), StoreError> {
-    let context = load_run_context(transaction, run)?;
-    let run_text = run.to_string();
-    let attempts = {
-        let mut statement = transaction
-            .prepare("SELECT attempt_id,state FROM attempts WHERE run_id=?1 ORDER BY rowid")?;
-        statement
-            .query_map([&run_text], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })?
-            .collect::<Result<Vec<_>, _>>()?
-    };
-    if let Some((last, _)) = attempts.last() {
-        append_missing_tool_results(transaction, &context, parse_id(last)?)?;
-    }
-    for (attempt_text, state) in &attempts {
-        if state == "running" {
-            interrupt_attempt(transaction, &context, parse_id(attempt_text)?)?;
-        }
-    }
-
-    transaction.execute(
-        "UPDATE runs SET state='interrupted' WHERE id=?1",
-        [&run_text],
-    )?;
-    super::routine::occurrence_run_transition(
+    let record = load_run(transaction, run)?;
+    append_missing_tool_results(transaction, &record.context, record.attempt)?;
+    end_run(
         transaction,
-        context.scope.project(),
-        run,
+        CommandId::new(),
+        &record.context,
         RunState::Interrupted,
-        Timestamp::now(),
-    )?;
-    append_event(
-        transaction,
-        &context.scope,
-        AggregateId::Run(run),
-        next_aggregate_version(transaction, "run", &run_text)?,
-        CommandId::new(),
-        Actor::Seat(context.owner),
-        DomainEvent::RunTransitioned {
-            run,
-            state: RunState::Interrupted,
-        },
-    )?;
-    Ok(())
-}
-
-fn interrupt_attempt(
-    transaction: &Transaction<'_>,
-    context: &hull_core::RunContext,
-    attempt: AttemptId,
-) -> Result<(), StoreError> {
-    let attempt_text = attempt.to_string();
-    transaction.execute(
-        "UPDATE attempts SET state='interrupted' WHERE run_id=?1 AND attempt_id=?2",
-        params![context.run.to_string(), attempt_text],
-    )?;
-    append_event(
-        transaction,
-        &context.scope,
-        AggregateId::Attempt(attempt),
-        next_aggregate_version(transaction, "attempt", &attempt_text)?,
-        CommandId::new(),
-        Actor::Seat(context.owner),
-        DomainEvent::AttemptTransitioned {
-            run: context.run,
-            attempt,
-            state: AttemptState::Interrupted,
-            failure_detail: None,
-        },
+        None,
     )?;
     Ok(())
 }

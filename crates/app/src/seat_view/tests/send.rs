@@ -451,7 +451,6 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
                 .submit(RuntimeCommand::Generate {
                     command_id: CommandId::new(),
                     run,
-                    attempt: AttemptId::new(),
                     task,
                     scope: Scope::new(project, None, None).unwrap(),
                     owner: seat_id,

@@ -204,7 +204,7 @@ pub(crate) fn aggregate_usage(
     include_latest_completed: bool,
 ) -> Result<(SeatUsage, Option<UsageRecord>), StoreError> {
     let attempt_count: i64 = transaction.query_row(
-        "SELECT COUNT(*) FROM attempts a JOIN runs r ON r.id=a.run_id WHERE r.project_id=?1 AND r.owner_seat=?2",
+        "SELECT COALESCE(SUM(attempt),0) FROM runs WHERE project_id=?1 AND seat_id=?2",
         params![project.to_string(), seat.to_string()],
         |row| row.get(0),
     )?;
@@ -225,7 +225,7 @@ pub(crate) fn aggregate_usage(
         ));
     }
     let mut statement = transaction.prepare(
-        "SELECT u.payload_json FROM usage_records u JOIN runs r ON r.id=u.run_id WHERE r.project_id=?1 AND r.owner_seat=?2 ORDER BY u.run_id,u.attempt_id,u.report_key",
+        "SELECT u.payload_json FROM usage_records u JOIN runs r ON r.id=u.run_id WHERE r.project_id=?1 AND r.seat_id=?2 ORDER BY u.run_id,u.attempt,u.report_key",
     )?;
     let rows = statement.query_map(params![project.to_string(), seat.to_string()], |row| {
         row.get::<_, String>(0)
