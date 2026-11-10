@@ -1,5 +1,41 @@
-use super::{MAX_FILE_BYTES, compile_relative_glob, glob_sync, grep_sync};
+use super::{
+    MAX_FILE_BYTES, ScanFailure, compile_relative_glob, glob_sync as scan_glob,
+    grep_sync as scan_grep,
+};
 use std::fs;
+use tokio_util::sync::CancellationToken;
+
+fn grep_sync(
+    root: &std::path::Path,
+    path: Option<&str>,
+    pattern: &str,
+    glob: Option<&str>,
+    case_insensitive: bool,
+    context: usize,
+    mode: &str,
+    limit: usize,
+) -> Result<String, ScanFailure> {
+    scan_grep(
+        root,
+        path,
+        pattern,
+        glob,
+        case_insensitive,
+        context,
+        mode,
+        limit,
+        &CancellationToken::new(),
+    )
+}
+
+fn glob_sync(
+    root: &std::path::Path,
+    path: Option<&str>,
+    pattern: &str,
+    limit: usize,
+) -> Result<String, ScanFailure> {
+    scan_glob(root, path, pattern, limit, &CancellationToken::new())
+}
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 
@@ -199,4 +235,31 @@ fn relative_globs_cannot_escape_the_project_root() {
     assert!(compile_relative_glob("../secret").is_err());
     assert!(compile_relative_glob("src/../../secret").is_err());
     assert!(compile_relative_glob("/etc/passwd").is_err());
+}
+
+#[test]
+fn project_search_workers_stop_when_cancelled() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(temp.path().join("visible.txt"), "needle\n").unwrap();
+    let cancellation = CancellationToken::new();
+    cancellation.cancel();
+
+    assert_eq!(
+        scan_grep(
+            temp.path(),
+            None,
+            "needle",
+            None,
+            false,
+            0,
+            "files_with_matches",
+            250,
+            &cancellation,
+        ),
+        Err(ScanFailure::Cancelled)
+    );
+    assert_eq!(
+        scan_glob(temp.path(), None, "*.txt", 250, &cancellation),
+        Err(ScanFailure::Cancelled)
+    );
 }
