@@ -25,7 +25,6 @@ pub(crate) fn fixture() -> (DecisionSnapshot, AnswerDecisionInput) {
             state: DecisionState::Open,
             urgency: DecisionUrgency::Normal,
             blocked: BlockedWorkContext {
-                count: 0,
                 items: vec![],
                 summary: String::new(),
             },
@@ -36,7 +35,6 @@ pub(crate) fn fixture() -> (DecisionSnapshot, AnswerDecisionInput) {
                 response: DecisionResponseKind::Choose,
                 label: "Keep".into(),
                 constraints: vec![],
-                action: None,
             }],
             evidence: vec![],
             proposal: None,

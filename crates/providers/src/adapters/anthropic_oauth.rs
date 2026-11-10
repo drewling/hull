@@ -18,6 +18,8 @@ const AUTHORIZATION_URL: &str = "https://claude.com/cai/oauth/authorize";
 const TOKEN_URL: &str = "https://platform.claude.com/v1/oauth/token";
 pub(super) const API_BASE_URL: &str = "https://api.anthropic.com";
 const OAUTH_SCOPE: &str = "org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload";
+const REFRESH_SCOPE: &str =
+    "user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload";
 const OAUTH_BETA: &str = "oauth-2025-04-20";
 pub(super) const HULL_USER_AGENT: &str = concat!("Hull/", env!("CARGO_PKG_VERSION"));
 const KEYCHAIN_SERVICE: &str = "com.hull.desktop.anthropic-claude-subscription-oauth-v1";
@@ -41,6 +43,9 @@ pub enum AnthropicOAuthError {
     /// The user explicitly declined the provider's OAuth consent screen.
     #[error("Anthropic sign-in was cancelled")]
     UserCancelled,
+    /// Claude Code has no saved login with inference access on this Mac.
+    #[error("No Claude Code login found. Sign in with the claude command first.")]
+    NoClaudeCodeLogin,
     /// An operation failure with its original diagnostic retained as a source.
     #[error("Anthropic sign-in failed")]
     OtherCause(#[source] Arc<dyn StdError + Send + Sync>),
@@ -486,6 +491,23 @@ impl AnthropicOAuthSessionManager {
         self.remove_locked(reference, epoch).await
     }
 
+    /// Copies an existing Claude Code login into Hull's own Keychain entry. Calling this is the
+    /// user's consent; token values are never logged.
+    ///
+    /// # Errors
+    /// Returns `NoClaudeCodeLogin` when nothing importable exists, else a redacted error.
+    pub async fn import_claude_code_login(
+        &self,
+        reference: &CredentialRef,
+    ) -> Result<(), AnthropicOAuthError> {
+        let tokens = tokio::task::spawn_blocking(read_claude_code_login)
+            .await
+            .map_err(AnthropicOAuthError::with_source)?
+            .ok_or(AnthropicOAuthError::NoClaudeCodeLogin)?;
+        let guard = Arc::clone(&profile_lock(reference)).lock_owned().await;
+        self.save_locked(reference, tokens, guard).await
+    }
+
     async fn exchange_code(
         &self,
         code: &str,
@@ -522,6 +544,7 @@ impl AnthropicOAuthSessionManager {
                 "grant_type": "refresh_token",
                 "refresh_token": refresh_token,
                 "client_id": CLIENT_ID,
+                "scope": REFRESH_SCOPE,
             }))
             .send()
             .await
@@ -646,6 +669,64 @@ fn random_value(bytes: usize) -> Result<String, AnthropicOAuthError> {
     let mut value = vec![0_u8; bytes];
     getrandom::fill(&mut value).map_err(AnthropicOAuthError::with_source)?;
     Ok(URL_SAFE_NO_PAD.encode(value))
+}
+
+/// Reads Claude Code's login from the macOS Keychain, else `~/.claude/.credentials.json`. A
+/// Keychain value that does not parse falls through to the file.
+fn read_claude_code_login() -> Option<StoredTokens> {
+    #[cfg(target_os = "macos")]
+    if let Some(tokens) = std::process::Command::new("security")
+        .args([
+            "find-generic-password",
+            "-s",
+            "Claude Code-credentials",
+            "-w",
+        ])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| parse_claude_code_credentials(&output.stdout))
+    {
+        return Some(tokens);
+    }
+    let home = std::env::var_os("HOME")?;
+    let file = std::fs::read(PathBuf::from(home).join(".claude/.credentials.json")).ok()?;
+    parse_claude_code_credentials(&file)
+}
+
+/// Accepts the wrapped `{"claudeAiOauth": {...}}` form and the bare form the Keychain stores.
+/// `expiresAt` is milliseconds or an RFC 3339 string; missing scopes are accepted as inference.
+fn parse_claude_code_credentials(json: &[u8]) -> Option<StoredTokens> {
+    let value: serde_json::Value = serde_json::from_slice(json).ok()?;
+    let oauth = value.get("claudeAiOauth").unwrap_or(&value);
+    let text = |key: &str| oauth.get(key)?.as_str().map(str::to_owned);
+    let expires_at = match oauth.get("expiresAt")? {
+        serde_json::Value::Number(milliseconds) => milliseconds.as_u64()? / 1000,
+        serde_json::Value::String(timestamp) => u64::try_from(
+            chrono::DateTime::parse_from_rfc3339(timestamp)
+                .ok()?
+                .timestamp(),
+        )
+        .ok()?,
+        _ => return None,
+    };
+    let scopes = match oauth.get("scopes") {
+        None | Some(serde_json::Value::Null) => vec!["user:inference".to_owned()],
+        Some(serde_json::Value::String(scopes)) => parse_scope_tokens(scopes),
+        Some(serde_json::Value::Array(scopes)) => scopes
+            .iter()
+            .filter_map(|scope| scope.as_str().map(str::to_owned))
+            .collect(),
+        Some(_) => return None,
+    };
+    let tokens = StoredTokens {
+        access_token: text("accessToken")?,
+        refresh_token: text("refreshToken")?,
+        expires_at,
+        scopes,
+    };
+    validate_tokens(&tokens).ok()?;
+    Some(tokens)
 }
 
 fn validate_tokens(tokens: &StoredTokens) -> Result<(), AnthropicOAuthError> {

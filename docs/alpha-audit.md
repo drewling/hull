@@ -30,7 +30,6 @@ Hull does what GOAL asks for. It does it with roughly twice the code it needs. M
 **Release blockers outside code quality.**
 
 - The schema-reset check probes a table that was dropped, so the next schema bump locks every install out.
-- The Anthropic subscription path sends a Claude Agent SDK identity, which contradicts DECISIONS.md.
 - The app is signed with an Apple Development identity and is not notarised, so Gatekeeper blocks it on other Macs.
 
 ### LOC per crate (total, including tests)
@@ -118,14 +117,6 @@ Format for each item: **ID**, severity, kind, effort. Then the source findings i
 
 Do these first. Most are small, and several stop real damage now.
 
-**P0-03 Anthropic subscription requests impersonate Claude Agent SDK and Claude Code**, blocker, fix, S
-- Merges: PRV-01, DOC-01.
-- Evidence: `providers/src/adapters/anthropic.rs:45-47` defines the beta header `claude-code-20250219,oauth-2025-04-20` and the system string "You are a Claude agent, built on Anthropic's Claude Agent SDK.", injected at `:248`, `:355`, `:454` and asserted in `anthropic_oauth_tests.rs:389-395`. The client ID and scope `user:sessions:claude_code` are at `anthropic_oauth.rs:16,20`. This contradicts DECISIONS.md:16 ("never sends their identity") and PROVENANCE.md:25 and :39. PROVENANCE.md:43 says the identity was added as a 429 probe whose live outcome is still pending.
-- How: this is an owner decision (see Q1). Recommended: remove the identity and the beta header, and support Claude through an API key or Console credits. Drop the unused scopes. Record the outcome as one true DECISIONS line and inject anything that remains in a single helper.
-- Depends on: owner decision.
-
-
-
 **P0-12 Clippy reset: drop pedantic, keep a short deny list, use `#[expect]` not `#[allow]`**, medium, simplify, M
 - Merges: TC-07, TC-21, TC-14, RT-27.
 - Evidence: `pedantic = warn` plus `-D warnings` has produced 239 `#[allow]` (too_many_lines 142, too_many_arguments 56, needless_pass_by_value 39, wildcard_imports 10) and zero `#[expect]`. Runtime alone has 20 and 15 with justification prose (`tool_dispatch.rs:97`, `runtime_control.rs:19`). `unused = "deny"` breaks local iteration even though CI already denies warnings. `ci.yml:146` runs `--doc` with zero doctests in the repo.
@@ -172,12 +163,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: ARCH-15, STORE-24, APP-18, APP-M01.
 - Evidence: `runtime_host.rs:210-212` returns `std::env::current_dir()` as the root of a rootless project, which is `/` when launched from Finder. `projects.root` is nullable (`current_schema.sql:116`) and `create_project` takes no root (`project_work.rs:235`). Also: `LEGACY_SEAT_SYSTEM_PROMPT` (`lib.rs:234`, matched at `generation_activation.rs:184`); `legacy_rootless_*` and `start_at_with_legacy_fallback` (`runtime_host.rs:24-58`, `project_home.rs:295,379`, `project_contexts.rs:74`); `manifest_hash` as an Option "for old imports" (`project_definition.rs:80`); the legacy bare scope JSON and its test (`core events.rs:29,493-498`); the v57 detection; 27 `serde(default)` on persisted-only types; "markerless legacy" provider defaults (`provider_connection.rs:294`); and the test `legacy_rootless_project_recovers_when_fallback_folder_returns`.
 - How: make `projects.root` and `manifest_hash` NOT NULL, require a root in create_project, delete every legacy path and its tests, and show only the missing-folder notice. Add a CI ban list for removed identifiers. About -600 LOC.
-- Depends on: none.
-
-**P1-05 Speculative domain variants, tzdata pinning, duplicate counters and dead branches**, medium, delete, S
-- Merges: CORE-01, CORE-02, CORE-04, STORE-M5.
-- Evidence: `decision.rs:113-118` has three constraints never constructed. PinnedAction is test-only. `BlockedWorkContext.count` duplicates `len()`. `DecisionValue::Count` and `Scope` are only matched (`briefing/projection.rs:263-268`, `presentation.rs:10-11`). `IANA_TZDATA_REVISION` has 18 references even though jiff bundles tzdb. Five hand-rolled revision types and macros exist (Generation, AwayPolicyRevision, DraftRevision, `checked_counter!`, `positive_revision!`, `voice_id!`), and RigId is unused. `tool_activity.rs:53-56` compares a value to itself. `execution.rs:378,590` discards a result. Two StoreError variants are never constructed.
-- How: delete them, keeping zone validation and DST gap and fold handling. Add one `revision!` macro next to `opaque_id!`. Add a fixture test that no stored Count or Scope payloads exist. About -400 LOC.
 - Depends on: none.
 
 **P1-06 Delete dead capability negotiation**, medium, delete, M
@@ -376,7 +361,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: PRV-03, PRV-06, PRV-08, PRV-12.
 - Evidence: three Anthropic methods repeat credential, header, identity and error handling (`anthropic.rs:209-276`, `318-392`, `424-490`). `safe_message.rs` and the OpenAI `safe_*` allowlists (`openai.rs:901-978`) drop `error.message`, so a low credit balance never reaches the user. There are diagnostic Shape enums. `openai.rs` is 982 lines with stream state at `:563-980`. Providers code is about 63% tests.
 - How: `authorized_post` and `map_http_error` in `anthropic.rs`. Add one `provider_message(body)`: error.message truncated to about 300 chars, with `sk-`, `Bearer`, `key=` and URL query strings scrubbed. Collapse ProviderErrorClass into FailureKind and turn diagnostics into `tracing::debug!`. Move OpenAI stream state to `openai/stream.rs`. Each PR deletes the tests for what it removes, and wire-level tests stay. About -450 LOC.
-- Depends on: P0-03.
+- Depends on: none.
 
 **P2-30 Provider config and auth: shared helpers, one config file, providers owns resolution**, medium, simplify, M
 - Merges: PRV-02, RT-20, ARCH-23.
@@ -400,7 +385,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: CORE-05, CORE-06, ARCH-17.
 - Evidence: HostRunContext has a hand-written Serialize and Deserialize (`context.rs:62,79`). `ViewAvailability<T>` has 4 states with 121 uses. chrono is a dependency of all 7 crates, and jiff of core, runtime and app.
 - How: one RunContext with a tagged `RunTarget`. Replace ViewAvailability with Option or Result once P2-06 removes "Unknown". Change Timestamp to `jiff::Timestamp` and remove chrono one crate at a time, checking with cargo-tree.
-- Depends on: P2-06, P1-05.
+- Depends on: P2-06.
 
 **P2-34 MCP: concurrent calls, a small session key, simpler checks, catalog freshness, one connect helper**, high, fix, S
 - Merges: MCP-02, MCP-03, MCP-04, MCP-05, RT-19.
@@ -664,9 +649,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 ## 5. Alpha release checklist
 
-**Legal and distribution**
-- [ ] The Anthropic request shape decided, and the code and DECISIONS agree (P0-03).
-
 **Build, signing, notarisation**
 - [ ] Signed with Developer ID, `--options runtime`, a secure timestamp and minimal entitlements (audio input only).
 - [ ] `notarytool submit --wait` succeeds and the ticket is stapled. `spctl -a -vv Hull.app` reports "accepted" on a machine that has never seen Hull.
@@ -713,7 +695,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 | # | Question | Recommendation |
 |---|---|---|
-| Q1 | Keep the Anthropic subscription OAuth request shape (Claude Agent SDK identity, claude-code beta header), or support Claude only by API key or Console credits? | Drop the identity and beta header. Ship API key and Console. Revisit subscription support only with explicit written terms. Record one DECISIONS line either way. |
 | Q2 | Which licence? | A permissive licence (MIT or Apache-2.0) fits the "others install it" alpha and the GPL look-only policy for references. Block release.yml until it is chosen. |
 | Q3 | Get a paid Apple Developer ID for notarisation now? | Yes. Without it there is no alpha other people can install. |
 | Q4 | Approve the gate bundle (PR nextest, ratchet script, staged lint denies, cargo-deny at release). After that, collapse staging and dev to main only? | Approve the bundle now. Keep staging and dev until PR test time is measured under about 15 minutes, then collapse. A merge queue is not available on a private personal repo, so manual owner merge is the gate. |

@@ -114,10 +114,10 @@ impl DecisionsView {
             .project_names
             .get(&request.scope.project())
             .map_or("Unknown project", String::as_str);
-        let blocking = if request.blocked.count == 0 {
+        let blocking = if request.blocked.items.is_empty() {
             "Doesn't block other work".to_owned()
         } else {
-            format!("Blocks {} tasks", request.blocked.count)
+            format!("Blocks {} tasks", request.blocked.items.len())
         };
         content = content
             .child(
@@ -285,35 +285,6 @@ impl DecisionsView {
                         .h(px(INBOX_ANSWER_INPUT_HEIGHT)),
                 ),
         );
-        content = Self::render_action_artifacts(content, request, theme);
-        content
-    }
-
-    fn render_action_artifacts(
-        mut content: gpui::Stateful<gpui::Div>,
-        request: &hull_core::DecisionRequest,
-        theme: &Theme,
-    ) -> gpui::Stateful<gpui::Div> {
-        for option in &request.response_options {
-            if let Some(action) = &option.action {
-                content = content.child(
-                    div()
-                        .w_full()
-                        .p_3()
-                        .bg(theme.surface)
-                        .text_size(px(META_SIZE))
-                        .child(format!(
-                            "Exact action: {}\nSource: {}",
-                            Self::safe_reference_text(Self::review_file_name(
-                                action.artifact.path.as_str()
-                            )),
-                            Self::safe_reference_text(Self::review_file_name(
-                                action.source_revision.path.as_str()
-                            )),
-                        )),
-                );
-            }
-        }
         content
     }
 
