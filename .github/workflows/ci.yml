@@ -1,22 +1,18 @@
 name: Rust CI
 
-# Docs-only PRs skip Rust checks; other PRs run fmt and strict Clippy.
-# Staging pushes run full tests once. Red staging uses the existing author queue;
-# green promotes main to that SHA. Manual runs check without promotion.
+# Every PR and every push to main runs fmt, strict Clippy, scripts/check and the tests.
+# A full run takes about five minutes, so there is no batching branch.
 on:
   pull_request:
   push:
-    branches: [staging]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  # PRs: a newer push replaces the old run. Staging pushes share one group with
-  # cancel-in-progress off: a started run always finishes, and GitHub replaces
-  # older PENDING runs with the newest, so main promotes the newest green SHA.
-  group: ${{ github.event_name == 'push' && 'staging-push-3' || format('{0}-{1}', github.workflow, github.event.pull_request.number || github.ref) }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -25,189 +21,37 @@ env:
 jobs:
   rust:
     name: fmt, clippy, test
-    # Self-hosted macOS runner on the owner's Mac (label hull-local). GitHub-hosted
-    # minutes for this private repo hit the account spending limit on 2026-10-21;
-    # self-hosted runs are free. Each run uses a fresh checkout. Switch back to
-    # macos-latest once billing allows. See DECISIONS.md.
+    # Self-hosted macOS runner on the owner's Mac (label hull-local): GitHub-hosted
+    # minutes for this private repo are capped. See DECISIONS.md.
     runs-on: [self-hosted, macOS, ARM64, hull-local]
-    timeout-minutes: 90
+    timeout-minutes: 60
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
 
-      - name: Confirm docs-only changes
-        id: scope
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-
-          case "$EVENT_NAME" in
-            pull_request)
-              base_sha="$PR_BASE_SHA"
-              ;;
-            push)
-              # A docs-only push may follow a failed or still-running code push.
-              # Compare against main, which advances only after successful Rust CI,
-              # so untested staging code cannot ride along in a docs-only promotion.
-              if ! base_sha=$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha); then
-                echo "Could not read the promoted main commit; running full Rust checks."
-                echo "docs_only=false" >> "$GITHUB_OUTPUT"
-                exit 0
-              fi
-              ;;
-            *)
-              echo "Manual run; running full Rust checks."
-              echo "docs_only=false" >> "$GITHUB_OUTPUT"
-              exit 0
-              ;;
-          esac
-
-          if [[ ! "$base_sha" =~ ^[[:xdigit:]]{40}$ ]]; then
-            echo "Could not identify the comparison base; running full Rust checks."
-            echo "docs_only=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          if ! git fetch --no-tags --depth=1 origin "$base_sha"; then
-            echo "Could not fetch the comparison base; running full Rust checks."
-            echo "docs_only=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          changed_files="$RUNNER_TEMP/ci-changed-files"
-          if ! git diff --no-renames --name-only -z "$base_sha" "$HEAD_SHA" > "$changed_files"; then
-            echo "Could not compare the changes; running full Rust checks."
-            echo "docs_only=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          docs_only=true
-          while IFS= read -r -d '' path; do
-            case "$path" in
-              *.md|docs/*|missions/*) ;;
-              *) docs_only=false; break ;;
-            esac
-          done < "$changed_files"
-
-          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
-          echo "Docs-only change: $docs_only"
-
-      # The setup-rust-toolchain action runs `brew install bash` on macOS, which
-      # fails on a self-hosted Mac. Use the runner's own rustup instead. sccache
-      # (brew) is the rustc wrapper from .cargo/config.toml.
+      # The setup-rust-toolchain action runs `brew install bash`, which fails on a
+      # self-hosted Mac. Use the runner's own rustup. Two runners share the label,
+      # so each gets its own target dir.
       - name: Install Rust (rust-toolchain.toml)
-        if: steps.scope.outputs.docs_only != 'true'
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
         run: |
-          export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
-          # Two runners share the hull-local label and .cargo/config.toml points both at one
-          # target dir, so concurrent runs clobbered each other (E0463). One dir per runner.
           echo "CARGO_TARGET_DIR=$HOME/.hull-ci-target-$RUNNER_NAME" >> "$GITHUB_ENV"
+          export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
           rustup show active-toolchain || rustup toolchain install
-          rustc --version && cargo --version && sccache --version
-
-      - name: Fetch full history for Rust checks and promotion
-        if: steps.scope.outputs.docs_only != 'true'
-        run: |
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            git fetch --no-tags --unshallow origin \
-              +refs/heads/staging:refs/remotes/origin/staging \
-              +refs/heads/main:refs/remotes/origin/main
-          else
-            git fetch --no-tags --unshallow origin "$GITHUB_REF"
-          fi
+          rustc --version && cargo --version
 
       - name: Check formatting
-        if: steps.scope.outputs.docs_only != 'true'
         run: cargo fmt --all -- --check
 
-      # Non-doc changes run fmt, strict Clippy and tests.
       - name: Run Clippy
-        if: steps.scope.outputs.docs_only != 'true'
-        run: |
-          set -o pipefail
-          cargo clippy --locked --workspace --all-targets -- -D warnings 2>&1 | tee "$RUNNER_TEMP/clippy.log"
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
-      # Counted metrics may only go down (scripts/check.baseline). Docs-only PRs skip the
-      # clippy ratchet but still run the docs, links and dependency checks.
+      # Counted metrics may only go down (scripts/check.baseline).
       - name: Quality ratchet
-        env:
-          FAST: ${{ steps.scope.outputs.docs_only == 'true' && '--fast' || '' }}
-        run: |
-          export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
-          scripts/check $FAST
+        run: scripts/check
 
       - name: Run tests
-        if: github.event_name != 'pull_request'
-        run: |
-          set -o pipefail
-          # Two test threads, as seats run them: at machine load 40+ process-spawn
-          # and timing tests starve and flake with the default of one per core.
-          { cargo test --locked --workspace --all-targets -- --test-threads=2
-            cargo test --locked --workspace --doc -- --test-threads=2; } 2>&1 | tee "$RUNNER_TEMP/test.log"
-
-      - name: Promote main to the tested commit
-        if: github.event_name == 'push'
-        env:
-          DOCS_ONLY: ${{ steps.scope.outputs.docs_only }}
-        run: |
-          scripts/ci-notify-red clear "$GITHUB_SHA"
-
-          if [[ "$DOCS_ONLY" == true ]]; then
-            for attempt in 1 2 3; do
-              main_sha=$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)
-              relation=$(gh api "repos/$GITHUB_REPOSITORY/compare/$main_sha...$GITHUB_SHA" --jq .status)
-              case "$relation" in
-                identical|behind)
-                  echo "main already contains $GITHUB_SHA"
-                  exit 0
-                  ;;
-                ahead) ;;
-                *)
-                  echo "main is not an ancestor of $GITHUB_SHA (compare status: $relation)"
-                  exit 1
-                  ;;
-              esac
-              # This short path has a shallow checkout, so update the existing
-              # fast-forward ref through the Mac's gh login.
-              if gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/main" \
-                -f sha="$GITHUB_SHA" -F force=false >/dev/null; then
-                exit 0
-              fi
-              [ "$attempt" -lt 3 ] && sleep 10
-            done
-            exit 1
-          fi
-
-          git fetch origin main
-          # A newer green run may already have moved main past this commit.
-          if git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
-            echo "main already contains $GITHUB_SHA"
-            exit 0
-          fi
-          git merge-base --is-ancestor origin/main "$GITHUB_SHA"
-          # The job token cannot push a range that touches workflow files, so push
-          # with the Mac's own gh login instead of the checkout's token header.
-          # GitHub sometimes answers the push with a 500, so try up to 3 times.
-          for attempt in 1 2 3; do
-            git -c http.https://github.com/.extraheader= -c credential.helper= \
-              -c credential.helper='!gh auth git-credential' \
-              push "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA:refs/heads/main" && exit 0
-            [ "$attempt" -lt 3 ] && sleep 10
-          done
-          exit 1
-
-      - name: Tell main-lead the run failed
-        if: failure() && github.event_name == 'push'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: scripts/ci-notify-red "$GITHUB_SHA" "$RUN_URL" "$RUNNER_TEMP/clippy.log" "$RUNNER_TEMP/test.log"
+        run: cargo nextest run --locked --workspace --profile ci

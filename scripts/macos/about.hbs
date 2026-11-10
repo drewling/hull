@@ -1,0 +1,10 @@
+Third-party software in Hull. Hull itself is Apache-2.0 (see LICENSE).
+{{#each licenses}}
+================================================================================
+{{name}}
+Used by:
+{{#each used_by}}  - {{crate.name}} {{crate.version}}
+{{/each}}
+{{text}}
+
+{{/each}}

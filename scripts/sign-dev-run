@@ -1,0 +1,7 @@
+#!/bin/sh
+# Cargo runner: keep `cargo run` app and CLI binaries stably signed, then run them.
+# Test binaries and anything else run as is. No identity means rustc's ad-hoc signature stays.
+case ${1##*/} in
+    hull|hull-app) "$(dirname "$0")/sign-dev" "$1" || echo 'sign-dev-run: running with the ad-hoc signature' >&2 ;;
+esac
+exec "$@"
