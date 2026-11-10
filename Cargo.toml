@@ -19,12 +19,10 @@ rust-version = "1.99"
 [profile.dev]
 debug = "line-tables-only"
 split-debuginfo = "unpacked"
-incremental = false
 
 [profile.test]
 debug = "line-tables-only"
 split-debuginfo = "unpacked"
-incremental = false
 
 [workspace.dependencies]
 apple-native-keyring-store = { version = "=1.0.2", default-features = false, features = ["keychain"] }
