@@ -1,27 +1,5 @@
 use super::*;
 
-#[test]
-fn compact_command_preserves_free_form_guidance_without_matching_longer_names() {
-    assert_eq!(
-        parse_compact_command("  /compact Keep the migration choices and open blockers.\n")
-            .unwrap(),
-        Some(CompactCommand {
-            what_to_keep: Some("Keep the migration choices and open blockers.".to_owned()),
-        })
-    );
-    assert_eq!(
-        parse_compact_command("/compact").unwrap(),
-        Some(CompactCommand { what_to_keep: None })
-    );
-    assert_eq!(parse_compact_command("/compacted text").unwrap(), None);
-    assert_eq!(parse_compact_command("ordinary message").unwrap(), None);
-}
-
-#[test]
-fn compact_command_rejects_oversized_guidance() {
-    let input = format!("/compact {}", "x".repeat(MAX_ARGUMENT_BYTES + 1));
-    assert_eq!(parse_compact_command(&input), Err(CommandError::TooLarge));
-}
 use crate::skills::SkillRegistry;
 
 fn write(root: &Path, relative: &str, body: &str) -> PathBuf {
@@ -29,6 +7,22 @@ fn write(root: &Path, relative: &str, body: &str) -> PathBuf {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(&path, body).unwrap();
     path
+}
+
+#[test]
+fn compact_command_preserves_free_form_guidance_without_matching_longer_names() {
+    assert_eq!(
+        parse_compact_command("  /compact Keep the migration choices and open blockers.\n"),
+        Some(CompactCommand {
+            what_to_keep: Some("Keep the migration choices and open blockers.".to_owned()),
+        })
+    );
+    assert_eq!(
+        parse_compact_command("/compact"),
+        Some(CompactCommand { what_to_keep: None })
+    );
+    assert_eq!(parse_compact_command("/compacted text"), None);
+    assert_eq!(parse_compact_command("ordinary message"), None);
 }
 
 #[test]
@@ -127,71 +121,6 @@ fn command_directory_read_failure_is_reported_without_hiding_other_commands() {
     );
     let warning = registry.incomplete_discovery_warning().unwrap();
     assert!(warning.contains("Some commands may be missing"));
-    assert!(warning.contains("project .agents/commands"));
-    assert!(!warning.contains(temp.path().to_string_lossy().as_ref()));
-}
-
-#[test]
-fn valid_multibyte_metadata_at_the_byte_limit_is_not_reported_as_unreadable() {
-    let temp = tempfile::tempdir().unwrap();
-    let project = temp.path().join("project");
-    let commands = project.join(".agents/commands");
-    fs::create_dir_all(&commands).unwrap();
-
-    let mut content = b"---\ndescription: ".to_vec();
-    content.resize(MAX_COMMAND_METADATA_BYTES - 1, b'a');
-    content.extend_from_slice("é\n---\nbody".as_bytes());
-    assert!(std::str::from_utf8(&content).is_ok());
-    fs::write(commands.join("long-metadata.md"), content).unwrap();
-
-    let registry = CommandRegistry::discover(Some(&project), None, &SkillRegistry::default());
-
-    assert!(
-        registry
-            .entries()
-            .iter()
-            .any(|entry| entry.name == "long-metadata")
-    );
-    assert_eq!(registry.incomplete_discovery_warning(), None);
-}
-
-#[test]
-fn incomplete_utf8_at_eof_is_reported_even_at_metadata_cap() {
-    let temp = tempfile::tempdir().unwrap();
-    let project = temp.path().join("project");
-    let commands = project.join(".agents/commands");
-    fs::create_dir_all(&commands).unwrap();
-
-    let short_invalid = b"---\ndescription: \xc3";
-    fs::write(commands.join("short-invalid.md"), short_invalid).unwrap();
-
-    let mut cap_invalid = b"---\ndescription: ".to_vec();
-    cap_invalid.resize(MAX_COMMAND_METADATA_BYTES - 1, b'a');
-    cap_invalid.push(0xc3);
-    assert_eq!(cap_invalid.len(), MAX_COMMAND_METADATA_BYTES);
-    fs::write(commands.join("cap-invalid.md"), cap_invalid).unwrap();
-
-    let registry = CommandRegistry::discover(Some(&project), None, &SkillRegistry::default());
-    let incomplete = registry
-        .diagnostics()
-        .iter()
-        .filter(|diagnostic| diagnostic.kind == CommandDiagnosticKind::IncompleteDiscovery)
-        .collect::<Vec<_>>();
-
-    assert_eq!(incomplete.len(), 2);
-    assert!(incomplete.iter().any(|diagnostic| {
-        diagnostic
-            .source
-            .file_name()
-            .is_some_and(|name| name == "short-invalid.md")
-    }));
-    assert!(incomplete.iter().any(|diagnostic| {
-        diagnostic
-            .source
-            .file_name()
-            .is_some_and(|name| name == "cap-invalid.md")
-    }));
-    let warning = registry.incomplete_discovery_warning().unwrap();
     assert!(warning.contains("project .agents/commands"));
     assert!(!warning.contains(temp.path().to_string_lossy().as_ref()));
 }
@@ -400,7 +329,7 @@ fn skill_shortcut_loads_its_body_from_the_shared_skill_registry() {
 }
 
 #[test]
-fn command_discovery_reads_only_bounded_description_metadata() {
+fn oversized_command_file_is_rejected_when_invoked_but_still_listed() {
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");
     let user = temp.path().join("user");
@@ -408,7 +337,7 @@ fn command_discovery_reads_only_bounded_description_metadata() {
     fs::create_dir_all(command.parent().unwrap()).unwrap();
     let mut contents =
         String::from("---\ndescription: Inspect focused evidence\n---\nDo detailed work.\n");
-    contents.push_str(&"x".repeat(usize::try_from(MAX_COMMAND_BYTES).unwrap()));
+    contents.push_str(&"x".repeat(crate::MAX_PROJECT_FILE_BYTES));
     fs::write(&command, contents).unwrap();
 
     let registry =

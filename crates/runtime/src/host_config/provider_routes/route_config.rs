@@ -11,7 +11,6 @@ use url::Url;
 
 use super::HostProviderConfigError;
 
-pub(super) const MAX_CONFIG_BYTES: usize = 1_048_576;
 const DEFAULT_CONNECT_TIMEOUT_SECONDS: u64 = 10;
 const DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS: u64 = 600;
 
@@ -207,9 +206,9 @@ pub(super) enum ProviderKind {
 pub(super) fn read_route_config(path: &Path) -> Result<Vec<u8>, std::io::Error> {
     let file = fs::File::open(path)?;
     let mut contents = Vec::new();
-    file.take(MAX_CONFIG_BYTES as u64 + 1)
+    file.take(crate::MAX_PROJECT_FILE_BYTES as u64 + 1)
         .read_to_end(&mut contents)?;
-    if contents.len() > MAX_CONFIG_BYTES {
+    if contents.len() > crate::MAX_PROJECT_FILE_BYTES {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             "provider route configuration exceeds the size limit",

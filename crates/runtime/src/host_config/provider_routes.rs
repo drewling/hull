@@ -4,12 +4,12 @@ mod route_config;
 #[path = "runtime_open.rs"]
 mod runtime_open;
 pub(crate) use route_config::valid_endpoint;
-#[cfg(test)]
-use route_config::{MAX_CONFIG_BYTES, RouteEntry, valid_model_id};
 use route_config::{
     ProviderKind, RouteAuth, RouteFile, configured_connect_timeout, configured_stream_idle_timeout,
     read_route_config,
 };
+#[cfg(test)]
+use route_config::{RouteEntry, valid_model_id};
 pub use runtime_open::{open_host_runtime, open_project_free_host_runtime};
 
 use hull_core::{ContentHash, ProjectRelativePath, SourceRevision};

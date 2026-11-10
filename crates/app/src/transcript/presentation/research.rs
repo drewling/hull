@@ -152,7 +152,6 @@ fn research_search_attempt_details(attempts: &[serde_json::Value]) -> Vec<String
             let reason = attempt.get("reason").and_then(serde_json::Value::as_str)?;
             let provider = match provider {
                 "anthropic" => "Anthropic",
-                "duckduckgo" => "DuckDuckGo",
                 "exa" => "Exa",
                 "openai" => "OpenAI",
                 "tavily" => "Tavily",

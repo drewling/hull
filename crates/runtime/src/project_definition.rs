@@ -16,10 +16,6 @@ use thiserror::Error;
 use crate::{Runtime, RuntimeError};
 
 const MANIFEST_PATH: &str = ".hull/project.json";
-const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
-const MAX_REFERENCE_BYTES: usize = crate::MAX_PROJECT_FILE_BYTES;
-const MAX_TOTAL_SOURCE_BYTES: usize = 8 * 1024 * 1024;
-const MAX_DEFINITION_ROWS: usize = 500;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ValidatedProjectDefinition {
@@ -153,7 +149,8 @@ pub(crate) fn discover_project_definition(
     }
     let manifest_path = ProjectRelativePath::new(MANIFEST_PATH.to_owned())
         .map_err(|_| ProjectDefinitionError::Invalid)?;
-    let manifest_bytes = safe_read_relative(&root_handle, &manifest_path, MAX_MANIFEST_BYTES)?;
+    let manifest_bytes =
+        safe_read_relative(&root_handle, &manifest_path, crate::MAX_PROJECT_FILE_BYTES)?;
     let manifest: ProjectDefinitionManifest =
         serde_json::from_slice(&manifest_bytes).map_err(|_| ProjectDefinitionError::Invalid)?;
     validate_manifest(&manifest)?;
@@ -167,11 +164,7 @@ pub(crate) fn discover_project_definition(
         if references.contains_key(&relative) {
             continue;
         }
-        let remaining = MAX_TOTAL_SOURCE_BYTES
-            .checked_sub(source_bytes)
-            .ok_or(ProjectDefinitionError::SourceTooLarge)?;
-        let bytes =
-            safe_read_relative(&root_handle, &relative, MAX_REFERENCE_BYTES.min(remaining))?;
+        let bytes = safe_read_relative(&root_handle, &relative, crate::MAX_PROJECT_FILE_BYTES)?;
         source_bytes = source_bytes
             .checked_add(bytes.len())
             .ok_or(ProjectDefinitionError::SourceTooLarge)?;
@@ -181,9 +174,6 @@ pub(crate) fn discover_project_definition(
     }
 
     let total = source_bytes;
-    if total > MAX_TOTAL_SOURCE_BYTES {
-        return Err(ProjectDefinitionError::SourceTooLarge);
-    }
 
     let mut canonical_source = Vec::with_capacity(total.saturating_add(32));
     canonical_source.extend_from_slice(b"hull-project-definition-v1\0");
@@ -211,7 +201,8 @@ fn discover_project_manifest(
     let (_, root_handle) = open_project_root(selected_root)?;
     let manifest_path = ProjectRelativePath::new(MANIFEST_PATH.to_owned())
         .map_err(|_| ProjectDefinitionError::Invalid)?;
-    let manifest_bytes = safe_read_relative(&root_handle, &manifest_path, MAX_MANIFEST_BYTES)?;
+    let manifest_bytes =
+        safe_read_relative(&root_handle, &manifest_path, crate::MAX_PROJECT_FILE_BYTES)?;
     let manifest: ProjectDefinitionManifest =
         serde_json::from_slice(&manifest_bytes).map_err(|_| ProjectDefinitionError::Invalid)?;
     validate_manifest(&manifest)?;
@@ -406,7 +397,7 @@ pub(crate) fn read_pinned_source(
     expected_hash: &ContentHash,
 ) -> Result<String, ProjectDefinitionError> {
     let (_, root_handle) = open_project_root(root)?;
-    let bytes = safe_read_relative(&root_handle, relative, MAX_REFERENCE_BYTES)?;
+    let bytes = safe_read_relative(&root_handle, relative, crate::MAX_PROJECT_FILE_BYTES)?;
     if ContentHash::sha256(&bytes) != *expected_hash {
         return Err(ProjectDefinitionError::SourceChanged);
     }
@@ -414,13 +405,7 @@ pub(crate) fn read_pinned_source(
 }
 
 fn validate_manifest(manifest: &ProjectDefinitionManifest) -> Result<(), ProjectDefinitionError> {
-    if manifest.version != 1
-        || !valid_label(&manifest.project.name)
-        || manifest.seats.is_empty()
-        || manifest.seats.len() > MAX_DEFINITION_ROWS
-        || manifest.pods.len() > MAX_DEFINITION_ROWS
-        || manifest.missions.len() > MAX_DEFINITION_ROWS
-    {
+    if manifest.version != 1 || !valid_label(&manifest.project.name) || manifest.seats.is_empty() {
         return Err(ProjectDefinitionError::Invalid);
     }
 
@@ -441,10 +426,7 @@ fn validate_manifest(manifest: &ProjectDefinitionManifest) -> Result<(), Project
     let mut assigned = HashSet::new();
     for pod in &manifest.pods {
         validate_label(&pod.name)?;
-        if !pods.insert(pod.id)
-            || !pod_names.insert(pod.name.as_str())
-            || pod.members.len() > MAX_DEFINITION_ROWS
-        {
+        if !pods.insert(pod.id) || !pod_names.insert(pod.name.as_str()) {
             return Err(ProjectDefinitionError::Invalid);
         }
         let mut local_members = HashSet::new();
@@ -460,7 +442,6 @@ fn validate_manifest(manifest: &ProjectDefinitionManifest) -> Result<(), Project
 
     let mut missions = HashSet::new();
     let mut slices = HashSet::new();
-    let mut slice_count = 0_usize;
     for mission in &manifest.missions {
         validate_label(&mission.name)?;
         if !missions.insert(mission.id) {
@@ -468,12 +449,6 @@ fn validate_manifest(manifest: &ProjectDefinitionManifest) -> Result<(), Project
         }
         if let Some(spec) = &mission.spec {
             checked_reference(spec)?;
-        }
-        slice_count = slice_count
-            .checked_add(mission.slices.len())
-            .ok_or(ProjectDefinitionError::Invalid)?;
-        if slice_count > MAX_DEFINITION_ROWS {
-            return Err(ProjectDefinitionError::Invalid);
         }
         for slice in &mission.slices {
             validate_label(&slice.name)?;

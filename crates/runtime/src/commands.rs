@@ -16,16 +16,7 @@ use thiserror::Error;
 
 mod context_files;
 
-const MAX_COMMAND_BYTES: u64 = 128 * 1024;
-const MAX_COMMAND_METADATA_BYTES: usize = 8 * 1024;
-// Three bytes are enough to validate a four-byte UTF-8 scalar split at the cap.
-const MAX_COMMAND_METADATA_READ_BYTES: u64 = 8 * 1024 + 3;
-const MAX_ARGUMENTS: usize = 64;
-const MAX_ARGUMENT_BYTES: usize = 16 * 1024;
-const MAX_CONTEXT_BYTES: usize = 256 * 1024;
-const MAX_CUSTOM_COMMANDS: usize = 4_096;
 const MAX_DIRECTORY_ENTRIES: usize = 4_096;
-const MAX_COMMAND_DIAGNOSTICS: usize = 256;
 
 const BUILT_INS: &[(&str, &str)] = &[
     (
@@ -382,7 +373,7 @@ impl CommandRegistry {
                 if !canonical_source.starts_with(&canonical_root) || !canonical_source.is_file() {
                     return Err(CommandError::Changed);
                 }
-                read_bounded(&canonical_source, MAX_COMMAND_BYTES)?
+                read_project_file(&canonical_source)?
             }
             CommandKind::Skill => {
                 self.skills
@@ -397,9 +388,6 @@ impl CommandRegistry {
             body
         };
         let expanded = context_files::expand_context_files(&expanded, project_root)?;
-        if expanded.len() > MAX_CONTEXT_BYTES {
-            return Err(CommandError::TooLarge);
-        }
         Ok(ExpandedCommand {
             entry: invocation.entry.clone(),
             original_message: invocation.original_message.clone(),
@@ -419,24 +407,16 @@ impl CommandRegistry {
 
 /// Recognize the built-in `/compact` command without interpreting its free-form guidance as a
 /// prompt or as shell syntax.
-///
-/// # Errors
-/// Returns [`CommandError::TooLarge`] when the optional guidance exceeds the command input bound.
-pub fn parse_compact_command(text: &str) -> Result<Option<CompactCommand>, CommandError> {
-    let text = text.trim_start();
-    let Some(rest) = text.strip_prefix("/compact") else {
-        return Ok(None);
-    };
+#[must_use]
+pub fn parse_compact_command(text: &str) -> Option<CompactCommand> {
+    let rest = text.trim_start().strip_prefix("/compact")?;
     if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
-        return Ok(None);
+        return None;
     }
     let guidance = rest.trim();
-    if guidance.len() > MAX_ARGUMENT_BYTES {
-        return Err(CommandError::TooLarge);
-    }
-    Ok(Some(CompactCommand {
+    Some(CompactCommand {
         what_to_keep: (!guidance.is_empty()).then(|| guidance.to_owned()),
-    }))
+    })
 }
 
 /// Recognize the built-in `/clear` command, which takes no arguments.
@@ -498,9 +478,6 @@ fn expand_arguments(body: &str, arguments: &[String]) -> Result<String, CommandE
         } else {
             expanded.push('$');
         }
-        if expanded.len() > MAX_CONTEXT_BYTES {
-            return Err(CommandError::TooLarge);
-        }
     }
     Ok(expanded)
 }
@@ -549,19 +526,7 @@ fn discover_candidates(
 }
 
 fn push_diagnostic(diagnostics: &mut Vec<CommandDiagnostic>, diagnostic: CommandDiagnostic) {
-    if diagnostics.len() < MAX_COMMAND_DIAGNOSTICS - 1 {
-        diagnostics.push(diagnostic);
-    } else if diagnostics.len() == MAX_COMMAND_DIAGNOSTICS - 1 {
-        if diagnostic.kind == CommandDiagnosticKind::IncompleteDiscovery {
-            diagnostics.push(diagnostic);
-        } else {
-            diagnostics.push(CommandDiagnostic {
-                source: diagnostic.source,
-                message: "command diagnostic limit reached; additional details may include undiscovered commands".to_owned(),
-                kind: CommandDiagnosticKind::IncompleteDiscovery,
-            });
-        }
-    }
+    diagnostics.push(diagnostic);
 }
 
 fn discover_directory(
@@ -624,9 +589,7 @@ fn discover_directory(
     }
     files.sort();
     for path in &files {
-        if add_command_candidate(path, source_label, scope, priority, candidates, diagnostics) {
-            return true;
-        }
+        add_command_candidate(path, source_label, scope, priority, candidates, diagnostics);
     }
     reached_scan_limit || had_entry_error
 }
@@ -638,9 +601,9 @@ fn add_command_candidate(
     priority: usize,
     candidates: &mut Vec<Candidate>,
     diagnostics: &mut Vec<CommandDiagnostic>,
-) -> bool {
+) {
     if path.extension().is_none_or(|extension| extension != "md") {
-        return false;
+        return;
     }
     let Some(name) = path.file_stem().and_then(|name| name.to_str()) else {
         push_diagnostic(
@@ -651,7 +614,7 @@ fn add_command_candidate(
                 kind: CommandDiagnosticKind::Definition,
             },
         );
-        return false;
+        return;
     };
     if !valid_name(name) {
         push_diagnostic(
@@ -664,23 +627,7 @@ fn add_command_candidate(
                 kind: CommandDiagnosticKind::Definition,
             },
         );
-        return false;
-    }
-    if candidates.len() >= MAX_CUSTOM_COMMANDS {
-        push_diagnostic(
-            diagnostics,
-            CommandDiagnostic {
-                source: path
-                    .parent()
-                    .unwrap_or_else(|| Path::new("."))
-                    .to_path_buf(),
-                message: format!(
-                    "command discovery reached its {MAX_CUSTOM_COMMANDS}-command limit; additional commands may be missing and lower-priority sources were skipped"
-                ),
-                kind: CommandDiagnosticKind::IncompleteDiscovery,
-            },
-        );
-        return true;
+        return;
     }
     let description = command_description(path, source_label, diagnostics);
     candidates.push(Candidate {
@@ -694,7 +641,6 @@ fn add_command_candidate(
         },
         priority,
     });
-    false
 }
 
 fn command_description(
@@ -725,7 +671,7 @@ fn command_description(
         );
         return fallback;
     }
-    let Ok(file) = File::open(path) else {
+    let Ok(mut file) = File::open(path) else {
         push_diagnostic(
             diagnostics,
             CommandDiagnostic {
@@ -736,12 +682,8 @@ fn command_description(
         );
         return fallback;
     };
-    let mut bytes = Vec::new();
-    if file
-        .take(MAX_COMMAND_METADATA_READ_BYTES)
-        .read_to_end(&mut bytes)
-        .is_err()
-    {
+    let mut text = String::new();
+    if file.read_to_string(&mut text).is_err() {
         push_diagnostic(
             diagnostics,
             CommandDiagnostic {
@@ -752,60 +694,16 @@ fn command_description(
         );
         return fallback;
     }
-    let prefix_bytes = &bytes[..bytes.len().min(MAX_COMMAND_METADATA_BYTES)];
-    let valid_prefix_len = match std::str::from_utf8(prefix_bytes) {
-        Ok(_) => prefix_bytes.len(),
-        Err(error) if error.error_len().is_none() => {
-            let lookahead_proves_truncation = match std::str::from_utf8(&bytes) {
-                Ok(_) => true,
-                Err(lookahead_error) => lookahead_error.valid_up_to() >= MAX_COMMAND_METADATA_BYTES,
-            };
-            if lookahead_proves_truncation {
-                error.valid_up_to()
-            } else {
-                push_diagnostic(
-                    diagnostics,
-                    CommandDiagnostic {
-                        source: path.to_path_buf(),
-                        message: format!("command metadata in {source_label} could not be read"),
-                        kind: CommandDiagnosticKind::IncompleteDiscovery,
-                    },
-                );
-                return fallback;
-            }
-        }
-        Err(_) => {
-            push_diagnostic(
-                diagnostics,
-                CommandDiagnostic {
-                    source: path.to_path_buf(),
-                    message: format!("command metadata in {source_label} could not be read"),
-                    kind: CommandDiagnosticKind::IncompleteDiscovery,
-                },
-            );
-            return fallback;
-        }
-    };
-    let Ok(prefix) = std::str::from_utf8(&prefix_bytes[..valid_prefix_len]) else {
-        return fallback;
-    };
-    parse_command_description(
-        prefix,
-        fallback,
-        path,
-        diagnostics,
-        bytes.len() <= MAX_COMMAND_METADATA_BYTES,
-    )
+    parse_command_description(&text, fallback, path, diagnostics)
 }
 
 fn parse_command_description(
-    prefix: &str,
+    text: &str,
     fallback: String,
     path: &Path,
     diagnostics: &mut Vec<CommandDiagnostic>,
-    source_is_complete: bool,
 ) -> String {
-    let mut lines = prefix.lines();
+    let mut lines = text.lines();
     if lines.next().is_none_or(|line| line.trim() != "---") {
         return fallback;
     }
@@ -826,22 +724,20 @@ fn parse_command_description(
         }
     }
     if closed {
-        parsed_description.unwrap_or(fallback)
-    } else {
-        if source_is_complete && has_description_field {
-            push_diagnostic(
-                diagnostics,
-                CommandDiagnostic {
-                    source: path.to_path_buf(),
-                    message:
-                        "command frontmatter has an opening delimiter without a closing delimiter"
-                            .to_owned(),
-                    kind: CommandDiagnosticKind::Definition,
-                },
-            );
-        }
-        fallback
+        return parsed_description.unwrap_or(fallback);
     }
+    if has_description_field {
+        push_diagnostic(
+            diagnostics,
+            CommandDiagnostic {
+                source: path.to_path_buf(),
+                message: "command frontmatter has an opening delimiter without a closing delimiter"
+                    .to_owned(),
+                kind: CommandDiagnosticKind::Definition,
+            },
+        );
+    }
+    fallback
 }
 
 fn valid_name(name: &str) -> bool {
@@ -887,9 +783,6 @@ fn parse_arguments(text: &str) -> Option<Vec<String>> {
                 started = true;
             }
         }
-        if args.len() > MAX_ARGUMENTS || current.len() > MAX_ARGUMENT_BYTES {
-            return None;
-        }
     }
     if escaped || quote.is_some() {
         return None;
@@ -897,24 +790,16 @@ fn parse_arguments(text: &str) -> Option<Vec<String>> {
     if started {
         args.push(current);
     }
-    let total_bytes = args.iter().map(String::len).sum::<usize>();
-    (args.len() <= MAX_ARGUMENTS && total_bytes <= MAX_ARGUMENT_BYTES).then_some(args)
+    Some(args)
 }
 
-fn read_bounded(path: &Path, limit: u64) -> Result<String, CommandError> {
+fn read_project_file(path: &Path) -> Result<String, CommandError> {
+    let limit = crate::MAX_PROJECT_FILE_BYTES as u64;
     let metadata = fs::symlink_metadata(path).map_err(|_| CommandError::Read)?;
     if !metadata.file_type().is_file() || metadata.len() > limit {
         return Err(CommandError::TooLarge);
     }
-    let file = File::open(path).map_err(|_| CommandError::Read)?;
-    let mut bytes = Vec::new();
-    file.take(limit.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .map_err(|_| CommandError::Read)?;
-    if bytes.len() as u64 > limit {
-        return Err(CommandError::TooLarge);
-    }
-    String::from_utf8(bytes).map_err(|_| CommandError::Read)
+    fs::read_to_string(path).map_err(|_| CommandError::Read)
 }
 
 #[cfg(test)]

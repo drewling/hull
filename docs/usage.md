@@ -67,7 +67,7 @@ A project's `.mcp.json` holds an `mcpServers` object. Each entry is a local `std
 
 ## Turn on web search
 
-Put `web-search.json` in the data directory with up to two providers in fallback order, each naming the environment variable that holds its key. Without the file Hull tries Exa then Tavily. Never put key values in the file.
+Put `web-search.json` in the data directory with up to two providers in fallback order, each naming the environment variable that holds its key. Without the file Hull tries Exa then Tavily. A model with built-in search uses that first. Never put key values in the file.
 
 ```json
 { "providers": [ { "provider": "exa", "api_key_env": "EXA_API_KEY" },

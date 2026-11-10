@@ -103,12 +103,12 @@ fn search_copy_explains_provider_states_and_rejects_unrelated_json() {
     assert!(empty.summary.contains("no results"));
 
     let partial = research_result_from_json(
-        r#"{"query":"q","status":"partial","content_notice":"untrusted","results":[{"title":"One","provider":"tavily","snippet":"bounded"}],"attempts":[{"provider":"duckduckgo","reason":"empty_results"},{"provider":"exa","reason":"rate_limited"}]}"#,
+        r#"{"query":"q","status":"partial","content_notice":"untrusted","results":[{"title":"One","provider":"tavily","snippet":"bounded"}],"attempts":[{"provider":"openai","reason":"empty_results"},{"provider":"exa","reason":"rate_limited"}]}"#,
     )
     .expect("partial search result should be recognized");
     let partial_copy = partial.copy_text();
     assert!(partial_copy.contains("Partial results. Some sources were unavailable."));
-    assert!(partial_copy.contains("DuckDuckGo returned no results."));
+    assert!(partial_copy.contains("OpenAI returned no results."));
     assert!(partial_copy.contains("Exa temporarily rate limited the search."));
     assert!(partial_copy.contains("Source: tavily"));
     assert!(
