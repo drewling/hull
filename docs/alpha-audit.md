@@ -390,7 +390,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-36 One scripted fake provider (part b)**, high, rewrite, S
 - Merges: TC-11.
-- Evidence: `hull_runtime::testing::ScriptedProvider` exists and the runtime's simple fakes use it. Runtime keeps eight bespoke fakes that need request-dependent behaviour (token counts, edits built from earlier tool results, a stream that never ends). The app still has its own fakes, such as ParallelSeatProvider, AppToolFlowProvider and BlockingSeatProvider.
+- Evidence: `hull_runtime::testing::ScriptedProvider` exists and the runtime's simple fakes use it. Runtime keeps nine bespoke fakes that need request-dependent behaviour (token counts, edits built from earlier tool results, a stream that never ends). The app still has its own fakes, such as ParallelSeatProvider, AppToolFlowProvider and BlockingSeatProvider.
 - How: move the app fakes to ScriptedProvider and keep bespoke ones only where it cannot express them. About -1K LOC.
 - Depends on: none.
 
