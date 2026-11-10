@@ -21,7 +21,7 @@ use super::beliefs::trust_label;
 use super::interaction::{belief_element_id, toggle_belief_evidence_visibility};
 use super::{EvidencePageState, EvidenceRenderContext, UserModelView};
 use crate::components::{empty_state_note, error_state, loading_state};
-use crate::shell::runtime_data::user_model::UserModelBundle;
+use crate::runtime_data::user_model::UserModelBundle;
 use crate::theme::{
     BODY_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, LABEL_SIZE, META_SIZE, Theme, spacing,
 };

@@ -6,7 +6,7 @@ use std::path::Path;
 impl AppShell {
     pub(super) fn finish_project_root_recovery(
         &mut self,
-        outcome: runtime_data::ProjectRootRecoveryOutcome,
+        outcome: crate::runtime_data::ProjectRootRecoveryOutcome,
         project: ProjectId,
         selection: ProjectSelection,
         destination_generation: u64,
@@ -29,7 +29,10 @@ impl AppShell {
         if let Some(home) = self.project_home.as_mut() {
             home.finish_root_recovery(outcome);
         }
-        if matches!(outcome, runtime_data::ProjectRootRecoveryOutcome::Recovered) {
+        if matches!(
+            outcome,
+            crate::runtime_data::ProjectRootRecoveryOutcome::Recovered
+        ) {
             let should_restore_focus = retry_still_owns_focus
                 && self.destination == AppDestination::ProjectHome
                 && self.destination_generation == destination_generation;
@@ -101,11 +104,11 @@ pub(super) fn project_root_recovery_notice(
 
 fn project_root_recovery_issue_notice(
     model: &ProjectHomeModel,
-    issue: runtime_data::ProjectRecoveryIssue,
+    issue: crate::runtime_data::ProjectRecoveryIssue,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
 ) -> Option<AnyElement> {
-    if issue == runtime_data::ProjectRecoveryIssue::MissingRoot
+    if issue == crate::runtime_data::ProjectRecoveryIssue::MissingRoot
         && model.root_recovery_path.is_none()
     {
         return Some(project_root_missing_path_notice(theme));
@@ -175,19 +178,19 @@ fn project_root_missing_path_notice(theme: &Theme) -> AnyElement {
 }
 
 fn project_root_recovery_copy(
-    issue: runtime_data::ProjectRecoveryIssue,
+    issue: crate::runtime_data::ProjectRecoveryIssue,
 ) -> Option<(&'static str, &'static str)> {
     match issue {
-        runtime_data::ProjectRecoveryIssue::MissingRoot => Some((
+        crate::runtime_data::ProjectRecoveryIssue::MissingRoot => Some((
             "Project folder not found",
             "Put the folder back at this path, then try again.",
         )),
-        runtime_data::ProjectRecoveryIssue::RootUnavailable => Some((
+        crate::runtime_data::ProjectRecoveryIssue::RootUnavailable => Some((
             "Project folder unavailable",
             "Make sure the folder is accessible, then try again.",
         )),
-        runtime_data::ProjectRecoveryIssue::ContextUnavailable
-        | runtime_data::ProjectRecoveryIssue::StartupRecoveryPaused => None,
+        crate::runtime_data::ProjectRecoveryIssue::ContextUnavailable
+        | crate::runtime_data::ProjectRecoveryIssue::StartupRecoveryPaused => None,
     }
 }
 

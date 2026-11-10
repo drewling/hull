@@ -1,5 +1,5 @@
 use super::*;
-use crate::shell::runtime_data::bootstrap::{ProjectSelection, RuntimeProjectData, WorkStartPlan};
+use crate::runtime_data::bootstrap::{ProjectSelection, RuntimeProjectData, WorkStartPlan};
 use futures_util::stream;
 use hull_core::{
     AttemptId, ContentBlock, ContentHash, Message, MessageId, ProjectRelativePath, ProviderCallId,

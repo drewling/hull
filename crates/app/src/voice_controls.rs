@@ -42,10 +42,10 @@ pub(crate) const MODEL_MISSING_MESSAGE: &str = "To record, run hull voice instal
 pub(crate) const MODEL_MISSING_TOOLTIP: &str = MODEL_MISSING_MESSAGE;
 /// The one place a voice failure becomes words. `draft` names what stays unchanged.
 pub(crate) fn voice_error_message(
-    error: &crate::shell::runtime_data::VoiceTaskError,
+    error: &crate::runtime_data::VoiceTaskError,
     draft: &str,
 ) -> String {
-    use crate::shell::runtime_data::VoiceTaskError;
+    use crate::runtime_data::VoiceTaskError;
     use hull_runtime::VoiceOperationError as Op;
     match error {
         VoiceTaskError::Operation(Op::ModelMissing) => MODEL_MISSING_MESSAGE.to_owned(),

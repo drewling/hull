@@ -21,9 +21,6 @@ fn scoped_inbox_queries_use_only_the_authorized_project() {
     );
 }
 
-#[path = "tests/approval.rs"]
 mod approval;
-#[path = "tests/keys.rs"]
 mod keys;
-#[path = "tests/refresh.rs"]
 mod refresh;

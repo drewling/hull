@@ -5,7 +5,6 @@ use hull_runtime::{
 };
 use std::time::Duration;
 use tokio::sync::oneshot;
-#[path = "runtime_diagnostics.rs"]
 pub(super) mod runtime_diagnostics;
 use runtime_diagnostics::{
     Severity, report_runtime_error, report_wake_retry, report_wake_retry_persist_failed,
@@ -211,5 +210,4 @@ fn shutdown_requested(stop: &mut oneshot::Receiver<()>) -> bool {
 }
 
 #[cfg(test)]
-#[path = "wake_consumer/tests.rs"]
 mod tests;

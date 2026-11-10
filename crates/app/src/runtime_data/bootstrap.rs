@@ -1,44 +1,25 @@
-#[path = "bootstrap/away.rs"]
 mod away;
-#[path = "bootstrap/compact.rs"]
 mod compact;
-#[path = "decisions.rs"]
 mod decisions;
-#[path = "loop_stop_retry.rs"]
 mod loop_stop_retry;
-#[path = "model_picker.rs"]
 pub(crate) mod model_picker;
-#[path = "new_work.rs"]
 pub(crate) mod new_work;
-#[path = "bootstrap/portable_project.rs"]
 mod portable_project;
-#[path = "bootstrap/project_contexts.rs"]
 mod project_contexts;
-#[path = "project_home.rs"]
 mod project_home;
-#[path = "bootstrap/provider_connection.rs"]
 mod provider_connection;
-#[path = "bootstrap/read_admission.rs"]
 mod read_admission;
-#[path = "routines.rs"]
 pub(crate) mod routines;
 mod runtime_host;
-#[path = "bootstrap/seat_message.rs"]
 mod seat_message;
 #[cfg(test)]
-#[path = "bootstrap/test_support.rs"]
 pub(crate) mod test_support;
-#[path = "todo.rs"]
 pub(crate) mod todo;
-#[path = "transcript.rs"]
 mod transcript;
-#[path = "user_model.rs"]
 pub(crate) mod user_model;
 #[cfg(target_os = "macos")]
 mod voice;
 mod wake_consumer;
-#[path = "bootstrap/work_start_error.rs"]
-mod work_start_error;
 pub(crate) use decisions::AnswerSubmissionError;
 pub(crate) use portable_project::PortableProjectFolderOutcome;
 pub(crate) use project_home::ProjectHomeLoadOutcome;
@@ -73,7 +54,6 @@ use tokio::{
     task::{JoinError, JoinSet},
 };
 use tokio_util::sync::CancellationToken;
-use work_start_error::WorkStartError;
 
 pub const PROJECT_SEAT_LIMIT: usize = 500;
 pub const MAX_ACTIVE_READS: usize = 4;
@@ -156,13 +136,9 @@ impl std::ops::DerefMut for RuntimeProjectData {
     }
 }
 
-#[path = "bootstrap/project_event_subscription.rs"]
 mod project_event_subscription;
-#[path = "bootstrap/project_load.rs"]
 mod project_load;
-#[path = "bootstrap/prompt_commands.rs"]
 mod prompt_commands;
-#[path = "bootstrap/provider_routes.rs"]
 mod provider_routes;
 pub(crate) use project_load::{ProjectCommandError, ProjectListSnapshotLoadOutcome};
 pub use project_load::{
@@ -658,29 +634,27 @@ impl RuntimeHostData {
 
 impl RuntimeProjectData {
     #[cfg(test)]
-    async fn start_work(&self, plan: WorkStartPlan) -> Result<StartedRun, WorkStartError> {
+    async fn start_work(&self, plan: WorkStartPlan) -> Result<StartedRun, String> {
         self.start_work_with_progress(plan, None).await
     }
 
-    pub(in crate::shell::runtime_data::bootstrap) async fn start_work_with_progress(
+    pub(in crate::runtime_data::bootstrap) async fn start_work_with_progress(
         &self,
         plan: WorkStartPlan,
         seat_ready: Option<oneshot::Sender<()>>,
-    ) -> Result<StartedRun, WorkStartError> {
+    ) -> Result<StartedRun, String> {
         if plan.create.scope.project() != self.project || plan.authored_message.content().is_empty()
         {
-            return Err(WorkStartError::new(
+            return Err(String::from(
                 "The work request is invalid. Review it and try again.",
             ));
         }
         let project = self.project;
         let context = self.project_runtime_context(project).await.map_err(|_| {
-            WorkStartError::new(
-                "The project runtime is unavailable. Reopen the project and try again.",
-            )
+            String::from("The project runtime is unavailable. Reopen the project and try again.")
         })?;
         // Reject a missing sign-in before any seat or task is created.
-        self.resolve_start_route().map_err(WorkStartError::new)?;
+        self.resolve_start_route()?;
         let runtime = context.runtime;
         let ensure_seat = hull_runtime::EnsureNativeSeatForStart {
             request_id: plan.seat_request_id,
@@ -705,9 +679,10 @@ impl RuntimeProjectData {
         }
         let mut dispatch_plan = plan;
         dispatch_plan.create.owner = seat;
-        let guard = self.tracker.begin_operation().ok_or_else(|| {
-            WorkStartError::new("Hull is shutting down. Reopen the project to retry.")
-        })?;
+        let guard = self
+            .tracker
+            .begin_operation()
+            .ok_or_else(|| String::from("Hull is shutting down. Reopen the project to retry."))?;
         self.persist_start_work(&runtime, &dispatch_plan).await?;
         self.dispatch_start_run(runtime, dispatch_plan, guard).await
     }
@@ -716,7 +691,7 @@ impl RuntimeProjectData {
         &self,
         runtime: &Runtime,
         plan: &WorkStartPlan,
-    ) -> Result<(), WorkStartError> {
+    ) -> Result<(), String> {
         let project = self.project;
         let create = plan.create.clone();
         let task = plan.create.task;
@@ -785,7 +760,7 @@ impl RuntimeProjectData {
         runtime: Runtime,
         plan: WorkStartPlan,
         guard: ReadGuard,
-    ) -> Result<StartedRun, WorkStartError> {
+    ) -> Result<StartedRun, String> {
         let mut admitted = runtime.subscribe_run_admitted();
         let provisional = runtime.subscribe_provisional();
         let project = self.project;
@@ -822,13 +797,13 @@ impl RuntimeProjectData {
                         return Ok(StartedRun { project, task, owner, run, attempt, tool_activity, provisional, completion });
                     }
                     Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {},
-                    Err(broadcast::error::RecvError::Closed) => return Err(WorkStartError::new(
+                    Err(broadcast::error::RecvError::Closed) => return Err(String::from(
                         "The run could not be observed after dispatch.",
                     )),
                 },
                 result = &mut completion => {
                     let Ok(result) = result else {
-                        return Err(WorkStartError::new(
+                        return Err(String::from(
                             "Hull stopped before the run could be confirmed.",
                         ));
                     };
@@ -838,10 +813,10 @@ impl RuntimeProjectData {
                         return Ok(StartedRun { project, task, owner, run, attempt, tool_activity, provisional, completion });
                     }
                     match result {
-                        Err(_) => return Err(WorkStartError::new(
+                        Err(_) => return Err(String::from(
                             "The work was saved, but the provider run did not start. Retry the same work.",
                         )),
-                        Ok(()) => return Err(WorkStartError::new(
+                        Ok(()) => return Err(String::from(
                             "The run could not be confirmed for this work. Reload the seat and check its transcript.",
                         )),
                     }
@@ -856,7 +831,7 @@ async fn execute_work_start_operation<T, F>(
     runtime_message: &'static str,
     executor_message: &'static str,
     future: F,
-) -> Result<T, WorkStartError>
+) -> Result<T, String>
 where
     T: Send + 'static,
     F: Future<Output = Result<T, RuntimeError>> + Send + 'static,
@@ -864,14 +839,14 @@ where
     executor
         .spawn(future)
         .await
-        .map_err(|_| WorkStartError::new(executor_message))?
+        .map_err(|_| String::from(executor_message))?
         .map_err(|error| {
             let message = if error.is_project_archived() {
                 "This project is archived. Unarchive it before starting work."
             } else {
                 runtime_message
             };
-            WorkStartError::new(message)
+            String::from(message)
         })
 }
 
@@ -920,9 +895,7 @@ fn map_join_error(error: JoinError) -> ProjectLoadError {
 }
 
 #[cfg(test)]
-#[path = "bootstrap/tests.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "bootstrap/app_tool_flow.rs"]
 mod app_tool_flow;

@@ -31,7 +31,7 @@ pub(super) fn project_list_rows(
             .w_full()
             .h(px(24.))
             .mt(px(8.))
-            .px(px(crate::sidebar::GROUP_PAD_X))
+            .px(px(crate::theme::SIDEBAR_GROUP_PAD_X))
             .flex()
             .items_center()
             .justify_between()
@@ -131,7 +131,7 @@ pub(super) fn project_list_rows(
                         .h(px(PROJECT_LIST_ROW_HEIGHT))
                         .flex_1()
                         .min_w_0()
-                        .px(px(crate::sidebar::ROW_PAD_X))
+                        .px(px(crate::theme::SIDEBAR_ROW_PAD_X))
                         .text_size(px(BODY_SIZE))
                         .justify_start()
                         .focus_visible(crate::theme::inset_focus_ring(&theme))
@@ -140,7 +140,7 @@ pub(super) fn project_list_rows(
                             h_flex()
                                 .w_full()
                                 .min_w_0()
-                                .gap(px(crate::sidebar::STATUS_GAP))
+                                .gap(px(crate::theme::SIDEBAR_STATUS_GAP))
                                 .child(
                                     Icon::new(IconName::Folder)
                                         .size(px(16.))
@@ -265,7 +265,7 @@ pub(super) fn project_navigation_rows(
         .h(px(crate::theme::SIDEBAR_NAV_ROW_HEIGHT))
         .w_full()
         .items_center()
-        .px(px(crate::sidebar::ROW_PAD_X))
+        .px(px(crate::theme::SIDEBAR_ROW_PAD_X))
         .py_0()
         .gap_x(px(8.))
         .text_size(px(BODY_SIZE))
@@ -273,10 +273,10 @@ pub(super) fn project_navigation_rows(
             h_flex()
                 .w_full()
                 .min_w_0()
-                .gap(px(crate::sidebar::STATUS_GAP))
+                .gap(px(crate::theme::SIDEBAR_STATUS_GAP))
                 .child(
                     div()
-                        .w(px(crate::sidebar::STATUS_SLOT))
+                        .w(px(crate::theme::SIDEBAR_STATUS_SLOT))
                         .flex_shrink_0()
                         .flex()
                         .justify_center()
@@ -296,7 +296,7 @@ pub(super) fn project_navigation_rows(
         .h(px(crate::theme::SIDEBAR_NAV_ROW_HEIGHT))
         .w_full()
         .items_center()
-        .px(px(crate::sidebar::ROW_PAD_X))
+        .px(px(crate::theme::SIDEBAR_ROW_PAD_X))
         .py_0()
         .gap_x(px(8.))
         .text_size(px(BODY_SIZE))
@@ -304,10 +304,10 @@ pub(super) fn project_navigation_rows(
             h_flex()
                 .w_full()
                 .min_w_0()
-                .gap(px(crate::sidebar::STATUS_GAP))
+                .gap(px(crate::theme::SIDEBAR_STATUS_GAP))
                 .child(
                     div()
-                        .w(px(crate::sidebar::STATUS_SLOT))
+                        .w(px(crate::theme::SIDEBAR_STATUS_SLOT))
                         .flex_shrink_0()
                         .flex()
                         .justify_center()
@@ -401,7 +401,7 @@ fn project_root_sidebar_status(
             .w_full()
             .h(px(SEAT_ROW_HEIGHT))
             .pl(px(36.))
-            .gap(px(crate::sidebar::STATUS_GAP))
+            .gap(px(crate::theme::SIDEBAR_STATUS_GAP))
             .items_center()
             .text_size(px(LABEL_SIZE))
             .text_color(theme.status_waiting)
@@ -418,7 +418,7 @@ fn project_root_sidebar_status(
 fn project_root_sidebar_copy(
     home: &crate::project_home::ProjectHomeModel,
 ) -> Option<(&'static str, &'static str)> {
-    use crate::shell::runtime_data::ProjectRecoveryIssue;
+    use crate::runtime_data::ProjectRecoveryIssue;
 
     let copy = match home.root_recovery_issue? {
         ProjectRecoveryIssue::MissingRoot if home.root_recovery_path.is_some() => (

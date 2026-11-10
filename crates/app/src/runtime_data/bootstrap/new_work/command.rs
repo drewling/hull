@@ -2,7 +2,7 @@ use gpui::{AppContext, Context, Window};
 use hull_core::{CommandId, ProjectId, SeatId, TaskId};
 
 use super::{NewWorkComposer, RosterAuthority, StartedWork, WorkDraft};
-use crate::shell::runtime_data::{RuntimeProjectData, SeatMessageResult};
+use crate::runtime_data::{RuntimeProjectData, SeatMessageResult};
 
 fn clear_accepted_routine_draft(draft: Option<&mut WorkDraft>, submitted_ask: &str) -> bool {
     let Some(draft) = draft else {
@@ -30,7 +30,7 @@ fn clear_routine_draft_after_result(
 }
 
 fn authored_message_for_started_task(
-    pending: Option<&crate::shell::runtime_data::WorkStartPlan>,
+    pending: Option<&crate::runtime_data::WorkStartPlan>,
     task: TaskId,
 ) -> Option<hull_core::Message> {
     pending
@@ -40,7 +40,7 @@ fn authored_message_for_started_task(
 
 fn started_work(
     project_name: String,
-    run: crate::shell::runtime_data::StartedRun,
+    run: crate::runtime_data::StartedRun,
     authored_message: Option<hull_core::Message>,
 ) -> StartedWork {
     StartedWork {
@@ -75,11 +75,11 @@ pub(super) fn work_input(
 pub(super) fn work_start_plan(
     draft: &WorkDraft,
     owner: SeatId,
-) -> Option<crate::shell::runtime_data::WorkStartPlan> {
+) -> Option<crate::runtime_data::WorkStartPlan> {
     use hull_core::{AttemptId, ContentBlock, Message, MessageId, Role, RunId};
 
     let create = work_input(draft, owner)?;
-    Some(crate::shell::runtime_data::WorkStartPlan {
+    Some(crate::runtime_data::WorkStartPlan {
         create,
         seat_request_id: CommandId::new(),
         explicit_seat: draft.seat,
@@ -363,7 +363,7 @@ impl NewWorkComposer {
 
     pub(super) fn submit(
         &mut self,
-        plan: crate::shell::runtime_data::WorkStartPlan,
+        plan: crate::runtime_data::WorkStartPlan,
         cx: &mut Context<Self>,
     ) {
         self.status.pending = Some(plan.clone());
@@ -426,7 +426,7 @@ impl NewWorkComposer {
 
     pub(super) fn complete_start(
         &mut self,
-        result: Result<crate::shell::runtime_data::StartedRun, super::super::WorkStartError>,
+        result: Result<crate::runtime_data::StartedRun, String>,
         task: TaskId,
         project_name: String,
         window: &mut Window,
@@ -507,7 +507,7 @@ mod tests {
                 text: "Write the requested file".to_owned(),
             }],
         );
-        let plan = crate::shell::runtime_data::WorkStartPlan {
+        let plan = crate::runtime_data::WorkStartPlan {
             create: hull_runtime::CreateWorkInput {
                 command_id: CommandId::new(),
                 task,

@@ -1,5 +1,4 @@
 use super::ProjectLoadError::{Runtime, TaskFailed};
-use super::project_home_age::waiting_time_label;
 use super::*;
 use crate::components::{page_title, section_heading};
 use gpui_component::FocusableExt;
@@ -611,7 +610,10 @@ fn project_home_sections(
             for (index, row) in visible_rows.iter().enumerate() {
                 let title = row.decision.request.question.clone();
                 let requester = row.requester_name.as_deref().unwrap_or("A seat").to_owned();
-                let waiting = waiting_time_label(row.waiting_seconds);
+                let waiting = format!(
+                    "Waiting {}",
+                    crate::format::relative_age(row.waiting_seconds)
+                );
                 let decision_id = row.decision.request.id;
                 let project = row.decision.request.scope.project();
                 let group_id = format!("project-home-needs-row-{decision_id}");

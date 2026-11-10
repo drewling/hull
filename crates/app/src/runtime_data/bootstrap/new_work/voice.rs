@@ -6,7 +6,7 @@ use hull_core::VoiceTarget;
 
 use super::NewWorkComposer;
 use crate::{
-    shell::runtime_data::RuntimeProjectData,
+    runtime_data::RuntimeProjectData,
     voice_capture::{VoiceCapture, VoiceHost, VoiceState},
     voice_controls::VoiceControlState,
 };
@@ -146,7 +146,7 @@ mod tests {
     fn voice_monitor_test_data() -> (
         tempfile::TempDir,
         tokio::runtime::Runtime,
-        crate::shell::runtime_data::RuntimeProjectData,
+        crate::runtime_data::RuntimeProjectData,
         ProjectId,
     ) {
         let root = tempfile::tempdir().expect("test data directory");
@@ -162,7 +162,7 @@ mod tests {
         )
         .expect("test runtime");
         let project = ProjectId::new();
-        let data = crate::shell::runtime_data::RuntimeProjectData::for_test(
+        let data = crate::runtime_data::RuntimeProjectData::for_test(
             runtime,
             executor.handle().clone(),
             project,

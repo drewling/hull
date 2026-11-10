@@ -6,7 +6,7 @@ use hull_core::{DraftRevision, VoiceTarget};
 
 use super::SeatView;
 use crate::{
-    shell::runtime_data::{RuntimeProjectData, VoiceTaskError},
+    runtime_data::{RuntimeProjectData, VoiceTaskError},
     voice_capture::{VoiceCapture, VoiceHost, VoiceState},
     voice_controls::VoiceControlState,
 };
