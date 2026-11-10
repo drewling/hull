@@ -19,12 +19,12 @@ use crate::{
         spacing,
     },
 };
-use std::{collections::HashMap, process::Command};
+use std::collections::HashMap;
 
 mod navigation;
-mod provider_profiles;
+mod providers;
 
-pub(crate) struct ShortcutsView {
+pub(crate) struct SettingsView {
     filter: gpui::Entity<InputState>,
     focus: FocusHandle,
     list_focus: FocusHandle,
@@ -33,13 +33,13 @@ pub(crate) struct ShortcutsView {
     recording: Option<ActionId>,
     selected: Option<ActionId>,
     notice: Option<(ActionId, String)>,
-    provider_profiles: provider_profiles::ProviderProfiles,
+    provider_profiles: providers::ProviderProfiles,
     window_handle: gpui::AnyWindowHandle,
     shell: gpui::WeakEntity<crate::shell::AppShell>,
     runtime_starting: bool,
 }
 
-impl ShortcutsView {
+impl SettingsView {
     pub(crate) fn new(
         shell: gpui::WeakEntity<crate::shell::AppShell>,
         window: &mut Window,
@@ -74,7 +74,7 @@ impl ShortcutsView {
             recording: None,
             selected: None,
             notice: None,
-            provider_profiles: provider_profiles::ProviderProfiles::default(),
+            provider_profiles: providers::ProviderProfiles::default(),
             window_handle,
             shell,
             runtime_starting: false,
@@ -83,7 +83,7 @@ impl ShortcutsView {
 
     pub(crate) fn set_runtime_state(
         &mut self,
-        data: Option<crate::shell::runtime_data::RuntimeHostData>,
+        data: Option<crate::runtime_data::RuntimeHostData>,
         runtime_starting: bool,
         cx: &mut Context<Self>,
     ) {
@@ -312,12 +312,14 @@ impl ShortcutsView {
 
     fn reveal_keymap_file(&mut self, cx: &mut Context<Self>) {
         let path = cx.global::<KeymapState>().file_path.clone();
-        self.notice = reveal_file_in_file_manager(&path).err().map(|error| {
-            (
-                ActionId::OpenCommandPalette,
-                format!("Could not open keymap file: {error}"),
-            )
-        });
+        self.notice = crate::platform::reveal_file_in_file_manager(&path)
+            .err()
+            .map(|error| {
+                (
+                    ActionId::OpenCommandPalette,
+                    format!("Could not open keymap file: {error}"),
+                )
+            });
         cx.notify();
     }
 
@@ -358,19 +360,7 @@ fn normalize_query(value: &str) -> String {
         .replace([' ', '+', '-'], "")
 }
 
-pub(crate) fn reveal_file_in_file_manager(path: &std::path::Path) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    let result = Command::new("open").arg("-R").arg(path).spawn();
-    #[cfg(target_os = "windows")]
-    let result = Command::new("explorer").arg("/select,").arg(path).spawn();
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let result = Command::new("xdg-open")
-        .arg(path.parent().unwrap_or(path))
-        .spawn();
-    result.map(|_| ()).map_err(|error| error.to_string())
-}
-
-impl Render for ShortcutsView {
+impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::for_appearance(
             crate::theme::effective_appearance(window.appearance()),
@@ -451,7 +441,7 @@ impl Render for ShortcutsView {
     }
 }
 
-fn render_voice_preference(theme: &Theme, cx: &mut Context<ShortcutsView>) -> impl IntoElement {
+fn render_voice_preference(theme: &Theme, cx: &mut Context<SettingsView>) -> impl IntoElement {
     let enabled = cx
         .try_global::<crate::voice_preferences::VoicePreferences>()
         .is_none_or(|preferences| preferences.hold_to_talk);
@@ -500,12 +490,12 @@ fn render_voice_preference(theme: &Theme, cx: &mut Context<ShortcutsView>) -> im
 }
 
 fn render_shortcut_groups(
-    view: &ShortcutsView,
+    view: &SettingsView,
     keymap: &KeymapState,
     theme: &Theme,
-    weak: &gpui::WeakEntity<ShortcutsView>,
+    weak: &gpui::WeakEntity<SettingsView>,
     window: &Window,
-    cx: &Context<ShortcutsView>,
+    cx: &Context<SettingsView>,
     conflicts: &[(ActionId, ActionId)],
 ) -> Vec<gpui::Div> {
     let query = normalize_query(&view.filter.read(cx).value());
@@ -594,7 +584,7 @@ fn ordered_shortcut_sections() -> Vec<(&'static str, Vec<&'static ActionBinding>
 
 /// `show_open_file` is false while the keymap file is malformed, because the
 /// error banner below already offers the same action next to the problem.
-fn open_keymap_file_button(cx: &mut Context<ShortcutsView>, id: &'static str) -> impl IntoElement {
+fn open_keymap_file_button(cx: &mut Context<SettingsView>, id: &'static str) -> impl IntoElement {
     Button::new(id)
         .label("Open keymap file")
         .small()
@@ -603,7 +593,7 @@ fn open_keymap_file_button(cx: &mut Context<ShortcutsView>, id: &'static str) ->
         .on_click(cx.listener(|this, _, _, cx| this.reveal_keymap_file(cx)))
 }
 
-fn render_voice_section(theme: &Theme, cx: &mut Context<ShortcutsView>) -> impl IntoElement {
+fn render_voice_section(theme: &Theme, cx: &mut Context<SettingsView>) -> impl IntoElement {
     div()
         .w_full()
         .pt(px(spacing::SM))
@@ -619,7 +609,7 @@ fn render_voice_section(theme: &Theme, cx: &mut Context<ShortcutsView>) -> impl 
 fn render_keymap_file_error(
     line: usize,
     theme: &Theme,
-    cx: &mut Context<ShortcutsView>,
+    cx: &mut Context<SettingsView>,
 ) -> impl IntoElement {
     div()
         .flex()
@@ -639,7 +629,7 @@ fn render_keymap_file_error(
 fn render_no_shortcut_matches(
     filter: &gpui::Entity<InputState>,
     theme: &Theme,
-    cx: &mut Context<ShortcutsView>,
+    cx: &mut Context<SettingsView>,
 ) -> impl IntoElement {
     let query = filter.read(cx).value();
     let filter = filter.clone();
@@ -662,7 +652,7 @@ fn render_no_shortcut_matches(
         )
 }
 
-fn render_restore_defaults(cx: &mut Context<ShortcutsView>) -> impl IntoElement {
+fn render_restore_defaults(cx: &mut Context<SettingsView>) -> impl IntoElement {
     Button::new("restore-default-shortcuts")
         .label("Restore defaults")
         .ghost()
@@ -711,7 +701,7 @@ fn render_row(
     row: ShortcutRow<'_>,
     state: &KeymapState,
     theme: &Theme,
-    weak: &gpui::WeakEntity<ShortcutsView>,
+    weak: &gpui::WeakEntity<SettingsView>,
     focus: &ChipFocus<'_>,
 ) -> impl IntoElement {
     let ShortcutRow {
@@ -851,7 +841,7 @@ fn render_shortcut_chip(
     keystroke: Option<&Keystroke>,
     recording: bool,
     theme: &Theme,
-    weak: &gpui::WeakEntity<ShortcutsView>,
+    weak: &gpui::WeakEntity<SettingsView>,
     focus: &ChipFocus<'_>,
 ) -> impl IntoElement {
     let id = binding.id;

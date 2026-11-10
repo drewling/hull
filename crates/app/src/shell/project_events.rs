@@ -7,7 +7,7 @@ struct ProjectEventProjection<'a> {
     project: ProjectId,
     generation: u64,
     snapshot: &'a hull_core::SeatViewSnapshot,
-    home: &'a crate::shell::runtime_data::ProjectHomeLoadOutcome,
+    home: &'a crate::runtime_data::ProjectHomeLoadOutcome,
     page: &'a hull_runtime::EventPage,
 }
 
@@ -152,7 +152,7 @@ fn project_event_changes_mission_usage(
 }
 
 fn home_projection_covers_page(
-    outcome: &crate::shell::runtime_data::ProjectHomeLoadOutcome,
+    outcome: &crate::runtime_data::ProjectHomeLoadOutcome,
     project: ProjectId,
     page_cursor: EventCursor,
 ) -> bool {

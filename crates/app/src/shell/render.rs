@@ -1,12 +1,12 @@
 use super::palette_rendering::app_shell_palette_overlay;
 use super::project_home_rendering::{ProjectHomeViewInput, project_home_view, project_scope_view};
 use super::widgets::{
-    detail_header, empty_state, fixture_appearance, main_region, new_work_started_notice,
-    no_project_empty_state, project_rename_overlay, sidebar, sidebar_overlay,
+    detail_header, empty_state, main_region, new_work_started_notice, no_project_empty_state,
+    project_rename_overlay, sidebar, sidebar_overlay,
 };
 use super::*;
 use crate::components::{error_state_with_debug_selector, loading_state, page_title};
-use crate::shortcuts_view::ShortcutsView;
+use crate::settings_view::SettingsView;
 use gpui_kit::TestSupportExt;
 
 fn render_titlebar(
@@ -68,7 +68,7 @@ impl Render for AppShell {
         let appearance = self
             .ui
             .appearance_override
-            .unwrap_or_else(|| fixture_appearance(window.appearance()));
+            .unwrap_or_else(|| crate::theme::effective_appearance(window.appearance()));
         let theme = Theme::for_appearance(appearance, self.ui.increase_contrast);
         theme.apply_to_kit(cx);
         let narrow = window.bounds().size.width < px(960.);
@@ -169,7 +169,6 @@ impl Render for AppShell {
                 cx.entity().downgrade(),
             ));
         }
-        self.schedule_usable_shell_ready_signpost(window, cx);
         root.on_action(
             cx.listener(|this, _: &crate::decisions_view::ShowInbox, window, cx| {
                 this.enter_inbox(window, cx);
@@ -187,15 +186,15 @@ impl Render for AppShell {
         .track_focus(&self.focus_handle)
         .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
             if this.destination == AppDestination::Settings
-                && let Some(shortcuts) = this.shortcuts_view.as_ref()
+                && let Some(shortcuts) = this.settings_view.as_ref()
             {
-                shortcuts.update(cx, ShortcutsView::cancel_recording_for_pointer_down);
+                shortcuts.update(cx, SettingsView::cancel_recording_for_pointer_down);
             }
             this.clear_keyboard_navigation(cx);
         }))
         .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
             if this.destination == AppDestination::Settings
-                && let Some(shortcuts) = this.shortcuts_view.as_ref()
+                && let Some(shortcuts) = this.settings_view.as_ref()
                 && shortcuts.read(cx).is_recording()
             {
                 shortcuts.update(cx, |view, cx| {
@@ -441,7 +440,7 @@ impl AppShell {
                 project_id: self
                     .runtime_data
                     .as_ref()
-                    .map(crate::shell::runtime_data::RuntimeProjectData::project)
+                    .map(crate::runtime_data::RuntimeProjectData::project)
                     .or_else(|| self.project_home.as_ref().map(|home| home.project)),
             },
             theme,
@@ -563,7 +562,7 @@ impl AppShell {
             return render_user_model_content(self.user_model_view.as_ref(), theme);
         }
         if self.destination == AppDestination::Settings {
-            return self.shortcuts_view.as_ref().map_or_else(
+            return self.settings_view.as_ref().map_or_else(
                 || {
                     empty_state(
                         "Shortcuts unavailable",

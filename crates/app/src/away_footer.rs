@@ -3,9 +3,9 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::switch::Switch;
 use gpui_component::{Disableable, Icon, Sizable};
 
-use crate::{
-    sidebar::{ROW_PAD_X, STATUS_GAP, STATUS_SLOT},
-    theme::{BODY_SIZE, ICON_SIZE, SEAT_ROW_HEIGHT, Theme},
+use crate::theme::{
+    BODY_SIZE, ICON_SIZE, SEAT_ROW_HEIGHT, SIDEBAR_ROW_PAD_X as ROW_PAD_X,
+    SIDEBAR_STATUS_GAP as STATUS_GAP, SIDEBAR_STATUS_SLOT as STATUS_SLOT, Theme,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -92,8 +92,8 @@ pub(crate) fn render(
         let compact_on_change = on_change.clone();
         let compact_button = Button::new("away-mode-compact")
             .ghost()
-            .w(px(crate::sidebar::RAIL_BUTTON))
-            .h(px(crate::sidebar::RAIL_BUTTON))
+            .w(px(crate::theme::SIDEBAR_RAIL_BUTTON))
+            .h(px(crate::theme::SIDEBAR_RAIL_BUTTON))
             .justify_center()
             .disabled(disabled)
             .accessibility_label(label)
@@ -121,8 +121,8 @@ pub(crate) fn render(
                 Button::new("away-briefing-reopen-compact")
                     .icon(gpui_component::IconName::FileText)
                     .ghost()
-                    .w(px(crate::sidebar::RAIL_BUTTON))
-                    .h(px(crate::sidebar::RAIL_BUTTON))
+                    .w(px(crate::theme::SIDEBAR_RAIL_BUTTON))
+                    .h(px(crate::theme::SIDEBAR_RAIL_BUTTON))
                     .accessibility_label(briefing_accessibility_label)
                     .tooltip(briefing_tooltip)
                     .on_click(move |_, window, cx| on_open(window, cx)),

@@ -242,8 +242,8 @@ fn cancellation_declaration_label(
 
 fn project_recovery_issue_for_item(
     item: &hull_runtime::ProjectActiveWorkItem,
-    recovery_issue: Option<crate::shell::runtime_data::ProjectRecoveryIssue>,
-) -> Option<crate::shell::runtime_data::ProjectRecoveryIssue> {
+    recovery_issue: Option<crate::runtime_data::ProjectRecoveryIssue>,
+) -> Option<crate::runtime_data::ProjectRecoveryIssue> {
     let pending = matches!(
         &item.pending_obligations,
         hull_core::ViewAvailability::Available(pending) if pending.count > 0
@@ -305,7 +305,7 @@ fn active_work_scope_label(
 
 fn active_work_status_label(
     item: &hull_runtime::ProjectActiveWorkItem,
-    recovery_issue: Option<crate::shell::runtime_data::ProjectRecoveryIssue>,
+    recovery_issue: Option<crate::runtime_data::ProjectRecoveryIssue>,
     status_unconfirmed: bool,
     last_seen_age: Option<&str>,
 ) -> String {
@@ -351,7 +351,7 @@ fn active_work_status_label(
 
 fn active_work_status_color(
     item: &hull_runtime::ProjectActiveWorkItem,
-    recovery_issue: Option<crate::shell::runtime_data::ProjectRecoveryIssue>,
+    recovery_issue: Option<crate::runtime_data::ProjectRecoveryIssue>,
     status_unconfirmed: bool,
     theme: &Theme,
 ) -> gpui::Rgba {
@@ -526,7 +526,7 @@ mod tests {
         assert_eq!(active_work_meta("Scope unknown", "Nothing queued", ""), "");
     }
 
-    use crate::shell::runtime_data::ProjectRecoveryIssue;
+    use crate::runtime_data::ProjectRecoveryIssue;
     use hull_core::{
         Actor, AttemptId, QueueItemId, RunId, SeatId, TaskId, Timestamp, ViewAvailability,
     };

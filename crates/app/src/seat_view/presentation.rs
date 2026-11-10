@@ -263,7 +263,7 @@ impl SeatView {
 
     fn composer_send_disabled_reason(
         &self,
-        model_picker: &crate::shell::runtime_data::model_picker::ModelPicker,
+        model_picker: &crate::runtime_data::model_picker::ModelPicker,
     ) -> Option<String> {
         if super::unknown_run_blocks_send(&self.seat.current_run) {
             return Some(super::unknown_run_send_message(&self.seat.display_name));

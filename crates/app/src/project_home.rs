@@ -8,7 +8,7 @@ use active_work::{
     update_active_work_seat_facts,
 };
 
-use crate::shell::runtime_data::{
+use crate::runtime_data::{
     ProjectHomeLoadOutcome, ProjectLoadError, ProjectRecoveryIssue, ProjectRootRecoveryOutcome,
     ProjectSelection,
 };
@@ -916,22 +916,6 @@ impl ProjectHomeModel {
             ProjectHomeSection::Ready(project) => Some(project.root.as_path()),
             ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => None,
         }
-    }
-
-    pub(crate) fn has_visible_project_identity(&self) -> bool {
-        let ProjectHomeSection::Ready(project) = &self.metadata else {
-            return false;
-        };
-        if project.id != self.project || project.name.trim().is_empty() {
-            return false;
-        }
-        matches!(
-            &self.seats,
-            ProjectHomeSection::Ready(seats)
-                if seats.iter().any(|seat| {
-                    seat.view.project == self.project && !seat.view.display_name.trim().is_empty()
-                })
-        )
     }
 }
 

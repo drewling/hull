@@ -15,7 +15,7 @@ use hull_core::{CommandId, RunId, RunState, SeatView as RuntimeSeatView, ViewAva
 
 use crate::{
     composer_pill::{ComposerPillFocusHandles, Listener},
-    shell::runtime_data::RuntimeProjectData,
+    runtime_data::RuntimeProjectData,
     theme::Theme,
 };
 
@@ -84,7 +84,7 @@ pub(crate) struct SeatView {
     schedule_focus: FocusHandle,
     composer_focus_handles: ComposerPillFocusHandles,
     window_handle: gpui::AnyWindowHandle,
-    model_picker: Entity<crate::shell::runtime_data::model_picker::ModelPicker>,
+    model_picker: Entity<crate::runtime_data::model_picker::ModelPicker>,
     composer_sending: bool,
     composer_send_generation: u64,
     pending_sent_draft: Option<PendingSentDraft>,
@@ -263,7 +263,7 @@ impl SeatView {
         let composer_focus = editor.read(cx).focus_handle(cx);
         composer_focus.focus(window, cx);
         let provider_recovery = provider_recovery::load(&data);
-        let model_picker = crate::shell::runtime_data::model_picker::create(data.clone(), cx);
+        let model_picker = crate::runtime_data::model_picker::create(data.clone(), cx);
         cx.observe(&model_picker, |_, _, cx| cx.notify()).detach();
         Self {
             data,
@@ -443,7 +443,7 @@ impl SeatView {
     pub(crate) fn apply_todo_plan(
         &mut self,
         target: SeatViewTarget,
-        plan: Result<hull_core::TodoPlan, crate::shell::runtime_data::ProjectLoadError>,
+        plan: Result<hull_core::TodoPlan, crate::runtime_data::ProjectLoadError>,
         cx: &mut Context<Self>,
     ) {
         if self.target != target {
@@ -456,7 +456,7 @@ impl SeatView {
 
     pub(crate) fn attach_started_run(
         &mut self,
-        started: crate::shell::runtime_data::StartedRun,
+        started: crate::runtime_data::StartedRun,
         authored_message: Option<hull_core::Message>,
         cx: &mut Context<Self>,
     ) {

@@ -65,13 +65,13 @@ impl SeatView {
 
     pub(super) fn apply_send_result(
         &mut self,
-        result: Result<crate::shell::runtime_data::SeatMessageResult, String>,
+        result: Result<crate::runtime_data::SeatMessageResult, String>,
         run: RunId,
         cx: &mut Context<Self>,
     ) {
         self.composer_sending = false;
         match result {
-            Ok(crate::shell::runtime_data::SeatMessageResult::Started(started)) => {
+            Ok(crate::runtime_data::SeatMessageResult::Started(started)) => {
                 if let Some(pending) = self
                     .pending_sent_draft
                     .as_mut()
@@ -81,13 +81,13 @@ impl SeatView {
                 }
                 self.attach_started_run(started, None, cx);
             }
-            Ok(crate::shell::runtime_data::SeatMessageResult::Compacted) => {
+            Ok(crate::runtime_data::SeatMessageResult::Compacted) => {
                 self.discard_pending_sent_draft(run);
                 self.composer_notice = Some(
                     "Context compacted. Future responses will use the saved summary.".to_owned(),
                 );
             }
-            Ok(crate::shell::runtime_data::SeatMessageResult::Cleared) => {
+            Ok(crate::runtime_data::SeatMessageResult::Cleared) => {
                 self.discard_pending_sent_draft(run);
                 self.composer_notice =
                     Some("Context cleared. Transcript history and work are unchanged.".to_owned());

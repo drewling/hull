@@ -8,7 +8,7 @@ use super::*;
 fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
     cx: &mut gpui::TestAppContext,
 ) {
-    use crate::shell::runtime_data::{RuntimeProjectData, test_support};
+    use crate::runtime_data::{RuntimeProjectData, test_support};
     use hull_core::{CommandId, ProjectId};
     use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode, Store};
 
@@ -205,7 +205,7 @@ fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
 async fn direct_decisions_answer_only_while_waiting_and_refresh_after_answer(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    use crate::shell::runtime_data::{RuntimeProjectData, test_support};
+    use crate::runtime_data::{RuntimeProjectData, test_support};
     use hull_core::{CommandId, DecisionState, ProjectId};
     use hull_runtime::{DecisionInboxFilter, Runtime, RuntimeCommand, Store};
     use std::time::{Duration, Instant};
