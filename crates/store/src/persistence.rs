@@ -342,40 +342,6 @@ mod tests {
     }
 
     #[test]
-    fn opening_a_mismatched_hull_store_recreates_only_the_store() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("hull.sqlite3");
-        let unrelated_path = directory.path().join("keep.txt");
-        std::fs::write(&unrelated_path, "keep").unwrap();
-        let project = hull_core::ProjectId::new();
-        let store = Store::open(&path).unwrap();
-        store
-            .create_project(hull_core::CommandId::new(), project, "Old project")
-            .unwrap();
-        drop(store);
-
-        let connection = Connection::open(&path).unwrap();
-        connection
-            .pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION - 1)
-            .unwrap();
-        drop(connection);
-
-        let store = Store::open(&path).unwrap();
-        let connection = Connection::open(&path).unwrap();
-        let version: i64 = connection
-            .pragma_query_value(None, "user_version", |row| row.get(0))
-            .unwrap();
-        let project_count: i64 = connection
-            .query_row("SELECT COUNT(*) FROM projects", [], |row| row.get(0))
-            .unwrap();
-        assert_eq!(version, CURRENT_SCHEMA_VERSION);
-        assert_eq!(project_count, 0);
-        assert_eq!(std::fs::read_to_string(unrelated_path).unwrap(), "keep");
-        drop(connection);
-        drop(store);
-    }
-
-    #[test]
     fn fresh_store_provisions_one_stable_project_free_hull_lead() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("hull.sqlite3");

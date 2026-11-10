@@ -65,7 +65,7 @@ UI building rules:
 
 ## Research before building
 
-For code, not screen design, five reference apps are in `~/.openrig/workspace/reference`: zed, zeron, openbot, jcode and openrig. gpui-component stays our UI component library, so use it wherever it fits and read its source (also in that folder). When unsure how to build something, read how they do it and check current docs, then write our own code. Learn only, never copy. Name what you learned from in the PR body.
+Code references in `~/.openrig/workspace/reference`: zed, zeron, opencode, t3code, openbot, jcode and openrig. Use gpui-component where it fits. When unsure, read references and current docs, then write our own code. Learn only, never copy. Name sources in the PR.
 
 ## Principles
 

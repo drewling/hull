@@ -21,7 +21,7 @@ Research, architecture and foundation are finished and live in code: harness, Op
 
 | # | Slice | Next |
 |---|---|---|
-| 04 | ui-and-seat-view | Projects-first sidebar, task-title rows, seat view as one chat with takeover by typing |
+| 04 | ui-and-seat-view | Projects-first sidebar, task-title rows, seat view as one chat |
 | 05 | doing-the-work | Inbox per ia.md, New work composer, Routines screen, end-to-end proof |
 | 06 | user-model | Runtime facade, proposals in inbox, score holdout at 38, re-score at 50 |
 | 07 | autonomy | Briefing projection, away switch and briefing screen, simulated away proof |
