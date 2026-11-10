@@ -1,8 +1,9 @@
 use super::{
-    ListState, Role, Theme, ToolCallId, TranscriptCodeScrollControl, TranscriptCopyTarget,
+    ListState, Role, ToolCallId, TranscriptCodeScrollControl, TranscriptCopyTarget,
     TranscriptMessageKey, TranscriptSummaryScrollControl, TranscriptToolPairs, TranscriptView,
     Window, div, point, px,
 };
+use crate::theme::ActiveHullTheme as _;
 use gpui::ScrollHandle;
 use gpui::prelude::*;
 use std::collections::{HashMap, HashSet};
@@ -88,7 +89,7 @@ fn closing_fence(line: &str, marker: u8, opening_length: usize) -> bool {
 }
 
 pub(super) struct TranscriptRenderContext<'a> {
-    pub(super) theme: &'a Theme,
+    pub(super) cx: &'a gpui::App,
     pub(super) weak: &'a gpui::WeakEntity<TranscriptView>,
     pub(super) copied_target: Option<TranscriptCopyTarget>,
     pub(super) code_scroll_controls: &'a HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>,
@@ -122,8 +123,8 @@ pub(super) fn render_message_content(
                     message_content.child(div().w_full().child(crate::components::markdown_text(
                         format!("transcript-markdown-{key_suffix}-{text_index}"),
                         text,
-                        context.theme,
                         false,
+                        context.cx,
                     )));
                 text_index += 1;
             }
@@ -133,9 +134,9 @@ pub(super) fn render_message_content(
                         .w_full()
                         .text_size(px(crate::theme::BODY_SIZE))
                         .text_color(if role == "Summary" {
-                            context.theme.text_muted
+                            context.cx.hull_theme().text_muted
                         } else {
-                            context.theme.text
+                            context.cx.hull_theme().text
                         })
                         .child(text),
                 );
@@ -170,13 +171,13 @@ fn render_code_block(
         code_copy_accessibility_label(role, code_index),
         code.clone(),
         copied,
-        context.theme,
         {
             let weak = context.weak.clone();
             move |_, cx| {
                 let _ = weak.update(cx, |this, cx| this.show_copied(target, cx));
             }
         },
+        context.cx,
     );
     let scroll = context.code_scroll_controls.get(&target);
     let code_view = render_code_viewport(key, code_index, role, code, scroll, context);
@@ -187,7 +188,7 @@ fn render_code_block(
         .flex_col()
         .gap(px(crate::theme::spacing::XS))
         .rounded(px(crate::theme::CONTROL_RADIUS))
-        .bg(context.theme.raised)
+        .bg(context.cx.hull_theme().raised)
         .px(px(crate::theme::spacing::MD))
         .py(px(crate::theme::spacing::SM))
         .child(
@@ -200,7 +201,7 @@ fn render_code_block(
                     div()
                         .text_size(px(crate::theme::META_SIZE))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(context.theme.text_muted)
+                        .text_color(context.cx.hull_theme().text_muted)
                         .child("Code"),
                 )
                 .child(copy_action),
@@ -229,13 +230,13 @@ fn render_code_viewport(
         .whitespace_nowrap()
         .text_size(px(crate::theme::BODY_SIZE))
         .font_family("monospace")
-        .text_color(context.theme.text);
+        .text_color(context.cx.hull_theme().text);
     let viewport = if let Some(control) = control {
         let focus = &control.focus;
         let border_color = if focus.is_focused(context.window) {
-            context.theme.focus
+            context.cx.hull_theme().focus
         } else {
-            context.theme.border
+            context.cx.hull_theme().border
         };
         let scroll_handle = control.scroll.clone();
         viewport
@@ -312,7 +313,8 @@ fn code_copy_accessibility_label(role: &str, code_index: usize) -> String {
     format!("Copy code block {} from {role}", code_index + 1)
 }
 
-pub(super) fn render_provisional(text: &str, theme: &Theme) -> gpui::Div {
+pub(super) fn render_provisional(text: &str, cx: &gpui::App) -> gpui::Div {
+    let theme = cx.hull_theme();
     div()
         .w_full()
         .flex()

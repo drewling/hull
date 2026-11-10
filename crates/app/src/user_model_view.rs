@@ -29,7 +29,6 @@ struct EvidenceRenderContext<'a> {
     row_id: &'a BeliefRowId,
     dimension: hull_core::ModelDimension,
     index: usize,
-    theme: &'a crate::theme::Theme,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

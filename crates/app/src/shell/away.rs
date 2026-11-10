@@ -11,9 +11,7 @@ use hull_runtime::DecisionReadContext;
 use crate::{
     away_footer::AwayFooterStatus,
     components::{empty_state, empty_state_note, error_state, loading_state, page_title},
-    theme::{
-        BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, INBOX_DECISION_ROW_HEIGHT, META_SIZE, Theme, spacing,
-    },
+    theme::{BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, INBOX_DECISION_ROW_HEIGHT, META_SIZE, spacing},
 };
 
 #[cfg(feature = "offscreen-capture")]

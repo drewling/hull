@@ -1,3 +1,4 @@
+use crate::theme::ActiveHullTheme as _;
 use gpui::{App, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::switch::Switch;
@@ -5,7 +6,7 @@ use gpui_component::{Disableable, Icon, Sizable};
 
 use crate::theme::{
     BODY_SIZE, ICON_SIZE, SEAT_ROW_HEIGHT, SIDEBAR_ROW_PAD_X as ROW_PAD_X,
-    SIDEBAR_STATUS_GAP as STATUS_GAP, SIDEBAR_STATUS_SLOT as STATUS_SLOT, Theme,
+    SIDEBAR_STATUS_GAP as STATUS_GAP, SIDEBAR_STATUS_SLOT as STATUS_SLOT,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -52,14 +53,15 @@ impl AwayFooterStatus {
 }
 
 pub(crate) fn render(
-    theme: &Theme,
     status: AwayFooterStatus,
     layout: AwayFooterLayout,
     busy: bool,
     briefing: AwayBriefingState,
     on_change: impl Fn(&bool, &mut Window, &mut App) + 'static,
     on_open: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &gpui::App,
 ) -> impl IntoElement {
+    let theme = cx.hull_theme();
     let checked = matches!(status, AwayFooterStatus::Away);
     let disabled = busy || !matches!(status, AwayFooterStatus::Present | AwayFooterStatus::Away);
     let label = status.accessible_label();
@@ -146,7 +148,7 @@ pub(crate) fn render(
                 .justify_center()
                 .child(icon),
         )
-        .child(away_label(theme, checked))
+        .child(away_label(checked, cx))
         .when(briefing != AwayBriefingState::Hidden, |row| {
             let on_open = on_open.clone();
             row.child(
@@ -172,7 +174,8 @@ fn away_icon(layout: AwayFooterLayout) -> Icon {
         }))
 }
 
-fn away_label(theme: &Theme, checked: bool) -> impl IntoElement {
+fn away_label(checked: bool, cx: &gpui::App) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     div()
         .flex_1()
         .when(checked, |label| label.text_color(theme.accent))

@@ -15,7 +15,7 @@ use crate::{
         ComposerFocusMode, ComposerPill, ComposerPillFocusHandles, ComposerPillHandlers,
         ComposerPillProps, ModelChipState,
     },
-    theme::{COMPOSER_MAX_WIDTH, TITLE_SIZE, Theme},
+    theme::{ActiveHullTheme as _, COMPOSER_MAX_WIDTH, TITLE_SIZE},
     voice_controls::{RecordingCancelVisibility, VoiceControlState},
 };
 
@@ -115,11 +115,8 @@ impl NewWorkRecordingFixture {
 
 #[cfg(feature = "offscreen-capture")]
 impl Render for NewWorkRecordingFixture {
-    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = Theme::for_appearance(
-            crate::theme::effective_appearance(window.appearance()),
-            false,
-        );
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.hull_theme();
         let focus = self.focus_handles.project.clone();
         let pill = ComposerPill::new(ComposerPillProps {
             id_prefix: "new-work-recording-capture".to_owned(),
@@ -155,7 +152,6 @@ impl Render for NewWorkRecordingFixture {
             editor_disabled: false,
             progress: None,
             sending: false,
-            theme,
             schedule_focus: focus.clone(),
             routine_focus: focus,
             focus_handles: self.focus_handles.clone(),

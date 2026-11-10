@@ -1,6 +1,7 @@
 use super::ProjectLoadError::{Runtime, TaskFailed};
 use super::*;
 use crate::components::{page_title, section_heading};
+use crate::theme::ActiveHullTheme as _;
 use gpui_component::FocusableExt;
 
 pub(super) struct ProjectHomeViewInput<'a> {
@@ -11,12 +12,12 @@ pub(super) struct ProjectHomeViewInput<'a> {
 
 pub(super) fn project_home_view(
     input: &ProjectHomeViewInput<'_>,
-    theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
     project_home_title_focus: &gpui::FocusHandle,
     window: &mut Window,
     cx: &mut Context<AppShell>,
 ) -> gpui::AnyElement {
+    let theme = cx.hull_theme();
     let ProjectHomeViewInput {
         model,
         fallback_project_name,
@@ -42,22 +43,22 @@ pub(super) fn project_home_view(
             project_name,
             project_id,
             model,
-            theme,
             shell,
             new_work_shortcut,
             project_home_title_focus,
+            cx,
         ));
     if let Some(model) = model {
-        content = content.child(project_home_sections(model, theme, shell, window, cx));
+        content = content.child(project_home_sections(model, shell, window, cx));
     } else {
         content = content
             .child(super::widgets::loading_section_placeholder(
                 "Active work",
-                theme,
                 3,
                 None,
+                cx,
             ))
-            .child(project_home_needs_you_loading_section(theme));
+            .child(project_home_needs_you_loading_section(cx));
     }
     div()
         .id("project-home-scroll")
@@ -81,9 +82,10 @@ pub(super) fn project_home_view(
 pub(super) fn project_scope_view(
     model: Option<&ProjectHomeModel>,
     scope: hull_core::Scope,
-    theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
+    cx: &gpui::App,
 ) -> gpui::AnyElement {
+    let theme = cx.hull_theme();
     let resolved = model
         .filter(|model| model.project == scope.project())
         .and_then(|model| match &model.mission_tree {
@@ -133,9 +135,9 @@ pub(super) fn project_scope_view(
                 .child(format!("{needs_you_count} waiting on you")),
         );
         if scope.slice().is_none() {
-            content = content.child(mission_usage_header(model, scope, theme, shell));
+            content = content.child(mission_usage_header(model, scope, shell, cx));
             if let Some(slices) =
-                super::project_scope_slices::project_scope_slices(model, scope, theme, shell)
+                super::project_scope_slices::project_scope_slices(model, scope, shell, cx)
             {
                 content = content.child(slices);
             }
@@ -154,7 +156,7 @@ pub(super) fn project_scope_view(
                 .child(unresolved_message),
         );
         if scope.slice().is_none() {
-            content.child(mission_usage_header(model, scope, theme, shell))
+            content.child(mission_usage_header(model, scope, shell, cx))
         } else {
             content
         }
@@ -181,9 +183,10 @@ pub(super) fn project_scope_view(
 fn mission_usage_header(
     model: Option<&ProjectHomeModel>,
     scope: hull_core::Scope,
-    theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
+    cx: &gpui::App,
 ) -> gpui::AnyElement {
+    let theme = cx.hull_theme();
     let usage = model
         .filter(|model| {
             model.project == scope.project() && model.mission_usage_mission == scope.mission()
@@ -232,9 +235,10 @@ fn mission_usage_header(
 
 fn project_home_metadata(
     model: Option<&ProjectHomeModel>,
-    theme: &Theme,
     root_recovery_visible: bool,
-) -> impl IntoElement {
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     let mut properties = h_flex()
         .gap(px(spacing::MD))
         .flex_wrap()
@@ -288,8 +292,7 @@ fn project_home_metadata(
                 let seat_suffix = if seat_count == 1 { "" } else { "s" };
                 properties = properties.child(format!("{seat_count} seat{seat_suffix}"));
                 if let Some((working, idle, unknown)) = project_seat_state_counts(model, seats) {
-                    properties =
-                        properties.child(seat_state_summary(working, idle, unknown, theme));
+                    properties = properties.child(seat_state_summary(working, idle, unknown, cx));
                 } else {
                     live_status_note = Some("Live status is unconfirmed.".to_owned());
                 }
@@ -340,15 +343,15 @@ fn project_home_header(
     project_name: &str,
     project_id: Option<ProjectId>,
     model: Option<&ProjectHomeModel>,
-    theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
     new_work_shortcut: Option<String>,
     project_home_title_focus: &gpui::FocusHandle,
-) -> impl IntoElement {
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
     let root_recovery = model.and_then(|model| {
-        super::project_root_recovery::project_root_recovery_notice(model, theme, shell)
+        super::project_root_recovery::project_root_recovery_notice(model, shell, cx)
     });
-    let metadata = project_home_metadata(model, theme, root_recovery.is_some());
+    let metadata = project_home_metadata(model, root_recovery.is_some(), cx);
     let weak = shell.clone();
     div()
         .flex()
@@ -449,8 +452,9 @@ fn seat_state_summary(
     working: usize,
     idle: usize,
     unknown: usize,
-    theme: &Theme,
-) -> impl IntoElement {
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     h_flex()
         .gap(px(spacing::XXXS))
         .items_center()
@@ -466,7 +470,7 @@ fn seat_state_summary(
                     } else {
                         AppSeatStatus::Running
                     },
-                    theme,
+                    cx,
                 ))
                 .child(format!("{working} working")),
         )
@@ -475,7 +479,7 @@ fn seat_state_summary(
             h_flex()
                 .gap(px(spacing::ICON_GAP))
                 .items_center()
-                .child(status_dot(AppSeatStatus::Idle, theme))
+                .child(status_dot(AppSeatStatus::Idle, cx))
                 .child(format!("{idle} idle")),
         )
         .when(unknown > 0, |summary| {
@@ -527,11 +531,11 @@ fn needs_you_toggle_label(
 )]
 fn project_home_sections(
     model: &ProjectHomeModel,
-    theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
     window: &mut Window,
     cx: &mut Context<AppShell>,
 ) -> impl IntoElement {
+    let theme = cx.hull_theme();
     #[cfg(feature = "offscreen-capture")]
     if let Some(state) = project_home_capture_state() {
         let mut sections = div()
@@ -542,11 +546,11 @@ fn project_home_sections(
         match state {
             ProjectHomeCaptureState::Loading => {
                 sections = sections
-                    .child(project_home_loading_section("Active work", theme, 3))
-                    .child(project_home_needs_you_loading_section(theme));
+                    .child(project_home_loading_section("Active work", 3, cx))
+                    .child(project_home_needs_you_loading_section(cx));
             }
             ProjectHomeCaptureState::Error => {
-                sections = sections.child(project_home_error_section("Active work", theme, shell));
+                sections = sections.child(project_home_error_section("Active work", shell, cx));
             }
         }
         return sections;
@@ -557,12 +561,11 @@ fn project_home_sections(
         .flex_col()
         .w_full()
         .gap(px(PROJECT_HOME_SECTION_GAP));
-    if let Some(recovery) = super::project_lead_recovery::project_lead_recovery(model, theme, shell)
-    {
+    if let Some(recovery) = super::project_lead_recovery::project_lead_recovery(model, shell, cx) {
         sections = sections.child(recovery);
     }
     sections = sections
-        .child(super::project_active_work_rendering::project_home_active_work(model, theme, shell));
+        .child(super::project_active_work_rendering::project_home_active_work(model, shell, cx));
     let needs_you = match &model.needs_you {
         ProjectHomeSection::Ready(needs_you) => Some(needs_you),
         _ => None,
@@ -602,8 +605,8 @@ fn project_home_sections(
                 );
             sections = sections.child(project_home_section(
                 "Needs you",
-                project_home_raised_group(empty, theme),
-                theme,
+                project_home_raised_group(empty, cx),
+                cx,
             ));
         } else if !visible_rows.is_empty() {
             let mut rows = div().flex().flex_col().w_full();
@@ -647,7 +650,7 @@ fn project_home_sections(
                         })
                         .when(focus_handle.contains_focused(window, cx), |mut this| {
                             let style = std::mem::take(this.style());
-                            *this.style() = crate::theme::inset_focus_ring(theme)(style);
+                            *this.style() = crate::theme::inset_focus_ring(cx)(style);
                             this
                         })
                         .child(
@@ -780,18 +783,18 @@ fn project_home_sections(
                 .flex_col()
                 .w_full()
                 .gap(px(spacing::XS))
-                .child(section_heading(heading, trailing, theme))
-                .child(project_home_raised_group(rows, theme));
+                .child(section_heading(heading, trailing, cx))
+                .child(project_home_raised_group(rows, cx));
             sections = sections.child(section);
         }
     }
     match &model.needs_you {
         ProjectHomeSection::Ready(_) => {}
         ProjectHomeSection::Loading => {
-            sections = sections.child(project_home_needs_you_loading_section(theme));
+            sections = sections.child(project_home_needs_you_loading_section(cx));
         }
         ProjectHomeSection::Failed(_) => {
-            sections = sections.child(project_home_error_section("Needs you", theme, shell));
+            sections = sections.child(project_home_error_section("Needs you", shell, cx));
         }
     }
 
@@ -823,21 +826,22 @@ fn project_home_capture_state() -> Option<ProjectHomeCaptureState> {
 pub(super) fn project_home_section(
     title: impl Into<gpui::SharedString> + 'static,
     content: impl IntoElement,
-    theme: &Theme,
+    cx: &gpui::App,
 ) -> impl IntoElement {
     div()
         .flex()
         .flex_col()
         .w_full()
         .gap(px(spacing::XS))
-        .child(section_heading(title.into(), None, theme))
+        .child(section_heading(title.into(), None, cx))
         .child(content)
 }
 
 pub(super) fn project_home_raised_group(
     content: impl IntoElement,
-    theme: &Theme,
+    cx: &gpui::App,
 ) -> impl IntoElement {
+    let theme = cx.hull_theme();
     div()
         .w_full()
         .flex()
@@ -852,26 +856,27 @@ pub(super) fn project_home_raised_group(
 
 pub(super) fn project_home_loading_section(
     title: &'static str,
-    theme: &Theme,
     row_count: usize,
-) -> impl IntoElement {
-    super::widgets::loading_section_placeholder(title, theme, row_count, None)
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
+    super::widgets::loading_section_placeholder(title, row_count, None, cx)
 }
 
-fn project_home_needs_you_loading_section(theme: &Theme) -> impl IntoElement {
+fn project_home_needs_you_loading_section(cx: &gpui::App) -> impl IntoElement + use<> {
     super::widgets::loading_section_placeholder(
         "Needs you",
-        theme,
         NEEDS_YOU_PREVIEW_COUNT,
         Some(PROJECT_HOME_DECISION_ROW_HEIGHT),
+        cx,
     )
 }
 
 pub(super) fn project_home_error_section(
     title: &'static str,
-    theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
+    cx: &gpui::App,
 ) -> impl IntoElement {
+    let theme = cx.hull_theme();
     let weak = shell.clone();
     project_home_section(
         title,
@@ -895,9 +900,9 @@ pub(super) fn project_home_error_section(
                             let _ = weak.update(cx, AppShell::request_project_home_load);
                         }),
                 ),
-            theme,
+            cx,
         ),
-        theme,
+        cx,
     )
 }
 

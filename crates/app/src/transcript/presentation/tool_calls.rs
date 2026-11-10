@@ -1,10 +1,11 @@
 use super::{
     Button, ButtonVariants, CompactionDivider, ContentBlock, MAX_HOOK_TOOL_RESULT_CHARS,
-    MAX_TOOL_CARD_PATH_CHARS, MAX_TOOL_CARD_PREVIEW_CHARS, Message, Selectable, Theme,
+    MAX_TOOL_CARD_PATH_CHARS, MAX_TOOL_CARD_PREVIEW_CHARS, Message, Selectable,
     ToolFileCardDetails, ToolResult, TranscriptMessageKey, TranscriptRenderContext, append_content,
     bounded_text, div, inbox_question_result_for_tool_result, px, redact_embedded_urls,
     render_plain_message_row, research_result_from_content, visible_tool_error,
 };
+use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::*;
 use gpui_component::scroll::ScrollableElement;
 
@@ -48,7 +49,7 @@ fn render_tool_call_card(
     message_key: TranscriptMessageKey,
     render_context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
-    let theme = render_context.theme;
+    let cx = render_context.cx;
     let call_key = (message_key, call.id());
     let expanded = render_context.expanded_tool_calls.contains(&call_key);
     let result = render_context
@@ -61,7 +62,7 @@ fn render_tool_call_card(
     }
     let (tool_name, host_name) = tool_call_card_name(call.name(), result);
     let file_details = tool_file_card_details(call, result);
-    let (status, status_color) = tool_call_status(result, theme);
+    let (status, status_color) = tool_call_status(result, cx);
     let id = format!(
         "transcript-tool-call-{}-{}",
         message_key.suffix(),
@@ -111,7 +112,7 @@ fn render_tool_call_card(
                             file_details
                                 .as_ref()
                                 .and_then(|details| details.preview.as_deref()),
-                            theme,
+                            cx,
                         ))
                         .child(
                             div()
@@ -143,14 +144,15 @@ fn render_tool_call_card(
                     .flex_col()
                     .pl(px(crate::theme::spacing::LG))
                     .pb(px(crate::theme::spacing::SM))
-                    .child(render_tool_detail_section("Result", &details, theme)),
+                    .child(render_tool_detail_section("Result", &details, cx)),
             );
         }
     }
     card
 }
 
-fn render_tool_card_title(name: &str, preview: Option<&str>, theme: &Theme) -> gpui::Div {
+fn render_tool_card_title(name: &str, preview: Option<&str>, cx: &gpui::App) -> gpui::Div {
+    let theme = cx.hull_theme();
     let title = div()
         .min_w_0()
         .flex_1()
@@ -177,7 +179,8 @@ fn render_tool_card_title(name: &str, preview: Option<&str>, theme: &Theme) -> g
     }
 }
 
-fn tool_call_status(result: Option<&ToolResult>, theme: &Theme) -> (&'static str, gpui::Rgba) {
+fn tool_call_status(result: Option<&ToolResult>, cx: &gpui::App) -> (&'static str, gpui::Rgba) {
+    let theme = cx.hull_theme();
     match result.map(ToolResult::outcome) {
         Some(hull_core::ToolOutcome::Success { .. }) => ("Done", theme.status_running),
         Some(hull_core::ToolOutcome::Error { code, .. }) if code == "tool_unavailable" => {
@@ -191,7 +194,8 @@ fn tool_call_status(result: Option<&ToolResult>, theme: &Theme) -> (&'static str
     }
 }
 
-fn render_tool_detail_section(label: &str, text: &str, theme: &Theme) -> gpui::Div {
+fn render_tool_detail_section(label: &str, text: &str, cx: &gpui::App) -> gpui::Div {
+    let theme = cx.hull_theme();
     let content = div()
         .w_full()
         .max_h(px(crate::theme::META_SIZE * 14.0))
@@ -487,19 +491,25 @@ pub(in crate::transcript) fn tool_name_display(name: &str) -> (String, Option<St
 mod denial_status_tests {
     use super::*;
 
-    #[test]
-    fn denied_tool_card_displays_denied_label_and_waiting_color() {
-        let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
-        let result = ToolResult::new(
-            hull_core::ToolCallId::new(),
-            None,
-            hull_core::ToolOutcome::Denied {
-                reason: "A project rule stopped this.".to_owned(),
-            },
-        );
+    #[gpui::test]
+    fn denied_tool_card_displays_denied_label_and_waiting_color(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(crate::theme::Theme::for_appearance(
+                gpui::WindowAppearance::Light,
+                false,
+            ));
+            let theme = cx.hull_theme();
+            let result = ToolResult::new(
+                hull_core::ToolCallId::new(),
+                None,
+                hull_core::ToolOutcome::Denied {
+                    reason: "A project rule stopped this.".to_owned(),
+                },
+            );
 
-        let (status, color) = tool_call_status(Some(&result), &theme);
-        assert_eq!(status, "Denied");
-        assert_eq!(color, theme.status_waiting);
+            let (status, color) = tool_call_status(Some(&result), cx);
+            assert_eq!(status, "Denied");
+            assert_eq!(color, theme.status_waiting);
+        });
     }
 }

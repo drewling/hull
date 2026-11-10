@@ -1,3 +1,4 @@
+use crate::theme::ActiveHullTheme as _;
 use gpui::{
     ElementId, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
     div, px,
@@ -6,15 +7,16 @@ use gpui_component::tooltip::Tooltip;
 
 use crate::{
     fixtures::AppSeatStatus,
-    theme::{CHIP_HEIGHT, META_SIZE, STATUS_DOT_SIZE, Theme, spacing},
+    theme::{CHIP_HEIGHT, META_SIZE, STATUS_DOT_SIZE, spacing},
 };
 
 /// Compact, non-interactive seat status for project and seat overview rows.
 pub(crate) fn status_chip(
     status: AppSeatStatus,
     id: impl Into<ElementId>,
-    theme: &Theme,
+    cx: &gpui::App,
 ) -> impl IntoElement {
+    let theme = cx.hull_theme();
     let description = match status {
         AppSeatStatus::Running => "Seat is working.",
         AppSeatStatus::Waiting => "Seat is waiting.",

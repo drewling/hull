@@ -1,6 +1,7 @@
 use super::sidebar_rendering::project_list_rows;
 use super::*;
 use crate::components::{empty_state_note, page_title, section_heading};
+use crate::theme::ActiveHullTheme as _;
 use gpui::StatefulInteractiveElement;
 
 mod sidebar;
@@ -18,7 +19,8 @@ pub(super) fn titlebar_leading_inset(pane_start: f32, fullscreen: bool) -> f32 {
     }
 }
 
-pub(super) fn new_work_started_notice(notice: &str, theme: &Theme) -> impl IntoElement {
+pub(super) fn new_work_started_notice(notice: &str, cx: &gpui::App) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     div()
         .absolute()
         .bottom(px(20.0))
@@ -53,11 +55,11 @@ pub(super) fn sidebar_overlay(
     project_menu: Option<ProjectId>,
     project_notice: Option<&str>,
     inbox_count: crate::decisions::InboxCountState,
-    theme: &Theme,
     selection: &SidebarSelection,
     shell: &gpui::WeakEntity<AppShell>,
     switcher: AnyElement,
 ) -> impl IntoElement {
+    let theme = cx.hull_theme();
     let focused_handle = selection
         .overlay_focus
         .as_ref()
@@ -87,7 +89,6 @@ pub(super) fn sidebar_overlay(
         project_menu,
         project_notice,
         inbox_count,
-        theme,
         &overlay_selection,
         shell.clone(),
         switcher,
@@ -126,7 +127,8 @@ pub(super) fn sidebar_overlay(
     overlay.child(sidebar)
 }
 
-pub(super) fn palette_footer(palette: &PaletteState, theme: &Theme) -> impl IntoElement {
+pub(super) fn palette_footer(palette: &PaletteState, cx: &gpui::App) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     let enter_action = palette.selected_result().map(|result| {
         let status = if matches!(&result.id, PaletteResultId::PromptCommandDiagnostics) {
             if palette.diagnostics_expanded() {
@@ -188,7 +190,8 @@ pub(super) fn palette_footer(palette: &PaletteState, theme: &Theme) -> impl Into
         .child(count_label)
 }
 
-pub(super) fn palette_notice(notice: &str, theme: &Theme) -> impl IntoElement {
+pub(super) fn palette_notice(notice: &str, cx: &gpui::App) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     div()
         .w_full()
         .flex_shrink_0()
@@ -226,10 +229,10 @@ pub(super) fn consume_palette_enter_key_up(is_enter: bool, latched: &mut bool) -
 
 fn loading_main(
     snapshot: &AppSnapshot,
-    theme: &Theme,
     scroll_handle: &gpui::ScrollHandle,
     cx: &mut Context<AppShell>,
 ) -> impl IntoElement {
+    let theme = cx.hull_theme();
     let weak = cx.entity().downgrade();
     let project_name = snapshot
         .project_name
@@ -297,12 +300,12 @@ fn loading_main(
                                     })),
                             ),
                     )
-                    .child(loading_section_placeholder("Active work", theme, 3, None))
+                    .child(loading_section_placeholder("Active work", 3, None, cx))
                     .child(loading_section_placeholder(
                         "Needs you",
-                        theme,
                         2,
                         Some(PROJECT_HOME_DECISION_ROW_HEIGHT),
+                        cx,
                     )),
             ),
         )
@@ -310,10 +313,11 @@ fn loading_main(
 
 pub(super) fn loading_section_placeholder(
     title: &'static str,
-    theme: &Theme,
     row_count: usize,
     fixed_row_height: Option<f32>,
-) -> impl IntoElement {
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     let mut list = div()
         .w_full()
         .flex()
@@ -369,7 +373,7 @@ pub(super) fn loading_section_placeholder(
                 .bg(theme.skeleton_fill())
                 .into_any_element(),
         ),
-        theme,
+        cx,
     );
     div()
         .flex()
@@ -382,18 +386,18 @@ pub(super) fn loading_section_placeholder(
 
 pub(super) fn main_region(
     snapshot: &AppSnapshot,
-    theme: &Theme,
     loading_scroll_handle: &gpui::ScrollHandle,
     project_notice: Option<&str>,
     cx: &mut Context<AppShell>,
 ) -> gpui::Div {
+    let theme = cx.hull_theme();
     let content = match snapshot.screen {
-        AppScreen::NoProject => no_project_empty_state(project_notice, theme, cx),
+        AppScreen::NoProject => no_project_empty_state(project_notice, cx),
         AppScreen::Loading => {
             div()
                 .flex_1()
                 .h_full()
-                .child(loading_main(snapshot, theme, loading_scroll_handle, cx))
+                .child(loading_main(snapshot, loading_scroll_handle, cx))
         }
         AppScreen::LoadError => div()
             .flex_1()
@@ -427,18 +431,18 @@ pub(super) fn main_region(
             )
             .child(div().flex().flex_row().gap(px(8.)).child(action_button(
                 "Retry",
-                theme,
                 cx.listener(|this, _, _, cx| this.request_project_load(cx)),
+                cx,
             ))),
         AppScreen::NoSeats => empty_state(
             "No seats yet",
             "Seats appear here after they join this project.",
-            theme,
+            cx,
         ),
         AppScreen::Populated => empty_state(
             "Select a seat",
             "Choose a seat from the sidebar to view its activity.",
-            theme,
+            cx,
         ),
     };
     div()
@@ -455,68 +459,67 @@ pub(super) const NO_PROJECT_OPEN_FOLDER_SCOPE_ID: &str = "no-project-open-folder
 
 pub(super) fn no_project_empty_state(
     project_notice: Option<&str>,
-    theme: &Theme,
     cx: &mut Context<AppShell>,
 ) -> gpui::Div {
-    empty_state(
-        "No project open",
-        "Choose a folder to add a project.",
-        theme,
-    )
-    .child(
-        div()
-            .id(NO_PROJECT_OPEN_FOLDER_SCOPE_ID)
-            .flex()
-            .justify_center()
-            .child(
-                Button::new(NO_PROJECT_OPEN_FOLDER_BUTTON_ID)
-                    .label("Open folder")
-                    .when_some(Keystroke::parse("secondary-o").ok(), |button, shortcut| {
-                        button.child(Kbd::new(shortcut))
-                    })
-                    .primary()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.create_project_from_picker(cx);
-                    }))
-                    .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                        if !event.is_held
-                            && matches!(event.keystroke.key.as_str(), "enter" | "space")
-                        {
-                            window.prevent_default();
-                            cx.stop_propagation();
-                            this.create_project_from_picker(cx);
-                        }
-                    })),
-            ),
-    )
-    .when_some(project_notice, |state, notice| {
-        state.child(
+    let theme = cx.hull_theme();
+    empty_state("No project open", "Choose a folder to add a project.", cx)
+        .child(
             div()
-                .text_size(px(META_SIZE))
-                .text_color(theme.status_error)
-                .child(notice.to_owned()),
+                .id(NO_PROJECT_OPEN_FOLDER_SCOPE_ID)
+                .flex()
+                .justify_center()
+                .child(
+                    Button::new(NO_PROJECT_OPEN_FOLDER_BUTTON_ID)
+                        .label("Open folder")
+                        .when_some(Keystroke::parse("secondary-o").ok(), |button, shortcut| {
+                            button.child(Kbd::new(shortcut))
+                        })
+                        .primary()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.create_project_from_picker(cx);
+                        }))
+                        .on_key_down(cx.listener(
+                            |this, event: &gpui::KeyDownEvent, window, cx| {
+                                if !event.is_held
+                                    && matches!(event.keystroke.key.as_str(), "enter" | "space")
+                                {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                    this.create_project_from_picker(cx);
+                                }
+                            },
+                        )),
+                ),
         )
-    })
-    .child({
-        let settings = cx.entity().downgrade();
-        Button::new("no-project-provider-settings")
-            .label("Sign in to a provider")
-            .ghost()
-            .text_color(theme.accent)
-            .on_click(move |_, window, cx| {
-                let _ = settings.update(cx, |shell, cx| {
-                    shell.open_settings_from_interaction(window, cx);
-                });
-            })
-    })
+        .when_some(project_notice, |state, notice| {
+            state.child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.status_error)
+                    .child(notice.to_owned()),
+            )
+        })
+        .child({
+            let settings = cx.entity().downgrade();
+            Button::new("no-project-provider-settings")
+                .label("Sign in to a provider")
+                .ghost()
+                .text_color(theme.accent)
+                .on_click(move |_, window, cx| {
+                    let _ = settings.update(cx, |shell, cx| {
+                        shell.open_settings_from_interaction(window, cx);
+                    });
+                })
+        })
 }
 
 pub(super) fn detail_header(
     seat: &AppSeat,
     layout: DetailLayout,
-    theme: &Theme,
     fullscreen: bool,
-) -> impl IntoElement {
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     let pod = seat.pod.as_deref().unwrap_or("Ungrouped");
     let name = truncate_seat_name(&seat.name, layout.name_limit);
     let pane_start = if layout.rail_mode {
@@ -582,7 +585,8 @@ pub(super) fn detail_header(
         )
 }
 
-pub(super) fn status_dot(status: AppSeatStatus, theme: &Theme) -> impl IntoElement {
+pub(super) fn status_dot(status: AppSeatStatus, cx: &gpui::App) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     div()
         .size(px(crate::theme::STATUS_DOT_SIZE))
         .flex_shrink_0()
@@ -590,7 +594,8 @@ pub(super) fn status_dot(status: AppSeatStatus, theme: &Theme) -> impl IntoEleme
         .bg(theme.status_mark_color(status, theme.increase_contrast))
 }
 
-pub(super) fn empty_state(title: &'static str, body: &'static str, theme: &Theme) -> gpui::Div {
+pub(super) fn empty_state(title: &'static str, body: &'static str, cx: &gpui::App) -> gpui::Div {
+    let theme = cx.hull_theme();
     div()
         .flex_1()
         .w_full()
@@ -615,9 +620,10 @@ pub(super) fn empty_state(title: &'static str, body: &'static str, theme: &Theme
 
 pub(super) fn action_button(
     label: &'static str,
-    theme: &Theme,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    cx: &gpui::App,
 ) -> impl IntoElement {
+    let theme = cx.hull_theme();
     div()
         .id(label)
         .focusable()
