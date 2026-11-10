@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-autotests = false
 
 [dependencies]
 chrono = { workspace = true }
@@ -20,30 +19,6 @@ tracing = { workspace = true }
 
 [dev-dependencies]
 rusqlite = { workspace = true, features = ["hooks"] }
-
-[[test]]
-name = "store_acceptance"
-path = "tests/store_acceptance.rs"
-
-[[test]]
-name = "coordinator"
-path = "tests/coordinator.rs"
-
-[[test]]
-name = "project_active_work"
-path = "tests/project_active_work.rs"
-
-[[test]]
-name = "project_mutation"
-path = "tests/project_mutation.rs"
-
-[[test]]
-name = "seat_start"
-path = "tests/seat_start.rs"
-
-[[test]]
-name = "project_roster"
-path = "tests/project_roster.rs"
 
 [lints]
 workspace = true

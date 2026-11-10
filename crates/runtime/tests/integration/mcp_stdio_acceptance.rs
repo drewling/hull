@@ -1,4 +1,3 @@
-#[path = "mcp_stdio_acceptance/interrupted.rs"]
 mod interrupted;
 
 use hull_core::{

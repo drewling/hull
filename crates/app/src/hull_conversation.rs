@@ -31,8 +31,7 @@ use hull_runtime::{
 use tokio_util::sync::CancellationToken;
 
 use crate::composer_pill::{
-    ComposerFocusMode, ComposerPill, ComposerPillFocusHandles, ComposerPillHandlers,
-    ComposerPillProps, ComposerRecoveryAction, ComposerRecoveryNotice, ModelChipState,
+    Composer, ComposerConfig, ComposerEvent, ComposerFocusMode, ComposerRecoveryNotice,
 };
 use crate::runtime_data::RuntimeHostData;
 use crate::runtime_data::RuntimeProjectData;
@@ -125,13 +124,13 @@ enum CommandSuggestionState {
 pub(crate) struct HullConversationView {
     controller: HullConversationController,
     editor: Entity<TextareaState>,
-    composer_focus_handles: ComposerPillFocusHandles,
+    composer: Entity<Composer>,
+    _composer_subscription: Subscription,
     _editor_subscription: Subscription,
     find_input: Entity<InputState>,
     _find_input_subscription: Subscription,
     find_state: ChatFindState,
     provider_notice: Option<ComposerRecoveryNotice>,
-    provider_notice_action_focus: FocusHandle,
     command_source: Option<RuntimeProjectData>,
     command_suggestion_state: CommandSuggestionState,
     command_discovery_generation: u64,
@@ -173,28 +172,50 @@ pub(crate) struct HullConversationView {
 }
 
 impl HullConversationView {
+    fn new_composer(editor: Entity<TextareaState>, cx: &mut Context<Self>) -> Entity<Composer> {
+        cx.new(|cx| {
+            Composer::new(
+                ComposerConfig {
+                    id_prefix: "hull-chat",
+                    title: None,
+                    show_examples: false,
+                    input_size: crate::theme::COMPOSER_INPUT_SIZE,
+                    send_label: "Send message",
+                    empty_send_label: "Send message unavailable: Write a message",
+                    max_width: CHAT_COLUMN_MAX_WIDTH,
+                    show_routine: false,
+                    show_schedule: false,
+                    retry_button: false,
+                    show_model_chip: false,
+                    provider_sign_in: false,
+                    reserve_model_status_line: false,
+                    focus_mode: ComposerFocusMode::Inline,
+                },
+                editor,
+                cx,
+            )
+        })
+    }
+
     pub(crate) fn new(
         controller: HullConversationController,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let editor = cx.new(|cx| TextareaState::new(window, cx).placeholder("Message Hull"));
-        let editor_focus = editor.read(cx).focus_handle(cx);
-        let composer_focus_handles = ComposerPillFocusHandles {
-            close: editor_focus.clone(),
-            project: cx.focus_handle(),
-            seat: cx.focus_handle(),
-            model: cx.focus_handle(),
-            provider_settings: cx.focus_handle(),
-            model_chip_state: std::rc::Rc::new(std::cell::Cell::new(ModelChipState::Quiet)),
-            voice: cx.focus_handle(),
-            voice_cancel: cx.focus_handle(),
-            voice_stop: cx.focus_handle(),
-            voice_discard: cx.focus_handle(),
-            send: cx.focus_handle(),
-            examples: Vec::new(),
-            recovery_actions: Vec::new(),
-        };
+        let composer = Self::new_composer(editor.clone(), cx);
+        let composer_subscription = cx.subscribe_in(
+            &composer,
+            window,
+            |this, _, event, window, cx| match event {
+                ComposerEvent::Send => this.submit(cx),
+                ComposerEvent::Stop => this.stop(cx),
+                ComposerEvent::RecoveryAction(_) => {
+                    window.dispatch_action(Box::new(crate::keymap::OpenSettings), cx);
+                }
+                _ => {}
+            },
+        );
         let find_input = cx.new(|cx| InputState::new(window, cx).placeholder("Find in chat"));
         let focus = cx.focus_handle().tab_stop(true);
         let editor_subscription = cx.subscribe(&editor, move |this, _, event, cx| match event {
@@ -225,13 +246,13 @@ impl HullConversationView {
         let mut view = Self {
             controller,
             editor,
-            composer_focus_handles,
+            composer,
+            _composer_subscription: composer_subscription,
             _editor_subscription: editor_subscription,
             find_input,
             _find_input_subscription: find_input_subscription,
             find_state: ChatFindState::Closed,
             provider_notice: None,
-            provider_notice_action_focus: cx.focus_handle().tab_stop(true),
             command_source: None,
             command_suggestion_state: CommandSuggestionState::Idle,
             command_discovery_generation: 0,
@@ -411,16 +432,10 @@ impl HullConversationView {
             return;
         };
 
-        let listener = std::rc::Rc::new(cx.listener(|_, _, window, cx| {
-            window.dispatch_action(Box::new(crate::keymap::OpenSettings), cx);
-        }));
         self.provider_notice = Some(ComposerRecoveryNotice {
             message,
             action_label: action_label.clone(),
-            actions: vec![ComposerRecoveryAction {
-                label: action_label,
-                listener,
-            }],
+            actions: vec![action_label],
             busy: false,
         });
         cx.notify();
