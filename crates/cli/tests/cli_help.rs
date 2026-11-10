@@ -1,7 +1,8 @@
 //! Real binary help coverage: no provider bootstrap or work admission.
 
+use hull_cli as cli;
 use hull_core::{CommandId, ProjectId, SeatId};
-use hull_runtime::{RuntimeCommand, ShutdownMode, cli};
+use hull_runtime::{RuntimeCommand, ShutdownMode};
 use serde_json::Value;
 use std::{
     fs,

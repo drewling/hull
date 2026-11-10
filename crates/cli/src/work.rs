@@ -1,16 +1,15 @@
 use super::{CliError, ROSTER_LIMIT, parse_id};
-use crate::{Runtime, RuntimeCommand};
 use hull_core::{
     Actor, AttemptId, ContentBlock, Message, MessageId, ProjectId, QueueItemId, Role, RunId,
     RunState, Scope, SeatId, SeatViewSnapshot, SourceRevision, TaskId, ViewAvailability,
 };
-use hull_providers::ProviderEffort;
-use hull_store::{CreateWorkInput, QueueItemState};
+use hull_runtime::ProviderEffort;
+use hull_runtime::{CreateWorkInput, QueueItemState};
+use hull_runtime::{Runtime, RuntimeCommand};
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::Path};
 
 #[cfg(test)]
-#[path = "work_route_tests.rs"]
 mod tests;
 
 pub(super) async fn work_create(
@@ -30,13 +29,13 @@ pub(super) async fn work_create(
     let data_dir = artifact_root
         .parent()
         .ok_or_else(|| CliError("artifact directory has no data directory".into()))?;
-    let start_route = configured_work_route(runtime, data_dir).await?;
+    let start_route = configured_work_route(data_dir).await?;
     let requested_seat = seat
         .map(|seat| parse_id::<SeatId>(seat, "seat"))
         .transpose()?;
     let seat = if start_route.is_some() {
         runtime
-            .ensure_native_seat_for_start(crate::EnsureNativeSeatForStart {
+            .ensure_native_seat_for_start(hull_runtime::EnsureNativeSeatForStart {
                 request_id: hull_core::CommandId::new(),
                 project,
                 candidate_seat: requested_seat.unwrap_or_else(SeatId::new),
@@ -148,7 +147,7 @@ pub(super) async fn work_status(
     let task = parse_id::<TaskId>(task, "task")?;
     let work = match runtime.work_snapshot(project, task, 500).await {
         Ok(work) => work,
-        Err(crate::RuntimeError::Store(hull_store::StoreError::WorkNotFound)) => {
+        Err(hull_runtime::RuntimeError::Store(hull_runtime::StoreError::WorkNotFound)) => {
             return Err(CliError("work was not found in this project".into()));
         }
         Err(error) => return Err(error.into()),
@@ -160,7 +159,7 @@ pub(super) async fn work_status(
     let status = if let Some(pending) = work
         .obligations
         .iter()
-        .find(|item| item.state == hull_store::QueueItemState::Pending)
+        .find(|item| item.state == hull_runtime::QueueItemState::Pending)
     {
         if pending.blocked_reason.is_some() {
             "blocked"
@@ -169,10 +168,10 @@ pub(super) async fn work_status(
         }
     } else {
         task_status(work.obligations.iter().map(|item| match item.state {
-            hull_store::QueueItemState::Completed => "completed",
-            hull_store::QueueItemState::Cancelled => "cancelled",
-            hull_store::QueueItemState::HandedOff => "handed_off",
-            hull_store::QueueItemState::Pending => "pending",
+            hull_runtime::QueueItemState::Completed => "completed",
+            hull_runtime::QueueItemState::Cancelled => "cancelled",
+            hull_runtime::QueueItemState::HandedOff => "handed_off",
+            hull_runtime::QueueItemState::Pending => "pending",
         }))
     };
     Ok(json!({
@@ -369,7 +368,7 @@ async fn complete_created_work(
     Ok(work_obligations_status(&completed.obligations))
 }
 
-fn work_obligations_status(obligations: &[hull_store::WorkObligationRecord]) -> &'static str {
+fn work_obligations_status(obligations: &[hull_runtime::WorkObligationRecord]) -> &'static str {
     if obligations
         .iter()
         .any(|item| item.state == QueueItemState::Pending && item.blocked_reason.is_some())
@@ -385,21 +384,14 @@ fn work_obligations_status(obligations: &[hull_store::WorkObligationRecord]) -> 
 }
 
 struct CliWorkRoute {
-    route: hull_providers::RouteId,
+    route: hull_runtime::RouteId,
     source: SourceRevision,
     effort: Option<ProviderEffort>,
     max_output_tokens: Option<u32>,
 }
 
-async fn configured_work_route(
-    runtime: &Runtime,
-    data_dir: &Path,
-) -> Result<Option<CliWorkRoute>, CliError> {
-    let data_dir = data_dir.to_path_buf();
-    let config = runtime
-        .blocking_call(move || Ok(crate::load_host_provider_routes(&data_dir)))
-        .await?
-        .map_err(|error| CliError(format!("load host provider routes: {error}")))?;
+async fn configured_work_route(data_dir: &Path) -> Result<Option<CliWorkRoute>, CliError> {
+    let config = super::load_host_routes(data_dir).await?;
     let Some(route) = config.default_route else {
         return Ok(None);
     };
