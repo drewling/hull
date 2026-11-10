@@ -59,7 +59,7 @@ pub const PRESETS: &[Preset] = &[
     },
     Preset {
         name: "together",
-        base_url: "https://api.together.xyz/v1",
+        base_url: "https://api.together.ai/v1",
         key_env: Some("TOGETHER_API_KEY"),
     },
     Preset {
