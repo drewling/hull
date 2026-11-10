@@ -1,8 +1,8 @@
 use hull_core::{
     Actor, AggregateId, AttemptRouteSnapshot, ContentBlock, ContentHash, CostAmount, CurrencyCode,
-    DomainEvent, EffectId, EventCursor, EventEnvelope, EventId, Generation, McpCall, Message,
-    MessageId, ProjectId, ProjectRelativePath, ProviderCallId, QueueItemCloseReason, QueueItemId,
-    Role, RunContext, RunId, Scope, SeatId, SourceRevision, TaskId, TerminalReason, Timestamp,
+    DomainEvent, EffectId, EventCursor, EventEnvelope, EventId, McpCall, Message, MessageId,
+    ProjectId, ProjectRelativePath, ProviderCallId, QueueItemCloseReason, QueueItemId, Role,
+    RunContext, RunId, Scope, SeatId, SourceRevision, TaskId, TerminalReason, Timestamp,
     TokenUsage, ToolCall, ToolCallId, ToolOutcome, ToolResult, TranscriptRecord, UsageRecord,
     UsageRoute, UsageStatus,
 };
@@ -160,9 +160,7 @@ fn content_hash_computes_canonical_sha256_for_schema_bytes() {
 }
 
 #[test]
-fn counters_check_overflow_and_run_context_round_trips() {
-    assert!(Generation::new(0).is_err());
-    assert!(Generation::new(u64::MAX).unwrap().next().is_none());
+fn event_cursor_checks_overflow_and_run_context_round_trips() {
     assert!(EventCursor::new(u64::MAX).next().is_none());
 
     let scope = Scope::new(ProjectId::new(), None, None).unwrap();

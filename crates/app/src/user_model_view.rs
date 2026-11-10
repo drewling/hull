@@ -190,11 +190,6 @@ impl UserModelView {
         self.scope_focus.focus(window, cx);
     }
 
-    #[cfg(test)]
-    pub(crate) fn scope_focus_handle_for_test(&self) -> FocusHandle {
-        self.scope_focus.clone()
-    }
-
     fn reload(&mut self, cx: &mut Context<Self>) {
         let selection = ProjectSelection::new(self.data.project(), CommandId::new());
         self.selection = selection;
