@@ -109,9 +109,10 @@ impl Runtime {
         servers: Vec<McpServerRegistration>,
         hook_config_paths: Option<hooks::HookConfigPaths>,
     ) -> Result<Self, RuntimeError> {
-        let connected = connect_mcp_servers(servers)
-            .await
-            .map_err(|_| RuntimeError::McpSetup)?;
+        let connected = connect_mcp_servers(servers).await.map_err(|error| {
+            tracing::warn!(%error, "MCP setup failed");
+            RuntimeError::McpSetup
+        })?;
         let mut sessions = Vec::with_capacity(connected.len());
         for entry in connected {
             let project = entry.session.key().project();

@@ -71,6 +71,34 @@ async fn wait_for_file(path: &Path) {
     .expect("server process did not exit after session close");
 }
 
+async fn start_http_fixture(
+    environment: &[(&str, &std::ffi::OsStr)],
+) -> (tokio::process::Child, u16) {
+    use std::process::Stdio;
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    let mut command = tokio::process::Command::new("python3");
+    command.arg(fixture()).arg("http");
+    for (name, value) in environment {
+        command.env(name, value);
+    }
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let ready = tokio::time::timeout(Duration::from_secs(60), lines.next_line())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let port = ready.strip_prefix("READY ").unwrap().parse().unwrap();
+    (child, port)
+}
+
 #[tokio::test]
 async fn stdio_connects_and_invokes_one_tool() {
     if std::process::Command::new("python3")
@@ -175,30 +203,14 @@ async fn expired_http_session_fails_the_call_without_reinitializing_or_replaying
         eprintln!("skipped: python3 not found on PATH");
         return;
     }
-    use std::process::Stdio;
-    use tokio::io::{AsyncBufReadExt, BufReader};
-
     let root = temp_root();
     let initialize_log = root.join("initialize.log");
-    let mut child = tokio::process::Command::new("python3")
-        .arg(fixture())
-        .arg("http")
-        .env("MCP_LIFECYCLE", "initialize")
-        .env("MCP_INIT_LOG", &initialize_log)
-        .env("MCP_EXPIRE_ON_CALL", "1")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-    let ready = tokio::time::timeout(Duration::from_secs(60), lines.next_line())
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
-    let port: u16 = ready.strip_prefix("READY ").unwrap().parse().unwrap();
+    let (_child, port) = start_http_fixture(&[
+        ("MCP_LIFECYCLE", "initialize".as_ref()),
+        ("MCP_INIT_LOG", initialize_log.as_os_str()),
+        ("MCP_EXPIRE_ON_CALL", "1".as_ref()),
+    ])
+    .await;
     let endpoint = format!("http://127.0.0.1:{port}/mcp");
     let project = ProjectId::new();
     let session = McpSession::connect_http(
@@ -223,27 +235,9 @@ async fn expired_http_session_fails_the_call_without_reinitializing_or_replaying
 
 #[tokio::test]
 async fn two_calls_to_a_slow_tool_run_at_the_same_time() {
-    use std::process::Stdio;
-    use tokio::io::{AsyncBufReadExt, BufReader};
-
     let root = temp_root();
-    let mut child = tokio::process::Command::new("python3")
-        .arg(fixture())
-        .arg("http")
-        .env("MCP_CALL_LOG", root.join("calls.jsonl"))
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-    let ready = tokio::time::timeout(Duration::from_secs(60), lines.next_line())
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
-    let port: u16 = ready.strip_prefix("READY ").unwrap().parse().unwrap();
+    let call_log = root.join("calls.jsonl");
+    let (_child, port) = start_http_fixture(&[("MCP_CALL_LOG", call_log.as_os_str())]).await;
     let project = ProjectId::new();
     let session = McpSession::connect_http(
         session_key(project),
@@ -255,10 +249,10 @@ async fn two_calls_to_a_slow_tool_run_at_the_same_time() {
     .unwrap();
     let catalog = session.discover_tools().await.unwrap();
     let schema = tool_schema(&catalog.tools, "echo");
-    let call = make_call(project, catalog.revision, schema, "stall");
+    let call = make_call(project, catalog.revision, schema, "rendezvous");
     let never = CancellationToken::new();
 
-    let started = std::time::Instant::now();
+    // The fixture answers neither call until both have arrived, so serial calls would hang.
     let (first, second) = tokio::join!(
         session.invoke_with_dispatch_hook(&call, &never, || ()),
         session.invoke_with_dispatch_hook(&call, &never, || ()),
@@ -266,6 +260,4 @@ async fn two_calls_to_a_slow_tool_run_at_the_same_time() {
 
     first.unwrap();
     second.unwrap();
-    // The fixture stalls each call for 0.5s, so serial calls would take a full second.
-    assert!(started.elapsed() < Duration::from_millis(900));
 }

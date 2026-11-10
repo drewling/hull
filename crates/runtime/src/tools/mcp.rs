@@ -90,9 +90,7 @@ pub(crate) async fn connect_mcp_servers(
                     .map(|entry| entry.session.clone())
                     .collect();
                 close_logged(&sessions).await;
-                let error = McpSetupError { server, cause };
-                tracing::warn!(%error, "MCP setup failed");
-                return Err(error);
+                return Err(McpSetupError { server, cause });
             }
         }
     }

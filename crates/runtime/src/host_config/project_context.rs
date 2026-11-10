@@ -216,7 +216,10 @@ impl Runtime {
             .map_err(OpenHostRuntimeError::McpConfig)?;
         let connected = crate::tools::connect_mcp_servers(servers)
             .await
-            .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::McpSetup))?;
+            .map_err(|error| {
+                tracing::warn!(%error, "MCP setup failed");
+                OpenHostRuntimeError::Runtime(RuntimeError::McpSetup)
+            })?;
         let sessions: Vec<_> = connected
             .iter()
             .map(|entry| entry.session.clone())
