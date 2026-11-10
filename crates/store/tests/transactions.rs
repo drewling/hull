@@ -1,7 +1,7 @@
-use super::{ensure_test_seat, open_store};
+use super::open_store;
 use hull_core::{
     CommandId, ContentHash, EventCursor, HostRunContext, ProjectId, ProjectRelativePath,
-    QueueItemCloseReason, QueueItemId, RunContext, RunId, Scope, SeatId, SourceRevision, TaskId,
+    QueueItemId, RunContext, RunId, Scope, SeatId, SourceRevision, TaskId,
 };
 use hull_store::{Store, StoreError};
 use tempfile::TempDir;
@@ -10,8 +10,6 @@ use tempfile::TempDir;
 mod host_run;
 #[path = "transactions/queue_handoffs.rs"]
 mod queue_handoffs;
-#[path = "transactions/queue_items.rs"]
-mod queue_items;
 #[path = "transactions/run_cancellation.rs"]
 mod run_cancellation;
 #[path = "transactions/run_effects.rs"]

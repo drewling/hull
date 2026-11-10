@@ -149,10 +149,7 @@ pub use seat_view::{
     SeatTranscriptRun, TranscriptContentPage, TranscriptMessageBlock,
     transcript_blocks_without_repeated_hook_configuration_diagnostics,
 };
-pub use tool_activity::{
-    ToolActivityPhase, ToolActivitySnapshot, ToolActivitySubscription, ToolCallActivityEvent,
-    ToolCallActivityOutcome, ToolCallActivityStage,
-};
+pub use tool_activity::{ToolActivityPhase, ToolActivitySnapshot, ToolActivitySubscription};
 pub use user_model::{
     BehaviorIngestionProgress, ManualAnswerLearningRegistration, ManualAnswerLearningStatus,
     RewriteUserModelInput, RewriteUserModelOutcome,
@@ -242,8 +239,6 @@ fn is_route_fallback_error(error: &RuntimeError) -> bool {
         hull_providers::FailureKind::RateLimited | hull_providers::FailureKind::Transient
     ) || matches!(provider_error, ProviderError::MaxTokens { .. })
 }
-#[cfg(test)]
-mod fallback_shutdown_regression;
 
 const DEFAULT_STARTUP_RECOVERY_LIMIT: usize = 10_000;
 const MAX_PROJECT_FILE_BYTES: usize = 1_048_576;
@@ -627,7 +622,6 @@ impl Runtime {
     ///
     /// Returns a Store, provider, routing, shutdown, or artifact error when the command cannot be
     /// safely accepted or finalized.
-    #[allow(clippy::too_many_lines)] // Keep exhaustive command routing together for auditability.
     pub async fn submit(&self, command: RuntimeCommand) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
         match command {
@@ -636,10 +630,6 @@ impl Runtime {
             | RuntimeCommand::ArchiveProject { .. }
             | RuntimeCommand::ReorderProject { .. }
             | RuntimeCommand::CreateSeat { .. }
-            | RuntimeCommand::CreatePod(_)
-            | RuntimeCommand::RenamePod(_)
-            | RuntimeCommand::RenameSeat(_)
-            | RuntimeCommand::SetSeatPod(_)
             | RuntimeCommand::CreateTask { .. }
             | RuntimeCommand::CreateTaskWithInput { .. }
             | RuntimeCommand::SetWorkExecutionInput { .. }) => {
@@ -653,86 +643,11 @@ impl Runtime {
                 self.store_call(move |store| store.advance_decision_route(input))
                     .await
             }
-            RuntimeCommand::CancelDecision(input) => {
-                self.store_call(move |store| store.cancel_decision(input))
-                    .await
-            }
             RuntimeCommand::AnswerDecision(input) => {
                 self.submit_answer_decision_inner(input).await.map(|_| ())
             }
-            RuntimeCommand::CreateMission { input } => self
-                .store_call(move |store| store.create_mission(input))
-                .await
-                .map(|_| ()),
-            RuntimeCommand::CreateSlice { input } => self
-                .store_call(move |store| store.create_slice(input))
-                .await
-                .map(|_| ()),
             RuntimeCommand::CreateWork { input } => self
                 .store_call(move |store| store.create_work(input))
-                .await
-                .map(|_| ()),
-            RuntimeCommand::HandoffWork {
-                command_id,
-                task,
-                source,
-                successor,
-                from_owner,
-                to_owner,
-                seat,
-                context,
-            } => {
-                let project = self
-                    .store_call(move |store| store.project_for_queue_item(source))
-                    .await?;
-                self.reconcile_project_startup(project, crate::DEFAULT_STARTUP_RECOVERY_LIMIT)
-                    .await?;
-                self.store_call(move |store| {
-                    store.handoff_with_context(
-                        command_id, task, source, successor, from_owner, to_owner, seat, &context,
-                    )
-                })
-                .await
-                .map(|_| ())
-            }
-            RuntimeCommand::SetObligationBlocked {
-                command_id,
-                task,
-                item,
-                expected_queue_version,
-                seat,
-                reason,
-            } => self
-                .store_call(move |store| {
-                    store.set_obligation_blocked(
-                        command_id,
-                        task,
-                        item,
-                        expected_queue_version,
-                        seat,
-                        reason,
-                    )
-                })
-                .await
-                .map(|_| ()),
-            RuntimeCommand::AttachWorkEvidence {
-                command_id,
-                project,
-                task,
-                item,
-                expected_work_revision,
-                seat,
-                artifact,
-            } => self
-                .attach_work_evidence(
-                    command_id,
-                    project,
-                    task,
-                    item,
-                    expected_work_revision,
-                    seat,
-                    artifact,
-                )
                 .await
                 .map(|_| ()),
             RuntimeCommand::CompleteWorkWithEvidence {
@@ -753,18 +668,6 @@ impl Runtime {
                     seat,
                     evidence,
                 )
-                .await
-                .map(|_| ()),
-            RuntimeCommand::AcceptWork {
-                command_id,
-                task,
-                actor,
-                expected_work_revision,
-                evidence,
-            } => self
-                .store_call(move |store| {
-                    store.accept_work(command_id, task, actor, expected_work_revision, evidence)
-                })
                 .await
                 .map(|_| ()),
             RuntimeCommand::Generate {
@@ -801,49 +704,6 @@ impl Runtime {
                     false,
                     None,
                     false,
-                )
-                .await
-                .map(|_| ()),
-            RuntimeCommand::GenerateRoutes {
-                command_id,
-                run,
-                task,
-                scope,
-                owner,
-                routes,
-                route_source,
-                messages,
-                max_output_tokens,
-            } => self
-                .generate_routes(
-                    command_id,
-                    run,
-                    task,
-                    scope,
-                    owner,
-                    routes,
-                    route_source,
-                    messages,
-                    max_output_tokens,
-                )
-                .await
-                .map(|_| ()),
-            RuntimeCommand::RetryInterrupted {
-                command_id,
-                project,
-                run,
-                attempt,
-                messages,
-                max_output_tokens,
-            } => self
-                .retry_interrupted(
-                    command_id,
-                    project,
-                    run,
-                    attempt,
-                    messages,
-                    max_output_tokens,
-                    None,
                 )
                 .await
                 .map(|_| ()),

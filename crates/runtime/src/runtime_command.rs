@@ -1,10 +1,8 @@
 use crate::{
-    Actor, AdvanceDecisionRouteInput, AnswerDecisionInput, ArtifactRef, AttemptId,
-    CancelDecisionInput, CommandId, CreateDecisionInput, CreateMissionInput, CreatePodInput,
-    CreateSliceInput, CreateWorkInput, ProjectId, RenamePodInput, RenameSeatInput, RunId,
-    SetSeatPodInput, TaskId,
+    Actor, AdvanceDecisionRouteInput, AnswerDecisionInput, ArtifactRef, AttemptId, CommandId,
+    CreateDecisionInput, CreateWorkInput, ProjectId, RunId, TaskId,
 };
-use hull_core::{Message, QueueItemId, Scope, SeatId, SourceRevision, WorkHandoffContext};
+use hull_core::{Message, QueueItemId, Scope, SeatId, SourceRevision};
 use hull_providers::{ProviderEffort, RouteId};
 use std::path::PathBuf;
 
@@ -38,10 +36,6 @@ pub enum RuntimeCommand {
         name: String,
         role: String,
     },
-    CreatePod(CreatePodInput),
-    RenamePod(RenamePodInput),
-    RenameSeat(RenameSeatInput),
-    SetSeatPod(SetSeatPodInput),
     CreateTask {
         command_id: CommandId,
         project: ProjectId,
@@ -67,41 +61,8 @@ pub enum RuntimeCommand {
         expected_revision: u64,
         input: ArtifactRef,
     },
-    CreateMission {
-        input: CreateMissionInput,
-    },
-    CreateSlice {
-        input: CreateSliceInput,
-    },
     CreateWork {
         input: CreateWorkInput,
-    },
-    HandoffWork {
-        command_id: CommandId,
-        task: TaskId,
-        source: QueueItemId,
-        successor: QueueItemId,
-        from_owner: SeatId,
-        to_owner: SeatId,
-        seat: SeatId,
-        context: WorkHandoffContext,
-    },
-    SetObligationBlocked {
-        command_id: CommandId,
-        task: TaskId,
-        item: QueueItemId,
-        expected_queue_version: u64,
-        seat: SeatId,
-        reason: Option<String>,
-    },
-    AttachWorkEvidence {
-        command_id: CommandId,
-        project: ProjectId,
-        task: TaskId,
-        item: QueueItemId,
-        expected_work_revision: u64,
-        seat: SeatId,
-        artifact: ArtifactRef,
     },
     CompleteWorkWithEvidence {
         command_id: CommandId,
@@ -112,17 +73,9 @@ pub enum RuntimeCommand {
         seat: SeatId,
         evidence: Vec<ArtifactRef>,
     },
-    AcceptWork {
-        command_id: CommandId,
-        task: TaskId,
-        actor: Actor,
-        expected_work_revision: u64,
-        evidence: Vec<ArtifactRef>,
-    },
     CreateDecision(CreateDecisionInput),
     AdvanceDecisionRoute(AdvanceDecisionRouteInput),
     AnswerDecision(AnswerDecisionInput),
-    CancelDecision(CancelDecisionInput),
     Generate {
         command_id: CommandId,
         run: RunId,
@@ -135,29 +88,6 @@ pub enum RuntimeCommand {
         messages: Vec<Message>,
         max_output_tokens: Option<u32>,
         effort: Option<ProviderEffort>,
-    },
-    /// Generates once over an explicitly ordered, bounded route set.
-    /// Each `(attempt, route)` pair is persisted as a distinct immutable attempt.
-    GenerateRoutes {
-        command_id: CommandId,
-        run: RunId,
-        task: TaskId,
-        scope: Scope,
-        owner: SeatId,
-        routes: Vec<(AttemptId, RouteId)>,
-        route_source: SourceRevision,
-        messages: Vec<Message>,
-        max_output_tokens: Option<u32>,
-    },
-    /// Explicitly retries an interrupted run with a caller-supplied fresh attempt ID.
-    /// The route, task, scope, and owner are recovered from the immutable persisted run history.
-    RetryInterrupted {
-        command_id: CommandId,
-        project: ProjectId,
-        run: RunId,
-        attempt: AttemptId,
-        messages: Vec<Message>,
-        max_output_tokens: Option<u32>,
     },
     Cancel {
         command_id: CommandId,

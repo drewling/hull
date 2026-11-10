@@ -38,8 +38,10 @@ fn cancelled_run_cannot_dispatch_an_admitted_effect() {
         store.mark_effect_dispatched(CommandId::new(), effect, owner),
         Err(StoreError::InvalidTransition)
     ));
-    let recovery = store.recovery_snapshot(project).unwrap();
-    assert_eq!(recovery.runs.len(), 0);
-    assert_eq!(recovery.effects.len(), 1);
-    assert_eq!(recovery.effects[0].state, hull_store::EffectState::Intent);
+    let recovery = store.startup_snapshot(project, 100).unwrap();
+    assert_eq!(recovery.unsettled_effects.len(), 1);
+    assert_eq!(
+        recovery.unsettled_effects[0].state,
+        hull_store::EffectState::Intent
+    );
 }

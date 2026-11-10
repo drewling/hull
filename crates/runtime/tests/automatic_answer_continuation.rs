@@ -182,21 +182,21 @@ async fn seed_project_work(
 
 async fn create_routed_block(
     runtime: &Runtime,
+    store: &Store,
     project: ProjectId,
     seat: SeatId,
     task: TaskId,
     obligation: QueueItemId,
 ) -> (DecisionId, DecisionOptionId) {
-    runtime
-        .submit(RuntimeCommand::SetObligationBlocked {
-            command_id: CommandId::new(),
+    store
+        .set_obligation_blocked(
+            CommandId::new(),
             task,
-            item: obligation,
-            expected_queue_version: 1,
+            obligation,
+            1,
             seat,
-            reason: Some("Waiting for a routine decision".into()),
-        })
-        .await
+            Some("Waiting for a routine decision".into()),
+        )
         .unwrap();
     let decision = DecisionId::new();
     let option = DecisionOptionId::new();
@@ -341,7 +341,8 @@ async fn harness() -> Harness {
         "Continue the routine task after its decision is answered",
     )
     .await;
-    let (decision, option) = create_routed_block(&runtime, project, seat, task, obligation).await;
+    let (decision, option) =
+        create_routed_block(&runtime, &store, project, seat, task, obligation).await;
     enable_away(&runtime).await;
     Harness {
         _root: root,

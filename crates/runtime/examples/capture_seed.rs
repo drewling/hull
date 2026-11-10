@@ -252,7 +252,7 @@ async fn seed(
     };
 
     let project_home_scope = if sidebar_fixture {
-        Some(seed_sidebar_fixture(&runtime, &store, project, &seat_ids).await?)
+        Some(seed_sidebar_fixture(&store, project, &seat_ids)?)
     } else {
         None
     };
@@ -407,8 +407,7 @@ async fn create_capture_seats(
     Ok((seat_ids, transcript_seat))
 }
 
-async fn seed_sidebar_fixture(
-    runtime: &Runtime,
+fn seed_sidebar_fixture(
     store: &Store,
     project: ProjectId,
     seats: &[(&str, SeatId)],
@@ -442,58 +441,42 @@ async fn seed_sidebar_fixture(
     }
 
     let mission = MissionId::new();
-    runtime
-        .submit(RuntimeCommand::CreateMission {
-            input: CreateMissionInput {
-                command_id: CommandId::new(),
-                project,
-                mission,
-                name: "Hull v1 sidebar".into(),
-                goal: None,
-                done_condition: None,
-            },
-        })
-        .await?;
+    store.create_mission(CreateMissionInput {
+        command_id: CommandId::new(),
+        project,
+        mission,
+        name: "Hull v1 sidebar".into(),
+        goal: None,
+        done_condition: None,
+    })?;
     let mut project_home_scope = None;
     for name in ["Project tree", "Needs You and seats"] {
         let slice = SliceId::new();
-        runtime
-            .submit(RuntimeCommand::CreateSlice {
-                input: CreateSliceInput {
-                    command_id: CommandId::new(),
-                    parent: Scope::new(project, Some(mission), None)?,
-                    slice,
-                    name: name.into(),
-                },
-            })
-            .await?;
+        store.create_slice(CreateSliceInput {
+            command_id: CommandId::new(),
+            parent: Scope::new(project, Some(mission), None)?,
+            slice,
+            name: name.into(),
+        })?;
         if name == "Project tree" {
             project_home_scope = Some(Scope::new(project, Some(mission), Some(slice))?);
         }
     }
     let second_mission = MissionId::new();
-    runtime
-        .submit(RuntimeCommand::CreateMission {
-            input: CreateMissionInput {
-                command_id: CommandId::new(),
-                project,
-                mission: second_mission,
-                name: "User model".into(),
-                goal: None,
-                done_condition: None,
-            },
-        })
-        .await?;
-    runtime
-        .submit(RuntimeCommand::CreateSlice {
-            input: CreateSliceInput {
-                command_id: CommandId::new(),
-                parent: Scope::new(project, Some(second_mission), None)?,
-                slice: SliceId::new(),
-                name: "Review evidence".into(),
-            },
-        })
-        .await?;
+    store.create_mission(CreateMissionInput {
+        command_id: CommandId::new(),
+        project,
+        mission: second_mission,
+        name: "User model".into(),
+        goal: None,
+        done_condition: None,
+    })?;
+    store.create_slice(CreateSliceInput {
+        command_id: CommandId::new(),
+        parent: Scope::new(project, Some(second_mission), None)?,
+        slice: SliceId::new(),
+        name: "Review evidence".into(),
+    })?;
     project_home_scope.ok_or_else(|| "project-home mission slice was not created".into())
 }
 

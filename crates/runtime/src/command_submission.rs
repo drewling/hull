@@ -318,12 +318,6 @@ impl Runtime {
                 })
                 .await
             }
-            RuntimeCommand::CreatePod(_)
-            | RuntimeCommand::RenamePod(_)
-            | RuntimeCommand::RenameSeat(_)
-            | RuntimeCommand::SetSeatPod(_) => {
-                Err(RuntimeError::Store(StoreError::ProjectLeadUnavailable))
-            }
             RuntimeCommand::CreateTask {
                 command_id,
                 project,

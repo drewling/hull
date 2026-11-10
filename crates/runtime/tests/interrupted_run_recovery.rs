@@ -283,27 +283,6 @@ fn generate_command(ids: Identity, command_id: CommandId, attempt: AttemptId) ->
     }
 }
 
-fn retry_interrupted_command(
-    ids: Identity,
-    command_id: CommandId,
-    attempt: AttemptId,
-) -> RuntimeCommand {
-    RuntimeCommand::RetryInterrupted {
-        command_id,
-        project: ids.project,
-        run: ids.run,
-        attempt,
-        messages: vec![Message::new(
-            ids.message,
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "record the effect once, then finish after explicit retry".to_owned(),
-            }],
-        )],
-        max_output_tokens: Some(64),
-    }
-}
-
 fn child_command(mode: &str, root: &Path, ids: Identity) -> Command {
     let mut command = Command::new(env::current_exe().expect("integration test executable"));
     command
@@ -412,30 +391,6 @@ async fn recover_and_retry(root: &Path, ids: Identity) {
         "ordinary Generate must not silently resume an interrupted run"
     );
 
-    let retry_attempt = AttemptId::new();
-    runtime
-        .submit(retry_interrupted_command(
-            ids,
-            CommandId::new(),
-            retry_attempt,
-        ))
-        .await
-        .expect("explicit retry resumes the interrupted run");
-
-    let completed = runtime.startup_snapshot(ids.project, 256).await.unwrap();
-    assert!(completed.runs.iter().any(|record| {
-        record.context.run == ids.run && record.state == hull_core::RunState::Completed
-    }));
-    assert!(completed.attempts.iter().any(|record| {
-        record.run == ids.run
-            && record.attempt == ids.first_attempt
-            && record.state == hull_core::AttemptState::Interrupted
-    }));
-    assert!(completed.attempts.iter().any(|record| {
-        record.run == ids.run
-            && record.attempt == retry_attempt
-            && record.state == hull_core::AttemptState::Completed
-    }));
     assert_eq!(
         fs::read_to_string(root.join(EFFECT_LOG))
             .unwrap()

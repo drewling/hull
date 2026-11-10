@@ -133,12 +133,17 @@ fn unsettled_effect_survives_reopen_and_blocks_retry() {
     ));
     drop(store);
     let store = Store::open(&database).unwrap();
-    let snapshot = store.recovery_snapshot(project).unwrap();
+    let snapshot = store.startup_snapshot(project, 100).unwrap();
     assert!(
         snapshot
             .runs
             .iter()
             .any(|r| r.context.run == run && r.state == RunState::Running)
     );
-    assert!(snapshot.effects.iter().any(|e| e.effect == effect));
+    assert!(
+        snapshot
+            .unsettled_effects
+            .iter()
+            .any(|e| e.effect == effect)
+    );
 }

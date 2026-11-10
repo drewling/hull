@@ -1,8 +1,7 @@
 use super::*;
 use hull_core::{
     AwayIntervalId, AwayPolicyRevision, CommandId, ContentHash, DomainEvent, EventEnvelope,
-    PresenceMode, ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId, Scope, SeatId,
-    TaskId,
+    PresenceMode, ProjectId, ProjectRelativePath, QueueItemId, Scope, SeatId, TaskId,
 };
 
 #[test]
@@ -97,32 +96,34 @@ fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, Que
     let task = TaskId::new();
     let item = QueueItemId::new();
     store
-        .create_task(
-            CommandId::new(),
-            project,
+        .create_work(crate::CreateWorkInput {
+            command_id: CommandId::new(),
             task,
-            "briefing task",
-            item,
+            scope: Scope::new(project, None, None).unwrap(),
+            title: "briefing task".to_owned(),
+            outcome: "completed".to_owned(),
+            done_condition: "verified".to_owned(),
+            first_obligation: item,
             owner,
-        )
+            source_revision: None,
+        })
         .unwrap();
     (task, item)
 }
 
 fn complete_work(store: &Store, task: TaskId, item: QueueItemId, owner: SeatId) {
+    let evidence = ArtifactRef {
+        path: ProjectRelativePath::new("proof/done.txt").unwrap(),
+        content_hash: ContentHash::sha256(b"done"),
+        media_type: None,
+    };
     store
-        .close_queue_item(
-            CommandId::new(),
-            task,
-            item,
-            owner,
-            QueueItemCloseReason::Completed,
-        )
+        .complete_work_with_evidence(CommandId::new(), task, item, 1, owner, vec![evidence])
         .unwrap();
 }
 
 #[test]
-fn briefing_includes_pre_away_evidence_linked_to_the_completed_obligation() {
+fn briefing_includes_evidence_linked_to_the_completed_obligation() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path().join("evidence.sqlite3")).unwrap();
     let project = ProjectId::new();
@@ -153,10 +154,6 @@ fn briefing_includes_pre_away_evidence_linked_to_the_completed_obligation() {
         content_hash: ContentHash::sha256(b"verified result"),
         media_type: Some("text/plain".to_owned()),
     };
-    store
-        .attach_work_evidence(CommandId::new(), task, item, 1, owner, evidence.clone())
-        .unwrap();
-
     let interval = AwayIntervalId::new();
     store
         .set_presence(hull_core::SetPresenceInput {
@@ -168,12 +165,13 @@ fn briefing_includes_pre_away_evidence_linked_to_the_completed_obligation() {
         })
         .unwrap();
     store
-        .close_queue_item(
+        .complete_work_with_evidence(
             CommandId::new(),
             task,
             item,
+            1,
             owner,
-            QueueItemCloseReason::Completed,
+            vec![evidence.clone()],
         )
         .unwrap();
 
