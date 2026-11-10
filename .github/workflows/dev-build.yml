@@ -1,10 +1,10 @@
 name: Dev build
 
-# Keeps the shared dev app and CLI in ~/.hull-target-dev current. Every Dev push and manual
+# Keeps the shared dev app and CLI in ~/.hull-target-dev current. Every main push and manual
 # dispatch builds it. Started builds finish, and only the newest waiting run is kept.
 on:
   push:
-    branches: [dev]
+    branches: [main]
   workflow_dispatch:
 
 permissions:

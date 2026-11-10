@@ -73,12 +73,10 @@ You need macOS and [rustup](https://rustup.rs). The toolchain (Rust 1.99.1) is p
 ```sh
 git clone https://github.com/tayoonabule/hull.git
 cd hull
-export CARGO_TARGET_DIR=target
 cargo run --release -p hull-app
 ```
 
-> [!IMPORTANT]
-> `CARGO_TARGET_DIR=target` uses the ignored local `target/` folder instead of the maintainer's machine-specific Cargo target path. Keep this shell setting for the Cargo commands below, or choose another writable target folder.
+Optional for contributors: `scripts/setup-dev` writes a shared target directory and sccache to `~/.cargo/config.toml` if you have none.
 
 Hull stores its data in `~/Library/Application Support/Hull`. To try it without touching that, use a scratch folder:
 
@@ -136,11 +134,11 @@ Read [AGENTS.md](AGENTS.md) first. It covers how work flows, building, tests and
 | [`crates/mcp`](crates/mcp) | MCP client sessions, scoped to a project |
 | [`crates/voice`](crates/voice) | Local voice transcription adapter |
 
-The [`scripts`](scripts), with the build gate, signing and UI capture tools.
+Other folders include [`scripts`](scripts), with the build gate, signing and UI capture tools.
 
 ### Workflow
 
-Pick an open GitHub issue and use `cargo check -p <crate>` while working. For the reviewed, staging-first PR and promotion workflow, see [AGENTS.md](AGENTS.md#how-work-flows).
+Pick an open GitHub issue and use `cargo check -p <crate>` while working. For the PR workflow, see [AGENTS.md](AGENTS.md#pull-requests).
 
 ## Docs
 
@@ -155,4 +153,4 @@ Hull is new code, not a fork. It learns from [Zed](https://zed.dev) and [Zeron](
 
 ## Licence
 
-No licence yet. The repository is private and nothing here is licensed for reuse until that changes.
+Apache-2.0. See [LICENSE](LICENSE). Third-party notices ship inside each release app.
