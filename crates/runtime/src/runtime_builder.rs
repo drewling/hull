@@ -121,7 +121,7 @@ impl Runtime {
                     McpSession::connect_stdio(
                         registration.key,
                         server,
-                        crate::login_environment::login_environment().to_vec(),
+                        crate::project_shell_environment(std::env::vars_os()),
                         CancellationToken::new(),
                     )
                     .await

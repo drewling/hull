@@ -262,7 +262,7 @@ impl Runtime {
                     crate::McpSession::connect_stdio(
                         key,
                         server,
-                        crate::login_environment::login_environment().to_vec(),
+                        crate::project_shell_environment(std::env::vars_os()),
                         tokio_util::sync::CancellationToken::new(),
                     )
                     .await

@@ -108,14 +108,11 @@ pub async fn open_host_runtime(
     let route_settings = host_routes.settings();
     let tools = host_tool_registrations(project, &project_root, &runtime_data_dir);
     let mcp_project_root = project_root.clone();
-    let servers = tokio::task::spawn_blocking(move || {
-        // Warm the login-shell capture here so no tool call waits on it later.
-        crate::login_environment::login_environment();
-        load_project_mcp_servers(project, &mcp_project_root)
-    })
-    .await
-    .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))?
-    .map_err(OpenHostRuntimeError::McpConfig)?;
+    let servers =
+        tokio::task::spawn_blocking(move || load_project_mcp_servers(project, &mcp_project_root))
+            .await
+            .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))?
+            .map_err(OpenHostRuntimeError::McpConfig)?;
     let runtime = Runtime::new_with_mcp_servers_and_hooks(
         store,
         runtime_data_dir.join("artifacts"),

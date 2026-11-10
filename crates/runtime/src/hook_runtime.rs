@@ -592,11 +592,7 @@ impl Runtime {
                 fixed_args: vec!["-c".into(), handler.command.clone()].into(),
                 stdin_data: Some(invocation.stdin),
                 timeout: Some(handler.timeout),
-                environment: project_shell_environment(
-                    crate::login_environment::login_environment()
-                        .iter()
-                        .cloned(),
-                ),
+                environment: project_shell_environment(std::env::vars_os()),
                 max_input_bytes,
                 max_output_bytes: 64 * 1024,
                 capture_error_output: true,

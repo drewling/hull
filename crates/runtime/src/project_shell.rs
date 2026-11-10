@@ -46,11 +46,7 @@ impl Runtime {
                         fixed_args: vec!["-c".into(), command.to_owned()].into(),
                         stdin_data: None,
                         timeout: project_shell_timeout_seconds(arguments),
-                        environment: project_shell_environment(
-                            crate::login_environment::login_environment()
-                                .iter()
-                                .cloned(),
-                        ),
+                        environment: project_shell_environment(std::env::vars_os()),
                         max_input_bytes: 0,
                         max_output_bytes: 64 * 1024,
                         capture_error_output: false,
@@ -110,11 +106,7 @@ impl Runtime {
                                         fixed_args: vec!["-c".into(), command].into(),
                                         stdin_data: None,
                                         timeout,
-                                        environment: project_shell_environment(
-                                            crate::login_environment::login_environment()
-                                                .iter()
-                                                .cloned(),
-                                        ),
+                                        environment: project_shell_environment(std::env::vars_os()),
                                         max_input_bytes: 0,
                                         max_output_bytes: 64 * 1024,
                                         capture_error_output: false,
@@ -301,10 +293,31 @@ pub(super) fn project_shell_environment(
         path_entries
             .extend(std::env::split_paths(&path).filter(|entry| !entry.as_os_str().is_empty()));
     }
-    for standard in ["/usr/bin", "/bin", "/usr/sbin", "/sbin"] {
-        let path = PathBuf::from(standard);
-        if !path_entries.contains(&path) {
-            path_entries.push(path);
+    // ponytail: fixed dir list, capture the login shell env if users hit a missing tool
+    // A Finder-launched app has no shell PATH, so add the usual tool directories that exist.
+    let home = inherited
+        .get(OsString::from("HOME").as_os_str())
+        .map(PathBuf::from);
+    let mut extra = vec![
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+    ];
+    if let Some(home) = home {
+        extra.extend([".cargo/bin", ".local/bin", ".volta/bin"].map(|dir| home.join(dir)));
+        let newest_node = std::fs::read_dir(home.join(".nvm/versions/node"))
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| entry.ok().map(|entry| entry.path().join("bin")))
+            .max();
+        extra.extend(newest_node);
+    }
+    for directory in extra
+        .into_iter()
+        .filter(|directory| directory.is_dir())
+        .chain(["/usr/bin", "/bin", "/usr/sbin", "/sbin"].map(PathBuf::from))
+    {
+        if !path_entries.contains(&directory) {
+            path_entries.push(directory);
         }
     }
 
