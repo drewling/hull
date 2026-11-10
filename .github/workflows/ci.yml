@@ -11,7 +11,9 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  # A newer push replaces an older run on any branch, main included: the newest main
+  # commit contains every merge before it, so testing it covers them.
+  cancel-in-progress: true
 
 env:
   CARGO_INCREMENTAL: "0"
