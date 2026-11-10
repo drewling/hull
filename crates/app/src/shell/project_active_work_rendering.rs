@@ -37,7 +37,7 @@ pub(super) fn project_home_active_work(
                 )
             });
             active_work_section(
-                active_work_heading(snapshot.items.len(), false),
+                format!("Active work · {}", snapshot.items.len()),
                 content,
                 scopes_unavailable,
                 theme,
@@ -119,10 +119,6 @@ fn active_work_section(
         .gap(px(spacing::XS))
         .child(heading)
         .child(content)
-}
-
-fn active_work_heading(item_count: usize, _has_more: bool) -> String {
-    format!("Active work · {item_count}")
 }
 
 fn project_home_active_work_row(
@@ -509,13 +505,6 @@ fn running_seats_label(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn active_work_heading_shows_item_total() {
-        assert_eq!(active_work_heading(3, false), "Active work · 3");
-        assert_eq!(active_work_heading(3, true), "Active work · 3");
-        assert_eq!(active_work_heading(0, false), "Active work · 0");
-    }
 
     #[test]
     fn active_work_meta_drops_segments_with_nothing_to_say() {
