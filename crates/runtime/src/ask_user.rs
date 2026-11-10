@@ -365,14 +365,17 @@ fn build_decision_request(
         });
     }
 
+    let hull_core::RunTarget::Project { project, task } = context.run.target else {
+        return Err(());
+    };
     let seat = context.run.owner;
     let request = DecisionRequest {
         id: decision,
         revision: hull_core::DecisionRevision::FIRST,
-        scope: context.run.scope,
+        scope: hull_core::Scope::of_project(project),
         created_at,
         origin: DecisionOrigin {
-            task: Some(context.run.task),
+            task: Some(task),
             obligation: None,
             requester: seat,
         },

@@ -172,7 +172,7 @@ fn interrupted_routine_run_survives_reopen_and_keeps_the_next_occurrence_held() 
     let task = run_now.task.unwrap();
     fixture
         .store
-        .transition_run(CommandId::new(), run, RunState::Interrupted, seat)
+        .finish_run(CommandId::new(), run, RunState::Interrupted, seat, None)
         .unwrap();
     let scheduled = scheduled_input(
         &fixture,
@@ -234,7 +234,7 @@ fn completed_and_cancelled_runs_keep_distinct_occurrence_outcomes() {
         let (_, run, seat) = start_routine_run(&fixture);
         fixture
             .store
-            .transition_run(CommandId::new(), run, run_state, seat)
+            .finish_run(CommandId::new(), run, run_state, seat, None)
             .unwrap();
         let stored_run_now = persisted_occurrence(&fixture.store, fixture.input.occurrence.id);
         assert_eq!(stored_run_now.run, Some(run));

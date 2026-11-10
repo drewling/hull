@@ -97,7 +97,6 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
 
     let command_id = CommandId::new();
     let run = RunId::new();
-    let attempt = AttemptId::new();
     let message_id = MessageId::new();
     let route_source = SourceRevision::new(
         ProjectRelativePath::new("routes/ask-user-generate.toml").unwrap(),
@@ -106,7 +105,6 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
     let generate = || RuntimeCommand::Generate {
         command_id,
         run,
-        attempt,
         task,
         scope: Scope::new(project, None, None).unwrap(),
         owner,
@@ -308,7 +306,6 @@ async fn cli_answer_to_queue_less_ask_user_wakes_owner_and_continues() {
         .submit(RuntimeCommand::Generate {
             command_id: CommandId::new(),
             run,
-            attempt: AttemptId::new(),
             task,
             scope: Scope::new(project, None, None).unwrap(),
             owner: seat,

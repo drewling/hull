@@ -45,7 +45,6 @@ async fn context_window_rejection_after_tool_dispatch_does_not_replay_or_compact
         .submit(RuntimeCommand::Generate {
             command_id: CommandId::new(),
             run: RunId::new(),
-            attempt: AttemptId::new(),
             task,
             scope: Scope::new(project, None, None).unwrap(),
             owner: seat,

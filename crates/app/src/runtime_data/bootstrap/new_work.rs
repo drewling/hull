@@ -1571,7 +1571,7 @@ mod tests {
                         task,
                         owner: SeatId::new(),
                         run: RunId::new(),
-                        attempt: AttemptId::new(),
+                        attempt: AttemptId::FIRST,
                         tool_activity: None,
                         provisional,
                         completion,

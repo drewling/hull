@@ -1,11 +1,3 @@
-CREATE TABLE attempts(
-    run_id TEXT NOT NULL REFERENCES runs(id),
-    attempt_id TEXT NOT NULL,
-    state TEXT NOT NULL CHECK(state IN ('running','completed','failed','cancelled','interrupted')),
-    route_json TEXT NOT NULL,
-    owner_seat TEXT NOT NULL,
-    PRIMARY KEY(run_id,attempt_id)
-);
 CREATE TABLE decision_snapshots(
     project_id TEXT NOT NULL REFERENCES projects(id),
     decision_id TEXT NOT NULL,
@@ -161,31 +153,20 @@ CREATE TABLE runs(
     id TEXT PRIMARY KEY,
     project_id TEXT REFERENCES projects(id),
     task_id TEXT REFERENCES tasks(id),
-    context_json TEXT NOT NULL,
-    state TEXT NOT NULL CHECK(state IN ('running','interrupted','completed','failed','cancelled')),
-    owner_seat TEXT NOT NULL,
+    seat_id TEXT NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('running','completed','failed','cancelled','interrupted')),
+    attempt INTEGER NOT NULL DEFAULT 1 CHECK(attempt > 0),
+    route_id TEXT NOT NULL,
+    model TEXT NOT NULL,
+    routine_id TEXT,
+    started_at TEXT NOT NULL,
+    ended_at TEXT,
+    error TEXT,
     source_queue_item_id TEXT REFERENCES queue_items(id),
-    current_attempt_id TEXT,
     UNIQUE(project_id,id),
-    CHECK(
-        (project_id IS NULL AND task_id IS NULL AND source_queue_item_id IS NULL
-            AND owner_seat='00000000-0000-4000-8000-000000000001'
-            AND json_extract(context_json,'$.run')=id
-            AND json_type(context_json,'$.task')='null'
-            AND json_type(context_json,'$.scope.kind')='text'
-            AND json_extract(context_json,'$.scope.kind')='host'
-            AND json_extract(context_json,'$.owner')=owner_seat)
-        OR
-        (project_id IS NOT NULL AND task_id IS NOT NULL
-            AND owner_seat!='00000000-0000-4000-8000-000000000001'
-            AND json_extract(context_json,'$.run')=id
-            AND json_type(context_json,'$.task')='text'
-            AND json_extract(context_json,'$.task')=task_id
-            AND json_type(context_json,'$.scope.kind') IS NULL
-            AND json_extract(context_json,'$.scope.project')=project_id
-            AND json_extract(context_json,'$.owner')=owner_seat)
-    )
+    CHECK((project_id IS NULL)=(task_id IS NULL))
 );
+CREATE UNIQUE INDEX one_running_run_per_seat ON runs(seat_id) WHERE state='running';
 CREATE TABLE seat_todo_plans(
     project_id TEXT NOT NULL REFERENCES projects(id),
     seat_id TEXT NOT NULL REFERENCES seats(id),
@@ -232,19 +213,19 @@ CREATE TABLE transcripts(
     id INTEGER PRIMARY KEY,
     run_id TEXT NOT NULL REFERENCES runs(id),
     sequence INTEGER NOT NULL CHECK(sequence >= 0),
-    attempt_id TEXT NOT NULL,
+    attempt INTEGER NOT NULL CHECK(attempt > 0),
     created_at TEXT NOT NULL,
     message_json TEXT NOT NULL,
     UNIQUE(run_id,sequence)
 );
 CREATE TABLE usage_records(
     run_id TEXT NOT NULL,
-    attempt_id TEXT NOT NULL,
+    attempt INTEGER NOT NULL CHECK(attempt > 0),
     report_key TEXT NOT NULL,
     payload_json TEXT NOT NULL,
     revision INTEGER NOT NULL DEFAULT 1 CHECK(revision > 0),
-    PRIMARY KEY(run_id,attempt_id,report_key),
-    FOREIGN KEY(run_id,attempt_id) REFERENCES attempts(run_id,attempt_id)
+    PRIMARY KEY(run_id,attempt,report_key),
+    FOREIGN KEY(run_id) REFERENCES runs(id)
 );
 CREATE TABLE user_behavior_cursors(
     project_id TEXT NOT NULL REFERENCES projects(id),
@@ -323,13 +304,12 @@ CREATE TABLE work_cancellations(
     task_id TEXT PRIMARY KEY REFERENCES work_intents(task_id),
     source_item_id TEXT NOT NULL REFERENCES queue_items(id),
     source_run_id TEXT NOT NULL REFERENCES runs(id),
-    source_attempt_id TEXT NOT NULL,
+    source_attempt INTEGER NOT NULL CHECK(source_attempt > 0),
     revision INTEGER NOT NULL CHECK(revision > 0),
     reason TEXT NOT NULL,
     actor_json TEXT NOT NULL,
     declared_at TEXT NOT NULL,
-    evidence_json TEXT NOT NULL,
-    FOREIGN KEY(source_run_id,source_attempt_id) REFERENCES attempts(run_id,attempt_id)
+    evidence_json TEXT NOT NULL
 );
 CREATE TABLE work_evidence(
     task_id TEXT NOT NULL REFERENCES work_intents(task_id),

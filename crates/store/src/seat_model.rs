@@ -307,10 +307,7 @@ fn seat_has_active_work(
     transaction
         .query_row(
             "SELECT EXISTS(
-                 SELECT 1 FROM runs WHERE project_id=?1 AND owner_seat=?2 AND state='running'
-                 UNION ALL
-                 SELECT 1 FROM attempts a JOIN runs r ON r.id=a.run_id
-                   WHERE r.project_id=?1 AND r.owner_seat=?2 AND a.state='running'
+                 SELECT 1 FROM runs WHERE project_id=?1 AND seat_id=?2 AND state='running'
              )",
             params![project.to_string(), seat.to_string()],
             |row| row.get(0),

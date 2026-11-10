@@ -1,8 +1,7 @@
 use super::*;
 use futures_util::stream;
 use hull_core::{
-    AttemptRouteSnapshot, ContentBlock, Message, Role, RunContext, TodoItem, TodoItemId,
-    TodoStatus, TokenUsage, ToolCall,
+    ContentBlock, Message, Role, TodoItem, TodoItemId, TodoStatus, TokenUsage, ToolCall,
 };
 use hull_providers::{ProviderError, ProviderFuture, ProviderRequest, ProviderStream};
 use std::{
@@ -405,7 +404,6 @@ async fn generate_with_compaction_fixture_for_run(
         .submit(RuntimeCommand::Generate {
             command_id: CommandId::new(),
             run,
-            attempt: AttemptId::new(),
             task,
             scope: Scope::new(project, None, None).unwrap(),
             owner: seat,

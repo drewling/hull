@@ -7,8 +7,8 @@ use crate::{
     },
 };
 use hull_core::{
-    AttemptId, AttemptRouteSnapshot, CommandId, Message, ProjectId, RunId, SeatId, TerminalReason,
-    TokenUsage, UsageRecord, UsageRoute, UsageStatus,
+    AttemptId, CommandId, Message, ProjectId, RunId, Scope, SeatId, TerminalReason, TokenUsage,
+    UsageRecord, UsageRoute, UsageStatus,
 };
 use hull_providers::{Provider, ProviderEffort, RouteId};
 use std::sync::Arc;
@@ -30,7 +30,7 @@ pub struct CompactContextInput {
 struct CompactionTarget {
     run: RunId,
     attempt: AttemptId,
-    route: AttemptRouteSnapshot,
+    model: String,
 }
 
 struct PreparedManualCompaction {
@@ -81,15 +81,13 @@ impl Runtime {
             .map_err(|failure| failure.error)?;
         ensure_not_cancelled(&input.cancellation)?;
 
-        let usage = self
-            .prepare_manual_compaction_usage(
-                input.project,
-                input.seat,
-                &prepared.target,
-                &prepared.route,
-                summary_usage,
-            )
-            .await?;
+        let usage = prepare_manual_compaction_usage(
+            input.project,
+            input.seat,
+            &prepared.target,
+            &prepared.route,
+            summary_usage,
+        );
         let covered_message_count = prepared.older.len();
         let covered_through = prepared
             .older
@@ -111,18 +109,19 @@ impl Runtime {
         input: &CompactContextInput,
     ) -> Result<PreparedManualCompaction, RuntimeError> {
         let (project, seat) = (input.project, input.seat);
-        let (run, attempt, route) = self
+        let record = self
             .store_call(move |store| store.manual_compaction_target(project, seat))
             .await?;
         let target = CompactionTarget {
-            run,
-            attempt,
-            route,
+            run: record.context.run,
+            attempt: record.attempt,
+            model: record.model,
         };
         let mut entries = self
             .store_call(move |store| store.completed_chat_history(project, seat, None))
             .await?;
         if entries.is_empty() {
+            let run = target.run;
             let records = self
                 .store_call(move |store| store.context_transcripts(seat, run))
                 .await?;
@@ -151,47 +150,6 @@ impl Runtime {
             target,
             older,
             limits,
-        })
-    }
-
-    async fn prepare_manual_compaction_usage(
-        &self,
-        project: ProjectId,
-        seat: SeatId,
-        target: &CompactionTarget,
-        route: &crate::Route,
-        tokens: Option<TokenUsage>,
-    ) -> Result<UsageRecord, RuntimeError> {
-        let run = target.run;
-        let scope = self
-            .store_call(move |store| {
-                store
-                    .run_record(project, run)?
-                    .map(|record| record.context.scope)
-                    .ok_or(hull_store::StoreError::RunNotFound)
-            })
-            .await?;
-        Ok(UsageRecord {
-            report_key: format!("manual-compaction-{}", CommandId::new()),
-            run,
-            attempt: target.attempt,
-            scope,
-            seat,
-            route: UsageRoute {
-                provider: target.route.provider.clone(),
-                model: target.route.model.clone(),
-                price_catalog_revision: Some(crate::PRICE_CATALOG_REVISION.to_owned()),
-            },
-            tokens,
-            cost: tokens.and_then(|usage| {
-                crate::calculate_usage_cost(route.provider.as_str(), &route.model, usage)
-            }),
-            status: if tokens.is_some() {
-                UsageStatus::ProviderReported
-            } else {
-                UsageStatus::Unknown
-            },
-            terminal_reason: TerminalReason::Completed,
         })
     }
 
@@ -233,6 +191,37 @@ impl Runtime {
         let (route, provider) = self.route_provider_snapshot(route_id)?;
         let adapter = provider.adapter.clone();
         Ok((route, adapter))
+    }
+}
+
+fn prepare_manual_compaction_usage(
+    project: ProjectId,
+    seat: SeatId,
+    target: &CompactionTarget,
+    route: &crate::Route,
+    tokens: Option<TokenUsage>,
+) -> UsageRecord {
+    UsageRecord {
+        report_key: format!("manual-compaction-{}", CommandId::new()),
+        run: target.run,
+        attempt: target.attempt,
+        scope: Scope::of_project(project),
+        seat,
+        route: UsageRoute {
+            provider: route.provider.as_str().to_owned(),
+            model: target.model.clone(),
+            price_catalog_revision: Some(crate::PRICE_CATALOG_REVISION.to_owned()),
+        },
+        tokens,
+        cost: tokens.and_then(|usage| {
+            crate::calculate_usage_cost(route.provider.as_str(), &route.model, usage)
+        }),
+        status: if tokens.is_some() {
+            UsageStatus::ProviderReported
+        } else {
+            UsageStatus::Unknown
+        },
+        terminal_reason: TerminalReason::Completed,
     }
 }
 

@@ -12,8 +12,9 @@ pub(super) fn max_turns(
     attempt: AttemptId,
     owner: SeatId,
 ) -> StopRunWithDecisionInput {
-    let command_id = CommandId::from_uuid(attempt.as_uuid());
-    let decision_id = DecisionId::from_uuid(attempt.as_uuid());
+    let stop_id = uuid::Uuid::new_v5(&run.as_uuid(), &attempt.get().to_be_bytes());
+    let command_id = CommandId::from_uuid(stop_id);
+    let decision_id = DecisionId::from_uuid(stop_id);
     let now = Timestamp::now();
     let decision = DecisionRequest {
         id: decision_id,
@@ -40,7 +41,7 @@ pub(super) fn max_turns(
         question_kind: DecisionQuestionKind::Choose,
         question: "The seat is stuck after reaching its unattended turn limit. The run is interrupted. Review the transcript and provide guidance in a new turn.".to_owned(),
         response_options: vec![DecisionOption {
-            id: DecisionOptionId::from_uuid(attempt.as_uuid()),
+            id: DecisionOptionId::from_uuid(stop_id),
             response: DecisionResponseKind::Choose,
             label: "I reviewed this stop".to_owned(),
             constraints: Vec::new(),
@@ -71,7 +72,7 @@ mod tests {
         let input = max_turns(
             Scope::new(hull_core::ProjectId::new(), None, None).unwrap(),
             RunId::new(),
-            AttemptId::new(),
+            AttemptId::FIRST,
             owner,
         );
 

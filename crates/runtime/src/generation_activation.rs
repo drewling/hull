@@ -5,8 +5,7 @@ use crate::{
     generation_payload::GenerateInnerInput, generation_setup::PreparedGenerationRoutes,
 };
 use hull_core::{
-    AttemptId, AttemptRouteSnapshot, ContentBlock, Message, MessageId, ProjectId, Role, RunContext,
-    RunId, Scope, SeatId, SourceRevision,
+    AttemptId, ContentBlock, Message, MessageId, ProjectId, Role, RunContext, RunId, Scope, SeatId,
 };
 use hull_providers::ProviderEffort;
 use hull_store::{CommitReceipt, GenerateAdmission};
@@ -20,7 +19,6 @@ pub(super) struct GenerationActivation {
     pub(super) attempt: AttemptId,
     pub(super) scope: Scope,
     pub(super) owner: SeatId,
-    pub(super) route_source: SourceRevision,
     pub(super) messages: Vec<Message>,
     pub(super) max_output_tokens: Option<u32>,
     pub(super) effort: Option<ProviderEffort>,
@@ -28,7 +26,7 @@ pub(super) struct GenerationActivation {
     pub(super) tool_dispatch: ToolDispatchMode,
     pub(super) rewrite_pin: Option<UserModelRewriteDispatchPin>,
     pub(super) has_tools: bool,
-    pub(super) candidate_routes: Vec<(AttemptId, Route, ProviderRegistration)>,
+    pub(super) candidate_routes: Vec<(Route, ProviderRegistration)>,
     pub(super) admission_receipt: CommitReceipt,
     pub(super) context: RunContext,
     pub(super) transcript_history: Vec<Message>,
@@ -57,11 +55,9 @@ pub(super) async fn activate_prepared(
     } = prepared;
     let GenerateInnerInput {
         run,
-        attempt,
         task,
         scope,
         owner,
-        route_source,
         messages,
         max_output_tokens,
         effort,
@@ -73,7 +69,6 @@ pub(super) async fn activate_prepared(
     } = input;
     let PreparedGenerationRoutes {
         route,
-        provider,
         has_tools,
         candidate_routes,
         ..
@@ -86,26 +81,25 @@ pub(super) async fn activate_prepared(
     let (default_system_message, default_system_is_persisted) =
         default_system_message(&transcript_history);
     let reservation = reserve_run(runtime, run)?;
-    let provider_name = provider.name.clone();
-    let route_snapshot = AttemptRouteSnapshot {
-        provider: provider_name,
-        route: route.id.as_str().to_owned(),
-        model: route.model.clone(),
-        source_revision: route_source.clone(),
-        credential_ref: None,
+    let attempt = if retry_interrupted {
+        let (route_id, model) = (route.id.as_str().to_owned(), route.model.clone());
+        match runtime
+            .store_call(move |store| {
+                store.next_attempt(run, &route_id, &model, decision_retry.as_ref())
+            })
+            .await
+        {
+            Ok(attempt) => attempt,
+            Err(error) => {
+                let _ = runtime
+                    .cleanup_failed_attempt_admission(scope.project(), run, owner)
+                    .await;
+                return Err(error);
+            }
+        }
+    } else {
+        AttemptId::FIRST
     };
-    start_attempt(
-        runtime,
-        AttemptStartInput {
-            run,
-            attempt,
-            route_snapshot,
-            decision_retry,
-            owner,
-            project: scope.project(),
-        },
-    )
-    .await?;
     runtime.inner.tool_activity.set_attempt(run, attempt);
     let tool_activity = runtime.inner.tool_activity.finish_guard(run);
     let _ = runtime.inner.admitted.send(RunAdmitted {
@@ -116,7 +110,7 @@ pub(super) async fn activate_prepared(
         owner,
     });
 
-    let active = register_active_run(runtime, run, attempt, owner, reservation, scope.project())?;
+    let active = register_active_run(runtime, run, owner, reservation, scope.project())?;
 
     Ok(Box::new(GenerationActivation {
         _tool_activity: tool_activity,
@@ -124,7 +118,6 @@ pub(super) async fn activate_prepared(
         attempt,
         scope,
         owner,
-        route_source,
         messages,
         max_output_tokens,
         effort,
@@ -205,38 +198,6 @@ fn reserve_run(runtime: &Runtime, run: RunId) -> Result<RunReservation, RuntimeE
     })
 }
 
-struct AttemptStartInput {
-    run: RunId,
-    attempt: AttemptId,
-    route_snapshot: AttemptRouteSnapshot,
-    decision_retry: Option<hull_store::InterruptedRunDecisionLink>,
-    owner: SeatId,
-    project: hull_core::ProjectId,
-}
-
-async fn start_attempt(runtime: &Runtime, input: AttemptStartInput) -> Result<(), RuntimeError> {
-    let AttemptStartInput {
-        run,
-        attempt,
-        route_snapshot,
-        decision_retry,
-        owner,
-        project,
-    } = input;
-    let start_attempt = runtime
-        .store_call(move |store| store.start_attempt(run, attempt, route_snapshot, decision_retry))
-        .await;
-    match start_attempt {
-        Ok(()) => Ok(()),
-        Err(error) => {
-            let _ = runtime
-                .cleanup_failed_attempt_admission(project, run, attempt, owner)
-                .await;
-            Err(error)
-        }
-    }
-}
-
 struct ActiveRunRegistration {
     cancellation: CancellationToken,
     finalization: Arc<AsyncMutex<()>>,
@@ -247,7 +208,6 @@ struct ActiveRunRegistration {
 fn register_active_run(
     runtime: &Runtime,
     run: RunId,
-    attempt: AttemptId,
     owner: SeatId,
     reservation: RunReservation,
     project: ProjectId,
@@ -261,7 +221,6 @@ fn register_active_run(
         cancellation: cancellation.clone(),
         owner,
         project,
-        attempt: Some(attempt),
         cancellation_committed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         cancellation_receipt: Arc::new(std::sync::Mutex::new(None)),
         terminal_persisted: Arc::new(std::sync::atomic::AtomicBool::new(false)),

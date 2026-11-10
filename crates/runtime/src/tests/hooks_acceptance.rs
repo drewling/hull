@@ -60,7 +60,6 @@ async fn post_tool_use_failure_keeps_the_written_file_and_recorded_result() {
         .submit(generate_command(
             CommandId::new(),
             run,
-            AttemptId::new(),
             task,
             Scope::new(project, None, None).unwrap(),
             seat,
@@ -118,7 +117,6 @@ async fn timed_out_prompt_hook_is_recorded_and_prevents_provider_dispatch() {
         .submit(generate_command(
             CommandId::new(),
             run,
-            AttemptId::new(),
             task,
             Scope::new(project, None, None).unwrap(),
             seat,
@@ -206,7 +204,6 @@ async fn cancelling_pre_tool_use_hook_pairs_outer_call_with_cancelled_result() {
                 .submit(generate_command(
                     CommandId::new(),
                     run,
-                    AttemptId::new(),
                     task,
                     Scope::new(project, None, None).unwrap(),
                     seat,
@@ -297,7 +294,6 @@ async fn stop_continuation_respects_the_terminal_unattended_turn_limit() {
         .submit(generate_command(
             CommandId::new(),
             run,
-            AttemptId::new(),
             task,
             Scope::new(project, None, None).unwrap(),
             seat,
@@ -349,7 +345,6 @@ async fn stop_continuation_is_not_admitted_after_cancellation_during_the_hook() 
                 .submit(generate_command(
                     CommandId::new(),
                     run,
-                    AttemptId::new(),
                     task,
                     Scope::new(project, None, None).unwrap(),
                     seat,

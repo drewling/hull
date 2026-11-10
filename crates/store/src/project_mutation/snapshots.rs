@@ -75,7 +75,7 @@ impl Store {
             let transaction = connection.unchecked_transaction()?;
             let owner: Option<(String, String)> = transaction
                 .query_row(
-                    "SELECT project_id,owner_seat FROM runs WHERE id=?1",
+                    "SELECT project_id,seat_id FROM runs WHERE id=?1",
                     [round.run.to_string()],
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )
@@ -120,7 +120,7 @@ impl Store {
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             let owner: Option<(String, String)> = transaction
                 .query_row(
-                    "SELECT project_id,owner_seat FROM runs WHERE id=?1",
+                    "SELECT project_id,seat_id FROM runs WHERE id=?1",
                     [run.to_string()],
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )

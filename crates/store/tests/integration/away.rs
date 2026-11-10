@@ -1,8 +1,7 @@
 use hull_core::{
-    Actor, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, AwayIntervalId, AwayPolicy,
-    AwayPolicyRevision, CommandId, ContentHash, PresenceMode, ProjectId, ProjectRelativePath,
-    QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SetPresenceInput, SourceRevision,
-    TaskId,
+    Actor, ArtifactRef, AttemptId, AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId,
+    ContentHash, PresenceMode, ProjectId, ProjectRelativePath, QueueItemId, RunId, RunState, Scope,
+    SeatId, SetPresenceInput, TaskId,
 };
 use hull_store::{CreateWorkInput, Store, StoreError};
 use tempfile::TempDir;
@@ -59,28 +58,16 @@ fn start_run(
     create_seat(store, project, owner);
     let (task, source_item) = create_work(store, project, owner);
     let run = RunId::new();
-    let source = SourceRevision::new(
-        ProjectRelativePath::new("instructions.md").unwrap(),
-        ContentHash::sha256(b"pinned instructions"),
-    );
     store
-        .begin_run(RunContext::new(
-            run,
-            task,
-            Scope::new(project, None, None).unwrap(),
-            owner,
-            vec![source.clone()],
-        ))
+        .begin_run(&hull_store::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Project { project, task },
+            seat: owner,
+            route_id: "route".to_owned(),
+            model: "model".to_owned(),
+        })
         .unwrap();
-    let attempt = AttemptId::new();
-    let route = AttemptRouteSnapshot {
-        provider: "test-provider".to_owned(),
-        route: "local-store-test".to_owned(),
-        model: "no-provider-called".to_owned(),
-        source_revision: source,
-        credential_ref: None,
-    };
-    store.start_attempt(run, attempt, route, None).unwrap();
+    let attempt = AttemptId::FIRST;
     (task, source_item, run, attempt, owner)
 }
 
@@ -232,21 +219,8 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
         hull_store::QueueItemState::Completed
     );
 
-    assert!(matches!(
-        store.transition_run(CommandId::new(), run, RunState::Completed, owner,),
-        Err(StoreError::InvalidTransition)
-    ));
     store
-        .transition_attempt(
-            CommandId::new(),
-            run,
-            attempt,
-            AttemptState::Completed,
-            owner,
-        )
-        .unwrap();
-    store
-        .transition_run(CommandId::new(), run, RunState::Completed, owner)
+        .finish_run(CommandId::new(), run, RunState::Completed, owner, None)
         .unwrap();
 
     store

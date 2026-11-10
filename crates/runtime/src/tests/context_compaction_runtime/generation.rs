@@ -64,7 +64,6 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
         .submit(RuntimeCommand::Generate {
             command_id: CommandId::new(),
             run,
-            attempt: AttemptId::new(),
             task,
             scope: Scope::new(project, None, None).unwrap(),
             owner: seat,
@@ -148,7 +147,6 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
         .submit(RuntimeCommand::Generate {
             command_id: CommandId::new(),
             run: RunId::new(),
-            attempt: AttemptId::new(),
             task: followup_task,
             scope: Scope::new(project, None, None).unwrap(),
             owner: seat,
@@ -284,7 +282,6 @@ async fn saved_plan_ids_and_statuses_are_reloaded_after_compaction_and_restart()
         .submit(RuntimeCommand::Generate {
             command_id: CommandId::new(),
             run: RunId::new(),
-            attempt: AttemptId::new(),
             task: verify_task,
             scope: Scope::new(project, None, None).unwrap(),
             owner: seat,
@@ -399,7 +396,6 @@ async fn automatic_compaction_decline_preserves_generation() {
         .submit(RuntimeCommand::Generate {
             command_id: CommandId::new(),
             run,
-            attempt: AttemptId::new(),
             task,
             scope: Scope::new(project, None, None).unwrap(),
             owner: seat,

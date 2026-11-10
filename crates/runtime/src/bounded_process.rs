@@ -82,7 +82,7 @@ pub(super) async fn run_bounded_process_with_output(
     {
         use std::os::unix::process::CommandExt;
 
-        if cancellation.is_cancelled() || project != context.scope.project() {
+        if cancellation.is_cancelled() || Some(project) != context.project() {
             return ToolOutcome::Denied {
                 reason: "process execution is not authorized for this project".into(),
             };
@@ -397,7 +397,7 @@ fn signal_process_group(process_group: u32, signal: i32) -> bool {
 #[cfg(all(test, unix))]
 mod tests {
     use super::{ProcessRunConfig, run_bounded_process_with_output};
-    use hull_core::{ProjectId, RunContext, RunId, Scope, SeatId, TaskId, ToolOutcome};
+    use hull_core::{ProjectId, RunContext, RunId, SeatId, TaskId, ToolOutcome};
     use std::{ffi::OsString, path::PathBuf, time::Duration};
     use tokio_util::sync::CancellationToken;
 
@@ -405,13 +405,14 @@ mod tests {
     async fn timeout_result_keeps_captured_stdout_and_stderr() {
         let project = ProjectId::new();
         let root = tempfile::tempdir().unwrap();
-        let context = RunContext::new(
-            RunId::new(),
-            TaskId::new(),
-            Scope::new(project, None, None).unwrap(),
-            SeatId::new(),
-            Vec::new(),
-        );
+        let context = RunContext {
+            run: RunId::new(),
+            owner: SeatId::new(),
+            target: hull_core::RunTarget::Project {
+                project,
+                task: TaskId::new(),
+            },
+        };
         let outcome = run_bounded_process_with_output(
             ProcessRunConfig {
                 project,

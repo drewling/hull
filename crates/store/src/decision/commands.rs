@@ -4,9 +4,9 @@ use super::{
 };
 use crate::{Store, StoreError};
 use hull_core::{
-    Actor, AggregateId, AnswerOrigin, AttemptState, CommandId, DecisionHopState,
-    DecisionQuestionKind, DecisionRevision, DecisionSnapshot, DecisionState, DomainEvent, RunState,
-    Timestamp, WakeId,
+    Actor, AggregateId, AnswerOrigin, CommandId, DecisionHopState, DecisionQuestionKind,
+    DecisionRevision, DecisionSnapshot, DecisionState, DomainEvent, RunState, Scope, Timestamp,
+    WakeId,
 };
 use rusqlite::{TransactionBehavior, params};
 
@@ -31,8 +31,7 @@ impl Store {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let context = crate::load_run_context(&transaction, input.run)?;
-            let project = context.scope.project();
-            crate::execution::validate_run_project(&transaction, input.run, project)?;
+            let project = context.project().ok_or(StoreError::ProjectNotFound)?;
             let request = &input.decision;
             if request.state != DecisionState::Open
                 || request.revision != DecisionRevision::FIRST
@@ -81,78 +80,22 @@ impl Store {
                 return Err(StoreError::ProjectNotFound);
             }
 
-            if context.scope != request.scope {
+            if request.scope != Scope::of_project(project) {
                 return Err(StoreError::InvalidDecisionState);
             }
             crate::validate_scope_parents(&transaction, &request.scope)?;
 
-            let changed = transaction.execute(
-                "UPDATE attempts SET state='interrupted' WHERE run_id=?1 AND attempt_id=?2 AND state='running'",
-                rusqlite::params![input.run.to_string(), input.attempt.to_string()],
-            )?;
-            if changed != 1 {
-                return Err(StoreError::InvalidTransition);
-            }
-            crate::append_event(
+            crate::runs::end_run(
                 &transaction,
-                &context.scope,
-                AggregateId::Attempt(input.attempt),
-                crate::next_aggregate_version(
-                    &transaction,
-                    "attempt",
-                    &input.attempt.to_string(),
-                )?,
                 input.command_id,
-                Actor::Seat(input.owner),
-                DomainEvent::AttemptTransitioned {
-                    run: input.run,
-                    attempt: input.attempt,
-                    state: AttemptState::Interrupted,
-                    failure_detail: None,
-                },
-            )?;
-
-            let changed = transaction.execute(
-                "UPDATE runs SET state='interrupted' WHERE id=?1 AND state='running'",
-                [input.run.to_string()],
-            )?;
-            if changed != 1 {
-                return Err(StoreError::InvalidTransition);
-            }
-            super::super::routine::occurrence_run_transition(
-                &transaction,
-                project,
-                input.run,
+                &context,
                 RunState::Interrupted,
-                Timestamp::now(),
+                None,
             )?;
-            crate::append_event(
+            crate::append_run_event(
                 &transaction,
-                &context.scope,
-                AggregateId::Run(input.run),
-                crate::next_aggregate_version(
-                    &transaction,
-                    "run",
-                    &input.run.to_string(),
-                )?,
+                &context,
                 input.command_id,
-                Actor::Seat(input.owner),
-                DomainEvent::RunTransitioned {
-                    run: input.run,
-                    state: RunState::Interrupted,
-                },
-            )?;
-            crate::append_event(
-                &transaction,
-                &context.scope,
-                AggregateId::Run(input.run),
-                crate::next_aggregate_version(
-                    &transaction,
-                    "run",
-                    &input.run.to_string(),
-                )?,
-                input.command_id,
-                Actor::Seat(input.owner),
                 DomainEvent::RunStopRecorded {
                     run: input.run,
                     attempt: input.attempt,

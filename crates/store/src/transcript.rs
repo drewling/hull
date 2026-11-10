@@ -1,10 +1,9 @@
 use super::{
-    Actor, AggregateId, AttemptId, AttemptState, CommandId, DomainEvent, Message, RunContext,
-    RunId, RunState, SeatId, Store, StoreError, Timestamp, TranscriptRecord, append_event,
-    load_run_context, next_aggregate_version, run_state_text,
+    AttemptId, CommandId, DomainEvent, Message, RunContext, RunId, RunRecord, RunState, Store,
+    StoreError, Timestamp, TranscriptRecord, append_run_event, load_run,
 };
 use hull_core::{ContentBlock, Role};
-use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{Transaction, TransactionBehavior, params};
 
 impl Store {
     /// Appends a message to a run attempt and emits its transcript event atomically.
@@ -24,12 +23,10 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let context = load_run_context(&transaction, run)?;
+            let record = load_run(&transaction, run)?;
             validate_transcript_attempt(
-                &transaction,
-                run,
+                &record,
                 attempt,
-                context.owner,
                 message.covered_up_to().is_some(),
                 message.role() == Role::Tool
                     && !message.content().is_empty()
@@ -38,7 +35,7 @@ impl Store {
                         .iter()
                         .all(|block| matches!(block, ContentBlock::ToolResult(_))),
             )?;
-            insert_transcript(&transaction, &context, attempt, message)?;
+            insert_transcript(&transaction, &record.context, attempt, message)?;
             transaction.commit()?;
             Ok(())
         })
@@ -103,23 +100,20 @@ pub(crate) fn insert_transcript(
     let sequence_u64 = u64::try_from(sequence)
         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
     transaction.execute(
-        "INSERT INTO transcripts(run_id,sequence,attempt_id,created_at,message_json)
+        "INSERT INTO transcripts(run_id,sequence,attempt,created_at,message_json)
          VALUES(?1,?2,?3,?4,?5)",
         params![
             run.to_string(),
             sequence,
-            attempt.to_string(),
+            attempt.get(),
             crate::seat_view::timestamp_text(Timestamp::now()),
             serde_json::to_string(&message)?,
         ],
     )?;
-    append_event(
+    append_run_event(
         transaction,
-        &context.scope,
-        AggregateId::Run(run),
-        next_aggregate_version(transaction, "run", &run.to_string())?,
+        context,
         CommandId::new(),
-        Actor::Seat(context.owner),
         DomainEvent::TranscriptCommitted {
             run,
             message,
@@ -128,43 +122,24 @@ pub(crate) fn insert_transcript(
     )?;
     Ok(())
 }
-pub(crate) fn validate_transcript_attempt(
-    transaction: &Transaction<'_>,
-    run: RunId,
+fn validate_transcript_attempt(
+    record: &RunRecord,
     attempt: AttemptId,
-    owner: SeatId,
     is_compaction_summary: bool,
     is_tool_result: bool,
 ) -> Result<(), StoreError> {
-    let row: Option<(String, String, Option<String>)> = transaction
-        .query_row(
-            "SELECT r.state,r.owner_seat,a.state
-               FROM runs r
-               LEFT JOIN attempts a ON a.run_id=r.id AND a.attempt_id=?2
-              WHERE r.id=?1",
-            params![run.to_string(), attempt.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()?;
-    let Some((run_state, run_owner, attempt_state)) = row else {
-        return Err(StoreError::RunNotFound);
-    };
-    let Some(attempt_state) = attempt_state else {
+    if attempt > record.attempt {
         return Err(StoreError::AttemptNotFound);
+    }
+    let allowed = match record.state {
+        RunState::Running => attempt == record.attempt,
+        RunState::Completed => is_compaction_summary && attempt == record.attempt,
+        RunState::Cancelled => is_tool_result && attempt == record.attempt,
+        _ => false,
     };
-    if super::parse_id::<SeatId>(&run_owner)? != owner {
-        return Err(StoreError::WrongOwner);
+    if allowed {
+        Ok(())
+    } else {
+        Err(StoreError::InvalidTransition)
     }
-    let running = run_state == run_state_text(RunState::Running)
-        && attempt_state == super::attempt_state_text(AttemptState::Running);
-    let completed_summary = is_compaction_summary
-        && run_state == run_state_text(RunState::Completed)
-        && attempt_state == super::attempt_state_text(AttemptState::Completed);
-    let cancelled_result = is_tool_result
-        && run_state == run_state_text(RunState::Cancelled)
-        && attempt_state == super::attempt_state_text(AttemptState::Cancelled);
-    if !running && !completed_summary && !cancelled_result {
-        return Err(StoreError::InvalidTransition);
-    }
-    Ok(())
 }

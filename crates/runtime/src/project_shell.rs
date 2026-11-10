@@ -22,7 +22,9 @@ impl Runtime {
             .get("action")
             .and_then(serde_json::Value::as_str)
             .unwrap_or("run");
-        let project = context.scope.project();
+        let Some(project) = context.project() else {
+            return crate::tools::no_project();
+        };
         match action {
             "run" => {
                 let Some(command) = arguments.get("command").and_then(serde_json::Value::as_str)

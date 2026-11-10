@@ -93,9 +93,9 @@ fn validate_declaration(
         declaration.item,
         declaration.owner,
     )?;
-    let source: Option<(String, String, String, String)> = transaction
+    let source: Option<(String, String, i64, String)> = transaction
         .query_row(
-            "SELECT task_id,source_queue_item_id,current_attempt_id,state FROM runs WHERE id=?1",
+            "SELECT task_id,source_queue_item_id,attempt,state FROM runs WHERE id=?1",
             [declaration.run.to_string()],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
@@ -105,7 +105,7 @@ fn validate_declaration(
     };
     if parse_id::<TaskId>(&source_task)? != declaration.task
         || source_item != declaration.item.to_string()
-        || current_attempt != declaration.attempt.to_string()
+        || current_attempt != i64::from(declaration.attempt.get())
         || run_state != "running"
     {
         return Err(StoreError::WrongOwner);
@@ -153,12 +153,12 @@ fn persist_declaration(
     )?;
     let declared_at = Timestamp::now();
     transaction.execute(
-        "INSERT INTO work_cancellations(task_id,source_item_id,source_run_id,source_attempt_id,revision,reason,actor_json,declared_at,evidence_json) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        "INSERT INTO work_cancellations(task_id,source_item_id,source_run_id,source_attempt,revision,reason,actor_json,declared_at,evidence_json) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
         params![
             declaration.task.to_string(),
             declaration.item.to_string(),
             declaration.run.to_string(),
-            declaration.attempt.to_string(),
+            declaration.attempt.get(),
             i64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
             declaration.reason,
             serde_json::to_string(&Actor::Seat(declaration.owner))?,

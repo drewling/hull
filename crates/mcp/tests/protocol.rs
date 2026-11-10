@@ -28,13 +28,14 @@ fn session_key(project: ProjectId) -> SessionKey {
 
 fn make_call(project: ProjectId, catalog: ContentHash, schema: ContentHash, text: &str) -> McpCall {
     let scope = Scope::new(project, None, None).unwrap();
-    let context = RunContext::new(
-        RunId::new(),
-        TaskId::new(),
-        scope,
-        SeatId::new(),
-        Vec::new(),
-    );
+    let context = RunContext {
+        run: RunId::new(),
+        owner: SeatId::new(),
+        target: hull_core::RunTarget::Project {
+            project: scope.project(),
+            task: TaskId::new(),
+        },
+    };
     McpCall::new(
         context,
         ToolCall::new(ToolCallId::new(), "echo", json!({ "text": text })).unwrap(),

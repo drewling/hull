@@ -221,7 +221,9 @@ async fn execute_todo_action(
     arguments: TodoArguments,
     cancellation: CancellationToken,
 ) -> Result<ToolOutcome, ToolFailure> {
-    let project = context.run.scope.project();
+    let Some(project) = context.run.project() else {
+        return Ok(crate::tools::no_project());
+    };
     let run = context.run.run;
     let seat = context.run.owner;
     let actor = Actor::Seat(seat);

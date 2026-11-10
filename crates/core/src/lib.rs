@@ -21,10 +21,10 @@ pub use away::{
     AwayBriefing, AwayBriefingInput, AwayInterval, AwayIntervalEnd, AwayPolicy, AwayPolicyEvent,
     AwayPolicyRevision, BriefingItem, BriefingKind, PresenceMode, SetPresenceInput,
 };
-pub use context::{AttemptRouteSnapshot, HostRunContext, RunContext};
+pub use context::{RunContext, RunTarget};
 pub use events::{
-    Actor, AggregateId, AttemptState, DecisionBlockerPin, DecisionSnapshot, DomainEvent,
-    EventEnvelope, JournalScope, QueueItemCloseReason, RunState, RunStopReason,
+    Actor, AggregateId, DecisionBlockerPin, DecisionSnapshot, DomainEvent, EventEnvelope,
+    JournalScope, QueueItemCloseReason, RunState, RunStopReason,
 };
 pub use ids::{
     AttemptId, AwayIntervalId, CommandId, DecisionId, DecisionOptionId, EventCursor, EventId,

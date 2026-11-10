@@ -6,8 +6,8 @@ use std::sync::Arc;
 fn snapshots_track_overlapping_calls_attempt_changes_and_terminal_state() {
     let registry = Arc::new(ToolActivityRegistry::default());
     let run = RunId::new();
-    let attempt = AttemptId::new();
-    let subscription = registry.prepare(run, attempt).expect("new run observer");
+    let attempt = AttemptId::FIRST;
+    let subscription = registry.prepare(run).expect("new run observer");
     assert_eq!(subscription.snapshot().phase, ToolActivityPhase::Pending);
     assert_eq!(subscription.snapshot().active_call_count, 0);
 
@@ -25,7 +25,7 @@ fn snapshots_track_overlapping_calls_attempt_changes_and_terminal_state() {
     drop(second);
     assert_eq!(subscription.snapshot().active_call_count, 0);
 
-    let next_attempt = AttemptId::new();
+    let next_attempt = AttemptId::FIRST.next().unwrap();
     let next_call = ToolCallId::new();
     let sequence_before_attempt = subscription.snapshot().sequence;
     let next = registry
@@ -43,7 +43,7 @@ fn snapshots_track_overlapping_calls_attempt_changes_and_terminal_state() {
 
     drop(next);
     assert_eq!(subscription.snapshot().phase, ToolActivityPhase::Pending);
-    let final_attempt = AttemptId::new();
+    let final_attempt = next_attempt.next().unwrap();
     registry.set_attempt(run, final_attempt);
     let transitioned = subscription.snapshot();
     assert_eq!(transitioned.attempt, final_attempt);

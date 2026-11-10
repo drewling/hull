@@ -34,9 +34,9 @@ async fn public_cancel_kills_started_process_and_persists_unknown_effect() {
     .await;
     let cleanup = DetachedChildCleanup(grandchild_pid_path.clone());
     let run = RunId::new();
-    let attempt = AttemptId::new();
+    let _attempt = AttemptId::FIRST;
     let runtime = h.runtime.clone();
-    let generation_command = generate_command(&h, run, attempt);
+    let generation_command = generate_command(&h, run);
     let generate = tokio::spawn(async move { runtime.submit(generation_command).await });
 
     wait_for_checkpoint(&marker, &grandchild_pid_path).await;
@@ -118,7 +118,7 @@ async fn public_cancel_before_provider_tool_proposal_prevents_process_launch() {
     ))
     .await;
     let run = RunId::new();
-    let generation_command = generate_command(&h, run, AttemptId::new());
+    let generation_command = generate_command(&h, run);
     let runtime = h.runtime.clone();
     let generate = tokio::spawn(async move { runtime.submit(generation_command).await });
 

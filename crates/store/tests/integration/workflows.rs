@@ -1,5 +1,5 @@
 use hull_core::{
-    Actor, ArtifactRef, AttemptId, CommandId, ContentHash, EventCursor, MissionId, ProjectId,
+    Actor, ArtifactRef, CommandId, ContentHash, EventCursor, MissionId, ProjectId,
     ProjectRelativePath, QueueItemId, RunId, Scope, SeatId, SliceId, SourceRevision, TaskId,
 };
 use hull_store::{CreateMissionInput, CreateSliceInput, CreateWorkInput, Store, StoreError};
@@ -205,30 +205,26 @@ fn blocker_gates_run_admission() {
     );
 
     let run = RunId::new();
-    let run_context = hull_core::RunContext::new(
-        run,
-        task,
-        Scope::new(project, None, None).unwrap(),
-        owner,
-        vec![],
-    );
+    let new_run = hull_store::NewRun {
+        id: run,
+        target: hull_core::RunTarget::Project { project, task },
+        seat: owner,
+        route_id: "route".to_owned(),
+        model: "model".to_owned(),
+    };
     assert!(matches!(
-        store.begin_run(run_context),
+        store.begin_run(&new_run),
         Err(StoreError::WorkBlocked)
     ));
 
     let admission_events = store.events_after(project, EventCursor::ZERO, 50).unwrap();
     let generated = store.admit_generate(
         CommandId::new(),
-        run,
-        AttemptId::new(),
-        task,
-        &Scope::new(project, None, None).unwrap(),
-        vec![SourceRevision::new(
+        &new_run,
+        &[SourceRevision::new(
             ProjectRelativePath::new("instructions.md").unwrap(),
             ContentHash::sha256(b"source"),
         )],
-        owner,
         hull_store::GenerateAdmissionOptions::default(),
     );
     assert!(matches!(generated, Err(StoreError::WorkBlocked)));
@@ -247,19 +243,7 @@ fn blocker_gates_run_admission() {
     let unblocked = store.work_snapshot(project, task, 10).unwrap();
     assert_eq!(unblocked.obligations[0].blocked_reason, None);
 
-    let source_revision = SourceRevision::new(
-        ProjectRelativePath::new("instructions.md").unwrap(),
-        ContentHash::sha256(b"source"),
-    );
-    store
-        .begin_run(hull_core::RunContext::new(
-            run,
-            task,
-            Scope::new(project, None, None).unwrap(),
-            owner,
-            vec![source_revision.clone()],
-        ))
-        .unwrap();
+    store.begin_run(&new_run).unwrap();
     store
         .set_obligation_blocked(
             CommandId::new(),
@@ -270,37 +254,12 @@ fn blocker_gates_run_admission() {
             Some("Pause before provider attempt".to_owned()),
         )
         .unwrap();
-    let route = hull_core::AttemptRouteSnapshot {
-        provider: "fixture".into(),
-        route: "fixture-route".into(),
-        model: "fixture-model".into(),
-        source_revision,
-        credential_ref: None,
-    };
     assert!(matches!(
-        store.start_attempt(run, AttemptId::new(), route, None),
+        store.next_attempt(run, "route", "model", None),
         Err(StoreError::WorkBlocked)
     ));
     store
         .set_obligation_blocked(CommandId::new(), task, item, 4, owner, None)
-        .unwrap();
-    let attempt = AttemptId::new();
-    store
-        .start_attempt(
-            run,
-            attempt,
-            hull_core::AttemptRouteSnapshot {
-                provider: "fixture".into(),
-                route: "fixture-route".into(),
-                model: "fixture-model".into(),
-                source_revision: SourceRevision::new(
-                    ProjectRelativePath::new("instructions.md").unwrap(),
-                    ContentHash::sha256(b"source"),
-                ),
-                credential_ref: None,
-            },
-            None,
-        )
         .unwrap();
 }
 

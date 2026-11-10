@@ -10,7 +10,7 @@ fn scoped_attempt_for_provider(
     store: &Store,
     scope: Scope,
     seat: SeatId,
-    provider: &str,
+    _provider: &str,
 ) -> (RunId, AttemptId) {
     let task = TaskId::new();
     store
@@ -26,36 +26,29 @@ fn scoped_attempt_for_provider(
             source_revision: None,
         })
         .unwrap();
-    let source = SourceRevision::new(
-        ProjectRelativePath::new("instructions.md").unwrap(),
-        ContentHash::sha256(b"test"),
-    );
     let run = RunId::new();
     store
-        .begin_run(RunContext::new(
-            run,
-            task,
-            scope,
-            seat,
-            vec![source.clone()],
-        ))
-        .unwrap();
-    let attempt = AttemptId::new();
-    store
-        .start_attempt(
-            run,
-            attempt,
-            AttemptRouteSnapshot {
-                provider: provider.into(),
-                route: "fixture".into(),
-                model: "fixture-model".into(),
-                source_revision: source,
-                credential_ref: None,
+        .begin_run(&hull_store::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Project {
+                project: scope.project(),
+                task,
             },
+            seat,
+            route_id: "route".to_owned(),
+            model: "fixture-model".to_owned(),
+        })
+        .unwrap();
+    store
+        .finish_run(
+            CommandId::new(),
+            run,
+            hull_core::RunState::Completed,
+            seat,
             None,
         )
         .unwrap();
-    (run, attempt)
+    (run, AttemptId::FIRST)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -123,7 +116,7 @@ fn report(
 }
 
 #[test]
-fn mission_usage_includes_slices_once_and_reports_missing_attempts() {
+fn mission_usage_includes_slices_once() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
     let project = ProjectId::new();
@@ -192,14 +185,6 @@ fn mission_usage_includes_slices_once_and_reports_missing_attempts() {
             }
         ]
     );
-    let (_, _missing) = scoped_attempt(
-        &store,
-        Scope::new(project, Some(mission), Some(slice)).unwrap(),
-        seat,
-    );
-    let partial = store.mission_usage(project, mission).unwrap();
-    assert_eq!(partial.cost_coverage, UsageCoverage::Partial);
-    assert_eq!(partial.costs, complete.costs);
     assert!(matches!(
         store.mission_usage(ProjectId::new(), mission),
         Err(StoreError::MissionNotFound)

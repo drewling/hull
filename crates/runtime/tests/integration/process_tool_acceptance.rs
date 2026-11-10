@@ -259,11 +259,10 @@ async fn harness(
     }
 }
 
-fn generate_command(h: &Harness, run: RunId, attempt: AttemptId) -> RuntimeCommand {
+fn generate_command(h: &Harness, run: RunId) -> RuntimeCommand {
     RuntimeCommand::Generate {
         command_id: CommandId::new(),
         run,
-        attempt,
         task: h.task,
         scope: Scope::new(h.project, None, None).unwrap(),
         owner: h.owner,

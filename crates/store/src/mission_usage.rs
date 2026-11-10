@@ -27,7 +27,7 @@ impl Store {
                 return Err(StoreError::MissionNotFound);
             }
             let attempt_count: i64 = transaction.query_row(
-                "SELECT COUNT(*) FROM attempts a JOIN runs r ON r.id=a.run_id WHERE r.project_id=?1 AND json_extract(r.context_json, '$.scope.mission')=?2",
+                "SELECT COALESCE(SUM(attempt),0) FROM runs WHERE project_id=?1 AND id IN (SELECT run_id FROM usage_records WHERE json_extract(payload_json, '$.scope.mission')=?2)",
                 params![project.to_string(), mission.to_string()], |row| row.get(0),
             )?;
             let attempt_count = usize::try_from(attempt_count)
@@ -44,7 +44,7 @@ impl Store {
                 });
             }
             let mut statement = transaction.prepare(
-                "SELECT u.payload_json FROM usage_records u JOIN runs r ON r.id=u.run_id WHERE r.project_id=?1 AND json_extract(r.context_json, '$.scope.mission')=?2 ORDER BY u.run_id,u.attempt_id,u.report_key",
+                "SELECT u.payload_json FROM usage_records u JOIN runs r ON r.id=u.run_id WHERE r.project_id=?1 AND json_extract(u.payload_json, '$.scope.mission')=?2 ORDER BY u.run_id,u.attempt,u.report_key",
             )?;
             let rows = statement.query_map(params![project.to_string(), mission.to_string()], |row| row.get::<_, String>(0))?;
             let mut usage = UsageAccumulator::new();

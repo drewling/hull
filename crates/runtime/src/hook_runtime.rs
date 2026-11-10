@@ -249,7 +249,7 @@ impl Runtime {
         let max_input_bytes = invocation.stdin.len();
         let outcome = run_bounded_process_with_output(
             ProcessRunConfig {
-                project: context.scope.project(),
+                project: crate::tools::project_of(context)?,
                 root: paths.project_root.clone(),
                 executable: PathBuf::from("/bin/sh"),
                 fixed_args: vec!["-c".into(), handler.command.clone()].into(),
