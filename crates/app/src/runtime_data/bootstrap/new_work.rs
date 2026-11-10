@@ -615,8 +615,7 @@ impl NewWorkComposer {
             ComposerEvent::Seat => self.cycle_seat(cx),
             ComposerEvent::ModelChanged(target) => self.select_model(target.clone(), cx),
             ComposerEvent::ModelMenuOpen(open) => self.set_model_menu_open(*open, cx),
-            ComposerEvent::Schedule => self.set_routine_intent(true, cx),
-            ComposerEvent::Routine => self.set_routine_intent(false, cx),
+            ComposerEvent::RoutineIntent(schedule) => self.set_routine_intent(*schedule, cx),
             ComposerEvent::Send => self.begin_submit(cx),
             ComposerEvent::Retry => {
                 if self.model_picker.read(cx).error.is_some() {

@@ -18,7 +18,7 @@ impl Composer {
 
     fn chip(
         id: String,
-        label: String,
+        label: &str,
         icon: IconName,
         handler: &Listener,
         focus: &FocusHandle,
@@ -34,7 +34,7 @@ impl Composer {
             .accessibility_id(id)
             .accessibility_label(accessibility_label)
             .icon(icon)
-            .label(crate::format::ellipsize(&label, CHIP_LABEL_MAX_CHARS))
+            .label(crate::format::ellipsize(label, CHIP_LABEL_MAX_CHARS))
             .small()
             .ghost()
             .rounded(px(CONTROL_RADIUS))
@@ -147,7 +147,7 @@ impl Composer {
                     id("routine"),
                     false,
                     !self.status.routine_selected,
-                    &Self::emit(cx, ComposerEvent::Routine),
+                    &Self::emit(cx, ComposerEvent::RoutineIntent(false)),
                     &self.focus.routine,
                     window,
                     cx,
@@ -157,7 +157,7 @@ impl Composer {
                     id("schedule"),
                     true,
                     self.status.routine_selected,
-                    &Self::emit(cx, ComposerEvent::Schedule),
+                    &Self::emit(cx, ComposerEvent::RoutineIntent(true)),
                     &self.focus.schedule,
                     window,
                     cx,
@@ -192,7 +192,7 @@ impl Composer {
             .when_some(self.status.project.clone(), |this, project| {
                 this.child(Self::chip(
                     id("project"),
-                    project,
+                    &project,
                     IconName::Folder,
                     &Self::emit(cx, ComposerEvent::Project),
                     &self.focus.project,
@@ -203,7 +203,7 @@ impl Composer {
             .when_some(self.status.seat.clone(), |this, seat| {
                 this.child(div().flex_shrink_0().child(Self::chip(
                     id("seat"),
-                    seat,
+                    &seat,
                     IconName::User,
                     &Self::emit(cx, ComposerEvent::Seat),
                     &self.focus.seat,
