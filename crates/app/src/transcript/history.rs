@@ -551,7 +551,9 @@ impl TranscriptView {
         page: TranscriptContentPage,
         cx: &mut Context<Self>,
     ) -> bool {
-        if page.project != Some(self.target.project)
+        let project =
+            (self.target.seat != hull_core::SeatId::HULL_LEAD).then_some(self.target.project);
+        if page.project != project
             || page.run != requested_run
             || !self
                 .loaded_runs
