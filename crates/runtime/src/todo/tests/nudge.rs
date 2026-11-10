@@ -53,8 +53,10 @@ async fn run_plan_fixture(
         "fixture-model",
         None,
         RouteCapabilities {
-            required: BTreeSet::from([Capability::Streaming]).into(),
-            available: BTreeSet::from([Capability::Streaming, Capability::ToolCalls]).into(),
+            required: [Capability::Streaming].into_iter().collect(),
+            available: [Capability::Streaming, Capability::ToolCalls]
+                .into_iter()
+                .collect(),
         },
     );
     let mut provider = todo_provider(

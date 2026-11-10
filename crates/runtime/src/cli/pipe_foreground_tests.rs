@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::HashMap,
     fs,
     path::Path,
     sync::{
@@ -67,7 +67,7 @@ async fn foreground_fixture(directory: &Path) -> ForegroundFixture {
     );
     let calls = Arc::new(AtomicUsize::new(0));
     let adapter: Arc<dyn Provider> = Arc::new(ForegroundCountingProvider(calls.clone()));
-    let capabilities: BTreeSet<_> = [Capability::Streaming].into_iter().collect();
+    let capabilities: CapabilityAvailability = [Capability::Streaming].into_iter().collect();
     let route = Route::new(
         route_id.clone(),
         provider_id.clone(),
@@ -75,8 +75,8 @@ async fn foreground_fixture(directory: &Path) -> ForegroundFixture {
         "test-model",
         None,
         RouteCapabilities {
-            required: BTreeSet::from([Capability::Streaming]).into(),
-            available: capabilities.into(),
+            required: [Capability::Streaming].into_iter().collect(),
+            available: capabilities,
         },
     );
     let provider = ProviderRegistration {
