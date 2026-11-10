@@ -76,7 +76,6 @@ pub enum DecisionQuestionKind {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct BlockedWorkContext {
-    pub count: u32,
     pub items: Vec<BlockedWorkItem>,
     pub summary: String,
 }
@@ -95,7 +94,6 @@ pub struct DecisionOption {
     pub response: DecisionResponseKind,
     pub label: String,
     pub constraints: Vec<DecisionConstraint>,
-    pub action: Option<PinnedAction>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -113,23 +111,12 @@ pub enum DecisionResponseKind {
 pub enum DecisionConstraint {
     AllowedValues(Vec<DecisionValue>),
     NonEmptyText,
-    MaximumTextBytes(u32),
-    MustPreserveScope(Scope),
-    RequiresExplicitConfirmation,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum DecisionValue {
     Text(String),
-    Count(u32),
-    Scope(Scope),
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct PinnedAction {
-    pub artifact: ArtifactRef,
-    pub source_revision: SourceRevision,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -187,8 +174,6 @@ pub enum DecisionError {
     EmptyOptionLabel,
     #[error("decision options do not match the question kind")]
     QuestionResponseMismatch,
-    #[error("approval option is missing its immutable action pin")]
-    MissingActionPin,
     #[error("decision response payload does not match the option")]
     ResponseKindMismatch,
     #[error("decision response violates an option constraint")]
@@ -227,12 +212,8 @@ impl DecisionRequest {
         if self.response_options.is_empty() {
             return Err(DecisionError::NoResponseOptions);
         }
-        if u32::try_from(self.blocked.items.len())
-            .map_or(true, |sample_count| self.blocked.count < sample_count)
+        if self.question_kind == DecisionQuestionKind::ResolveBlock && self.blocked.items.is_empty()
         {
-            return Err(DecisionError::MissingBlockedContext);
-        }
-        if self.question_kind == DecisionQuestionKind::ResolveBlock && self.blocked.count == 0 {
             return Err(DecisionError::MissingBlockedContext);
         }
         if self
@@ -287,9 +268,6 @@ impl DecisionRequest {
             };
             if !response_allowed {
                 return Err(DecisionError::QuestionResponseMismatch);
-            }
-            if option.response == DecisionResponseKind::Approve && option.action.is_none() {
-                return Err(DecisionError::MissingActionPin);
             }
         }
         self.validate_review_links()?;
@@ -360,7 +338,7 @@ impl DecisionAnswer {
             return Err(DecisionError::ResponseKindMismatch);
         }
         for constraint in &option.constraints {
-            if !constraint_matches(constraint, &self.payload, self.actor) {
+            if !constraint_matches(constraint, &self.payload) {
                 return Err(DecisionError::ResponseConstraintViolation);
             }
         }
@@ -390,11 +368,7 @@ fn payload_matches(kind: DecisionResponseKind, payload: &DecisionResponsePayload
     )
 }
 
-fn constraint_matches(
-    constraint: &DecisionConstraint,
-    payload: &DecisionResponsePayload,
-    actor: Actor,
-) -> bool {
+fn constraint_matches(constraint: &DecisionConstraint, payload: &DecisionResponsePayload) -> bool {
     match constraint {
         DecisionConstraint::AllowedValues(allowed) => {
             payload_value(payload).is_some_and(|value| allowed.contains(&value))
@@ -402,15 +376,6 @@ fn constraint_matches(
         DecisionConstraint::NonEmptyText => {
             payload_text(payload).is_some_and(|text| !text.trim().is_empty())
         }
-        DecisionConstraint::MaximumTextBytes(maximum) => {
-            payload_text(payload).is_some_and(|text| {
-                usize::try_from(*maximum).is_ok_and(|maximum| text.len() <= maximum)
-            })
-        }
-        DecisionConstraint::MustPreserveScope(scope) => {
-            matches!(payload, DecisionResponsePayload::Choose { value: DecisionValue::Scope(value) } if value == scope)
-        }
-        DecisionConstraint::RequiresExplicitConfirmation => actor != Actor::System,
     }
 }
 
@@ -461,7 +426,6 @@ mod tests {
             state: DecisionState::Open,
             urgency: DecisionUrgency::Normal,
             blocked: BlockedWorkContext {
-                count: 0,
                 items: Vec::new(),
                 summary: String::new(),
             },
@@ -472,7 +436,6 @@ mod tests {
                 response: DecisionResponseKind::Choose,
                 label: "Continue".to_owned(),
                 constraints,
-                action: None,
             }],
             evidence: Vec::new(),
             proposal: None,
@@ -569,25 +532,11 @@ mod tests {
     }
 
     #[test]
-    fn request_response_options_match_question_kind_and_approvals_pin_actions() {
+    fn request_response_options_match_question_kind() {
         let holder = Actor::Seat(crate::SeatId::new());
         let mut request = request(holder, Vec::new());
         request.question_kind = DecisionQuestionKind::ApproveAction;
         request.response_options[0].response = DecisionResponseKind::Approve;
-        assert_eq!(request.validate(), Err(DecisionError::MissingActionPin));
-
-        let artifact = ArtifactRef {
-            path: crate::ProjectRelativePath::new("actions/approved.json").unwrap(),
-            content_hash: crate::ContentHash::sha256(b"action"),
-            media_type: Some("application/json".to_owned()),
-        };
-        request.response_options[0].action = Some(PinnedAction {
-            source_revision: SourceRevision::new(
-                artifact.path.clone(),
-                artifact.content_hash.clone(),
-            ),
-            artifact,
-        });
         assert!(request.validate().is_ok());
 
         request.question_kind = DecisionQuestionKind::Choose;

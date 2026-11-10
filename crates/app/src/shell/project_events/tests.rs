@@ -390,7 +390,6 @@ fn inbox_decision_event(project: ProjectId) -> EventEnvelope {
                     state: DecisionState::Open,
                     urgency: DecisionUrgency::Normal,
                     blocked: BlockedWorkContext {
-                        count: 0,
                         items: Vec::new(),
                         summary: String::new(),
                     },
@@ -401,7 +400,6 @@ fn inbox_decision_event(project: ProjectId) -> EventEnvelope {
                         response: DecisionResponseKind::Choose,
                         label: "Continue".into(),
                         constraints: Vec::new(),
-                        action: None,
                     }],
                     evidence: Vec::new(),
                     proposal: None,

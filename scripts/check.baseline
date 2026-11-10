@@ -11,12 +11,12 @@ clippy:let_underscore_must_use 307
 clippy:panic 3
 clippy:struct_excessive_bools 24
 clippy:too_many_arguments 218
-clippy:too_many_lines 449
+clippy:too_many_lines 448
 clippy:unwrap_used 387
 command_id_new 281
 const_max 137
 dead_pub_fn 7
-docs_md_lines 2167
+docs_md_lines 2161
 docs_unlisted_md 0
 fake_provider 51
 files_over_600 56
@@ -31,7 +31,7 @@ process_code 19
 runtime_reexports_store 1
 schema_tables 38
 schema_tables_without_goal 38
-source_revision_new 36
+source_revision_new 35
 store_error_variants 105
 store_fs_io 17
 store_json_extract 42

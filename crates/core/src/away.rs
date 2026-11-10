@@ -1,51 +1,7 @@
 use crate::{Actor, ArtifactRef, DecisionId, EventCursor, EventId, ProjectId, RunId, TaskId};
 use serde::{Deserialize, Serialize};
-use std::num::NonZeroU64;
 
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
-#[serde(transparent)]
-pub struct AwayPolicyRevision(NonZeroU64);
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("away policy revision must be greater than zero")]
-pub struct InvalidAwayPolicyRevision;
-
-impl AwayPolicyRevision {
-    pub const FIRST: Self = Self(NonZeroU64::MIN);
-
-    /// Creates a revision from a positive integer.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`InvalidAwayPolicyRevision`] when `value` is zero.
-    pub fn new(value: u64) -> Result<Self, InvalidAwayPolicyRevision> {
-        NonZeroU64::new(value)
-            .map(Self)
-            .ok_or(InvalidAwayPolicyRevision)
-    }
-
-    #[must_use]
-    pub const fn get(self) -> u64 {
-        self.0.get()
-    }
-
-    #[must_use]
-    pub fn next(self) -> Option<Self> {
-        self.get()
-            .checked_add(1)
-            .and_then(NonZeroU64::new)
-            .map(Self)
-    }
-}
-
-impl<'de> Deserialize<'de> for AwayPolicyRevision {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        Self::new(u64::deserialize(deserializer)?).map_err(serde::de::Error::custom)
-    }
-}
+crate::ids::revision!(AwayPolicyRevision);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

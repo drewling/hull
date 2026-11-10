@@ -1,6 +1,6 @@
 use hull_core::{
-    IANA_TZDATA_REVISION, NextDue, NominalScheduledOccurrenceKey, OccurrenceResolution,
-    OccurrenceResolutionError, Recurrence, RoutineDefinition, Timestamp, ValidatedZone,
+    NextDue, NominalScheduledOccurrenceKey, OccurrenceResolution, OccurrenceResolutionError,
+    Recurrence, RoutineDefinition, Timestamp, ValidatedZone,
 };
 use jiff::tz::{AmbiguousOffset, TimeZoneDatabase};
 
@@ -13,14 +13,8 @@ pub(crate) fn resolve_nominal(key: &NominalScheduledOccurrenceKey) -> Occurrence
             offset_seconds: 0,
         },
         NominalScheduledOccurrenceKey::Recurring {
-            local,
-            zone_name,
-            tzdata_revision,
-            ..
+            local, zone_name, ..
         } => {
-            if tzdata_revision != IANA_TZDATA_REVISION {
-                return resolution_error(OccurrenceResolutionError::InvalidTzdataRevision);
-            }
             let database = TimeZoneDatabase::bundled();
             let zone = match database.get(zone_name) {
                 Ok(zone) if !zone.is_unknown() => zone,
@@ -35,7 +29,6 @@ pub(crate) fn resolve_nominal(key: &NominalScheduledOccurrenceKey) -> Occurrence
                 AmbiguousOffset::Gap { .. } => OccurrenceResolution::SkippedGap {
                     local: *local,
                     zone_name: zone_name.clone(),
-                    tzdata_revision: tzdata_revision.clone(),
                 },
                 AmbiguousOffset::Fold { .. } => ambiguous.earlier().map_or_else(
                     |_| resolution_error(OccurrenceResolutionError::TimestampOutOfRange),
@@ -90,14 +83,7 @@ pub(crate) fn is_due(
 ) -> bool {
     let resolution_is_due = match resolution {
         OccurrenceResolution::Resolved { scheduled_for, .. } => *scheduled_for <= now,
-        OccurrenceResolution::SkippedGap {
-            local,
-            zone_name,
-            tzdata_revision,
-        } => {
-            if tzdata_revision != IANA_TZDATA_REVISION {
-                return false;
-            }
+        OccurrenceResolution::SkippedGap { local, zone_name } => {
             let database = TimeZoneDatabase::bundled();
             let Ok(zone) = database.get(zone_name) else {
                 return false;
@@ -153,7 +139,6 @@ pub(crate) fn next_nominal_key(
         revision,
         local,
         zone_name,
-        tzdata_revision,
     } = current
     else {
         return None;
@@ -170,7 +155,7 @@ pub(crate) fn next_nominal_key(
             zone,
         } => (*at_local, zone, Some(weekdays.as_slice())),
     };
-    if zone.name() != zone_name || zone.tzdata_revision() != tzdata_revision {
+    if zone.name() != zone_name {
         return None;
     }
     let mut date = local.date();
@@ -182,7 +167,6 @@ pub(crate) fn next_nominal_key(
                 revision: *revision,
                 local: date.to_datetime(at_local),
                 zone_name: zone_name.clone(),
-                tzdata_revision: tzdata_revision.clone(),
             });
         }
     }
@@ -206,7 +190,7 @@ fn find_recurring_nominal(
 ) -> Option<NominalScheduledOccurrenceKey> {
     let database = TimeZoneDatabase::bundled();
     let timezone = database.get(zone.name()).ok()?;
-    if timezone.is_unknown() || zone.tzdata_revision() != IANA_TZDATA_REVISION {
+    if timezone.is_unknown() {
         return None;
     }
     let instant = jiff::Timestamp::new(
@@ -229,7 +213,6 @@ fn find_recurring_nominal(
             revision: definition.revision,
             local,
             zone_name: zone.name().to_owned(),
-            tzdata_revision: zone.tzdata_revision().to_owned(),
         };
         if let OccurrenceResolution::Resolved { scheduled_for, .. } = resolve_nominal(&candidate)
             && scheduled_for < scheduled_at
@@ -270,7 +253,6 @@ mod tests {
             revision: RoutineRevision::FIRST,
             local,
             zone_name: "America/New_York".to_owned(),
-            tzdata_revision: IANA_TZDATA_REVISION.to_owned(),
         }
     }
 
@@ -390,7 +372,6 @@ mod tests {
             revision: definition.revision,
             local: jiff::civil::date(2024, 3, 10).at(2, 30, 0, 0),
             zone_name: gap_zone.name().to_owned(),
-            tzdata_revision: gap_zone.tzdata_revision().to_owned(),
         };
         let gap_resolution = resolve_nominal(&gap_key);
         assert!(matches!(
