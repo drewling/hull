@@ -380,14 +380,13 @@ impl Runtime {
             (profile, settings, routes_file_existed)
         };
 
-        match auth::login(
+        let login = auth::login(
             data_dir,
             profile.provider,
             &profile.route_id,
             import_claude_code,
-        )
-        .await
-        {
+        );
+        match login.await {
             Ok(()) => {}
             Err(auth::AuthError::CredentialChanged) => {
                 return match self.refresh_host_provider_routes(data_dir) {

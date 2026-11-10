@@ -578,37 +578,10 @@ pub async fn login(
             })?
         }
         AuthProvider::Anthropic => {
-            let sessions = Arc::new(
-                AnthropicOAuthSessionManager::new_with_lock_root(
-                    data_dir.join("oauth-refresh-locks"),
-                )
-                .map_err(|_| AuthError::Provider)?,
-            );
             let reference = existing
                 .clone()
                 .unwrap_or_else(|| CredentialRef::from(route_profile));
-            if import_claude_code {
-                sessions
-                    .import_claude_code_login(&reference)
-                    .await
-                    .map_err(|error| match error {
-                        AnthropicOAuthError::NoClaudeCodeLogin => AuthError::NoClaudeCodeLogin,
-                        _ => AuthError::Provider,
-                    })?;
-            } else {
-                let attempt = sessions
-                    .begin_sign_in(reference.clone())
-                    .await
-                    .map_err(|_| AuthError::Provider)?;
-                open_browser(attempt.authorization_url().as_str()).await?;
-                sessions.complete_sign_in(attempt).await.map_err(|error| {
-                    if error.is_user_cancelled() {
-                        AuthError::SignInCancelled
-                    } else {
-                        AuthError::Provider
-                    }
-                })?;
-            }
+            login_anthropic(data_dir, &reference, import_claude_code).await?;
             reference
         }
     };
@@ -621,6 +594,40 @@ pub async fn login(
         &credential,
     )
     .await
+}
+
+async fn login_anthropic(
+    data_dir: &Path,
+    reference: &CredentialRef,
+    import_claude_code: bool,
+) -> Result<(), AuthError> {
+    let sessions = Arc::new(
+        AnthropicOAuthSessionManager::new_with_lock_root(data_dir.join("oauth-refresh-locks"))
+            .map_err(|_| AuthError::Provider)?,
+    );
+    if import_claude_code {
+        sessions
+            .import_claude_code_login(reference)
+            .await
+            .map_err(|error| match error {
+                AnthropicOAuthError::NoClaudeCodeLogin => AuthError::NoClaudeCodeLogin,
+                _ => AuthError::Provider,
+            })?;
+    } else {
+        let attempt = sessions
+            .begin_sign_in(reference.clone())
+            .await
+            .map_err(|_| AuthError::Provider)?;
+        open_browser(attempt.authorization_url().as_str()).await?;
+        sessions.complete_sign_in(attempt).await.map_err(|error| {
+            if error.is_user_cancelled() {
+                AuthError::SignInCancelled
+            } else {
+                AuthError::Provider
+            }
+        })?;
+    }
+    Ok(())
 }
 
 /// Observe local credential state for one explicitly identified OAuth route.
