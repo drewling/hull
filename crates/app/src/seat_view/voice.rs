@@ -13,7 +13,6 @@ use crate::{
 
 const MODEL_AVAILABILITY_POLL_INTERVAL: Duration = Duration::from_secs(2);
 pub(super) const MODEL_MISSING_MESSAGE: &str = crate::voice_controls::MODEL_MISSING_MESSAGE;
-pub(super) const MODEL_MISSING_TOOLTIP: &str = crate::voice_controls::MODEL_MISSING_TOOLTIP;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) enum VoiceModelAvailability {

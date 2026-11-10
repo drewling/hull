@@ -1,5 +1,3 @@
-use std::rc::Rc;
-
 use gpui::{AnyWindowHandle, Context};
 use gpui_component::input::TextareaState;
 use hull_core::VoiceTarget;
@@ -10,18 +8,6 @@ use crate::{
     voice_capture::{VoiceCapture, VoiceHost, VoiceState},
     voice_controls::VoiceControlState,
 };
-
-pub(super) fn hold_press_handler(
-    cx: &mut Context<NewWorkComposer>,
-) -> crate::composer_pill::Listener {
-    Rc::new(cx.listener(|this, _, _, cx| this.hold_press(cx)))
-}
-
-pub(super) fn hold_release_handler(
-    cx: &mut Context<NewWorkComposer>,
-) -> crate::composer_pill::Listener {
-    Rc::new(cx.listener(|this, _, _, cx| this.hold_button_release(cx)))
-}
 
 impl VoiceHost for NewWorkComposer {
     const VOICE_DRAFT: &'static str = "typed text";
