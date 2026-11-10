@@ -41,30 +41,22 @@ fn manager(store: Arc<MemoryStore>, token: Url) -> AnthropicOAuthSessionManager 
         .prefix("hull-anthropic-oauth-test-locks-")
         .tempdir()
         .expect("isolated Anthropic OAuth lock root");
-    let mut manager = manager_with_lock_root(store, token, temp_dir.path().to_path_buf());
-    manager.test_lock_root = Some(Arc::new(temp_dir));
-    manager
-}
-
-fn manager_with_lock_root(
-    store: Arc<MemoryStore>,
-    token: Url,
-    lock_root: std::path::PathBuf,
-) -> AnthropicOAuthSessionManager {
     let client = Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .user_agent(HULL_USER_AGENT)
         .build()
         .expect("fixture HTTP client");
-    AnthropicOAuthSessionManager::with_parts_and_lock_root(
+    let mut manager = AnthropicOAuthSessionManager::with_parts_and_lock_root(
         client,
         store,
         Endpoints {
             authorization: Url::parse(AUTHORIZATION_URL).expect("authorization endpoint"),
             token,
         },
-        lock_root,
-    )
+        temp_dir.path().to_path_buf(),
+    );
+    manager.test_lock_root = Some(Arc::new(temp_dir));
+    manager
 }
 
 async fn complete_with_callback(
