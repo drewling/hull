@@ -11,9 +11,6 @@ use hull_store::{CreateWorkInput, PendingMessage};
 use serde::Deserialize;
 use tokio::sync::broadcast;
 
-const MAX_MESSAGE_BYTES: usize = 16 * 1024;
-const MAX_SEATS: usize = 500;
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SendMessageArguments {
@@ -32,7 +29,7 @@ impl ToolRegistration {
                 "description": "Send a message to another seat in this project, such as its lead. An idle seat starts a turn with it; a busy seat gets it at its next turn. Replies arrive as messages: the receiver calls send_message back.",
                 "properties": {
                     "to": {"type": "string", "description": "The name of a seat in this project."},
-                    "text": {"type": "string", "maxLength": MAX_MESSAGE_BYTES, "description": "The message."}
+                    "text": {"type": "string", "description": "The message."}
                 },
                 "required": ["to", "text"],
                 "additionalProperties": false
@@ -54,11 +51,8 @@ pub(crate) async fn send_message(
     else {
         return tool_error("invalid_message", "Send `to` and `text`, both strings.");
     };
-    if arguments.text.trim().is_empty() || arguments.text.len() > MAX_MESSAGE_BYTES {
-        return tool_error(
-            "invalid_message",
-            "`text` must be non-empty and at most 16 KiB.",
-        );
+    if arguments.text.trim().is_empty() {
+        return tool_error("invalid_message", "`text` must not be empty.");
     }
     let project = context.run.scope.project();
     match runtime
@@ -98,7 +92,7 @@ impl Runtime {
         to: &str,
         text: String,
     ) -> Result<Option<()>, RuntimeError> {
-        let seats = self.seat_view_snapshot(project, MAX_SEATS).await?.seats;
+        let seats = self.seat_view_snapshot(project, 500).await?.seats;
         let mut matches = seats
             .iter()
             .filter(|seat| seat.display_name.eq_ignore_ascii_case(to.trim()));
@@ -156,7 +150,7 @@ impl Runtime {
             text,
             ..
         } = message;
-        let seats = self.seat_view_snapshot(project, MAX_SEATS).await?.seats;
+        let seats = self.seat_view_snapshot(project, 500).await?.seats;
         let sender = seats
             .iter()
             .find(|candidate| candidate.seat == from_seat)
@@ -188,6 +182,17 @@ impl Runtime {
                 max_output_tokens: None,
             },
         };
+        self.wait_for_handoff(input, run).await?;
+        self.store_call(move |store| store.delete_pending_message(id))
+            .await
+    }
+
+    /// Starts the seat's turn and returns once the message is part of it.
+    async fn wait_for_handoff(
+        &self,
+        input: DeliverSeatMessageInput,
+        run: RunId,
+    ) -> Result<(), RuntimeError> {
         let mut admitted = self.subscribe_run_admitted();
         let runtime = self.clone();
         let mut delivery = tokio::spawn(async move {
@@ -213,8 +218,7 @@ impl Runtime {
                 }
             }
         }
-        self.store_call(move |store| store.delete_pending_message(id))
-            .await
+        Ok(())
     }
 
     async fn start_task_for_message(

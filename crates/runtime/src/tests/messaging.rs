@@ -75,18 +75,15 @@ fn text_stream(text: &str) -> ProviderStream {
     ]))
 }
 
-#[tokio::test]
-async fn seat_message_wakes_idle_seat_and_its_reply_reaches_the_sender() {
-    let root = tempfile::tempdir().unwrap();
-    let (reply_seen, mut replies) = tokio::sync::mpsc::unbounded_channel();
-    let provider = Arc::new(MessagingProvider {
-        user_texts: Mutex::new(Vec::new()),
-        reply_seen,
-    });
+/// A project with seats Alpha and Bravo and one task owned by Alpha.
+async fn two_seat_project(
+    root: &std::path::Path,
+    provider: Arc<MessagingProvider>,
+) -> (Runtime, ProjectId, SeatId, TaskId) {
     let project = ProjectId::new();
     let runtime = test_runtime_with_tools(
-        root.path(),
-        provider.clone(),
+        root,
+        provider,
         vec![ToolRegistration::project_send_message(project)],
     );
     runtime
@@ -105,7 +102,7 @@ async fn seat_message_wakes_idle_seat_and_its_reply_reaches_the_sender() {
             command_id: CommandId::new(),
             project,
             name: "Messaging".into(),
-            root: Some(root.path().to_path_buf()),
+            root: Some(root.to_path_buf()),
         })
         .await
         .unwrap();
@@ -140,6 +137,18 @@ async fn seat_message_wakes_idle_seat_and_its_reply_reaches_the_sender() {
         .await
         .unwrap();
 
+    (runtime, project, alpha, task)
+}
+
+#[tokio::test]
+async fn seat_message_wakes_idle_seat_and_its_reply_reaches_the_sender() {
+    let root = tempfile::tempdir().unwrap();
+    let (reply_seen, mut replies) = tokio::sync::mpsc::unbounded_channel();
+    let provider = Arc::new(MessagingProvider {
+        user_texts: Mutex::new(Vec::new()),
+        reply_seen,
+    });
+    let (runtime, project, alpha, task) = two_seat_project(root.path(), provider.clone()).await;
     runtime
         .submit(generate_command(
             CommandId::new(),
