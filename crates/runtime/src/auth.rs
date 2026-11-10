@@ -181,7 +181,7 @@ pub fn parse_args(args: &[String]) -> Result<AuthCommand, AuthError> {
 #[derive(Debug, Error)]
 pub enum AuthError {
     #[error(
-        "Usage: hull auth login PROVIDER [--route ID] | auth login anthropic --import-claude-code | auth logout PROVIDER [--route ID] | auth status [--check]"
+        "Usage: hull auth login PROVIDER [--route ID] | auth logout PROVIDER [--route ID] | auth status [--check]"
     )]
     Usage,
     #[error("missing provider for `hull auth {command}`; choose `openai` or `anthropic`")]
