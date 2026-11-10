@@ -136,6 +136,7 @@ impl AppShell {
                     palette.update(cx, |palette, cx| palette.set_notice(reason.to_owned(), cx));
                     return;
                 }
+                self.ui.palette_enter_key_up_pending = *keyboard_navigation;
                 self.execute_palette_result(id.clone(), query, *keyboard_navigation, window, cx);
             }
         }

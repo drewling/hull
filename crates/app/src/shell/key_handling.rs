@@ -1,7 +1,7 @@
 use super::{
     ActionId, AppDestination, AppShell, Context, KeymapState, PaletteFocusTarget, ProjectHomeRow,
-    WideFocusTarget, WideSidebarVisibility, Window, focus_narrow_detail, keymap,
-    move_narrow_focus_for_tab, px, roster_handles_vertical_navigation,
+    WideFocusTarget, WideSidebarVisibility, Window, consume_palette_enter_key_up,
+    focus_narrow_detail, keymap, move_narrow_focus_for_tab, px, roster_handles_vertical_navigation,
     schedule_composer_on_next_frame, set_keyboard_navigation_active, sidebar_is_visible,
     step_roster_index, step_wide_focus_target, toggle_sidebar_state,
 };
@@ -414,6 +414,14 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if consume_palette_enter_key_up(
+            event.keystroke.key.eq_ignore_ascii_case("enter"),
+            &mut self.ui.palette_enter_key_up_pending,
+        ) {
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         if matches!(
             event.keystroke.key.to_ascii_lowercase().as_str(),
             "d" | "shift" | "cmd" | "meta" | "super"

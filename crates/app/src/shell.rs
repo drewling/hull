@@ -58,8 +58,8 @@ mod seat_selection;
 mod widgets;
 use helpers::{
     DetailLayout, FocusVisibility, PaletteFocusTarget, ShellLayout, WideFocusTarget,
-    focus_narrow_detail, focus_ring_visibility, focus_roster_seat, move_narrow_focus_for_tab,
-    project_creation_from_root, roster_handles_vertical_navigation,
+    consume_palette_enter_key_up, focus_narrow_detail, focus_ring_visibility, focus_roster_seat,
+    move_narrow_focus_for_tab, project_creation_from_root, roster_handles_vertical_navigation,
     schedule_composer_on_next_frame, selected_seat_position, set_keyboard_navigation_active,
     sidebar_is_visible, step_wide_focus_target, toggle_sidebar_state, watch_contrast_preference,
 };
@@ -247,6 +247,7 @@ struct ShellUiState {
     appearance_override: Option<WindowAppearance>,
     switcher_open: bool,
     roster: RosterUiState,
+    palette_enter_key_up_pending: bool,
     loading_scroll_handle: ScrollHandle,
 }
 
