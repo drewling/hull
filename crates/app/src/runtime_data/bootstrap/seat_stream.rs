@@ -4,15 +4,21 @@ use hull_runtime::{RunAdmitted, RuntimeError, ToolActivityPhase};
 use tokio::sync::{broadcast, oneshot};
 
 impl RuntimeHostData {
-    pub(crate) fn subscribe_run_admitted(&self) -> broadcast::Receiver<RunAdmitted> {
-        self.runtime.subscribe_run_admitted()
+    pub(crate) fn subscribe_run_streams(
+        &self,
+    ) -> (
+        broadcast::Receiver<RunAdmitted>,
+        broadcast::Receiver<hull_runtime::ProvisionalOutput>,
+    ) {
+        let provisional = self.runtime.subscribe_provisional();
+        (self.runtime.subscribe_run_admitted(), provisional)
     }
 
     pub(crate) fn observe_admitted_run(
         &self,
         admitted: RunAdmitted,
+        provisional: broadcast::Receiver<hull_runtime::ProvisionalOutput>,
     ) -> Result<StartedRun, RuntimeError> {
-        let provisional = self.runtime.subscribe_provisional();
         let mut activity = self.runtime.prepare_tool_activity(admitted.run)?;
         let mut changed = activity.receiver_mut().clone();
         let runtime = self.runtime.clone();

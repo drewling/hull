@@ -27,6 +27,7 @@ tokio-util.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+hull-runtime = { path = "../runtime", features = ["test-support"] }
 gpui = { package = "gpui-pre", version = "=0.3.9", features = ["test-support"] }
 gpui-component = { version = "=0.8.0", default-features = false, features = ["test-support"] }
 tempfile.workspace = true

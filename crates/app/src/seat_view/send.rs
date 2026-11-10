@@ -42,7 +42,9 @@ impl SeatView {
         let target = self.target;
         let submitted_run = run;
         let window_handle = self.window_handle;
+        let retained_view = cx.entity();
         self.message_task = Some(cx.spawn(async move |this, cx| {
+            let _retained_view = retained_view;
             let result = data
                 .send_seat_message(target, project_seat, message, submitted_run)
                 .await;

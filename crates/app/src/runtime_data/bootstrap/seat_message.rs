@@ -121,18 +121,31 @@ impl super::RuntimeHostData {
     pub(crate) async fn seat_run_state(
         &self,
         target: crate::seat_view::SeatViewTarget,
-    ) -> ViewAvailability<Option<RunId>> {
+    ) -> ViewAvailability<Option<hull_runtime::RunAdmitted>> {
         let runtime = self.runtime.clone();
         match self
             .executor
-            .spawn(async move { runtime.seat_run_state(target.project, target.seat).await })
+            .spawn(async move {
+                let Some((run, hull_core::RunState::Running)) =
+                    runtime.seat_run_state(target.project, target.seat).await?
+                else {
+                    return Ok(None);
+                };
+                let record = runtime
+                    .run_record(target.project, run)
+                    .await?
+                    .ok_or(hull_runtime::RuntimeError::StoreWorkerFailed)?;
+                Ok::<_, hull_runtime::RuntimeError>(Some(hull_runtime::RunAdmitted {
+                    project: target.project,
+                    task: record.context.task(),
+                    run,
+                    attempt: record.attempt,
+                    owner: target.seat,
+                }))
+            })
             .await
         {
-            Ok(Ok(state)) => {
-                ViewAvailability::Available(state.and_then(|(run, state)| {
-                    (state == hull_core::RunState::Running).then_some(run)
-                }))
-            }
+            Ok(Ok(state)) => ViewAvailability::Available(state),
             _ => ViewAvailability::Unknown,
         }
     }

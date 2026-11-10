@@ -1,5 +1,6 @@
 //! Composed seat detail surface, independent of shell navigation.
 
+mod lifecycle;
 mod presentation;
 mod provider_recovery;
 mod send;
@@ -96,6 +97,8 @@ pub(crate) struct SeatView {
     overflow_focus: FocusHandle,
     message_task: Option<Task<()>>,
     admission_task: Option<Task<()>>,
+    run_state_task: Option<Task<()>>,
+    stream_run: Option<RunId>,
     transcript: Entity<crate::transcript::TranscriptView>,
     todo_view: Option<Entity<crate::seat_todo_view::SeatTodoView>>,
     editor: Entity<TextareaState>,
@@ -305,6 +308,8 @@ impl SeatView {
             overflow_focus,
             message_task: None,
             admission_task: None,
+            run_state_task: None,
+            stream_run: None,
             transcript,
             todo_view,
             editor,
@@ -427,6 +432,7 @@ impl SeatView {
                 cx.subscribe_in(&composer, window, Self::on_composer_event);
             self.composer = composer;
             self.current_run = ViewAvailability::Unknown;
+            self.stream_run = None;
         } else if let (Some(todo), Some((project, seat))) = (&self.todo_view, &project_seat) {
             todo.update(cx, |todo, cx| {
                 todo.set_target(project.clone(), target, seat.attention, cx)
@@ -438,93 +444,6 @@ impl SeatView {
         self.refresh_run_state(cx);
         cx.notify();
         Ok(())
-    }
-
-    fn refresh_run_state(&mut self, cx: &mut Context<Self>) {
-        let target = self.target;
-        let data = self.data.clone();
-        cx.spawn(async move |this, cx| {
-            let state = data.seat_run_state(target).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.target == target {
-                    if let ViewAvailability::Available(current) = &state {
-                        if this
-                            .stop_requested_for
-                            .is_some_and(|(_, run)| Some(run) != *current)
-                        {
-                            this.stop_requested_for = None;
-                        }
-                        if this
-                            .stop_error
-                            .as_ref()
-                            .is_some_and(|(_, run, _)| Some(*run) != *current)
-                        {
-                            this.stop_error = None;
-                        }
-                    }
-                    if target.project.is_none()
-                        && let Some(quit) = cx.try_global::<crate::quit_warning::QuitWarningState>()
-                    {
-                        quit.set_response_active(matches!(
-                            state,
-                            ViewAvailability::Available(Some(_))
-                        ));
-                    }
-                    this.current_run = state;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
-
-    fn observe_admissions(&mut self, cx: &mut Context<Self>) {
-        let data = self.data.clone();
-        let mut admitted = data.subscribe_run_admitted();
-        self.admission_task = Some(cx.spawn(async move |this, cx| {
-            loop {
-                match admitted.recv().await {
-                    Ok(admitted) => {
-                        if this.update(cx, |view, cx| {
-                            if admitted.project != view.target.project || admitted.owner != view.target.seat
-                                || view.pending_sent_draft.as_ref().is_some_and(|pending| pending.run == admitted.run)
-                                || view.active_run() == Some(admitted.run) {
-                                return;
-                            }
-                            match data.observe_admitted_run(admitted) {
-                                Ok(started) => view.attach_started_run(started, None, cx),
-                                Err(error) => {
-                                    tracing::warn!(%error, "Could not attach admitted seat stream");
-                                    view.refresh_transcript_for(view.target, cx);
-                                    view.refresh_run_state(cx);
-                                }
-                            }
-                        }).is_err() { break; }
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                        if this.update(cx, |view, cx| {
-                            view.refresh_transcript_for(view.target, cx);
-                            view.refresh_run_state(cx);
-                            view.unread |= !view.active;
-                            cx.notify();
-                        }).is_err() { break; }
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                }
-            }
-        }));
-    }
-
-    pub(crate) fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
-        self.active = active;
-        if active {
-            self.unread = false;
-        }
-        cx.notify();
-    }
-
-    pub(crate) fn has_unread(&self) -> bool {
-        self.unread
     }
 
     pub(crate) fn set_role(&mut self, role: Option<String>, cx: &mut Context<Self>) {
@@ -593,50 +512,6 @@ impl SeatView {
                 todo_view.apply_projection(target, plan, cx);
             });
         }
-    }
-
-    pub(crate) fn attach_started_run(
-        &mut self,
-        mut started: crate::runtime_data::StartedRun,
-        authored_message: Option<hull_core::Message>,
-        cx: &mut Context<Self>,
-    ) {
-        if started.project != self.target.project || started.owner != self.target.seat {
-            return;
-        }
-        let run = started.run;
-        let target = self.target;
-        self.current_run = ViewAvailability::Available(Some(run));
-        if target.project.is_none()
-            && let Some(quit) = cx.try_global::<crate::quit_warning::QuitWarningState>()
-        {
-            quit.set_response_active(true);
-        }
-        let (sender, receiver) = tokio::sync::oneshot::channel();
-        let completion = std::mem::replace(&mut started.completion, receiver);
-        cx.spawn(async move |this, cx| {
-            let result = completion.await;
-            let succeeded = matches!(&result, Ok(Ok(())));
-            if let Ok(result) = result {
-                let _ = sender.send(result);
-            }
-            let _ = this.update(cx, |this, cx| {
-                if this.target == target {
-                    if succeeded {
-                        if !this.active {
-                            this.unread = true;
-                        }
-                        this.apply_run_transition(target, run, RunState::Completed, cx);
-                    }
-                    this.refresh_run_state(cx);
-                }
-            });
-        })
-        .detach();
-        self.transcript.update(cx, |transcript, cx| {
-            transcript.attach_started_run(started, authored_message, cx);
-        });
-        cx.notify();
     }
 
     fn run_provider_recovery_action(

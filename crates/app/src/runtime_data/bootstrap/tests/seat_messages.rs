@@ -70,7 +70,7 @@ fn project_free_send_admits_streams_and_queues_before_completion() {
         seat: SeatId::HULL_LEAD,
     };
     executor.block_on(async {
-        let mut admissions = data.subscribe_run_admitted();
+        let (mut admissions, provisional) = data.subscribe_run_streams();
         let first = RunId::new();
         let result = tokio::time::timeout(
             Duration::from_secs(5),
@@ -87,7 +87,7 @@ fn project_free_send_admits_streams_and_queues_before_completion() {
         assert_eq!(admitted.run, first);
         assert_eq!(admitted.project, None);
         drop(first_run.tool_activity.take());
-        let observed = data.observe_admitted_run(admitted).unwrap();
+        let mut observed = data.observe_admitted_run(admitted, provisional).unwrap();
         tokio::time::timeout(Duration::from_secs(5), started.notified())
             .await
             .unwrap();
@@ -96,6 +96,11 @@ fn project_free_send_admits_streams_and_queues_before_completion() {
             .unwrap()
             .unwrap();
         assert_eq!((output.run, output.text.as_str()), (first, "first reply"));
+        let observed_output = observed.provisional.recv().await.unwrap();
+        assert_eq!(
+            observed_output.text, "first reply",
+            "observers retain output published before admission is handled"
+        );
         assert!(matches!(
             first_run.completion.try_recv(),
             Err(tokio::sync::oneshot::error::TryRecvError::Empty)
