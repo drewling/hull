@@ -1,17 +1,12 @@
+use super::{AwayView, Returned};
 use hull_core::{
     ArtifactRef, AwayInterval, AwayIntervalEnd, AwayIntervalId, AwayPolicyRevision, BriefingItem,
     BriefingKind, ContentHash, EventCursor, EventId, ProjectId, ProjectRelativePath, Timestamp,
 };
+use hull_runtime::DecisionReadContext;
 
-#[cfg_attr(
-    not(feature = "offscreen-capture"),
-    allow(
-        dead_code,
-        reason = "Additional Away scenarios are constructed by the offscreen capture feature."
-    )
-)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum AwayCaptureScenario {
+pub(super) enum Scenario {
     Rows,
     Loading,
     Empty,
@@ -21,8 +16,7 @@ pub(super) enum AwayCaptureScenario {
     Long,
 }
 
-impl AwayCaptureScenario {
-    #[cfg(feature = "offscreen-capture")]
+impl Scenario {
     pub(super) fn from_env() -> Option<Self> {
         match std::env::var("HULL_AWAY_CAPTURE").as_deref() {
             Ok("rows") => Some(Self::Rows),
@@ -36,13 +30,6 @@ impl AwayCaptureScenario {
         }
     }
 
-    #[cfg_attr(
-        not(feature = "offscreen-capture"),
-        allow(
-            dead_code,
-            reason = "Only offscreen capture uses interval availability to seed the fixture."
-        )
-    )]
     pub(super) const fn has_interval(self) -> bool {
         !matches!(self, Self::Loading | Self::None | Self::Failed)
     }
@@ -52,35 +39,14 @@ impl AwayCaptureScenario {
     }
 }
 
-#[cfg_attr(
-    not(feature = "offscreen-capture"),
-    allow(
-        dead_code,
-        reason = "Only offscreen capture builds Away fixtures; tests use rows()."
-    )
-)]
-pub(super) struct AwayCaptureData {
+pub(super) struct Fixture {
     pub(super) interval: AwayInterval,
     pub(super) project: ProjectId,
-    #[cfg_attr(
-        not(feature = "offscreen-capture"),
-        allow(
-            dead_code,
-            reason = "Only offscreen capture consumes seeded Away briefing rows."
-        )
-    )]
     pub(super) items: Vec<BriefingItem>,
 }
 
-#[cfg_attr(
-    not(feature = "offscreen-capture"),
-    allow(
-        dead_code,
-        reason = "Only offscreen capture builds Away fixtures; tests use rows()."
-    )
-)]
-impl AwayCaptureData {
-    pub(super) fn new(scenario: AwayCaptureScenario) -> Option<Self> {
+impl Fixture {
+    pub(super) fn new(scenario: Scenario) -> Option<Self> {
         let project = ProjectId::new();
         let interval_id = AwayIntervalId::new();
         let started_at = fixed_timestamp("2026-10-29T09:00:00Z")?;
@@ -99,9 +65,9 @@ impl AwayCaptureData {
         let items = rows(
             project,
             match scenario {
-                AwayCaptureScenario::Long => 0..30,
-                AwayCaptureScenario::Rows => 0..5,
-                AwayCaptureScenario::Partial => 0..4,
+                Scenario::Long => 0..30,
+                Scenario::Rows => 0..5,
+                Scenario::Partial => 0..4,
                 _ => 0..0,
             },
         );
@@ -117,13 +83,6 @@ pub(super) fn rows(project: ProjectId, indices: std::ops::Range<usize>) -> Vec<B
     indices.map(|index| capture_item(index, project)).collect()
 }
 
-#[cfg_attr(
-    not(feature = "offscreen-capture"),
-    allow(
-        dead_code,
-        reason = "Only offscreen capture builds Away fixtures; tests use rows()."
-    )
-)]
 fn fixed_timestamp(value: &str) -> Option<Timestamp> {
     chrono::DateTime::parse_from_rfc3339(value)
         .ok()
@@ -182,5 +141,52 @@ fn capture_item(index: usize, project: ProjectId) -> BriefingItem {
             }
             _ => None,
         },
+    }
+}
+
+impl AwayView {
+    /// Seeds the view from `HULL_AWAY_CAPTURE`; true when a scenario is active.
+    pub(crate) fn seed_capture(&mut self) -> bool {
+        let Some(scenario) = Scenario::from_env() else {
+            return false;
+        };
+        let Some(fixture) = Fixture::new(scenario) else {
+            return false;
+        };
+        self.focus_done_pending = true;
+        self.capture = Some((scenario, fixture.project, fixture.interval.clone()));
+        if scenario.has_interval() {
+            self.context = DecisionReadContext::for_local_user(vec![fixture.project]).ok();
+            self.interval = Some(fixture.interval);
+            self.items = fixture.items;
+        } else if matches!(scenario, Scenario::None | Scenario::Failed) {
+            self.returned = Returned::Checked;
+        } else {
+            self.returned = Returned::Loading;
+        }
+        self.briefing_failed = matches!(scenario, Scenario::Failed | Scenario::Partial);
+        true
+    }
+
+    /// The failed scenario recovers to rows on Retry.
+    pub(super) fn retry_capture(&mut self) -> bool {
+        let Some((scenario, project, interval)) = &mut self.capture else {
+            return false;
+        };
+        if *scenario != Scenario::Failed {
+            return false;
+        }
+        *scenario = Scenario::Rows;
+        self.briefing_failed = false;
+        self.interval = Some(interval.clone());
+        self.items = rows(*project, 0..4);
+        self.context = DecisionReadContext::for_local_user(vec![*project]).ok();
+        true
+    }
+
+    pub(super) fn capture_long_reference(&self) -> bool {
+        self.capture
+            .as_ref()
+            .is_some_and(|(scenario, ..)| scenario.has_long_reference())
     }
 }

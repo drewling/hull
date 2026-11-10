@@ -420,12 +420,23 @@ impl Render for HullConversationView {
             .max_w(px(CHAT_COLUMN_MAX_WIDTH))
             .px(px(spacing::LG))
             .pt(px(spacing::XL))
+            .flex()
+            .items_center()
+            .gap(px(spacing::SM))
             .child(
                 div()
                     .text_size(px(TITLE_SIZE))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child("Hull"),
-            );
+            )
+            .when(self.away, |header| {
+                header.child(
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(cx.hull_theme().accent)
+                        .child("Away is on"),
+                )
+            });
         div()
             .id("hull-conversation")
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {

@@ -157,10 +157,8 @@ pub(in crate::shell) fn sidebar(
         ))
         .child(div().flex_1())
         .child(away_sidebar_row(
-            selection.away.status,
-            crate::away_footer::AwayFooterLayout::Full,
-            selection.away.busy,
-            selection.away.briefing,
+            selection.away,
+            crate::away::footer::AwayFooterLayout::Full,
             shell.clone(),
             cx,
         ))
@@ -173,22 +171,20 @@ pub(in crate::shell) fn sidebar(
 }
 
 fn away_sidebar_row(
-    status: crate::away_footer::AwayFooterStatus,
-    layout: crate::away_footer::AwayFooterLayout,
-    busy: bool,
-    briefing: crate::away_footer::AwayBriefingState,
+    state: crate::away::footer::AwayFooterState,
+    layout: crate::away::footer::AwayFooterLayout,
     shell: gpui::WeakEntity<AppShell>,
     cx: &gpui::App,
 ) -> impl IntoElement {
     let toggle_shell = shell.clone();
-    crate::away_footer::render(
-        status,
+    crate::away::footer::render(
+        state,
         layout,
-        busy,
-        briefing,
-        move |checked, window, cx| {
+        move |checked, _, cx| {
             let _ = toggle_shell.update(cx, |shell, cx| {
-                shell.request_away_mode(*checked, window, cx);
+                shell
+                    .away
+                    .update(cx, |away, cx| away.request_mode(*checked, cx));
             });
         },
         move |window, cx| {
@@ -525,10 +521,8 @@ pub(in crate::shell) fn narrow_sidebar(
             rail_shell,
         ))
         .child(away_sidebar_row(
-            selection.away.status,
-            crate::away_footer::AwayFooterLayout::Compact,
-            selection.away.busy,
-            selection.away.briefing,
+            selection.away,
+            crate::away::footer::AwayFooterLayout::Compact,
             shell,
             cx,
         ))

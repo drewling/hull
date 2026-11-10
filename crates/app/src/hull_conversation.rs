@@ -169,6 +169,7 @@ pub(crate) struct HullConversationView {
     window_handle: gpui::AnyWindowHandle,
     active: bool,
     unread: bool,
+    away: bool,
 }
 
 impl HullConversationView {
@@ -292,6 +293,7 @@ impl HullConversationView {
             window_handle: window.window_handle(),
             active: false,
             unread: false,
+            away: false,
         };
         view.list.set_follow_mode(FollowMode::Tail);
         view.load_task = Some(view.startup_load(cx));
@@ -529,6 +531,10 @@ impl HullConversationView {
             self.unread = false;
         }
         cx.notify();
+    }
+
+    pub(crate) fn set_away(&mut self, away: bool) {
+        self.away = away;
     }
 
     pub(crate) fn has_unread(&self) -> bool {

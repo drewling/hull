@@ -52,34 +52,30 @@ impl AwayFooterStatus {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct AwayFooterState {
+    pub(crate) status: AwayFooterStatus,
+    pub(crate) busy: bool,
+    pub(crate) briefing: AwayBriefingState,
+}
+
 pub(crate) fn render(
-    status: AwayFooterStatus,
+    state: AwayFooterState,
     layout: AwayFooterLayout,
-    busy: bool,
-    briefing: AwayBriefingState,
     on_change: impl Fn(&bool, &mut Window, &mut App) + 'static,
     on_open: impl Fn(&mut Window, &mut App) + 'static,
     cx: &gpui::App,
 ) -> impl IntoElement {
+    let (status, briefing) = (state.status, state.briefing);
     let theme = cx.hull_theme();
     let checked = matches!(status, AwayFooterStatus::Away);
-    let disabled = busy || !matches!(status, AwayFooterStatus::Present | AwayFooterStatus::Away);
+    let disabled =
+        state.busy || !matches!(status, AwayFooterStatus::Present | AwayFooterStatus::Away);
     let label = status.accessible_label();
     let tooltip = status.tooltip();
-    let briefing_error = briefing == AwayBriefingState::Failed;
-    let briefing_label = if briefing_error { "Retry" } else { "Briefing" };
-    let briefing_accessibility_label = if briefing_error {
-        "Retry latest Away briefing"
-    } else {
-        "Open latest Away briefing"
-    };
-    let briefing_tooltip = if briefing_error {
-        "The Away briefing could not load. Click to retry."
-    } else {
-        "While you were away"
-    };
-    let on_change = std::rc::Rc::new(on_change);
-    let on_open = std::rc::Rc::new(on_open);
+    let (briefing_label, briefing_accessibility_label, briefing_tooltip) =
+        briefing_copy(briefing == AwayBriefingState::Failed);
+    let (on_change, on_open) = (std::rc::Rc::new(on_change), std::rc::Rc::new(on_open));
     let icon = away_icon(layout);
     let switch_on_change = on_change.clone();
     let switch = Switch::new("away-mode")
@@ -180,4 +176,20 @@ fn away_label(checked: bool, cx: &gpui::App) -> impl IntoElement + use<> {
         .flex_1()
         .when(checked, |label| label.text_color(theme.accent))
         .child("I'm away")
+}
+
+fn briefing_copy(failed: bool) -> (&'static str, &'static str, &'static str) {
+    if failed {
+        (
+            "Retry",
+            "Retry latest Away briefing",
+            "The Away briefing could not load. Click to retry.",
+        )
+    } else {
+        (
+            "Briefing",
+            "Open latest Away briefing",
+            "While you were away",
+        )
+    }
 }

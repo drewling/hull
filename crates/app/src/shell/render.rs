@@ -269,7 +269,7 @@ impl AppShell {
                     keyboard_navigation_active: focus.roster,
                     selected_index: self.selected_index,
                     hull_conversation_unread: self.hull_conversation_unread,
-                    away: self.away.sidebar_selection(),
+                    away: self.away.read(cx).footer_state(),
                     overlay_focus: focus
                         .roster
                         .then(|| (self.rail_index, self.overlay_focus_handle.clone())),
@@ -376,7 +376,7 @@ impl AppShell {
                     keyboard_navigation_active: self.ui.roster.keyboard_navigation_active,
                     selected_index: self.selected_index,
                     hull_conversation_unread: self.hull_conversation_unread,
-                    away: self.away.sidebar_selection(),
+                    away: self.away.read(cx).footer_state(),
                     overlay_focus: Some((self.rail_index, self.overlay_focus_handle.clone())),
                     destination: self.destination,
                 },
@@ -527,7 +527,11 @@ impl AppShell {
             return self.render_inbox_main_content(cx);
         }
         if self.destination == AppDestination::AwayBriefing {
-            return self.render_away_content(window, &cx.entity().downgrade(), cx);
+            return div()
+                .flex_1()
+                .h_full()
+                .child(self.away.clone())
+                .into_any_element();
         }
         if self.destination == AppDestination::ProjectHome
             && self.snapshot.screen != AppScreen::NoProject

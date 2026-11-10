@@ -45,9 +45,7 @@ use crate::project_home::{
 
 pub(super) const PROJECT_PAGE_SIZE: usize = if cfg!(test) { 2 } else { 500 };
 
-mod away;
-#[cfg(any(test, feature = "offscreen-capture"))]
-mod away_capture;
+mod away_events;
 mod helpers;
 mod hull_conversation_sidebar;
 mod key_handling;
@@ -138,16 +136,9 @@ struct SidebarSelection {
     keyboard_navigation_active: bool,
     selected_index: Option<usize>,
     hull_conversation_unread: bool,
-    away: AwaySidebarSelection,
+    away: crate::away::footer::AwayFooterState,
     overlay_focus: Option<(usize, FocusHandle)>,
     destination: AppDestination,
-}
-
-#[derive(Clone, Copy)]
-struct AwaySidebarSelection {
-    status: crate::away_footer::AwayFooterStatus,
-    busy: bool,
-    briefing: crate::away_footer::AwayBriefingState,
 }
 
 #[allow(
@@ -177,7 +168,9 @@ pub struct AppShell {
     window_title_is_settings: bool,
     snapshot: AppSnapshot,
     capture_mode: bool,
-    away: away::AwayUiState,
+    away: Entity<crate::away::AwayView>,
+    away_return_destination: Option<AppDestination>,
+    away_return_focus: Option<FocusHandle>,
     runtime_data_dir: Option<std::path::PathBuf>,
     runtime_host: Option<Arc<RuntimeHost>>,
     runtime_startup_error: Option<String>,
@@ -371,6 +364,9 @@ impl AppShell {
                 cx.notify();
             }
         });
+        let away = cx.new(|_| crate::away::AwayView::default());
+        cx.subscribe_in(&away, window, Self::on_away_event).detach();
+        cx.observe(&away, |_, _, cx| cx.notify()).detach();
         let mut shell = Self {
             inbox: None,
             inbox_subscription: None,
@@ -393,7 +389,9 @@ impl AppShell {
             window_title_is_settings: false,
             snapshot,
             capture_mode,
-            away: away::AwayUiState::default(),
+            away,
+            away_return_destination: None,
+            away_return_focus: None,
             runtime_data_dir: launch.data_dir,
             runtime_host: None,
             runtime_startup_error: None,
@@ -462,7 +460,10 @@ impl AppShell {
             shell.portable_import_notice = Some(notice);
         }
         #[cfg(feature = "offscreen-capture")]
-        shell.initialize_away_capture();
+        if shell.capture_mode && shell.away.update(cx, |away, _| away.seed_capture()) {
+            shell.destination = AppDestination::AwayBriefing;
+            shell.away_return_destination = Some(AppDestination::ProjectHome);
+        }
         if !shell.capture_mode {
             shell.start_runtime_host(cx);
         }
@@ -474,6 +475,14 @@ impl AppShell {
                 shell.window_title_is_settings = settings_title;
             }
             shell.sync_seat_view(window, cx);
+            let away = shell.away.read(cx).is_away();
+            if let Some(chat) = &shell.hull_conversation {
+                chat.update(cx, |chat, _| chat.set_away(away));
+            }
+            if shell.destination == AppDestination::AwayBriefing {
+                let projects = &shell.project_items;
+                shell.away.update(cx, |away, _| away.set_projects(projects));
+            }
         })
         .detach();
         shell
@@ -512,7 +521,12 @@ impl AppShell {
                                 view.set_runtime_state(Some(provider_data), false, cx);
                             });
                         }
-                        shell.initialize_away(cx);
+                        let briefing_open = shell.destination == AppDestination::AwayBriefing;
+                        if let Some(data) = shell.host_runtime_data() {
+                            shell
+                                .away
+                                .update(cx, |away, cx| away.connect(data, briefing_open, cx));
+                        }
                         if shell.runtime_data.is_none() {
                             shell.snapshot = AppSnapshot {
                                 screen: AppScreen::NoProject,
