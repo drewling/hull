@@ -267,6 +267,45 @@ impl Store {
         })
     }
 
+    /// Starts an attempt whose provider dispatch is instrumented by Runtime.
+    ///
+    /// The `not_dispatched` fact is inserted in the same transaction as the attempt. Runtime must
+    /// use this only when it will durably mark possible dispatch before every provider invocation.
+    /// Generic and legacy callers must keep using [`Self::start_attempt`], which leaves certainty
+    /// unknown and therefore cannot authorize same-run continuation.
+    ///
+    /// # Errors
+    /// Returns the same run, owner, route, and persistence errors as
+    /// [`Self::start_attempt`].
+    #[allow(clippy::needless_pass_by_value)]
+    pub fn start_attempt_with_dispatch_tracking(
+        &self,
+        command_id: CommandId,
+        run: RunId,
+        attempt: AttemptId,
+        route: AttemptRouteSnapshot,
+        owner: SeatId,
+    ) -> Result<CommitReceipt, StoreError> {
+        self.ensure_run_exists(run)?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let (receipt, _) = start_attempt_in_transaction(
+                &transaction,
+                command_id,
+                run,
+                attempt,
+                route,
+                AttemptAdmission {
+                    owner,
+                    initial_dispatch_certainty: "not_dispatched",
+                },
+            )?;
+            transaction.commit()?;
+            Ok(receipt)
+        })
+    }
+
     /// Applies one legal terminal attempt transition under the current owner owner.
     ///
     /// # Errors

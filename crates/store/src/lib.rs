@@ -607,6 +607,12 @@ pub enum WakeState {
     Stopped,
 }
 
+#[derive(Clone, Copy)]
+struct AttemptAdmission {
+    owner: SeatId,
+    initial_dispatch_certainty: &'static str,
+}
+
 impl Store {
     #[track_caller]
     fn with_connection<T>(
