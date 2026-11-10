@@ -129,7 +129,7 @@ These are load-bearing. A PR that removes one needs the owner, and each has a na
 6. web_fetch pins DNS and blocks local redirects.
 7. Agent-supplied URLs are confirmed before opening and displayed with control/bidi characters stripped.
 8. MCP sessions never reinitialize and replay a call after an expired session.
-9. Store open never deletes a file it cannot identify as Hull's (`PRAGMA application_id`).
+9. Store open never deletes a file it cannot identify as Hull's (schema identity check in `persistence.rs`).
 
 ## GPUI
 - `render` reads state. No `cx.new`, `set_global`, theme application, title setting, counter bumps

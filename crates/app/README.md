@@ -1,19 +1,12 @@
 # hull-app
 
-The macOS GPUI viewport. Start at [src/main.rs](src/main.rs) and [shell.rs](src/shell.rs), which wires the app shell. Focused shell modules live in [shell/](src/shell): key handling, rendering, widgets, navigation, palette and project events. Views render Runtime projections and submit commands, not their own operational queue.
+The macOS GPUI viewport: renders Runtime projections and submits intent methods.
 
-- [runtime_data](src/runtime_data): host bootstrap and view adapters.
-- [seat_view.rs](src/seat_view.rs) and [transcript.rs](src/transcript.rs): seat presentation and input controls.
-- [project_home.rs](src/project_home.rs), [decisions_view.rs](src/decisions_view.rs) and [routines_view.rs](src/routines_view.rs): work surfaces. Detail, answer and presentation modules live in `src/decisions_view/`.
-- [theme.rs](src/theme.rs): shared visual tokens and interaction styling.
-- [keymap.rs](src/keymap.rs): named command actions, editable bindings and Settings > Shortcuts.
-- [format.rs](src/format.rs) and [list_nav.rs](src/list_nav.rs): compact relative ages and list stepping. Current consumers include project-home ages and Inbox, palette and sidebar navigation.
-- [components/list_state.rs](src/components/list_state.rs): shared loading/empty/error presentation, adopted by Routines only. Inbox, project home and seat view still build their own states.
-
-Runtime-data loading keeps operational causes available for diagnostics without exposing them in UI copy. `ProjectLoadError::Runtime` retains its `RuntimeError` source, and `TaskFailed` retains the Tokio `JoinError` produced by failed async reads. Their `Display` text stays generic; views should map error variants to safe user-facing messages instead of rendering the cause. Busy and stopped-executor states carry no source cause.
-
-The app uses core values and the Runtime facade, including for test fixtures. Store- and provider-backed operations and DTOs cross that facade, not direct Store/provider dependencies. Remaining refactors are in the [v2 notes](../../missions/hull-v2/NOTES.md).
-
-Selection, scroll, follow-latest and focus are presentation state. They do not change seat-control custody, wake a seat or make a previously running process live. Cursor gaps rebuild projections, provisional output cannot replace durable history, and unavailable artifacts remain visible rather than becoming empty success.
-
-Start UI work from [the information architecture](../../docs/design/ia.md). Use [scripts/ui-capture](../../scripts/ui-capture) for window-only evidence. Feature acceptance belongs in its slice SPEC and PROGRESS, not this source map.
+- Entry: [src/main.rs](src/main.rs) and [shell.rs](src/shell.rs); one view per destination
+  (`seat_view`, `decisions_view`, `routines_view`, `project_home`, `hull_conversation`).
+- Allowed deps: `hull-core`, `hull-runtime`, plus gpui and the surface-only crates.
+- Tokens in [theme.rs](src/theme.rs); actions in [keymap.rs](src/keymap.rs); shared states in
+  [components/list_state.rs](src/components/list_state.rs).
+- Screens and references: [docs/design/ia.md](../../docs/design/ia.md). Evidence: `scripts/ui-capture`.
+- Trap: never name `hull_store` types or hold an operational queue here. Selection, scroll and
+  focus are presentation state and must not wake a seat.
