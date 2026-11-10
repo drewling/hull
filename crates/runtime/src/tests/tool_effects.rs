@@ -366,7 +366,7 @@ async fn failed_start_attempt_is_terminalized_releases_owner_and_keeps_seat() {
                     route_id: "route".to_owned(),
                     model: "model".to_owned(),
                 },
-                vec![source],
+                &[source],
                 hull_store::GenerateAdmissionOptions::default(),
             )
         })

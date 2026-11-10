@@ -8,7 +8,7 @@ fn cancelling_a_running_run_ends_it_once() {
     let owner = SeatId::new();
     let (_, _, new_run) = create_run(&store, project, owner);
     let run = new_run.id;
-    store.begin_run(new_run).unwrap();
+    store.begin_run(&new_run).unwrap();
 
     let cancel_command = CommandId::new();
     store
@@ -60,7 +60,7 @@ fn only_the_run_owner_can_finish_it() {
     let owner = SeatId::new();
     let (_, _, new_run) = create_run(&store, project, owner);
     let run = new_run.id;
-    store.begin_run(new_run).unwrap();
+    store.begin_run(&new_run).unwrap();
     assert!(matches!(
         store.finish_run(
             CommandId::new(),

@@ -33,7 +33,7 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
     let run = RunId::new();
     let attempt = AttemptId::FIRST;
     store
-        .begin_run(hull_store::NewRun {
+        .begin_run(&hull_store::NewRun {
             id: run,
             target: hull_core::RunTarget::Project { project, task },
             seat,

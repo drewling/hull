@@ -77,7 +77,7 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
     let earlier_attempt = AttemptId::FIRST;
     runtime
         .store_call(move |store| {
-            store.begin_run(hull_store::NewRun {
+            store.begin_run(&hull_store::NewRun {
                 id: earlier_run,
                 target: hull_core::RunTarget::Project { project, task },
                 seat,
@@ -125,7 +125,7 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
     };
     runtime
         .store_call(move |store| {
-            store.begin_run(new_run)?;
+            store.begin_run(&new_run)?;
             Ok(())
         })
         .await

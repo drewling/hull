@@ -219,7 +219,7 @@ mod tests {
 
         let run = RunId::new();
         store
-            .begin_run(crate::NewRun {
+            .begin_run(&crate::NewRun {
                 id: run,
                 target: hull_core::RunTarget::Project { project, task },
                 seat,

@@ -337,7 +337,7 @@ fn admit_first_generate(
             route_id,
             model,
         },
-        sources,
+        &sources,
         hull_store::GenerateAdmissionOptions {
             selection: seat_model_admission.as_ref(),
             wake: wake_admission.as_ref(),

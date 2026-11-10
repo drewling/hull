@@ -213,7 +213,7 @@ fn blocker_gates_run_admission() {
         model: "model".to_owned(),
     };
     assert!(matches!(
-        store.begin_run(new_run.clone()),
+        store.begin_run(&new_run),
         Err(StoreError::WorkBlocked)
     ));
 
@@ -221,7 +221,7 @@ fn blocker_gates_run_admission() {
     let generated = store.admit_generate(
         CommandId::new(),
         &new_run,
-        vec![SourceRevision::new(
+        &[SourceRevision::new(
             ProjectRelativePath::new("instructions.md").unwrap(),
             ContentHash::sha256(b"source"),
         )],
@@ -243,7 +243,7 @@ fn blocker_gates_run_admission() {
     let unblocked = store.work_snapshot(project, task, 10).unwrap();
     assert_eq!(unblocked.obligations[0].blocked_reason, None);
 
-    store.begin_run(new_run.clone()).unwrap();
+    store.begin_run(&new_run).unwrap();
     store
         .set_obligation_blocked(
             CommandId::new(),

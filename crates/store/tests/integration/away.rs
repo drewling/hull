@@ -59,7 +59,7 @@ fn start_run(
     let (task, source_item) = create_work(store, project, owner);
     let run = RunId::new();
     store
-        .begin_run(hull_store::NewRun {
+        .begin_run(&hull_store::NewRun {
             id: run,
             target: hull_core::RunTarget::Project { project, task },
             seat: owner,

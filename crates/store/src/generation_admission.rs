@@ -39,7 +39,7 @@ impl Store {
         &self,
         command_id: CommandId,
         run: &NewRun,
-        sources: Vec<SourceRevision>,
+        sources: &[SourceRevision],
         options: GenerateAdmissionOptions<'_>,
     ) -> Result<GenerateAdmission, StoreError> {
         let GenerateAdmissionOptions {
@@ -56,7 +56,7 @@ impl Store {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let Some(wake) = wake {
-                admit_wake(&transaction, wake, project, task, owner, &sources)?;
+                admit_wake(&transaction, wake, project, task, owner, sources)?;
             }
             if let Some(seat_model_admission) = selection {
                 super::seat_model::validate_admission(
@@ -64,7 +64,7 @@ impl Store {
                     project,
                     owner,
                     seat_model_admission,
-                    &sources,
+                    sources,
                 )?;
                 super::seat_model::apply_pending_for_admission(
                     &transaction,

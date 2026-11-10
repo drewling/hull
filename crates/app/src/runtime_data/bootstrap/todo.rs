@@ -79,7 +79,7 @@ mod tests {
             .unwrap();
         let run = RunId::new();
         store
-            .begin_run(hull_runtime::NewRun {
+            .begin_run(&hull_runtime::NewRun {
                 id: run,
                 target: hull_core::RunTarget::Project { project, task },
                 seat,

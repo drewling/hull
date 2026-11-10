@@ -69,7 +69,7 @@ fn create_project_and_run(store: &Store, owner: SeatId, project: ProjectId) -> R
     let target = RunTarget::Project { project, task };
     let run = RunId::new();
     store
-        .begin_run(hull_store::NewRun {
+        .begin_run(&hull_store::NewRun {
             id: run,
             target,
             seat: owner,

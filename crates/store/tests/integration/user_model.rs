@@ -554,7 +554,7 @@ fn completed_generation_for_seat(fixture: &Fixture, seat: SeatId) -> (RunId, Att
     let run = RunId::new();
     fixture
         .store
-        .begin_run(hull_store::NewRun {
+        .begin_run(&hull_store::NewRun {
             id: run,
             target: hull_core::RunTarget::Project { project, task },
             seat,

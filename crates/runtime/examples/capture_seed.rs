@@ -475,7 +475,7 @@ fn seed_failed_project_run(
     scope: Scope,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let run = RunId::new();
-    store.begin_run(hull_store::NewRun {
+    store.begin_run(&hull_store::NewRun {
         id: run,
         target: hull_core::RunTarget::Project {
             project: scope.project(),
@@ -501,7 +501,7 @@ fn seed_transcript(
     fixture: CaptureFixture,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let run = RunId::new();
-    store.begin_run(hull_store::NewRun {
+    store.begin_run(&hull_store::NewRun {
         id: run,
         target: hull_core::RunTarget::Project {
             project: Scope::new(project, None, None)?.project(),

@@ -71,7 +71,7 @@ fn start_attempt_with_source(
 ) -> (RunId, AttemptId, TaskId, QueueItemId) {
     let (task, source_item, context) = create_run(store, project, owner);
     let run = context.id;
-    store.begin_run(context).unwrap();
+    store.begin_run(&context).unwrap();
     let attempt = AttemptId::FIRST;
     (run, attempt, task, source_item)
 }
@@ -378,7 +378,7 @@ fn seat_message_admission_commits_initial_transcript_with_run() {
                 route_id: "route".to_owned(),
                 model: "model".to_owned(),
             },
-            vec![source],
+            &[source],
             hull_store::GenerateAdmissionOptions {
                 selection: None,
                 wake: None,

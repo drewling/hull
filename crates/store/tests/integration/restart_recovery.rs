@@ -33,7 +33,7 @@ fn setup(store: &Store) -> (ProjectId, RunId) {
         .unwrap();
     let run = RunId::new();
     store
-        .begin_run(hull_store::NewRun {
+        .begin_run(&hull_store::NewRun {
             id: run,
             target: RunTarget::Project { project, task },
             seat,

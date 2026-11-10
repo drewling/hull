@@ -269,11 +269,11 @@ impl Store {
     ///
     /// Returns a typed store error if the task owner is invalid, the task or project is missing,
     /// the run already exists, or persistence fails.
-    pub fn begin_run(&self, run: NewRun) -> Result<(), StoreError> {
+    pub fn begin_run(&self, run: &NewRun) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            begin_run_in_transaction(&transaction, CommandId::new(), &run)?;
+            begin_run_in_transaction(&transaction, CommandId::new(), run)?;
             transaction.commit()?;
             Ok(())
         })

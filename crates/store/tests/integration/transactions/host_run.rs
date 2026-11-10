@@ -12,13 +12,13 @@ fn only_the_hull_lead_has_a_project_free_run() {
         model: "model".to_owned(),
     };
     assert!(matches!(
-        store.begin_run(host_run(SeatId::new())),
+        store.begin_run(&host_run(SeatId::new())),
         Err(StoreError::WrongOwner)
     ));
 
     let run = host_run(SeatId::HULL_LEAD);
     let id = run.id;
-    store.begin_run(run).unwrap();
+    store.begin_run(&run).unwrap();
     store
         .finish_run(
             CommandId::new(),

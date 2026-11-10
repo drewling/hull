@@ -148,7 +148,7 @@ fn start_routine_run(fixture: &Fixture) -> (Occurrence, RunId, SeatId) {
     let run = RunId::new();
     fixture
         .store
-        .begin_run(crate::NewRun {
+        .begin_run(&crate::NewRun {
             id: run,
             target: hull_core::RunTarget::Project {
                 project: routine.definition.scope.project(),

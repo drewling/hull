@@ -18,7 +18,7 @@ fn active_run(store: &Store, project: ProjectId, seat: SeatId) -> RunId {
         .unwrap();
     let run = RunId::new();
     store
-        .begin_run(hull_store::NewRun {
+        .begin_run(&hull_store::NewRun {
             id: run,
             target: hull_core::RunTarget::Project { project, task },
             seat,

@@ -9,7 +9,7 @@ fn transcript_messages_survive_reopen_in_order() {
     let owner = SeatId::new();
     let (_, _, context) = create_run(&store, project, owner);
     let run = context.id;
-    store.begin_run(context).unwrap();
+    store.begin_run(&context).unwrap();
     let attempt = hull_core::AttemptId::FIRST;
     let first = hull_core::Message::new(
         hull_core::MessageId::new(),

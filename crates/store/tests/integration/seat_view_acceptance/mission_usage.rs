@@ -28,7 +28,7 @@ fn scoped_attempt_for_provider(
         .unwrap();
     let run = RunId::new();
     store
-        .begin_run(hull_store::NewRun {
+        .begin_run(&hull_store::NewRun {
             id: run,
             target: hull_core::RunTarget::Project {
                 project: scope.project(),

@@ -245,7 +245,7 @@ async fn leave_missing_lead_history_input(
     let scope = hull_core::Scope::new(project, None, None).unwrap();
     runtime
         .store_call(move |store| {
-            store.begin_run(hull_store::NewRun {
+            store.begin_run(&hull_store::NewRun {
                 id: run,
                 target: hull_core::RunTarget::Project {
                     project: scope.project(),

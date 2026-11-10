@@ -38,7 +38,7 @@ fn start_usage_attempt(store: &Store, project: ProjectId, seat: SeatId) -> (RunI
         .unwrap();
     let run = RunId::new();
     store
-        .begin_run(hull_store::NewRun {
+        .begin_run(&hull_store::NewRun {
             id: run,
             target: hull_core::RunTarget::Project { project, task },
             seat,
@@ -112,7 +112,7 @@ fn begin_seat_run(store: &Store, project: ProjectId, seat: SeatId) -> Result<Run
         seat,
     )?;
     let run = RunId::new();
-    store.begin_run(hull_store::NewRun {
+    store.begin_run(&hull_store::NewRun {
         id: run,
         target: hull_core::RunTarget::Project { project, task },
         seat,
