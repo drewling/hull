@@ -82,7 +82,8 @@ pub struct SeatViewSnapshot {
 /// pagination session.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct TranscriptCursor {
-    project: ProjectId,
+    // Matches RunContext: None is the project-free Hull lead.
+    project: Option<ProjectId>,
     run: RunId,
     after_sequence: Option<u64>,
     high_water_sequence: u64,
@@ -92,7 +93,7 @@ pub struct TranscriptCursor {
 impl TranscriptCursor {
     #[must_use]
     pub const fn new(
-        project: ProjectId,
+        project: Option<ProjectId>,
         run: RunId,
         after_sequence: Option<u64>,
         high_water_sequence: u64,
@@ -108,7 +109,7 @@ impl TranscriptCursor {
     }
 
     #[must_use]
-    pub const fn project(self) -> ProjectId {
+    pub const fn project(self) -> Option<ProjectId> {
         self.project
     }
 
@@ -147,7 +148,8 @@ pub struct TranscriptRecord {
 /// One bounded page of durable transcript messages.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TranscriptPage {
-    pub project: ProjectId,
+    /// None for the project-free Hull lead.
+    pub project: Option<ProjectId>,
     pub run: RunId,
     pub snapshot_cursor: EventCursor,
     pub high_water_sequence: Option<u64>,

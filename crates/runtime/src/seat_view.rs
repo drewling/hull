@@ -79,7 +79,8 @@ fn hook_configuration_diagnostic_key(message: &Message) -> Option<String> {
 /// A bounded page of verified transcript content, retaining the Store snapshot boundary.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TranscriptContentPage {
-    pub project: ProjectId,
+    /// None for the project-free Hull lead.
+    pub project: Option<ProjectId>,
     pub run: RunId,
     pub snapshot_cursor: EventCursor,
     pub high_water_sequence: Option<u64>,
@@ -91,7 +92,8 @@ pub struct TranscriptContentPage {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SeatTranscriptRun {
     pub run: RunId,
-    pub task: TaskId,
+    /// Host runs have no task; their user input is already in the transcript.
+    pub task: Option<TaskId>,
     pub user_messages: Vec<Message>,
 }
 
@@ -116,7 +118,7 @@ impl Runtime {
             })
     }
 
-    /// Lists a seat's runs newest first with each task's original user input.
+    /// Lists a seat's runs newest first. `None` selects the project-free Hull lead.
     ///
     /// Each task input is attached only to its oldest run, so retries do not duplicate the prompt
     /// when consumers prepend older runs. The returned run IDs use the existing per-run
@@ -127,7 +129,7 @@ impl Runtime {
     /// corrupt, malformed, or outside the project's artifact namespace.
     pub async fn seat_transcript_runs(
         &self,
-        project: ProjectId,
+        project: Option<ProjectId>,
         seat: SeatId,
     ) -> Result<Vec<SeatTranscriptRun>, RuntimeError> {
         let _operation = self.begin_public_operation()?;
@@ -139,13 +141,13 @@ impl Runtime {
             let mut seen_tasks = std::collections::HashSet::new();
             let mut runs = Vec::with_capacity(sources.len());
             for source in sources {
-                let user_messages = if seen_tasks.insert(source.task) {
+                let user_messages = if source.task.is_some_and(|task| seen_tasks.insert(task)) {
                     source
                         .input
                         .map(|input| {
                             crate::workflows::read_work_execution_input(
                                 &artifact_root,
-                                project,
+                                project.ok_or(RuntimeError::InvalidWorkExecutionInput)?,
                                 &input,
                             )
                         })
@@ -208,7 +210,7 @@ impl Runtime {
     /// Returns a Store error for invalid membership/cursor, sequence gaps, or bounds violations.
     pub async fn transcript_page(
         &self,
-        project: ProjectId,
+        project: Option<ProjectId>,
         run: RunId,
         after: Option<TranscriptCursor>,
         limit: usize,
@@ -227,7 +229,7 @@ impl Runtime {
     /// the byte budget.
     pub async fn transcript_content_page(
         &self,
-        project: ProjectId,
+        project: Option<ProjectId>,
         run: RunId,
         after: Option<TranscriptCursor>,
         limit: usize,
@@ -270,7 +272,7 @@ impl Runtime {
         loop {
             let page = self
                 .transcript_content_page(
-                    project,
+                    Some(project),
                     run,
                     after,
                     100,

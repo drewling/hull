@@ -96,7 +96,7 @@ impl Runtime {
         owner: SeatId,
     ) -> Result<bool, RuntimeError> {
         self.store_call(move |store| {
-            let Some(record) = store.run_record(project, run)? else {
+            let Some(record) = store.run_record(Some(project), run)? else {
                 return Ok(false);
             };
             if record.context.owner != owner || record.state != RunState::Running {

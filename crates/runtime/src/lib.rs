@@ -711,7 +711,7 @@ impl Runtime {
         owner: SeatId,
     ) -> Result<(), RuntimeError> {
         let record = self
-            .store_call(move |store| store.run_record(project, run))
+            .store_call(move |store| store.run_record(Some(project), run))
             .await?;
         if record.is_some_and(|record| record.state == RunState::Running) {
             self.store_call(move |store| {

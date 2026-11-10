@@ -58,7 +58,7 @@ impl Runtime {
         let run = request.pin.run;
         let prior_attempt = request.pin.attempt;
         let record = self
-            .store_call(move |store| store.run_record(project, run))
+            .store_call(move |store| store.run_record(Some(project), run))
             .await?
             .ok_or(StoreError::InvalidTransition)?;
         if record.state != RunState::Interrupted || record.attempt != prior_attempt {

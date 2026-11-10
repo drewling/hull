@@ -50,7 +50,7 @@ async fn assert_landing_wrote_final_turn(runtime: &Runtime, project: ProjectId, 
     }));
     assert_eq!(
         runtime
-            .run_record(project, run)
+            .run_record(Some(project), run)
             .await
             .unwrap()
             .unwrap()
@@ -256,7 +256,7 @@ async fn cancellation_tool_records_work_without_closing_assignment_or_stopping_r
     );
     assert_eq!(
         runtime
-            .run_record(project, run)
+            .run_record(Some(project), run)
             .await
             .unwrap()
             .unwrap()
@@ -302,7 +302,7 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
         ))
         .await;
     if let Err(error) = generation_result {
-        let run_record = runtime.run_record(project, run).await;
+        let run_record = runtime.run_record(Some(project), run).await;
         let work = runtime.work_snapshot(project, task, 16).await;
         panic!("generation failed: {error:?}; run={run_record:?}; work={work:?}");
     }

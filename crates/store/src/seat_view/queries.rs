@@ -48,7 +48,7 @@ impl Store {
     )]
     pub fn transcript_page(
         &self,
-        project: ProjectId,
+        project: Option<ProjectId>,
         run: hull_core::RunId,
         after: Option<TranscriptCursor>,
         limit: usize,
@@ -75,19 +75,26 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            let run_project: Option<String> = transaction
+            let membership: Option<(Option<String>, String)> = transaction
                 .query_row(
-                    "SELECT project_id FROM runs WHERE id=?1",
+                    "SELECT project_id,seat_id FROM runs WHERE id=?1",
                     [run.to_string()],
-                    |row| row.get(0),
+                    |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()?;
-            let Some(run_project) = run_project else {
+            let Some((run_project, seat)) = membership else {
                 return Err(StoreError::RunNotFound);
             };
-            if parse_id::<ProjectId>(&run_project)? != project {
+            if run_project
+                .as_deref()
+                .map(parse_id::<ProjectId>)
+                .transpose()?
+                != project
+            {
                 return Err(StoreError::ProjectNotFound);
             }
+
+            super::validate_seat_scope(&transaction, project, parse_id(&seat)?)?;
 
             let current_cursor = current_event_cursor(&transaction, project)?;
             let latest_sequence: Option<i64> = transaction.query_row(

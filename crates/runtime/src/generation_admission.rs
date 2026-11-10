@@ -228,7 +228,7 @@ async fn prepare_retry_admission(
     let project = input.project().ok_or(RuntimeError::InvalidRouteSet)?;
     let run = input.run;
     let record = runtime
-        .store_call(move |store| store.run_record(project, run))
+        .store_call(move |store| store.run_record(Some(project), run))
         .await?
         .ok_or(RuntimeError::StartupReconciliationRequired)?;
     if record.state != RunState::Interrupted

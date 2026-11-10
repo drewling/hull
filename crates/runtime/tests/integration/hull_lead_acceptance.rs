@@ -38,6 +38,8 @@ fn user_texts(messages: &[Message]) -> Vec<String> {
 }
 
 struct Garden {
+    project: ProjectId,
+    lead: SeatId,
     runtime: Runtime,
     store: Store,
     hull_provider: Arc<ScriptedProvider>,
@@ -136,6 +138,8 @@ async fn garden(root: &std::path::Path) -> Garden {
         .await
         .unwrap();
     Garden {
+        project,
+        lead,
         runtime,
         store,
         hull_provider,
@@ -147,6 +151,8 @@ async fn garden(root: &std::path::Path) -> Garden {
 async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
     let root = tempfile::tempdir().unwrap();
     let Garden {
+        project,
+        lead,
         runtime,
         store,
         hull_provider,
@@ -202,6 +208,7 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
         );
     });
     assert_eq!(store.host_chat_history().unwrap().len(), 2);
+    assert_shared_host_transcript(root.path(), store.clone(), project, lead).await;
     let connection = rusqlite::Connection::open(root.path().join("store.sqlite")).unwrap();
     let host_usage: i64 = connection
         .query_row(
@@ -211,4 +218,114 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
         )
         .unwrap();
     assert_eq!(host_usage, 4, "each Hull lead response records usage");
+}
+
+async fn assert_shared_host_transcript(
+    root: &std::path::Path,
+    store: Store,
+    project: ProjectId,
+    lead: SeatId,
+) {
+    let runtime = Runtime::new(store, root.join("artifacts"), vec![], vec![]).unwrap();
+    let runs = runtime
+        .seat_transcript_runs(None, SeatId::HULL_LEAD)
+        .await
+        .unwrap();
+    assert_eq!(runs.len(), 2);
+    assert!(
+        runs.iter()
+            .all(|run| run.task.is_none() && run.user_messages.is_empty())
+    );
+    let run = runs.last().unwrap().run;
+    let record = runtime.run_record(None, run).await.unwrap().unwrap();
+    assert_eq!(record.context.target, hull_core::RunTarget::Host);
+    assert_eq!(record.context.owner, SeatId::HULL_LEAD);
+    assert_eq!(
+        runtime
+            .latest_run_for_seat(None, SeatId::HULL_LEAD)
+            .await
+            .unwrap(),
+        Some(runs[0].run)
+    );
+    let first = runtime
+        .transcript_content_page(None, run, None, 1, 65536)
+        .await
+        .unwrap();
+    assert_eq!(first.project, None);
+    assert!(
+        first
+            .blocks
+            .iter()
+            .any(|block| block.message.role() == Role::User)
+    );
+    let cursor = first.next_cursor.unwrap();
+    assert_eq!(cursor.project(), None);
+    let rest = runtime
+        .transcript_content_page(None, run, Some(cursor), 100, 65536)
+        .await
+        .unwrap();
+    assert_eq!(rest.snapshot_cursor, first.snapshot_cursor);
+    assert!(
+        rest.blocks
+            .iter()
+            .flat_map(|block| block.message.content())
+            .any(|block| matches!(block, ContentBlock::ToolCall(_)))
+    );
+    assert!(
+        rest.blocks
+            .iter()
+            .flat_map(|block| block.message.content())
+            .any(|block| matches!(block, ContentBlock::ToolResult(_)))
+    );
+    assert_scope_isolation(&runtime, project, lead, run, cursor).await;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+async fn assert_scope_isolation(
+    runtime: &Runtime,
+    project: ProjectId,
+    lead: SeatId,
+    host_run: hull_core::RunId,
+    host_cursor: hull_core::TranscriptCursor,
+) {
+    let project_runs = runtime
+        .seat_transcript_runs(Some(project), lead)
+        .await
+        .unwrap();
+    let project_run = project_runs[0].run;
+    assert!(runtime.seat_transcript_runs(None, lead).await.is_err());
+    assert!(
+        runtime
+            .seat_transcript_runs(Some(project), SeatId::HULL_LEAD)
+            .await
+            .is_err()
+    );
+    assert!(
+        runtime
+            .seat_transcript_runs(Some(ProjectId::new()), lead)
+            .await
+            .is_err()
+    );
+    runtime
+        .transcript_content_page(Some(project), project_run, None, 100, 65536)
+        .await
+        .unwrap();
+    for (scope, run, cursor) in [
+        (None, project_run, None),
+        (Some(project), host_run, None),
+        (Some(project), project_run, Some(host_cursor)),
+        (None, project_run, Some(host_cursor)),
+    ] {
+        assert!(
+            runtime
+                .transcript_content_page(scope, run, cursor, 100, 65536)
+                .await
+                .is_err()
+        );
+    }
+    let project_in_host = runtime.run_record(None, project_run).await.unwrap();
+    let host_in_project = runtime.run_record(Some(project), host_run).await.unwrap();
+    assert!(project_in_host.is_none());
+    assert!(host_in_project.is_none());
+    assert!(runtime.latest_run_for_seat(None, lead).await.is_err());
 }

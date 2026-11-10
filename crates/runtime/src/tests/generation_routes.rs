@@ -60,7 +60,11 @@ async fn provider_failure_is_persisted_without_a_transcript() {
             ..
         } if event_run == run
     )));
-    let record = runtime.run_record(project, run).await.unwrap().unwrap();
+    let record = runtime
+        .run_record(Some(project), run)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(
         record.error.as_deref(),
         Some("The provider could not complete the request. Try again in a moment.")

@@ -46,7 +46,7 @@ impl Runtime {
     /// Returns an error when Runtime is shutting down or Store cannot read or decode the run.
     pub async fn run_record(
         &self,
-        project: ProjectId,
+        project: Option<ProjectId>,
         run: RunId,
     ) -> Result<Option<hull_store::RunRecord>, RuntimeError> {
         let _operation = self.begin_public_operation()?;
@@ -113,7 +113,7 @@ impl Runtime {
     /// Returns a Runtime error if shutdown, Store worker admission, or the Store query fails.
     pub async fn latest_run_for_seat(
         &self,
-        project: ProjectId,
+        project: Option<ProjectId>,
         seat: SeatId,
     ) -> Result<Option<RunId>, RuntimeError> {
         let _operation = self.begin_public_operation()?;
