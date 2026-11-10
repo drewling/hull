@@ -433,7 +433,7 @@ impl NewWorkComposer {
         self.status.submitting = false;
         self.status.progress = None;
         match result {
-            Ok(run) if run.task == task => {
+            Ok(run) if run.task == Some(task) => {
                 let authored_message =
                     authored_message_for_started_task(self.status.pending.as_ref(), task);
                 self.status.pending = None;

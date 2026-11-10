@@ -47,7 +47,7 @@ impl RuntimeProjectData {
         } else {
             context.route_settings
         };
-        let route = Self::resolve_start_route_with_settings(&route_settings)?;
+        let route = super::RuntimeHostData::resolve_start_route_with_settings(&route_settings)?;
         let runtime = self.runtime.clone();
         let project = self.project;
         let task_id = task.id;

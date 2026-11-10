@@ -130,8 +130,13 @@ mod tests {
             .expect("seat view reads the saved plan through Runtime");
         assert_eq!(seat_plan, saved);
         assert_eq!(seat_plan.items, items);
-        let transcript = block_on_without_tokio(data.load_seat_transcript_runs(seat))
-            .expect("seat view reads persisted transcript history through Runtime");
+        let transcript = block_on_without_tokio(data.host_data().load_seat_transcript_runs(
+            crate::seat_view::SeatViewTarget {
+                project: Some(project),
+                seat,
+            },
+        ))
+        .expect("seat view reads persisted transcript history through Runtime");
         assert_eq!(transcript.len(), 1);
         assert_eq!(transcript[0].run, run);
 

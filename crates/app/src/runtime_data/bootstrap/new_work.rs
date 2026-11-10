@@ -1550,8 +1550,8 @@ mod tests {
                 let (_completion_tx, completion) = tokio::sync::oneshot::channel();
                 composer.complete_start(
                     Ok(StartedRun {
-                        project: ProjectId::new(),
-                        task,
+                        project: Some(ProjectId::new()),
+                        task: Some(task),
                         owner: SeatId::new(),
                         run: RunId::new(),
                         attempt: AttemptId::FIRST,
