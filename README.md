@@ -73,12 +73,10 @@ You need macOS and [rustup](https://rustup.rs). The toolchain (Rust 1.99.1) is p
 ```sh
 git clone https://github.com/tayoonabule/hull.git
 cd hull
-export CARGO_TARGET_DIR=target
 cargo run --release -p hull-app
 ```
 
-> [!IMPORTANT]
-> `CARGO_TARGET_DIR=target` uses the ignored local `target/` folder instead of the maintainer's machine-specific Cargo target path. Keep this shell setting for the Cargo commands below, or choose another writable target folder.
+Optional for contributors: `scripts/setup-dev` writes a shared target directory and sccache to `~/.cargo/config.toml` if you have none.
 
 Hull stores its data in `~/Library/Application Support/Hull`. To try it without touching that, use a scratch folder:
 
@@ -141,7 +139,7 @@ Other folders include [`missions`](missions/), with mission and slice specs and 
 
 ### Workflow
 
-Take the next step from a slice's `PROGRESS.md` and use `cargo check -p <crate>` while working. For the reviewed, staging-first PR and promotion workflow, see [AGENTS.md](AGENTS.md#how-work-flows).
+Take the next step from a slice's `PROGRESS.md` and use `cargo check -p <crate>` while working. For the PR workflow, see [AGENTS.md](AGENTS.md#pull-requests).
 
 ## Docs
 
@@ -156,4 +154,4 @@ Hull is new code, not a fork. It learns from [Zed](https://zed.dev) and [Zeron](
 
 ## Licence
 
-No licence yet. The repository is private and nothing here is licensed for reuse until that changes.
+Apache-2.0. See [LICENSE](LICENSE). Third-party notices ship inside each release app.

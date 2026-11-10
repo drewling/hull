@@ -31,9 +31,7 @@ Hull does what GOAL asks for. It does it with roughly twice the code it needs. M
 
 - The schema-reset check probes a table that was dropped, so the next schema bump locks every install out.
 - The Anthropic subscription path sends a Claude Agent SDK identity, which contradicts DECISIONS.md.
-- There is no licence and no third-party notices, yet release.yml already publishes on any `v*` tag.
 - The app is signed with an Apple Development identity and is not notarised, so Gatekeeper blocks it on other Macs.
-- The committed cargo config hardcodes `/Users/light/.hull-target` and makes sccache mandatory.
 
 ### LOC per crate (total, including tests)
 
@@ -126,24 +124,6 @@ Do these first. Most are small, and several stop real damage now.
 - How: this is an owner decision (see Q1). Recommended: remove the identity and the beta header, and support Claude through an API key or Console credits. Drop the unused scopes. Record the outcome as one true DECISIONS line and inject anything that remains in a single helper (P2-28).
 - Depends on: owner decision.
 
-**P0-04 Licence and third-party notices, and stop release.yml publishing until then**, blocker, doc, S
-- Merges: DOC-02.
-- Evidence: there is no LICENSE file. README.md:157-159 and DECISIONS.md:48 say "REVISIT before any public release". GOAL.md:18 says "other people can install it". `.github/workflows/release.yml` already publishes on any `v*` tag. Licence notes are hand-kept in PROVENANCE.md:5-19 and CONVENTIONS.md:27-29.
-- How: the owner picks a licence. Add `cargo deny check licenses` to CI, generate THIRD_PARTY_NOTICES with cargo-about in release.yml and bundle it into the .app, and keep the Parakeet NOTICE. Restrict release.yml to `workflow_dispatch` until the licence exists. Fix the README quick start for people outside the team.
-- Depends on: owner decision.
-
-**P0-05 Release signing, notarisation and a clean release build**, blocker, fix, M
-- Merges: TC-03, TC-M3.
-- Evidence: `release.yml:57` runs `scripts/sign-dev app`, which uses the "Apple Development:" identity (`sign-dev:16`) with `--timestamp=none` and no `--options runtime` (`:102`). There is no notarytool or stapler anywhere and no green-CI check. The release compile goes through the committed sccache and dev-rustc wrappers on the shared integrate runner (`release.yml:28-34`) and has no toolchain step.
-- How: the owner obtains a Developer ID Application certificate and a notarytool keychain profile. Add `scripts/sign-release` (about 25 lines): `codesign --options runtime --timestamp --entitlements scripts/macos/Hull.entitlements`, then `notarytool submit --wait`, then `stapler staple`. In release.yml, add `git merge-base --is-ancestor $GITHUB_SHA origin/main`, `rustup show active-toolchain`, and empty `RUSTC_WRAPPER` and `RUSTC_WORKSPACE_WRAPPER`. Delete sign-dev's app mode.
-- Depends on: Developer ID certificate (Q14).
-
-**P0-06 Make the committed cargo config portable and settle one target-dir story**, high, fix, S
-- Merges: TC-01, TC-22, DOC-21.
-- Evidence: `.cargo/config.toml:4` sets `target-dir = "/Users/light/.hull-target"`, `:8` sets `rustc-wrapper = "sccache"`, and `:14` sets SCCACHE_CACHE_SIZE. Four conventions disagree: AGENTS.md:34 (`~/.hull-target-dev` and `-staging`), README (`CARGO_TARGET_DIR=target`), ci.yml:113 and release.yml:31. `incremental = false` and `-ld_new` exist only to serve sccache. AGENTS.md:34 says "never run on real data", while `:71` says tests may use real data.
-- How: remove target-dir, the wrappers and `[env]` from the committed config. Add `scripts/setup-dev` (about 10 lines) that writes the per-machine `~/.cargo/config.toml`. Then drop `incremental=false` from the profiles, keeping `CARGO_INCREMENTAL=0` only in CI. Drop `-ld_new` once both runners report Xcode 15 or later. State one real-data rule: tests and captures use a scratch `--data-dir`, and real data only when the owner asks.
-- Depends on: none. TC-10 (P0-15) settles the workspace-wrapper line.
-
 **P0-07 CI correctness: fixtures in missions/ and the docs-only filter**, high, fix, S
 - Merges: TC-M1, DOC-M1, DOC-15.
 - Evidence: `ci.yml:92` treats `missions/*` as docs-only and skips fmt, clippy and tests, yet tests read fixtures from `missions/hull-v2/slices/{01,03}/fixtures` (`web_fetch/tests.rs:118,168`, `commands/tests.rs:40,380`, `app shell/palette_interactions.rs:228`). `ci.yml:139` "Run tests" ignores `docs_only`, and when the "Install Rust" step is skipped, CARGO_TARGET_DIR is never set.
@@ -156,59 +136,23 @@ Do these first. Most are small, and several stop real damage now.
 - How: at startup, run `$SHELL -l -i -c 'env -0'` once with a 5s timeout, cache the result in a OnceLock, and fall back to `vars_os()`. `project_shell_environment` reads from that cache. `parse_stdio_server` overlays the configured env on top, and McpSession keeps `env_clear`. Add one test that launches a server by bare name through a non-standard PATH directory. About 50 LOC. Reference: `zed/crates/util/src/util.rs:393`.
 - Depends on: none.
 
-**P0-09 Owner approval bundle for new gates**, medium, rule, S
-- Merges: TC-M2.
-- Evidence: AGENTS.md:75 says "Adding a gate needs Tayo's say-so". P0-10, P0-11, P0-12, P0-13, P0-16 and P0-18 each add a gate.
-- How: present one bundle (PR nextest, `scripts/check` with token and size ratchets, staged clippy denies, cargo-deny in release). After approval, replace AGENTS.md:75 with the list and delete the prose rules at `:86-87` as each one becomes a lint.
-- Depends on: owner (Q4).
-
-**P0-10 Run tests on PRs, with per-test timeouts**, high, fix, M
-- Merges: TC-02, TC-13.
-- Evidence: `ci.yml:139` skips tests on pull_request, and AGENTS.md:26 matches. dev-integrate merges Clippy-green PRs into `dev` without testing them. CI runs on two self-hosted runners with `--test-threads=2` because of flakes (`ci.yml:143-146`). There is no `.config/nextest.toml`, and the job timeout is 90 minutes.
-- How: add `.config/nextest.toml` (default slow-timeout 60s with terminate-after 3, and a ci profile with fail-fast=false and a serial group for subprocess tests). Check that the `#[ignore]` child-mode helpers still work under nextest. Measure wall time on hull-local. If it is under about 15 minutes, run `cargo nextest run --workspace --profile ci` on PRs. Otherwise run `-p <changed crates>` on PRs and keep the staging batch. Update AGENTS.md:26.
-- Depends on: P0-09, P2-37 (no sleeps), P2-38 (fewer test binaries).
-
-**P0-11 One ratchet script in CI: tokens, file size, allow counts, crate LOC, schema tables**, high, rule, S
-- Merges: TC-08, TC-09, DOC-M2, DOC-25 (ratchet part), APP-28, STORE-28.
-- Evidence: `scripts/token-ratchet.sh` is referenced only by AGENTS.md:56 and no workflow runs it. There are 42 files over 800 lines and 131 over 500. `runtime_data/new_work.rs` is 1,835 lines, with inline tests from `:904`. Store has 75 allow attributes and 16 files over 500 lines. App has 19 production `too_many_lines` allows. `smoke.sh` and `test-dev-signing.py` are not wired in either.
-- How: extend `token-ratchet.sh` rather than writing new scripts. It counts production lines per file (excluding `tests.rs`, `tests/**` and trailing `mod tests`), `#[allow(clippy::too_many_lines|too_many_arguments)]`, `CREATE TABLE` in `current_schema.sql` (baseline 41), total LOC per crate, `*_generation`/`*_epoch` fields, `on_key_down`, `_for_test`, non-mod `cfg(test)`, `CommandId::new()`, `SourceRevision::new(` and `const MAX_`. Every count may only go down. Run it as one step in ci.yml on PRs. Keep `smoke.sh` as a manual pre-release command (P4-06) and quote its variables.
-- Depends on: P0-09.
-
 **P0-12 Clippy reset: drop pedantic, keep a short deny list, use `#[expect]` not `#[allow]`**, medium, simplify, M
 - Merges: TC-07, TC-21, TC-14, RT-27.
 - Evidence: `pedantic = warn` plus `-D warnings` has produced 239 `#[allow]` (too_many_lines 142, too_many_arguments 56, needless_pass_by_value 39, wildcard_imports 10) and zero `#[expect]`. Runtime alone has 20 and 15 with justification prose (`tool_dispatch.rs:97`, `runtime_control.rs:19`). `unused = "deny"` breaks local iteration even though CI already denies warnings. `ci.yml:146` runs `--doc` with zero doctests in the repo.
 - How: remove `pedantic`, keep `all` at warn, and set `unused = "warn"`. Delete the allows that no longer fire in one mechanical PR (about -240 lines). Convert the remaining ones to `#[expect(lint, reason)]` and deny `allow_attributes`. Delete the `--doc` CI line.
-- Depends on: P0-09.
+- Depends on: none.
 
 **P0-13 Make the AGENTS Rust rules lints: mod.rs, #[path], unwrap, `let _ =`**, high, rule, M
 - Merges: TC-06, DOC-19, ARCH-25, ARCH-M5, APP-04, APP-22, HE-M3.
 - Evidence: there are 6 `mod.rs` files (core/workflows, providers/adapters, runtime/user_model, app runtime_data, components, user_model_view) and 58 `#[path]` in app, for example `shell.rs:45-46`, which mounts `runtime_data/mod.rs` as `shell::runtime_data`, plus `wake_consumer.rs:9`, `host_conversation.rs:18` and `bootstrap.rs:964`. There are 153 production unwrap/expect calls (app 100, runtime 53) and 336 `let _ =`, for example `voice_capture.rs:250,490`, `project_contexts.rs:493`, `panic_log.rs:72`, `bootstrap.rs:735,847,868`, `voice/src/capture.rs:246,250,302` and `oauth_callback.rs:60`. There are 57 `Result<_, String>` in app. Non-macOS cfg branches exist in a macOS-only app (`keychain.rs:15-19`). No clippy.toml exists.
 - How: stage 1 renames the mod.rs files, removes every `#[path]`, and denies `mod_module_files`, `dbg_macro` and `todo`. Add `clippy.toml` with `allow-unwrap-in-tests` and `allow-expect-in-tests`. Stage 2 adds a 15-line `ResultExt::log_err()` (Zed util pattern), converts the non-entity `let _ =` calls, writes `.ok()` for GPUI entity updates, and deletes the non-macOS branches. Stage 3 sets `unwrap_used`, `expect_used` and `let_underscore_must_use` to warn, fixes them crate by crate, then flips to deny. Skip `indexing_slicing`. In `bounded_process.rs`, wrap the expected-ESRCH kills in one `kill_group_best_effort`.
-- Depends on: P0-09.
-
-**P0-14 CI token scope**, medium, fix, S
-- Merges: TC-04.
-- Evidence: `ci.yml:12-13` gives `contents: write` to every event, PR code runs on the owner's Mac with the owner's gh login (`ci.yml:192-194`), and the repo is private.
-- How: set `permissions: contents: read` at the top level and grant write only in the push job. Before any outside PR or public visibility, move PR jobs to a dedicated runner user with no gh login, Keychain or Hull data, or to GitHub-hosted runners.
 - Depends on: none.
-
-**P0-15 Branch, integration and dev-signing machinery**, medium, delete, M
-- Merges: TC-05, TC-10, DOC-M3.
-- Evidence: about 390 lines of shell. `ci.yml:40-98` and `:148-197` hold the docs-only and promotion logic, with a concurrency group named `staging-push-3`. `dev-integrate.yml` has 191 lines of force-with-lease merging. `scripts/ci-notify-red` has 60 lines and hardcodes `$HOME/.nvm/.../v22.16.0/bin`. Dev signing goes through `scripts/dev-rustc` (43 lines, which parses rustc arguments), `sign-dev` (122 lines, including an unreferenced live-proof mode) and `test-dev-signing.py` (280 lines). GitHub merge queue is not available on a private personal repo.
-- How: delete `ci-notify-red` (rig can poll `gh run list`) and the docs-only PATCH fast path, and rename the concurrency group. Delete `dev-rustc`, the workspace-wrapper line and `test-dev-signing.py`. Reduce `sign-dev` to one function called from `scripts/ui-capture/dev.sh build` and from a `cargo run` runner shim. Keep staging batching and `dev` until P0-10 proves per-PR tests are affordable, then collapse to main only (Q4).
-- Depends on: P0-10.
-
-**P0-16 Dependency updates and licence checks**, medium, fix, S
-- Merges: TC-20.
-- Evidence: there are 36 exact `=` pins and no `dependabot.yml`, `deny.toml` or advisory check.
-- How: add dependabot (cargo plus github-actions, weekly, grouped) and `deny.toml` with advisories and a licence allow-list. Run `cargo deny check` in release.yml, not on every PR. Keep the exact pins.
-- Depends on: P0-04.
 
 **P0-17 Rewrite AGENTS.md as rules, not roles**, high, rewrite, M
 - Merges: DOC-03, DOC-06, TC-23, DOC-M5, DOC-M6, APP-M04, DOC-23.
 - Evidence: AGENTS.md defers to an out-of-repo CULTURE.md (`:3`). It covers seat worktrees (`:25`), role-named scorers (`:28`), machine targets (`:34`), a reference path that does not exist (`:67`) and rig behaviour (`:71-76`). It has 4 lines of Rust rules and no GPUI rules. Seven sources describe merging seven different ways (AGENTS.md:27, three `.agents` skills, DECISIONS.md:44 and :47, hull-v1 SPEC:40, README:134, mission.yaml proofPolicy). `:21` allows Store "via the facade", which permits exactly the coupling it means to forbid. `:43` pins model names. The owner's name and paths appear in 39 lines. DECISIONS.md holds stale entries (`:17` "one provider is enough", `:44`, `:46`, `:47`, and the supersession narratives at `:8`).
 - How: rewrite AGENTS.md at 89 lines or fewer (a net shrink, per its own `:81`). State the merge flow once. Rewrite `:21` as "crates/app never names hull_store types, including through hull_runtime re-exports". Add at most 15 lines of GPUI traps in our own words (`cx.notify` after state changes, no blocking on the UI thread, actions through keymap.rs, theme tokens only). Any rule enforced by a lint gets a one-line pointer instead of prose. Write "the owner" instead of the name, "cheapest configured route at low effort" instead of model names, and remove machine paths. Prune DECISIONS.md to about 20 rules that still bind. Move seat roles, the scoring rota and branch choreography to the OpenRig rig spec outside the repo.
-- Depends on: P0-09 for the gate lines.
+- Depends on: none.
 
 **P0-18 Delete process artifacts and move open work to issues**, high, delete, M
 - Merges: DOC-04, DOC-14, DOC-16, DOC-20, DOC-24, DOC-25 (SPEC part), DOC-M4, ARCH-21.
@@ -718,7 +662,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: none (release gate from the TC-09 revision and the keep list).
 - Evidence: `smoke.sh` covers skills, commands, hooks, web, MCP, undo and ask_user and is never run. `examples/footprint.rs` measures about 267 KiB per seat.
 - How: both run as manual pre-release steps in the checklist, or from release.yml on the integrate runner. Fail if per-seat RSS regresses more than 20% against `architecture.md`.
-- Depends on: P0-05.
+- Depends on: issue #3000 (Developer ID).
 
 ---
 
@@ -772,13 +716,9 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 ## 5. Alpha release checklist
 
 **Legal and distribution**
-- [ ] LICENSE committed. THIRD_PARTY_NOTICES generated by cargo-about and bundled in the .app. Parakeet NOTICE written by `hull voice install` (P0-04).
 - [ ] The Anthropic request shape decided, and the code and DECISIONS agree (P0-03).
-- [ ] `cargo deny check` (advisories and licences) passes in the release job (P0-16).
 
 **Build, signing, notarisation**
-- [ ] A fresh clone builds on a second Mac with no sccache and no home-path config (P0-06).
-- [ ] Release built only from a tag on main, with toolchain pinned, no dev wrappers and a clean cache (P0-05).
 - [ ] Signed with Developer ID, `--options runtime`, a secure timestamp and minimal entitlements (audio input only).
 - [ ] `notarytool submit --wait` succeeds and the ticket is stapled. `spctl -a -vv Hull.app` reports "accepted" on a machine that has never seen Hull.
 - [ ] Release binary loads no dotenv or `CARGO_MANIFEST_DIR` paths (P1-08).
