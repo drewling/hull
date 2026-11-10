@@ -14,7 +14,7 @@ thiserror.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 cpal = "=0.18.2"
-ringbuf = "=0.4.8"
+ringbuf = "=0.6.0"
 
 [lints]
 workspace = true
