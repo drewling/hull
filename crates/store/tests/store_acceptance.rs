@@ -125,8 +125,6 @@ mod project_roster;
 mod project_tree;
 #[path = "restart_recovery.rs"]
 mod restart_recovery;
-#[path = "seat_lifecycle.rs"]
-mod seat_lifecycle;
 #[path = "seat_start.rs"]
 mod seat_start;
 #[path = "seat_todo.rs"]

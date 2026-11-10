@@ -103,15 +103,12 @@ fn validate_declaration(
         declaration.expected_work_revision,
     )?;
     validate_work_not_cancelled(transaction, declaration.task)?;
-    let (run_project, handed_off) = validate_run_attempt_owner(
+    let run_project = validate_run_attempt_owner(
         transaction,
         declaration.run,
         declaration.attempt,
         declaration.owner,
     )?;
-    if handed_off {
-        return Err(StoreError::WrongOwner);
-    }
     if project != run_project {
         return Err(StoreError::ProjectNotFound);
     }
@@ -228,7 +225,6 @@ fn persist_declaration(
             task: declaration.task,
             item: declaration.item,
             reason: hull_core::QueueItemCloseReason::Completed,
-            successor: None,
         },
     )?;
     let receipt = CommitReceipt {

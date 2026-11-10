@@ -1,14 +1,12 @@
 use super::{
-    Actor, AggregateId, ArtifactRef, CommandId, CommitReceipt, DomainEvent, HandoffQueueRow,
+    Actor, AggregateId, ArtifactRef, CommandId, CommitReceipt, DomainEvent,
     MAX_PROJECT_ROSTER_LIMIT, ProjectId, QueueItemCloseReason, QueueItemId, Scope, SeatId, Store,
-    StoreError, TaskId, Timestamp, WakeId, WorkSnapshot, append_event, increment_work_revision,
-    insert_work_evidence, load_work_artifacts, next_aggregate_version, parse_id, task_event_scope,
-    timestamp_text, validate_evidence_obligation, validate_handoff_target_membership,
-    validate_work_not_cancelled, validate_work_revision, work_scope, work_snapshot,
+    StoreError, TaskId, Timestamp, WorkSnapshot, append_event, increment_work_revision,
+    insert_work_evidence, load_work_artifacts, next_aggregate_version, parse_id, timestamp_text,
+    validate_evidence_obligation, validate_work_not_cancelled, validate_work_revision, work_scope,
+    work_snapshot,
 };
-use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
-
-mod handoff;
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 impl Store {
     /// Changes the blocker on one active work obligation with queue-version compare-and-swap.
@@ -202,7 +200,6 @@ impl Store {
                     task,
                     item,
                     reason: QueueItemCloseReason::Completed,
-                    successor: None,
                 },
             )?;
             let receipt = CommitReceipt {
