@@ -24,6 +24,13 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: Tag is on green main
+        run: git fetch origin main && git merge-base --is-ancestor HEAD origin/main
+
+      - name: Licences and advisories
+        run: cargo deny check licenses advisories
 
       - name: Build app
         env:

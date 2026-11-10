@@ -1,0 +1,17 @@
+# Target thresholds. scripts/lint-ratchet counts hits; counts may only go down.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+too-many-lines-threshold = 60
+too-many-arguments-threshold = 5
+max-fn-params-bools = 1
+max-struct-bools = 2
+disallowed-methods = [
+  { path = "std::thread::sleep", reason = "wait on a channel, Notify, a paused tokio clock or run_until_parked" },
+  { path = "tokio::time::sleep", reason = "tests: pause the clock; production: sleep_until a deadline with #[expect(.., reason)]" },
+  { path = "std::env::set_var", reason = "process env is shared; pass values to child Commands" },
+  { path = "std::env::remove_var", reason = "same as set_var" },
+  { path = "std::process::Command::env_clear", reason = "child env comes from project_shell_environment" },
+  { path = "tokio::process::Command::env_clear", reason = "child env comes from project_shell_environment" },
+]
