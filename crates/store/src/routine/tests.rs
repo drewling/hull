@@ -148,13 +148,16 @@ fn start_routine_run(fixture: &Fixture) -> (Occurrence, RunId, SeatId) {
     let run = RunId::new();
     fixture
         .store
-        .begin_run(hull_core::RunContext::new(
-            run,
-            outcome.task.unwrap(),
-            routine.definition.scope,
+        .begin_run(&crate::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Project {
+                project: routine.definition.scope.project(),
+                task: outcome.task.unwrap(),
+            },
             seat,
-            Vec::new(),
-        ))
+            route_id: "route".to_owned(),
+            model: "model".to_owned(),
+        })
         .unwrap();
     (outcome, run, seat)
 }

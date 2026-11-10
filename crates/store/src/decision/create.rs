@@ -56,28 +56,28 @@ fn validate_run_decision_authority(
     (run, attempt, project): (RunId, AttemptId, ProjectId),
     input: &CreateDecisionInput,
 ) -> Result<(), StoreError> {
-    crate::execution::validate_run_project(transaction, run, project)?;
+    crate::runs::validate_run_project(transaction, run, project)?;
     let run_project = crate::validate_run_attempt_owner(transaction, run, attempt, input.owner)?;
-    let context = crate::load_run_context(transaction, run)?;
-    let (run_task_text, source_item_text): (String, Option<String>) = transaction.query_row(
-        "SELECT task_id,source_queue_item_id FROM runs WHERE id=?1",
+    let run_task = crate::load_run_context(transaction, run)?
+        .task()
+        .ok_or(StoreError::InvalidDecisionState)?;
+    let source_item_text: Option<String> = transaction.query_row(
+        "SELECT source_queue_item_id FROM runs WHERE id=?1",
         [run.to_string()],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+        |row| row.get(0),
     )?;
-    let run_task: TaskId = crate::parse_id(&run_task_text)?;
     let source_item: Option<QueueItemId> = source_item_text
         .as_deref()
         .map(crate::parse_id)
         .transpose()?;
-    let queue_less_task = crate::run_state::is_queue_less_execution_task(transaction, run_task)?;
+    let queue_less_task = crate::is_queue_less_execution_task(transaction, run_task)?;
     if run_project != project
-        || context.task != run_task
         || input.actor != Actor::Seat(input.owner)
         || input.request.origin.requester != input.owner
         || input.request.origin.task != Some(run_task)
         || (source_item.is_none() && !queue_less_task)
         || input.request.origin.obligation != source_item
-        || context.scope != input.request.scope
+        || input.request.scope != hull_core::Scope::of_project(project)
     {
         return Err(StoreError::InvalidDecisionState);
     }

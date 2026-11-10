@@ -1,11 +1,5 @@
-use super::{
-    CommitReceipt, Store, StoreError, append_event, load_run_context, next_aggregate_version,
-    parse_id,
-};
-use hull_core::{
-    Actor, AggregateId, AttemptRouteSnapshot, CommandId, DomainEvent, SeatId, UsageRecord,
-    UsageStatus,
-};
+use super::{CommitReceipt, Store, StoreError, append_run_event, load_run};
+use hull_core::{CommandId, DomainEvent, SeatId, UsageRecord, UsageStatus};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 impl Store {
@@ -33,32 +27,23 @@ impl Store {
         }
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let context = load_run_context(&transaction, usage.run)?;
-            if context.scope != usage.scope {
+            let record = load_run(&transaction, usage.run)?;
+            if record.context.project() != Some(usage.scope.project()) {
                 return Err(StoreError::WrongOwner);
             }
-            let attempt_row: Option<(String, String)> = transaction
-                .query_row(
-                    "SELECT route_json,owner_seat FROM attempts WHERE run_id=?1 AND attempt_id=?2",
-                    params![usage.run.to_string(), usage.attempt.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()?;
-            let Some((route_json, attempt_owner_from_store)) = attempt_row else {
+            if usage.attempt > record.attempt {
                 return Err(StoreError::AttemptNotFound);
-            };
-            let route: AttemptRouteSnapshot = serde_json::from_str(&route_json)?;
-            let attempt_owner_from_store = parse_id::<SeatId>(&attempt_owner_from_store)?;
-            if attempt_owner != attempt_owner_from_store || usage.seat != attempt_owner_from_store {
+            }
+            if attempt_owner != record.context.owner || usage.seat != record.context.owner {
                 return Err(StoreError::WrongOwner);
             }
-            if usage.route.provider != route.provider || usage.route.model != route.model {
+            if usage.attempt == record.attempt && usage.route.model != record.model {
                 return Err(StoreError::InvalidTransition);
             }
             let prior: Option<(String, i64)> = transaction
                 .query_row(
-                    "SELECT payload_json,revision FROM usage_records WHERE run_id=?1 AND attempt_id=?2 AND report_key=?3",
-                    params![usage.run.to_string(), usage.attempt.to_string(), &usage.report_key],
+                    "SELECT payload_json,revision FROM usage_records WHERE run_id=?1 AND attempt=?2 AND report_key=?3",
+                    params![usage.run.to_string(), usage.attempt.get(), &usage.report_key],
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()?;
@@ -93,10 +78,10 @@ impl Store {
                     .checked_add(1)
                     .ok_or(StoreError::LimitExceeded)?;
                 transaction.execute(
-                    "UPDATE usage_records SET payload_json=?4,revision=?5 WHERE run_id=?1 AND attempt_id=?2 AND report_key=?3",
+                    "UPDATE usage_records SET payload_json=?4,revision=?5 WHERE run_id=?1 AND attempt=?2 AND report_key=?3",
                     params![
                         usage.run.to_string(),
-                        usage.attempt.to_string(),
+                        usage.attempt.get(),
                         &usage.report_key,
                         serde_json::to_string(&usage)?,
                         i64::from(revision),
@@ -105,23 +90,20 @@ impl Store {
                 revision
             } else {
                 transaction.execute(
-                    "INSERT INTO usage_records(run_id,attempt_id,report_key,payload_json,revision) VALUES(?1,?2,?3,?4,1)",
+                    "INSERT INTO usage_records(run_id,attempt,report_key,payload_json,revision) VALUES(?1,?2,?3,?4,1)",
                     params![
                         usage.run.to_string(),
-                        usage.attempt.to_string(),
+                        usage.attempt.get(),
                         &usage.report_key,
                         serde_json::to_string(&usage)?,
                     ],
                 )?;
                 1
             };
-            let cursor = append_event(
+            let cursor = append_run_event(
                 &transaction,
-                &context.scope,
-                AggregateId::Run(usage.run),
-                next_aggregate_version(&transaction, "run", &usage.run.to_string())?,
+                &record.context,
                 command_id,
-                Actor::Seat(usage.seat),
                 DomainEvent::UsageRecorded { usage, revision },
             )?;
             let receipt = CommitReceipt {

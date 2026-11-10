@@ -1,8 +1,8 @@
 use super::{CommitReceipt, StoreError, current_cursor};
 use hull_core::{
-    Actor, AggregateId, AttemptState, CommandId, DomainEvent, EventCursor, EventEnvelope,
-    EvidenceCursor, EvidenceEpisode, EvidenceTrust, JournalScope, LearningControls, ModelScope,
-    ModelSource, ModelSourceId, ModelStateRevision, ProjectId, SourceStatus, UserModelChange,
+    Actor, AggregateId, CommandId, DomainEvent, EventCursor, EventEnvelope, EvidenceCursor,
+    EvidenceEpisode, EvidenceTrust, JournalScope, LearningControls, ModelScope, ModelSource,
+    ModelSourceId, ModelStateRevision, ProjectId, RunState, SourceStatus, UserModelChange,
     UserModelEvent, UserModelId, UserModelRevision,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
@@ -660,17 +660,15 @@ fn validate_evidence_provenance(
         (
             Actor::Seat(_),
             EvidenceTrust::AgentInference,
-            DomainEvent::AttemptTransitioned {
+            DomainEvent::RunTransitioned {
                 run,
-                attempt,
-                state: AttemptState::Completed,
-                ..
+                state: RunState::Completed,
             },
         ) => {
             let project = project_id(&input.scope).map(|project| project.to_string());
             let completed: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM attempts a JOIN runs r ON r.id=a.run_id WHERE a.run_id=?1 AND a.attempt_id=?2 AND a.state='completed' AND r.state='completed' AND (?3 IS NULL OR r.project_id=?3))",
-                params![run.to_string(), attempt.to_string(), project],
+                "SELECT EXISTS(SELECT 1 FROM runs WHERE id=?1 AND state='completed' AND (?2 IS NULL OR project_id=?2))",
+                params![run.to_string(), project],
                 |row| row.get(0),
             )?;
             if completed {
@@ -682,17 +680,15 @@ fn validate_evidence_provenance(
         (
             Actor::System,
             EvidenceTrust::AgentInference,
-            DomainEvent::AttemptTransitioned {
+            DomainEvent::RunTransitioned {
                 run,
-                attempt,
-                state: AttemptState::Completed,
-                ..
+                state: RunState::Completed,
             },
         ) => {
             let project = project_id(&input.scope).map(|project| project.to_string());
             let completed: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM attempts a JOIN runs r ON r.id=a.run_id WHERE a.run_id=?1 AND a.attempt_id=?2 AND a.state='completed' AND r.state='completed' AND (?3 IS NULL OR r.project_id=?3))",
-                params![run.to_string(), attempt.to_string(), project],
+                "SELECT EXISTS(SELECT 1 FROM runs WHERE id=?1 AND state='completed' AND (?2 IS NULL OR project_id=?2))",
+                params![run.to_string(), project],
                 |row| row.get(0),
             )?;
             if completed {

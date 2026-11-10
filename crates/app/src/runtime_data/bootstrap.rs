@@ -66,7 +66,6 @@ pub(crate) struct WorkStartPlan {
     pub authored_message: Message,
     pub pin_command: CommandId,
     pub run: RunId,
-    pub attempt: AttemptId,
 }
 
 pub(crate) struct StartedRun {
@@ -445,7 +444,6 @@ impl RuntimeProjectData {
                 authored_message,
                 pin_command: CommandId::new(),
                 run,
-                attempt: AttemptId::new(),
             },
             None,
         )
@@ -767,8 +765,8 @@ impl RuntimeProjectData {
         let task = plan.create.task;
         let owner = plan.create.owner;
         let run = plan.run;
-        let attempt = plan.attempt;
-        let tool_activity = runtime.prepare_tool_activity(run, attempt).ok();
+        let attempt = AttemptId::FIRST;
+        let tool_activity = runtime.prepare_tool_activity(run).ok();
         let message = plan.authored_message.clone();
         let (completion_tx, mut completion) = oneshot::channel();
         let project_contexts = self.project_contexts.clone();
@@ -777,7 +775,6 @@ impl RuntimeProjectData {
             let result = runtime
                 .generate_with_seat_model_selection(
                     run,
-                    attempt,
                     task,
                     plan.create.scope,
                     owner,

@@ -108,7 +108,7 @@ async fn validate_update(
 ) -> Result<ValidatedInstructionUpdate, ToolOutcome> {
     let run = &mutation.run;
     let seat = run.owner;
-    if project != run.scope.project() {
+    if Some(project) != run.project() {
         return Err(project_edit::error(
             "project_mismatch",
             "seat instructions are outside the authorized project",

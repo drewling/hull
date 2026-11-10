@@ -1,28 +1,11 @@
 use super::validate_project_seat;
-use crate::{RunRecord, SeatTranscriptRunSource, Store, StoreError, parse_id, parse_run_state};
+use crate::{
+    RUN_COLUMNS, RunRecord, SeatTranscriptRunSource, Store, StoreError, parse_id, parse_run,
+    raw_run,
+};
 use hull_core::{ProjectId, RunId, SeatId, TaskId};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use std::collections::BTreeSet;
-
-fn decode_run_record(
-    row: Option<(String, String)>,
-    project: ProjectId,
-    expected_run: Option<RunId>,
-    expected_task: Option<TaskId>,
-) -> Result<Option<RunRecord>, StoreError> {
-    row.map(|(context_json, state)| {
-        let context: hull_core::RunContext = serde_json::from_str(&context_json)?;
-        if context.scope.project() != project
-            || expected_run.is_some_and(|run| context.run != run)
-            || expected_task.is_some_and(|task| context.task != task)
-        {
-            return Err(StoreError::MalformedRecord);
-        }
-        let state = parse_run_state(&state)?;
-        Ok(RunRecord { context, state })
-    })
-    .transpose()
-}
 
 impl Store {
     /// Returns every run for a seat with its pinned task-input artifact, oldest first.
@@ -46,7 +29,7 @@ impl Store {
                    FROM runs r
                    LEFT JOIN work_execution_inputs wi
                      ON wi.task_id=r.task_id AND wi.project_id=r.project_id
-                  WHERE r.project_id=?1 AND r.owner_seat=?2
+                  WHERE r.project_id=?1 AND r.seat_id=?2
                   ORDER BY r.rowid",
             )?;
             let rows =
@@ -84,15 +67,15 @@ impl Store {
         run: RunId,
     ) -> Result<Option<RunRecord>, StoreError> {
         self.with_connection(|connection| {
-            let row: Option<(String, String)> = connection
+            connection
                 .query_row(
-                    "SELECT context_json,state
-                     FROM runs WHERE project_id=?1 AND id=?2",
+                    &format!("SELECT {RUN_COLUMNS} FROM runs WHERE project_id=?1 AND id=?2"),
                     params![project.to_string(), run.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
+                    raw_run,
                 )
-                .optional()?;
-            decode_run_record(row, project, Some(run), None)
+                .optional()?
+                .map(parse_run)
+                .transpose()
         })
     }
 
@@ -106,16 +89,18 @@ impl Store {
         task: TaskId,
     ) -> Result<Option<RunRecord>, StoreError> {
         self.with_connection(|connection| {
-            let row: Option<(String, String)> = connection
+            connection
                 .query_row(
-                    "SELECT context_json,state
-                     FROM runs
-                     WHERE project_id=?1 AND task_id=?2 ORDER BY rowid DESC LIMIT 1",
+                    &format!(
+                        "SELECT {RUN_COLUMNS} FROM runs
+                         WHERE project_id=?1 AND task_id=?2 ORDER BY rowid DESC LIMIT 1"
+                    ),
                     params![project.to_string(), task.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
+                    raw_run,
                 )
-                .optional()?;
-            decode_run_record(row, project, None, Some(task))
+                .optional()?
+                .map(parse_run)
+                .transpose()
         })
     }
 
@@ -139,16 +124,18 @@ impl Store {
             if !crate::project_lead::lead_matches(&transaction, project, owner)? {
                 return Err(StoreError::TodoNotAuthorized);
             }
-            let row: Option<(String, String)> = transaction
+            let record = transaction
                 .query_row(
-                    "SELECT context_json,state
-                     FROM runs
-                     WHERE project_id=?1 AND task_id=?2 ORDER BY rowid DESC LIMIT 1",
+                    &format!(
+                        "SELECT {RUN_COLUMNS} FROM runs
+                         WHERE project_id=?1 AND task_id=?2 ORDER BY rowid DESC LIMIT 1"
+                    ),
                     params![project.to_string(), task.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
+                    raw_run,
                 )
-                .optional()?;
-            let record = decode_run_record(row, project, None, Some(task))?;
+                .optional()?
+                .map(parse_run)
+                .transpose()?;
             transaction.commit()?;
             Ok(record)
         })
@@ -171,11 +158,9 @@ impl Store {
         }
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
-            let mut statement = transaction.prepare(
-                "SELECT task_id,context_json,state
-                 FROM runs
-                 WHERE project_id=?1 ORDER BY rowid DESC",
-            )?;
+            let mut statement = transaction.prepare(&format!(
+                "SELECT {RUN_COLUMNS} FROM runs WHERE project_id=?1 ORDER BY rowid DESC"
+            ))?;
             let mut rows = statement.query([project.to_string()])?;
             let mut remaining = tasks.iter().copied().collect::<BTreeSet<_>>();
             let mut records = Vec::with_capacity(tasks.len());
@@ -183,15 +168,12 @@ impl Store {
                 let Some(row) = rows.next()? else {
                     break;
                 };
-                let task = parse_id::<TaskId>(&row.get::<_, String>(0)?)?;
-                if remaining.remove(&task) {
-                    let record = decode_run_record(
-                        Some((row.get(1)?, row.get(2)?)),
-                        project,
-                        None,
-                        Some(task),
-                    )?
-                    .ok_or(StoreError::MalformedRecord)?;
+                let record = parse_run(raw_run(row)?)?;
+                if record
+                    .context
+                    .task()
+                    .is_some_and(|task| remaining.remove(&task))
+                {
                     records.push(record);
                 }
             }
@@ -218,7 +200,7 @@ impl Store {
         self.with_connection(|connection| {
             let run: Option<String> = connection
                 .query_row(
-                    "SELECT id FROM runs WHERE project_id=?1 AND owner_seat=?2 ORDER BY rowid DESC LIMIT 1",
+                    "SELECT id FROM runs WHERE project_id=?1 AND seat_id=?2 ORDER BY rowid DESC LIMIT 1",
                     params![project.to_string(), seat.to_string()],
                     |row| row.get(0),
                 )

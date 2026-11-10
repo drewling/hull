@@ -1,7 +1,7 @@
 use futures_util::{StreamExt, stream};
 use hull_core::{
-    AttemptId, CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId,
-    ProjectRelativePath, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId,
+    CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath,
+    QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId,
 };
 use hull_runtime::{
     ConfiguredRouteSummary, HostProviderRouteSettings, ProviderRegistration, Runtime,
@@ -220,7 +220,6 @@ impl ComposerStartFixture {
             ),
             pin_command: CommandId::new(),
             run: RunId::new(),
-            attempt: AttemptId::new(),
         }
     }
 }

@@ -1,7 +1,5 @@
 use crate::{Runtime, RuntimeError};
-use hull_core::{
-    AttemptId, CommandId, Message, ProjectId, RunId, Scope, SeatId, SourceRevision, TaskId,
-};
+use hull_core::{CommandId, Message, ProjectId, RunId, Scope, SeatId, SourceRevision, TaskId};
 use hull_providers::RouteId;
 use std::{collections::VecDeque, sync::Arc};
 use tokio::sync::{broadcast, oneshot};
@@ -10,7 +8,6 @@ use tokio::sync::{broadcast, oneshot};
 #[derive(Clone, Debug, PartialEq)]
 pub struct SeatMessageExecution {
     pub run: RunId,
-    pub attempt: AttemptId,
     pub task: TaskId,
     pub scope: Scope,
     pub route: RouteId,
@@ -35,7 +32,6 @@ pub enum SeatMessageDelivery {
     },
     Queued {
         run: RunId,
-        attempt: AttemptId,
         task: TaskId,
         started: tokio::sync::oneshot::Receiver<Result<crate::RunAdmitted, RuntimeError>>,
         completion: tokio::sync::oneshot::Receiver<Result<(), RuntimeError>>,
@@ -94,7 +90,6 @@ impl Runtime {
         }
 
         let run = input.execution.run;
-        let attempt = input.execution.attempt;
         let task = input.execution.task;
         let key = (input.project, input.seat);
         {
@@ -139,7 +134,6 @@ impl Runtime {
                 }
                 return Ok(SeatMessageDelivery::Queued {
                     run,
-                    attempt,
                     task,
                     started: started_receiver,
                     completion: receiver,

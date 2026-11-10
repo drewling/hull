@@ -29,7 +29,7 @@ async fn public_runtime_process_uses_fixed_executable_and_stdin_and_returns_outp
     ))
     .await;
     h.runtime
-        .submit(generate_command(&h, RunId::new(), AttemptId::new()))
+        .submit(generate_command(&h, RunId::new()))
         .await
         .unwrap();
     assert_eq!(h.provider.calls.load(Ordering::SeqCst), 2);
@@ -74,7 +74,7 @@ async fn public_runtime_process_executes_fixed_argument_above_previous_ceiling()
     .await;
 
     h.runtime
-        .submit(generate_command(&h, RunId::new(), AttemptId::new()))
+        .submit(generate_command(&h, RunId::new()))
         .await
         .unwrap();
 
@@ -115,10 +115,7 @@ async fn public_runtime_process_output_limit_is_a_recorded_error() {
         None,
     ))
     .await;
-    let result = h
-        .runtime
-        .submit(generate_command(&h, RunId::new(), AttemptId::new()))
-        .await;
+    let result = h.runtime.submit(generate_command(&h, RunId::new())).await;
     assert!(
         result.is_ok(),
         "bounded output failure should be returned as a tool result"
@@ -159,10 +156,7 @@ async fn public_runtime_process_input_limit_rejects_before_launch() {
         None,
     ))
     .await;
-    let result = h
-        .runtime
-        .submit(generate_command(&h, RunId::new(), AttemptId::new()))
-        .await;
+    let result = h.runtime.submit(generate_command(&h, RunId::new())).await;
     assert!(
         result.is_ok(),
         "task submission should return its receipt before tool dispatch validates the process input"

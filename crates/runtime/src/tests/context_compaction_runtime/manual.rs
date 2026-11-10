@@ -72,35 +72,18 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         .unwrap();
 
     let run = RunId::new();
-    let attempt = AttemptId::new();
+    let attempt = AttemptId::FIRST;
     let earlier_run = RunId::new();
-    let earlier_attempt = AttemptId::new();
-    let earlier_scope = Scope::new(project, None, None).unwrap();
-    let earlier_revision = SourceRevision::new(
-        ProjectRelativePath::new("instructions.md").unwrap(),
-        ContentHash::sha256(b"keep the migration reversible"),
-    );
+    let earlier_attempt = AttemptId::FIRST;
     runtime
         .store_call(move |store| {
-            store.begin_run(RunContext::new(
-                earlier_run,
-                task,
-                earlier_scope,
+            store.begin_run(&hull_store::NewRun {
+                id: earlier_run,
+                target: hull_core::RunTarget::Project { project, task },
                 seat,
-                vec![earlier_revision.clone()],
-            ))?;
-            store.start_attempt(
-                earlier_run,
-                earlier_attempt,
-                AttemptRouteSnapshot {
-                    provider: "scripted".into(),
-                    route: "scripted-route".into(),
-                    model: "test-model".into(),
-                    source_revision: earlier_revision,
-                    credential_ref: None,
-                },
-                None,
-            )?;
+                route_id: "route".to_owned(),
+                model: "model".to_owned(),
+            })?;
             Ok(())
         })
         .await
@@ -122,40 +105,27 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         .unwrap();
     runtime
         .store_call(move |store| {
-            store.transition_attempt(
+            store.finish_run(
                 CommandId::new(),
                 earlier_run,
-                earlier_attempt,
-                AttemptState::Completed,
+                RunState::Completed,
                 seat,
+                None,
             )?;
-            store.transition_run(CommandId::new(), earlier_run, RunState::Completed, seat)?;
             Ok(())
         })
         .await
         .unwrap();
-    let source_revision = SourceRevision::new(
-        ProjectRelativePath::new("instructions.md").unwrap(),
-        ContentHash::sha256(b"keep the migration reversible"),
-    );
-    let run_context = RunContext::new(
-        run,
-        task,
-        Scope::new(project, None, None).unwrap(),
+    let new_run = hull_store::NewRun {
+        id: run,
+        target: hull_core::RunTarget::Project { project, task },
         seat,
-        vec![source_revision.clone()],
-    );
-    let route_snapshot = AttemptRouteSnapshot {
-        provider: "scripted".into(),
-        route: "scripted-route".into(),
-        model: "test-model".into(),
-        source_revision,
-        credential_ref: None,
+        route_id: "scripted-route".to_owned(),
+        model: "test-model".to_owned(),
     };
     runtime
         .store_call(move |store| {
-            store.begin_run(run_context)?;
-            store.start_attempt(run, attempt, route_snapshot, None)?;
+            store.begin_run(&new_run)?;
             Ok(())
         })
         .await
@@ -204,14 +174,7 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
     }
     runtime
         .store_call(move |store| {
-            store.transition_attempt(
-                CommandId::new(),
-                run,
-                attempt,
-                AttemptState::Completed,
-                seat,
-            )?;
-            store.transition_run(CommandId::new(), run, RunState::Completed, seat)?;
+            store.finish_run(CommandId::new(), run, RunState::Completed, seat, None)?;
             Ok(())
         })
         .await
@@ -315,7 +278,6 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         .submit(RuntimeCommand::Generate {
             command_id: CommandId::new(),
             run: RunId::new(),
-            attempt: AttemptId::new(),
             task,
             scope: Scope::new(project, None, None).unwrap(),
             owner: seat,
@@ -431,7 +393,6 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         .submit(RuntimeCommand::Generate {
             command_id: CommandId::new(),
             run: RunId::new(),
-            attempt: AttemptId::new(),
             task,
             scope: Scope::new(project, None, None).unwrap(),
             owner: seat,

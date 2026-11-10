@@ -1,24 +1,22 @@
 use crate::{
     ProviderRegistration, Route, RouteId, RouteRegistry, Runtime, RuntimeError, ToolDispatchMode,
 };
-use hull_core::{AttemptId, Scope};
+use hull_core::Scope;
 use std::collections::HashSet;
 
-type CandidateRoute = (AttemptId, Route, ProviderRegistration);
+type CandidateRoute = (Route, ProviderRegistration);
 
 pub(super) struct RoutePreparationInput<'a> {
-    pub(super) attempt: AttemptId,
     pub(super) scope: &'a Scope,
     pub(super) route_id: &'a RouteId,
     pub(super) route_source: &'a hull_core::SourceRevision,
-    pub(super) route_plan: Option<&'a [(AttemptId, RouteId)]>,
+    pub(super) route_plan: Option<&'a [RouteId]>,
     pub(super) tool_dispatch: ToolDispatchMode,
     pub(super) route_registry: Option<&'a RouteRegistry>,
 }
 
 pub(super) struct PreparedGenerationRoutes {
     pub(super) route: Route,
-    pub(super) provider: ProviderRegistration,
     pub(super) has_tools: bool,
     pub(super) candidate_routes: Vec<CandidateRoute>,
 }
@@ -56,7 +54,6 @@ impl Runtime {
         let candidate_routes = resolve_candidate_routes(&registry, &input, &primary)?;
         Ok(PreparedGenerationRoutes {
             route: primary.route,
-            provider: primary.provider,
             has_tools: primary.has_tools,
             candidate_routes,
         })
@@ -69,12 +66,7 @@ fn validate_route_plan(input: &RoutePreparationInput<'_>) -> Result<(), RuntimeE
     };
 
     let mut route_ids = HashSet::new();
-    let mut attempt_ids = HashSet::new();
-    if routes.is_empty()
-        || routes.first() != Some(&(input.attempt, input.route_id.clone()))
-        || routes.iter().any(|(candidate_attempt, candidate_route)| {
-            !route_ids.insert(candidate_route.clone()) || !attempt_ids.insert(*candidate_attempt)
-        })
+    if routes.first() != Some(input.route_id) || !routes.iter().all(|route| route_ids.insert(route))
     {
         return Err(RuntimeError::InvalidRouteSet);
     }
@@ -125,16 +117,12 @@ fn resolve_candidate_routes(
     input: &RoutePreparationInput<'_>,
     primary: &PrimaryRoute,
 ) -> Result<Vec<CandidateRoute>, RuntimeError> {
-    let mut candidate_routes = vec![(
-        input.attempt,
-        primary.route.clone(),
-        primary.provider.clone(),
-    )];
+    let mut candidate_routes = vec![(primary.route.clone(), primary.provider.clone())];
     let Some(routes) = input.route_plan else {
         return Ok(candidate_routes);
     };
 
-    for (candidate_attempt, candidate_id) in routes.iter().skip(1) {
+    for candidate_id in routes.iter().skip(1) {
         let candidate_route = registry
             .routes
             .get(candidate_id)
@@ -145,7 +133,7 @@ fn resolve_candidate_routes(
             .get(&candidate_route.provider)
             .cloned()
             .ok_or(RuntimeError::UnknownRoute)?;
-        candidate_routes.push((*candidate_attempt, candidate_route, candidate_provider));
+        candidate_routes.push((candidate_route, candidate_provider));
     }
     Ok(candidate_routes)
 }

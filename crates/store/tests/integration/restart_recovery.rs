@@ -1,13 +1,12 @@
 use hull_core::{
-    AttemptId, AttemptRouteSnapshot, AttemptState, CommandId, ContentBlock, ContentHash, Message,
-    MessageId, ProjectId, ProjectRelativePath, QueueItemId, Role, RunContext, RunId, RunState,
-    Scope, SeatId, SourceRevision, TaskId, ToolCall, ToolCallId, ToolOutcome, ToolResult,
+    AttemptId, CommandId, ContentBlock, Message, MessageId, ProjectId, QueueItemId, Role, RunId,
+    RunState, RunTarget, SeatId, TaskId, ToolCall, ToolCallId, ToolOutcome, ToolResult,
 };
 use hull_store::Store;
 use serde_json::json;
 use tempfile::TempDir;
 
-fn setup(store: &Store) -> (ProjectId, RunId, SeatId, AttemptRouteSnapshot) {
+fn setup(store: &Store) -> (ProjectId, RunId) {
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
@@ -32,28 +31,17 @@ fn setup(store: &Store) -> (ProjectId, RunId, SeatId, AttemptRouteSnapshot) {
             seat,
         )
         .unwrap();
-    let source_revision = SourceRevision::new(
-        ProjectRelativePath::new("instructions.md").unwrap(),
-        ContentHash::sha256(b"instructions"),
-    );
     let run = RunId::new();
     store
-        .begin_run(RunContext::new(
-            run,
-            task,
-            Scope::new(project, None, None).unwrap(),
+        .begin_run(&hull_store::NewRun {
+            id: run,
+            target: RunTarget::Project { project, task },
             seat,
-            vec![source_revision.clone()],
-        ))
+            route_id: "route".to_owned(),
+            model: "model".to_owned(),
+        })
         .unwrap();
-    let route = AttemptRouteSnapshot {
-        provider: "fixture".into(),
-        route: "fixture-route".into(),
-        model: "fixture-model".into(),
-        source_revision,
-        credential_ref: None,
-    };
-    (project, run, seat, route)
+    (project, run)
 }
 
 #[test]
@@ -61,11 +49,8 @@ fn restart_mid_tool_appends_interrupted_result_and_never_reruns_tool() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let store = Store::open(&database).unwrap();
-    let (project, run, _owner, route) = setup(&store);
-    let attempt = AttemptId::new();
-    store
-        .start_attempt(run, attempt, route.clone(), None)
-        .unwrap();
+    let (project, run) = setup(&store);
+    let attempt = AttemptId::FIRST;
     let finished_call = ToolCallId::new();
     let interrupted_call = ToolCallId::new();
     let calls = [finished_call, interrupted_call]
@@ -91,14 +76,9 @@ fn restart_mid_tool_appends_interrupted_result_and_never_reruns_tool() {
     drop(store);
 
     let store = Store::open(&database).unwrap();
-    let retry = store
-        .generation_retry_snapshot(project, run, attempt)
-        .unwrap();
-    assert_eq!(retry.run.unwrap().state, RunState::Interrupted);
-    assert_eq!(
-        retry.requested_attempt.unwrap().state,
-        AttemptState::Interrupted
-    );
+    let record = store.run_record(project, run).unwrap().unwrap();
+    assert_eq!(record.state, RunState::Interrupted);
+    assert_eq!(record.attempt, attempt);
     let transcript = store.transcripts_for_run(run).unwrap();
     assert_eq!(transcript.len(), 3, "only the unmatched call gets a result");
     assert_eq!(transcript[2].message.role(), Role::Tool);
@@ -110,7 +90,4 @@ fn restart_mid_tool_appends_interrupted_result_and_never_reruns_tool() {
         result.outcome(),
         ToolOutcome::Error { message, .. } if message.starts_with("Interrupted by app restart")
     ));
-    store
-        .start_attempt(run, AttemptId::new(), route, None)
-        .unwrap();
 }

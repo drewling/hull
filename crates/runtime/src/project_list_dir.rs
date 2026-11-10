@@ -25,7 +25,7 @@ pub(super) async fn list_dir(
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
-    if context.scope.project() != project {
+    if context.project() != Some(project) {
         return ToolOutcome::Denied {
             reason: "directory listing is outside the authorized project".into(),
         };

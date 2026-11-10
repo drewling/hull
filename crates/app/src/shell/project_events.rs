@@ -131,22 +131,11 @@ fn project_event_changes_mission_usage(
     mission: hull_core::MissionId,
     events: &[hull_core::EventEnvelope],
 ) -> bool {
-    events.iter().any(|envelope| {
-        let matches_mission_scope = envelope.scope.project() == Some(project)
-            && envelope
-                .scope
-                .project_scope()
-                .is_some_and(|scope| scope.mission() == Some(mission));
-        match &envelope.event {
-            hull_core::DomainEvent::UsageRecorded { usage, .. } => {
-                usage.scope.project() == project && usage.scope.mission() == Some(mission)
-            }
-            hull_core::DomainEvent::AttemptTransitioned {
-                state: hull_core::AttemptState::Running,
-                ..
-            } => matches_mission_scope,
-            _ => false,
+    events.iter().any(|envelope| match &envelope.event {
+        hull_core::DomainEvent::UsageRecorded { usage, .. } => {
+            usage.scope.project() == project && usage.scope.mission() == Some(mission)
         }
+        _ => false,
     })
 }
 

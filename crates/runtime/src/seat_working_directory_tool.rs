@@ -43,9 +43,12 @@ pub(crate) async fn set_working_directory(
         None => None,
     };
 
+    let Some(project) = context.project() else {
+        return crate::tools::no_project();
+    };
     let input = SetSeatWorkingDirectoryForRunInput {
         command_id: CommandId::from_uuid(call.id().as_uuid()),
-        project: context.scope.project(),
+        project,
         run: context.run,
         attempt,
         owner: context.owner,

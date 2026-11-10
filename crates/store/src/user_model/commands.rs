@@ -443,8 +443,8 @@ impl super::super::Store {
             validate_revision_evidence(&transaction, model, revision)?;
             let project = project_id(scope).map(|project| project.to_string());
             let generation_valid: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM runs r JOIN attempts a ON a.run_id=r.id WHERE r.id=?1 AND a.attempt_id=?2 AND r.state='completed' AND a.state='completed' AND (?3 IS NULL OR r.project_id=?3))",
-                params![revision.generation_run().to_string(), revision.generation_attempt().to_string(), project],
+                "SELECT EXISTS(SELECT 1 FROM runs WHERE id=?1 AND attempt=?2 AND state='completed' AND (?3 IS NULL OR project_id=?3))",
+                params![revision.generation_run().to_string(), revision.generation_attempt().get(), project],
                 |row| row.get(0),
             )?;
             if !generation_valid {

@@ -60,9 +60,12 @@ pub(crate) async fn list_own_routines(
             message: "routine listing accepts only a nonnegative page offset".into(),
         };
     };
+    let Some(project) = context.run.project() else {
+        return super::no_project();
+    };
     let page = runtime
         .list_routines(
-            context.run.scope.project(),
+            project,
             arguments.offset.unwrap_or(0),
             ROUTINE_LIST_PAGE_SIZE,
         )
@@ -165,7 +168,9 @@ pub(crate) async fn cancel_own_routine(
             message: "routine cancellation requires one routine ID".into(),
         };
     };
-    let project = context.run.scope.project();
+    let Some(project) = context.run.project() else {
+        return super::no_project();
+    };
     let seat = context.run.owner;
     let item = match runtime.routine(project, arguments.routine_id).await {
         Ok(Some(item)) if item.definition.target == seat => item,
@@ -256,7 +261,9 @@ pub(crate) async fn create_routine(
     let Some(recurrence) = recurrence(&arguments) else {
         return invalid_arguments();
     };
-    let project = context.run.scope.project();
+    let Some(project) = context.run.project() else {
+        return super::no_project();
+    };
     let Ok(scope) = Scope::new(project, None, None) else {
         return invalid_arguments();
     };
@@ -348,7 +355,9 @@ pub(crate) async fn create_own_routine(
     else {
         return invalid_arguments();
     };
-    let project = context.run.scope.project();
+    let Some(project) = context.run.project() else {
+        return super::no_project();
+    };
     let seat = context.run.owner;
     let Ok(scope) = Scope::new(project, None, None) else {
         return invalid_arguments();

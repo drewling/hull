@@ -1,23 +1,18 @@
 use crate::{ActiveRun, Runtime, RuntimeError};
-use hull_core::{
-    ArtifactRef, AttemptId, AttemptState, CommandId, ProjectId, RunId, RunState, SeatId, TaskId,
-};
+use hull_core::{ArtifactRef, AttemptId, CommandId, ProjectId, RunId, RunState, SeatId, TaskId};
 use hull_store::QueueItemState;
 
 pub(super) struct TerminalStateInput {
     pub(super) run: RunId,
-    pub(super) attempt: AttemptId,
     pub(super) owner: SeatId,
     pub(super) transition: TerminalTransition,
 }
 
 pub(super) enum TerminalTransition {
     CancellationAlreadyCommitted,
-    FallbackSettled(RunState),
-    AttemptAndRun {
-        attempt: AttemptState,
-        run: RunState,
-        failure_detail: Option<String>,
+    Finish {
+        state: RunState,
+        error: Option<String>,
     },
 }
 
@@ -43,54 +38,20 @@ pub(super) async fn persist_terminal_state(
     input: TerminalStateInput,
     active_run: &ActiveRun,
 ) -> Option<RuntimeError> {
-    let result = match input.transition {
-        TerminalTransition::CancellationAlreadyCommitted => return None,
-        TerminalTransition::FallbackSettled(state) => {
-            runtime
-                .store_call(move |store| {
-                    store.transition_run(CommandId::new(), input.run, state, input.owner)
-                })
-                .await
-        }
-        TerminalTransition::AttemptAndRun {
-            attempt,
-            run,
-            failure_detail,
-        } => {
-            if let Err(error) = runtime
-                .store_call(move |store| {
-                    if attempt == AttemptState::Failed
-                        && let Some(detail) = failure_detail
-                    {
-                        return store.fail_attempt_with_detail(
-                            CommandId::new(),
-                            input.run,
-                            input.attempt,
-                            detail,
-                            input.owner,
-                        );
-                    }
-                    store.transition_attempt(
-                        CommandId::new(),
-                        input.run,
-                        input.attempt,
-                        attempt,
-                        input.owner,
-                    )
-                })
-                .await
-            {
-                return Some(error);
-            }
-            runtime
-                .store_call(move |store| {
-                    store.transition_run(CommandId::new(), input.run, run, input.owner)
-                })
-                .await
-        }
+    let TerminalTransition::Finish { state, error } = input.transition else {
+        return None;
     };
-
-    result
+    runtime
+        .store_call(move |store| {
+            store.finish_run(
+                CommandId::new(),
+                input.run,
+                state,
+                input.owner,
+                error.as_deref(),
+            )
+        })
+        .await
         .map(|_| {
             active_run
                 .terminal_persisted

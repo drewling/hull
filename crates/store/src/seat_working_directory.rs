@@ -87,7 +87,7 @@ fn validate_working_directory_run(
     project: ProjectId,
 ) -> Result<(), StoreError> {
     // Authorization must precede mutation. A different owner cannot change it.
-    crate::execution::validate_run_project(transaction, input.run, project)?;
+    crate::runs::validate_run_project(transaction, input.run, project)?;
     crate::validate_run_attempt_owner(transaction, input.run, input.attempt, input.owner)?;
     Ok(())
 }
@@ -180,7 +180,7 @@ fn load_working_directory(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_core::{AttemptRouteSnapshot, ContentHash, RunContext, SourceRevision};
+
     use tempfile::TempDir;
 
     #[test]
@@ -218,34 +218,16 @@ mod tests {
             .unwrap();
 
         let run = RunId::new();
-        let source = SourceRevision::new(
-            ProjectRelativePath::new("instructions.md").unwrap(),
-            ContentHash::sha256(b"pinned instructions"),
-        );
         store
-            .begin_run(RunContext::new(
-                run,
-                task,
-                Scope::new(project, None, None).unwrap(),
+            .begin_run(&crate::NewRun {
+                id: run,
+                target: hull_core::RunTarget::Project { project, task },
                 seat,
-                vec![source.clone()],
-            ))
+                route_id: "route".to_owned(),
+                model: "model".to_owned(),
+            })
             .unwrap();
-        let attempt = AttemptId::new();
-        store
-            .start_attempt(
-                run,
-                attempt,
-                AttemptRouteSnapshot {
-                    provider: "fixture".into(),
-                    route: "fixture-route".into(),
-                    model: "fixture-model".into(),
-                    source_revision: source,
-                    credential_ref: None,
-                },
-                None,
-            )
-            .unwrap();
+        let attempt = AttemptId::FIRST;
 
         let input = SetSeatWorkingDirectoryForRunInput {
             command_id: CommandId::new(),
