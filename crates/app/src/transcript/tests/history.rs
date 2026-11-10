@@ -1,11 +1,9 @@
-use super::*;
 use crate::{runtime_data::RuntimeHost, seat_view::SeatViewTarget};
-use hull_core::{RunTarget, SeatId};
+use hull_core::{AttemptId, ContentBlock, Message, MessageId, Role, RunId, RunTarget, SeatId};
 use hull_runtime::{NewRun, Store};
 
-#[gpui::test]
-fn hull_lead_history_shows_project_free_transcript(test_cx: &mut gpui::TestAppContext) {
-    test_cx.update(crate::theme::init_test_app);
+#[test]
+fn hull_lead_history_shows_project_free_transcript() {
     let root = tempfile::tempdir().unwrap();
     let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let run = RunId::new();
@@ -38,19 +36,26 @@ fn hull_lead_history_shows_project_free_transcript(test_cx: &mut gpui::TestAppCo
         seat: SeatId::HULL_LEAD,
     };
     let data = host.data();
-    let (view, window) =
-        test_cx.add_window_view(move |_, cx| TranscriptView::new(data, target, "Hull".into(), cx));
-    for _ in 0..10_000 {
-        window.run_until_parked();
-        if window.update(|_, cx| !view.read(cx).rows.is_empty() || view.read(cx).error.is_some()) {
-            break;
-        }
-        std::thread::yield_now();
-    }
-    window.update(|_, cx| {
-        let view = view.read(cx);
-        assert!(view.error.is_none(), "history load failed: {:?}", view.error);
-        assert!(view.rows.iter().any(|row| matches!(&row.kind, TranscriptRowKind::Block(block)
-            if block.message.content().iter().any(|content| matches!(content, ContentBlock::Text { text } if text == "Host response")))));
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    executor.block_on(async {
+        assert!(data.load_projects(0, 10).await.unwrap().projects.is_empty());
+        let runs = data.load_seat_transcript_runs(target).await.unwrap();
+        assert!(
+            runs.iter()
+                .any(|entry| entry.run == run && entry.task.is_none())
+        );
+        let page = data
+            .load_transcript_content_page(target, run, None)
+            .await
+            .unwrap();
+        assert_eq!(page.project, None);
+        assert!(page.blocks.iter().any(|block| {
+            block.message.content().iter().any(
+                |content| matches!(content, ContentBlock::Text { text } if text == "Host response"),
+            )
+        }));
     });
 }

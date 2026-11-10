@@ -1,6 +1,144 @@
 use super::*;
 
 #[test]
+fn project_free_send_admits_streams_and_queues_before_completion() {
+    use hull_runtime::{
+        ConfiguredRouteSummary, HostProviderRouteSettings, ProviderId, ProviderRegistration, Route,
+        RouteId, Store,
+        testing::{ScriptedProvider, text_turn},
+    };
+    use std::sync::Arc;
+
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![text_turn("first reply"), text_turn("second reply")])
+            .with_gate(started.clone(), release.clone()),
+    );
+    let route_id = RouteId::from("host-route");
+    let source = hull_core::SourceRevision::new(
+        hull_core::ProjectRelativePath::new("routes/host.toml").unwrap(),
+        hull_core::ContentHash::sha256(b"host route"),
+    );
+    let runtime = hull_runtime::Runtime::new(
+        Store::open(root.path().join("hull.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![Route::new(
+            route_id.clone(),
+            ProviderId::from("scripted"),
+            "https://example.invalid",
+            "model",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id: ProviderId::from("scripted"),
+            name: "Scripted".into(),
+            adapter: provider.clone(),
+        }],
+    )
+    .unwrap();
+    let settings = HostProviderRouteSettings {
+        default_route: Some(route_id.clone()),
+        route_source: Some(source),
+        request_defaults: vec![],
+        configured_routes: vec![route_id.clone()],
+        route_summaries: vec![ConfiguredRouteSummary {
+            id: route_id,
+            provider_id: "scripted".into(),
+            model: "model".into(),
+            provider_name: "OpenAI",
+            oauth_provider: None,
+            has_credential_metadata: true,
+        }],
+    };
+    runtime
+        .set_initial_host_provider_route_settings(settings.clone())
+        .unwrap();
+    let data = super::super::RuntimeHostData::for_test(
+        runtime.clone(),
+        executor.handle().clone(),
+        ProjectId::new(),
+        settings,
+    );
+    let target = crate::seat_view::SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    executor.block_on(async {
+        let mut admissions = data.subscribe_run_admitted();
+        let first = RunId::new();
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            data.send_seat_message(target, None, "first".into(), first),
+        )
+        .await
+        .expect("admission precedes provider completion")
+        .unwrap();
+        let super::super::super::SeatMessageResult::Started(mut first_run) = result else {
+            panic!("first run starts")
+        };
+        assert_eq!(first_run.run, first);
+        let admitted = admissions.recv().await.unwrap();
+        assert_eq!(admitted.run, first);
+        assert_eq!(admitted.project, None);
+        drop(first_run.tool_activity.take());
+        let observed = data.observe_admitted_run(admitted).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), started.notified())
+            .await
+            .unwrap();
+        let output = tokio::time::timeout(Duration::from_secs(5), first_run.provisional.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((output.run, output.text.as_str()), (first, "first reply"));
+        assert!(matches!(
+            first_run.completion.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        ));
+
+        let second = RunId::new();
+        let queued_data = data.clone();
+        let queued = tokio::spawn(async move {
+            queued_data
+                .send_seat_message(target, None, "second".into(), second)
+                .await
+        });
+        tokio::task::yield_now().await;
+        assert!(!queued.is_finished(), "queued message waits for admission");
+        release.notify_one();
+        first_run.completion.await.unwrap().unwrap();
+        observed.completion.await.unwrap().unwrap();
+        let result = tokio::time::timeout(Duration::from_secs(5), queued)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let super::super::super::SeatMessageResult::Started(second_run) = result else {
+            panic!("queued run starts")
+        };
+        assert_eq!(second_run.run, second);
+        tokio::time::timeout(Duration::from_secs(5), started.notified())
+            .await
+            .unwrap();
+        data.cancel_run(CommandId::new(), second).await.unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_secs(5), second_run.completion)
+                .await
+                .unwrap()
+                .unwrap()
+                .is_err()
+        );
+        assert_eq!(provider.request_count(), 2);
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    });
+}
+
+#[test]
 fn seat_prompt_command_expansion_precedes_the_preserved_invocation() {
     let invocation = "  /review src/main.rs";
     assert!(is_prompt_command(invocation));
