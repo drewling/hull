@@ -2,9 +2,9 @@ use super::{
     AuthError, AuthProvider, CredentialLookupUnavailable, CredentialUninspectable,
     OAuthCredentialObservationState, OAuthProfileCredentialObservation, classify_auth_error,
     classify_lookup_error, credential_for_async, credential_reference_configured, metadata_worker,
-    observe_oauth_profile_credentials, open_browser_with, read_metadata, remove_credential_async,
+    observe_oauth_profile_credentials, open_browser_with, read_metadata, remove_credential,
     route_credential_reference, session_state, set_credential, set_credential_async,
-    set_credential_if_unchanged, spawn_logout_operation,
+    spawn_logout_operation,
 };
 use hull_providers::CredentialRef;
 use std::fs;
@@ -285,44 +285,19 @@ fn auth_metadata_keeps_opaque_refs_per_route_profile() {
 }
 
 #[test]
-fn stale_oauth_completion_cannot_replace_a_newer_route_reference() {
+fn metadata_written_with_a_revision_still_keeps_its_sign_in() {
     let directory = tempfile::tempdir().unwrap();
-    let first = CredentialRef::from("first-reference");
-    let stale_completion = CredentialRef::from("stale-completion-reference");
-    let other_profile = CredentialRef::from("other-profile-reference");
-    set_credential(directory.path(), AuthProvider::OpenAi, "route-a", &first).unwrap();
-    let expected_revision = read_metadata(directory.path()).unwrap().revision;
-    // Rebinding the same opaque reference still advances metadata identity.
-    set_credential(directory.path(), AuthProvider::OpenAi, "route-a", &first).unwrap();
-    set_credential(
-        directory.path(),
-        AuthProvider::Anthropic,
-        "route-b",
-        &other_profile,
+    std::fs::write(
+        directory.path().join("provider-auth.json"),
+        r#"{"version":1,"revision":7,"profiles":{"route-a":{"provider":"openai","credential_ref":"kept"}}}"#,
     )
     .unwrap();
-
-    let result = set_credential_if_unchanged(
-        directory.path(),
-        AuthProvider::OpenAi,
-        "route-a",
-        Some(&first),
-        expected_revision,
-        &stale_completion,
-    );
-
-    assert!(matches!(result, Err(AuthError::CredentialChanged)));
     assert_eq!(
         route_credential_reference(directory.path(), AuthProvider::OpenAi, "route-a")
             .unwrap()
-            .as_ref(),
-        Some(&first)
-    );
-    assert_eq!(
-        route_credential_reference(directory.path(), AuthProvider::Anthropic, "route-b")
             .unwrap()
-            .as_ref(),
-        Some(&other_profile)
+            .as_str(),
+        "kept"
     );
 }
 
@@ -405,16 +380,7 @@ async fn async_auth_metadata_round_trips_local_opaque_reference() {
             .as_str(),
         "local-opaque-ref"
     );
-    let expected_revision = read_metadata(directory.path()).unwrap().revision;
-    remove_credential_async(
-        directory.path(),
-        AuthProvider::OpenAi,
-        "route-local",
-        &reference,
-        expected_revision,
-    )
-    .await
-    .unwrap();
+    remove_credential(directory.path(), "route-local").unwrap();
     assert!(
         credential_for_async(directory.path(), AuthProvider::OpenAi, "route-local")
             .await

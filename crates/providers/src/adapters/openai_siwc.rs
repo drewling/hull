@@ -1,17 +1,18 @@
 use super::oauth_file_lock::{
     OAuthFileLock, ProfileLock, default_lock_root, profile_lock as shared_profile_lock,
 };
-use super::{Secret, oauth_callback::wait_for_callback, shared::parse_scope_tokens, unix_now};
+use super::{
+    Secret,
+    oauth_callback::wait_for_callback,
+    oauth_common::{KeychainService, OAuthError, pkce_challenge, random_value},
+    shared::parse_scope_tokens,
+    unix_now,
+};
 use crate::CredentialRef;
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header, jwk::JwkSet};
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use sha2::{Digest, Sha256};
-use std::{
-    collections::BTreeSet, error::Error as StdError, fmt, path::PathBuf, sync::Arc, time::Duration,
-};
-use thiserror::Error;
+use std::{collections::BTreeSet, fmt, path::PathBuf, sync::Arc, time::Duration};
 use tokio::{net::TcpListener, sync::Mutex as AsyncMutex};
 use url::Url;
 
@@ -34,63 +35,6 @@ fn siwc_keychain_disabled() -> bool {
     std::env::var_os("HULL_DISABLE_OPENAI_SIWC_KEYCHAIN").is_some()
 }
 
-/// A redacted failure from Hull's Sign in with `ChatGPT` flow.
-#[derive(Clone, Error)]
-pub enum OpenAiSiwcError {
-    /// The Keychain reported that its secure storage could not be accessed.
-    #[error("OpenAI sign-in failed")]
-    KeychainDenied,
-    /// A keychain access failure with its original diagnostic retained as a source.
-    #[error("OpenAI sign-in failed")]
-    KeychainDeniedCause(#[source] Arc<dyn StdError + Send + Sync>),
-    /// An OAuth, validation, or unclassified Keychain operation failed.
-    #[error("OpenAI sign-in failed")]
-    Other,
-    /// The user explicitly declined the provider's OAuth consent screen.
-    #[error("OpenAI sign-in was cancelled")]
-    UserCancelled,
-    /// An operation failure with its original diagnostic retained as a source.
-    #[error("OpenAI sign-in failed")]
-    OtherCause(#[source] Arc<dyn StdError + Send + Sync>),
-}
-
-impl fmt::Debug for OpenAiSiwcError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("OpenAiSiwcError([REDACTED])")
-    }
-}
-
-impl OpenAiSiwcError {
-    /// Whether the failure came from the Keychain's explicit no-storage-access category.
-    #[must_use]
-    pub const fn is_keychain_denied(&self) -> bool {
-        matches!(self, Self::KeychainDenied | Self::KeychainDeniedCause(_))
-    }
-
-    /// Whether the user explicitly declined OAuth consent.
-    #[must_use]
-    pub const fn is_user_cancelled(&self) -> bool {
-        matches!(self, Self::UserCancelled)
-    }
-
-    fn from_keyring_error(error: keyring_core::error::Error) -> Self {
-        let denied = super::keychain::is_keyring_keychain_access_denied(&error);
-        let source: Arc<dyn StdError + Send + Sync> = Arc::new(error);
-        if denied {
-            Self::KeychainDeniedCause(source)
-        } else {
-            Self::OtherCause(source)
-        }
-    }
-
-    fn with_source<E>(error: E) -> Self
-    where
-        E: StdError + Send + Sync + 'static,
-    {
-        Self::OtherCause(Arc::new(error))
-    }
-}
-
 /// Result of signing out. A failed remote revoke still clears local tokens.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RevocationOutcome {
@@ -104,79 +48,55 @@ pub enum RevocationOutcome {
 /// the issued client ID, validated account identity, OAuth tokens, grants and expiry.
 #[derive(Clone)]
 pub struct KeychainOpenAiSiwcStore {
-    store: Arc<keyring_core::api::CredentialStore>,
+    keychain: KeychainService,
 }
 
 impl KeychainOpenAiSiwcStore {
-    /// Open Hull's dedicated `OpenAI` SIWC namespace in the user's macOS login Keychain.
-    ///
-    /// # Errors
-    /// Returns an error when the Keychain service cannot be opened or the target platform
-    /// does not provide the macOS Keychain backend.
-    pub fn new() -> Result<Self, OpenAiSiwcError> {
+    fn new() -> Result<Self, OAuthError> {
         if siwc_keychain_disabled() {
-            return Err(OpenAiSiwcError::Other);
+            return Err(OAuthError::Other);
         }
-        #[cfg(target_os = "macos")]
-        {
-            let store: Arc<keyring_core::api::CredentialStore> =
-                apple_native_keyring_store::keychain::Store::new()
-                    .map_err(OpenAiSiwcError::from_keyring_error)?;
-            Ok(Self { store })
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            Err(OpenAiSiwcError::Other)
-        }
+        Ok(Self {
+            keychain: KeychainService::open(KEYCHAIN_SERVICE)?,
+        })
     }
 
     #[cfg(test)]
     fn with_store(store: Arc<keyring_core::api::CredentialStore>) -> Self {
-        Self { store }
-    }
-
-    fn entry(&self, account: &str) -> Result<keyring_core::Entry, OpenAiSiwcError> {
-        // Recheck at the operation boundary so an existing manager cannot bypass the flag.
-        entry_with_policy(&self.store, account, !siwc_keychain_disabled())
-    }
-
-    fn load_host_id(&self) -> Result<Option<String>, OpenAiSiwcError> {
-        match self.entry(HOST_ID_ACCOUNT)?.get_password() {
-            Ok(value) if !value.trim().is_empty() => Ok(Some(value)),
-            Ok(_) | Err(keyring_core::error::Error::NoEntry) => Ok(None),
-            Err(error) => Err(OpenAiSiwcError::from_keyring_error(error)),
+        Self {
+            keychain: KeychainService::with_store(store, KEYCHAIN_SERVICE),
         }
     }
 
-    fn save_host_id(&self, host_id: &str) -> Result<(), OpenAiSiwcError> {
-        self.entry(HOST_ID_ACCOUNT)?
-            .set_password(host_id)
-            .map_err(OpenAiSiwcError::from_keyring_error)
+    /// Recheck at the operation boundary so an existing manager cannot bypass the flag.
+    fn keychain(&self) -> Result<&KeychainService, OAuthError> {
+        if siwc_keychain_disabled() {
+            return Err(OAuthError::Other);
+        }
+        Ok(&self.keychain)
     }
 
-    fn load_profile(
-        &self,
-        reference: &CredentialRef,
-    ) -> Result<Option<StoredProfile>, OpenAiSiwcError> {
-        let account = profile_account(reference);
-        match self.entry(&account)?.get_password() {
-            Ok(value) => serde_json::from_str(&value)
-                .map(Some)
-                .map_err(OpenAiSiwcError::with_source),
-            Err(keyring_core::error::Error::NoEntry) => Ok(None),
-            Err(error) => Err(OpenAiSiwcError::from_keyring_error(error)),
-        }
+    fn load_host_id(&self) -> Result<Option<String>, OAuthError> {
+        Ok(self
+            .keychain()?
+            .get(HOST_ID_ACCOUNT)?
+            .filter(|value| !value.trim().is_empty()))
+    }
+
+    fn save_host_id(&self, host_id: &str) -> Result<(), OAuthError> {
+        self.keychain()?.set(HOST_ID_ACCOUNT, host_id)
+    }
+
+    fn load_profile(&self, reference: &CredentialRef) -> Result<Option<StoredProfile>, OAuthError> {
+        self.keychain()?.load(&profile_account(reference))
     }
 
     fn save_profile(
         &self,
         reference: &CredentialRef,
         profile: &StoredProfile,
-    ) -> Result<(), OpenAiSiwcError> {
-        let serialized = serde_json::to_string(profile).map_err(OpenAiSiwcError::with_source)?;
-        self.entry(&profile_account(reference))?
-            .set_password(&serialized)
-            .map_err(OpenAiSiwcError::from_keyring_error)
+    ) -> Result<(), OAuthError> {
+        self.keychain()?.save(&profile_account(reference), profile)
     }
 }
 
@@ -188,19 +108,6 @@ impl fmt::Debug for KeychainOpenAiSiwcStore {
 
 fn profile_account(reference: &CredentialRef) -> String {
     format!("profile:{}", reference.as_str())
-}
-
-fn entry_with_policy(
-    store: &Arc<keyring_core::api::CredentialStore>,
-    account: &str,
-    allow_keychain: bool,
-) -> Result<keyring_core::Entry, OpenAiSiwcError> {
-    if !allow_keychain || account.is_empty() {
-        return Err(OpenAiSiwcError::Other);
-    }
-    store
-        .build(KEYCHAIN_SERVICE, account, None)
-        .map_err(OpenAiSiwcError::from_keyring_error)
 }
 
 /// Provider-owned SIWC sign-in, token refresh and Keychain persistence.
@@ -249,8 +156,8 @@ impl OpenAiSiwcSessionManager {
     ///
     /// # Errors
     /// Returns an error when the Keychain store or HTTP client cannot be initialized.
-    pub fn new() -> Result<Self, OpenAiSiwcError> {
-        let lock_root = default_lock_root().map_err(OpenAiSiwcError::with_source)?;
+    pub fn new() -> Result<Self, OAuthError> {
+        let lock_root = default_lock_root().map_err(OAuthError::with_source)?;
         Self::new_with_lock_root(lock_root)
     }
 
@@ -258,9 +165,9 @@ impl OpenAiSiwcSessionManager {
     ///
     /// # Errors
     /// Returns an error when the Keychain store or HTTP client cannot be initialized.
-    pub fn new_with_lock_root(lock_root: impl Into<PathBuf>) -> Result<Self, OpenAiSiwcError> {
+    pub fn new_with_lock_root(lock_root: impl Into<PathBuf>) -> Result<Self, OAuthError> {
         if siwc_keychain_disabled() {
-            return Err(OpenAiSiwcError::Other);
+            return Err(OAuthError::Other);
         }
         let store = KeychainOpenAiSiwcStore::new()?;
         let client = Client::builder()
@@ -268,7 +175,7 @@ impl OpenAiSiwcSessionManager {
             .connect_timeout(Duration::from_secs(10))
             .timeout(TOKEN_TIMEOUT)
             .build()
-            .map_err(OpenAiSiwcError::with_source)?;
+            .map_err(OAuthError::with_source)?;
         Ok(Self {
             inner: Arc::new(ManagerInner {
                 client,
@@ -291,13 +198,13 @@ impl OpenAiSiwcSessionManager {
     pub async fn begin_sign_in(
         &self,
         existing: Option<CredentialRef>,
-    ) -> Result<OpenAiSiwcSignInAttempt, OpenAiSiwcError> {
+    ) -> Result<OpenAiSiwcSignInAttempt, OAuthError> {
         let (saved, epoch) = if let Some(reference) = existing.as_ref() {
             let guard = profile_lock(reference).lock_owned().await;
             let saved = self
                 .load_profile(reference)
                 .await?
-                .ok_or(OpenAiSiwcError::Other)?;
+                .ok_or(OAuthError::Other)?;
             (Some(saved), *guard)
         } else {
             (None, 0)
@@ -305,16 +212,14 @@ impl OpenAiSiwcSessionManager {
         let host_id = self.host_id().await?;
         let listener = TcpListener::bind(("127.0.0.1", 0))
             .await
-            .map_err(OpenAiSiwcError::with_source)?;
-        let address = listener
-            .local_addr()
-            .map_err(OpenAiSiwcError::with_source)?;
+            .map_err(OAuthError::with_source)?;
+        let address = listener.local_addr().map_err(OAuthError::with_source)?;
         if !address.ip().is_loopback() {
-            return Err(OpenAiSiwcError::Other);
+            return Err(OAuthError::Other);
         }
         let redirect_uri = format!("http://127.0.0.1:{}{CALLBACK_PATH}", address.port());
-        let (state, nonce, verifier) = (random_value()?, random_value()?, random_value()?);
-        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+        let (state, nonce, verifier) = (random_value(32)?, random_value(32)?, random_value(32)?);
+        let challenge = pkce_challenge(&verifier);
 
         let client_id = saved
             .as_ref()
@@ -367,29 +272,29 @@ impl OpenAiSiwcSessionManager {
     pub async fn complete_sign_in(
         &self,
         attempt: OpenAiSiwcSignInAttempt,
-    ) -> Result<CredentialRef, OpenAiSiwcError> {
+    ) -> Result<CredentialRef, OAuthError> {
         if let Some(saved) = attempt.saved.as_ref() {
             let reference = CredentialRef::from(saved.client_id.as_str());
             if *profile_lock(&reference).lock().await != attempt.epoch {
-                return Err(OpenAiSiwcError::Other);
+                return Err(OAuthError::Other);
             }
         }
         let callback = wait_for_callback(attempt.listener, &attempt.redirect_uri)
             .await
-            .ok_or(OpenAiSiwcError::Other)?;
+            .ok_or(OAuthError::Other)?;
         if callback.state != attempt.state {
-            return Err(OpenAiSiwcError::Other);
+            return Err(OAuthError::Other);
         }
         if callback.error.as_deref() == Some("access_denied") {
-            return Err(OpenAiSiwcError::UserCancelled);
+            return Err(OAuthError::UserCancelled);
         }
         if callback.error.is_some() {
-            return Err(OpenAiSiwcError::Other);
+            return Err(OAuthError::Other);
         }
-        let code = callback.code.ok_or(OpenAiSiwcError::Other)?;
+        let code = callback.code.ok_or(OAuthError::Other)?;
         let client_id = match (attempt.saved.as_ref(), callback.client_id.as_deref()) {
             (Some(saved), Some(returned)) if returned != saved.client_id => {
-                return Err(OpenAiSiwcError::Other);
+                return Err(OAuthError::Other);
             }
             (Some(saved), _) => saved.client_id.clone(),
             (None, Some(returned))
@@ -397,7 +302,7 @@ impl OpenAiSiwcSessionManager {
             {
                 returned.to_owned()
             }
-            (None, _) => return Err(OpenAiSiwcError::Other),
+            (None, _) => return Err(OAuthError::Other),
         };
         let response = self
             .exchange_code(&client_id, &code, &attempt.verifier, &attempt.redirect_uri)
@@ -406,10 +311,10 @@ impl OpenAiSiwcSessionManager {
         validate_token_value(&response.refresh_token)?;
         validate_token_value(&response.id_token)?;
         if response.expires_in == 0 {
-            return Err(OpenAiSiwcError::Other);
+            return Err(OAuthError::Other);
         }
         if !response.token_type.eq_ignore_ascii_case("bearer") {
-            return Err(OpenAiSiwcError::Other);
+            return Err(OAuthError::Other);
         }
         let grants = parse_scope_tokens(&response.scope).into_iter().collect();
         require_plan_scopes(&grants)?;
@@ -419,7 +324,7 @@ impl OpenAiSiwcSessionManager {
         if let Some(saved) = attempt.saved.as_ref()
             && saved.subject != identity.subject
         {
-            return Err(OpenAiSiwcError::Other);
+            return Err(OAuthError::Other);
         }
         let reference = CredentialRef::from(client_id.as_str());
         let profile = StoredProfile {
@@ -431,13 +336,13 @@ impl OpenAiSiwcSessionManager {
             id_token: response.id_token,
             expires_at: unix_now()
                 .checked_add(response.expires_in)
-                .ok_or(OpenAiSiwcError::Other)?,
+                .ok_or(OAuthError::Other)?,
             scopes: grants.into_iter().collect(),
             host_id: attempt.host_id,
         };
         let mut guard = profile_lock(&reference).lock_owned().await;
         if attempt.saved.is_some() && *guard != attempt.epoch {
-            return Err(OpenAiSiwcError::Other);
+            return Err(OAuthError::Other);
         }
         *guard = guard.saturating_add(1);
         self.save_profile_locked(reference.clone(), profile, guard)
@@ -453,7 +358,7 @@ impl OpenAiSiwcSessionManager {
     pub async fn valid_access_token(
         &self,
         reference: &CredentialRef,
-    ) -> Result<Secret, OpenAiSiwcError> {
+    ) -> Result<Secret, OAuthError> {
         self.valid_access_token_inner(reference).await
     }
 
@@ -467,7 +372,7 @@ impl OpenAiSiwcSessionManager {
     pub async fn session_expires_at(
         &self,
         reference: &CredentialRef,
-    ) -> Result<Option<u64>, OpenAiSiwcError> {
+    ) -> Result<Option<u64>, OAuthError> {
         let Some(profile) = self.load_profile(reference).await? else {
             return Ok(None);
         };
@@ -484,23 +389,23 @@ impl OpenAiSiwcSessionManager {
     async fn valid_access_token_inner(
         &self,
         reference: &CredentialRef,
-    ) -> Result<Secret, OpenAiSiwcError> {
+    ) -> Result<Secret, OAuthError> {
         let guard = profile_lock(reference).lock_owned().await;
         let profile = self
             .load_profile(reference)
             .await?
-            .ok_or(OpenAiSiwcError::Other)?;
+            .ok_or(OAuthError::Other)?;
         validate_stored_profile(&profile)?;
         if profile.expires_at > unix_now().saturating_add(EARLY_REFRESH.as_secs()) {
             return Ok(Secret::new(profile.access_token));
         }
         let file_lock = OAuthFileLock::acquire(&self.inner.lock_root, "openai", reference.as_str())
             .await
-            .map_err(OpenAiSiwcError::with_source)?;
+            .map_err(OAuthError::with_source)?;
         let profile = self
             .load_profile(reference)
             .await?
-            .ok_or(OpenAiSiwcError::Other)?;
+            .ok_or(OAuthError::Other)?;
         validate_stored_profile(&profile)?;
         if profile.expires_at > unix_now().saturating_add(EARLY_REFRESH.as_secs()) {
             return Ok(Secret::new(profile.access_token));
@@ -513,7 +418,7 @@ impl OpenAiSiwcSessionManager {
                 .await
         })
         .await
-        .map_err(OpenAiSiwcError::with_source)?
+        .map_err(OAuthError::with_source)?
     }
 
     async fn refresh_access_token(
@@ -522,14 +427,14 @@ impl OpenAiSiwcSessionManager {
         mut profile: StoredProfile,
         guard: tokio::sync::OwnedMutexGuard<u64>,
         _file_lock: OAuthFileLock,
-    ) -> Result<Secret, OpenAiSiwcError> {
+    ) -> Result<Secret, OAuthError> {
         let response = self.refresh(&profile).await?;
         validate_token_value(&response.access_token)?;
         if response.expires_in == 0 {
-            return Err(OpenAiSiwcError::Other);
+            return Err(OAuthError::Other);
         }
         if !response.token_type.eq_ignore_ascii_case("bearer") {
-            return Err(OpenAiSiwcError::Other);
+            return Err(OAuthError::Other);
         }
         if let Some(scopes) = response.scope.as_deref() {
             let scopes = parse_scope_tokens(scopes).into_iter().collect();
@@ -544,7 +449,7 @@ impl OpenAiSiwcSessionManager {
         }
         profile.expires_at = unix_now()
             .checked_add(response.expires_in)
-            .ok_or(OpenAiSiwcError::Other)?;
+            .ok_or(OAuthError::Other)?;
         let access_token = profile.access_token.clone();
         self.save_profile_locked(reference, profile, guard).await?;
         Ok(Secret::new(access_token))
@@ -558,14 +463,14 @@ impl OpenAiSiwcSessionManager {
     pub async fn sign_out(
         &self,
         reference: &CredentialRef,
-    ) -> Result<RevocationOutcome, OpenAiSiwcError> {
+    ) -> Result<RevocationOutcome, OAuthError> {
         let lock = profile_lock(reference);
         let mut guard = lock.lock_owned().await;
         *guard = guard.saturating_add(1);
         let _file_lock =
             OAuthFileLock::acquire(&self.inner.lock_root, "openai", reference.as_str())
                 .await
-                .map_err(OpenAiSiwcError::with_source)?;
+                .map_err(OAuthError::with_source)?;
         let Some(mut profile) = self.load_profile(reference).await? else {
             return Ok(RevocationOutcome::Confirmed);
         };
@@ -598,7 +503,7 @@ impl OpenAiSiwcSessionManager {
         })
     }
 
-    async fn host_id(&self) -> Result<String, OpenAiSiwcError> {
+    async fn host_id(&self) -> Result<String, OAuthError> {
         let _guard = self.inner.host_id_lock.lock().await;
         if let Some(host_id) = self.load_host_id().await? {
             return Ok(host_id);
@@ -614,7 +519,7 @@ impl OpenAiSiwcSessionManager {
         code: &str,
         verifier: &str,
         redirect_uri: &str,
-    ) -> Result<TokenResponse, OpenAiSiwcError> {
+    ) -> Result<TokenResponse, OAuthError> {
         let form = [
             ("grant_type", "authorization_code"),
             ("client_id", client_id),
@@ -626,7 +531,7 @@ impl OpenAiSiwcSessionManager {
         self.token_request(&form).await
     }
 
-    async fn refresh(&self, profile: &StoredProfile) -> Result<RefreshResponse, OpenAiSiwcError> {
+    async fn refresh(&self, profile: &StoredProfile) -> Result<RefreshResponse, OAuthError> {
         let form = [
             ("grant_type", "refresh_token"),
             ("client_id", profile.client_id.as_str()),
@@ -636,7 +541,7 @@ impl OpenAiSiwcSessionManager {
         self.token_request(&form).await
     }
 
-    async fn token_request<T>(&self, form: &[(&str, &str)]) -> Result<T, OpenAiSiwcError>
+    async fn token_request<T>(&self, form: &[(&str, &str)]) -> Result<T, OAuthError>
     where
         T: DeserializeOwned,
     {
@@ -646,12 +551,12 @@ impl OpenAiSiwcSessionManager {
             .form(form)
             .send()
             .await
-            .map_err(OpenAiSiwcError::with_source)?
+            .map_err(OAuthError::with_source)?
             .error_for_status()
-            .map_err(OpenAiSiwcError::with_source)?
+            .map_err(OAuthError::with_source)?
             .json()
             .await
-            .map_err(OpenAiSiwcError::with_source)
+            .map_err(OAuthError::with_source)
     }
 
     async fn validate_id_token(
@@ -659,31 +564,28 @@ impl OpenAiSiwcSessionManager {
         token: &str,
         client_id: &str,
         nonce: &str,
-    ) -> Result<ValidatedIdentity, OpenAiSiwcError> {
+    ) -> Result<ValidatedIdentity, OAuthError> {
         let response = self
             .inner
             .client
             .get(self.inner.endpoints.jwks.clone())
             .send()
             .await
-            .map_err(OpenAiSiwcError::with_source)?
+            .map_err(OAuthError::with_source)?
             .error_for_status()
-            .map_err(OpenAiSiwcError::with_source)?;
-        let jwks: JwkSet = response
-            .json()
-            .await
-            .map_err(OpenAiSiwcError::with_source)?;
-        let header = decode_header(token).map_err(OpenAiSiwcError::with_source)?;
+            .map_err(OAuthError::with_source)?;
+        let jwks: JwkSet = response.json().await.map_err(OAuthError::with_source)?;
+        let header = decode_header(token).map_err(OAuthError::with_source)?;
         if header.alg != Algorithm::RS256 {
-            return Err(OpenAiSiwcError::Other);
+            return Err(OAuthError::Other);
         }
-        let kid = header.kid.ok_or(OpenAiSiwcError::Other)?;
+        let kid = header.kid.ok_or(OAuthError::Other)?;
         let jwk = jwks
             .keys
             .iter()
             .find(|key| key.common.key_id.as_deref() == Some(kid.as_str()))
-            .ok_or(OpenAiSiwcError::Other)?;
-        let key = DecodingKey::from_jwk(jwk).map_err(OpenAiSiwcError::with_source)?;
+            .ok_or(OAuthError::Other)?;
+        let key = DecodingKey::from_jwk(jwk).map_err(OAuthError::with_source)?;
         let mut validation = Validation::new(Algorithm::RS256);
         validation.set_issuer(&[ISSUER]);
         validation.set_audience(&[client_id]);
@@ -691,10 +593,10 @@ impl OpenAiSiwcSessionManager {
         validation.validate_exp = true;
         validation.validate_nbf = true;
         validation.leeway = 0;
-        let data = decode::<IdTokenClaims>(token, &key, &validation)
-            .map_err(OpenAiSiwcError::with_source)?;
+        let data =
+            decode::<IdTokenClaims>(token, &key, &validation).map_err(OAuthError::with_source)?;
         if data.claims.nonce != nonce || data.claims.subject.trim().is_empty() {
-            return Err(OpenAiSiwcError::Other);
+            return Err(OAuthError::Other);
         }
         Ok(ValidatedIdentity {
             subject: data.claims.subject,
@@ -702,7 +604,7 @@ impl OpenAiSiwcSessionManager {
         })
     }
 
-    async fn revocation_endpoint(&self) -> Result<Url, OpenAiSiwcError> {
+    async fn revocation_endpoint(&self) -> Result<Url, OAuthError> {
         #[derive(Deserialize)]
         struct Discovery {
             revocation_endpoint: String,
@@ -713,43 +615,43 @@ impl OpenAiSiwcSessionManager {
             .get(self.inner.endpoints.discovery.clone())
             .send()
             .await
-            .map_err(OpenAiSiwcError::with_source)?
+            .map_err(OAuthError::with_source)?
             .error_for_status()
-            .map_err(OpenAiSiwcError::with_source)?
+            .map_err(OAuthError::with_source)?
             .json::<Discovery>()
             .await
-            .map_err(OpenAiSiwcError::with_source)?;
+            .map_err(OAuthError::with_source)?;
         let endpoint =
-            Url::parse(&discovery.revocation_endpoint).map_err(OpenAiSiwcError::with_source)?;
+            Url::parse(&discovery.revocation_endpoint).map_err(OAuthError::with_source)?;
         if endpoint.scheme() != "https" || endpoint.host_str() != Some("auth.openai.com") {
-            return Err(OpenAiSiwcError::Other);
+            return Err(OAuthError::Other);
         }
         Ok(endpoint)
     }
 
-    async fn load_host_id(&self) -> Result<Option<String>, OpenAiSiwcError> {
+    async fn load_host_id(&self) -> Result<Option<String>, OAuthError> {
         let store = self.inner.store.clone();
         tokio::task::spawn_blocking(move || store.load_host_id())
             .await
-            .map_err(OpenAiSiwcError::with_source)?
+            .map_err(OAuthError::with_source)?
     }
 
-    async fn save_host_id(&self, host_id: String) -> Result<(), OpenAiSiwcError> {
+    async fn save_host_id(&self, host_id: String) -> Result<(), OAuthError> {
         let store = self.inner.store.clone();
         tokio::task::spawn_blocking(move || store.save_host_id(&host_id))
             .await
-            .map_err(OpenAiSiwcError::with_source)?
+            .map_err(OAuthError::with_source)?
     }
 
     async fn load_profile(
         &self,
         reference: &CredentialRef,
-    ) -> Result<Option<StoredProfile>, OpenAiSiwcError> {
+    ) -> Result<Option<StoredProfile>, OAuthError> {
         let store = self.inner.store.clone();
         let reference = reference.clone();
         tokio::task::spawn_blocking(move || store.load_profile(&reference))
             .await
-            .map_err(OpenAiSiwcError::with_source)?
+            .map_err(OAuthError::with_source)?
     }
 
     async fn save_profile_locked(
@@ -757,7 +659,7 @@ impl OpenAiSiwcSessionManager {
         reference: CredentialRef,
         profile: StoredProfile,
         guard: tokio::sync::OwnedMutexGuard<u64>,
-    ) -> Result<(), OpenAiSiwcError> {
+    ) -> Result<(), OAuthError> {
         let store = self.inner.store.clone();
         tokio::task::spawn_blocking(move || {
             let result = store.save_profile(&reference, &profile);
@@ -765,7 +667,7 @@ impl OpenAiSiwcSessionManager {
             result
         })
         .await
-        .map_err(OpenAiSiwcError::with_source)?
+        .map_err(OAuthError::with_source)?
     }
 }
 
@@ -847,40 +749,34 @@ struct ValidatedIdentity {
     email: Option<String>,
 }
 
-fn random_value() -> Result<String, OpenAiSiwcError> {
-    let mut bytes = [0_u8; 32];
-    getrandom::fill(&mut bytes).map_err(OpenAiSiwcError::with_source)?;
-    Ok(URL_SAFE_NO_PAD.encode(bytes))
-}
-
-fn random_host_id() -> Result<String, OpenAiSiwcError> {
+fn random_host_id() -> Result<String, OAuthError> {
     let mut bytes = [0_u8; 16];
-    getrandom::fill(&mut bytes).map_err(OpenAiSiwcError::with_source)?;
+    getrandom::fill(&mut bytes).map_err(OAuthError::with_source)?;
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     Ok(format!("urn:uuid:{}", uuid::Uuid::from_bytes(bytes)))
 }
 
-fn require_plan_scopes(scopes: &BTreeSet<String>) -> Result<(), OpenAiSiwcError> {
+fn require_plan_scopes(scopes: &BTreeSet<String>) -> Result<(), OAuthError> {
     if REQUIRED_SCOPES
         .iter()
         .all(|required| scopes.contains(*required))
     {
         Ok(())
     } else {
-        Err(OpenAiSiwcError::Other)
+        Err(OAuthError::Other)
     }
 }
 
-fn validate_token_value(value: &str) -> Result<(), OpenAiSiwcError> {
+fn validate_token_value(value: &str) -> Result<(), OAuthError> {
     if value.trim().is_empty() {
-        Err(OpenAiSiwcError::Other)
+        Err(OAuthError::Other)
     } else {
         Ok(())
     }
 }
 
-fn validate_stored_profile(profile: &StoredProfile) -> Result<(), OpenAiSiwcError> {
+fn validate_stored_profile(profile: &StoredProfile) -> Result<(), OAuthError> {
     for value in [
         profile.client_id.as_str(),
         profile.subject.as_str(),
@@ -892,7 +788,7 @@ fn validate_stored_profile(profile: &StoredProfile) -> Result<(), OpenAiSiwcErro
         validate_token_value(value)?;
     }
     if profile.expires_at == 0 {
-        return Err(OpenAiSiwcError::Other);
+        return Err(OAuthError::Other);
     }
     require_plan_scopes(&profile.scopes.iter().cloned().collect())
 }
