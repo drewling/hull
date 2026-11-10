@@ -36,7 +36,6 @@ pub struct EnsureNativeSeatForStart {
 pub struct TranscriptMessageBlock {
     pub sequence: u64,
     pub message: Message,
-    #[serde(default)]
     pub committed_at: Option<Timestamp>,
 }
 
