@@ -232,6 +232,10 @@ impl Runtime {
         for entry in connected {
             let collision = entry.catalog.tools.iter().any(|schema| {
                 self.inner.tools.contains_key(&(None, schema.name.clone()))
+                    || self
+                        .inner
+                        .tools
+                        .contains_key(&(Some(project), schema.name.clone()))
                     || tools.contains_key(&schema.name)
             });
             if collision {

@@ -459,11 +459,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 ### Phase 4: release hardening
 
-**P4-01 Show each skipped `.mcp.json` server in the UI**, medium, fix, S
-- Evidence: the loader skips a bad server and logs its name and reason with `tracing::warn`, but nothing in the app shows it. The only MCP status the app has is the single open-time error in `runtime_host.rs`.
-- How: carry the per-server failures from `load_project_mcp_servers` to the project status surface and list them there. A server that parses but fails to connect still fails the whole open (`RuntimeError::McpSetup`); make that per-server too.
-- Depends on: none.
-
 **P4-03 Pre-release real-model smoke and the footprint check**, medium, fix, S
 - Merges: none (release gate from the TC-09 revision and the keep list).
 - Evidence: `smoke.sh` covers skills, commands, hooks, web, MCP and ask_user using API-key routes in a scratch store. The fixture verifies failed exits and answer results; the real-model run remains. `examples/footprint.rs` measures about 267 KiB per seat.
@@ -530,7 +525,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - [ ] A downloaded zip opens without a Gatekeeper override.
 - [ ] First run leads to: connect a provider, open a folder, land in Hull chat with the project lead staffed (P3-01, P3-02).
 - [ ] The README quick start works for someone outside the team.
-- [ ] A bad `.mcp.json` entry is shown in the UI while the rest load (P4-01).
 
 **Data safety and restart**
 - [x] Killing the app mid-tool and relaunching marks the run interrupted. The next provider request is well-formed, and the tool is not re-run.

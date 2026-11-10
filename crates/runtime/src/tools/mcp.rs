@@ -121,7 +121,19 @@ async fn connect_one(registration: McpServerRegistration) -> Result<ConnectedMcp
     };
     let session = Arc::new(session);
     match session.discover_tools().await {
-        Ok(catalog) => Ok(ConnectedMcpServer { session, catalog }),
+        Ok(catalog)
+            if catalog.tools.iter().all(|schema| {
+                !schema.name.trim().is_empty() && schema.version > 0 && schema.schema.is_object()
+            }) =>
+        {
+            Ok(ConnectedMcpServer { session, catalog })
+        }
+        Ok(_) => {
+            close_logged(std::slice::from_ref(&session)).await;
+            Err(McpError::Discovery(
+                "MCP server exposed an invalid tool schema".into(),
+            ))
+        }
         Err(error) => {
             close_logged(std::slice::from_ref(&session)).await;
             Err(error)

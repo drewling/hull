@@ -1,3 +1,4 @@
+mod diagnostics;
 mod interrupted;
 
 use hull_core::{
@@ -476,6 +477,23 @@ async fn public_runtime_keeps_healthy_mcp_tools_when_another_server_cannot_start
         },
     );
 
+    let invalid_tool = McpServerRegistration::stdio(
+        project,
+        "invalid-tool",
+        auth_hash(b"invalid tool"),
+        StdioServer {
+            program: "python3".into(),
+            arguments: vec![fixture().into_os_string(), "stdio".into()],
+            working_directory: project_root.clone(),
+            environment: vec![
+                ("MCP_TOOL_NAME".into(), " ".into()),
+                (
+                    "MCP_EXIT_MARKER".into(),
+                    root.path().join("invalid-exit").into_os_string(),
+                ),
+            ],
+        },
+    );
     let call_log = root.path().join("calls.jsonl");
     let healthy = stdio_registration(project, &project_root, &call_log, &root.path().join("exit"));
     let provider = mcp_provider(TOOL_TEXT);
@@ -486,14 +504,17 @@ async fn public_runtime_keeps_healthy_mcp_tools_when_another_server_cannot_start
         vec![route],
         vec![provider_registration],
         Vec::new(),
-        vec![registration, healthy],
+        vec![registration, invalid_tool, healthy],
     )
     .await
     .unwrap();
     let failures = runtime.project_mcp_failures(project).unwrap();
-    assert_eq!(failures.len(), 1);
+    assert_eq!(failures.len(), 2);
     assert_eq!(failures[0].server, "broken");
     assert!(failures[0].reason.contains("failed to start"));
+    assert_eq!(failures[1].server, "invalid-tool");
+    assert!(failures[1].reason.contains("invalid tool schema"));
+    assert!(root.path().join("invalid-exit").exists());
     let (task, owner) = create_project_and_task(&runtime, project).await;
     runtime
         .submit(generate_command(project, task, owner))

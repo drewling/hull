@@ -49,7 +49,18 @@ pub(super) fn project_home_view(
             cx,
         ));
     if let Some(model) = model {
-        content = content.child(project_home_sections(model, shell, window, cx));
+        content = content
+            .when(!model.mcp_failures.is_empty(), |content| {
+                content.child(div().flex().flex_col().gap(px(spacing::XXS)).children(
+                    model.mcp_failures.iter().map(|failure| {
+                        div()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.status_waiting)
+                            .child(format!("MCP server {}: {}", failure.server, failure.reason))
+                    }),
+                ))
+            })
+            .child(project_home_sections(model, shell, window, cx));
     } else {
         content = content
             .child(super::widgets::loading_section_placeholder(
@@ -329,17 +340,6 @@ fn project_home_metadata(
         .w_full()
         .gap(px(spacing::XXS))
         .child(properties)
-        .children(
-            model
-                .into_iter()
-                .flat_map(|model| &model.mcp_failures)
-                .map(|failure| {
-                    div()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child(format!("MCP server {}: {}", failure.server, failure.reason))
-                }),
-        )
         .when_some(notice, |header, notice| {
             header.child(
                 div()
