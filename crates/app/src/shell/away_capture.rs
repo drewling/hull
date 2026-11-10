@@ -52,6 +52,13 @@ impl AwayCaptureScenario {
     }
 }
 
+#[cfg_attr(
+    not(feature = "offscreen-capture"),
+    allow(
+        dead_code,
+        reason = "Only offscreen capture builds Away fixtures; tests use rows()."
+    )
+)]
 pub(super) struct AwayCaptureData {
     pub(super) interval: AwayInterval,
     pub(super) project: ProjectId,
@@ -65,6 +72,13 @@ pub(super) struct AwayCaptureData {
     pub(super) items: Vec<BriefingItem>,
 }
 
+#[cfg_attr(
+    not(feature = "offscreen-capture"),
+    allow(
+        dead_code,
+        reason = "Only offscreen capture builds Away fixtures; tests use rows()."
+    )
+)]
 impl AwayCaptureData {
     pub(super) fn new(scenario: AwayCaptureScenario) -> Option<Self> {
         let project = ProjectId::new();
@@ -103,6 +117,13 @@ pub(super) fn rows(project: ProjectId, indices: std::ops::Range<usize>) -> Vec<B
     indices.map(|index| capture_item(index, project)).collect()
 }
 
+#[cfg_attr(
+    not(feature = "offscreen-capture"),
+    allow(
+        dead_code,
+        reason = "Only offscreen capture builds Away fixtures; tests use rows()."
+    )
+)]
 fn fixed_timestamp(value: &str) -> Option<Timestamp> {
     chrono::DateTime::parse_from_rfc3339(value)
         .ok()

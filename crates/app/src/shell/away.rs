@@ -16,8 +16,10 @@ use crate::{
     },
 };
 
+#[cfg(feature = "offscreen-capture")]
+use super::away_capture::AwayCaptureData;
 #[cfg(any(test, feature = "offscreen-capture"))]
-use super::away_capture::{self, AwayCaptureData, AwayCaptureScenario};
+use super::away_capture::{self, AwayCaptureScenario};
 use super::{AppDestination, AppShell};
 
 mod rendering;
@@ -88,11 +90,6 @@ fn should_mark_snapshot_seen(
 }
 
 impl AwayUiState {
-    #[cfg(test)]
-    pub(super) fn done_focus(&self) -> Option<gpui::FocusHandle> {
-        self.done_focus.clone()
-    }
-
     fn reset_for_host(&mut self, briefing_open: bool) {
         self.host_generation = self.host_generation.wrapping_add(1);
         self.policy_request_id = self.policy_request_id.wrapping_add(1);
@@ -258,27 +255,6 @@ impl AwayUiState {
 const BRIEFING_LOAD_ERROR: &str = "Could not load what happened while you were away.";
 
 impl AppShell {
-    #[cfg(test)]
-    pub(super) fn prepare_failed_away_capture_for_test(&mut self) {
-        let Some(fixture) = AwayCaptureData::new(AwayCaptureScenario::Failed) else {
-            return;
-        };
-        self.capture_mode = true;
-        self.destination = AppDestination::AwayBriefing;
-        self.away.return_destination = Some(AppDestination::ProjectHome);
-        self.away.returned_interval = ReturnedIntervalState::Checked;
-        self.away.capture_scenario = Some(AwayCaptureScenario::Failed);
-        self.away.capture_project = Some(fixture.project);
-        self.away.capture_interval = Some(fixture.interval);
-        self.away.briefing_error = Some(BRIEFING_LOAD_ERROR.to_owned());
-        self.away.focus_done_pending = true;
-    }
-
-    #[cfg(test)]
-    pub(super) fn away_capture_retry_succeeded_for_test(&self) -> bool {
-        !self.away.items.is_empty() && self.away.briefing_error.is_none()
-    }
-
     #[cfg(feature = "offscreen-capture")]
     pub(super) fn initialize_away_capture(&mut self) {
         if !self.capture_mode {

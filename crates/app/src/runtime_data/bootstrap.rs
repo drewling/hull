@@ -223,18 +223,6 @@ impl RuntimeProjectData {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn hold_root_recovery_for_test(
-        &self,
-        started: oneshot::Sender<()>,
-        release: oneshot::Receiver<()>,
-    ) {
-        *self
-            .root_recovery_test_gate
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((started, release));
-    }
-
     pub fn project(&self) -> ProjectId {
         self.project
     }

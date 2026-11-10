@@ -175,12 +175,6 @@ impl DecisionsView {
         self.detail_open || self.confirmation.is_some()
     }
 
-    #[cfg(test)]
-    pub(crate) fn open_detail_for_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.detail_open = true;
-        self.focus_handle.focus(window, cx);
-    }
-
     pub(crate) fn restore_session_snoozes(
         &mut self,
         snoozed: std::collections::HashSet<DecisionId>,
@@ -632,20 +626,6 @@ impl DecisionsView {
             self.load_direct_decision(project, id, cx);
         }
         cx.notify();
-    }
-
-    #[cfg(test)]
-    pub(crate) fn seed_review_link_activation_for_test(
-        &mut self,
-        decision: DecisionId,
-        link: hull_core::ReviewLink,
-    ) -> u64 {
-        self.detail_visible = true;
-        self.state.selected = Some(decision);
-        self.review_link_activation_request_id =
-            self.review_link_activation_request_id.wrapping_add(1);
-        self.review_link_activation_pending = Some((decision, link));
-        self.review_link_activation_request_id
     }
 
     pub(crate) fn invalidate_review_link_activation(&mut self) {
