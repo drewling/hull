@@ -27,9 +27,9 @@ choreography are team operations; they live in the OpenRig rig spec, not in this
 
 - `GOAL.md`: capabilities, acceptance lines, alpha bar. `DECISIONS.md`: still-binding calls only;
   replace a line in place when it changes.
-- `docs/RUST.md`: Rust and GPUI rules, safety invariants, and the check behind each rule.
-- `docs/alpha-audit.md`: the open change list to alpha. Delete it when alpha ships.
-- `docs/usage.md`: user guide. The crate graph is in `docs/RUST.md#layering`.
+- `docs/RUST.md`: Rust and GPUI rules and the check behind each. `docs/architecture.md`: crates, safety
+  invariants with their tests, budgets, GOAL item to modules.
+- `docs/alpha-audit.md`: the open change list to alpha (delete when alpha ships). `docs/usage.md`: user guide.
 - `docs/design/`: `ia.md` (screens, jobs, references), `screens/*.md`, `patterns.md`, `ui-review-rubric.md`.
 - `crates/<name>/README.md`: at most 15 lines (what it owns, entry file, allowed deps, one trap).
 - Open work is GitHub issues. No PROGRESS, NOTES, status or proof files.

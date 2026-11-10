@@ -1,5 +1,7 @@
 use super::*;
 
+// Trust boundary: agent-supplied URLs/paths. Confirm before opening, strip control and bidi
+// characters for display, and refuse to open a file whose identity changed since review.
 impl DecisionsView {
     pub(super) fn render_review_links(
         &self,
