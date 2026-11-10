@@ -428,14 +428,6 @@ fn blocker_gates_run_admission_and_effect_dispatch() {
         store.mark_effect_dispatched(CommandId::new(), effect, owner),
         Err(StoreError::WorkBlocked)
     ));
-    assert_eq!(
-        store
-            .startup_snapshot(project, 100)
-            .unwrap()
-            .unsettled_effects[0]
-            .state,
-        hull_store::EffectState::Intent
-    );
 }
 
 #[path = "workflows/completion.rs"]

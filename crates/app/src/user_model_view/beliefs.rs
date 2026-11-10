@@ -2,6 +2,7 @@
 //! its uncertainty, choice count, actions menu, evidence expansion and an
 //! inline correction form.
 
+use crate::theme::ActiveHullTheme as _;
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, SharedString, Window, div, prelude::*, px,
 };
@@ -23,7 +24,7 @@ use super::interaction::{
 use super::{EvidenceRenderContext, UserModelView};
 use crate::hull_row::keyboard_focus_ring;
 use crate::runtime_data::user_model::UserModelBundle;
-use crate::theme::{BODY_SIZE, META_SIZE, SURFACE_RADIUS, Theme, spacing};
+use crate::theme::{BODY_SIZE, META_SIZE, SURFACE_RADIUS, spacing};
 
 /// Dimensions in the order the page lists them.
 pub(super) const DIMENSIONS: [ModelDimension; 5] = [
@@ -47,10 +48,10 @@ impl UserModelView {
         &self,
         bundle: &UserModelBundle,
         revision: &UserModelRevision,
-        theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let theme = cx.hull_theme();
         *self.show_all_focus.borrow_mut() = None;
         let mut list = div()
             .w_full()
@@ -93,7 +94,7 @@ impl UserModelView {
                 );
             }
             for (index, belief) in beliefs.into_iter().enumerate() {
-                rows = rows.child(self.render_belief_row(bundle, belief, index, theme, window, cx));
+                rows = rows.child(self.render_belief_row(bundle, belief, index, window, cx));
             }
             let section = div().w_full().flex().flex_col().gap(px(spacing::XS)).child(
                 div()
@@ -121,10 +122,10 @@ impl UserModelView {
         bundle: &UserModelBundle,
         belief: &ConditionalBelief,
         index: usize,
-        theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let theme = cx.hull_theme();
         let row_id = BeliefRowId::from_belief(belief);
         let choices = belief.supporting().len() + belief.counterexamples().len();
         let selected = self.selected_belief.as_ref() == Some(&row_id);
@@ -137,7 +138,6 @@ impl UserModelView {
             row_id: &row_id,
             dimension: belief.dimension(),
             index,
-            theme,
         };
         let mut row = theme
             .list_row(
@@ -217,10 +217,8 @@ impl UserModelView {
                     )),
                 selected,
             )
-            .when(focused, |this| {
-                this.shadow(vec![keyboard_focus_ring(theme)])
-            });
-        if let Some(correction_form) = self.render_belief_correction_form(&row_id, theme, cx) {
+            .when(focused, |this| this.shadow(vec![keyboard_focus_ring(cx)]));
+        if let Some(correction_form) = self.render_belief_correction_form(&row_id, cx) {
             row = row.child(correction_form);
         }
         row.into_any_element()
@@ -229,7 +227,6 @@ impl UserModelView {
     fn render_belief_correction_form(
         &self,
         row_id: &BeliefRowId,
-        theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let episode = row_id
@@ -240,7 +237,6 @@ impl UserModelView {
                 "cancel-belief-correction",
                 "save-belief-correction",
                 episode,
-                theme,
                 cx,
             )
             .into_any_element(),
@@ -351,9 +347,9 @@ impl UserModelView {
         cancel_id: &'static str,
         save_id: &'static str,
         episode: EvidenceEpisodeId,
-        theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let theme = cx.hull_theme();
         let busy = self.activity.is_busy();
         let empty = self.correction_input.read(cx).value().trim().is_empty();
         let cancel_weak = cx.entity().downgrade();

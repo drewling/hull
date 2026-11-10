@@ -7,14 +7,16 @@ use super::widgets::{
 use super::*;
 use crate::components::{error_state_with_debug_selector, loading_state, page_title};
 use crate::settings_view::SettingsView;
+use crate::theme::ActiveHullTheme as _;
 use gpui_kit::TestSupportExt;
 
 fn render_titlebar(
     layout: ShellLayout,
     selected_seat: Option<&AppSeat>,
     detail_layout: DetailLayout,
-    theme: &Theme,
+    cx: &gpui::App,
 ) -> gpui::AnyElement {
+    let theme = cx.hull_theme();
     let mut titlebar = div()
         .h(px(TITLEBAR_HEIGHT))
         .w_full()
@@ -47,7 +49,7 @@ fn render_titlebar(
     }
 
     if let Some(seat) = selected_seat {
-        titlebar = titlebar.child(detail_header(seat, detail_layout, theme, layout.fullscreen));
+        titlebar = titlebar.child(detail_header(seat, detail_layout, layout.fullscreen, cx));
     } else {
         titlebar = titlebar.child(div().flex_1().h_full().bg(theme.bg));
     }
@@ -65,12 +67,7 @@ impl Render for AppShell {
             window.set_window_title(if settings_title { "Settings" } else { "Hull" });
             self.window_title_is_settings = settings_title;
         }
-        let appearance = self
-            .ui
-            .appearance_override
-            .unwrap_or_else(|| crate::theme::effective_appearance(window.appearance()));
-        let theme = Theme::for_appearance(appearance, self.ui.increase_contrast);
-        theme.apply_to_kit(cx);
+        let theme = cx.hull_theme();
         let narrow = window.bounds().size.width < px(960.);
         let (project_switcher, roster, _detail) = focus_ring_visibility(&self.ui.roster, narrow);
         let sidebar_width = if narrow {
@@ -119,7 +116,7 @@ impl Render for AppShell {
                             .any(|runtime_seat| runtime_seat.seat.to_string() == seat.id)
                 }),
             detail_layout,
-            &theme,
+            cx,
         );
 
         self.initialize_inbox(window, cx);
@@ -130,7 +127,7 @@ impl Render for AppShell {
             self.open_hull_conversation(window, cx);
         }
         self.initialize_new_work(window, cx);
-        let body = self.render_body(layout, focus, &theme, window, cx);
+        let body = self.render_body(layout, focus, window, cx);
         let mut root = div()
             .size_full()
             .flex()
@@ -150,9 +147,9 @@ impl Render for AppShell {
                 &self.palette,
                 self.palette_notice.as_deref(),
                 window,
-                &theme,
                 cx.entity().downgrade(),
                 &self.palette_scroll_handle,
+                cx,
             ));
         }
         #[cfg(feature = "offscreen-capture")]
@@ -160,13 +157,13 @@ impl Render for AppShell {
         #[cfg(not(feature = "offscreen-capture"))]
         let show_new_work_notice = true;
         if show_new_work_notice && let Some(notice) = &self.new_work_notice {
-            root = root.child(new_work_started_notice(notice, &theme));
+            root = root.child(new_work_started_notice(notice, cx));
         }
         if self.rename_project.is_some() {
             root = root.child(project_rename_overlay(
                 &self.rename_input,
-                &theme,
                 cx.entity().downgrade(),
+                cx,
             ));
         }
         root.on_action(
@@ -228,10 +225,10 @@ impl AppShell {
         &mut self,
         layout: ShellLayout,
         focus: FocusVisibility,
-        theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
+        let theme = cx.hull_theme();
         let mut body = div()
             .flex_1()
             .min_h_0()
@@ -272,7 +269,6 @@ impl AppShell {
                 self.project_menu,
                 self.project_notice.as_deref(),
                 self.inbox_count,
-                theme,
                 &SidebarSelection {
                     rail_index: self.rail_index,
                     keyboard_navigation_active: focus.roster,
@@ -296,14 +292,14 @@ impl AppShell {
                     self.destination == AppDestination::Seats && self.selected_index.is_none(),
                     self.ui.appearance_override,
                     self.ui.increase_contrast,
-                    theme,
                     &cx.entity().downgrade(),
                     self.switcher_menu.clone(),
+                    cx,
                 ),
             ));
         }
 
-        let content = self.render_main_content(theme, window, cx);
+        let content = self.render_main_content(window, cx);
         let mut main_panel = div()
             .relative()
             .flex_1()
@@ -380,7 +376,6 @@ impl AppShell {
                 self.project_menu,
                 self.project_notice.as_deref(),
                 self.inbox_count,
-                theme,
                 &SidebarSelection {
                     rail_index: self.rail_index,
                     keyboard_navigation_active: self.ui.roster.keyboard_navigation_active,
@@ -402,16 +397,16 @@ impl AppShell {
                     self.destination == AppDestination::Seats && self.selected_index.is_none(),
                     self.ui.appearance_override,
                     self.ui.increase_contrast,
-                    theme,
                     &cx.entity().downgrade(),
                     self.switcher_menu.clone(),
+                    cx,
                 ),
             ));
         }
         body
     }
 
-    fn render_routines_content(&self, theme: &Theme) -> gpui::AnyElement {
+    fn render_routines_content(&self, cx: &gpui::App) -> gpui::AnyElement {
         if let Some(routines) = &self.routines_view {
             return div()
                 .flex_1()
@@ -422,14 +417,13 @@ impl AppShell {
         empty_state(
             "Routines unavailable",
             "Connect Hull to view project routines.",
-            theme,
+            cx,
         )
         .into_any_element()
     }
 
     fn render_project_home_content(
         &self,
-        theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
@@ -443,7 +437,6 @@ impl AppShell {
                     .map(crate::runtime_data::RuntimeProjectData::project)
                     .or_else(|| self.project_home.as_ref().map(|home| home.project)),
             },
-            theme,
             &cx.entity().downgrade(),
             &self.project_home_title_focus,
             window,
@@ -506,7 +499,6 @@ impl AppShell {
 
     fn render_main_content(
         &mut self,
-        theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
@@ -515,14 +507,14 @@ impl AppShell {
             if self.hull_conversation.is_none()
                 && let Some(error) = self.runtime_startup_error.clone()
             {
-                return self.render_runtime_startup_error(error, theme, cx);
+                return self.render_runtime_startup_error(error, cx);
             }
             return self.hull_conversation.as_ref().map_or_else(
                 || {
                     empty_state(
                         "Hull conversation unavailable",
                         "Connect Hull to open the conversation.",
-                        theme,
+                        cx,
                     )
                     .into_any_element()
                 },
@@ -537,29 +529,29 @@ impl AppShell {
             );
         }
         if self.destination.is_inbox() {
-            return self.render_inbox_main_content(theme, cx);
+            return self.render_inbox_main_content(cx);
         }
         if self.destination == AppDestination::AwayBriefing {
-            return self.render_away_content(theme, window, &cx.entity().downgrade(), cx);
+            return self.render_away_content(window, &cx.entity().downgrade(), cx);
         }
         if self.destination == AppDestination::ProjectHome
             && self.snapshot.screen != AppScreen::NoProject
         {
-            return self.render_project_home_content(theme, window, cx);
+            return self.render_project_home_content(window, cx);
         }
         if let AppDestination::ProjectScope(scope) = self.destination {
             return project_scope_view(
                 self.project_home.as_ref(),
                 scope,
-                theme,
                 &cx.entity().downgrade(),
+                cx,
             );
         }
         if self.destination == AppDestination::Routines {
-            return self.render_routines_content(theme);
+            return self.render_routines_content(cx);
         }
         if self.destination == AppDestination::UserModel {
-            return render_user_model_content(self.user_model_view.as_ref(), theme);
+            return render_user_model_content(self.user_model_view.as_ref(), cx);
         }
         if self.destination == AppDestination::Settings {
             return self.settings_view.as_ref().map_or_else(
@@ -567,7 +559,7 @@ impl AppShell {
                     empty_state(
                         "Shortcuts unavailable",
                         "Settings could not be opened. Reopen Hull to try again.",
-                        theme,
+                        cx,
                     )
                     .into_any_element()
                 },
@@ -581,11 +573,10 @@ impl AppShell {
             );
         }
         if self.selected_index.is_some() {
-            self.render_selected_seat_content(theme, window, cx)
+            self.render_selected_seat_content(window, cx)
         } else {
             main_region(
                 &self.snapshot,
-                theme,
                 &self.ui.loading_scroll_handle,
                 self.project_notice.as_deref(),
                 cx,
@@ -594,10 +585,9 @@ impl AppShell {
         }
     }
 
-    fn render_inbox_main_content(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_inbox_main_content(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         if self.snapshot.screen == AppScreen::NoProject {
-            return no_project_empty_state(self.project_notice.as_deref(), theme, cx)
-                .into_any_element();
+            return no_project_empty_state(self.project_notice.as_deref(), cx).into_any_element();
         }
         if let Some(inbox) = &self.inbox {
             return div()
@@ -608,14 +598,14 @@ impl AppShell {
                 .into_any_element();
         }
         if let Some(error) = self.runtime_startup_error.clone() {
-            return self.render_runtime_startup_error(error, theme, cx);
+            return self.render_runtime_startup_error(error, cx);
         }
         div()
             .flex_1()
             .px(px(spacing::XL))
             .pt(px(spacing::XL))
             .child(page_title("Inbox"))
-            .child(loading_state("Connecting to Hull…", theme))
+            .child(loading_state("Connecting to Hull…", cx))
             .child(
                 div().flex().child(
                     Button::new("inbox-runtime-open-settings")
@@ -633,9 +623,9 @@ impl AppShell {
     fn render_runtime_startup_error(
         &self,
         error: String,
-        theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
+        let theme = cx.hull_theme();
         let retry_disabled = self.runtime_bootstrap_task.is_some();
         let shell = cx.entity().downgrade();
         div()
@@ -653,8 +643,8 @@ impl AppShell {
                 move |_, _, app| {
                     let _ = shell.update(app, super::AppShell::retry_runtime_host);
                 },
-                theme,
                 "runtime-bootstrap-retry",
+                cx,
             ))
             .child(
                 div()
@@ -672,7 +662,6 @@ impl AppShell {
 
     fn render_selected_seat_content(
         &mut self,
-        theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
@@ -703,16 +692,11 @@ impl AppShell {
                 };
                 self.seat_view_target = Some(target);
                 let dto_changed = self.seat_view_dto.as_ref() != Some(&runtime_seat);
-                let theme_key = (theme.dark, theme.increase_contrast);
-                let theme_changed = self.seat_view_theme_key != Some(theme_key);
                 let view = if let Some(view) = &self.seat_view {
                     if target_changed || dto_changed {
                         view.update(cx, |view, cx| {
                             view.set_target(data, target, runtime_seat.clone(), window, cx);
                         });
-                    }
-                    if theme_changed {
-                        view.update(cx, |view, cx| view.set_theme(theme, cx));
                     }
                     view.update(cx, |view, cx| view.set_role(role.clone(), cx));
                     view.clone()
@@ -726,7 +710,6 @@ impl AppShell {
                             Some(refresh_project_home),
                             target,
                             runtime_seat.clone(),
-                            theme,
                             window,
                             cx,
                         )
@@ -742,17 +725,15 @@ impl AppShell {
                         view.attach_started_run(started.run, started.authored_message, cx);
                     });
                 }
-                self.seat_view_theme_key = Some(theme_key);
                 self.seat_view_dto = Some(runtime_seat);
                 div().flex_1().h_full().child(view).into_any_element()
             } else {
-                empty_state("Seat unavailable", "Select a seat from the sidebar.", theme)
+                empty_state("Seat unavailable", "Select a seat from the sidebar.", cx)
                     .into_any_element()
             }
         } else {
             main_region(
                 &self.snapshot,
-                theme,
                 &self.ui.loading_scroll_handle,
                 self.project_notice.as_deref(),
                 cx,
@@ -764,14 +745,14 @@ impl AppShell {
 
 fn render_user_model_content(
     view: Option<&gpui::Entity<UserModelView>>,
-    theme: &Theme,
+    cx: &gpui::App,
 ) -> gpui::AnyElement {
     view.map_or_else(
         || {
             empty_state(
                 "What Hull has learned unavailable",
                 "Connect Hull to see what it has learned.",
-                theme,
+                cx,
             )
             .into_any_element()
         },

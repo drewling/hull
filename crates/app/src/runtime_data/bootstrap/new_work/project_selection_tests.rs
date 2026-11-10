@@ -3,7 +3,7 @@ use super::*;
 
 #[gpui::test]
 fn prompt_command_open_keeps_project_and_caret_after_prefill(test_cx: &mut gpui::TestAppContext) {
-    test_cx.update(gpui_kit::init);
+    test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(KeymapState::default()));
     let (_root, _executor, data) = close_test_data();
     let startup = data.project();

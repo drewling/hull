@@ -41,7 +41,7 @@ use crate::{
     runtime_data::HullConversationController,
     theme::{
         BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, CONTROL_HEIGHT, META_SIZE, SURFACE_RADIUS, TITLE_SIZE,
-        Theme, spacing,
+        spacing,
     },
 };
 

@@ -1,8 +1,9 @@
 use super::{
     Button, ButtonVariants, ContentBlock, MAX_FETCH_PREVIEW_CHARS, Message, Role, Selectable,
-    Sizable, Theme, ToolResult, TranscriptMessageKey, TranscriptView, bounded_text, div, px,
+    Sizable, ToolResult, TranscriptMessageKey, TranscriptView, bounded_text, div, px,
     redact_embedded_urls,
 };
+use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::*;
 
 const MAX_RESEARCH_RESULTS: usize = 20;
@@ -336,9 +337,10 @@ pub(super) fn result_details_button(
     summary: &str,
     details_label: &str,
     expanded: bool,
-    theme: &Theme,
     weak: &gpui::WeakEntity<TranscriptView>,
+    cx: &gpui::App,
 ) -> Button {
+    let theme = cx.hull_theme();
     let id = format!("transcript-{id_prefix}-toggle-{}", key.suffix());
     Button::new(id.clone())
         .debug_selector(move || id.clone())
@@ -375,8 +377,9 @@ pub(super) fn result_details_button(
 pub(super) fn render_inbox_question_details(
     result: &InboxQuestionTranscript,
     expanded: bool,
-    theme: &Theme,
+    cx: &gpui::App,
 ) -> gpui::Div {
+    let theme = cx.hull_theme();
     let mut content = div().w_full();
     if expanded {
         content = content.child(
@@ -393,8 +396,9 @@ pub(super) fn render_inbox_question_details(
 pub(super) fn render_research_result_details(
     result: &ResearchTranscript,
     expanded: bool,
-    theme: &Theme,
+    cx: &gpui::App,
 ) -> gpui::Div {
+    let theme = cx.hull_theme();
     let details = &result.details;
     let mut content = div()
         .w_full()

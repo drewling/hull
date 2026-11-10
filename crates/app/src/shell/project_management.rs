@@ -240,7 +240,15 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         self.ui.appearance_override = appearance;
-        cx.notify();
+        self.apply_theme(cx);
+    }
+
+    pub(super) fn apply_theme(&self, cx: &mut Context<Self>) {
+        let appearance = self
+            .ui
+            .appearance_override
+            .unwrap_or_else(|| crate::theme::effective_appearance(cx.window_appearance()));
+        crate::theme::Theme::set_active(appearance, self.ui.increase_contrast, cx);
     }
 
     pub(super) fn reset_project_event_consumer(&mut self) {

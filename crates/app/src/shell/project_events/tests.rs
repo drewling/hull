@@ -445,7 +445,7 @@ fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelated_conf
     let data = runtime_data(runtime.clone(), &executor, project, "Inbox events");
     let (applied_tx, applied_rx) = mpsc::channel();
     data.observe_event_apply_for_test(applied_tx);
-    test_cx.update(gpui_kit::init);
+    test_cx.update(crate::theme::init_test_app);
     let (harness, window) = test_cx.add_window_view(shell_harness_view);
 
     window.update(|window, cx| {
@@ -551,7 +551,7 @@ fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
     let requester = create_inbox_count_fixture_owner(&executor, &runtime, project);
     create_inbox_count_fixture_decision(&executor, &runtime, project, requester, "First question");
     let data = runtime_data(runtime.clone(), &executor, project, "Global Inbox");
-    test_cx.update(gpui_kit::init);
+    test_cx.update(crate::theme::init_test_app);
     let (harness, window) = test_cx.add_window_view(shell_harness_view);
 
     window.update(|_, cx| {
@@ -654,7 +654,7 @@ fn app_shell_consumer_retries_page_read_from_last_ack_cursor(test_cx: &mut gpui:
     data.observe_event_subscriptions_for_test(subscribed_tx);
     data.observe_event_apply_for_test(applied_tx);
     data.fail_next_event_page_for_test();
-    test_cx.update(gpui_kit::init);
+    test_cx.update(crate::theme::init_test_app);
     let (harness, window) = test_cx.add_window_view(shell_harness_view);
 
     window.update(|_, cx| {

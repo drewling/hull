@@ -215,10 +215,10 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: run Hull chat as `SeatId::HULL_LEAD` through `agent_loop` using `begin_host_run` and the normal transcripts. Give it host tools: `list_projects`, `delegate_to_lead`, `ask_lead`, `read_task_result`, plus the inbox and operator tools. Carry over the "never claim a task was recorded unless the action succeeds" rule into the lead prompt. Render it with TranscriptView in a no-chrome mode. Delegation is the delegate tool's row in `tool_calls.rs`, with a seat link and live status. Move `find.rs` into `transcript/` so both chats get Cmd-F. Keep per-command retry as a row adapter until `send_tests.rs` passes. Replace the draft table with `drafts(seat_id PK, text, revision)`. Delete `host_conversation*`, its tables, HostConversationStreamEvent and `render_turn`. About -3.5K LOC, with hull_conversation at about 900.
 - Depends on: P2-07, P2-10.
 
-**P2-06 Effect ledger and startup reconciliation become one UPDATE plus synthetic results**, high, delete, L
+**P2-06 Effect ledger becomes synthetic results (restart half is done)**, high, delete, L
 - Merges: RT-02, RT-03, STORE-05, STORE-M4, ARCH-03, RT-M04.
-- Evidence: three SQLite transactions run per tool call, including read-only ones (`tool_dispatch.rs:394/409`, `455`, `855`). MCP goes through the same path via `hull_mcp::EffectBroker` (`mcp.rs:78,99,130`). The effects table has intent/dispatched/settled/unknown states. There is a `tool_call_no_dispatch` table, `effect_outbox.rs` (378), `completed_outcome_landing.rs` (444), `startup_snapshot*` (about 1.3K), `startup_reconciliation.rs` (255) with bounded passes and DEFAULT_STARTUP_RECOVERY_LIMIT, lazy reconcile calls (`lib.rs:697`, `manual_compaction.rs:56`, `routines.rs:283`, `cli/pipe.rs:418`), recovery-owner validation (`run_state.rs:326`), and 'Uncertain' in 39 files. `hook_runtime.rs:32-60` keeps PreToolUseRetryState keyed by content hash. ADR-0003 says its acceptance tests were "planned, not implemented". GOAL-V2 Decision C says to mark running tasks interrupted on restart.
-- How: move the per-project write lock into `project_mutation.rs` as a plain `HashMap<ProjectId, Arc<Mutex<()>>>` (invariant 1). At Store::open, in one transaction, mark running runs, attempts and wakes interrupted, and append a synthetic tool_result for each unmatched tool_use: "Interrupted by app restart; outcome unknown. Inspect state before retrying." Keep a per-attempt in-memory "tool dispatched" flag, so fallback retries only clean attempts (`attempt_start.rs:170`, `execution.rs:615`). Delete the ledger fns in both dispatch paths, EffectBroker, InvocationError::Uncertain, EffectOutcomeUncertain, ToolOutcome::Unknown, the AdmissionUncertain and DispatchAdmitted stages, the effects and `tool_call_no_dispatch` tables, `startup_snapshot/`, `startup_reconciliation.rs`, the recovery lease and transitions, and PreToolUseRetryState with the non-replayable timeout logic (hook_runtime at most 350 LOC). Keep one test: restart mid-tool, then the next provider request is well-formed and the tool is not re-run. About -4K production and -3K test LOC.
+- Evidence: three SQLite transactions run per tool call, including read-only ones (`tool_dispatch.rs:394/409`, `455`, `855`). MCP goes through the same path via `hull_mcp::EffectBroker` (`mcp.rs:78,99,130`). The effects table has intent/dispatched/settled/unknown states. There is a `tool_call_no_dispatch` table, `effect_outbox.rs` (378), `completed_outcome_landing.rs` (444), and 'Uncertain' in 39 files. `hook_runtime.rs:32-60` keeps PreToolUseRetryState keyed by content hash. Store::open already marks running runs and attempts interrupted and appends the synthetic tool results; it settles open effects as unknown only so they stop blocking the next attempt.
+- How: move the per-project write lock into `project_mutation.rs` as a plain `HashMap<ProjectId, Arc<Mutex<()>>>` (invariant 1; the lock fn now sits there but still has its gate-map shape). Keep a per-attempt in-memory "tool dispatched" flag, so fallback retries only clean attempts (`attempt_start.rs:170`, `execution.rs:615`). Delete the ledger fns in both dispatch paths, EffectBroker, InvocationError::Uncertain, EffectOutcomeUncertain, ToolOutcome::Unknown, the AdmissionUncertain and DispatchAdmitted stages, the effects and `tool_call_no_dispatch` tables, the open-effect UPDATE in `restart_interrupt.rs`, and PreToolUseRetryState with the non-replayable timeout logic (hook_runtime at most 350 LOC). About -3K production and -2K test LOC.
 - Depends on: none.
 
 **P2-07 Runs: one table with real columns, no attempts aggregate**, high, simplify, L
@@ -395,29 +395,23 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 #### 2d. App architecture
 
-**P2-40 Theme as a gpui Global**, high, rewrite, L
-- Merges: APP-09.
-- Evidence: 262 `theme: &Theme` parameters. `set_theme` exists on SeatView, TranscriptView and SeatTodoView. `Theme::for_appearance` is rebuilt in `about.rs`, `transcript.rs`, `shortcuts_view.rs` and per frame. There are zero `cx.theme()` uses.
-- How: `impl Global for Theme`, set in main and from an appearance and contrast handler that calls `apply_to_kit` only there. Add an `ActiveHullTheme` trait and replace the parameters mechanically. About -600 LOC.
-- Depends on: none.
-
 **P2-41 render() reads only**, high, fix, M
 - Merges: APP-08.
-- Evidence: `render.rs:63-73` sets the window title, rebuilds the theme and calls `apply_to_kit` every frame. `theme.rs:173-185` has an AppliedKitTheme guard against an infinite re-render. `render.rs:674-760` bumps `seat_view_epoch` and creates SeatView inside render.
-- How: create or replace SeatView in `select_seat`, set the title on destination change, and apply the theme in the appearance handler. Delete `seat_view_theme_key`, `seat_view_dto` and the epoch. Add a review-checklist rule: no `cx.new` or `set_global` inside render.
-- Depends on: P2-40.
+- Evidence: `render.rs:63-68` sets the window title in render. `render.rs` bumps `seat_view_epoch` and creates SeatView inside render.
+- How: create or replace SeatView in `select_seat` and set the title on destination change. Delete `seat_view_dto` and the epoch. Add a review-checklist rule: no `cx.new` or `set_global` inside render.
+- Depends on: none.
 
 **P2-42 Composer as an Entity**, medium, rewrite, M
 - Merges: APP-14.
 - Evidence: ComposerPillProps has about 40 fields and 19 `Rc<dyn Fn>` handlers (`composer_pill.rs:204-268`, a 1,719-line file). Three parents wire it separately (`new_work.rs:737`, `seat_view/presentation.rs:299`, `hull_conversation/composer.rs:49`).
 - How: an Entity that owns its TextareaState, model chip and voice, and emits `ComposerEvent::{Send, Stop, ModelChanged, OpenProviderSettings}`. About 700 LOC in total.
-- Depends on: P2-40.
+- Depends on: none.
 
 **P2-43 Shell becomes a thin Workspace with one Entity per destination, organised by feature**, high, split, XL
 - Merges: APP-01, APP-23, ARCH-24.
 - Evidence: AppShell (`shell.rs:176-265`) has about 86 fields, 10 tasks, 5 epochs and a `struct_excessive_bools` allow. The shell module is 15,782 LOC. Project home spans 4 files (about 3.2K LOC), and so does the Inbox (about 6K). 23 files are over 800 lines and 52 over 500.
 - How, one PR each with tests moved: (1) Sidebar entity, (2) ProjectHomeView, (3) AwayView, (4) CommandPalette, (5) `active: Destination`, holding one Entity per destination. Use one folder per surface (`inbox/{model,view,detail}.rs`) with production files at 600 lines or fewer. Remove each allow when its function is split. The target shell is 2K LOC or less.
-- Depends on: P2-40, P2-41.
+- Depends on: P2-41.
 
 **P2-44 Keyboard handling on GPUI actions and key contexts**, high, rewrite, L
 - Merges: APP-10, UX-14, UX-15.
@@ -435,7 +429,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: APP-13, UX-16, UX-M1.
 - Evidence: the pinned 0.8.0 ships sidebar, command, list, setting, title_bar, spinner, empty, skeleton, notification, tab, dialog, virtual_list, diff, questionnaire, message_scroller and speech. Hull uses only input, button, tooltip, menu, scroll, switch, kbd and text. It hand-builds the sidebar (about 2K LOC), the palette (about 2.4K), `hull_spinner`, empty and loading states (duplicated at `shell/widgets.rs:597`), tabs (4 renderers), the title bar, focus_trap and list_nav. `components/` is only 362 LOC. There are 138 raw `px(<digit>)`.
 - How: adopt one module at a time, verified with capture and score, in order of least risk: Spinner, Empty/Skeleton, TitleBar, List+ListDelegate for palette results, setting::Settings, tab, dialog and notification, message_scroller, then try SidebarMenu. Add `page_header` and `row` to components. Each kept hand-roll gets a `ponytail:` comment naming the gap. Add a check that bans `px(<digit>` outside `theme.rs` and components. Record a keep or adopt verdict per module in architecture.md. Roughly -3K LOC.
-- Depends on: P2-40.
+- Depends on: none.
 
 **P2-47 View code out of the data layer**, high, split, M
 - Merges: APP-05, UX-20.
@@ -629,7 +623,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - [ ] A bad `.mcp.json` entry is shown in the UI while the rest load (P4-01).
 
 **Data safety and restart**
-- [ ] Killing the app mid-tool and relaunching marks the run interrupted. The next provider request is well-formed, and the tool is not re-run (P2-06).
+- [x] Killing the app mid-tool and relaunching marks the run interrupted. The next provider request is well-formed, and the tool is not re-run (P2-06).
 - [ ] No secrets appear in transcripts, logs, error text or headers (grep test over a smoke run's data dir).
 
 **Crash and error handling**

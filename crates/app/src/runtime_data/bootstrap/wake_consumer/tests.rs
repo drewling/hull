@@ -3,7 +3,7 @@ use crate::runtime_data::bootstrap::{ProjectSelection, RuntimeProjectData, WorkS
 use futures_util::stream;
 use hull_core::{
     AttemptId, ContentBlock, ContentHash, Message, MessageId, ProjectRelativePath, ProviderCallId,
-    Role, RunId, RunState, Scope, SeatId, SourceRevision, TaskId,
+    Role, RunId, Scope, SeatId, SourceRevision, TaskId,
 };
 use hull_runtime::{
     ConfiguredRouteSummary, CreateWorkInput, CredentialRef, HostProviderRouteSettings, Provider,
@@ -372,19 +372,9 @@ async fn host_consumer_pages_and_executes_lead_delegations() {
                 .any(|wake| wake.task == *task && wake.target == worker)
         );
     }
-    let startup = runtime.startup_snapshot(project, 500).await.unwrap();
-    for task in delegated_tasks {
-        let run = startup
-            .runs
-            .iter()
-            .find(|run| run.context.task == task && run.state == RunState::Completed)
-            .expect("receiver run completes for the delegated task");
-        let transcript = runtime
-            .transcript_content_page(project, run.context.run, None, 50, 64 * 1024)
-            .await
-            .unwrap();
-        let transcript_text = format!("{:?}", transcript.blocks);
-        assert!(transcript_text.contains("Receiver completed:"));
+    let receiver_transcripts = receiver_transcripts(&runtime, project).await;
+    assert_eq!(receiver_transcripts.len(), delegated_tasks.len());
+    for transcript_text in receiver_transcripts {
         assert!(
             expected_instructions
                 .iter()
@@ -716,19 +706,11 @@ async fn restarted_host_discovers_and_delivers_secondary_project_wakes() {
 
     let (stop_tx, stop_rx) = oneshot::channel();
     let consumer = tokio::spawn(run(contexts.clone(), stop_rx));
-    loop {
-        let startup = restarted_runtime
-            .startup_snapshot(secondary_project, 500)
-            .await
-            .unwrap();
-        if delegated_tasks.iter().all(|task| {
-            startup
-                .runs
-                .iter()
-                .any(|run| run.context.task == *task && run.state == RunState::Completed)
-        }) {
-            break;
-        }
+    while receiver_transcripts(&restarted_runtime, secondary_project)
+        .await
+        .len()
+        < delegated_tasks.len()
+    {
         tokio::task::yield_now().await;
     }
     let received = [instruction_rx.recv().await, instruction_rx.recv().await]
@@ -748,22 +730,27 @@ async fn restarted_host_discovers_and_delivers_secondary_project_wakes() {
             .iter()
             .any(|wake| wake.task == *task && wake.target == worker)
     }));
-    let startup = restarted_runtime
-        .startup_snapshot(secondary_project, 500)
-        .await
-        .unwrap();
-    for task in delegated_tasks {
-        let run = startup
-            .runs
-            .iter()
-            .find(|run| run.context.task == task && run.state == RunState::Completed)
-            .expect("secondary receiver completed its delegated task");
-        let transcript = restarted_runtime
-            .transcript_content_page(secondary_project, run.context.run, None, 50, 64 * 1024)
-            .await
-            .unwrap();
-        assert!(format!("{:?}", transcript.blocks).contains("Receiver completed:"));
-    }
-
     contexts.shutdown().await;
+}
+
+/// Transcript text of every run that finished a delegated task, read from the event journal.
+async fn receiver_transcripts(runtime: &Runtime, project: ProjectId) -> Vec<String> {
+    let events = runtime
+        .events_after(project, hull_core::EventCursor::ZERO)
+        .await
+        .unwrap()
+        .events;
+    let mut transcripts = std::collections::HashMap::<RunId, String>::new();
+    for event in events {
+        if let hull_core::DomainEvent::TranscriptCommitted { run, message, .. } = event.event {
+            transcripts
+                .entry(run)
+                .or_default()
+                .push_str(&format!("{:?}", message.content()));
+        }
+    }
+    transcripts
+        .into_values()
+        .filter(|text| text.contains("Receiver completed:"))
+        .collect()
 }

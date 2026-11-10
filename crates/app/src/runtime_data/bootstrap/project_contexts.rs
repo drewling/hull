@@ -14,7 +14,6 @@ pub(crate) enum ProjectRecoveryIssue {
     MissingRoot,
     RootUnavailable,
     ContextUnavailable,
-    StartupRecoveryPaused,
 }
 
 #[derive(Clone, Copy)]
@@ -44,19 +43,11 @@ impl ProjectRecoveryIssue {
                 "The original project folder is unavailable. Restore it to resume work."
             }
             Self::ContextUnavailable => "This project is unavailable.",
-            Self::StartupRecoveryPaused => "Hull is still getting this project ready.",
         }
     }
 
     pub(crate) fn wake_admission_message(self) -> &'static str {
-        match self {
-            Self::StartupRecoveryPaused => {
-                "Hull is getting this project ready. Scheduled work is paused while Hull retries."
-            }
-            Self::MissingRoot | Self::RootUnavailable | Self::ContextUnavailable => {
-                "This project is unavailable. Scheduled work is on hold."
-            }
-        }
+        "This project is unavailable. Scheduled work is on hold."
     }
 }
 
@@ -277,18 +268,7 @@ impl ProjectRuntimeContexts {
             }
         }
 
-        let Ok(context) = self.ensure(project).await else {
-            return ProjectRootRecoveryOutcome::CouldNotFinishRecovery;
-        };
-        if let Err(error) = context.runtime.reconcile_startup(project, 10_000).await {
-            self.record_reconciliation(project, Some(ProjectRecoveryIssue::StartupRecoveryPaused))
-                .await;
-            report_runtime_error(
-                Severity::Error,
-                Some(project),
-                "project_root_retry_reconciliation",
-                &error,
-            );
+        if self.ensure(project).await.is_err() {
             return ProjectRootRecoveryOutcome::CouldNotFinishRecovery;
         }
         self.record_reconciliation(project, None).await;
@@ -390,26 +370,9 @@ impl ProjectRuntimeContexts {
                         paused.insert(project.id);
                         tracing::error!(project = %project.id, operation = "project_context_open", "due project wakes are blocked because their project context could not open");
                     }
-                    Ok(context) => {
-                        if let Err(error) =
-                            context.runtime.reconcile_startup(project.id, 10_000).await
-                        {
-                            self.record_reconciliation(
-                                project.id,
-                                Some(ProjectRecoveryIssue::StartupRecoveryPaused),
-                            )
-                            .await;
-                            paused.insert(project.id);
-                            report_runtime_error(
-                                Severity::Error,
-                                Some(project.id),
-                                "wake_startup_reconciliation",
-                                &error,
-                            );
-                        } else {
-                            self.record_reconciliation(project.id, None).await;
-                            paused.remove(&project.id);
-                        }
+                    Ok(_) => {
+                        self.record_reconciliation(project.id, None).await;
+                        paused.remove(&project.id);
                     }
                 }
             }
@@ -472,14 +435,6 @@ mod tests {
         assert_eq!(
             ProjectRecoveryIssue::MissingRoot.wake_admission_message(),
             "This project is unavailable. Scheduled work is on hold."
-        );
-        assert_eq!(
-            ProjectRecoveryIssue::StartupRecoveryPaused.safe_message(),
-            "Hull is still getting this project ready."
-        );
-        assert_eq!(
-            ProjectRecoveryIssue::StartupRecoveryPaused.wake_admission_message(),
-            "Hull is getting this project ready. Scheduled work is paused while Hull retries."
         );
     }
 
@@ -587,10 +542,7 @@ mod tests {
             },
         );
         contexts
-            .record_reconciliation(
-                paused_project,
-                Some(ProjectRecoveryIssue::StartupRecoveryPaused),
-            )
+            .record_reconciliation(paused_project, Some(ProjectRecoveryIssue::RootUnavailable))
             .await;
         let first_page = runtime
             .list_projects(0, ProjectRuntimeContexts::PROJECT_DISCOVERY_PAGE_SIZE)

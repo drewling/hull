@@ -1,11 +1,9 @@
 use hull_core::{
-    AttemptState, ContentHash, ProjectId, QueueItemId, RunContext, RunId, RunState, SeatId, TaskId,
+    AttemptState, ProjectId, QueueItemId, RunContext, RunId, RunState, SeatId, TaskId,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 
-use super::{
-    EffectRecord, EffectState, StoreError, parse_id, validate_unblocked_pending_obligation,
-};
+use super::{StoreError, parse_id, validate_unblocked_pending_obligation};
 
 type RunTerminalRow = (
     String,
@@ -15,7 +13,6 @@ type RunTerminalRow = (
     Option<String>,
     Option<String>,
 );
-type RunRecoveryRow = (String, String, String, String, Option<String>);
 type RunAttemptRow = (
     String,
     String,
@@ -24,59 +21,6 @@ type RunAttemptRow = (
     Option<String>,
     String,
 );
-
-pub(super) fn load_unsettled_effects(
-    transaction: &Transaction<'_>,
-    run: RunId,
-    limit: usize,
-) -> Result<Vec<EffectRecord>, StoreError> {
-    let query_limit = i64::try_from(limit.saturating_add(1))
-        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
-    let mut statement = transaction.prepare(
-        "SELECT attempt_id,effect_id,call_id,tool_name,arguments_hash,state,outcome_json,dispatch_seat FROM effects WHERE run_id=?1 AND state IN ('intent','dispatched','unknown') ORDER BY rowid LIMIT ?2",
-    )?;
-    let rows = statement.query_map(params![run.to_string(), query_limit], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, String>(3)?,
-            row.get::<_, String>(4)?,
-            row.get::<_, String>(5)?,
-            row.get::<_, Option<String>>(6)?,
-            row.get::<_, Option<String>>(7)?,
-        ))
-    })?;
-    let mut effects = Vec::new();
-    for row in rows {
-        if effects.len() == limit {
-            return Err(StoreError::LimitExceeded);
-        }
-        let (attempt, effect, call, tool, hash, persisted_state, outcome, seat) = row?;
-        let persisted_state = parse_effect_state(&persisted_state)?;
-        let state = if persisted_state == EffectState::Dispatched {
-            EffectState::Unknown
-        } else {
-            persisted_state
-        };
-        let dispatch_seat = seat.map(|seat| parse_id(&seat)).transpose()?;
-        effects.push(EffectRecord {
-            run,
-            attempt: parse_id(&attempt)?,
-            effect: parse_id(&effect)?,
-            call: parse_id(&call)?,
-            tool_name: tool,
-            arguments_hash: ContentHash::new(hash)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-            state,
-            outcome: outcome
-                .map(|json| serde_json::from_str(&json))
-                .transpose()?,
-            dispatch_seat,
-        });
-    }
-    Ok(effects)
-}
 
 pub(super) fn validate_run_owner(
     transaction: &Transaction<'_>,
@@ -321,58 +265,6 @@ fn completed_outcome_matches_source(
             |row| row.get(0),
         )
         .map_err(StoreError::from)
-}
-
-pub(super) fn validate_run_recovery_owner(
-    transaction: &Transaction<'_>,
-    run: RunId,
-    attempt: Option<hull_core::AttemptId>,
-    owner: SeatId,
-) -> Result<ProjectId, StoreError> {
-    let row: Option<RunRecoveryRow> = transaction
-        .query_row(
-            "SELECT project_id,state,owner_seat,task_id,current_attempt_id FROM runs WHERE id=?1",
-            [run.to_string()],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
-            },
-        )
-        .optional()?;
-    let Some((project, state, run_owner, task, current_attempt)) = row else {
-        return Err(StoreError::RunNotFound);
-    };
-    if state != "running" {
-        return Err(StoreError::InvalidTransition);
-    }
-    let persisted_owner = parse_id::<SeatId>(&run_owner)?;
-    if persisted_owner != owner {
-        return Err(StoreError::WrongOwner);
-    }
-    let task_id = parse_id::<TaskId>(&task)?;
-    if let Some(current_attempt) = current_attempt {
-        let (attempt_state, attempt_owner) =
-            load_attempt_owner(transaction, run, &current_attempt)?;
-        if attempt_owner != persisted_owner
-            || attempt_owner != owner
-            || match attempt {
-                Some(attempt) => {
-                    current_attempt != attempt.to_string() || attempt_state != "running"
-                }
-                None => attempt_state != "interrupted",
-            }
-        {
-            return Err(StoreError::WrongOwner);
-        }
-    } else if attempt.is_some() || task_has_handoff(transaction, task_id)? {
-        return Err(StoreError::WrongOwner);
-    }
-    parse_id(&project)
 }
 
 pub(super) fn validate_run_attempt_owner(
@@ -624,16 +516,6 @@ pub(super) fn parse_attempt_state(value: &str) -> Result<AttemptState, StoreErro
         "failed" => Ok(AttemptState::Failed),
         "cancelled" => Ok(AttemptState::Cancelled),
         "interrupted" => Ok(AttemptState::Interrupted),
-        _ => Err(StoreError::MalformedRecord),
-    }
-}
-
-pub(super) fn parse_effect_state(value: &str) -> Result<EffectState, StoreError> {
-    match value {
-        "intent" => Ok(EffectState::Intent),
-        "dispatched" => Ok(EffectState::Dispatched),
-        "settled" => Ok(EffectState::Settled),
-        "unknown" => Ok(EffectState::Unknown),
         _ => Err(StoreError::MalformedRecord),
     }
 }

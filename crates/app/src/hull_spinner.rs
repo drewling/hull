@@ -1,27 +1,30 @@
 //! Keep the old static loading mark for Increase Contrast and use the shared Spinner otherwise.
 
+use crate::theme::ActiveHullTheme as _;
 use gpui::{AnyElement, Bounds, Hsla, IntoElement, PathBuilder, Styled, Window, canvas, point, px};
 use gpui_component::{Sizable, spinner::Spinner};
 
-use crate::theme::{HULL_SPINNER_INLINE_SIZE, Theme};
+use crate::theme::HULL_SPINNER_INLINE_SIZE;
 
 const ROTATION: f32 = std::f32::consts::FRAC_PI_4;
 
-pub(crate) fn hull_spinner(size: f32, theme: &Theme, muted: bool) -> AnyElement {
+pub(crate) fn hull_spinner(size: f32, muted: bool, cx: &gpui::App) -> AnyElement {
+    let theme = cx.hull_theme();
     let ink = if muted && !theme.increase_contrast {
         theme.text_muted
     } else {
         theme.text
     };
-    hull_spinner_inked(size, theme, ink, theme.text)
+    hull_spinner_inked(size, ink, theme.text, cx)
 }
 
 pub(crate) fn hull_spinner_inked(
     size: f32,
-    theme: &Theme,
     ink: gpui::Rgba,
     static_ink: gpui::Rgba,
+    cx: &gpui::App,
 ) -> AnyElement {
+    let theme = cx.hull_theme();
     let size = if size <= 0.0 {
         HULL_SPINNER_INLINE_SIZE
     } else {
@@ -96,18 +99,21 @@ mod tests {
     use super::*;
     use gpui::{Context, Render, TestAppContext, Window, px, size};
 
-    struct SpinnerHost(Theme);
+    struct SpinnerHost;
 
     impl Render for SpinnerHost {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            hull_spinner(HULL_SPINNER_INLINE_SIZE, &self.0, true)
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            hull_spinner(HULL_SPINNER_INLINE_SIZE, true, cx)
         }
     }
 
     #[gpui::test]
     fn increased_contrast_spinner_does_not_schedule_animation(cx: &mut TestAppContext) {
-        let theme = Theme::for_appearance(gpui::WindowAppearance::Light, true);
-        let window = cx.open_window(size(px(100.0), px(100.0)), |_, _| SpinnerHost(theme));
+        cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            crate::theme::Theme::set_active(gpui::WindowAppearance::Light, true, cx);
+        });
+        let window = cx.open_window(size(px(100.0), px(100.0)), |_, _| SpinnerHost);
         cx.run_until_parked();
 
         assert_eq!(

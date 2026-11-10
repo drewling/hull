@@ -1,20 +1,21 @@
 use super::*;
+use crate::theme::ActiveHullTheme as _;
 
 impl AppShell {
     pub(in crate::shell) fn render_away_content(
         &mut self,
-        theme: &Theme,
         window: &mut Window,
         shell: &gpui::WeakEntity<AppShell>,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
+        let theme = cx.hull_theme();
         self.focus_away_done_when_pending(window, cx);
         self.mark_visible_away_snapshot(cx);
-        let content = self.render_away_header(theme, shell);
+        let content = self.render_away_header(shell, cx);
         let content = if self.away.interval.is_some() {
-            self.render_loaded_away_content(content, theme, shell, cx)
+            self.render_loaded_away_content(content, shell, cx)
         } else {
-            self.render_unloaded_away_content(content, theme, cx)
+            self.render_unloaded_away_content(content, cx)
         };
         div()
             .id("away-briefing-scroll")
@@ -72,7 +73,8 @@ impl AppShell {
         }
     }
 
-    fn render_away_header(&self, theme: &Theme, shell: &gpui::WeakEntity<AppShell>) -> gpui::Div {
+    fn render_away_header(&self, shell: &gpui::WeakEntity<AppShell>, cx: &gpui::App) -> gpui::Div {
+        let theme = cx.hull_theme();
         let mut content = div().flex().flex_col().w_full().gap(px(spacing::MD)).child(
             div()
                 .flex()
@@ -125,7 +127,6 @@ impl AppShell {
     fn render_loaded_away_content(
         &mut self,
         mut content: gpui::Div,
-        theme: &Theme,
         shell: &gpui::WeakEntity<AppShell>,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
@@ -138,7 +139,7 @@ impl AppShell {
         let long_reference = false;
         for item in &self.away.items {
             let project = briefing_project_destination(item.project, &self.project_items);
-            content = content.child(briefing_item(item, theme, shell, long_reference, project));
+            content = content.child(briefing_item(item, shell, long_reference, project, cx));
         }
         if self.away.briefing_error.is_some() {
             let message = if self.away.items.is_empty() {
@@ -146,18 +147,18 @@ impl AppShell {
             } else {
                 "Some items could not be loaded."
             };
-            content = content.child(self.render_away_retry(message, theme, cx));
+            content = content.child(self.render_away_retry(message, cx));
         } else if self.away.briefing_loading {
             content = content.child(loading_state(
                 "Loading what happened while you were away…",
-                theme,
+                cx,
             ));
         } else if self.away.items.is_empty() && self.away.context.is_some() {
             content = content.child(empty_state(
                 IconName::Inbox,
                 "Nothing to show from your time away.",
                 "Hull lists what happened here after you step away and come back.",
-                theme,
+                cx,
             ));
         }
         content
@@ -166,24 +167,23 @@ impl AppShell {
     fn render_unloaded_away_content(
         &mut self,
         content: gpui::Div,
-        theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         if self.away.briefing_error.is_some() {
-            return content.child(self.render_away_retry(BRIEFING_LOAD_ERROR, theme, cx));
+            return content.child(self.render_away_retry(BRIEFING_LOAD_ERROR, cx));
         }
         if self.away.returned_interval == ReturnedIntervalState::Checked {
             return content.child(empty_state(
                 IconName::Calendar,
                 "No time away recorded yet.",
                 "Turn on Away when you leave and Hull will brief you here.",
-                theme,
+                cx,
             ));
         }
         if self.away.returned_interval == ReturnedIntervalState::Loading {
             return content.child(loading_state(
                 "Loading what happened while you were away…",
-                theme,
+                cx,
             ));
         }
         content
@@ -192,9 +192,9 @@ impl AppShell {
     fn render_away_retry(
         &mut self,
         message: &'static str,
-        theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
+        let theme = cx.hull_theme();
         let can_retry = self.host_runtime_data().is_some()
             || cfg!(any(test, feature = "offscreen-capture")) && self.capture_mode;
         if can_retry {
@@ -203,7 +203,7 @@ impl AppShell {
                 message,
                 self.away.briefing_loading,
                 cx.listener(|shell, _, _, cx| shell.retry_away_briefing(cx)),
-                theme,
+                cx,
             )
             .into_any_element()
         } else {
@@ -217,11 +217,12 @@ impl AppShell {
 
 fn briefing_item(
     item: &BriefingItem,
-    theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
     long_reference: bool,
     project: Option<&hull_runtime::ProjectListItem>,
-) -> impl IntoElement {
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     let kind = match item.kind {
         BriefingKind::WorkCompleted => "Work completed",
         BriefingKind::DecisionAnswered => "Decision answered",
@@ -298,7 +299,7 @@ fn briefing_item(
         .border_color(theme.border)
         .py(px(spacing::MD))
         .child(heading)
-        .child(briefing_facts(item, theme))
+        .child(briefing_facts(item, cx))
         .child(
             div()
                 .min_w_0()
@@ -378,7 +379,8 @@ pub(super) fn briefing_project_destination(
     projects.iter().find(|candidate| candidate.id == project)
 }
 
-fn briefing_facts(item: &BriefingItem, theme: &Theme) -> impl IntoElement {
+fn briefing_facts(item: &BriefingItem, cx: &gpui::App) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     let mut facts = div().w_full().flex().flex_col().gap(px(spacing::XXXS));
     if let Some(summary) = &item.summary {
         facts = facts.child(
@@ -421,7 +423,7 @@ fn briefing_facts(item: &BriefingItem, theme: &Theme) -> impl IntoElement {
     }
     if item.summary.is_none() && item.detail.is_none() && item.reason.is_none() {
         facts = facts.child(
-            empty_state_note("No details recorded.", theme)
+            empty_state_note("No details recorded.", cx)
                 .w_full()
                 .min_w_0(),
         );

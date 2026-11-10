@@ -1,5 +1,6 @@
 //! Stable conversation controls and truthful in-flight status.
 
+use crate::theme::ActiveHullTheme as _;
 use gpui::{Context, div, prelude::*, px};
 use gpui_component::{
     Sizable,
@@ -7,10 +8,11 @@ use gpui_component::{
 };
 
 use super::{TranscriptPageLoadState, TranscriptView};
-use crate::theme::{TRANSCRIPT_STATUS_ROW_HEIGHT, Theme};
+use crate::theme::TRANSCRIPT_STATUS_ROW_HEIGHT;
 
 impl TranscriptView {
-    pub(super) fn render_toolbar(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+    pub(super) fn render_toolbar(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = cx.hull_theme();
         let run_waiting_with_content = self.run_waiting() && !self.rows.is_empty();
         let tool_activity_with_content = self.tool_activity_active()
             && (!self.rows.is_empty() || !self.provisional_text.is_empty());
@@ -38,9 +40,9 @@ impl TranscriptView {
             .child(div().flex_1());
         toolbar = Self::append_activity_statuses(
             toolbar,
-            theme,
             run_waiting_with_content,
             tool_activity_with_content,
+            cx,
         );
         if let Some(label) = self.page_label() {
             toolbar = toolbar.child(
@@ -50,15 +52,16 @@ impl TranscriptView {
                     .child(label),
             );
         }
-        self.append_toolbar_controls(toolbar, theme, cx)
+        self.append_toolbar_controls(toolbar, cx)
     }
 
     fn append_activity_statuses(
         mut toolbar: gpui::Div,
-        theme: &Theme,
         run_waiting: bool,
         tool_activity: bool,
+        cx: &gpui::App,
     ) -> gpui::Div {
+        let theme = cx.hull_theme();
         for (visible, id, label) in [
             (run_waiting, "transcript-run-waiting-status", "Working"),
             (
@@ -79,8 +82,8 @@ impl TranscriptView {
                         .text_color(theme.text_muted)
                         .child(crate::hull_spinner::hull_spinner(
                             crate::theme::HULL_SPINNER_INLINE_SIZE,
-                            theme,
                             true,
+                            cx,
                         ))
                         .child(label),
                 );
@@ -89,12 +92,8 @@ impl TranscriptView {
         toolbar
     }
 
-    fn append_toolbar_controls(
-        &self,
-        mut toolbar: gpui::Div,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
+    fn append_toolbar_controls(&self, mut toolbar: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = cx.hull_theme();
         if !self.list.is_following_tail() && !self.rows.is_empty() {
             toolbar = toolbar.child(
                 Button::new("transcript-follow-latest")

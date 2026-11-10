@@ -172,6 +172,29 @@ pub struct ReplaceLeadSeatInstruction {
 }
 
 impl Store {
+    /// Returns whether an incomplete patch before-image still blocks further project writes.
+    ///
+    /// # Errors
+    ///
+    /// Returns a database error if the pending-snapshot query fails.
+    pub fn project_has_pending_mutation_snapshots(
+        &self,
+        project: ProjectId,
+    ) -> Result<bool, StoreError> {
+        self.with_connection(|connection| {
+            let pending = connection.query_row(
+                "SELECT EXISTS(
+                     SELECT 1 FROM project_mutation_snapshots s
+                     JOIN project_mutation_rounds r ON r.id=s.round_id
+                     WHERE r.project_id=?1 AND s.state='pending'
+                 )",
+                [project.to_string()],
+                |row| row.get(0),
+            )?;
+            Ok(pending)
+        })
+    }
+
     /// Compares the portable source before installation, atomically replaces its file, then
     /// commits the new source hash and undo state. A Store failure after the file replacement is
     /// reported to the caller as an uncertain outcome; the filesystem and SQLite cannot commit as

@@ -1,12 +1,13 @@
 use super::*;
+use crate::theme::ActiveHullTheme as _;
 use gpui_component::Sizable;
 
 impl HullConversationView {
     fn render_find_navigation(
         matches: &[find::ChatFindMatch],
-        theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
+        let theme = cx.hull_theme();
         let navigation_color = if matches.is_empty() {
             theme.disabled_text
         } else {
@@ -50,11 +51,11 @@ impl HullConversationView {
 
     fn render_find_toolbar(
         &self,
-        theme: &Theme,
         matches: &[find::ChatFindMatch],
         active_index: Option<usize>,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
+        let theme = cx.hull_theme();
         let query_is_empty = self.find_input.read(cx).value().trim().is_empty();
         let (count, history_status) = find_toolbar_feedback(
             self.history_load,
@@ -102,7 +103,7 @@ impl HullConversationView {
                             })
                             .child(count),
                     )
-                    .child(Self::render_find_navigation(matches, theme, cx)),
+                    .child(Self::render_find_navigation(matches, cx)),
             );
 
         if let Some(history_status) = history_status {
@@ -119,13 +120,12 @@ impl HullConversationView {
 
     fn render_messages(
         &self,
-        theme: &Theme,
         find_matches: &[find::ChatFindMatch],
         active_find_match: Option<usize>,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
+        let theme = cx.hull_theme();
         let turns = self.turns.clone();
-        let theme = *theme;
         let weak = cx.entity().downgrade();
         let find_matches = find_matches.to_vec();
         let copied_command = self.copied_command;
@@ -138,7 +138,7 @@ impl HullConversationView {
         let streaming_command = self.streaming_command;
         let streaming_text = self.streaming_text.clone();
         let mut messages = div().w_full().flex_1().min_h_0().flex().flex_col().child(
-            list(self.list.clone(), move |index, _, _| {
+            list(self.list.clone(), move |index, _, cx| {
                 turns.get(index).map_or_else(
                     || div().into_any(),
                     |turn| {
@@ -168,7 +168,6 @@ impl HullConversationView {
                         };
                         render_turn(
                             turn,
-                            &theme,
                             &weak,
                             presentation,
                             FindPresentation {
@@ -176,6 +175,7 @@ impl HullConversationView {
                                 active_match: active_find_match,
                                 turn_index: index,
                             },
+                            cx,
                         )
                         .into_any()
                     },
@@ -206,12 +206,8 @@ impl HullConversationView {
         messages
     }
 
-    fn render_empty_state(
-        &self,
-        window: &Window,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
+    fn render_empty_state(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = cx.hull_theme();
         let prompts = [
             ("hull-example-capabilities", "What can you help me with?"),
             ("hull-example-general", "Help me think through an idea."),
@@ -279,7 +275,7 @@ impl HullConversationView {
                     ),
             )
             .child(
-                self.render_composer(window, theme, cx)
+                self.render_composer(window, cx)
                     .pl(px(spacing::NONE))
                     .pr(px(spacing::NONE))
                     .pb(px(spacing::NONE)),
@@ -290,7 +286,6 @@ impl HullConversationView {
     fn render_message_region(
         &self,
         window: &Window,
-        theme: &Theme,
         empty_ready: bool,
         messages: gpui::Div,
         find_toolbar: Option<gpui::Div>,
@@ -313,7 +308,7 @@ impl HullConversationView {
                         } else {
                             spacing::XL
                         }))
-                        .child(self.render_empty_state(window, theme, cx)),
+                        .child(self.render_empty_state(window, cx)),
                 )
             })
             .when(!empty_ready, |view| {
@@ -404,10 +399,7 @@ mod find_toolbar_feedback_tests {
 
 impl Render for HullConversationView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = Theme::for_appearance(
-            crate::theme::effective_appearance(window.appearance()),
-            false,
-        );
+        let theme = cx.hull_theme();
         let empty_ready = self.turns.is_empty() && self.history_load == HistoryLoad::Ready;
         let find_matches = if self.find_state.is_open() {
             self.search_matches(cx)
@@ -419,11 +411,11 @@ impl Render for HullConversationView {
             .active_match()
             .filter(|_| !find_matches.is_empty())
             .map(|index| index % find_matches.len());
-        let messages = self.render_messages(&theme, &find_matches, active_find_match, cx);
+        let messages = self.render_messages(&find_matches, active_find_match, cx);
         let find_toolbar = self
             .find_state
             .is_open()
-            .then(|| self.render_find_toolbar(&theme, &find_matches, active_find_match, cx));
+            .then(|| self.render_find_toolbar(&find_matches, active_find_match, cx));
         let header = div()
             .w_full()
             .max_w(px(CHAT_COLUMN_MAX_WIDTH))
@@ -471,14 +463,7 @@ impl Render for HullConversationView {
             .items_center()
             .bg(theme.bg)
             .child(header)
-            .child(self.render_message_region(
-                window,
-                &theme,
-                empty_ready,
-                messages,
-                find_toolbar,
-                cx,
-            ))
+            .child(self.render_message_region(window, empty_ready, messages, find_toolbar, cx))
             .when(!empty_ready, |view| {
                 view.child(
                     div()
@@ -492,7 +477,7 @@ impl Render for HullConversationView {
                                 cx.stop_propagation();
                             }
                         }))
-                        .child(self.render_composer(window, &theme, cx)),
+                        .child(self.render_composer(window, cx)),
                 )
             })
     }
@@ -522,11 +507,12 @@ struct TurnPresentation<'a> {
 
 fn render_turn(
     turn: &HostConversationTurn,
-    theme: &Theme,
     weak: &gpui::WeakEntity<HullConversationView>,
     presentation: TurnPresentation<'_>,
     find_presentation: FindPresentation<'_>,
+    cx: &gpui::App,
 ) -> gpui::Div {
+    let theme = cx.hull_theme();
     let command = turn.command_id;
     let copied = presentation.copied_command == Some(command);
     let local_error_message = presentation.local_errors.get(&command).map(String::as_str);
@@ -539,7 +525,7 @@ fn render_turn(
         find_presentation.active_match,
         find_presentation.turn_index,
         find::ChatFindTarget::User,
-        theme,
+        cx,
     );
     div()
         .w_full()
@@ -562,22 +548,22 @@ fn render_turn(
         .when_some(presentation.response_text, |this, response| {
             this.child(render_response(
                 turn,
-                theme,
                 weak,
                 copied,
                 response,
                 find_presentation,
+                cx,
             ))
         })
         .when_some(
             render_turn_status(
                 turn,
-                theme,
                 weak,
                 local_error_message,
                 retry_status,
                 sending,
                 composer_has_draft,
+                cx,
             ),
             gpui::ParentElement::child,
         )
@@ -585,19 +571,20 @@ fn render_turn(
 
 fn render_response(
     turn: &HostConversationTurn,
-    theme: &Theme,
     weak: &gpui::WeakEntity<HullConversationView>,
     copied: bool,
     (text, unconfirmed): (String, bool),
     find_presentation: FindPresentation<'_>,
+    cx: &gpui::App,
 ) -> gpui::Div {
+    let theme = cx.hull_theme();
     let command = turn.command_id;
     let assistant_highlights = find::highlight_styles(
         find_presentation.matches,
         find_presentation.active_match,
         find_presentation.turn_index,
         find::ChatFindTarget::Assistant,
-        theme,
+        cx,
     );
     div()
         .w_full()
@@ -627,8 +614,8 @@ fn render_response(
                     crate::components::markdown_text(
                         format!("hull-reply-{command}"),
                         text.clone(),
-                        theme,
                         unconfirmed,
+                        cx,
                     )
                     .into_any_element()
                 } else {
@@ -644,7 +631,6 @@ fn render_response(
                         "Copy reply".to_owned(),
                         text.clone(),
                         copied,
-                        theme,
                         {
                             let weak = weak.clone();
                             move |_, cx| {
@@ -653,6 +639,7 @@ fn render_response(
                                 });
                             }
                         },
+                        cx,
                     ),
                 ))
             },
@@ -662,13 +649,14 @@ fn render_response(
 #[allow(clippy::too_many_lines, clippy::fn_params_excessive_bools)]
 fn render_turn_status(
     turn: &HostConversationTurn,
-    theme: &Theme,
     weak: &gpui::WeakEntity<HullConversationView>,
     local_error_message: Option<&str>,
     retry_status: bool,
     sending: bool,
     composer_has_draft: bool,
+    cx: &gpui::App,
 ) -> Option<gpui::Div> {
+    let theme = cx.hull_theme();
     let command = turn.command_id;
     let local_error = local_error_message.is_some();
     let retry_selector = format!("hull-refresh-status-{command}");
@@ -697,8 +685,8 @@ fn render_turn_status(
                             .text_color(theme.text_muted)
                             .child(crate::hull_spinner::hull_spinner(
                                 crate::theme::HULL_SPINNER_INLINE_SIZE,
-                                theme,
                                 true,
+                                cx,
                             ))
                             .child("Waiting for a reply…"),
                     )

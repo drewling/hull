@@ -1,3 +1,4 @@
+use crate::theme::ActiveHullTheme as _;
 use std::collections::HashMap;
 
 use gpui::prelude::FluentBuilder;
@@ -9,7 +10,7 @@ use super::SettingsView;
 use crate::{
     components::settings_section,
     runtime_data::RuntimeHostData,
-    theme::{BODY_SIZE, LABEL_SIZE, META_SIZE, SHORTCUT_ROW_HEIGHT, Theme, spacing},
+    theme::{BODY_SIZE, LABEL_SIZE, META_SIZE, SHORTCUT_ROW_HEIGHT, spacing},
 };
 use hull_runtime::{
     ProviderConnectionError, ProviderConnectionOption, ProviderReconnectOutcome,
@@ -183,10 +184,10 @@ impl ProviderProfiles {
     }
 
     fn render_runtime_unavailable(
-        theme: &Theme,
         runtime_starting: bool,
         cx: &mut Context<SettingsView>,
     ) -> impl gpui::IntoElement {
+        let theme = cx.hull_theme();
         h_flex()
             .items_center()
             .gap(px(spacing::SM))
@@ -217,18 +218,14 @@ impl ProviderProfiles {
 
     pub(super) fn render(
         &self,
-        theme: &Theme,
         runtime_starting: bool,
         cx: &mut Context<SettingsView>,
     ) -> impl gpui::IntoElement {
+        let theme = cx.hull_theme();
         let mut content = div().w_full().flex().flex_col().gap(px(spacing::SM));
 
         if self.data.is_none() {
-            content = content.child(Self::render_runtime_unavailable(
-                theme,
-                runtime_starting,
-                cx,
-            ));
+            content = content.child(Self::render_runtime_unavailable(runtime_starting, cx));
         } else if self.load_error {
             content = content.child(
                 div()
@@ -267,7 +264,7 @@ impl ProviderProfiles {
                     .iter()
                     .enumerate()
                     .filter(|(_, row)| row.option.provider == provider)
-                    .map(|(index, row)| render_profile_row(index, row, theme, cx))
+                    .map(|(index, row)| render_profile_row(index, row, cx))
                     .collect::<Vec<_>>();
                 if !rows.is_empty() {
                     groups.push(
@@ -295,7 +292,7 @@ impl ProviderProfiles {
             "Sign in to use your subscription.",
             None,
             content,
-            theme,
+            cx,
         )
     }
 
@@ -517,14 +514,14 @@ async fn complete_profile_action(
 fn render_profile_row(
     index: usize,
     row: &ProviderProfileRow,
-    theme: &Theme,
     cx: &mut Context<SettingsView>,
 ) -> gpui::AnyElement {
+    let theme = cx.hull_theme();
     let row_id = format!("settings-provider-profile-{index}");
     let action_focus = row.action_focus.clone();
     let route_retry_focus = row.route_retry_focus.clone();
     let is_saved = has_saved_session(row.status);
-    let status_line = render_profile_status_line(row, is_saved, theme);
+    let status_line = render_profile_status_line(row, is_saved, cx);
     let action = render_profile_action(index, &row_id, row, &action_focus, cx);
     let actions = h_flex()
         .items_center()
@@ -733,8 +730,9 @@ fn has_saved_session(status: ProfileStatus) -> bool {
 fn render_profile_status_line(
     row: &ProviderProfileRow,
     is_saved: bool,
-    theme: &Theme,
+    cx: &gpui::App,
 ) -> gpui::AnyElement {
+    let theme = cx.hull_theme();
     if matches!(row.status, ProfileStatus::Checking) && !row.busy {
         return div()
             .h(px(META_SIZE))
@@ -781,8 +779,8 @@ fn render_profile_status_line(
     if row.busy {
         line = line.child(crate::hull_spinner::hull_spinner(
             crate::theme::HULL_SPINNER_INLINE_SIZE,
-            theme,
             false,
+            cx,
         ));
     }
     line.child(label).into_any_element()

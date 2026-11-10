@@ -1,6 +1,5 @@
 use crate::{
-    DEFAULT_STARTUP_RECOVERY_LIMIT, ProviderRegistration, Route, RouteId, RouteRegistry, Runtime,
-    RuntimeError, ToolDispatchMode,
+    ProviderRegistration, Route, RouteId, RouteRegistry, Runtime, RuntimeError, ToolDispatchMode,
 };
 use hull_core::{AttemptId, Scope};
 use std::collections::HashSet;
@@ -36,8 +35,6 @@ impl Runtime {
         input: RoutePreparationInput<'_>,
     ) -> Result<PreparedGenerationRoutes, RuntimeError> {
         validate_route_plan(&input)?;
-        self.reconcile_project_startup(input.scope.project(), DEFAULT_STARTUP_RECOVERY_LIMIT)
-            .await?;
 
         let registry = match input.route_registry {
             Some(registry) => registry.clone(),
