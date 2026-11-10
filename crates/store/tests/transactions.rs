@@ -8,8 +8,6 @@ use tempfile::TempDir;
 
 #[path = "transactions/host_run.rs"]
 mod host_run;
-#[path = "transactions/queue_handoffs.rs"]
-mod queue_handoffs;
 #[path = "transactions/run_cancellation.rs"]
 mod run_cancellation;
 #[path = "transactions/run_effects.rs"]

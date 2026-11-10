@@ -45,7 +45,6 @@ fn load_seat_composer_draft(
 pub(crate) struct SeatViewTarget {
     pub project: hull_core::ProjectId,
     pub seat: hull_core::SeatId,
-    pub epoch: u64,
 }
 
 #[derive(Clone)]
@@ -101,6 +100,10 @@ pub(crate) struct SeatView {
 }
 
 impl SeatView {
+    pub(crate) fn seat(&self) -> &RuntimeSeatView {
+        &self.seat
+    }
+
     pub(crate) fn composer_contains_focus(&self, window: &Window, cx: &gpui::App) -> bool {
         self.composer.read(cx).contains_focus(window, cx)
     }

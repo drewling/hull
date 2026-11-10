@@ -435,19 +435,9 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let handed_off_source = validate_run_terminal_owner(&transaction, run, owner)?.1;
+            validate_run_terminal_owner(&transaction, run, owner)?;
             if matches!(state, RunState::Running) {
                 return Err(StoreError::InvalidTransition);
-            }
-            if handed_off_source {
-                let has_running_attempt: bool = transaction.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND state='running')",
-                    [run.to_string()],
-                    |row| row.get(0),
-                )?;
-                if has_running_attempt {
-                    return Err(StoreError::InvalidTransition);
-                }
             }
             if state == RunState::Interrupted {
                 let has_running_attempt: bool = transaction.query_row(

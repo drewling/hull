@@ -25,6 +25,13 @@ use std::collections::HashMap;
 mod navigation;
 mod providers;
 
+pub(crate) enum SettingsEvent {
+    RetryRuntime,
+    ReturnToContext,
+}
+
+impl gpui::EventEmitter<SettingsEvent> for SettingsView {}
+
 pub(crate) struct SettingsView {
     filter: gpui::Entity<InputState>,
     focus: FocusHandle,
@@ -36,16 +43,11 @@ pub(crate) struct SettingsView {
     notice: Option<(ActionId, String)>,
     provider_profiles: providers::ProviderProfiles,
     window_handle: gpui::AnyWindowHandle,
-    shell: gpui::WeakEntity<crate::shell::AppShell>,
     runtime_starting: bool,
 }
 
 impl SettingsView {
-    pub(crate) fn new(
-        shell: gpui::WeakEntity<crate::shell::AppShell>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let window_handle = window.window_handle();
         let filter =
             cx.new(|cx| InputState::new(window, cx).placeholder("Filter by action or key"));
@@ -77,7 +79,6 @@ impl SettingsView {
             notice: None,
             provider_profiles: providers::ProviderProfiles::default(),
             window_handle,
-            shell,
             runtime_starting: false,
         }
     }
@@ -93,9 +94,7 @@ impl SettingsView {
     }
 
     pub(super) fn retry_runtime(&mut self, cx: &mut Context<Self>) {
-        let _ = self
-            .shell
-            .update(cx, crate::shell::AppShell::retry_runtime_host);
+        cx.emit(SettingsEvent::RetryRuntime);
     }
 
     fn start_recording(&mut self, id: ActionId, window: &mut Window, cx: &mut Context<Self>) {

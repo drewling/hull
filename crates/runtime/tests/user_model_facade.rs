@@ -1,4 +1,3 @@
-use futures_util::stream;
 use hull_core::{
     Actor, AnswerOrigin, AttemptId, BlockedWorkContext, CommandId, ContentHash, DecisionAnswer,
     DecisionHopState, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
@@ -8,64 +7,19 @@ use hull_core::{
     ProjectRelativePath, QueueItemId, RunId, Scope, SeatId, SourceRevision, TaskId, Timestamp,
     UserModelId, UserModelRevisionId,
 };
-use hull_providers::{
-    Provider, ProviderEffort, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
-    ProviderRequest, ProviderStream, Route, RouteId,
-};
+use hull_providers::{ProviderEffort, ProviderId, Route, RouteId};
 use hull_runtime::{
     ManualAnswerLearningStatus, ProviderRegistration, RewriteUserModelInput, Runtime,
     RuntimeCommand, ShutdownMode,
+    testing::{ScriptedProvider, text_turn},
 };
 use hull_store::{AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, Store};
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, AtomicUsize, Ordering},
-};
-use tokio_util::sync::CancellationToken;
+use std::sync::Arc;
 
 const REWRITE_ROUTE: &str = "rewrite-route";
 const REWRITE_OUTPUT: &str = r#"{"beliefs":[{"dimension":"Priorities","condition":"when choosing between clear options","belief":"prefers the reversible option","supporting":[0],"counterexamples":[],"uncertainty":"Supported"}],"insufficient_dimensions":["Tradeoffs","Risk","Taste","Communication"]}"#;
 
-struct RewriteProvider {
-    saw_text_only_low_effort: Arc<AtomicBool>,
-    streams: Arc<AtomicUsize>,
-}
-
-impl Provider for RewriteProvider {
-    fn count_input_tokens(
-        &self,
-        _request: ProviderRequest,
-        _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<u32, ProviderError>> {
-        Box::pin(async { Ok(100) })
-    }
-
-    fn stream(
-        &self,
-        request: ProviderRequest,
-        _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        self.streams.fetch_add(1, Ordering::SeqCst);
-        self.saw_text_only_low_effort.store(
-            request.tools().is_empty()
-                && request.effort() == Some(ProviderEffort::Low)
-                && request.max_output_tokens() == Some(2_048),
-            Ordering::SeqCst,
-        );
-        Box::pin(async {
-            Ok(Box::pin(stream::iter(vec![
-                Ok(ProviderEvent::TextDelta(REWRITE_OUTPUT.to_owned())),
-                Ok(ProviderEvent::Completed),
-            ])) as ProviderStream)
-        })
-    }
-}
-
-fn rewrite_runtime(
-    root: &std::path::Path,
-    saw_text_only_low_effort: Arc<AtomicBool>,
-    streams: Arc<AtomicUsize>,
-) -> Runtime {
+fn rewrite_runtime(root: &std::path::Path, provider: Arc<ScriptedProvider>) -> Runtime {
     Runtime::new(
         Store::open(root.join("user-model.sqlite3")).unwrap(),
         root.join("artifacts"),
@@ -79,10 +33,7 @@ fn rewrite_runtime(
         vec![ProviderRegistration {
             id: ProviderId::from("rewrite-provider"),
             name: "rewrite-provider".into(),
-            adapter: Arc::new(RewriteProvider {
-                saw_text_only_low_effort,
-                streams,
-            }),
+            adapter: provider,
         }],
     )
     .unwrap()
@@ -269,13 +220,9 @@ async fn prepare_rewrite_model(
 #[tokio::test]
 async fn user_model_rewrite_uses_configured_route_without_disclosure_approval() {
     let directory = tempfile::tempdir().unwrap();
-    let saw_text_only_low_effort = Arc::new(AtomicBool::new(false));
-    let streams = Arc::new(AtomicUsize::new(0));
-    let runtime = rewrite_runtime(
-        directory.path(),
-        saw_text_only_low_effort.clone(),
-        streams.clone(),
-    );
+    let provider =
+        Arc::new(ScriptedProvider::new(vec![text_turn(REWRITE_OUTPUT)]).with_input_tokens(100));
+    let runtime = rewrite_runtime(directory.path(), provider.clone());
     let (project, owner, task) = create_rewrite_task(&runtime, directory.path()).await;
     let (model, scope, source, ready_state) = prepare_rewrite_model(&runtime, project, owner).await;
     let route_source = SourceRevision::new(
@@ -305,7 +252,11 @@ async fn user_model_rewrite_uses_configured_route_without_disclosure_approval() 
     let active = runtime.user_model_snapshot(model, scope).await.unwrap();
     assert_eq!(active.active_revision.unwrap().id(), outcome.revision.id());
     assert_eq!(outcome.revision.beliefs().len(), 1);
-    assert_eq!(streams.load(Ordering::SeqCst), 1);
-    assert!(saw_text_only_low_effort.load(Ordering::SeqCst));
+    provider.requests(|requests| {
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0].tools.is_empty());
+        assert_eq!(requests[0].effort, Some(ProviderEffort::Low));
+        assert_eq!(requests[0].max_output_tokens, Some(2_048));
+    });
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

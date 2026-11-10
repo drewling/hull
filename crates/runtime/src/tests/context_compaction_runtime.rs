@@ -23,6 +23,7 @@ mod precompact;
 #[path = "context_compaction_runtime/retry.rs"]
 mod retry;
 
+// Bespoke: its token counts and failures depend on the request and shift between calls.
 struct CountingCompactionProvider {
     calls: Arc<AtomicUsize>,
     count_mode: Arc<AtomicUsize>,
@@ -43,6 +44,7 @@ struct LargeOutputTool {
     calls: Arc<AtomicUsize>,
 }
 
+// Bespoke: asserts on the summary request's contents and answers by request kind.
 struct ManualSummaryProvider {
     calls: Arc<AtomicUsize>,
     observed_requests: Arc<Mutex<Vec<Vec<Message>>>>,

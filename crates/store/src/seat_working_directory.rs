@@ -54,8 +54,7 @@ impl Store {
     /// and validating the path against the project filesystem.
     ///
     /// # Errors
-    /// Returns an error when the run/project/owner is invalid, the attempt has been handed off,
-    /// the expected revision is stale, or persistence fails.
+    /// Returns an error when the run/project/owner is invalid, the expected revision is stale, or persistence fails.
     pub fn set_seat_working_directory_for_run(
         &self,
         input: SetSeatWorkingDirectoryForRunInput,
@@ -87,13 +86,9 @@ fn validate_working_directory_run(
     input: &SetSeatWorkingDirectoryForRunInput,
     project: ProjectId,
 ) -> Result<(), StoreError> {
-    // Authorization must precede mutation. A different owner or a handed-off source cannot change it.
+    // Authorization must precede mutation. A different owner cannot change it.
     crate::execution::validate_run_project(transaction, input.run, project)?;
-    let (_, handed_off) =
-        crate::validate_run_attempt_owner(transaction, input.run, input.attempt, input.owner)?;
-    if handed_off {
-        return Err(StoreError::WrongOwner);
-    }
+    crate::validate_run_attempt_owner(transaction, input.run, input.attempt, input.owner)?;
     Ok(())
 }
 
@@ -189,13 +184,12 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
-    #[allow(clippy::too_many_lines)] // Keep scope, owner, change, and handoff behavior together.
+    #[allow(clippy::too_many_lines)] // Keep scope, owner, and change behavior together.
     fn run_bound_working_directory_change_checks_scope_and_current_owner() {
         let directory = TempDir::new().unwrap();
         let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
         let project = ProjectId::new();
         let seat = SeatId::new();
-        let successor_seat = SeatId::new();
         let task = hull_core::TaskId::new();
         let source_item = hull_core::QueueItemId::new();
         store
@@ -208,15 +202,6 @@ mod tests {
             .unwrap();
         store
             .create_seat(CommandId::new(), project, seat, "Worker", "worker")
-            .unwrap();
-        store
-            .create_seat(
-                CommandId::new(),
-                project,
-                successor_seat,
-                "Successor",
-                "successor",
-            )
             .unwrap();
         store
             .create_work(super::super::CreateWorkInput {
@@ -295,31 +280,6 @@ mod tests {
             store.set_seat_working_directory_for_run(wrong_owner_replay),
             Err(StoreError::WrongOwner)
         ));
-        store
-            .handoff(
-                CommandId::new(),
-                task,
-                source_item,
-                hull_core::QueueItemId::new(),
-                seat,
-                successor_seat,
-                seat,
-            )
-            .unwrap();
-        let late_change = SetSeatWorkingDirectoryForRunInput {
-            command_id: CommandId::new(),
-            expected_revision: changed.revision,
-            path: Some(ProjectRelativePath::new("apps/after-handoff").unwrap()),
-            ..input.clone()
-        };
-        assert!(matches!(
-            store.set_seat_working_directory_for_run(late_change),
-            Err(StoreError::WrongOwner)
-        ));
-        assert_eq!(
-            store.seat_working_directory(project, seat).unwrap(),
-            changed
-        );
 
         let event_json: String = store
             .with_connection(|connection| {

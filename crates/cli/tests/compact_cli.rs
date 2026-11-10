@@ -1,46 +1,9 @@
 //! The ordinary CLI `/compact` command stays on its normal compaction path.
 
 use super::*;
+use hull_runtime::testing::{ScriptedProvider, text_turn};
 
-struct CompactProvider(Arc<AtomicUsize>);
-
-impl Provider for CompactProvider {
-    fn count_input_tokens(
-        &self,
-        _: ProviderRequest,
-        cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<u32, ProviderError>> {
-        Box::pin(async move {
-            if cancellation.is_cancelled() {
-                Err(ProviderError::Cancelled)
-            } else {
-                Ok(1)
-            }
-        })
-    }
-
-    fn stream(
-        &self,
-        _: ProviderRequest,
-        cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        let calls = self.0.clone();
-        Box::pin(async move {
-            if cancellation.is_cancelled() {
-                return Err(ProviderError::Cancelled);
-            }
-            calls.fetch_add(1, Ordering::SeqCst);
-            Ok(Box::pin(stream::iter([
-                Ok(ProviderEvent::TextDelta(
-                    "Objective: retain the decision and next action.".into(),
-                )),
-                Ok(ProviderEvent::Completed),
-            ])) as ProviderStream)
-        })
-    }
-}
-
-fn compact_runtime(root: &Path, calls: &Arc<AtomicUsize>) -> Runtime {
+fn compact_runtime(root: &Path, provider: &Arc<ScriptedProvider>) -> Runtime {
     write_compact_route_config(root);
     Runtime::new(
         Store::open(root.join("hull.sqlite")).unwrap(),
@@ -49,7 +12,7 @@ fn compact_runtime(root: &Path, calls: &Arc<AtomicUsize>) -> Runtime {
         vec![ProviderRegistration {
             id: ProviderId::from("cli-test-provider"),
             name: "CLI compact test provider".into(),
-            adapter: Arc::new(CompactProvider(calls.clone())),
+            adapter: provider.clone(),
         }],
     )
     .unwrap()
@@ -93,10 +56,15 @@ async fn send(
 async fn cli_compact_runs_the_normal_compaction_command() {
     let directory = TempDir::new().unwrap();
     let data_dir = directory.path().join("hull-data");
-    let calls = Arc::new(AtomicUsize::new(0));
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![text_turn(
+            "Objective: retain the decision and next action.",
+        )])
+        .with_input_tokens(1),
+    );
     let project = ProjectId::new();
     let seat = SeatId::new();
-    let runtime = compact_runtime(&data_dir, &calls);
+    let runtime = compact_runtime(&data_dir, &provider);
     runtime
         .submit(RuntimeCommand::CreateProject {
             command_id: CommandId::new(),
@@ -126,7 +94,7 @@ async fn cli_compact_runs_the_normal_compaction_command() {
     )
     .await
     .unwrap();
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(provider.request_count(), 1);
 
     let compacted = send(
         &runtime,
@@ -140,7 +108,7 @@ async fn cli_compact_runs_the_normal_compaction_command() {
     .unwrap();
     assert!(compacted["compacted"].as_bool().unwrap());
     assert!(compacted["command_id"].as_str().is_some());
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(provider.request_count(), 2);
 
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
