@@ -1,54 +1,22 @@
-use std::{
-    collections::HashMap,
-    fs,
-    path::Path,
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
-};
+use std::{collections::HashMap, fs, path::Path, sync::Arc};
 
 use hull_core::{
-    AttemptId, AttemptRouteSnapshot, AttemptState, CommandId, ContentHash, MissedRunPolicy,
-    ProjectId, ProjectRelativePath, QueueItemId, Recurrence, RunContext, RunId, RunState, Scope,
-    SeatId, SourceRevision, TaskId, Timestamp, WakeId,
+    CommandId, ContentHash, MissedRunPolicy, ProjectId, ProjectRelativePath, Recurrence, Scope,
+    SeatId, SourceRevision, Timestamp, WakeId,
 };
 use hull_runtime::{
-    HostProviderRouteSettings, HostProviderRoutes, ProviderRegistration, Runtime, RuntimeCommand,
-    ShutdownMode, Store,
-};
-use hull_runtime::{
-    Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
-    ProviderStream, Route, RouteId,
+    HostProviderRouteSettings, HostProviderRoutes, Provider, ProviderId, ProviderRegistration,
+    Route, RouteId, Runtime, RuntimeCommand, ShutdownMode, Store,
+    testing::{ScriptedProvider, text_turn},
 };
 use tokio::time::Duration;
-use tokio_util::sync::CancellationToken;
-
-struct ForegroundCountingProvider(Arc<AtomicUsize>);
-
-impl Provider for ForegroundCountingProvider {
-    fn stream(
-        &self,
-        _request: ProviderRequest,
-        _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        self.0.fetch_add(1, Ordering::SeqCst);
-        Box::pin(async {
-            let events = futures_util::stream::iter([
-                Ok(ProviderEvent::TextDelta("hi".into())),
-                Ok(ProviderEvent::Completed),
-            ]);
-            Ok(Box::pin(events) as ProviderStream)
-        })
-    }
-}
 
 struct ForegroundFixture {
     runtime: Runtime,
     project: ProjectId,
     seat: SeatId,
     host_routes: HostProviderRoutes,
-    calls: Arc<AtomicUsize>,
+    provider: Arc<ScriptedProvider>,
 }
 
 async fn foreground_fixture(directory: &Path) -> ForegroundFixture {
@@ -60,8 +28,8 @@ async fn foreground_fixture(directory: &Path) -> ForegroundFixture {
         ProjectRelativePath::new("provider-routes.json").expect("valid route source path"),
         ContentHash::sha256(b"foreground test route"),
     );
-    let calls = Arc::new(AtomicUsize::new(0));
-    let adapter: Arc<dyn Provider> = Arc::new(ForegroundCountingProvider(calls.clone()));
+    let scripted = Arc::new(ScriptedProvider::new(vec![text_turn("hi")]));
+    let adapter: Arc<dyn Provider> = scripted.clone();
     let route = Route::new(
         route_id.clone(),
         provider_id.clone(),
@@ -126,7 +94,7 @@ async fn foreground_fixture(directory: &Path) -> ForegroundFixture {
         project,
         seat,
         host_routes,
-        calls,
+        provider: scripted,
     }
 }
 
@@ -206,7 +174,7 @@ async fn routine_wakes_idle_seat() {
     .await
     .expect("dispatch routine wake through foreground tick");
 
-    assert_eq!(fixture.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.provider.request_count(), 1);
     assert_eq!(
         fixture
             .runtime
@@ -271,7 +239,7 @@ async fn foreground_tick_dispatches_routine_that_becomes_due_after_an_empty_tick
         .expect("dispatch newly due routine through foreground tick")
     );
 
-    assert_eq!(fixture.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.provider.request_count(), 1);
     assert_eq!(
         fixture
             .runtime
@@ -291,108 +259,6 @@ async fn foreground_tick_dispatches_routine_that_becomes_due_after_an_empty_tick
         .expect("drain Runtime");
 }
 
-struct AbandonedForeground {
-    runtime: Runtime,
-    project: ProjectId,
-    run: RunId,
-    attempt: AttemptId,
-}
-
-async fn create_abandoned_foreground(directory: &Path) -> AbandonedForeground {
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let task = TaskId::new();
-    let run = RunId::new();
-    let attempt = AttemptId::new();
-    let runtime = Runtime::new(
-        Store::open(directory.join("hull.sqlite")).expect("open test Store"),
-        directory.join("artifacts"),
-        Vec::new(),
-        Vec::new(),
-    )
-    .expect("construct test Runtime without providers");
-
-    runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
-            project,
-            name: "Foreground recovery fixture".into(),
-            root: directory.to_path_buf(),
-        })
-        .await
-        .expect("create project");
-    runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
-            project,
-            seat,
-            name: "Worker".into(),
-            role: "worker".into(),
-        })
-        .await
-        .expect("create seat");
-    runtime
-        .submit(RuntimeCommand::CreateTask {
-            command_id: CommandId::new(),
-            project,
-            task,
-            title: "Recover abandoned foreground work".into(),
-            queue_item: QueueItemId::new(),
-            owner: seat,
-        })
-        .await
-        .expect("create task");
-
-    runtime
-        .shutdown(ShutdownMode::Drain)
-        .await
-        .expect("release the Store before seeding");
-    drop(runtime);
-    let store = Store::open(directory.join("hull.sqlite")).expect("reopen test Store");
-    seed_running_attempt(&store, project, seat, task, run, attempt);
-    let runtime = Runtime::new(store, directory.join("artifacts"), Vec::new(), Vec::new())
-        .expect("construct test Runtime without providers");
-
-    AbandonedForeground {
-        runtime,
-        project,
-        run,
-        attempt,
-    }
-}
-
-fn seed_running_attempt(
-    store: &Store,
-    project: ProjectId,
-    seat: SeatId,
-    task: TaskId,
-    run: RunId,
-    attempt: AttemptId,
-) {
-    let source_revision = SourceRevision::new(
-        ProjectRelativePath::new("route.toml").expect("valid route path"),
-        ContentHash::sha256(b"synthetic route"),
-    );
-    let context = RunContext::new(
-        run,
-        task,
-        Scope::new(project, None, None).expect("valid project scope"),
-        seat,
-        vec![source_revision.clone()],
-    );
-    let route = AttemptRouteSnapshot {
-        provider: "synthetic-provider".into(),
-        route: "synthetic-route".into(),
-        model: "not-dispatched".into(),
-        source_revision,
-        credential_ref: None,
-    };
-    store.begin_run(context).expect("seed run");
-    store
-        .start_attempt(run, attempt, route, None)
-        .expect("seed persisted running state without submitting Generate");
-}
-
 #[tokio::test]
 async fn foreground_shutdown_signal_stops_the_wait_loop() {
     let keep_running =
@@ -406,7 +272,7 @@ async fn foreground_shutdown_signal_stops_the_wait_loop() {
 }
 
 #[tokio::test]
-async fn foreground_route_load_failure_is_reported_before_startup_reconciliation() {
+async fn foreground_route_load_failure_is_reported_before_lifecycle_startup() {
     let directory = tempfile::tempdir().expect("temporary CLI data directory");
     fs::write(directory.path().join("provider-routes.json"), "{")
         .expect("write malformed route configuration");
@@ -432,53 +298,4 @@ async fn foreground_route_load_failure_is_reported_before_startup_reconciliation
         .shutdown(ShutdownMode::Drain)
         .await
         .expect("drain Runtime workers after startup failure");
-}
-
-#[tokio::test]
-async fn foreground_startup_interrupts_an_abandoned_attempt_without_provider_dispatch() {
-    let directory = tempfile::tempdir().expect("temporary CLI data directory");
-    let fixture = create_abandoned_foreground(directory.path()).await;
-    let project = fixture.project;
-    let run = fixture.run;
-    let attempt = fixture.attempt;
-    let runtime = fixture.runtime;
-    let foreground_runtime = runtime.clone();
-    let data_dir = directory.path().to_path_buf();
-    let mut foreground = tokio::spawn(async move {
-        crate::run_foreground(&foreground_runtime, project, &data_dir, None).await
-    });
-    let recovered =
-        tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                let snapshot = runtime
-                    .startup_snapshot(project, 100)
-                    .await
-                    .expect("read recovery snapshot");
-                if snapshot.runs.iter().any(|record| {
-                    record.context.run == run && record.state == RunState::Interrupted
-                }) {
-                    break snapshot;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("foreground startup should reconcile the abandoned run");
-
-    assert!(recovered.attempts.iter().any(|record| {
-        record.run == run && record.attempt == attempt && record.state == AttemptState::Interrupted
-    }));
-    assert_eq!(recovered.unsettled_effects, Vec::new());
-    assert!(
-        tokio::time::timeout(Duration::from_millis(10), &mut foreground)
-            .await
-            .is_err(),
-        "hull run should remain active after startup recovery"
-    );
-    foreground.abort();
-    let _ = foreground.await;
-    runtime
-        .shutdown(ShutdownMode::Drain)
-        .await
-        .expect("drain Runtime after stopping foreground task");
 }

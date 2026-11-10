@@ -135,13 +135,10 @@ CREATE TABLE queue_items(
     id TEXT PRIMARY KEY,
     task_id TEXT NOT NULL REFERENCES tasks(id),
     owner TEXT NOT NULL,
-    state TEXT NOT NULL CHECK(state IN ('pending','completed','cancelled','handed_off')),
-    predecessor TEXT REFERENCES queue_items(id) DEFERRABLE INITIALLY DEFERRED,
-    successor TEXT REFERENCES queue_items(id) DEFERRABLE INITIALLY DEFERRED,
+    state TEXT NOT NULL CHECK(state IN ('pending','completed','cancelled')),
     version INTEGER NOT NULL DEFAULT 1,
     blocked_reason TEXT,
-    blocked_event_cursor INTEGER REFERENCES events(cursor),
-    handoff_context_json TEXT
+    blocked_event_cursor INTEGER REFERENCES events(cursor)
 );
 CREATE TABLE away_interval_blockers(
     interval_id TEXT NOT NULL,

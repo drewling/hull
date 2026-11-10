@@ -1,9 +1,10 @@
 use hull_core::{
-    AttemptId, AttemptRouteSnapshot, AttemptState, CommandId, ContentHash, EffectId, ProjectId,
-    ProjectRelativePath, QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SourceRevision,
-    TaskId, ToolCallId,
+    AttemptId, AttemptRouteSnapshot, AttemptState, CommandId, ContentBlock, ContentHash, EffectId,
+    Message, MessageId, ProjectId, ProjectRelativePath, QueueItemId, Role, RunContext, RunId,
+    RunState, Scope, SeatId, SourceRevision, TaskId, ToolCall, ToolCallId, ToolOutcome, ToolResult,
 };
 use hull_store::{Store, StoreError};
+use serde_json::json;
 use tempfile::TempDir;
 
 fn setup(store: &Store) -> (ProjectId, RunId, SeatId, AttemptRouteSnapshot) {
@@ -56,7 +57,7 @@ fn setup(store: &Store) -> (ProjectId, RunId, SeatId, AttemptRouteSnapshot) {
 }
 
 #[test]
-fn interrupted_run_survives_reopen_and_can_restart() {
+fn restart_mid_tool_appends_interrupted_result_and_never_reruns_tool() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let store = Store::open(&database).unwrap();
@@ -65,50 +66,28 @@ fn interrupted_run_survives_reopen_and_can_restart() {
     store
         .start_attempt(run, attempt, route.clone(), None)
         .unwrap();
+    let finished_call = ToolCallId::new();
+    let interrupted_call = ToolCallId::new();
+    let calls = [finished_call, interrupted_call]
+        .map(|id| ContentBlock::ToolCall(ToolCall::new(id, "fixture_tool", json!({})).unwrap()));
     store
-        .transition_attempt(
-            CommandId::new(),
+        .append_transcript(
             run,
             attempt,
-            AttemptState::Interrupted,
-            owner,
+            Message::new(MessageId::new(), Role::Assistant, calls.to_vec()),
         )
         .unwrap();
+    let finished = ContentBlock::ToolResult(ToolResult::new(
+        finished_call,
+        None,
+        ToolOutcome::Success { content: vec![] },
+    ));
     store
-        .transition_run(CommandId::new(), run, RunState::Interrupted, owner)
-        .unwrap();
-    drop(store);
-    let store = Store::open(&database).unwrap();
-    assert!(
-        store
-            .startup_snapshot(project, 100)
-            .unwrap()
-            .runs
-            .iter()
-            .any(|r| r.context.run == run && r.state == RunState::Interrupted)
-    );
-    store
-        .start_attempt(run, AttemptId::new(), route, None)
-        .unwrap();
-    assert!(
-        store
-            .startup_snapshot(project, 100)
-            .unwrap()
-            .runs
-            .iter()
-            .any(|r| r.context.run == run && r.state == RunState::Running)
-    );
-}
-
-#[test]
-fn unsettled_effect_survives_reopen_and_blocks_retry() {
-    let directory = TempDir::new().unwrap();
-    let database = directory.path().join("hull.sqlite3");
-    let store = Store::open(&database).unwrap();
-    let (project, run, owner, route) = setup(&store);
-    let attempt = AttemptId::new();
-    store
-        .start_attempt(run, attempt, route.clone(), None)
+        .append_transcript(
+            run,
+            attempt,
+            Message::new(MessageId::new(), Role::Tool, vec![finished]),
+        )
         .unwrap();
     let effect = EffectId::new();
     store
@@ -117,38 +96,42 @@ fn unsettled_effect_survives_reopen_and_blocks_retry() {
             run,
             attempt,
             effect,
-            ToolCallId::new(),
+            interrupted_call,
             "fixture_tool",
             ContentHash::sha256(b"arguments"),
             owner,
         )
         .unwrap();
     store
-        .transition_attempt(
-            CommandId::new(),
-            run,
-            attempt,
-            AttemptState::Interrupted,
-            owner,
-        )
+        .mark_effect_dispatched(CommandId::new(), effect, owner)
         .unwrap();
+    drop(store);
+
+    let store = Store::open(&database).unwrap();
+    let retry = store
+        .generation_retry_snapshot(project, run, attempt)
+        .unwrap();
+    assert_eq!(retry.run.unwrap().state, RunState::Interrupted);
+    assert_eq!(
+        retry.requested_attempt.unwrap().state,
+        AttemptState::Interrupted
+    );
+    let transcript = store.transcripts_for_run(run).unwrap();
+    assert_eq!(transcript.len(), 3, "only the unmatched call gets a result");
+    assert_eq!(transcript[2].message.role(), Role::Tool);
+    let [ContentBlock::ToolResult(result)] = transcript[2].message.content() else {
+        panic!("the last message is the synthetic tool result");
+    };
+    assert_eq!(result.call_id(), interrupted_call);
     assert!(matches!(
-        store.start_attempt(run, AttemptId::new(), route, None),
+        result.outcome(),
+        ToolOutcome::Error { message, .. } if message.starts_with("Interrupted by app restart")
+    ));
+    assert!(matches!(
+        store.mark_effect_dispatched(CommandId::new(), effect, owner),
         Err(StoreError::InvalidTransition)
     ));
-    drop(store);
-    let store = Store::open(&database).unwrap();
-    let snapshot = store.startup_snapshot(project, 100).unwrap();
-    assert!(
-        snapshot
-            .runs
-            .iter()
-            .any(|r| r.context.run == run && r.state == RunState::Running)
-    );
-    assert!(
-        snapshot
-            .unsettled_effects
-            .iter()
-            .any(|e| e.effect == effect)
-    );
+    store
+        .start_attempt(run, AttemptId::new(), route, None)
+        .unwrap();
 }

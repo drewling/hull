@@ -258,7 +258,7 @@ pub(super) fn watch_contrast_preference(cx: &mut Context<AppShell>) -> Task<()> 
             if this
                 .update(cx, |shell, cx| {
                     shell.ui.increase_contrast = next;
-                    cx.notify();
+                    shell.apply_theme(cx);
                 })
                 .is_err()
             {

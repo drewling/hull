@@ -24,8 +24,7 @@ pub(super) fn create_decision_for_run(
     let project = store.with_connection(|connection| {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
         let project =
-            crate::validate_run_attempt_owner(&transaction, input.run, input.attempt, input.owner)?
-                .0;
+            crate::validate_run_attempt_owner(&transaction, input.run, input.attempt, input.owner)?;
         transaction.commit()?;
         Ok(project)
     })?;
@@ -58,7 +57,7 @@ fn validate_run_decision_authority(
     input: &CreateDecisionInput,
 ) -> Result<(), StoreError> {
     crate::execution::validate_run_project(transaction, run, project)?;
-    let run_project = crate::validate_run_attempt_owner(transaction, run, attempt, input.owner)?.0;
+    let run_project = crate::validate_run_attempt_owner(transaction, run, attempt, input.owner)?;
     let context = crate::load_run_context(transaction, run)?;
     let (run_task_text, source_item_text): (String, Option<String>) = transaction.query_row(
         "SELECT task_id,source_queue_item_id FROM runs WHERE id=?1",

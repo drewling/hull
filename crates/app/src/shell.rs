@@ -38,7 +38,7 @@ use crate::{
         PROJECT_HOME_ROW_HEIGHT, PROJECT_HOME_SECTION_GAP, PROJECT_LIST_ROW_HEIGHT,
         SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, SURFACE_RADIUS, TITLE_SIZE,
         TITLEBAR_CONTENT_LEADING_INSET, TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT,
-        TITLEBAR_TOP_PAD, TITLEBAR_WINDOWED_LEADING_INSET, Theme, spacing,
+        TITLEBAR_TOP_PAD, TITLEBAR_WINDOWED_LEADING_INSET, spacing,
     },
 };
 
@@ -218,7 +218,6 @@ pub struct AppShell {
     seat_view: Option<gpui::Entity<SeatViewEntity>>,
     seat_view_target: Option<SeatViewTarget>,
     seat_view_dto: Option<hull_core::SeatView>,
-    seat_view_theme_key: Option<(bool, bool)>,
     seat_view_epoch: u64,
     runtime_bootstrap_task: Option<Task<()>>,
     selection_epochs: ProjectSelectionEpoch,
@@ -338,8 +337,8 @@ impl AppShell {
                     vec![hull_runtime::ProjectListItem {
                         id: ProjectId::new(),
                         name: name.clone(),
-                        root: None,
-                        created_at: None,
+                        root: std::path::PathBuf::new(),
+                        created_at: hull_core::Timestamp::now(),
                         order: 0,
                         archived_at: None,
                     }]
@@ -352,7 +351,7 @@ impl AppShell {
         let project_items = Vec::new();
         let destination = initial_destination(&launch);
         let appearance_subscription =
-            cx.observe_window_appearance(window, |_this, _window, cx| cx.notify());
+            cx.observe_window_appearance(window, |shell, _window, cx| shell.apply_theme(cx));
         let activation_subscription = cx.observe_window_activation(window, |shell, window, cx| {
             if window.is_window_active() {
                 return;
@@ -467,7 +466,6 @@ impl AppShell {
             seat_view: None,
             seat_view_target: None,
             seat_view_dto: None,
-            seat_view_theme_key: None,
             seat_view_epoch: 0,
             runtime_bootstrap_task: None,
             selection_epochs: ProjectSelectionEpoch::default(),

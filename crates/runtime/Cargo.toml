@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 autotests = false
 
+[features]
+test-support = ["hull-providers/test-support"]
+
 [dependencies]
 hull-core = { path = "../core" }
 hull-store = { path = "../store" }
@@ -42,16 +45,13 @@ security-framework.workspace = true
 security-framework-sys.workspace = true
 
 [dev-dependencies]
+hull-runtime = { path = ".", features = ["test-support"] }
 rusqlite.workspace = true
 tracing-subscriber.workspace = true
 
 [[test]]
 name = "runtime_acceptance"
 path = "tests/runtime_acceptance.rs"
-
-[[test]]
-name = "interrupted_effect_recovery"
-path = "tests/interrupted_effect_recovery.rs"
 
 [[test]]
 name = "process_tool_acceptance"

@@ -16,9 +16,9 @@ impl DecisionsView {
         &self,
         id: DecisionId,
         index: usize,
-        theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
+        let theme = cx.hull_theme();
         let snapshot = self.state.rows.iter().find(|row| row.request.id == id)?;
         let request = &snapshot.request;
         let requester = seat_name(
@@ -35,7 +35,7 @@ impl DecisionsView {
         let answered = self.state.filter == DecisionInboxFilter::Answered;
         let age = crate::format::relative_age_since(request.created_at);
         let selected = self.state.selected == Some(id);
-        let mut row = HullRow::new(("decision", index), theme)
+        let mut row = HullRow::new(("decision", index))
             .selected(selected)
             .accessibility_label(request.question.clone())
             .tooltip(request.question.clone())
@@ -95,10 +95,9 @@ impl DecisionsView {
     pub(in crate::decisions_view) fn render_list(
         &self,
         window: &Window,
-        theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        let theme = *theme;
+        let theme = cx.hull_theme();
         let mut list = div()
             .w(px(INBOX_LIST_WIDTH))
             .min_w(px(INBOX_LIST_MIN_WIDTH))
@@ -107,7 +106,7 @@ impl DecisionsView {
             .flex_col()
             .border_r_1()
             .border_color(theme.border);
-        list = self.render_list_status(list, &theme, cx);
+        list = self.render_list_status(list, cx);
         if self.state.skeleton_visible(Instant::now()) {
             for _ in 0..3 {
                 list = list.child(
@@ -120,7 +119,7 @@ impl DecisionsView {
                 );
             }
         } else if self.state.status == InboxStatus::Loading {
-            list = list.child(loading_state("Loading questions…", &theme));
+            list = list.child(loading_state("Loading questions…", cx));
         } else if self.state.visible_rows().next().is_none()
             && self.state.status == InboxStatus::Ready
         {
@@ -135,7 +134,7 @@ impl DecisionsView {
                 IconName::Inbox,
                 self.state.empty_message(),
                 guidance,
-                &theme,
+                cx,
             )));
         } else {
             let mut entries = Vec::new();
@@ -161,7 +160,7 @@ impl DecisionsView {
                     continue;
                 }
                 let Some(id) = decision else { continue };
-                if let Some(row) = self.render_decision_row(id, index, &theme, cx) {
+                if let Some(row) = self.render_decision_row(id, index, cx) {
                     rows.push(row);
                 }
             }
@@ -199,12 +198,8 @@ impl DecisionsView {
         list
     }
 
-    fn render_list_status(
-        &self,
-        mut list: gpui::Div,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
+    fn render_list_status(&self, mut list: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = cx.hull_theme();
         let message = self.list_load_message();
         if let Some(message) = message {
             if self.state.status == InboxStatus::Failed && !self.state.rows.is_empty() {
@@ -222,7 +217,7 @@ impl DecisionsView {
                 message,
                 false,
                 cx.listener(|this, _, _, cx| this.reload(false, cx)),
-                theme,
+                cx,
             ));
             if let Some(error) = self.state.error.as_ref() {
                 list = list.child(

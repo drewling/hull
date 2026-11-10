@@ -1,5 +1,6 @@
 use super::*;
 use crate::components::{empty_state, error_state, loading_state};
+use crate::theme::ActiveHullTheme as _;
 use crate::theme::{
     CHAT_COLUMN_MAX_WIDTH, CONTROL_HEIGHT, ICON_SIZE, ICON_SIZE_SM, INBOX_REVIEW_LINK_KIND_WIDTH,
     STATUS_DOT_SIZE, SURFACE_RADIUS, spacing,
@@ -15,9 +16,9 @@ impl DecisionsView {
     pub(super) fn render_detail(
         &self,
         window: &Window,
-        theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
+        let theme = cx.hull_theme();
         let has_visible_rows = self.state.visible_rows().next().is_some();
         let no_decision_selected = self.state.selected().is_none() && self.state.selected.is_none();
         let detail_hint = if no_decision_selected
@@ -54,7 +55,7 @@ impl DecisionsView {
                 )
             });
         if let Some(snapshot) = self.state.selected().cloned() {
-            content = self.render_selected_detail(content, &snapshot, window, theme, cx);
+            content = self.render_selected_detail(content, &snapshot, window, cx);
         } else if self.state.selected.is_some()
             && self.state.direct_detail_id() == self.state.selected
             && self.direct_decision_loading == self.state.selected
@@ -62,11 +63,11 @@ impl DecisionsView {
             content = content.child(
                 div()
                     .id("inbox-direct-detail-loading")
-                    .child(loading_state("Loading decision…", theme)),
+                    .child(loading_state("Loading decision…", cx)),
             );
         }
-        content = self.render_detail_status(content, theme, cx);
-        content = content.child(self.render_loop_stop_retry(theme, cx));
+        content = self.render_detail_status(content, cx);
+        content = content.child(self.render_loop_stop_retry(cx));
         let body = div()
             .id("decision-detail-scroll")
             .min_h_0()
@@ -89,7 +90,7 @@ impl DecisionsView {
             .overflow_hidden()
             .child(body);
         if self.state.can_answer() {
-            detail.child(self.render_answer_footer(window, theme, cx))
+            detail.child(self.render_answer_footer(window, cx))
         } else {
             detail
         }
@@ -100,9 +101,9 @@ impl DecisionsView {
         mut content: gpui::Stateful<gpui::Div>,
         snapshot: &hull_core::DecisionSnapshot,
         window: &Window,
-        theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
+        let theme = cx.hull_theme();
         let request = &snapshot.request;
         let requester = seat_name(
             request.scope.project(),
@@ -167,7 +168,6 @@ impl DecisionsView {
                 &request.review_links,
                 request.scope.project(),
                 request.id,
-                theme,
                 cx,
             ));
         }
@@ -180,19 +180,15 @@ impl DecisionsView {
             );
         }
         if let Some(status) = &self.state.answer_status {
-            content = content.child(self.render_answer_status(status, theme, cx));
+            content = content.child(self.render_answer_status(status, cx));
         }
-        self.render_answers(content, snapshot, window, theme, cx)
+        self.render_answers(content, snapshot, window, cx)
     }
 }
 
 impl DecisionsView {
-    fn render_answer_status(
-        &self,
-        status: &str,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    fn render_answer_status(&self, status: &str, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.hull_theme();
         let row = div().w_full().flex().items_center().gap_2().child(
             div()
                 .flex_1()
@@ -234,15 +230,14 @@ impl DecisionsView {
         content: gpui::Stateful<gpui::Div>,
         snapshot: &hull_core::DecisionSnapshot,
         window: &Window,
-        theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let mut content = content;
         if self.state.can_answer() {
-            content = self.render_answer_entry(content, snapshot, window, theme, cx);
+            content = self.render_answer_entry(content, snapshot, window, cx);
         }
         if let Some(input) = self.confirmation.clone() {
-            content = self.render_confirmation(content, input, window, theme, cx);
+            content = self.render_confirmation(content, input, window, cx);
         }
         content
     }
@@ -252,11 +247,11 @@ impl DecisionsView {
         mut content: gpui::Stateful<gpui::Div>,
         snapshot: &hull_core::DecisionSnapshot,
         window: &Window,
-        theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
+        let theme = cx.hull_theme();
         let request = &snapshot.request;
-        content = self.render_answer_choices(content, request, window, theme, cx);
+        content = self.render_answer_choices(content, request, window, cx);
         if !answer_choices(request, &self.state.draft).is_empty() {
             content = content.child(
                 div()
@@ -293,9 +288,9 @@ impl DecisionsView {
         content: gpui::Stateful<gpui::Div>,
         request: &hull_core::DecisionRequest,
         window: &Window,
-        theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
+        let theme = cx.hull_theme();
         let choices = answer_choices(request, "");
         if choices.is_empty() {
             return content;
@@ -313,7 +308,7 @@ impl DecisionsView {
             .map(|(index, (_, _, label))| {
                 let checked = self.choice_selection == Some((decision_id, index));
                 let keyboard_focused = active && focus_index == index;
-                let mut row = HullRow::new(("answer-choice", index), theme)
+                let mut row = HullRow::new(("answer-choice", index))
                     .selected(checked)
                     .radio(checked)
                     .keyboard_focused(keyboard_focused)
@@ -418,12 +413,8 @@ impl DecisionsView {
         cx.notify();
     }
 
-    fn render_answer_footer(
-        &self,
-        window: &Window,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
+    fn render_answer_footer(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = cx.hull_theme();
         let choice_selected = self.selected_answer_choice().is_some();
         let can_answer = self.state.selected().is_some_and(|snapshot| {
             super::footer_can_answer(&snapshot.request, &self.state.draft, choice_selected)
@@ -481,7 +472,7 @@ impl DecisionsView {
                     .items_center()
                     .gap_2()
                     .when(self.state.can_answer(), |actions| {
-                        actions.child(self.render_answer_voice_controls(window, theme, cx))
+                        actions.child(self.render_answer_voice_controls(window, cx))
                     })
                     .child(
                         div()
@@ -522,7 +513,6 @@ impl DecisionsView {
         content: gpui::Stateful<gpui::Div>,
         input: AnswerDecisionInput,
         window: &Window,
-        theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         content.child(
@@ -548,7 +538,7 @@ impl DecisionsView {
                                 })),
                             &self.confirmation_cancel_focus,
                             window,
-                            theme,
+                            cx,
                         ))
                         .child(crate::theme::focus_ring(
                             Button::new("confirm-approval")
@@ -560,7 +550,7 @@ impl DecisionsView {
                                 })),
                             &self.confirmation_confirm_focus,
                             window,
-                            theme,
+                            cx,
                         )),
                 ),
         )
@@ -569,9 +559,9 @@ impl DecisionsView {
     fn render_detail_status(
         &self,
         mut content: gpui::Stateful<gpui::Div>,
-        theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
+        let theme = cx.hull_theme();
         for event in &self.history {
             content = content.child(
                 div()

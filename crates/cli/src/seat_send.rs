@@ -63,11 +63,6 @@ pub(super) async fn send(
         runtime.clear_transcript_context(project, seat_id).await?;
         return Ok(json!({ "seat": seat_id, "cleared": true }));
     }
-    if compact.is_some() {
-        runtime
-            .reconcile_startup(project, crate::STARTUP_LIMIT)
-            .await?;
-    }
     let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
     snapshot
         .seats

@@ -63,6 +63,9 @@ impl Store {
             "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;",
         )?;
         initialize_schema(&mut connection)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        crate::restart_interrupt::interrupt_unfinished(&transaction)?;
+        transaction.commit()?;
         Ok(Self {
             inner: Arc::new(StoreInner {
                 connection: Mutex::new(connection),

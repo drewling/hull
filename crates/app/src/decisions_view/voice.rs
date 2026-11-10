@@ -9,7 +9,6 @@ use crate::{
     composer_pill::Listener,
     keymap::{ActionId, KeymapState},
     runtime_data::RuntimeProjectData,
-    theme::Theme,
     voice_capture::{VoiceCapture, VoiceHost, VoiceState},
     voice_controls::{VoiceControlHandlers, VoiceControlState, render_voice_controls},
 };
@@ -53,7 +52,6 @@ impl DecisionsView {
     pub(super) fn render_answer_voice_controls(
         &self,
         window: &Window,
-        theme: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let can_record = self.state.can_answer() && self.editor_decision == self.state.selected;
@@ -97,7 +95,7 @@ impl DecisionsView {
                 focus_handles: None,
                 action_focus: Some(&self.voice_focus_handle),
                 stop_focus: Some(&self.voice_stop_focus_handle),
-                theme,
+                cx,
                 window: Some(window),
             })
             .unwrap_or_else(|| div().into_any_element()),
@@ -244,7 +242,7 @@ mod tests {
         use hull_runtime::{Runtime, RuntimeCommand, Store};
 
         test_cx.executor().allow_parking();
-        test_cx.update(gpui_kit::init);
+        test_cx.update(crate::theme::init_test_app);
         test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
 
         let root = tempfile::tempdir().expect("voice test data directory");

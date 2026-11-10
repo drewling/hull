@@ -1,3 +1,4 @@
+use crate::theme::ActiveHullTheme as _;
 use std::{
     cell::Cell,
     rc::Rc,
@@ -17,7 +18,7 @@ use crate::{
     composer_pill::{ComposerPillFocusHandles, Listener},
     theme::{
         COMPOSER_ACTION_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, HULL_SPINNER_INLINE_SIZE,
-        ICON_SIZE_SM, META_SIZE, Theme, spacing,
+        ICON_SIZE_SM, META_SIZE, spacing,
     },
 };
 
@@ -160,7 +161,7 @@ pub(crate) struct VoiceControlProps<'a> {
     pub focus_handles: Option<&'a ComposerPillFocusHandles>,
     pub action_focus: Option<&'a FocusHandle>,
     pub stop_focus: Option<&'a FocusHandle>,
-    pub theme: &'a Theme,
+    pub cx: &'a gpui::App,
     pub window: Option<&'a Window>,
 }
 
@@ -184,7 +185,7 @@ fn focusable(
     focus: Option<&FocusHandle>,
     handler: Option<Listener>,
     window: Option<&Window>,
-    theme: &Theme,
+    cx: &gpui::App,
 ) -> AnyElement {
     if let (Some(focus), Some(handler), Some(window)) = (focus, handler, window) {
         div()
@@ -195,7 +196,7 @@ fn focusable(
                     cx.stop_propagation();
                 }
             })
-            .child(crate::theme::focus_ring(button, focus, window, theme))
+            .child(crate::theme::focus_ring(button, focus, window, cx))
             .into_any_element()
     } else {
         button
@@ -269,7 +270,7 @@ fn dictate_button_presentation(
         button.child(
             div()
                 .text_size(px(META_SIZE))
-                .text_color(props.theme.text_muted)
+                .text_color(props.cx.hull_theme().text_muted)
                 .child(shortcut),
         )
     } else {
@@ -321,7 +322,7 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         new_work_dictate,
     )
     .border_1()
-    .border_color(props.theme.border)
+    .border_color(props.cx.hull_theme().border)
     .rounded(px(CONTROL_RADIUS))
     .tab_stop(spec.focus.is_none())
     .when(spec.suffix == "voice-record", |button| {
@@ -359,9 +360,9 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
     if new_work_stop {
         control = control
             .danger()
-            .bg(props.theme.status_error)
-            .border_color(props.theme.status_error)
-            .text_color(props.theme.bg);
+            .bg(props.cx.hull_theme().status_error)
+            .border_color(props.cx.hull_theme().status_error)
+            .text_color(props.cx.hull_theme().bg);
     }
     if let Some(focus) = spec.focus.as_ref() {
         control = control.track_focus(focus);
@@ -386,17 +387,18 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         spec.focus.as_ref(),
         key_handler,
         props.window,
-        props.theme,
+        props.cx,
     ))
 }
 
 fn status_element(
     status: String,
-    theme: &Theme,
     id_prefix: &str,
     announce: bool,
     simulated_preview: bool,
+    cx: &gpui::App,
 ) -> AnyElement {
+    let theme = cx.hull_theme();
     let id = if announce {
         format!("{id_prefix}.voice-status")
     } else {
@@ -428,14 +430,14 @@ fn status_element(
 
 pub(crate) fn status_line(
     status: String,
-    theme: &Theme,
     id_prefix: &str,
     announce: bool,
+    cx: &gpui::App,
 ) -> AnyElement {
     div()
         .w_full()
         .min_w_0()
-        .child(status_element(status, theme, id_prefix, announce, false))
+        .child(status_element(status, id_prefix, announce, false, cx))
         .into_any_element()
 }
 
@@ -468,7 +470,7 @@ fn render_discard(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
         props.focus_handles.map(|handles| &handles.voice_discard),
         handler,
         props.window,
-        props.theme,
+        props.cx,
     ))
 }
 
@@ -507,11 +509,11 @@ fn render_voice_controls_inner(props: &VoiceControlProps<'_>) -> Option<AnyEleme
             div()
                 .id(format!("{}.voice-transcribing-indicator", props.id_prefix))
                 .flex_shrink_0()
-                .text_color(props.theme.text_muted)
+                .text_color(props.cx.hull_theme().text_muted)
                 .child(crate::hull_spinner::hull_spinner(
                     HULL_SPINNER_INLINE_SIZE,
-                    props.theme,
                     true,
+                    props.cx,
                 ))
                 .into_any_element(),
         );
@@ -519,14 +521,14 @@ fn render_voice_controls_inner(props: &VoiceControlProps<'_>) -> Option<AnyEleme
     if let Some(status) = status.filter(|text| !text.is_empty()) {
         children.push(status_element(
             status,
-            props.theme,
             props.id_prefix,
             props.state != VoiceControlState::Recording,
             props.preview.is_simulated(),
+            props.cx,
         ));
     }
     if props.preview.is_simulated() && props.status_source == VoiceStatusSource::Fixture {
-        children.push(fixture::simulated_marker(props.theme, props.id_prefix));
+        children.push(fixture::simulated_marker(props.id_prefix, props.cx));
     }
     let controls = div()
         .id(format!("{}.voice-controls", props.id_prefix))
@@ -676,9 +678,9 @@ fn render_stop_control(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
                 "Stop and transcribe".into()
             },
             icon_color: Some(if new_work {
-                props.theme.bg
+                props.cx.hull_theme().bg
             } else {
-                props.theme.accent
+                props.cx.hull_theme().accent
             }),
             show_shortcut: false,
             primary: true,
@@ -702,12 +704,12 @@ fn render_recording_controls(
         .when(!props.new_work_recording_presentation, |indicator| {
             indicator
                 .border_1()
-                .border_color(props.theme.accent)
+                .border_color(props.cx.hull_theme().accent)
                 .rounded(px(CONTROL_RADIUS))
-                .text_color(props.theme.accent)
+                .text_color(props.cx.hull_theme().accent)
         })
         .when(props.new_work_recording_presentation, |indicator| {
-            indicator.text_color(props.theme.text_muted)
+            indicator.text_color(props.cx.hull_theme().text_muted)
         })
         .role(gpui::Role::Status)
         .aria_label("Recording")
@@ -717,10 +719,10 @@ fn render_recording_controls(
         .chain(status.filter(|text| !text.is_empty()).map(|text| {
             status_element(
                 text,
-                props.theme,
                 props.id_prefix,
                 false,
                 props.preview.is_simulated(),
+                props.cx,
             )
         }))
         .chain(render_stop_control(props))

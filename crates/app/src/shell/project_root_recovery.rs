@@ -1,5 +1,6 @@
 use super::*;
 use crate::project_home::ProjectRootRecoveryFeedback;
+use crate::theme::ActiveHullTheme as _;
 use gpui_component::Sizable;
 use std::path::Path;
 
@@ -94,24 +95,25 @@ impl AppShell {
 
 pub(super) fn project_root_recovery_notice(
     model: &ProjectHomeModel,
-    theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
+    cx: &gpui::App,
 ) -> Option<AnyElement> {
     model
         .root_recovery_issue
-        .and_then(|issue| project_root_recovery_issue_notice(model, issue, theme, shell))
+        .and_then(|issue| project_root_recovery_issue_notice(model, issue, shell, cx))
 }
 
 fn project_root_recovery_issue_notice(
     model: &ProjectHomeModel,
     issue: crate::runtime_data::ProjectRecoveryIssue,
-    theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
+    cx: &gpui::App,
 ) -> Option<AnyElement> {
+    let theme = cx.hull_theme();
     if issue == crate::runtime_data::ProjectRecoveryIssue::MissingRoot
         && model.root_recovery_path.is_none()
     {
-        return Some(project_root_missing_path_notice(theme));
+        return Some(project_root_missing_path_notice(cx));
     }
     let path = model.root_recovery_path.as_deref()?.display().to_string();
     let checking = model.root_recovery_feedback == ProjectRootRecoveryFeedback::Checking;
@@ -130,14 +132,15 @@ fn project_root_recovery_issue_notice(
                     .text_color(theme.status_waiting),
             )
             .child(project_root_recovery_details(
-                heading, helper, path, result, theme,
+                heading, helper, path, result, cx,
             ))
-            .child(project_root_recovery_retry_button(checking, theme, shell))
+            .child(project_root_recovery_retry_button(checking, shell, cx))
             .into_any_element(),
     )
 }
 
-fn project_root_missing_path_notice(theme: &Theme) -> AnyElement {
+fn project_root_missing_path_notice(cx: &gpui::App) -> AnyElement {
+    let theme = cx.hull_theme();
     div()
         .id("project-root-missing-path-notice")
         .debug_selector(|| "project-root-missing-path-notice".to_owned())
@@ -189,8 +192,7 @@ fn project_root_recovery_copy(
             "Project folder unavailable",
             "Make sure the folder is accessible, then try again.",
         )),
-        crate::runtime_data::ProjectRecoveryIssue::ContextUnavailable
-        | crate::runtime_data::ProjectRecoveryIssue::StartupRecoveryPaused => None,
+        crate::runtime_data::ProjectRecoveryIssue::ContextUnavailable => None,
     }
 }
 
@@ -213,8 +215,9 @@ fn project_root_recovery_details(
     helper: &'static str,
     path: String,
     result: Option<&'static str>,
-    theme: &Theme,
+    cx: &gpui::App,
 ) -> AnyElement {
+    let theme = cx.hull_theme();
     div()
         .id("project-root-recovery-details")
         .role(gpui::Role::Status)
@@ -261,8 +264,8 @@ fn project_root_recovery_details(
 
 fn project_root_recovery_retry_button(
     checking: bool,
-    theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
+    cx: &gpui::App,
 ) -> AnyElement {
     Button::new("retry-project-root-recovery")
         .debug_selector(|| "retry-project-root-recovery".to_owned())
@@ -272,7 +275,7 @@ fn project_root_recovery_retry_button(
         .tab_stop(true)
         .disabled(checking)
         .children(checking.then(|| {
-            crate::hull_spinner::hull_spinner(crate::theme::HULL_SPINNER_INLINE_SIZE, theme, true)
+            crate::hull_spinner::hull_spinner(crate::theme::HULL_SPINNER_INLINE_SIZE, true, cx)
         }))
         .on_click({
             let weak = shell.clone();

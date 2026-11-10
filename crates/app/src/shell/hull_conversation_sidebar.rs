@@ -1,14 +1,15 @@
 use super::*;
+use crate::theme::ActiveHullTheme as _;
 
 pub(super) fn row(
     window: &mut Window,
     cx: &mut Context<AppShell>,
     compact: bool,
-    theme: &Theme,
     active: bool,
     unread: bool,
     shell: &gpui::WeakEntity<AppShell>,
 ) -> AnyElement {
+    let theme = cx.hull_theme();
     let id = if compact {
         "rail-hull-conversation"
     } else {
@@ -25,7 +26,7 @@ pub(super) fn row(
     } else {
         "Hull conversation"
     };
-    let mut row = HullRow::new(id, theme)
+    let mut row = HullRow::new(id)
         .selected(active)
         .track_focus(&focus)
         .focusable()

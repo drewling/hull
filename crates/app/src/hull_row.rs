@@ -1,11 +1,10 @@
+use crate::theme::ActiveHullTheme as _;
 use gpui::{
     AnyElement, App, BoxShadow, ClickEvent, ElementId, FocusHandle, MouseMoveEvent, ParentElement,
     RenderOnce, SharedString, StyleRefinement, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::StyledExt;
 use gpui_component::tooltip::Tooltip;
-
-use crate::theme::Theme;
 
 type RowClickHandler = dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static;
 type RowMouseMoveHandler = dyn Fn(&MouseMoveEvent, &mut Window, &mut App) + 'static;
@@ -14,7 +13,6 @@ type RowMouseMoveHandler = dyn Fn(&MouseMoveEvent, &mut Window, &mut App) + 'sta
 #[derive(IntoElement)]
 pub(crate) struct HullRow {
     id: ElementId,
-    theme: Theme,
     selected: bool,
     radio_checked: Option<bool>,
     accessibility_label: Option<SharedString>,
@@ -30,10 +28,9 @@ pub(crate) struct HullRow {
 }
 
 impl HullRow {
-    pub(crate) fn new(id: impl Into<ElementId>, theme: &Theme) -> Self {
+    pub(crate) fn new(id: impl Into<ElementId>) -> Self {
         Self {
             id: id.into(),
-            theme: *theme,
             selected: false,
             radio_checked: None,
             accessibility_label: None,
@@ -119,8 +116,8 @@ impl Styled for HullRow {
 }
 
 impl RenderOnce for HullRow {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
-        let theme = self.theme;
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = cx.hull_theme();
         let mut row = theme.list_row(div().id(self.id).flex().items_start(), self.selected);
         if let Some(checked) = self.radio_checked {
             row = row
@@ -140,14 +137,14 @@ impl RenderOnce for HullRow {
             row = row.on_mouse_move(move |event, window, cx| on_mouse_move(event, window, cx));
         }
         if self.keyboard_focused {
-            row = row.shadow(vec![keyboard_focus_ring(&theme)]);
+            row = row.shadow(vec![keyboard_focus_ring(cx)]);
         }
         if self.focusable || self.focus_handle.is_some() {
             row = row.focusable().tab_stop(true);
             if let Some(focus_handle) = self.focus_handle {
                 row = row.track_focus(&focus_handle);
             }
-            row = row.focus_visible(|style| style.shadow(vec![keyboard_focus_ring(&theme)]));
+            row = row.focus_visible(|style| style.shadow(vec![keyboard_focus_ring(cx)]));
         }
         if let Some(label) = self.accessibility_label {
             row = row.aria_label(label);
@@ -163,7 +160,8 @@ impl RenderOnce for HullRow {
     }
 }
 
-pub(crate) fn keyboard_focus_ring(theme: &Theme) -> BoxShadow {
+pub(crate) fn keyboard_focus_ring(cx: &gpui::App) -> BoxShadow {
+    let theme = cx.hull_theme();
     BoxShadow::new(px(0.), px(0.), theme.focus.into())
         .spread_radius(px(1.))
         .inset()
@@ -189,12 +187,9 @@ mod tests {
         ) -> impl IntoElement {
             div()
                 .child(
-                    HullRow::new(
-                        "focusable-hull-row",
-                        &Theme::for_appearance(WindowAppearance::Light, false),
-                    )
-                    .track_focus(&self.row)
-                    .child("Sidebar row"),
+                    HullRow::new("focusable-hull-row")
+                        .track_focus(&self.row)
+                        .child("Sidebar row"),
                 )
                 .child(
                     div()
@@ -210,7 +205,7 @@ mod tests {
     fn hull_row_focus_handle_participates_in_deterministic_tab_cycle(
         test_cx: &mut gpui::TestAppContext,
     ) {
-        test_cx.update(gpui_kit::init);
+        test_cx.update(crate::theme::init_test_app);
         let focus_stops = Rc::new(RefCell::new(Vec::new()));
         let focus_stops_for_window = focus_stops.clone();
         let (_root, window) = test_cx.add_window_view(move |window, cx| {

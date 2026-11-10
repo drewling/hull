@@ -1,6 +1,7 @@
 //! The page frame: header, control bar, notices, the forget confirmation and
 //! the loading, failed and empty states around the belief and evidence lists.
 
+use crate::theme::ActiveHullTheme as _;
 use std::time::Duration;
 
 use gpui::{
@@ -20,15 +21,16 @@ use super::interaction::{
 };
 use crate::components::{empty_state_without_icon, error_state, loading_state, page_title};
 use crate::theme::{
-    BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, CONTROL_RADIUS, META_SIZE, SURFACE_RADIUS, Theme, spacing,
+    BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, CONTROL_RADIUS, META_SIZE, SURFACE_RADIUS, spacing,
 };
 
 pub(super) fn setting_row(
     label: String,
     description: impl IntoElement,
     control: impl IntoElement,
-    theme: &Theme,
+    cx: &gpui::App,
 ) -> impl IntoElement {
+    let theme = cx.hull_theme();
     h_flex()
         .w_full()
         .min_w_0()
@@ -63,16 +65,13 @@ impl Render for UserModelView {
         if let Some(focus) = self.pending_list_focus_restore.take() {
             schedule_list_focus_restore(focus, window, cx);
         }
-        let theme = Theme::for_appearance(
-            crate::theme::effective_appearance(window.appearance()),
-            false,
-        );
+        let theme = cx.hull_theme();
         let notice = self.notice.as_ref().map(|_| {
             div()
                 .flex()
                 .flex_col()
                 .gap(px(spacing::XS))
-                .child(self.render_notice(&theme))
+                .child(self.render_notice(cx))
                 .into_any_element()
         });
         let content = div()
@@ -83,11 +82,11 @@ impl Render for UserModelView {
             .flex()
             .flex_col()
             .gap(px(spacing::LG))
-            .child(Self::render_header(&theme))
-            .child(self.render_control_bar(&theme, window, cx))
+            .child(Self::render_header(cx))
+            .child(self.render_control_bar(window, cx))
             .children(notice)
-            .children(self.render_forget_confirmation(&theme, cx))
-            .children(self.render_body(&theme, window, cx));
+            .children(self.render_forget_confirmation(cx))
+            .children(self.render_body(window, cx));
         div()
             .id("learned-scroll-viewport")
             .debug_selector(|| "learned-scroll-viewport".to_owned())
@@ -120,7 +119,8 @@ impl Render for UserModelView {
 }
 
 impl UserModelView {
-    fn render_header(theme: &Theme) -> impl IntoElement {
+    fn render_header(cx: &gpui::App) -> impl IntoElement + use<> {
+        let theme = cx.hull_theme();
         div()
             .flex()
             .flex_col()
@@ -158,12 +158,8 @@ impl UserModelView {
         }
     }
 
-    fn render_control_bar(
-        &self,
-        theme: &Theme,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    fn render_control_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.hull_theme();
         div()
             .w_full()
             .flex()
@@ -172,7 +168,7 @@ impl UserModelView {
             .border_color(theme.border)
             .rounded(px(SURFACE_RADIUS))
             .overflow_hidden()
-            .child(self.render_scope_toggle(theme, window, cx))
+            .child(self.render_scope_toggle(window, cx))
             .when(self.loading && self.bundle.is_some(), |this| {
                 this.child(
                     div()
@@ -184,29 +180,25 @@ impl UserModelView {
                         .child("Loading…"),
                 )
             })
-            .children(self.render_switches(theme, window, cx))
+            .children(self.render_switches(window, cx))
             .when(self.should_render_update_row(), |this| {
-                this.child(self.render_update(theme, window, cx))
+                this.child(self.render_update(window, cx))
             })
     }
 
-    fn render_reload_error(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn render_reload_error(&self, cx: &mut Context<Self>) -> AnyElement {
         error_state(
             "user-model-reload-retry",
             "Couldn't load what Hull has learned.",
             self.loading,
             cx.listener(|view, _, _, cx| view.reload(cx)),
-            theme,
+            cx,
         )
         .into_any_element()
     }
 
-    fn render_scope_toggle(
-        &self,
-        theme: &Theme,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    fn render_scope_toggle(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.hull_theme();
         let project_scope = matches!(self.scope, ModelScope::Project(_));
         let scope_disabled = self.activity.is_busy();
         let project_weak = cx.entity().downgrade();
@@ -270,16 +262,12 @@ impl UserModelView {
                             });
                         }),
                 ),
-            theme,
+            cx,
         )
     }
 
-    fn render_switches(
-        &self,
-        theme: &Theme,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    fn render_switches(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let theme = cx.hull_theme();
         let snapshot = self.bundle.as_ref().map(|bundle| &bundle.snapshot);
         let status = model_controls_status(snapshot.is_some(), self.loading);
         let disabled =
@@ -330,7 +318,7 @@ impl UserModelView {
                             .child(state),
                     )
                 });
-            setting_row(label.to_owned(), description, control, theme).into_any_element()
+            setting_row(label.to_owned(), description, control, cx).into_any_element()
         };
         vec![
             switch(
@@ -352,7 +340,8 @@ impl UserModelView {
         ]
     }
 
-    fn render_update_summary(&self, theme: &Theme) -> impl IntoElement {
+    fn render_update_summary(&self, cx: &gpui::App) -> impl IntoElement + use<> {
+        let theme = cx.hull_theme();
         let summary = self.choice_summary();
         let new_choices = self.new_choice_count();
         div()
@@ -379,16 +368,12 @@ impl UserModelView {
             })
     }
 
-    fn render_update(
-        &self,
-        theme: &Theme,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    fn render_update(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.hull_theme();
         let update_reason = self.update_reason();
         let update_disabled = self.activity.is_busy() || update_reason.is_some();
         let weak = cx.entity().downgrade();
-        let detail = self.render_update_summary(theme);
+        let detail = self.render_update_summary(cx);
         let update_button = Button::new("user-model-update")
             .label(if self.activity == UserModelActivity::Updating {
                 "Updating…"
@@ -400,11 +385,7 @@ impl UserModelView {
             .tab_stop(false)
             .disabled(update_disabled)
             .children((self.activity == UserModelActivity::Updating).then(|| {
-                crate::hull_spinner::hull_spinner(
-                    crate::theme::HULL_SPINNER_INLINE_SIZE,
-                    theme,
-                    true,
-                )
+                crate::hull_spinner::hull_spinner(crate::theme::HULL_SPINNER_INLINE_SIZE, true, cx)
             }))
             .tooltip(update_reason.unwrap_or("Rebuild the project model from active sources."))
             .on_click(move |_, _, cx| {
@@ -457,13 +438,14 @@ impl UserModelView {
                     view.handle_update_key(event, window, cx);
                 }))
                 .child(update_control),
-            theme,
+            cx,
         )
     }
 
     /// Saved or failed notice, shown only while it has content. The saved
     /// notice fades out when it is replaced by the next interaction.
-    fn render_notice(&self, theme: &Theme) -> AnyElement {
+    fn render_notice(&self, cx: &gpui::App) -> AnyElement {
+        let theme = cx.hull_theme();
         let line = div()
             .id("user-model-notice")
             .role(gpui::Role::Status)
@@ -511,11 +493,8 @@ impl UserModelView {
             })
     }
 
-    fn render_forget_confirmation(
-        &self,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    fn render_forget_confirmation(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let theme = cx.hull_theme();
         let source = self.forgetting?;
         let cancel_weak = cx.entity().downgrade();
         let confirm_weak = cancel_weak.clone();
@@ -572,19 +551,14 @@ impl UserModelView {
     }
 
     /// Loading, failed with Retry, never learned, or the lists themselves.
-    fn render_body(
-        &self,
-        theme: &Theme,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    fn render_body(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(bundle) = self.bundle.as_ref() else {
             if self.failed {
-                return vec![self.render_reload_error(theme, cx)];
+                return vec![self.render_reload_error(cx)];
             }
             if self.loading {
                 return vec![
-                    loading_state("Loading what Hull has learned…", theme).into_any_element(),
+                    loading_state("Loading what Hull has learned…", cx).into_any_element(),
                 ];
             }
             return Vec::new();
@@ -592,14 +566,14 @@ impl UserModelView {
         let Some(revision) = bundle.snapshot.active_revision.as_ref() else {
             let mut body = Vec::with_capacity(2);
             if self.failed {
-                body.push(self.render_reload_error(theme, cx));
-                body.push(render_stale_bundle_notice(theme));
+                body.push(self.render_reload_error(cx));
+                body.push(render_stale_bundle_notice(cx));
             }
             body.push(
                 empty_state_without_icon(
                     "Nothing learned yet",
                     "Beliefs appear here as Hull learns how you decide.",
-                    theme,
+                    cx,
                 )
                 .into_any_element(),
             );
@@ -607,16 +581,17 @@ impl UserModelView {
         };
         let mut body = Vec::with_capacity(3 + bundle.evidence.episodes.len());
         if self.failed {
-            body.push(self.render_reload_error(theme, cx));
-            body.push(render_stale_bundle_notice(theme));
+            body.push(self.render_reload_error(cx));
+            body.push(render_stale_bundle_notice(cx));
         }
-        body.push(self.render_belief_list(bundle, revision, theme, window, cx));
-        body.extend(self.render_evidence_list(bundle, theme, cx));
+        body.push(self.render_belief_list(bundle, revision, window, cx));
+        body.extend(self.render_evidence_list(bundle, cx));
         body
     }
 }
 
-fn render_stale_bundle_notice(theme: &Theme) -> AnyElement {
+fn render_stale_bundle_notice(cx: &gpui::App) -> AnyElement {
+    let theme = cx.hull_theme();
     div()
         .text_size(px(META_SIZE))
         .text_color(theme.text_muted)

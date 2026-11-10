@@ -239,7 +239,6 @@ fn append_lead_work_events(
             task: work.task,
             item: work.first_obligation,
             owner: work.owner,
-            predecessor: None,
         },
     )?;
     append_event(

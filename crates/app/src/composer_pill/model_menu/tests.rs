@@ -1,7 +1,5 @@
 use super::super::*;
-use gpui::{
-    Context, Entity, EntityId, Render, TestAppContext, VisualTestContext, WindowAppearance, div,
-};
+use gpui::{Context, Entity, EntityId, Render, TestAppContext, VisualTestContext, div};
 
 fn explicit_target() -> SeatModelTarget {
     SeatModelTarget::Explicit(
@@ -25,7 +23,6 @@ struct ModelMenuHarness {
 
 impl Render for ModelMenuHarness {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = self.props.theme;
         let pill = ComposerPill::new(self.props.clone()).handlers(ComposerPillHandlers {
             model_menu_open: Some(Rc::new(cx.listener(|this, open: &bool, _, cx| {
                 this.props.model_menu_open = *open;
@@ -47,12 +44,12 @@ impl Render for ModelMenuHarness {
             }))),
             ..ComposerPillHandlers::default()
         });
-        let chip = pill.model_chip(window, &theme);
+        let chip = pill.model_chip(window, cx);
         div()
             .flex()
             .flex_col()
             .child(chip)
-            .children(pill.status_messages(window, &theme, cx.reduce_motion()))
+            .children(pill.status_messages(window, cx.reduce_motion(), cx))
     }
 }
 
@@ -119,7 +116,6 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
             editor_disabled: false,
             progress: None,
             sending: false,
-            theme: Theme::for_appearance(WindowAppearance::Light, false),
             schedule_focus: focus.clone(),
             routine_focus: focus.clone(),
             focus_handles: ComposerPillFocusHandles {
@@ -146,7 +142,7 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
 fn model_chip_loading_and_unavailable_states_preserve_sign_in_accessibility(
     cx: &mut TestAppContext,
 ) {
-    cx.update(gpui_kit::init);
+    cx.update(crate::theme::init_test_app);
     let (view, window) = cx.add_window_view(fixture);
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -458,7 +454,7 @@ fn assert_keyboard_target_survives_loading(
 fn model_menu_preserves_keyboard_target_across_refresh_and_falls_back_when_disabled(
     cx: &mut TestAppContext,
 ) {
-    cx.update(gpui_kit::init);
+    cx.update(crate::theme::init_test_app);
     let (view, window) = cx.add_window_view(fixture);
     window.update(|window, cx| {
         window.draw(cx).clear(cx);

@@ -1,27 +1,10 @@
 use super::*;
-
-struct HistoryProvider(Arc<Mutex<Vec<Vec<Message>>>>);
-
-impl Provider for HistoryProvider {
-    fn stream(
-        &self,
-        request: ProviderRequest,
-        _: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        self.0.lock().unwrap().push(request.messages().to_vec());
-        Box::pin(async {
-            Ok(Box::pin(stream::iter([
-                Ok(ProviderEvent::TextDelta("remembered answer".into())),
-                Ok(ProviderEvent::Completed),
-            ])) as ProviderStream)
-        })
-    }
-}
+use hull_runtime::testing::{ScriptedProvider, text_turn};
 
 #[tokio::test]
 async fn successive_queue_less_cli_sends_include_prior_chat_turns() {
     let directory = TempDir::new().unwrap();
-    let requests = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("remembered answer")]));
     let runtime = Runtime::new(
         Store::open(directory.path().join("hull.sqlite")).unwrap(),
         directory.path().join("artifacts"),
@@ -29,7 +12,7 @@ async fn successive_queue_less_cli_sends_include_prior_chat_turns() {
         vec![ProviderRegistration {
             id: ProviderId::from("cli-test-provider"),
             name: "CLI history test provider".into(),
-            adapter: Arc::new(HistoryProvider(requests.clone())),
+            adapter: provider.clone(),
         }],
     )
     .unwrap();
@@ -78,9 +61,8 @@ async fn successive_queue_less_cli_sends_include_prior_chat_turns() {
         .unwrap();
     }
 
-    let requests = requests.lock().unwrap();
-    assert_eq!(requests.len(), 2);
-    let second = &requests[1];
+    assert_eq!(provider.request_count(), 2);
+    let second = provider.requests(|requests| requests[1].messages.clone());
     let texts = second
         .iter()
         .flat_map(Message::content)

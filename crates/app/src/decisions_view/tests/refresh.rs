@@ -13,7 +13,7 @@ fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
     use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode, Store};
 
     cx.executor().allow_parking();
-    cx.update(gpui_kit::init);
+    cx.update(crate::theme::init_test_app);
     cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
 
     let root = tempfile::tempdir().expect("test data directory");
@@ -211,7 +211,7 @@ async fn direct_decisions_answer_only_while_waiting_and_refresh_after_answer(
     use std::time::{Duration, Instant};
 
     test_cx.executor().allow_parking();
-    test_cx.update(gpui_kit::init);
+    test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
 
     let root = tempfile::tempdir().expect("test data directory");

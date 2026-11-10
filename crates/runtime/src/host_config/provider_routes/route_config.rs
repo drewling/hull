@@ -29,8 +29,11 @@ impl RouteFile {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(HostProviderConfigError::Read(error)),
         };
-        let file: Self =
+        let mut file: Self =
             serde_json::from_slice(&contents).map_err(HostProviderConfigError::InvalidJson)?;
+        for route in &mut file.routes {
+            route.apply_preset()?;
+        }
         file.validate()?;
         Ok(Some((file, contents)))
     }
@@ -47,6 +50,7 @@ impl RouteFile {
                 || !valid_token(&route.provider_id)
                 || !valid_model_id(route.provider, &route.model)
                 || !valid_endpoint(&route.endpoint)
+                || !valid_key_env(route)
                 || !route_ids.insert(route.id.as_str())
                 || !provider_ids.insert(route.provider_id.as_str())
                 || route.max_output_tokens == Some(0)
@@ -58,7 +62,10 @@ impl RouteFile {
 
             let auth = route.auth.unwrap_or(RouteAuth::ApiKey);
             let endpoint_matches = match (route.provider, auth) {
-                (ProviderKind::Openai | ProviderKind::Anthropic, RouteAuth::ApiKey) => true,
+                (
+                    ProviderKind::Openai | ProviderKind::Anthropic | ProviderKind::ChatCompletions,
+                    RouteAuth::ApiKey,
+                ) => true,
                 (ProviderKind::Openrouter, RouteAuth::ApiKey) => {
                     is_openrouter_endpoint(&route.endpoint)
                 }
@@ -92,8 +99,13 @@ pub(super) struct RouteEntry {
     pub(super) id: String,
     pub(super) provider_id: String,
     pub(super) provider: ProviderKind,
+    #[serde(default)]
     pub(super) endpoint: String,
     pub(super) model: String,
+    /// A `chat_completions` route may name a preset that fills `endpoint` and `api_key_env`.
+    preset: Option<String>,
+    /// Environment variable holding a `chat_completions` route's key; none means no key.
+    pub(super) api_key_env: Option<String>,
     pub(super) auth: Option<RouteAuth>,
     pub(super) effort: Option<ProviderEffort>,
     pub(super) max_output_tokens: Option<u32>,
@@ -101,6 +113,37 @@ pub(super) struct RouteEntry {
     pub(super) connect_timeout_seconds: u64,
     #[serde(default = "default_stream_idle_timeout_seconds")]
     pub(super) stream_idle_timeout_seconds: Option<u64>,
+}
+
+impl RouteEntry {
+    fn apply_preset(&mut self) -> Result<(), HostProviderConfigError> {
+        let Some(name) = &self.preset else {
+            return Ok(());
+        };
+        let preset = hull_providers::adapters::PRESETS
+            .iter()
+            .find(|preset| preset.name == name)
+            .filter(|_| matches!(self.provider, ProviderKind::ChatCompletions))
+            .ok_or(HostProviderConfigError::Invalid)?;
+        if self.endpoint.is_empty() {
+            preset.base_url.clone_into(&mut self.endpoint);
+        }
+        if self.api_key_env.is_none() {
+            self.api_key_env = preset.key_env.map(str::to_owned);
+        }
+        Ok(())
+    }
+}
+
+fn valid_key_env(route: &RouteEntry) -> bool {
+    route.api_key_env.as_deref().is_none_or(|name| {
+        matches!(route.provider, ProviderKind::ChatCompletions)
+            && !name.is_empty()
+            && name.len() <= 128
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
+    })
 }
 
 fn default_connect_timeout_seconds() -> u64 {
@@ -158,6 +201,7 @@ pub(super) enum ProviderKind {
     Openai,
     Anthropic,
     Openrouter,
+    ChatCompletions,
 }
 
 pub(super) fn read_route_config(path: &Path) -> Result<Vec<u8>, std::io::Error> {
@@ -183,6 +227,14 @@ fn valid_token(value: &str) -> bool {
 }
 
 pub(super) fn valid_model_id(provider: ProviderKind, value: &str) -> bool {
+    if matches!(provider, ProviderKind::ChatCompletions) {
+        // Local and hosted servers name models freely, such as `llama3.2:latest`.
+        return !value.is_empty()
+            && value.len() <= 128
+            && value.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'/' | b':')
+            });
+    }
     if !matches!(provider, ProviderKind::Openrouter) {
         return valid_token(value);
     }

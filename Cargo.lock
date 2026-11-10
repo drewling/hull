@@ -3591,6 +3591,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
+ "tracing",
  "url",
  "uuid",
 ]
@@ -3610,6 +3611,7 @@ dependencies = [
  "hull-core",
  "hull-mcp",
  "hull-providers",
+ "hull-runtime",
  "hull-store",
  "hull-voice",
  "ignore",

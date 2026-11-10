@@ -4,7 +4,7 @@ use hull_store::{Store, StoreError};
 use tempfile::TempDir;
 
 #[test]
-fn unsettled_completion_effect_survives_rejected_cancellation_and_reopen() {
+fn unsettled_completion_effect_rejects_cancellation() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("cancel-after-outcome.sqlite3");
     let store = Store::open(&database).unwrap();
@@ -44,36 +44,6 @@ fn unsettled_completion_effect_survives_rejected_cancellation_and_reopen() {
         store.cancel_run_attempt(CommandId::new(), run, attempt, owner),
         Err(StoreError::InvalidTransition)
     ));
-    drop(store);
-
-    let reopened = Store::open(database).unwrap();
-    let recovery = reopened.startup_snapshot(project, 100).unwrap();
-    assert_eq!(recovery.unsettled_effects.len(), 1);
-    assert_eq!(recovery.unsettled_effects[0].effect, effect);
-    assert_eq!(
-        recovery.unsettled_effects[0].state,
-        hull_store::EffectState::Unknown
-    );
-    reopened
-        .settle_effect(
-            CommandId::new(),
-            effect,
-            hull_core::ToolOutcome::Success { content: vec![] },
-            owner,
-        )
-        .unwrap();
-    reopened
-        .cancel_run_attempt(CommandId::new(), run, attempt, owner)
-        .unwrap();
-    assert_eq!(
-        reopened
-            .work_snapshot(project, task, 10)
-            .unwrap()
-            .completion
-            .unwrap()
-            .result,
-        "Work completed"
-    );
 }
 
 #[test]

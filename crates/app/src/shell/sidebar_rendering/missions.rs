@@ -1,13 +1,13 @@
-#[allow(clippy::wildcard_imports)]
 use super::super::*;
 use super::{sidebar_tree_group_heading, sidebar_tree_status};
+#[allow(clippy::wildcard_imports)]
+use crate::theme::ActiveHullTheme as _;
 use gpui_component::Selectable;
 
 pub(super) fn mission_sidebar_section(
     window: &mut Window,
     cx: &mut Context<AppShell>,
     home: &crate::project_home::ProjectHomeModel,
-    theme: &Theme,
     selection: &SidebarSelection,
     shell: &gpui::WeakEntity<AppShell>,
 ) -> impl IntoElement {
@@ -16,13 +16,13 @@ pub(super) fn mission_sidebar_section(
     let mut section = div().w_full().flex().flex_col();
     match &home.mission_tree {
         ProjectHomeSection::Loading => {
-            section = section.child(sidebar_tree_status("Loading missions…", theme));
+            section = section.child(sidebar_tree_status("Loading missions…", cx));
         }
         ProjectHomeSection::Failed(_) => {
-            section = section.child(sidebar_tree_status("Missions unavailable", theme));
+            section = section.child(sidebar_tree_status("Missions unavailable", cx));
         }
         ProjectHomeSection::Ready(snapshot) if !snapshot.missions.is_empty() => {
-            section = section.child(sidebar_tree_group_heading("Missions", theme));
+            section = section.child(sidebar_tree_group_heading("Missions", cx));
             for mission in &snapshot.missions {
                 let mission_element_id = format!("sidebar-mission-focus-{}", mission.id);
                 let mission_focus = window
@@ -52,8 +52,8 @@ pub(super) fn mission_sidebar_section(
                     mission_selected,
                     &mission_focus,
                     first_slice_focus,
-                    theme,
                     shell,
+                    cx,
                 ));
                 for slice in &mission.slices {
                     let slice_focus = window
@@ -78,8 +78,8 @@ pub(super) fn mission_sidebar_section(
                         slice_selected,
                         &slice_focus,
                         mission_focus.clone(),
-                        theme,
                         shell,
+                        cx,
                     ));
                 }
             }
@@ -98,9 +98,10 @@ fn mission_sidebar_row(
     selected: bool,
     focus: &gpui::FocusHandle,
     first_slice_focus: Option<gpui::FocusHandle>,
-    theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
-) -> impl IntoElement {
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     let scope = hull_core::Scope::new(project, Some(mission), None).ok();
     let weak = shell.clone();
     let weak_keyboard = shell.clone();
@@ -164,9 +165,10 @@ fn slice_sidebar_row(
     selected: bool,
     focus: &gpui::FocusHandle,
     parent_focus: gpui::FocusHandle,
-    theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
-) -> impl IntoElement {
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     let scope = hull_core::Scope::new(project, Some(mission), Some(slice)).ok();
     let weak = shell.clone();
     let weak_keyboard = shell.clone();
