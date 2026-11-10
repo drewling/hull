@@ -262,18 +262,16 @@ impl Runtime {
                     crate::McpSession::connect_stdio(
                         key,
                         server,
+                        crate::login_environment::login_environment().to_vec(),
                         tokio_util::sync::CancellationToken::new(),
                     )
                     .await
                 }
-                crate::McpTransportConfig::StreamableHttp {
-                    endpoint,
-                    bearer_token,
-                } => {
+                crate::McpTransportConfig::StreamableHttp { endpoint, headers } => {
                     crate::McpSession::connect_http(
                         key,
                         endpoint,
-                        bearer_token,
+                        headers,
                         tokio_util::sync::CancellationToken::new(),
                     )
                     .await

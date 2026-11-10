@@ -46,7 +46,11 @@ impl Runtime {
                         fixed_args: vec!["-c".into(), command.to_owned()].into(),
                         stdin_data: None,
                         timeout: project_shell_timeout_seconds(arguments),
-                        environment: project_shell_environment(std::env::vars_os()),
+                        environment: project_shell_environment(
+                            crate::login_environment::login_environment()
+                                .iter()
+                                .cloned(),
+                        ),
                         max_input_bytes: 0,
                         max_output_bytes: 64 * 1024,
                         capture_error_output: false,
@@ -106,7 +110,11 @@ impl Runtime {
                                         fixed_args: vec!["-c".into(), command].into(),
                                         stdin_data: None,
                                         timeout,
-                                        environment: project_shell_environment(std::env::vars_os()),
+                                        environment: project_shell_environment(
+                                            crate::login_environment::login_environment()
+                                                .iter()
+                                                .cloned(),
+                                        ),
                                         max_input_bytes: 0,
                                         max_output_bytes: 64 * 1024,
                                         capture_error_output: false,

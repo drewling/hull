@@ -162,12 +162,6 @@ Do these first. Most are small, and several stop real damage now.
 - How: move the fixtures to `crates/runtime/tests/fixtures/{web,skills}` and point the app test at them through `CARGO_MANIFEST_DIR`. Narrow the filter to `*.md|docs/*`. Add `&& steps.scope.outputs.docs_only != 'true'` to the tests step, and set CARGO_TARGET_DIR in the job-level `env:`.
 - Depends on: none. This blocks every deletion of `missions/`.
 
-**P0-08 MCP and shell tools must see the user's real PATH**, blocker, fix, S
-- Merges: MCP-01, HE-M2.
-- Evidence: `crates/mcp/src/lib.rs:331` calls `.env_clear()`, and `project_mcp_config.rs:127-136` passes only the configured `env`, so npx and uvx are not found. Shell, background process and hook execution use `project_shell_environment(std::env::vars_os())` (`project_shell.rs:287-312`). That only appends `/usr/bin:/bin:/usr/sbin:/sbin`, so a Hull.app launched from Finder has no `/opt/homebrew/bin`, volta or `~/.cargo/bin`. There is no login-shell capture anywhere.
-- How: at startup, run `$SHELL -l -i -c 'env -0'` once with a 5s timeout, cache the result in a OnceLock, and fall back to `vars_os()`. `project_shell_environment` reads from that cache. `parse_stdio_server` overlays the configured env on top, and McpSession keeps `env_clear`. Add one test that launches a server by bare name through a non-standard PATH directory. About 50 LOC. Reference: `zed/crates/util/src/util.rs:393`.
-- Depends on: none.
-
 **P0-09 Owner approval bundle for new gates**, medium, rule, S
 - Merges: TC-M2.
 - Evidence: AGENTS.md:75 says "Adding a gate needs Tayo's say-so". P0-10, P0-11, P0-12, P0-13, P0-16 and P0-18 each add a gate.
@@ -314,12 +308,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: APP-24, UX-M4, CORE-07.
 - Evidence: ShortcutsView is the whole Settings screen (`shortcuts_view.rs:431`, 1,986 LOC with provider_profiles), and it exports `reveal_file_in_file_manager`, which the Inbox uses (`review_links.rs:410`). `src/sidebar.rs` holds 10 constants. `project_home_age.rs`, `fixture_appearance` and `work_start_error.rs` are one-line wrappers. The `hull_` prefixes are redundant. `core/formatting.rs` is used only by `app routines_view`.
 - How: rename to `settings_view/sections/{providers,shortcuts}.rs`. Move reveal to `platform.rs`, `formatting.rs` to `app/format.rs`, and the sidebar constants to `theme.rs`. Inline the wrappers and add a one-line crate doc for core ("no IO, UI, device or provider code").
-- Depends on: none.
-
-**P1-11 MCP build script that only probes python3**, low, delete, S
-- Merges: MCP-06.
-- Evidence: `crates/mcp/build.rs` spawns `python3 --version` on every build only to set `cfg(has_python3)` for `tests/protocol.rs:100`.
-- How: check for python3 at test start, or use an rmcp in-process server as a dev-dependency, and delete build.rs.
 - Depends on: none.
 
 ### Phase 2: rewrite and collapse
@@ -720,11 +708,10 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 ### Phase 4: release hardening
 
-**P4-01 A tolerant `.mcp.json`**, high, fix, S
-- Merges: HE-M1.
-- Evidence: `deny_unknown_fields` on file and server (`project_mcp_config.rs:24,31`). One bad server fails the whole file (`:61-67`). Only stdio and http are accepted (`:82-96`). Exactly one `Authorization: Bearer` header is allowed (`:186-200`).
-- How: warn on unknown keys. Return a Result per server and show each failure in the UI while the rest load. Allow arbitrary headers, keeping their values out of Debug output. Give "sse" a clear per-server error.
-- Depends on: P0-08.
+**P4-01 Show each skipped `.mcp.json` server in the UI**, medium, fix, S
+- Evidence: the loader skips a bad server and logs its name and reason with `tracing::warn`, but nothing in the app shows it. The only MCP status the app has is the single open-time error in `runtime_host.rs`.
+- How: carry the per-server failures from `load_project_mcp_servers` to the project status surface and list them there. A server that parses but fails to connect still fails the whole open (`RuntimeError::McpSetup`); make that per-server too.
+- Depends on: none.
 
 **P4-02 Default web search must not impersonate a browser**, medium, fix, S
 - Merges: RT-M03.
@@ -805,7 +792,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - [ ] A downloaded zip opens without a Gatekeeper override.
 - [ ] First run leads to: connect a provider, open a folder, land in Hull chat with the project lead staffed (P3-01, P3-02).
 - [ ] The README quick start works for someone outside the team, and `usage.md` is a task guide (P0-21).
-- [ ] A Finder-launched app finds `cargo`, `node`, `npx`, `uv` and `gh` for shell, hooks and MCP (P0-08). A typical Claude Code `.mcp.json` loads, and a bad entry fails alone (P4-01).
+- [ ] A bad `.mcp.json` entry is shown in the UI while the rest load (P4-01).
 
 **Data safety and restart**
 - [ ] Schema identity uses `application_id`. A reopen at CURRENT-1 resets cleanly (P0-01).

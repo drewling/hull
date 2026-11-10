@@ -118,17 +118,19 @@ impl Runtime {
             }
             let connected = match registration.transport {
                 McpTransportConfig::Stdio(server) => {
-                    McpSession::connect_stdio(registration.key, server, CancellationToken::new())
-                        .await
+                    McpSession::connect_stdio(
+                        registration.key,
+                        server,
+                        crate::login_environment::login_environment().to_vec(),
+                        CancellationToken::new(),
+                    )
+                    .await
                 }
-                McpTransportConfig::StreamableHttp {
-                    endpoint,
-                    bearer_token,
-                } => {
+                McpTransportConfig::StreamableHttp { endpoint, headers } => {
                     McpSession::connect_http(
                         registration.key,
                         endpoint,
-                        bearer_token,
+                        headers,
                         CancellationToken::new(),
                     )
                     .await

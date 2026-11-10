@@ -15,6 +15,7 @@ use std::{
     time::Duration,
 };
 
+use http::{HeaderName, HeaderValue};
 use hull_core::{
     ContentBlock, ContentHash, EffectId, McpCall, ProjectId, ToolOutcome, ToolResult, ToolSchema,
 };
@@ -184,6 +185,58 @@ fn os_bytes(value: &OsStr) -> Vec<u8> {
     value.encode_wide().flat_map(u16::to_le_bytes).collect()
 }
 
+/// Request headers for a Streamable HTTP server. Values are never formatted.
+///
+/// `Authorization: Bearer <token>` is sent through the transport's auth slot and
+/// every other header is sent as given.
+#[derive(Default)]
+pub struct HttpHeaders {
+    bearer_token: Option<String>,
+    custom: HashMap<HeaderName, HeaderValue>,
+}
+
+impl HttpHeaders {
+    /// Validate and collect headers.
+    ///
+    /// # Errors
+    /// Returns [`McpError::Connection`] when a name or value is not valid HTTP,
+    /// `Authorization` is not a bearer token, or a header is reserved by the
+    /// MCP transport.
+    pub fn new(headers: impl IntoIterator<Item = (String, String)>) -> Result<Self, McpError> {
+        let invalid = || McpError::Connection("MCP HTTP header is invalid".into());
+        let mut parsed = Self::default();
+        for (name, value) in headers {
+            if name.eq_ignore_ascii_case("authorization") {
+                let token = value.strip_prefix("Bearer ").ok_or_else(invalid)?;
+                if token.trim().is_empty() || token.contains(['\r', '\n']) {
+                    return Err(invalid());
+                }
+                parsed.bearer_token = Some(token.to_owned());
+                continue;
+            }
+            let name = HeaderName::from_bytes(name.as_bytes()).map_err(|_| invalid())?;
+            if RESERVED_HEADERS.contains(&name.as_str()) {
+                return Err(McpError::Connection(
+                    "MCP HTTP header is reserved by the transport".into(),
+                ));
+            }
+            let mut value = HeaderValue::from_str(&value).map_err(|_| invalid())?;
+            value.set_sensitive(true);
+            parsed.custom.insert(name, value);
+        }
+        Ok(parsed)
+    }
+}
+
+impl fmt::Debug for HttpHeaders {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("HttpHeaders([REDACTED])")
+    }
+}
+
+/// Headers the MCP transport owns.
+const RESERVED_HEADERS: [&str; 3] = ["accept", "mcp-session-id", "last-event-id"];
+
 /// A child MCP server process configuration. Its environment values are not
 /// included in diagnostics and should contain only explicitly scoped values.
 pub struct StdioServer {
@@ -309,13 +362,15 @@ pub type EffectBroker = dyn Fn(
     + Sync;
 
 impl McpSession {
-    /// Launch and initialize a real MCP child process over stdio.
+    /// Launch and initialize a real MCP child process over stdio. The child
+    /// starts from `inherited_environment` with the server's own environment on top.
     ///
     /// # Errors
     /// Returns an error if the child process cannot be started or initialized.
     pub async fn connect_stdio(
         key: SessionKey,
         server: StdioServer,
+        inherited_environment: Vec<(OsString, OsString)>,
         cancellation: CancellationToken,
     ) -> Result<Self, McpError> {
         if key.endpoint != TransportIdentity::stdio(&server) {
@@ -326,6 +381,7 @@ impl McpSession {
             .env_clear()
             .args(server.arguments)
             .current_dir(server.working_directory)
+            .envs(inherited_environment)
             .envs(server.environment);
         let transport = TokioChildProcess::new(command).map_err(|source| {
             McpError::caused(
@@ -336,7 +392,7 @@ impl McpSession {
         Self::from_transport(key, transport, cancellation).await
     }
 
-    /// Connect to a Streamable HTTP MCP endpoint. `bearer_token` is kept out
+    /// Connect to a Streamable HTTP MCP endpoint. `headers` are kept out
     /// of the session key and diagnostics. RMCP's expired-session POST replay
     /// is disabled because tool execution can have external side effects.
     ///
@@ -345,7 +401,7 @@ impl McpSession {
     pub async fn connect_http(
         key: SessionKey,
         endpoint: impl Into<Arc<str>>,
-        bearer_token: Option<String>,
+        headers: HttpHeaders,
         cancellation: CancellationToken,
     ) -> Result<Self, McpError> {
         let endpoint = endpoint.into();
@@ -359,7 +415,8 @@ impl McpSession {
         config.reinit_on_expired_session = false;
         config.max_concurrent_requests = 1;
         config.allow_stateless = false;
-        config.auth_header = bearer_token;
+        config.auth_header = headers.bearer_token;
+        config.custom_headers = headers.custom;
         let transport = StreamableHttpClientTransport::from_config(config);
         Self::from_transport(key, transport, cancellation).await
     }

@@ -3494,6 +3494,7 @@ name = "hull-mcp"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "http",
  "hull-core",
  "rmcp",
  "serde_json",

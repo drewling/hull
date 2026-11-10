@@ -448,7 +448,7 @@ async fn public_runtime_round_trips_tools_over_real_stdio_and_streamable_http() 
         http_project,
         &project_root,
         endpoint,
-        None,
+        hull_mcp::HttpHeaders::default(),
         auth_hash(b"qa credential ref http"),
         auth_hash(b"qa credential revision http"),
         auth_hash(b"qa auth context http"),
