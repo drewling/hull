@@ -24,7 +24,6 @@ struct InitializedRuntime {
     runtime: Runtime,
     route_settings: HostProviderRouteSettings,
     selected_project: Option<(ProjectId, String)>,
-    legacy_rootless_project: Option<(ProjectId, PathBuf)>,
     data_reset: Option<String>,
 }
 
@@ -53,13 +52,6 @@ impl RuntimeHost {
     }
 
     pub(super) fn start_at(root: PathBuf) -> Result<Self, String> {
-        Self::start_at_with_legacy_fallback(root, legacy_rootless_fallback_root())
-    }
-
-    fn start_at_with_legacy_fallback(
-        root: PathBuf,
-        legacy_fallback_root: Option<PathBuf>,
-    ) -> Result<Self, String> {
         let host_root = root.clone();
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let (stop_tx, stop_rx) = oneshot::channel();
@@ -80,9 +72,8 @@ impl RuntimeHost {
                     runtime,
                     route_settings,
                     selected_project,
-                    legacy_rootless_project,
                     data_reset,
-                } = match initialize_runtime(&tokio, &root, legacy_fallback_root.as_deref()) {
+                } = match initialize_runtime(&tokio, &root) {
                     Ok(initialized) => initialized,
                     Err(error) => {
                         let _ = ready_tx.send(Err(error));
@@ -94,7 +85,6 @@ impl RuntimeHost {
                 let project_contexts = Arc::new(ProjectRuntimeContexts::new(
                     root.clone(),
                     None,
-                    legacy_rootless_project,
                     runtime.clone(),
                     wake_routes,
                 ));
@@ -218,10 +208,6 @@ impl Drop for RuntimeHost {
     }
 }
 
-fn legacy_rootless_fallback_root() -> Option<PathBuf> {
-    std::env::current_dir().ok()
-}
-
 fn host_runtime_startup_error(
     error: &hull_runtime::OpenHostRuntimeError,
 ) -> (&'static str, &'static str) {
@@ -270,7 +256,6 @@ fn host_runtime_startup_error(
 fn initialize_runtime(
     tokio: &tokio::runtime::Runtime,
     root: &Path,
-    legacy_fallback_root: Option<&Path>,
 ) -> Result<InitializedRuntime, String> {
     fs::create_dir_all(root).map_err(|_| "App data directory is unavailable".to_owned())?;
     let opened = tokio
@@ -282,18 +267,11 @@ fn initialize_runtime(
         })?;
     let runtime = opened.runtime;
     let route_settings = opened.route_settings;
-    let mut legacy_rootless_project = None;
     let selected_project = load_saved_project_id(root).and_then(|project| {
         tokio
             .block_on(runtime.project_roster(project, 1))
             .ok()
-            .map(|roster| {
-                if roster.project.root.is_none() {
-                    legacy_rootless_project =
-                        legacy_fallback_root.map(|fallback| (project, fallback.to_path_buf()));
-                }
-                (project, roster.project.name)
-            })
+            .map(|roster| (project, roster.project.name))
     });
     tokio
         .block_on(async { runtime.start_routine_scheduler() })
@@ -302,7 +280,6 @@ fn initialize_runtime(
         runtime,
         route_settings,
         selected_project,
-        legacy_rootless_project,
         data_reset: opened.data_reset,
     })
 }
@@ -370,9 +347,9 @@ fn load_saved_project_id(root: &Path) -> Option<ProjectId> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{CommandId, ProjectSelection};
+
     use super::*;
-    use hull_runtime::{RuntimeCommand, ShutdownMode, StoreError};
+    use hull_runtime::{OpenHostRuntimeError, StoreError};
 
     #[test]
     fn second_hull_start_shows_focus_hint_and_other_store_errors_stay_safe() {
@@ -390,7 +367,7 @@ mod tests {
         );
         drop(existing_store);
 
-        let sqlite_error = hull_runtime::OpenHostRuntimeError::Store(StoreError::SqliteTooOld {
+        let sqlite_error = OpenHostRuntimeError::Store(StoreError::SqliteTooOld {
             found: "private-version-detail".to_owned(),
         });
         let (category, message) = host_runtime_startup_error(&sqlite_error);
@@ -398,7 +375,7 @@ mod tests {
         assert!(message.contains("Update Hull"));
         assert!(!message.contains("private-version-detail"));
 
-        let unknown_store_error = hull_runtime::OpenHostRuntimeError::Store(StoreError::Io(
+        let unknown_store_error = OpenHostRuntimeError::Store(StoreError::Io(
             std::io::Error::other("/private/data/path"),
         ));
         let (category, message) = host_runtime_startup_error(&unknown_store_error);
@@ -431,7 +408,12 @@ mod tests {
 
         let store = hull_runtime::Store::open(data_dir.join("hull.sqlite")).unwrap();
         store
-            .create_project(CommandId::new(), project, "Restart recovery project")
+            .create_project(
+                CommandId::new(),
+                project,
+                "Restart recovery project",
+                std::path::Path::new("/project"),
+            )
             .unwrap();
         store
             .create_seat(CommandId::new(), project, owner, "Restart worker", "worker")
@@ -489,95 +471,6 @@ mod tests {
                 && record.state == hull_core::AttemptState::Interrupted
         }));
 
-        host.shutdown_and_join();
-    }
-
-    #[test]
-    fn saved_rootless_project_uses_working_directory_without_rewriting_store() {
-        let temp = tempfile::tempdir().unwrap();
-        let data_dir = temp.path().join("data");
-        let working_directory = temp.path().join("working-directory");
-        fs::create_dir_all(&data_dir).unwrap();
-        fs::create_dir_all(&working_directory).unwrap();
-        let project = ProjectId::new();
-        let setup_runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        let opened = setup_runtime
-            .block_on(open_project_free_host_runtime(&data_dir))
-            .unwrap();
-        setup_runtime
-            .block_on(opened.runtime.submit(RuntimeCommand::CreateProject {
-                command_id: CommandId::new(),
-                project,
-                name: "Legacy project".to_owned(),
-                root: None,
-            }))
-            .unwrap();
-        setup_runtime
-            .block_on(opened.runtime.shutdown(ShutdownMode::Drain))
-            .unwrap();
-        drop(opened);
-        fs::write(data_dir.join("project-id"), project.to_string()).unwrap();
-
-        let mut host =
-            RuntimeHost::start_at_with_legacy_fallback(data_dir, Some(working_directory.clone()))
-                .expect("saved rootless project remains readable");
-        let verified_working_directory = working_directory
-            .canonicalize()
-            .expect("legacy fallback path canonicalizes");
-        let selected = host
-            .selected_project_data()
-            .expect("saved project selection is restored");
-        setup_runtime.block_on(async {
-            selected
-                .ensure_project_context()
-                .await
-                .expect("legacy working-directory fallback opens the project context");
-            let selection = ProjectSelection::new(project, CommandId::new());
-            let outcome = selected.load_project_home(selection).await;
-            assert!(outcome.roster.is_ok());
-            assert_eq!(outcome.recovery_issue, None);
-            assert_eq!(outcome.folder_issue, None);
-            assert!(outcome.legacy_rootless_fallback_verified);
-            assert_eq!(
-                outcome.legacy_rootless_fallback_path.as_deref(),
-                Some(verified_working_directory.as_path())
-            );
-
-            let mut home = crate::project_home::ProjectHomeModel::new(selection, "Legacy project");
-            assert!(home.apply_sections(outcome, false));
-            assert_eq!(home.root_recovery_issue, None);
-            assert_eq!(
-                home.legacy_rootless_fallback_path.as_deref(),
-                Some(verified_working_directory.as_path())
-            );
-
-            let roster = selected.runtime.project_roster(project, 1).await.unwrap();
-            assert_eq!(roster.project.root, None);
-
-            fs::remove_dir_all(&working_directory)
-                .expect("legacy fallback directory can be removed for the unavailable case");
-            let unavailable = selected.load_project_home(selection).await;
-            assert_eq!(
-                unavailable.folder_issue,
-                Some(ProjectRecoveryIssue::MissingRoot)
-            );
-            assert!(!unavailable.legacy_rootless_fallback_verified);
-            let fallback_path = unavailable
-                .legacy_rootless_fallback_path
-                .as_deref()
-                .expect("unavailable fallback path remains available for recovery");
-            assert_eq!(fallback_path, working_directory.as_path());
-            assert!(home.apply_sections(unavailable, false));
-            assert_eq!(home.legacy_rootless_fallback_path, None);
-            assert_eq!(
-                home.root_recovery_path.as_deref(),
-                Some(working_directory.as_path())
-            );
-        });
-        drop(selected);
         host.shutdown_and_join();
     }
 }

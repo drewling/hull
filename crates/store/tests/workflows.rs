@@ -22,7 +22,12 @@ fn create_project_and_owner(store: &Store) -> (ProjectId, SeatId) {
     let project = ProjectId::new();
     let owner = SeatId::new();
     store
-        .create_project(CommandId::new(), project, "Workflow project")
+        .create_project(
+            CommandId::new(),
+            project,
+            "Workflow project",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     store
         .create_seat(CommandId::new(), project, owner, "Owner", "worker")
@@ -147,7 +152,12 @@ fn project_mission_slice_work_snapshot_survives_reopen() {
 
     let store = Store::open(&path).unwrap();
     store
-        .create_project(CommandId::new(), project, "Project")
+        .create_project(
+            CommandId::new(),
+            project,
+            "Project",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     store
         .create_seat(CommandId::new(), project, owner, "Owner", "worker")
@@ -207,7 +217,12 @@ fn foreign_scope_and_owner_rejections_leave_no_work_events() {
     let (project, owner) = create_project_and_owner(&store);
     let other_project = ProjectId::new();
     store
-        .create_project(CommandId::new(), other_project, "Other")
+        .create_project(
+            CommandId::new(),
+            other_project,
+            "Other",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     let before = store
         .events_after(project, EventCursor::ZERO, 50)

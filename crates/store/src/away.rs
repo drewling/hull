@@ -281,7 +281,12 @@ mod tests {
         let store = Store::open(&database).unwrap();
         let project = ProjectId::new();
         store
-            .create_project(CommandId::new(), project, "presence scan")
+            .create_project(
+                CommandId::new(),
+                project,
+                "presence scan",
+                std::path::Path::new("/project"),
+            )
             .unwrap();
         let interval = AwayIntervalId::new();
         store

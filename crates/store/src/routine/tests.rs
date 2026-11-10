@@ -23,7 +23,12 @@ fn fixture() -> Fixture {
     let project = ProjectId::new();
     let seat = SeatId::new();
     store
-        .create_project(CommandId::new(), project, "Routine project")
+        .create_project(
+            CommandId::new(),
+            project,
+            "Routine project",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     store
         .create_seat(CommandId::new(), project, seat, "Routine seat", "worker")

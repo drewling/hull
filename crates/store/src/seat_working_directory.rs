@@ -232,7 +232,12 @@ mod tests {
         let task = hull_core::TaskId::new();
         let source_item = hull_core::QueueItemId::new();
         store
-            .create_project(CommandId::new(), project, "Run working directory")
+            .create_project(
+                CommandId::new(),
+                project,
+                "Run working directory",
+                std::path::Path::new("/project"),
+            )
             .unwrap();
         store
             .create_seat(CommandId::new(), project, seat, "Worker", "worker")
@@ -372,7 +377,12 @@ mod tests {
         let first_path = ProjectRelativePath::new("apps/api").unwrap();
         let store = Store::open(&database).unwrap();
         store
-            .create_project(CommandId::new(), project, "Working directory")
+            .create_project(
+                CommandId::new(),
+                project,
+                "Working directory",
+                std::path::Path::new("/project"),
+            )
             .unwrap();
         store
             .create_seat(CommandId::new(), project, seat, "Worker", "worker")
@@ -426,10 +436,20 @@ mod tests {
         let other_project = ProjectId::new();
         let seat = SeatId::new();
         store
-            .create_project(CommandId::new(), project, "Scoped")
+            .create_project(
+                CommandId::new(),
+                project,
+                "Scoped",
+                std::path::Path::new("/project"),
+            )
             .unwrap();
         store
-            .create_project(CommandId::new(), other_project, "Other")
+            .create_project(
+                CommandId::new(),
+                other_project,
+                "Other",
+                std::path::Path::new("/project"),
+            )
             .unwrap();
         store
             .create_seat(CommandId::new(), project, seat, "Worker", "worker")

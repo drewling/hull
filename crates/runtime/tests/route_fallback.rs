@@ -299,7 +299,7 @@ async fn setup_runtime(
             command_id: CommandId::new(),
             project,
             name: "Fallback behavior project".to_owned(),
-            root: Some(std::env::temp_dir()),
+            root: std::env::temp_dir(),
         })
         .await
         .unwrap();
@@ -447,7 +447,7 @@ async fn create_project_and_task(
             command_id: CommandId::new(),
             project,
             name: project_name.to_owned(),
-            root: Some(std::env::temp_dir()),
+            root: std::env::temp_dir(),
         })
         .await
         .unwrap();

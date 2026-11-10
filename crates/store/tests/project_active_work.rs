@@ -10,10 +10,20 @@ fn active_work_lists_all_work_for_the_project() {
     let seat = SeatId::new();
     let other_project = ProjectId::new();
     store
-        .create_project(CommandId::new(), project, "Hull")
+        .create_project(
+            CommandId::new(),
+            project,
+            "Hull",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     store
-        .create_project(CommandId::new(), other_project, "Other")
+        .create_project(
+            CommandId::new(),
+            other_project,
+            "Other",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     store
         .create_seat(CommandId::new(), project, seat, "Builder", "implementer")

@@ -213,7 +213,7 @@ async fn create_project_and_task(runtime: &Runtime, project: ProjectId) -> (Task
             command_id: CommandId::new(),
             project,
             name: "F5a3 public acceptance".into(),
-            root: Some(std::env::temp_dir()),
+            root: std::env::temp_dir(),
         })
         .await
         .unwrap();
@@ -498,7 +498,7 @@ async fn runtime_shutdown_closes_project_host_mcp_server() {
             command_id: CommandId::new(),
             project,
             name: "Project MCP count proof".into(),
-            root: Some(project_root.clone()),
+            root: project_root.clone(),
         })
         .await
         .unwrap();

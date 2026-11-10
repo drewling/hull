@@ -963,8 +963,8 @@ mod tests {
                 composer.status.projects = vec![ProjectListItem {
                     id: project,
                     name: data.project_name().to_owned(),
-                    root: None,
-                    created_at: None,
+                    root: "/project".into(),
+                    created_at: hull_core::Timestamp::now(),
                     order: 0,
                     archived_at: None,
                 }];

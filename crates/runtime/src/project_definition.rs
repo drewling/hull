@@ -278,9 +278,7 @@ impl Runtime {
             if roster.has_more {
                 return Err(RuntimeError::ContextSourceUnavailable);
             }
-            let Some(root) = roster.project.root else {
-                return Err(RuntimeError::ContextSourceUnavailable);
-            };
+            let root = roster.project.root;
             let (manifest_hash, manifest) = tokio::task::spawn_blocking(move || {
                 let (manifest_hash, manifest) = discover_project_manifest(&root)
                     .map_err(|_| RuntimeError::ContextSourceUnavailable)?;
@@ -291,25 +289,8 @@ impl Runtime {
             if manifest.project.id != project {
                 return Err(RuntimeError::ContextSourceUnavailable);
             }
-            if let Some(expected_manifest_hash) = expected_manifest_hash {
-                if manifest_hash != expected_manifest_hash {
-                    return Err(RuntimeError::ContextSourceUnavailable);
-                }
-            } else {
-                let references_match =
-                    manifest_references_match_sources(&manifest, &source_references)
-                        .map_err(|_| RuntimeError::ContextSourceUnavailable)?;
-                if !references_match
-                    || roster.project.created_at.is_none_or(|created_at| {
-                        roster
-                            .seats
-                            .iter()
-                            .filter(|record| record.created_at == created_at)
-                            .any(|record| !manifest.seats.iter().any(|entry| entry.id == record.id))
-                    })
-                {
-                    return Err(RuntimeError::ContextSourceUnavailable);
-                }
+            if manifest_hash != expected_manifest_hash {
+                return Err(RuntimeError::ContextSourceUnavailable);
             }
             return if manifest.seats.iter().any(|entry| entry.id == seat) {
                 Err(RuntimeError::ContextSourceUnavailable)
@@ -318,10 +299,7 @@ impl Runtime {
             };
         };
         let roster = self.project_roster(project, 1).await?;
-        let Some(root) = roster.project.root else {
-            return Err(RuntimeError::ContextSourceUnavailable);
-        };
-        let read_root = root;
+        let read_root = roster.project.root;
         let read_path = source.path.clone();
         let expected_hash = source.content_hash.clone();
         let text = tokio::task::spawn_blocking(move || {
@@ -332,44 +310,6 @@ impl Runtime {
         .map_err(|_| RuntimeError::ContextSourceUnavailable)?;
         Ok(Some((source, text)))
     }
-}
-
-fn manifest_references_match_sources(
-    manifest: &ProjectDefinitionManifest,
-    sources: &[hull_store::PortableSourceReference],
-) -> Result<bool, ProjectDefinitionError> {
-    let mut expected = Vec::new();
-    for seat in &manifest.seats {
-        expected.push((
-            "seat",
-            seat.id.to_string(),
-            checked_reference(&seat.instructions)?,
-        ));
-    }
-    for mission in &manifest.missions {
-        if let Some(path) = &mission.spec {
-            expected.push(("mission", mission.id.to_string(), checked_reference(path)?));
-        }
-        for slice in &mission.slices {
-            if let Some(path) = &slice.spec {
-                expected.push(("slice", slice.id.to_string(), checked_reference(path)?));
-            }
-        }
-    }
-    let mut actual = sources
-        .iter()
-        .map(|reference| {
-            let (kind, id) = match reference.entity {
-                PortableDefinitionEntity::Seat(id) => ("seat", id.to_string()),
-                PortableDefinitionEntity::Mission(id) => ("mission", id.to_string()),
-                PortableDefinitionEntity::Slice(id) => ("slice", id.to_string()),
-            };
-            (kind, id, reference.source.path.clone())
-        })
-        .collect::<Vec<_>>();
-    expected.sort();
-    actual.sort();
-    Ok(expected == actual)
 }
 
 fn store_import_input(

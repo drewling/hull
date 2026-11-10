@@ -175,7 +175,12 @@ mod tests {
         let store = Store::open(root.path().join("store.sqlite3")).expect("Store opens");
         let initial_project = ProjectId::new();
         store
-            .create_project(CommandId::new(), initial_project, "Initial")
+            .create_project(
+                CommandId::new(),
+                initial_project,
+                "Initial",
+                std::path::Path::new("/project"),
+            )
             .expect("initial project creates");
         let runtime = Runtime::new(store, root.path().join("artifacts"), Vec::new(), Vec::new())
             .expect("Runtime opens");
@@ -190,7 +195,7 @@ mod tests {
                 command_id: CommandId::new(),
                 project: added_project,
                 name: "Added after snapshot".to_owned(),
-                root: None,
+                root: std::env::temp_dir(),
             })
             .await
             .expect("project creates after the snapshot");

@@ -341,15 +341,8 @@ impl Runtime {
             ) {
             let roster = self.project_roster(project, 1).await?;
             let root = roster.project.root;
-            let has_registered_root = root.is_some();
             let root = self
                 .blocking_call(move || {
-                    let root = match root {
-                        Some(root) => root,
-                        None => {
-                            std::env::current_dir().map_err(|_| RuntimeError::InvalidProjectRoot)?
-                        }
-                    };
                     let root = std::fs::canonicalize(root)
                         .map_err(|_| RuntimeError::InvalidProjectRoot)?;
                     if !root.is_dir() {
@@ -358,9 +351,8 @@ impl Runtime {
                     Ok(root)
                 })
                 .await?;
-            let registered_root = has_registered_root.then_some(root.as_path());
             let working_directory = self
-                .resolved_seat_working_directory(project, context.owner, registered_root)
+                .resolved_seat_working_directory(project, context.owner, Some(root.as_path()))
                 .await?;
             Some(working_directory.unwrap_or(root))
         } else {
@@ -555,8 +547,7 @@ impl Runtime {
             let project_root = registered_project_root
                 .as_ref()
                 .filter(|(registered_project, _)| *registered_project == project)
-                .map(|(_, root)| root.clone())
-                .or(roster.project.root);
+                .map_or(roster.project.root, |(_, root)| root.clone());
             let user_root = user_root.clone();
             let arguments = call
                 .arguments()
@@ -575,7 +566,7 @@ impl Runtime {
                 cancellation,
                 self.blocking_call(move || {
                     Ok(skill_tool::invoke(
-                        project_root.as_deref(),
+                        Some(&project_root),
                         user_root.as_deref(),
                         name.as_deref(),
                     ))

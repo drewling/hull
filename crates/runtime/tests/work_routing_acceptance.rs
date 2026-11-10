@@ -299,7 +299,7 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
             command_id: CommandId::new(),
             project,
             name: "Slice 05 disposable acceptance".into(),
-            root: None,
+            root: std::env::temp_dir(),
         })
         .await
         .unwrap();
