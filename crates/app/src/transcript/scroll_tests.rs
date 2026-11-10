@@ -348,7 +348,6 @@ fn older_run_scroll_defers_list_splice(test_cx: &mut gpui::TestAppContext) {
     let target = SeatViewTarget {
         project: ProjectId::new(),
         seat: seat_id,
-        epoch: 1,
     };
     let current_run = RunId::new();
     let older_run = RunId::new();

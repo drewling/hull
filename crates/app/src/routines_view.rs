@@ -39,13 +39,10 @@ use crate::components::{empty_state, error_state, loading_state};
 use crate::runtime_data::ProjectLoadError;
 use crate::runtime_data::routines::{RoutinePagingState, RoutinesViewState};
 use crate::runtime_data::{ProjectCommandError, ProjectSelection, RuntimeProjectData};
-use crate::{
-    shell::AppShell,
-    theme::{
-        BODY_SIZE, CONTROL_HEIGHT_SM, DIALOG_WIDTH, META_SIZE, ROUTINE_NEXT_RUN_WIDTH,
-        ROUTINE_SEAT_MAX_WIDTH, ROUTINE_TITLE_MAX_WIDTH, STATUS_DOT_SIZE, SURFACE_RADIUS,
-        TITLE_SIZE, spacing,
-    },
+use crate::theme::{
+    BODY_SIZE, CONTROL_HEIGHT_SM, DIALOG_WIDTH, META_SIZE, ROUTINE_NEXT_RUN_WIDTH,
+    ROUTINE_SEAT_MAX_WIDTH, ROUTINE_TITLE_MAX_WIDTH, STATUS_DOT_SIZE, SURFACE_RADIUS, TITLE_SIZE,
+    spacing,
 };
 
 const ROUTINES_MAX_WIDTH: f32 = 1120.;
@@ -59,12 +56,17 @@ pub(crate) fn editor_tab_bindings() -> [gpui::KeyBinding; 2] {
     ]
 }
 
+pub(crate) enum RoutinesEvent {
+    ShowProjectHome,
+}
+
+impl gpui::EventEmitter<RoutinesEvent> for RoutinesView {}
+
 pub(crate) struct RoutinesView {
     data: RuntimeProjectData,
     selection: ProjectSelection,
     state: RoutinesViewState,
     seat_names: HashMap<SeatId, String>,
-    shell: gpui::WeakEntity<AppShell>,
     load_task: Option<Task<()>>,
     declared_result: Option<DeclaredResultDetail>,
     declared_result_task: Option<Task<()>>,
@@ -304,7 +306,6 @@ impl RoutinesView {
     pub(crate) fn new(
         data: RuntimeProjectData,
         seat_names: HashMap<SeatId, String>,
-        shell: gpui::WeakEntity<AppShell>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -334,7 +335,6 @@ impl RoutinesView {
             selection,
             state: RoutinesViewState::default(),
             seat_names,
-            shell,
             load_task: None,
             declared_result: None,
             declared_result_task: None,
