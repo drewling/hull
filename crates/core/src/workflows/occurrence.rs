@@ -1,4 +1,4 @@
-use super::{IANA_TZDATA_REVISION, OccurrenceId, RoutineId, RoutineRevision};
+use super::{OccurrenceId, RoutineId, RoutineRevision};
 use crate::{CommandId, QueueItemId, RunId, TaskId, Timestamp, WakeId};
 use serde::{Deserialize, Serialize};
 
@@ -22,7 +22,6 @@ pub enum NominalScheduledOccurrenceKey {
         revision: RoutineRevision,
         local: jiff::civil::DateTime,
         zone_name: String,
-        tzdata_revision: String,
     },
 }
 
@@ -62,7 +61,6 @@ pub enum OccurrenceResolution {
     SkippedGap {
         local: jiff::civil::DateTime,
         zone_name: String,
-        tzdata_revision: String,
     },
     Error {
         reason: OccurrenceResolutionError,
@@ -78,7 +76,6 @@ pub enum OccurrenceResolutionError {
     InvalidCivilTime,
     UnclassifiedLocalTime,
     MissingTzdata,
-    InvalidTzdataRevision,
     TimestampOutOfRange,
 }
 
@@ -363,39 +360,28 @@ fn validate_resolution_key(
         ) if at != scheduled_for => Err(OccurrenceError::InvalidRange),
         (
             NominalScheduledOccurrenceKey::Recurring {
-                local,
-                zone_name,
-                tzdata_revision,
-                ..
+                local, zone_name, ..
             },
             OccurrenceResolution::SkippedGap {
                 local: resolution_local,
                 zone_name: resolution_zone,
-                tzdata_revision: resolution_revision,
             },
         ) if local != resolution_local
             || zone_name != resolution_zone
-            || tzdata_revision != resolution_revision
-            || !valid_pinned_zone(zone_name, tzdata_revision) =>
+            || !valid_zone(zone_name) =>
         {
             Err(OccurrenceError::InvalidRange)
         }
         (
-            NominalScheduledOccurrenceKey::Recurring {
-                zone_name,
-                tzdata_revision,
-                ..
-            },
+            NominalScheduledOccurrenceKey::Recurring { zone_name, .. },
             OccurrenceResolution::Resolved { .. },
-        ) if !valid_pinned_zone(zone_name, tzdata_revision) => Err(OccurrenceError::InvalidRange),
+        ) if !valid_zone(zone_name) => Err(OccurrenceError::InvalidRange),
         _ => Ok(()),
     }
 }
 
-fn valid_pinned_zone(name: &str, revision: &str) -> bool {
-    revision == IANA_TZDATA_REVISION
-        && super::ValidatedZone::parse(name)
-            .is_ok_and(|zone| zone.name() == name && zone.tzdata_revision() == revision)
+fn valid_zone(name: &str) -> bool {
+    super::ValidatedZone::parse(name).is_ok_and(|zone| zone.name() == name)
 }
 
 impl NominalRange {
@@ -419,20 +405,17 @@ impl NominalRange {
                 NominalScheduledOccurrenceKey::Recurring {
                     local: first,
                     zone_name: first_zone,
-                    tzdata_revision: first_tzdata,
                     ..
                 },
                 NominalScheduledOccurrenceKey::Recurring {
                     local: last,
                     zone_name: last_zone,
-                    tzdata_revision: last_tzdata,
                     ..
                 },
             ) if first <= last
                 && first_zone == last_zone
-                && valid_pinned_zone(first_zone, first_tzdata)
-                && first_tzdata == last_tzdata
-                && valid_pinned_zone(last_zone, last_tzdata) =>
+                && valid_zone(first_zone)
+                && valid_zone(last_zone) =>
             {
                 Ok(())
             }
@@ -458,28 +441,18 @@ impl NominalRange {
                 NominalScheduledOccurrenceKey::Recurring {
                     local: first,
                     zone_name: first_zone,
-                    tzdata_revision: first_tzdata,
                     ..
                 },
                 NominalScheduledOccurrenceKey::Recurring {
-                    local,
-                    zone_name,
-                    tzdata_revision,
-                    ..
+                    local, zone_name, ..
                 },
                 NominalScheduledOccurrenceKey::Recurring {
                     local: last,
                     zone_name: last_zone,
-                    tzdata_revision: last_tzdata,
                     ..
                 },
             ) => {
-                first_zone == zone_name
-                    && zone_name == last_zone
-                    && first_tzdata == tzdata_revision
-                    && tzdata_revision == last_tzdata
-                    && first <= local
-                    && local <= last
+                first_zone == zone_name && zone_name == last_zone && first <= local && local <= last
             }
             _ => false,
         }
@@ -548,14 +521,12 @@ mod tests {
             revision,
             local,
             zone_name: "America/New_York".to_owned(),
-            tzdata_revision: "2026e".to_owned(),
         };
         let occurrence = scheduled_occurrence(
             key.clone(),
             OccurrenceResolution::SkippedGap {
                 local,
                 zone_name: "America/New_York".to_owned(),
-                tzdata_revision: "2026e".to_owned(),
             },
             OccurrenceDisposition::Skipped {
                 reason: SkipReason::DstGap,
@@ -568,7 +539,6 @@ mod tests {
             OccurrenceResolution::SkippedGap {
                 local,
                 zone_name: "America/New_York".to_owned(),
-                tzdata_revision: "2026e".to_owned(),
             },
             OccurrenceDisposition::Enqueued,
         );
@@ -620,7 +590,6 @@ mod tests {
             revision,
             local: jiff::civil::date(2026, 1, day).at(9, 0, 0, 0),
             zone_name: "America/Los_Angeles".to_owned(),
-            tzdata_revision: super::IANA_TZDATA_REVISION.to_owned(),
         };
         let covered = NominalRange {
             first: recurring_key(1),
@@ -651,7 +620,6 @@ mod tests {
                 revision,
                 local: jiff::civil::date(2026, 1, 3).at(9, 0, 0, 0),
                 zone_name: "America/New_York".to_owned(),
-                tzdata_revision: super::IANA_TZDATA_REVISION.to_owned(),
             },
         };
         assert_eq!(
