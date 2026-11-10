@@ -4,7 +4,7 @@ use crate::{ProviderRequestDefaults, SeatTurnLimit};
 use hull_core::{
     AttemptId, CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId,
     ProjectRelativePath, Role, RunId, Scope, SeatId, SeatModelRoute, SeatModelTarget,
-    SourceRevision, TaskId, Timestamp, ViewAvailability,
+    SourceRevision, TaskId, Timestamp,
 };
 use hull_providers::ProviderEffort;
 use serde::Deserialize;
@@ -277,7 +277,7 @@ async fn status(runtime: &Runtime, project: ProjectId) -> Result<Value, CliError
             .filter(|task| !task.queue_items.is_empty())
             .count(),
         "seats": seats.seats.len(),
-        "awake_seats": seats.seats.iter().filter(|seat| matches!(seat.lifecycle, ViewAvailability::Available(hull_core::SeatLifecycleState::Awake))).count(),
+        "running_seats": seats.seats.iter().filter(|seat| seat.execution == hull_core::ExecutionState::Running).count(),
         "due_wakes": wakes.len(),
     }))
 }

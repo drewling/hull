@@ -1,8 +1,8 @@
 use super::{
     Actor, AggregateId, ArtifactRef, CommandId, CommitReceipt, DomainEvent, EventCursor, MissionId,
     ProjectId, QueueItemId, Scope, SeatId, SliceId, SourceRevision, Store, StoreError, TaskId,
-    Timestamp, append_event, lifecycle, next_aggregate_version, parse_id, parse_timestamp,
-    project_receipt, timestamp_text, validate_project_exists,
+    Timestamp, append_event, next_aggregate_version, parse_id, parse_timestamp, project_receipt,
+    timestamp_text, validate_project_exists,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};

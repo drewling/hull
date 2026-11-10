@@ -1,7 +1,7 @@
 use hull_core::{
-    AttemptId, AttemptRouteSnapshot, CommandId, ContentBlock, ContentHash, DeliveryGuardState,
-    EventCursor, Message, MessageId, ProjectId, ProjectRelativePath, QueueItemId, QuiescenceState,
-    Role, RunContext, RunId, Scope, SeatId, SourceRevision, TaskId, ViewAvailability,
+    AttemptId, AttemptRouteSnapshot, CommandId, ContentBlock, ContentHash, EventCursor,
+    ExecutionState, Message, MessageId, ProjectId, ProjectRelativePath, QueueItemId, Role,
+    RunContext, RunId, Scope, SeatId, SourceRevision, TaskId, ViewAvailability,
 };
 use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode};
 use hull_store::Store;
@@ -39,7 +39,7 @@ async fn create_project_and_seat(runtime: &Runtime, project: ProjectId, seat: Se
         .unwrap();
 }
 
-#[path = "seat_view_facade/control.rs"]
-mod control;
+#[path = "seat_view_facade/snapshot.rs"]
+mod snapshot;
 #[path = "seat_view_facade/transcript.rs"]
 mod transcript;

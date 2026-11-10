@@ -39,11 +39,7 @@ pub(super) fn occurrence_delivered(
         return Err(StoreError::MalformedRecord);
     }
     match &occurrence.disposition {
-        OccurrenceDisposition::Pending
-        | OccurrenceDisposition::Delivered
-        | OccurrenceDisposition::Held {
-            reason: hull_core::HoldReason::HumanControl,
-        } => {}
+        OccurrenceDisposition::Pending | OccurrenceDisposition::Delivered => {}
         _ => return Err(StoreError::InvalidTransition),
     }
     occurrence.delivered_at.get_or_insert(at);
@@ -77,10 +73,7 @@ pub(super) fn occurrence_started(
         OccurrenceDisposition::Pending
         | OccurrenceDisposition::Enqueued
         | OccurrenceDisposition::Delivered
-        | OccurrenceDisposition::Interrupted
-        | OccurrenceDisposition::Held {
-            reason: hull_core::HoldReason::HumanControl,
-        } => {}
+        | OccurrenceDisposition::Interrupted => {}
         _ => return Err(StoreError::InvalidTransition),
     }
     if occurrence.run.is_some_and(|previous| previous != run) {

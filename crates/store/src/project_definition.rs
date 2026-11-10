@@ -1,7 +1,7 @@
 use super::{
     Actor, AggregateId, CommandId, CommitReceipt, ContentHash, DomainEvent, EventCursor, MissionId,
     ProjectId, ProjectRelativePath, Scope, SeatId, SliceId, Store, StoreError, Timestamp,
-    append_event, lifecycle, next_aggregate_version, normalize_project_name, parse_id,
+    append_event, next_aggregate_version, normalize_project_name, parse_id,
 };
 use hull_core::PodId;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -547,11 +547,6 @@ fn insert_definition_seat(
             seat.role,
             super::seat_view::timestamp_text(now)
         ],
-    )?;
-    lifecycle::initialize_seat_lifecycle(transaction, input.project, seat.id, now)?;
-    transaction.execute(
-        "INSERT INTO seat_delivery_controls(project_id,seat_id,desired_policy,control_revision) VALUES(?1,?2,'automatic',0)",
-        params![input.project.to_string(), seat.id.to_string()],
     )?;
     insert_source(
         transaction,

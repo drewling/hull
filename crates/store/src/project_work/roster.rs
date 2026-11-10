@@ -2,8 +2,8 @@ use super::{
     Actor, AggregateId, CommandId, CommitReceipt, DomainEvent, EventCursor,
     MAX_PROJECT_ROSTER_LIMIT, OptionalExtension, PodRecord, ProjectId, ProjectRecord,
     ProjectRoster, ProjectSeatCursor, ProjectSeatPage, Scope, SeatId, SeatRecord, Store,
-    StoreError, Timestamp, TransactionBehavior, append_event, lifecycle, params, parse_id,
-    parse_timestamp, validate_project_exists,
+    StoreError, Timestamp, TransactionBehavior, append_event, params, parse_id, parse_timestamp,
+    validate_project_exists,
 };
 use std::path::PathBuf;
 
@@ -59,11 +59,6 @@ impl Store {
                         .as_utc()
                         .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)
                 ],
-            )?;
-            lifecycle::initialize_seat_lifecycle(&transaction, project, seat, created_at)?;
-            transaction.execute(
-                "INSERT INTO seat_delivery_controls(project_id,seat_id,desired_policy,control_revision) VALUES(?1,?2,'automatic',0)",
-                params![project.to_string(), seat.to_string()],
             )?;
             let scope = Scope::new(project, None, None)
                 .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;

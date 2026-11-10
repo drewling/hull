@@ -2,7 +2,7 @@ use super::{Store, StoreError};
 use crate::{
     AttemptId, AttemptRecord, AttemptRouteSnapshot, AttemptState, CommandId, ContentHash,
     CreateWorkInput, ProjectId, ProjectRelativePath, RunContext, RunId, RunRecord, RunState, Scope,
-    SeatId, SourceRevision, TaskId, Timestamp,
+    SeatId, SourceRevision, TaskId,
 };
 use rusqlite::params;
 use std::sync::mpsc;
@@ -92,21 +92,6 @@ fn startup_and_generation_snapshots_handle_long_history_and_retry_state() {
         fixture.store.startup_snapshot(fixture.project, 10_000),
         Err(StoreError::LimitExceeded)
     ));
-    let lifecycle_records = fixture
-        .store
-        .seat_lifecycle_records(fixture.project, 1)
-        .unwrap();
-    assert_eq!(lifecycle_records.len(), 1);
-    assert_eq!(lifecycle_records[0].seat, fixture.owner);
-    let idle = fixture
-        .store
-        .seat_idle_snapshot(fixture.project, fixture.owner, Timestamp::now(), 16)
-        .unwrap();
-    assert_eq!(idle.running_runs, 2); // Original run plus the concurrent write after the snapshot.
-    assert_eq!(idle.running_attempts, 1);
-    assert_eq!(idle.unsettled_effects, 0);
-    assert_eq!(idle.pending_obligations, 1);
-    assert_eq!(idle.eligible_wakes, 0);
 }
 
 fn assert_generation_retry_snapshot_selection(fixture: &RecoveryFixture) {

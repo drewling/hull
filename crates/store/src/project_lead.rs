@@ -1,7 +1,6 @@
 use super::{
     Actor, AggregateId, CommandId, CommitReceipt, DomainEvent, ProjectId, Scope, SeatId, Store,
-    StoreError, Timestamp, append_event, lifecycle, next_aggregate_version, project_receipt,
-    timestamp_text,
+    StoreError, Timestamp, append_event, next_aggregate_version, project_receipt, timestamp_text,
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -216,11 +215,6 @@ fn provision_lead(
                 timestamp_text(created_at),
             ],
         )?;
-        lifecycle::initialize_seat_lifecycle(&transaction, project, new_seat, created_at)?;
-        transaction.execute(
-            "INSERT INTO seat_delivery_controls(project_id,seat_id,desired_policy,control_revision) VALUES(?1,?2,'automatic',0)",
-            params![project.to_string(), new_seat.to_string()],
-        )?;
         let scope = project_scope(project)?;
         append_event(
             &transaction,
@@ -333,19 +327,6 @@ pub(super) fn project_scope(project: ProjectId) -> Result<Scope, StoreError> {
 mod tests {
     use super::*;
 
-    fn assert_lead_starts_awake(store: &Store, project: ProjectId, lead: SeatId) {
-        let startup = store
-            .startup_snapshot(project, 10)
-            .expect("lead startup state");
-        let seat = startup
-            .seats
-            .iter()
-            .find(|seat| seat.seat == lead)
-            .expect("lead is included in startup lifecycle snapshot");
-        assert_eq!(seat.state, hull_core::SeatLifecycleState::Awake);
-        assert_eq!(seat.revision, 1);
-    }
-
     #[test]
     fn project_lead_restore_creates_a_fresh_seat_after_sticky_revocation() {
         let directory = tempfile::tempdir().expect("temporary Store directory");
@@ -373,7 +354,6 @@ mod tests {
         let provisioned_event_head = store
             .project_event_head(project)
             .expect("project event head after lead provision");
-        assert_lead_starts_awake(&store, project, lead);
         let retry = store
             .ensure_project_lead(CommandId::new(), project, lead)
             .expect("return existing designation");
@@ -448,6 +428,5 @@ mod tests {
                 .iter()
                 .any(|seat| seat.id == restored && seat.role == OPERATOR_ROLE)
         );
-        assert_lead_starts_awake(&store, project, restored);
     }
 }

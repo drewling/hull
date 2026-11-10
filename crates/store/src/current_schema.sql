@@ -190,33 +190,6 @@ CREATE TABLE runs(
             AND json_extract(context_json,'$.owner')=owner_seat)
     )
 );
-CREATE TABLE seat_control_sessions(
-    project_id TEXT NOT NULL REFERENCES projects(id),
-    seat_id TEXT NOT NULL REFERENCES seats(id),
-    request_id TEXT NOT NULL,
-    control_revision INTEGER NOT NULL CHECK(control_revision >= 0),
-    holder TEXT NOT NULL,
-    actor_json TEXT NOT NULL,
-    outcome TEXT NOT NULL CHECK(outcome IN ('pending','blocked','acquired','released')),
-    reason TEXT CHECK(reason IS NULL OR reason IN ('delivery_in_flight','execution_in_flight','uncancellable_operation','store_unavailable','unsupported_operation')),
-    PRIMARY KEY(project_id,seat_id)
-);
-CREATE TABLE seat_delivery_controls(
-    project_id TEXT NOT NULL REFERENCES projects(id),
-    seat_id TEXT NOT NULL REFERENCES seats(id),
-    desired_policy TEXT CHECK(desired_policy IS NULL OR desired_policy IN ('automatic','paused')),
-    control_revision INTEGER NOT NULL DEFAULT 0 CHECK(control_revision >= 0),
-    PRIMARY KEY(project_id,seat_id)
-);
-CREATE TABLE seat_lifecycle(
-    project_id TEXT NOT NULL REFERENCES projects(id),
-    seat_id TEXT NOT NULL,
-    state TEXT NOT NULL CHECK(state IN ('awake','idle_pending','dormant')),
-    last_activity_utc TEXT NOT NULL,
-    source_revision TEXT NOT NULL,
-    revision INTEGER NOT NULL CHECK(revision > 0),
-    PRIMARY KEY(project_id,seat_id)
-);
 CREATE TABLE seat_todo_plans(
     project_id TEXT NOT NULL REFERENCES projects(id),
     seat_id TEXT NOT NULL REFERENCES seats(id),

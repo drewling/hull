@@ -1,15 +1,13 @@
 pub use hull_core::DecisionSnapshot;
-pub use hull_core::SeatLifecycleState;
 pub use hull_core::SeatModelTarget;
 pub use hull_core::SeatWorkingDirectory;
 pub use hull_core::TranscriptRecord;
 use hull_core::{
     Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId,
-    ContentHash, ControlHolderId, DomainEvent, EffectId, EventCursor, EventEnvelope, Message,
-    MissionId, ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext,
-    RunId, RunState, Scope, SeatId, SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome,
-    SliceId, SourceRevision, TaskId, Timestamp, ToolCallId, ToolOutcome, UsageRecord, UsageStatus,
-    WakeId,
+    ContentHash, DomainEvent, EffectId, EventCursor, EventEnvelope, Message, MissionId, ProjectId,
+    ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext, RunId, RunState, Scope,
+    SeatId, SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome, SliceId, SourceRevision,
+    TaskId, Timestamp, ToolCallId, ToolOutcome, UsageRecord, UsageStatus, WakeId,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -28,7 +26,6 @@ mod events;
 mod execution;
 mod generation_admission;
 mod host_conversation;
-mod lifecycle;
 mod manual_context_compaction;
 mod mission_usage;
 mod persistence;
@@ -49,7 +46,6 @@ mod seat_turn;
 mod seat_view;
 mod seat_working_directory;
 mod startup_snapshot;
-pub use startup_snapshot::SeatIdleSnapshot;
 mod team_composition;
 mod todo;
 mod tool_activity;
@@ -81,7 +77,6 @@ pub use host_conversation::{
     HostConversationDraft, HostConversationTurn, HostConversationTurnState,
     MAX_HOST_CONVERSATION_TEXT_BYTES,
 };
-pub(crate) use lifecycle::parse_seat_lifecycle_state;
 pub use manual_context_compaction::{ChatHistorySource, ManualCompactionSource};
 /// Complete project-scoped Active-work candidates and their durable read cursor.
 pub use project_active_work::{
@@ -129,10 +124,7 @@ pub use routine::{
 };
 pub use seat_model::SeatModelAdmission;
 pub use seat_turn::SeatTurnLimit;
-pub use seat_view::{
-    AcquireSeatControlInput, EnsureNativeSeatInput, ReleaseSeatControlInput,
-    RequestSeatControlInput, SeatControlStatus, SeatTranscriptRunSource,
-};
+pub use seat_view::{EnsureNativeSeatInput, SeatTranscriptRunSource};
 use seat_view::{timestamp_text, validate_project_seat};
 pub use seat_working_directory::SetSeatWorkingDirectoryForRunInput;
 pub use team_composition::{CreatePodInput, RenamePodInput, RenameSeatInput, SetSeatPodInput};
@@ -342,10 +334,6 @@ pub enum StoreError {
     WakeNotEligible,
     #[error("stored revision does not match the caller's expected revision")]
     RevisionConflict,
-    #[error("automatic admission is blocked by seat control")]
-    ControlBlocked,
-    #[error("seat has active work, a pending obligation, reconciliation, or live control claim")]
-    LifecycleBlocked,
     #[error("decision request is invalid for initial persistence")]
     InvalidDecisionState,
     #[error("decision does not exist in the authorized project scope")]
@@ -501,22 +489,6 @@ pub struct WakeIntent {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct LifecyclePreconditions {
-    pub expected_snapshot_cursor: EventCursor,
-    pub now: Timestamp,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct SeatLifecycleRecord {
-    pub project: ProjectId,
-    pub seat: SeatId,
-    pub state: SeatLifecycleState,
-    pub last_activity_utc: Timestamp,
-    pub source_revision: SourceRevision,
-    pub revision: u64,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RunRecord {
     pub context: RunContext,
     pub state: RunState,
@@ -571,7 +543,6 @@ pub struct StartupSnapshot {
     pub unsettled_effects: Vec<EffectRecord>,
     pub obligations: Vec<QueueItemSnapshot>,
     pub wakes: Vec<WakeIntent>,
-    pub seats: Vec<SeatLifecycleRecord>,
 }
 
 /// Retry-only state needed to distinguish a new generation from a replay or interrupted run.

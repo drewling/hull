@@ -204,10 +204,7 @@ fn snapshot(
     cursor: hull_core::EventCursor,
     usages: Vec<ViewAvailability<SeatUsage>>,
 ) -> SeatViewSnapshot {
-    use hull_core::{
-        DeliveryGuardState, ExecutionState, LastActivity, QuiescenceState, SeatAttention,
-        SeatDeliveryControl, SeatLifecycleState, ViewAvailability,
-    };
+    use hull_core::{ExecutionState, LastActivity, SeatAttention, ViewAvailability};
     SeatViewSnapshot {
         project,
         cursor,
@@ -221,20 +218,13 @@ fn snapshot(
                 seat: SeatId::new(),
                 pod: ViewAvailability::Unknown,
                 display_name: format!("Seat {index}"),
-                lifecycle: ViewAvailability::Available(SeatLifecycleState::Awake),
+                execution: ExecutionState::Idle,
                 attention: SeatAttention::None,
                 current_task: ViewAvailability::Available(None),
                 current_run: ViewAvailability::Available(None),
                 route_label: ViewAvailability::Unknown,
                 last_activity: LastActivity::Unknown,
                 usage,
-                delivery: SeatDeliveryControl {
-                    effective_guard: DeliveryGuardState::Unknown,
-                    execution: ExecutionState::Unknown,
-                    quiescence: QuiescenceState::Unknown,
-                    control_revision: ViewAvailability::Unknown,
-                    reason: None,
-                },
             })
             .collect(),
     }
