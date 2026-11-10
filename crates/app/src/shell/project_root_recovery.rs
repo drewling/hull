@@ -29,7 +29,10 @@ impl AppShell {
         if let Some(home) = self.project_home.as_mut() {
             home.finish_root_recovery(outcome);
         }
-        if matches!(outcome, crate::runtime_data::ProjectRootRecoveryOutcome::Recovered) {
+        if matches!(
+            outcome,
+            crate::runtime_data::ProjectRootRecoveryOutcome::Recovered
+        ) {
             let should_restore_focus = retry_still_owns_focus
                 && self.destination == AppDestination::ProjectHome
                 && self.destination_generation == destination_generation;

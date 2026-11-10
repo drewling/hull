@@ -19,7 +19,7 @@ pub(super) fn app_shell_palette_overlay(
         ),
         theme,
         matches!(
-            fixture_appearance(window.appearance()),
+            crate::theme::effective_appearance(window.appearance()),
             WindowAppearance::Dark | WindowAppearance::VibrantDark
         ),
         shell,

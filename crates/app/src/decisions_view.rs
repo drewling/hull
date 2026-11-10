@@ -50,9 +50,7 @@ use crate::{
     decisions::{InboxState, InboxStatus},
     hull_row::HullRow,
     notices::Notices,
-    runtime_data::{
-        AnswerSubmissionError, ProjectLoadError, ProjectSelection, RuntimeProjectData,
-    },
+    runtime_data::{AnswerSubmissionError, ProjectLoadError, ProjectSelection, RuntimeProjectData},
     theme::{
         BODY_SIZE, INBOX_ANSWER_INPUT_HEIGHT, INBOX_DECISION_ROW_HEIGHT, INBOX_DETAIL_BREAKPOINT,
         INBOX_LIST_MIN_WIDTH, INBOX_LIST_WIDTH, INBOX_SKELETON_LINE_HEIGHT,

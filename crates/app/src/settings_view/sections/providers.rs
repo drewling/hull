@@ -5,7 +5,7 @@ use gpui::{Context, FocusHandle, InteractiveElement, IntoElement, ParentElement,
 use gpui_component::button::Button;
 use gpui_component::{Disableable, Sizable, h_flex};
 
-use super::ShortcutsView;
+use super::shortcuts::SettingsView;
 use crate::{
     components::settings_section,
     runtime_data::RuntimeHostData,
@@ -90,7 +90,7 @@ impl ProviderProfiles {
     pub(super) fn set_data(
         &mut self,
         data: Option<RuntimeHostData>,
-        cx: &mut Context<ShortcutsView>,
+        cx: &mut Context<SettingsView>,
     ) {
         self.data.clone_from(&data);
         self.generation = self.generation.wrapping_add(1);
@@ -184,7 +184,7 @@ impl ProviderProfiles {
     fn render_runtime_unavailable(
         theme: &Theme,
         runtime_starting: bool,
-        cx: &mut Context<ShortcutsView>,
+        cx: &mut Context<SettingsView>,
     ) -> impl gpui::IntoElement {
         h_flex()
             .items_center()
@@ -218,7 +218,7 @@ impl ProviderProfiles {
         &self,
         theme: &Theme,
         runtime_starting: bool,
-        cx: &mut Context<ShortcutsView>,
+        cx: &mut Context<SettingsView>,
     ) -> impl gpui::IntoElement {
         let mut content = div().w_full().flex().flex_col().gap(px(spacing::SM));
 
@@ -298,7 +298,7 @@ impl ProviderProfiles {
         )
     }
 
-    fn observe_row(&mut self, index: usize, generation: u64, cx: &mut Context<ShortcutsView>) {
+    fn observe_row(&mut self, index: usize, generation: u64, cx: &mut Context<SettingsView>) {
         let Some(data) = self.data.clone() else {
             return;
         };
@@ -326,7 +326,7 @@ impl ProviderProfiles {
         .detach();
     }
 
-    fn observe_row_from_action(&mut self, index: usize, cx: &mut Context<ShortcutsView>) {
+    fn observe_row_from_action(&mut self, index: usize, cx: &mut Context<SettingsView>) {
         if let Some(row) = self.rows.get_mut(index) {
             row.feedback = None;
         }
@@ -340,7 +340,7 @@ impl ProviderProfiles {
         revision: u64,
         route_id: &hull_runtime::RouteId,
         result: Result<OAuthProfileCredentialObservation, hull_runtime::ProviderConnectionError>,
-        cx: &mut Context<ShortcutsView>,
+        cx: &mut Context<SettingsView>,
     ) {
         if self.generation != generation {
             return;
@@ -367,7 +367,7 @@ impl ProviderProfiles {
         index: usize,
         action: ProfileAction,
         context: ProviderActionContext,
-        cx: &mut Context<ShortcutsView>,
+        cx: &mut Context<SettingsView>,
     ) {
         let ProviderActionContext {
             restore_focus,
@@ -511,7 +511,7 @@ fn render_profile_row(
     index: usize,
     row: &ProviderProfileRow,
     theme: &Theme,
-    cx: &mut Context<ShortcutsView>,
+    cx: &mut Context<SettingsView>,
 ) -> gpui::AnyElement {
     let row_id = format!("settings-provider-profile-{index}");
     let action_focus = row.action_focus.clone();
@@ -574,7 +574,7 @@ fn render_route_retry_action(
     index: usize,
     row_id: &str,
     focus: &FocusHandle,
-    cx: &mut Context<ShortcutsView>,
+    cx: &mut Context<SettingsView>,
 ) -> Button {
     let restore_focus = focus.clone();
     Button::new(format!("{row_id}-retry-routes"))
@@ -595,7 +595,7 @@ fn render_profile_action(
     row_id: &str,
     row: &ProviderProfileRow,
     action_focus: &FocusHandle,
-    cx: &mut Context<ShortcutsView>,
+    cx: &mut Context<SettingsView>,
 ) -> Button {
     let action_kind = profile_action_kind(row.status, row.busy, row.feedback);
     let is_saved = has_saved_session(row.status);
@@ -667,7 +667,7 @@ fn render_profile_action(
 }
 
 fn provider_action_context(
-    view: &ShortcutsView,
+    view: &SettingsView,
     restore_focus: FocusHandle,
     parent_focus: FocusHandle,
 ) -> ProviderActionContext {

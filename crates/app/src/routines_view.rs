@@ -27,7 +27,7 @@ use hull_core::{
     CommandId, MissedRunPolicy, NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition,
     OccurrenceId, OccurrenceKey, OccurrenceTiming, PinnedRoutineWork, ProjectId, QueueItemId,
     Recurrence, RoutineDefinition, RoutineId, RoutineRevision, Scope, SeatId, TaskId, Timestamp,
-    ValidatedZone, WakeId, format_local_timestamp,
+    ValidatedZone, WakeId,
 };
 use hull_runtime::WorkSnapshot;
 use hull_runtime::{

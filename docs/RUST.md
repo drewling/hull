@@ -16,7 +16,7 @@ Each rule names its check. "ratchet" means a `scripts/check` count that may only
 - Crate README: at most 15 lines (review).
 
 ## Modules
-- `name.rs` plus `name/`. No new `mod.rs` (ratchet `mod_rs`; deny `mod_module_files` at 0), never `#[path]` (ratchet `path_attr`).
+- `name.rs` plus `name/`. No new `mod.rs` (lint `mod_module_files`), never `#[path]` (ratchet `path_attr`).
 - Code goes in an existing file unless it is a new logical component. `pub(crate)` by default.
 - A `pub fn` needs a production caller somewhere besides its own definition (ratchet `dead_pub_fn`).
 

@@ -20,7 +20,6 @@ pub(crate) mod user_model;
 #[cfg(target_os = "macos")]
 mod voice;
 mod wake_consumer;
-mod work_start_error;
 pub(crate) use decisions::AnswerSubmissionError;
 pub(crate) use portable_project::PortableProjectFolderOutcome;
 pub(crate) use project_home::ProjectHomeLoadOutcome;
@@ -55,10 +54,26 @@ use tokio::{
     task::{JoinError, JoinSet},
 };
 use tokio_util::sync::CancellationToken;
-use work_start_error::WorkStartError;
 
 pub const PROJECT_SEAT_LIMIT: usize = 500;
 pub const MAX_ACTIVE_READS: usize = 4;
+
+#[derive(Debug)]
+struct WorkStartError(String);
+
+impl WorkStartError {
+    fn new(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+}
+
+impl std::fmt::Display for WorkStartError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for WorkStartError {}
 
 #[derive(Clone)]
 pub(crate) struct WorkStartPlan {

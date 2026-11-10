@@ -1130,8 +1130,7 @@ impl ComposerPill {
         }
         if let Some(notice) = self.props.notice.clone() {
             let index = messages.len();
-            let loading_notice =
-                notice == crate::runtime_data::model_picker::LOADING_MODEL_STATUS;
+            let loading_notice = notice == crate::runtime_data::model_picker::LOADING_MODEL_STATUS;
             messages.push(
                 div()
                     .id(format!("{}.status-{index}", self.props.id_prefix))

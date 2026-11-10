@@ -58,7 +58,6 @@ mod away_capture;
 pub(crate) mod helpers;
 mod hull_conversation_sidebar;
 mod key_handling;
-mod launch_readiness;
 mod render;
 mod widgets;
 use helpers::{
@@ -69,8 +68,8 @@ use helpers::{
     sidebar_is_visible, step_wide_focus_target, toggle_sidebar_state, watch_contrast_preference,
 };
 use widgets::{
-    consume_palette_enter_key_up, fixture_appearance, palette_footer, palette_notice,
-    projects_status, sidebar_seat_roster, status_dot, swallow_held_palette_enter,
+    consume_palette_enter_key_up, palette_footer, palette_notice, projects_status,
+    sidebar_seat_roster, status_dot, swallow_held_palette_enter,
 };
 mod destination_navigation;
 mod palette_interactions;
@@ -78,7 +77,6 @@ mod palette_rendering;
 mod palette_rows;
 mod project_active_work_rendering;
 mod project_events;
-mod project_home_age;
 mod project_home_rendering;
 mod project_lead_recovery;
 mod project_list_events;
@@ -89,16 +87,16 @@ mod sidebar_project_menu;
 mod sidebar_rendering;
 mod sidebar_rows;
 use crate::routines_view::RoutinesView;
-use crate::seat_view::{SeatView as SeatViewEntity, SeatViewTarget};
-use crate::user_model_view::UserModelView;
-pub(in crate::shell) use destination_navigation::AppDestination;
-use destination_navigation::initial_destination;
 use crate::runtime_data::new_work::NewWorkComposer;
 use crate::runtime_data::{
     PortableProjectFolderOutcome, ProjectListSnapshotLoadOutcome, ProjectLoadError,
     ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch, RuntimeHost, RuntimeProjectData,
     StartedRun, valid_project_event_page,
 };
+use crate::seat_view::{SeatView as SeatViewEntity, SeatViewTarget};
+use crate::user_model_view::UserModelView;
+pub(in crate::shell) use destination_navigation::AppDestination;
+use destination_navigation::initial_destination;
 #[allow(
     clippy::wildcard_imports,
     reason = "Keeps the established sidebar row variants in scope without repeating each name."
@@ -175,7 +173,7 @@ pub struct AppShell {
     hull_conversation_subscription: Option<Subscription>,
     hull_conversation_unread: bool,
     user_model_view: Option<gpui::Entity<UserModelView>>,
-    shortcuts_view: Option<gpui::Entity<crate::shortcuts_view::ShortcutsView>>,
+    settings_view: Option<gpui::Entity<crate::settings_view::SettingsView>>,
     pub(crate) new_work: Option<gpui::Entity<NewWorkComposer>>,
     #[cfg(feature = "offscreen-capture")]
     capture_new_work_recording:
@@ -232,7 +230,8 @@ pub struct AppShell {
     mission_usage_task: Option<Task<()>>,
     mission_usage_refresh: crate::project_home::MissionUsageRefresh,
     project_root_recovery_task: Option<Task<()>>,
-    usable_shell_ready_signpost: launch_readiness::UsableShellReadySignpost,
+    // Closed on the first rendered frame; a subscriber with span-close timing reads cold launch from it.
+    launch_span: tracing::Span,
     project_event_task: Option<Task<()>>,
     project_event_generation: u64,
     project_event_progress: project_events::ProjectEventProgress,
@@ -426,7 +425,7 @@ impl AppShell {
             hull_conversation_subscription: None,
             hull_conversation_unread: false,
             user_model_view: None,
-            shortcuts_view: None,
+            settings_view: None,
             new_work: None,
             #[cfg(feature = "offscreen-capture")]
             capture_new_work_recording,
@@ -482,7 +481,7 @@ impl AppShell {
             mission_usage_task: None,
             mission_usage_refresh: crate::project_home::MissionUsageRefresh::default(),
             project_root_recovery_task: None,
-            usable_shell_ready_signpost: launch_readiness::UsableShellReadySignpost::default(),
+            launch_span: tracing::info_span!("launch_to_first_frame"),
             project_event_task: None,
             project_event_generation: 0,
             project_event_progress: project_events::ProjectEventProgress::default(),
@@ -527,7 +526,7 @@ impl AppShell {
         {
             return;
         }
-        if let Some(view) = &self.shortcuts_view {
+        if let Some(view) = &self.settings_view {
             view.update(cx, |view, cx| view.set_runtime_state(None, true, cx));
         }
         let data_dir = self.runtime_data_dir.clone();
@@ -550,7 +549,7 @@ impl AppShell {
                             shell.new_work_notice = Some(notice);
                         }
                         shell.runtime_host = Some(host);
-                        if let Some(view) = &shell.shortcuts_view {
+                        if let Some(view) = &shell.settings_view {
                             view.update(cx, |view, cx| {
                                 view.set_runtime_state(Some(provider_data), false, cx);
                             });
@@ -570,7 +569,7 @@ impl AppShell {
                     }
                     Err(error) => {
                         shell.runtime_startup_error = Some(error);
-                        if let Some(view) = &shell.shortcuts_view {
+                        if let Some(view) = &shell.settings_view {
                             view.update(cx, |view, cx| view.set_runtime_state(None, false, cx));
                         }
                         shell.snapshot = AppSnapshot::load_error("Hull".to_owned());

@@ -1,6 +1,6 @@
-use crate::runtime_data::RuntimeHostData;
 use super::{AppShell, PROJECT_PAGE_SIZE};
 use crate::runtime_data::ProjectLoadError;
+use crate::runtime_data::RuntimeHostData;
 use gpui::Context;
 use hull_core::EventCursor;
 use hull_runtime::ProjectListItem;

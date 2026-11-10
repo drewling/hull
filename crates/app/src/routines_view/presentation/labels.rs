@@ -169,7 +169,7 @@ where
         hull_runtime::RoutineLastRunState::Failed => "Failed",
         hull_runtime::RoutineLastRunState::Uncertain => "Outcome uncertain",
     };
-    let formatted = format_local_timestamp(last_run.at, now, timezone);
+    let formatted = crate::format::format_local_timestamp(last_run.at, now, timezone);
     (
         format!("{state} · {}", formatted.compact),
         Some(format!("{state} · {}", formatted.full)),

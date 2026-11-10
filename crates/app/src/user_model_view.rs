@@ -22,9 +22,7 @@ use gpui_component::input::{InputEvent, InputState};
 use hull_core::{CommandId, ModelScope};
 use std::{cell::Cell, cell::RefCell, rc::Rc};
 
-use crate::runtime_data::{
-    ProjectSelection, RuntimeProjectData, user_model::UserModelBundle,
-};
+use crate::runtime_data::{ProjectSelection, RuntimeProjectData, user_model::UserModelBundle};
 use interaction::{BeliefRowId, CorrectionTarget, UserModelActivity};
 
 struct EvidenceRenderContext<'a> {

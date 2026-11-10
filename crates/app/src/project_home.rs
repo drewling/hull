@@ -919,22 +919,6 @@ impl ProjectHomeModel {
             ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => None,
         }
     }
-
-    pub(crate) fn has_visible_project_identity(&self) -> bool {
-        let ProjectHomeSection::Ready(project) = &self.metadata else {
-            return false;
-        };
-        if project.id != self.project || project.name.trim().is_empty() {
-            return false;
-        }
-        matches!(
-            &self.seats,
-            ProjectHomeSection::Ready(seats)
-                if seats.iter().any(|seat| {
-                    seat.view.project == self.project && !seat.view.display_name.trim().is_empty()
-                })
-        )
-    }
 }
 
 #[cfg(test)]

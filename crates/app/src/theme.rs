@@ -264,9 +264,15 @@ impl Theme {
 //
 // The kit type defaults (14/16 px) are web sized. Keep Hull on the macOS scale
 // below, which sits between Zed's Small (12) and Default (14) like Finder and Mail.
-pub const SIDEBAR_WIDTH: f32 = crate::sidebar::WIDTH;
-pub const SIDEBAR_RAIL_WIDTH: f32 = crate::sidebar::RAIL_WIDTH;
-pub const SEAT_ROW_HEIGHT: f32 = crate::sidebar::ROW_HEIGHT;
+pub const SIDEBAR_WIDTH: f32 = 248.0;
+pub const SIDEBAR_RAIL_WIDTH: f32 = 48.0;
+pub const SEAT_ROW_HEIGHT: f32 = 36.0;
+pub const SIDEBAR_ROW_PAD_X: f32 = 12.0;
+pub const SIDEBAR_GROUP_PAD_X: f32 = 12.0;
+pub const SIDEBAR_RAIL_BUTTON: f32 = 32.0;
+pub const SIDEBAR_RAIL_AVATAR_SIZE: f32 = 24.0;
+pub const SIDEBAR_STATUS_SLOT: f32 = 16.0;
+pub const SIDEBAR_STATUS_GAP: f32 = 6.0;
 pub const SIDEBAR_DETAIL_ROW_HEIGHT: f32 = 44.0;
 pub const TODO_PLAN_ITEM_ROW_HEIGHT: f32 = 28.0;
 pub const SIDEBAR_NAV_ROW_HEIGHT: f32 = 28.0;

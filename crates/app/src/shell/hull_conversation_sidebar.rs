@@ -31,24 +31,24 @@ pub(super) fn row(
         .focusable()
         .relative()
         .items_center()
-        .gap(px(crate::sidebar::STATUS_GAP))
+        .gap(px(crate::theme::SIDEBAR_STATUS_GAP))
         .text_size(px(BODY_SIZE))
         .accessibility_label(label)
         .on_click(move |_, window, cx| {
             let _ = click_shell.update(cx, |shell, cx| shell.open_hull_conversation(window, cx));
         });
     row = if compact {
-        row.size(px(crate::sidebar::RAIL_BUTTON))
+        row.size(px(crate::theme::SIDEBAR_RAIL_BUTTON))
             .justify_center()
             .tooltip(label)
     } else {
         row.w_full()
             .h(px(PROJECT_LIST_ROW_HEIGHT))
-            .px(px(crate::sidebar::ROW_PAD_X))
+            .px(px(crate::theme::SIDEBAR_ROW_PAD_X))
     };
     row = row.child(
         div()
-            .w(px(crate::sidebar::STATUS_SLOT))
+            .w(px(crate::theme::SIDEBAR_STATUS_SLOT))
             .flex()
             .justify_center()
             .child(
@@ -67,7 +67,7 @@ pub(super) fn row(
     if unread {
         row = row.child(
             div()
-                .size(px(crate::sidebar::STATUS_DOT_SIZE))
+                .size(px(crate::theme::STATUS_DOT_SIZE))
                 .rounded_full()
                 .bg(theme.accent)
                 .when(compact, |dot| {
