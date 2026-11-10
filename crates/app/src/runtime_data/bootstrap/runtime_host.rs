@@ -15,6 +15,7 @@ pub struct RuntimeHost {
     data: RuntimeHostData,
     selected_project: Option<(ProjectId, String)>,
     root: PathBuf,
+    data_reset: bool,
     stop: Option<oneshot::Sender<()>>,
     driver: Option<thread::JoinHandle<()>>,
 }
@@ -24,6 +25,7 @@ struct InitializedRuntime {
     route_settings: HostProviderRouteSettings,
     selected_project: Option<(ProjectId, String)>,
     legacy_rootless_project: Option<(ProjectId, PathBuf)>,
+    data_reset: bool,
 }
 
 static SHARED_RUNTIME_HOST: OnceLock<Mutex<Weak<RuntimeHost>>> = OnceLock::new();
@@ -79,6 +81,7 @@ impl RuntimeHost {
                     route_settings,
                     selected_project,
                     legacy_rootless_project,
+                    data_reset,
                 } = match initialize_runtime(&tokio, &root, legacy_fallback_root.as_deref()) {
                     Ok(initialized) => initialized,
                     Err(error) => {
@@ -122,7 +125,10 @@ impl RuntimeHost {
                     project_contexts.clone(),
                     wake_stop_rx,
                 ));
-                if ready_tx.send(Ok((data, selected_project))).is_err() {
+                if ready_tx
+                    .send(Ok((data, selected_project, data_reset)))
+                    .is_err()
+                {
                     tokio.block_on(async {
                         tracker.close_and_drain().await;
                         let _ = wake_stop_tx.send(());
@@ -137,16 +143,21 @@ impl RuntimeHost {
                 });
             })
             .map_err(|_| "Runtime driver thread could not start".to_owned())?;
-        let (data, selected_project) = ready_rx
+        let (data, selected_project, data_reset) = ready_rx
             .recv()
             .map_err(|_| "Runtime driver stopped during startup".to_owned())??;
         Ok(Self {
             data,
             selected_project,
             root: host_root,
+            data_reset,
             stop: Some(stop_tx),
             driver: Some(driver),
         })
+    }
+
+    pub(crate) fn data_reset(&self) -> bool {
+        self.data_reset
     }
 
     pub fn data(&self) -> RuntimeHostData {
@@ -292,6 +303,7 @@ fn initialize_runtime(
         route_settings,
         selected_project,
         legacy_rootless_project,
+        data_reset: opened.data_reset,
     })
 }
 

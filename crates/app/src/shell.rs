@@ -545,6 +545,20 @@ impl AppShell {
                         shell.runtime_startup_error = None;
                         shell.runtime_data = host.selected_project_data();
                         let provider_data = host.data();
+                        if host.data_reset() {
+                            let notice = "Hull updated and started with fresh data. Your old data is kept in the data folder as hull.sqlite.vN.bak.".to_owned();
+                            shell.new_work_notice = Some(notice.clone());
+                            cx.spawn(async move |this, cx| {
+                                cx.background_executor().timer(Duration::from_secs(20)).await;
+                                let _ = this.update(cx, |shell, cx| {
+                                    if shell.new_work_notice.as_deref() == Some(notice.as_str()) {
+                                        shell.new_work_notice = None;
+                                        cx.notify();
+                                    }
+                                });
+                            })
+                            .detach();
+                        }
                         shell.runtime_host = Some(host);
                         if let Some(view) = &shell.shortcuts_view {
                             view.update(cx, |view, cx| {

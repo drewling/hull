@@ -130,6 +130,8 @@ pub struct ConfiguredRouteSummary {
 pub struct OpenHostRuntime {
     pub runtime: Runtime,
     pub route_settings: HostProviderRouteSettings,
+    /// Set when an older database was moved aside and Hull started with empty data.
+    pub data_reset: bool,
 }
 
 /// Safe failure categories for opening the app-compatible Store and provider Runtime.
