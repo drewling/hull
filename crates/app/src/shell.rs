@@ -549,23 +549,7 @@ impl AppShell {
                             let notice = format!(
                                 "Hull started with fresh data. Your old data is kept in the data folder as {backup}."
                             );
-                            shell.new_work_notice = Some(notice.clone());
-                            cx.spawn(async move |this, cx| {
-                                cx.background_executor().timer(Duration::from_secs(20)).await;
-                                let closed = this
-                                    .update(cx, |shell, cx| {
-                                        if shell.new_work_notice.as_deref() == Some(notice.as_str())
-                                        {
-                                            shell.new_work_notice = None;
-                                            cx.notify();
-                                        }
-                                    })
-                                    .is_err();
-                                if closed {
-                                    tracing::debug!("window closed before the reset notice expired");
-                                }
-                            })
-                            .detach();
+                            shell.new_work_notice = Some(notice);
                         }
                         shell.runtime_host = Some(host);
                         if let Some(view) = &shell.shortcuts_view {

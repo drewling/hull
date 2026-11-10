@@ -15,8 +15,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error if the coordinator lock remains held for 500 ms, the linked `SQLite`
-    /// version or durability settings are unsupported, a mismatched database cannot be safely
-    /// identified as the Hull Store in its data directory, or opening the database fails.
+    /// version or durability settings are unsupported, or opening the database fails.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, StoreError> {
         Self::open_with_lock_wait(path, COORDINATOR_LOCK_WAIT)
     }
@@ -30,8 +29,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::CoordinatorAlreadyRunning`] if the lock remains held for `lock_wait`,
-    /// the linked `SQLite` version or durability settings are unsupported, a mismatched database
-    /// cannot be safely identified as the Hull Store in its data directory, or opening the database
+    /// the linked `SQLite` version or durability settings are unsupported, or opening the database
     /// fails.
     pub fn open_with_lock_wait(
         path: impl AsRef<Path>,
@@ -105,22 +103,13 @@ fn open_hull_database(path: &Path) -> Result<(Connection, Option<String>), Store
     Ok((Connection::open(path)?, Some(backup)))
 }
 
-/// Renames the database and its WAL and SHM files to `<name>.v<version>.<UTC time>.bak*`, so no
-/// backup is ever overwritten or deleted and uncheckpointed commits stay with their file.
-/// Returns the backup's file name.
+/// Renames the database and its WAL and SHM files to `<name>.v<version>.bak` and returns that
+/// file name. Uncheckpointed commits stay with their file.
 fn move_database_aside(path: &Path, schema_version: i64) -> Result<String, StoreError> {
-    let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%S%3fZ");
-    let stem = format!(
-        "{}.v{schema_version}.{stamp}",
+    let backup = PathBuf::from(format!(
+        "{}.v{schema_version}.bak",
         path.as_os_str().to_string_lossy()
-    );
-    let mut backup = PathBuf::from(format!("{stem}.bak"));
-    for attempt in 2.. {
-        if !backup.exists() {
-            break;
-        }
-        backup = PathBuf::from(format!("{stem}-{attempt}.bak"));
-    }
+    ));
     std::fs::rename(path, &backup)?;
     for suffix in ["-wal", "-shm"] {
         let mut sidecar = path.as_os_str().to_os_string();
@@ -202,31 +191,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn open_moves_a_file_without_the_hull_id_aside_instead_of_rejecting_it() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("hull.sqlite3");
-        let connection = Connection::open(&path).unwrap();
-        connection
-            .execute_batch("CREATE TABLE preserved_data(value TEXT); INSERT INTO preserved_data VALUES('keep');")
-            .unwrap();
-        connection
-            .pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)
-            .unwrap();
-        drop(connection);
-
-        let store = Store::open(&path).unwrap();
-        let backup_name = store.moved_aside_as().unwrap().to_owned();
-        assert!(backup_name.starts_with(&format!("hull.sqlite3.v{CURRENT_SCHEMA_VERSION}.")));
-        drop(store);
-
-        let marker: String = Connection::open(directory.path().join(backup_name))
-            .unwrap()
-            .query_row("SELECT value FROM preserved_data", [], |row| row.get(0))
-            .unwrap();
-        assert_eq!(marker, "keep");
-    }
-
-    #[test]
     fn fresh_store_provisions_one_stable_project_free_hull_lead() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("hull.sqlite3");
@@ -303,42 +267,21 @@ mod tests {
         std::mem::forget(connection);
     }
 
-    fn backups_in(directory: &Path) -> Vec<PathBuf> {
-        let mut backups: Vec<_> = std::fs::read_dir(directory)
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .filter(|path| path.extension().is_some_and(|extension| extension == "bak"))
-            .collect();
-        backups.sort();
-        backups
-    }
-
     #[test]
-    fn reset_keeps_every_backup_with_its_wal() {
+    fn reset_moves_the_old_database_and_its_wal_to_a_versioned_backup() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("hull.sqlite3");
         let older = CURRENT_SCHEMA_VERSION - 1;
         leave_uncheckpointed_older_database(&path, older);
 
         let store = Store::open(&path).unwrap();
-        let backups = backups_in(directory.path());
-        assert_eq!(backups.len(), 1);
-        assert_eq!(
-            store.moved_aside_as(),
-            backups[0].file_name().unwrap().to_str()
-        );
+        let backup_name = format!("hull.sqlite3.v{older}.bak");
+        assert_eq!(store.moved_aside_as(), Some(backup_name.as_str()));
         drop(store);
-        let kept: String = Connection::open(&backups[0])
+        let kept: String = Connection::open(directory.path().join(backup_name))
             .unwrap()
             .query_row("SELECT value FROM preserved_data", [], |row| row.get(0))
             .unwrap();
         assert_eq!(kept, "keep");
-
-        Connection::open(&path)
-            .unwrap()
-            .pragma_update(None, "user_version", older)
-            .unwrap();
-        drop(Store::open(&path).unwrap());
-        assert_eq!(backups_in(directory.path()).len(), 2);
     }
 }
