@@ -153,6 +153,15 @@ pub(super) async fn send(
                     "explicit route override did not resolve a source revision".into(),
                 ));
             }
+            let registered = runtime
+                .is_route_registered(&route)
+                .map_err(|error| CliError(format!("route preflight failed: {error}")))?;
+            if !registered {
+                return Err(CliError(format!(
+                    "route {} is unavailable; no task was created",
+                    route.as_str()
+                )));
+            }
         } else {
             let selection = runtime.seat_model_selection(project, seat_id).await?;
             let selected_status = if selection.selection.pending.is_some() {

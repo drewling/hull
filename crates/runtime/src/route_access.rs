@@ -2,6 +2,18 @@ use crate::{ProviderRegistration, RouteRegistry, Runtime, RuntimeError};
 use hull_providers::{Route, RouteId};
 
 impl Runtime {
+    /// Whether the route is configured and has a registered provider.
+    ///
+    /// # Errors
+    /// Returns an error when the route registry lock is poisoned.
+    pub fn is_route_registered(&self, route: &RouteId) -> Result<bool, RuntimeError> {
+        let registry = self.route_registry_snapshot()?;
+        Ok(registry
+            .routes
+            .get(route)
+            .is_some_and(|configured| registry.providers.contains_key(&configured.provider)))
+    }
+
     /// Reads a seat of the project, failing when it does not belong to the project.
     ///
     /// # Errors
