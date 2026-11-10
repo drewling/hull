@@ -1,4 +1,5 @@
 use super::*;
+use crate::theme::ActiveHullTheme as _;
 
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_lines, clippy::fn_params_excessive_bools)]
@@ -13,10 +14,11 @@ pub(super) fn project_switcher_header(
     active_home: bool,
     appearance_override: Option<WindowAppearance>,
     increase_contrast: bool,
-    theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
     switcher_menu: Rc<RefCell<Option<Entity<PopupMenu>>>>,
+    cx: &gpui::App,
 ) -> AnyElement {
+    let theme = cx.hull_theme();
     let compact = sidebar_width <= SIDEBAR_RAIL_WIDTH;
     let trigger_width = if compact {
         SIDEBAR_RAIL_WIDTH
@@ -283,11 +285,12 @@ pub(super) fn seat_row(
     index: usize,
     seat: AppSeat,
     _sidebar_width: f32,
-    theme: &Theme,
     state: RowState,
     focus_handle: Option<&FocusHandle>,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    cx: &gpui::App,
 ) -> impl IntoElement {
+    let theme = cx.hull_theme();
     let RowState {
         selected,
         keyboard_focused,
@@ -308,7 +311,7 @@ pub(super) fn seat_row(
     } else {
         String::new()
     };
-    let mut row = crate::hull_row::HullRow::new(("seat-row", index), theme)
+    let mut row = crate::hull_row::HullRow::new(("seat-row", index))
         .selected(selected)
         .keyboard_focused(keyboard_focused)
         .accessibility_label(tooltip_text.clone())
@@ -340,7 +343,7 @@ pub(super) fn seat_row(
                                 .flex()
                                 .justify_center()
                                 .when(status == AppSeatStatus::Running, |slot| {
-                                    slot.child(status_dot(status, theme))
+                                    slot.child(status_dot(status, cx))
                                 }),
                         )
                         .child(

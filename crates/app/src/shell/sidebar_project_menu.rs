@@ -1,4 +1,3 @@
-#[allow(clippy::wildcard_imports)]
 use super::*;
 use gpui_component::Selectable;
 use gpui_component::Sizable;
@@ -33,9 +32,9 @@ impl ProjectMenuPresentation<'_> {
 
 pub(super) fn project_actions_button(
     presentation: ProjectMenuPresentation<'_>,
-    theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
-) -> impl IntoElement {
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
     let ProjectMenuPresentation {
         project_id,
         active,
@@ -61,7 +60,7 @@ pub(super) fn project_actions_button(
         .ghost()
         .rounded(px(CONTROL_RADIUS))
         .child(if command_busy {
-            crate::hull_spinner::hull_spinner(crate::theme::HULL_SPINNER_INLINE_SIZE, theme, true)
+            crate::hull_spinner::hull_spinner(crate::theme::HULL_SPINNER_INLINE_SIZE, true, cx)
                 .into_any_element()
         } else {
             Icon::new(IconName::Ellipsis).into_any_element()

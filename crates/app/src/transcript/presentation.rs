@@ -1,4 +1,5 @@
 use super::*;
+use crate::theme::ActiveHullTheme as _;
 use gpui_component::Sizable;
 
 mod message_content;
@@ -42,18 +43,19 @@ const TRANSCRIPT_SKELETON_WIDTHS: [(f32, f32); 3] = [
 fn render_transcript_skeleton_message(
     first_width: f32,
     second_width: f32,
-    theme: &Theme,
+    cx: &gpui::App,
 ) -> gpui::Div {
     div()
         .w_full()
         .flex()
         .flex_col()
         .gap(px(crate::theme::spacing::XS))
-        .child(transcript_skeleton_line(first_width, theme))
-        .child(transcript_skeleton_line(second_width, theme))
+        .child(transcript_skeleton_line(first_width, cx))
+        .child(transcript_skeleton_line(second_width, cx))
 }
 
-fn transcript_skeleton_line(width: f32, theme: &Theme) -> gpui::Div {
+fn transcript_skeleton_line(width: f32, cx: &gpui::App) -> gpui::Div {
+    let theme = cx.hull_theme();
     div()
         .w(px(width))
         .max_w_full()
@@ -115,27 +117,23 @@ fn bounded_text(text: &str, max_chars: usize) -> String {
 }
 
 impl TranscriptView {
-    fn render_content(
-        &self,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-        weak: &gpui::WeakEntity<Self>,
-    ) -> gpui::Div {
+    fn render_content(&self, cx: &mut Context<Self>, weak: &gpui::WeakEntity<Self>) -> gpui::Div {
+        let theme = cx.hull_theme();
         if self.run.is_none() && self.rows.is_empty() {
-            return self.render_no_run_content(theme, cx);
+            return self.render_no_run_content(cx);
         }
         if self.rows.is_empty() {
             if self.provisional_text.is_empty()
                 && (self.history_load_state == TranscriptHistoryLoadState::Loading
                     || self.current_page_state() == TranscriptPageLoadState::LoadingFirstPage)
             {
-                return Self::render_initial_loading_content(theme);
+                return Self::render_initial_loading_content(cx);
             }
             if self.run_waiting() {
-                return Self::render_run_waiting(theme);
+                return Self::render_run_waiting(cx);
             }
             if self.tool_activity_active() {
-                return Self::render_tool_waiting(theme);
+                return Self::render_tool_waiting(cx);
             }
             if self.current_page_state().is_loading() && self.provisional_text.is_empty() {
                 return div()
@@ -145,15 +143,16 @@ impl TranscriptView {
                     .child("Loading transcript entries…");
             }
             if self.provisional_text.is_empty() {
-                return self.render_empty_content(theme, cx);
+                return self.render_empty_content(cx);
             }
         }
-        self.render_transcript_rows(theme, weak)
+        self.render_transcript_rows(weak, cx)
     }
 
-    fn render_no_run_content(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_no_run_content(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = cx.hull_theme();
         if self.history_load_state == TranscriptHistoryLoadState::Loading {
-            return Self::render_initial_loading_content(theme);
+            return Self::render_initial_loading_content(cx);
         }
         if self.run.is_none() {
             if self.error.is_none() {
@@ -202,7 +201,8 @@ impl TranscriptView {
         div()
     }
 
-    fn render_run_waiting(theme: &Theme) -> gpui::Div {
+    fn render_run_waiting(cx: &gpui::App) -> gpui::Div {
+        let theme = cx.hull_theme();
         div()
             .flex_1()
             .flex()
@@ -213,8 +213,8 @@ impl TranscriptView {
             .text_color(theme.text_muted)
             .child(crate::hull_spinner::hull_spinner(
                 crate::theme::HULL_SPINNER_HERO_SIZE,
-                theme,
                 false,
+                cx,
             ))
             .child(
                 div()
@@ -224,7 +224,7 @@ impl TranscriptView {
             )
     }
 
-    fn render_initial_loading_content(theme: &Theme) -> gpui::Div {
+    fn render_initial_loading_content(cx: &gpui::App) -> gpui::Div {
         let mut content = div()
             .flex_1()
             .w_full()
@@ -233,21 +233,19 @@ impl TranscriptView {
             .gap(px(crate::theme::spacing::LG))
             .px(px(crate::theme::spacing::MD))
             .py(px(crate::theme::spacing::LG));
-        content = content.child(crate::components::loading_state(
-            "Loading this seat…",
-            theme,
-        ));
+        content = content.child(crate::components::loading_state("Loading this seat…", cx));
         for (first_width, second_width) in TRANSCRIPT_SKELETON_WIDTHS {
             content = content.child(render_transcript_skeleton_message(
                 first_width,
                 second_width,
-                theme,
+                cx,
             ));
         }
         content
     }
 
-    fn render_tool_waiting(theme: &Theme) -> gpui::Div {
+    fn render_tool_waiting(cx: &gpui::App) -> gpui::Div {
+        let theme = cx.hull_theme();
         div()
             .flex_1()
             .flex()
@@ -258,8 +256,8 @@ impl TranscriptView {
             .text_color(theme.text_muted)
             .child(crate::hull_spinner::hull_spinner(
                 crate::theme::HULL_SPINNER_HERO_SIZE,
-                theme,
                 false,
+                cx,
             ))
             .child(
                 div()
@@ -269,7 +267,8 @@ impl TranscriptView {
             )
     }
 
-    fn render_empty_content(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_empty_content(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = cx.hull_theme();
         let mut empty = div()
             .flex_1()
             .flex()
@@ -291,11 +290,10 @@ impl TranscriptView {
         empty
     }
 
-    fn render_transcript_rows(&self, theme: &Theme, weak: &gpui::WeakEntity<Self>) -> gpui::Div {
+    fn render_transcript_rows(&self, weak: &gpui::WeakEntity<Self>, cx: &gpui::App) -> gpui::Div {
         let rows = self.rows.clone();
         let hook_call_ids = transcript_hook_call_ids(&rows);
         let provisional_text = self.provisional_text.clone();
-        let row_theme = *theme;
         let weak = weak.clone();
         let copied_target = self.copied_target;
         let code_scroll_controls = self.code_scroll_controls.clone();
@@ -312,9 +310,9 @@ impl TranscriptView {
             .justify_center()
             .child(
                 chat_column().h_full().child(
-                    list(self.list.clone(), move |index, window, _| {
+                    list(self.list.clone(), move |index, window, cx| {
                         let render_context = TranscriptRenderContext {
-                            theme: &row_theme,
+                            cx,
                             weak: &weak,
                             copied_target,
                             code_scroll_controls: &code_scroll_controls,
@@ -376,7 +374,7 @@ impl TranscriptView {
                     .w_full()
                     .flex()
                     .justify_center()
-                    .child(render_provisional(&provisional_text, &row_theme)),
+                    .child(render_provisional(&provisional_text, cx)),
             );
         }
         content
@@ -436,7 +434,7 @@ impl TranscriptView {
 
 impl Render for TranscriptView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = self.theme;
+        let theme = cx.hull_theme();
         let weak = cx.entity().downgrade();
         div()
             .id("transcript-view")
@@ -446,8 +444,8 @@ impl Render for TranscriptView {
             .flex()
             .flex_col()
             .bg(theme.bg)
-            .child(self.render_toolbar(&theme, cx))
-            .child(self.render_content(&theme, cx, &weak))
+            .child(self.render_toolbar(cx))
+            .child(self.render_content(cx, &weak))
     }
 }
 
@@ -489,7 +487,7 @@ fn render_plain_message_row(
     compaction_divider: CompactionDivider,
     render_context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
-    let theme = render_context.theme;
+    let cx = render_context.cx;
     let weak = render_context.weak;
     let copied_target = render_context.copied_target;
     let expanded_message_details = render_context.expanded_message_details;
@@ -524,11 +522,11 @@ fn render_plain_message_row(
         body.clone()
     };
     let rendered_message = if let Some(result) = &inbox_question {
-        render_inbox_question_details(result, expanded, theme)
+        render_inbox_question_details(result, expanded, cx)
     } else {
         research_result.as_ref().map_or_else(
             || render_message_content(key, &body, role, render_context),
-            |result| render_research_result_details(result, expanded, theme),
+            |result| render_research_result_details(result, expanded, cx),
         )
     };
     let message_target = TranscriptCopyTarget::Message(key);
@@ -542,13 +540,13 @@ fn render_plain_message_row(
         },
         copy_body,
         copied_target == Some(message_target),
-        theme,
         {
             let weak = weak.clone();
             move |_, cx| {
                 let _ = weak.update(cx, |this, cx| this.show_copied(message_target, cx));
             }
         },
+        cx,
     );
     let row = div()
         .w_full()
@@ -584,7 +582,7 @@ fn render_compaction_summary_row(
     divider: CompactionDivider,
     render_context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
-    let theme = render_context.theme;
+    let cx = render_context.cx;
     let summary_control = render_context.summary_scroll_controls.get(&key);
     let id = format!("transcript-compaction-summary-toggle-{}", key.suffix());
     let mut toggle = Button::new(id.clone())
@@ -655,7 +653,7 @@ fn render_compaction_summary_row(
     if divider != CompactionDivider::Hidden {
         row = row.child(render_compaction_divider(
             compaction_divider_text(committed_at, divider == CompactionDivider::Again),
-            theme,
+            cx,
         ));
     }
     row = row.child(div().w_full().flex().items_center().child(toggle));
@@ -676,7 +674,8 @@ fn render_compaction_summary_note(
     summary_control: Option<&TranscriptSummaryScrollControl>,
     render_context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
-    let theme = render_context.theme;
+    let cx = render_context.cx;
+    let theme = cx.hull_theme();
     let summary_content_id = format!("transcript-compaction-summary-content-{}", key.suffix());
     let mut note = div()
         .w_full()
@@ -754,7 +753,7 @@ fn render_compaction_summary_note(
             ));
         let viewport = div().relative().w_full().child(viewport);
         let viewport = if has_more {
-            viewport.child(render_compaction_summary_fade(theme))
+            viewport.child(render_compaction_summary_fade(cx))
         } else {
             viewport
         };
@@ -769,7 +768,8 @@ fn render_compaction_summary_note(
     note
 }
 
-fn render_compaction_summary_fade(theme: &Theme) -> gpui::Div {
+fn render_compaction_summary_fade(cx: &gpui::App) -> gpui::Div {
+    let theme = cx.hull_theme();
     div()
         .absolute()
         .bottom_0()
@@ -791,7 +791,8 @@ fn render_message_row_labels(
     inbox_question: Option<&InboxQuestionTranscript>,
     render_context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
-    let theme = render_context.theme;
+    let cx = render_context.cx;
+    let theme = cx.hull_theme();
     let weak = render_context.weak;
     div()
         .flex()
@@ -811,8 +812,8 @@ fn render_message_row_labels(
                 &result.summary,
                 "details",
                 expanded,
-                theme,
                 weak,
+                cx,
             )
         }))
         .children(inbox_question.map(|result| {
@@ -822,8 +823,8 @@ fn render_message_row_labels(
                 result.summary,
                 "details",
                 expanded,
-                theme,
                 weak,
+                cx,
             )
         }))
 }
@@ -848,7 +849,8 @@ pub(super) fn compaction_divider_text(
     )
 }
 
-fn render_compaction_divider(label: String, theme: &Theme) -> gpui::Div {
+fn render_compaction_divider(label: String, cx: &gpui::App) -> gpui::Div {
+    let theme = cx.hull_theme();
     div()
         .w_full()
         .flex()
@@ -1034,7 +1036,8 @@ fn render_compaction_summary_content(
         return render_message_content(key, text, "Summary", context);
     };
 
-    let theme = context.theme;
+    let cx = context.cx;
+    let theme = cx.hull_theme();
     let mut summary_content = div().w_full().flex().flex_col().child(
         div()
             .w_full()
