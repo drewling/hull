@@ -10,7 +10,6 @@ use hull_providers::{
     ProviderId, ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
 };
 use std::{
-    collections::BTreeSet,
     io,
     sync::atomic::{AtomicUsize, Ordering},
 };
@@ -434,8 +433,10 @@ fn todo_runtime(root: &std::path::Path, provider: Arc<TodoToolProvider>) -> (Run
         "fixture-model",
         None,
         RouteCapabilities {
-            required: BTreeSet::from([Capability::Streaming]).into(),
-            available: BTreeSet::from([Capability::Streaming, Capability::ToolCalls]).into(),
+            required: [Capability::Streaming].into_iter().collect(),
+            available: [Capability::Streaming, Capability::ToolCalls]
+                .into_iter()
+                .collect(),
         },
     );
     let runtime = Runtime::new(
