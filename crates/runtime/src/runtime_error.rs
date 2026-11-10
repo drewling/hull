@@ -119,6 +119,8 @@ pub enum RuntimeError {
     InvalidDecisionReadContext,
     #[error("project root must resolve to an existing directory")]
     InvalidProjectRoot,
+    #[error("command is not a project-list mutation")]
+    InvalidProjectCommand,
     #[error("project file undo failed: {0}")]
     ProjectUndoFailed(String),
     #[error("task execution input artifact is invalid or unsupported")]

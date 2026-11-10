@@ -265,7 +265,6 @@ impl DecisionsView {
     ) {
         self.refresh_loop_stop_retry(cx);
         self.history.clear();
-        self.history_error = None;
         let Some(selected) = self.state.selected() else {
             return;
         };
@@ -281,9 +280,9 @@ impl DecisionsView {
                 if this.state.selected != Some(id) || this.history_for != Some(id) {
                     return;
                 }
-                let history_failed = history.is_err();
                 match history {
                     Ok(page) => {
+                        this.notices.error = None;
                         this.history = page
                             .events
                             .iter()
@@ -323,28 +322,9 @@ impl DecisionsView {
                             .collect();
                     }
                     Err(error) => {
-                        this.history_error =
+                        this.notices.error =
                             Some(format!("Couldn't load history. {}", read_error(&error)));
                     }
-                }
-                match outbox {
-                    Ok(page) => {
-                        if page.notifications.iter().any(|notification| {
-                            notification.decision == id
-                                && notification.eligibility
-                                    == hull_runtime::DecisionNotificationEligibility::HeldByHumanControl
-                        }) {
-                            this.history
-                                .push("Notification held by human control".into());
-                        }
-                    }
-                    Err(error) if !history_failed => {
-                        this.history_error = Some(format!(
-                            "Couldn't load notification status. {}",
-                            read_error(&error)
-                        ));
-                    }
-                    Err(_) => {}
                 }
                 cx.notify();
             });

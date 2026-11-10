@@ -18,7 +18,7 @@ use crate::{
     theme::{CHAT_COLUMN_MAX_WIDTH, COMPOSER_INPUT_SIZE, META_SIZE, TITLE_SIZE, spacing},
 };
 
-use super::SeatView;
+use super::{RuntimeSeatView, SeatView};
 use crate::voice_capture::VoiceHost;
 
 fn header_role(role: &str) -> String {
@@ -163,12 +163,7 @@ impl SeatView {
         };
         let metadata = [
             self.role.as_deref().map(header_role),
-            match &self.seat.route_label {
-                ViewAvailability::Available(Some(label)) if !label.trim().is_empty() => {
-                    Some(label.clone())
-                }
-                _ => None,
-            },
+            model_label(&self.seat).map(str::to_owned),
             cost_label(&self.seat.usage),
         ]
         .into_iter()
@@ -259,6 +254,13 @@ impl SeatView {
         }
     }
 
+    fn active_stop_error(&self) -> Option<String> {
+        self.stop_error
+            .as_ref()
+            .filter(|(target, run, _)| *target == self.target && Some(*run) == self.active_run())
+            .map(|(_, _, message)| message.clone())
+    }
+
     fn composer_send_disabled_reason(
         &self,
         model_picker: &crate::shell::runtime_data::model_picker::ModelPicker,
@@ -328,19 +330,11 @@ impl SeatView {
                 .or_else(|| model_picker.status.clone())
                 .or_else(|| model_picker.credential_notice.clone()),
             recovery_notice,
-            error: self
-                .composer_error
-                .clone()
-                .or(self
-                    .stop_error
-                    .as_ref()
-                    .filter(|(target, run, _)| {
-                        *target == self.target && Some(*run) == self.active_run()
-                    })
-                    .map(|(_, _, message)| message.clone()))
-                .or((!has_recovery_notice)
+            error: self.composer_error.clone().or(self.active_stop_error()).or(
+                (!has_recovery_notice)
                     .then(|| model_picker.error.clone())
-                    .flatten()),
+                    .flatten(),
+            ),
             send_disabled_reason,
             stop_active: false,
             stop_disabled: false,
@@ -503,6 +497,13 @@ impl SeatView {
                     .collect(),
                 busy: self.provider_recovery_busy,
             })
+    }
+}
+
+fn model_label(seat: &RuntimeSeatView) -> Option<&str> {
+    match &seat.route_label {
+        ViewAvailability::Available(Some(label)) if !label.trim().is_empty() => Some(label),
+        _ => None,
     }
 }
 

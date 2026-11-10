@@ -442,24 +442,10 @@ impl Render for ShortcutsView {
                     ))
                     .child(render_voice_section(&theme, cx))
                     .when(keymap.customized(), |page| {
-                        page.child(
-                            Button::new("restore-default-shortcuts")
-                                .label("Restore defaults")
-                                .ghost()
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    let result = cx.global_mut::<KeymapState>().restore_defaults();
-                                    this.set_save_error(ActionId::OpenCommandPalette, result);
-                                    cx.notify();
-                                })),
-                        )
+                        page.child(render_restore_defaults(cx))
                     })
                     .when_some(self.notice.clone(), |page, (id, text)| {
-                        page.child(
-                            div()
-                                .text_color(theme.text)
-                                .child(text)
-                                .id(format!("shortcut-notice-{}", id.key())),
-                        )
+                        page.child(render_shortcut_notice(id, text, &theme))
                     }),
             )
     }
@@ -674,6 +660,24 @@ fn render_no_shortcut_matches(
                     filter.update(cx, |input, cx| input.set_value("", window, cx));
                 })),
         )
+}
+
+fn render_restore_defaults(cx: &mut Context<ShortcutsView>) -> impl IntoElement {
+    Button::new("restore-default-shortcuts")
+        .label("Restore defaults")
+        .ghost()
+        .on_click(cx.listener(move |this, _, _, cx| {
+            let result = cx.global_mut::<KeymapState>().restore_defaults();
+            this.set_save_error(ActionId::OpenCommandPalette, result);
+            cx.notify();
+        }))
+}
+
+fn render_shortcut_notice(id: ActionId, text: String, theme: &Theme) -> impl IntoElement {
+    div()
+        .text_color(theme.text)
+        .child(text)
+        .id(format!("shortcut-notice-{}", id.key()))
 }
 
 fn render_group(title: &str, rows: Vec<gpui::AnyElement>, theme: &Theme) -> gpui::Div {

@@ -78,12 +78,7 @@ pub(crate) fn render(
     };
     let on_change = std::rc::Rc::new(on_change);
     let on_open = std::rc::Rc::new(on_open);
-    let icon = Icon::default()
-        .path("icons/moon.svg")
-        .size(px(match layout {
-            AwayFooterLayout::Full => crate::theme::SIDEBAR_NAV_ICON_SIZE,
-            AwayFooterLayout::Compact => ICON_SIZE,
-        }));
+    let icon = away_icon(layout);
     let switch_on_change = on_change.clone();
     let switch = Switch::new("away-mode")
         .checked(checked)
@@ -151,12 +146,7 @@ pub(crate) fn render(
                 .justify_center()
                 .child(icon),
         )
-        .child(
-            div()
-                .flex_1()
-                .when(checked, |label| label.text_color(theme.accent))
-                .child("I'm away"),
-        )
+        .child(away_label(theme, checked))
         .when(briefing != AwayBriefingState::Hidden, |row| {
             let on_open = on_open.clone();
             row.child(
@@ -171,4 +161,20 @@ pub(crate) fn render(
         })
         .child(switch)
         .into_any_element()
+}
+
+fn away_icon(layout: AwayFooterLayout) -> Icon {
+    Icon::default()
+        .path("icons/moon.svg")
+        .size(px(match layout {
+            AwayFooterLayout::Full => crate::theme::SIDEBAR_NAV_ICON_SIZE,
+            AwayFooterLayout::Compact => ICON_SIZE,
+        }))
+}
+
+fn away_label(theme: &Theme, checked: bool) -> impl IntoElement {
+    div()
+        .flex_1()
+        .when(checked, |label| label.text_color(theme.accent))
+        .child("I'm away")
 }
