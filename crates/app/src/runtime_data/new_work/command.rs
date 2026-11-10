@@ -1,9 +1,7 @@
 use gpui::{AppContext, Context, Window};
 use hull_core::{CommandId, ProjectId, SeatId, TaskId};
 
-use super::{
-    NewWorkComposer, QueuedWork, RosterAuthority, StartedWork, WorkDraft, WorkStartOutcome,
-};
+use super::{NewWorkComposer, RosterAuthority, StartedWork, WorkDraft};
 use crate::shell::runtime_data::{RuntimeProjectData, SeatMessageResult};
 
 fn clear_accepted_routine_draft(draft: Option<&mut WorkDraft>, submitted_ask: &str) -> bool {
@@ -398,7 +396,7 @@ impl NewWorkComposer {
         let (seat_ready_tx, seat_ready_rx) = tokio::sync::oneshot::channel();
         let window_handle = self.window_handle;
         cx.spawn(async move |this, cx| {
-            let mut start = Box::pin(data.start_work_with_outcome(plan, Some(seat_ready_tx)));
+            let mut start = Box::pin(data.start_work_with_progress(plan, Some(seat_ready_tx)));
             let result_before_progress = tokio::select! {
                 result = &mut start => Some(result),
                 ready = seat_ready_rx => {
@@ -418,7 +416,7 @@ impl NewWorkComposer {
             };
             let _ = cx.update_window(window_handle, |_, window, app| {
                 let _ = this.update(app, |this, cx| {
-                    this.complete_start(result, project, task, project_name, window, cx);
+                    this.complete_start(result, task, project_name, window, cx);
                 });
             });
         })
@@ -428,8 +426,7 @@ impl NewWorkComposer {
 
     pub(super) fn complete_start(
         &mut self,
-        result: Result<WorkStartOutcome, super::super::WorkStartError>,
-        project: ProjectId,
+        result: Result<crate::shell::runtime_data::StartedRun, super::super::WorkStartError>,
         task: TaskId,
         project_name: String,
         window: &mut Window,
@@ -438,7 +435,7 @@ impl NewWorkComposer {
         self.status.submitting = false;
         self.status.progress = None;
         match result {
-            Ok(WorkStartOutcome::Started(run)) if run.task == task => {
+            Ok(run) if run.task == task => {
                 let authored_message =
                     authored_message_for_started_task(self.status.pending.as_ref(), task);
                 self.status.pending = None;
@@ -446,23 +443,10 @@ impl NewWorkComposer {
                 self.status.started_work = Some(started_work(project_name, run, authored_message));
                 self.close(window, cx);
             }
-            Ok(WorkStartOutcome::Queued {
-                project: queued_project,
-                owner,
-            }) if queued_project == project => {
-                self.status.pending = None;
-                self.status.seat_ready_for_pending = false;
-                self.status.queued_work = Some(QueuedWork {
-                    project,
-                    owner,
-                    project_name,
-                });
-                self.close(window, cx);
-            }
             Err(error) => {
                 self.status.error = Some(error.to_string());
             }
-            Ok(WorkStartOutcome::Started(_) | WorkStartOutcome::Queued { .. }) => {
+            Ok(_) => {
                 self.status.error = Some(
                     "The work result did not match this request. Reload the project.".to_owned(),
                 );

@@ -50,7 +50,7 @@ impl Store {
             if source_record.status() != SourceStatus::Active
                 || source_record.scope() != &ModelScope::Project(project)
             {
-                return Err(StoreError::ControlBlocked);
+                return Err(StoreError::UserModelNotAuthorized);
             }
             Ok(UserBehaviorCursor {
                 project,
@@ -122,11 +122,11 @@ impl Store {
                 || source.scope() != &ModelScope::Project(input.project)
                 || !source.permissions().learn()
             {
-                return Err(StoreError::ControlBlocked);
+                return Err(StoreError::UserModelNotAuthorized);
             }
             let (_, _, _, controls, _) = super::read_state_controls(&transaction, input.model)?;
             if !controls.learn_enabled() {
-                return Err(StoreError::ControlBlocked);
+                return Err(StoreError::UserModelNotAuthorized);
             }
             let project_head: i64 = transaction.query_row(
                 "SELECT COALESCE(MAX(cursor),0) FROM events WHERE project_id=?1",

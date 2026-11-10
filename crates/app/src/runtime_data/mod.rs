@@ -10,7 +10,7 @@ pub(crate) use bootstrap::new_work;
 pub(crate) use bootstrap::test_support;
 pub(crate) use bootstrap::{
     PortableProjectFolderOutcome, ProjectCommandError, ProjectListSnapshotLoadOutcome,
-    SeatMessageResult, StartedRun, WorkStartOutcome, WorkStartPlan, routines, user_model,
+    SeatMessageResult, StartedRun, WorkStartPlan, routines, user_model,
 };
 pub(crate) use bootstrap::{
     ProjectHomeLoadOutcome, ProjectRecoveryIssue, ProjectRootRecoveryOutcome,

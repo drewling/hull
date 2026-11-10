@@ -124,7 +124,7 @@ impl crate::Runtime {
         }
         if source.status() != SourceStatus::Active || !source.permissions().learn() {
             return Err(crate::RuntimeError::Store(
-                hull_store::StoreError::ControlBlocked,
+                hull_store::StoreError::UserModelNotAuthorized,
             ));
         }
         let snapshot = self.user_model_snapshot(model, scope.clone()).await?;
