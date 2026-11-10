@@ -343,12 +343,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: keep `MAX_PROJECT_FILE_BYTES`, one count cap per discovered directory, and the context budgets the spec defines (skill index, web_fetch). Delete the rest. Skills plus commands come to about 1.1K LOC.
 - Depends on: none.
 
-**P2-29 Provider adapters: shared request helper, real error messages, file split**, medium, simplify, M
-- Merges: PRV-03, PRV-06, PRV-08, PRV-12.
-- Evidence: three Anthropic methods repeat credential, header, identity and error handling (`anthropic.rs:209-276`, `318-392`, `424-490`). `safe_message.rs` and the OpenAI `safe_*` allowlists (`openai.rs:901-978`) drop `error.message`, so a low credit balance never reaches the user. There are diagnostic Shape enums. `openai.rs` is 982 lines with stream state at `:563-980`. Providers code is about 63% tests.
-- How: `authorized_post` and `map_http_error` in `anthropic.rs`. Add one `provider_message(body)`: error.message truncated to about 300 chars, with `sk-`, `Bearer`, `key=` and URL query strings scrubbed. Collapse ProviderErrorClass into FailureKind and turn diagnostics into `tracing::debug!`. Move OpenAI stream state to `openai/stream.rs`. Each PR deletes the tests for what it removes, and wire-level tests stay. About -450 LOC.
-- Depends on: none.
-
 **P2-30 Provider config and auth: shared helpers, one config file, providers owns resolution**, medium, simplify, M
 - Merges: PRV-02, RT-20, ARCH-23.
 - Evidence: two OAuth stacks, `anthropic_oauth.rs` (664) and `openai_siwc.rs` (902), duplicate the error enum, Keychain store, refresh, sign-in and sign-out, with 1.66K test LOC. Runtime holds about 2.9K LOC of config and auth: `provider_connection.rs` (998, a lock file, CAS replace, a TEMP_SEQUENCE counter, "markerless legacy"), `provider_routes.rs` (549), `route_config.rs`, `auth.rs` (838), `seat_credentials.rs` and `startup_env.rs`. Keychain logic sits in both crates. The CLI and the app can both write routes.
@@ -377,7 +371,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: PRV-10, ARCH-11.
 - Evidence: only Anthropic Messages and OpenAI Responses adapters exist, and nothing in the repo calls `chat/completions`. OpenRouter is accepted only through Responses (`route_config.rs:207-224`). GOAL.md:28 asks for a provider set like jcode's.
 - How: add one `adapters/chat_completions.rs` (about 450-600 LOC) that reuses `shared.rs`, with a configurable base_url and key reference. Ship Ollama, LM Studio, OpenRouter, Groq, DeepSeek, Together and Gemini-OpenAI as config presets.
-- Depends on: P2-29.
+- Depends on: none.
 
 #### 2c. Tests
 
@@ -646,7 +640,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **Crash and error handling**
 - [ ] `panic_log.rs` writes a bounded, redacted panic file. No `unwrap` or `expect` in production code (lint deny, P0-13).
-- [ ] No unlogged `let _ =` on fallible calls. Provider errors show the provider's own scrubbed message (P2-29).
+- [ ] No unlogged `let _ =` on fallible calls. Provider errors show the provider's own scrubbed message.
 - [ ] One plain message for runtime start failure, with expandable details. No internal vocabulary in user copy (P3-10).
 
 **Performance budgets** (targets in architecture.md, measured by the footprint example and a 50k-event store test)
