@@ -12,7 +12,7 @@ pub(super) async fn inbox(runtime: &Runtime, project: ProjectId) -> Result<Value
     let page = runtime
         .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, None, 100)
         .await?;
-    serde_json::to_value(page).map_err(json_error)
+    serde_json::to_value(page).map_err(|error| json_error(&error))
 }
 
 pub(super) async fn answer_inbox(

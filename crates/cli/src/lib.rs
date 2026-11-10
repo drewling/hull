@@ -203,7 +203,7 @@ pub async fn execute_with_cancellation(
         CliCommand::Status => status(runtime, project).await,
         CliCommand::Seats => {
             let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
-            serde_json::to_value(snapshot).map_err(json_error)
+            serde_json::to_value(snapshot).map_err(|error| json_error(&error))
         }
         CliCommand::SeatTranscript { seat, cursor } => {
             transcript::transcript(runtime, project, seat, *cursor, cancellation).await
@@ -234,7 +234,7 @@ pub async fn execute_with_cancellation(
         }
         CliCommand::Projects => {
             let page = runtime.list_projects(0, PROJECT_LIST_LIMIT).await?;
-            serde_json::to_value(page).map_err(json_error)
+            serde_json::to_value(page).map_err(|error| json_error(&error))
         }
         CliCommand::WorkCreate {
             seat,
@@ -311,7 +311,7 @@ async fn undo(runtime: &Runtime, project: ProjectId, seat: &str) -> Result<Value
         .await
         .map_err(project_seat_cli_error)?;
     let result = runtime.undo_latest_project_turn(project, seat).await?;
-    serde_json::to_value(result).map_err(json_error)
+    serde_json::to_value(result).map_err(|error| json_error(&error))
 }
 
 async fn set_seat_turn_limit(
@@ -353,8 +353,7 @@ fn parse_id<T: for<'de> Deserialize<'de>>(value: &str, label: &str) -> Result<T,
         .map_err(|_| CliError(format!("invalid {label} ID")))
 }
 
-#[allow(clippy::needless_pass_by_value)]
-fn json_error(error: serde_json::Error) -> CliError {
+fn json_error(error: &serde_json::Error) -> CliError {
     CliError(format!("JSON encoding failed: {error}"))
 }
 

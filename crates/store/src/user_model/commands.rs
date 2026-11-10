@@ -41,7 +41,11 @@ impl super::super::Store {
     /// # Errors
     /// Returns an error for invalid correction provenance, a missing/removed source or episode,
     /// stale state, disabled learning, or conflicting command replay.
-    #[allow(clippy::needless_pass_by_value, clippy::too_many_lines)]
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "Evidence corrections are submitted as one owned Store command."
+    )]
+    #[allow(clippy::too_many_lines)]
     pub fn correct_user_model_evidence(
         &self,
         input: CorrectUserModelEvidenceInput,
@@ -185,7 +189,11 @@ impl super::super::Store {
     /// # Errors
     /// Returns an error for replay conflicts, stale model state, invalid trust/provenance,
     /// unauthorized actors, mismatched source pins, or a disabled learning permission.
-    #[allow(clippy::needless_pass_by_value, clippy::too_many_lines)]
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "Evidence recording is submitted as one owned Store command and committed atomically."
+    )]
+    #[allow(clippy::too_many_lines)]
     pub fn record_evidence(
         &self,
         input: RecordEvidenceInput,
@@ -327,7 +335,10 @@ impl super::super::Store {
     ///
     /// # Errors
     /// Returns an error for non-user actors, changed-payload replay, stale state, or invalid scope.
-    #[allow(clippy::needless_pass_by_value)]
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "Learning-control changes are submitted as one owned Store command."
+    )]
     pub fn set_learning_controls(
         &self,
         input: SetLearningControlsInput,
@@ -394,7 +405,11 @@ impl super::super::Store {
     /// # Errors
     /// Returns an error for replay conflicts, stale pins, invalid generation provenance,
     /// unauthorized actors, missing evidence, or disabled model-use permissions.
-    #[allow(clippy::needless_pass_by_value, clippy::too_many_lines)]
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "User-model replacement is submitted as one owned Store command."
+    )]
+    #[allow(clippy::too_many_lines)]
     pub fn replace_user_model(
         &self,
         input: ReplaceUserModelInput,
@@ -502,7 +517,10 @@ impl super::super::Store {
     ///
     /// # Errors
     /// Returns an error for a non-user actor, changed-payload replay, stale state, or bad scope.
-    #[allow(clippy::needless_pass_by_value)]
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "Source removal is submitted as one owned Store command."
+    )]
     pub fn remove_model_source(
         &self,
         input: RemoveModelSourceInput,
