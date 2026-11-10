@@ -119,50 +119,6 @@ impl<'de> Deserialize<'de> for ProviderCallId {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
-#[serde(transparent)]
-pub struct Generation(u64);
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("generation must be greater than zero")]
-pub struct InvalidGeneration;
-
-impl Generation {
-    pub const FIRST: Self = Self(1);
-
-    /// Creates a positive generation counter.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`InvalidGeneration`] for zero, which is reserved as an uninitialized value.
-    pub fn new(value: u64) -> Result<Self, InvalidGeneration> {
-        if value == 0 {
-            return Err(InvalidGeneration);
-        }
-        Ok(Self(value))
-    }
-
-    #[must_use]
-    pub const fn get(self) -> u64 {
-        self.0
-    }
-
-    #[must_use]
-    pub fn next(self) -> Option<Self> {
-        self.0.checked_add(1).map(Self)
-    }
-}
-
-impl<'de> Deserialize<'de> for Generation {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        let value = u64::deserialize(deserializer)?;
-        Self::new(value).map_err(serde::de::Error::custom)
-    }
-}
-
 #[derive(
     Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize,
 )]
