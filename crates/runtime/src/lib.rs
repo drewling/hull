@@ -110,9 +110,8 @@ pub use hull_core::{
     WorkExecutionInputPin, WorkExecutionInputV1,
 };
 pub use hull_providers::{
-    Capability, CapabilityAvailability, CapabilityRequirements, CredentialRef, Provider,
-    ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream,
-    Route, RouteCapabilities, RouteId,
+    CredentialRef, Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
+    ProviderRequest, ProviderStream, Route, RouteId,
 };
 pub use project_active_work::{
     ActiveWorkSeatFreshness, ProjectActiveWorkItem, ProjectActiveWorkSnapshot,

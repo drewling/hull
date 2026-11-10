@@ -19,9 +19,8 @@ use hull_core::{
     CommandId, ContentBlock, EventCursor, Message, ProjectId, ProviderCallId, Role, SeatId,
 };
 use hull_providers::{
-    Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderError,
-    ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route,
-    RouteCapabilities, RouteId,
+    Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
+    ProviderStream, Route, RouteId,
 };
 use hull_runtime::{
     ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, ToolRegistration,
@@ -65,10 +64,6 @@ fn route() -> Route {
         "https://example.invalid",
         "cli-test-model",
         None,
-        RouteCapabilities {
-            required: CapabilityRequirements::from_iter([Capability::Streaming]),
-            available: CapabilityAvailability::from_iter([Capability::Streaming]),
-        },
     )
 }
 

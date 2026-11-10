@@ -340,12 +340,6 @@ async fn anthropic_provider_sends_bearer_and_subscription_beta_for_oauth_session
         endpoint,
         "claude-test-model",
         Some(reference),
-        crate::RouteCapabilities {
-            required: [crate::Capability::Streaming].into_iter().collect(),
-            available: [crate::Capability::Streaming, crate::Capability::ToolCalls]
-                .into_iter()
-                .collect(),
-        },
     );
     let request = crate::ProviderRequest::new(
         route,

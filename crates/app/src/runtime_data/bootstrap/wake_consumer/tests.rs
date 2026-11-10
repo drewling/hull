@@ -6,10 +6,9 @@ use hull_core::{
     Role, RunId, RunState, Scope, SeatId, SourceRevision, TaskId,
 };
 use hull_runtime::{
-    Capability, CapabilityAvailability, CapabilityRequirements, ConfiguredRouteSummary,
-    CreateWorkInput, CredentialRef, HostProviderRouteSettings, Provider, ProviderError,
-    ProviderEvent, ProviderFuture, ProviderId, ProviderRegistration, ProviderRequest,
-    ProviderStream, Route, RouteCapabilities, RouteId, RuntimeCommand, ShutdownMode, Store,
+    ConfiguredRouteSummary, CreateWorkInput, CredentialRef, HostProviderRouteSettings, Provider,
+    ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRegistration,
+    ProviderRequest, ProviderStream, Route, RouteId, RuntimeCommand, ShutdownMode, Store,
     host_config::host_tool_registrations,
 };
 use serde_json::json;
@@ -31,12 +30,6 @@ struct LeadDelegationProvider {
 }
 
 impl Provider for LeadDelegationProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming, Capability::ToolCalls]
-            .into_iter()
-            .collect()
-    }
-
     fn stream(
         &self,
         request: ProviderRequest,
@@ -175,13 +168,6 @@ async fn host_consumer_pages_and_executes_lead_delegations() {
         "https://example.invalid",
         "fixture-model",
         Some(CredentialRef::from("fixture-credential")),
-        RouteCapabilities {
-            required: CapabilityRequirements::from_iter([Capability::Streaming]),
-            available: CapabilityAvailability::from_iter([
-                Capability::Streaming,
-                Capability::ToolCalls,
-            ]),
-        },
     );
     let (received_instructions, mut instruction_rx) = mpsc::unbounded_channel();
     let offered_tools = Arc::new(Mutex::new(Vec::new()));
@@ -437,13 +423,6 @@ async fn restarted_host_discovers_and_delivers_secondary_project_wakes() {
         "https://example.invalid",
         "fixture-model",
         Some(CredentialRef::from("fixture-credential")),
-        RouteCapabilities {
-            required: CapabilityRequirements::from_iter([Capability::Streaming]),
-            available: CapabilityAvailability::from_iter([
-                Capability::Streaming,
-                Capability::ToolCalls,
-            ]),
-        },
     );
     let (received_instructions, mut instruction_rx) = mpsc::unbounded_channel();
     let offered_tools = Arc::new(Mutex::new(Vec::new()));

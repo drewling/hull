@@ -1,10 +1,10 @@
 use super::*;
 use crate::{
-    Capability, HostProviderRouteSettings, Provider, ProviderError, ProviderFuture,
-    ProviderRegistration, ProviderStream, Route, RouteCapabilities,
+    HostProviderRouteSettings, Provider, ProviderError, ProviderFuture, ProviderRegistration,
+    ProviderStream, Route,
 };
 use futures_util::{StreamExt, stream};
-use hull_providers::{CapabilityAvailability, ProviderId, RouteId};
+use hull_providers::{ProviderId, RouteId};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
@@ -38,10 +38,6 @@ fn configured_runtime(directory: &tempfile::TempDir, provider: Arc<dyn Provider>
             "https://provider.invalid",
             "fixture-model",
             None,
-            RouteCapabilities {
-                required: [Capability::Streaming].into_iter().collect(),
-                available: [Capability::Streaming].into_iter().collect(),
-            },
         )],
         vec![ProviderRegistration {
             id: ProviderId::from("host-stream-provider"),
@@ -70,12 +66,6 @@ fn tool_capable_runtime(directory: &tempfile::TempDir, provider: Arc<dyn Provide
             "https://provider.invalid",
             "fixture-model",
             None,
-            RouteCapabilities {
-                required: [Capability::Streaming].into_iter().collect(),
-                available: [Capability::Streaming, Capability::ToolCalls]
-                    .into_iter()
-                    .collect(),
-            },
         )],
         vec![ProviderRegistration {
             id: ProviderId::from("host-delegation-provider"),
@@ -139,10 +129,6 @@ async fn host_turn_read_waits_for_previously_tracked_store_workers() {
 }
 
 impl Provider for StreamingProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming].into_iter().collect()
-    }
-
     fn stream(
         &self,
         _request: ProviderRequest,
@@ -179,12 +165,6 @@ impl Provider for StreamingProvider {
 }
 
 impl Provider for ScriptedToolProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming, Capability::ToolCalls]
-            .into_iter()
-            .collect()
-    }
-
     fn stream(
         &self,
         request: ProviderRequest,
@@ -620,10 +600,6 @@ async fn unconfigured_host_chat_retains_input_without_requiring_a_project() {
 }
 
 impl Provider for FailingProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming].into_iter().collect()
-    }
-
     fn stream(
         &self,
         _request: ProviderRequest,
@@ -645,10 +621,6 @@ async fn ambiguous_host_provider_failure_is_uncertain() {
         "https://provider.invalid",
         "fixture-model",
         None,
-        RouteCapabilities {
-            required: [Capability::Streaming].into_iter().collect(),
-            available: [Capability::Streaming].into_iter().collect(),
-        },
     );
     let runtime = Runtime::new(
         hull_store::Store::open(directory.path().join("store.sqlite")).unwrap(),
@@ -704,13 +676,8 @@ async fn host_conversation_stream_orders_deltas_and_persists_completed_turn() {
         .unwrap();
     assert_eq!(submitted.assistant_text.as_deref(), Some("Hello world"));
 
-    let text = events.recv().await.unwrap();
     let terminal = events.recv().await.unwrap();
-    assert_eq!([text.command_id, terminal.command_id], [command_id; 2]);
-    assert_eq!(
-        text.update,
-        HostConversationStreamUpdate::TextDelta("Hello world".into())
-    );
+    assert_eq!(terminal.command_id, command_id);
     assert_eq!(
         terminal.update,
         HostConversationStreamUpdate::TurnSettled(submitted.clone())
@@ -864,9 +831,7 @@ async fn lagged_host_stream_reconciles_the_lost_terminal_from_history() {
         .send_host_conversation_message(command_id, "hello".into(), CancellationToken::new())
         .await
         .unwrap();
-    for _ in 0..2 {
-        events.recv().await.unwrap();
-    }
+    events.recv().await.unwrap();
 
     runtime.publish_host_conversation_update(
         command_id,

@@ -3,15 +3,10 @@ use futures_util::stream;
 use hull_core::{
     ContentHash, MessageId, ProjectRelativePath, ProviderCallId, Role, ToolOutcome, ToolSchema,
 };
-use hull_providers::{
-    CapabilityAvailability, ProviderFuture, ProviderId, RouteCapabilities, RouteId,
-};
-use std::{
-    collections::BTreeSet,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, AtomicUsize},
-    },
+use hull_providers::{ProviderFuture, ProviderId, RouteId};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, AtomicUsize},
 };
 
 fn write_hook_config(directory: &std::path::Path, config: &serde_json::Value) {
@@ -187,10 +182,6 @@ struct SeatModelRouteGateProvider {
 }
 
 impl Provider for SeatModelRouteGateProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming].into_iter().collect()
-    }
-
     fn stream(
         &self,
         _request: ProviderRequest,
@@ -243,12 +234,6 @@ struct DuplicateNativeIdProvider {
 }
 
 impl Provider for DuplicateNativeIdProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming, Capability::ToolCalls]
-            .into_iter()
-            .collect()
-    }
-
     fn stream(
         &self,
         _request: ProviderRequest,
@@ -345,12 +330,6 @@ fn project_tool_error_matches(request: &ProviderRequest, expected: &str) -> bool
 }
 
 impl Provider for ProjectReadThenEditProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming, Capability::ToolCalls]
-            .into_iter()
-            .collect()
-    }
-
     fn stream(
         &self,
         request: ProviderRequest,
@@ -429,12 +408,6 @@ impl Provider for ProjectReadThenEditProvider {
 }
 
 impl Provider for ConfigurableToolProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming, Capability::ToolCalls]
-            .into_iter()
-            .collect()
-    }
-
     fn stream(
         &self,
         request: ProviderRequest,
@@ -547,10 +520,6 @@ impl RuntimeTool for CancelledTool {
 struct FailingProvider;
 
 impl Provider for FailingProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming].into_iter().collect()
-    }
-
     fn stream(
         &self,
         _request: ProviderRequest,
@@ -565,10 +534,6 @@ impl Provider for FailingProvider {
 struct IncompleteProvider;
 
 impl Provider for IncompleteProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming].into_iter().collect()
-    }
-
     fn stream(
         &self,
         _request: ProviderRequest,
@@ -595,7 +560,7 @@ pub(crate) fn test_runtime(root: &Path) -> Runtime {
 
 fn test_runtime_with(root: &Path, adapter: Arc<dyn Provider>) -> Runtime {
     let store = Store::open(root.join("store.sqlite")).unwrap();
-    let (route, provider) = test_route_and_provider(adapter, false);
+    let (route, provider) = test_route_and_provider(adapter);
     Runtime::new(store, root.join("artifacts"), vec![route], vec![provider]).unwrap()
 }
 
@@ -605,7 +570,7 @@ fn test_runtime_with_tools(
     tools: Vec<ToolRegistration>,
 ) -> Runtime {
     let store = Store::open(root.join("store.sqlite")).unwrap();
-    let (route, provider) = test_route_and_provider(adapter, true);
+    let (route, provider) = test_route_and_provider(adapter);
     Runtime::new_with_tools(
         store,
         root.join("artifacts"),
@@ -633,7 +598,7 @@ async fn test_runtime_with_hooks_and_tools(
     tools: Vec<ToolRegistration>,
 ) -> Runtime {
     let store = Store::open(root.join("store.sqlite")).unwrap();
-    let (route, provider) = test_route_and_provider(adapter, !tools.is_empty());
+    let (route, provider) = test_route_and_provider(adapter);
     Runtime::new_with_mcp_servers_and_hooks(
         store,
         root.join("artifacts"),
@@ -650,26 +615,14 @@ async fn test_runtime_with_hooks_and_tools(
     .unwrap()
 }
 
-fn test_route_and_provider(
-    adapter: Arc<dyn Provider>,
-    tool_calls_available: bool,
-) -> (Route, ProviderRegistration) {
+fn test_route_and_provider(adapter: Arc<dyn Provider>) -> (Route, ProviderRegistration) {
     let provider_id = ProviderId::from("scripted");
-    let available = if tool_calls_available {
-        BTreeSet::from([Capability::Streaming, Capability::ToolCalls])
-    } else {
-        BTreeSet::from([Capability::Streaming])
-    };
     let route = Route::new(
         RouteId::from("scripted-route"),
         provider_id.clone(),
         "https://example.invalid",
         "test-model",
         None,
-        RouteCapabilities {
-            required: BTreeSet::from([Capability::Streaming]).into(),
-            available: available.into(),
-        },
     );
     let provider = ProviderRegistration {
         id: provider_id,

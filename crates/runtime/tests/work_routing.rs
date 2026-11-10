@@ -5,9 +5,8 @@ use hull_core::{
     TaskId,
 };
 use hull_providers::{
-    Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderError,
-    ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route,
-    RouteCapabilities, RouteId,
+    Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
+    ProviderStream, Route, RouteId,
 };
 use hull_runtime::{ProviderRegistration, Runtime, RuntimeCommand, RuntimeError, ShutdownMode};
 use hull_store::{CreateMissionInput, CreateWorkInput, Store};
@@ -26,12 +25,6 @@ struct CountingProvider {
 }
 
 impl Provider for CountingProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming, Capability::ToolCalls]
-            .into_iter()
-            .collect()
-    }
-
     fn stream(
         &self,
         _request: ProviderRequest,
@@ -101,16 +94,6 @@ async fn public_runtime_rejects_unscoped_or_unverified_work_artifacts_without_mu
         "https://example.invalid",
         "qa-work-routing-model",
         None,
-        RouteCapabilities {
-            required: CapabilityRequirements::from_iter([
-                Capability::Streaming,
-                Capability::ToolCalls,
-            ]),
-            available: CapabilityAvailability::from_iter([
-                Capability::Streaming,
-                Capability::ToolCalls,
-            ]),
-        },
     );
     let runtime = Runtime::new_with_tools(
         Store::open(root.path().join("work-routing.sqlite")).unwrap(),

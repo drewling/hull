@@ -4,9 +4,8 @@ use hull_core::{
     ProjectRelativePath, QueueItemId, Role, Scope, SeatId, SourceRevision, TaskId, Timestamp,
 };
 use hull_providers::{
-    Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderError,
-    ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route,
-    RouteCapabilities, RouteId,
+    Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
+    ProviderStream, Route, RouteId,
 };
 use hull_runtime::{
     ProviderRegistration, Runtime, RuntimeCommand, WakeDispatchInput, WakeDispatchOutcome,
@@ -29,10 +28,6 @@ struct WakeProvider {
 }
 
 impl Provider for WakeProvider {
-    fn capabilities(&self, _: &Route) -> CapabilityAvailability {
-        [Capability::Streaming].into_iter().collect()
-    }
-
     fn stream(
         &self,
         request: ProviderRequest,
@@ -233,10 +228,6 @@ fn runtime_for(root: &Path, route: RouteId, provider: Arc<WakeProvider>) -> Runt
             "https://example.invalid",
             "wake-test-model",
             None,
-            RouteCapabilities {
-                required: CapabilityRequirements::from_iter([Capability::Streaming]),
-                available: CapabilityAvailability::from_iter([Capability::Streaming]),
-            },
         )],
         vec![ProviderRegistration {
             id: ProviderId::from("wake-test-provider"),

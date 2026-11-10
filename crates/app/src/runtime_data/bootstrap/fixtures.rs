@@ -4,15 +4,14 @@ use hull_core::{
     ProjectRelativePath, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId,
 };
 use hull_runtime::{
-    Capability, CapabilityAvailability, CapabilityRequirements, CredentialRef, Provider,
-    ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream,
-    Route, RouteCapabilities, RouteId,
-};
-use hull_runtime::{
     ConfiguredRouteSummary, HostProviderRouteSettings, ProviderRegistration, Runtime,
     RuntimeCommand,
 };
 use hull_runtime::{CreateWorkInput, Store};
+use hull_runtime::{
+    CredentialRef, Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
+    ProviderRequest, ProviderStream, Route, RouteId,
+};
 use std::{
     future::Future,
     pin::pin,
@@ -32,10 +31,6 @@ pub(super) struct StartProofProvider {
 }
 
 impl Provider for StartProofProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming].into_iter().collect()
-    }
-
     fn count_input_tokens(
         &self,
         request: ProviderRequest,
@@ -126,10 +121,6 @@ impl ComposerStartFixture {
             "https://example.invalid",
             "fixture-model",
             Some(CredentialRef::from("fixture-credential")),
-            RouteCapabilities {
-                required: CapabilityRequirements::from_iter([Capability::Streaming]),
-                available: CapabilityAvailability::from_iter([Capability::Streaming]),
-            },
         );
         let requested = Arc::new(std::sync::Mutex::new(None));
         let provider_started = Arc::new(tokio::sync::Notify::new());

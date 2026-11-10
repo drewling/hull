@@ -15,16 +15,6 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
         "https://example.invalid",
         "ask-user-generate-model",
         None,
-        RouteCapabilities {
-            required: CapabilityRequirements::from_iter([
-                Capability::Streaming,
-                Capability::ToolCalls,
-            ]),
-            available: CapabilityAvailability::from_iter([
-                Capability::Streaming,
-                Capability::ToolCalls,
-            ]),
-        },
     );
     let runtime = Runtime::new(
         store.clone(),
@@ -251,16 +241,6 @@ async fn cli_answer_to_queue_less_ask_user_wakes_owner_and_continues() {
         "https://example.invalid",
         "ask-user-queue-less-model",
         None,
-        RouteCapabilities {
-            required: CapabilityRequirements::from_iter([
-                Capability::Streaming,
-                Capability::ToolCalls,
-            ]),
-            available: CapabilityAvailability::from_iter([
-                Capability::Streaming,
-                Capability::ToolCalls,
-            ]),
-        },
     );
     let runtime = Runtime::new(
         store.clone(),

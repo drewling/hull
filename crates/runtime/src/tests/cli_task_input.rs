@@ -9,10 +9,6 @@ struct RequestCaptureProvider {
 }
 
 impl Provider for RequestCaptureProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming].into_iter().collect()
-    }
-
     fn stream(
         &self,
         request: ProviderRequest,

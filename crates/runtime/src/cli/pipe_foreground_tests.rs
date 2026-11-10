@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::HashMap,
     fs,
     path::Path,
     sync::{
@@ -18,8 +18,8 @@ use hull_core::{
     SeatId, SeatLifecycleState, SourceRevision, TaskId, Timestamp, WakeId,
 };
 use hull_providers::{
-    Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
-    ProviderId, ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
+    Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
+    ProviderStream, Route, RouteId,
 };
 use tokio::time::Duration;
 use tokio_util::sync::CancellationToken;
@@ -27,10 +27,6 @@ use tokio_util::sync::CancellationToken;
 struct ForegroundCountingProvider(Arc<AtomicUsize>);
 
 impl Provider for ForegroundCountingProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming].into_iter().collect()
-    }
-
     fn stream(
         &self,
         _request: ProviderRequest,
@@ -67,17 +63,12 @@ async fn foreground_fixture(directory: &Path) -> ForegroundFixture {
     );
     let calls = Arc::new(AtomicUsize::new(0));
     let adapter: Arc<dyn Provider> = Arc::new(ForegroundCountingProvider(calls.clone()));
-    let capabilities: BTreeSet<_> = [Capability::Streaming].into_iter().collect();
     let route = Route::new(
         route_id.clone(),
         provider_id.clone(),
         "https://example.invalid",
         "test-model",
         None,
-        RouteCapabilities {
-            required: BTreeSet::from([Capability::Streaming]).into(),
-            available: capabilities.into(),
-        },
     );
     let provider = ProviderRegistration {
         id: provider_id,
