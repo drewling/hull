@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The one shared dev build for UI screenshots, so seats stop building their own release binaries.
 #
-#   dev.sh build                       rebuild ~/.hull-target-dev release binaries from the checkout's HEAD (-j4, signed by the
-#                                      workspace compiler wrapper, offscreen-capture on) and record its SHA.
+#   dev.sh build                       rebuild ~/.hull-target-dev release binaries from the checkout's HEAD (-j4, signed with
+#                                      scripts/sign-dev, offscreen-capture on) and record its SHA.
 #   dev.sh shot <out-dir> <scenario> [light|dark] [WxH] [-- APP_ARGS ...]
 #                                      play a scenario against the dev binary and write PNGs to <out-dir>.
 #                                      Prints the binary SHA and mtime first. Default store: a fresh scratch dir.
@@ -23,6 +23,7 @@ build)
     cargo build -j4 --release -p hull-runtime -p hull-app \
       --features hull-app/offscreen-capture
   CARGO_TARGET_DIR="$TARGET" cargo build -p hull-runtime --example capture_seed
+  "$ROOT/scripts/sign-dev" "$BIN" "$CLI_BIN"
   git rev-parse --short HEAD >"$STAMP"
   echo "built $(cat "$STAMP") app $(stat -f %Sm "$BIN") CLI $(stat -f %Sm "$CLI_BIN")"
   ;;
