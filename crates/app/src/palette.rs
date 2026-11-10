@@ -1,829 +1,379 @@
+mod commands;
 mod results;
+mod rows;
+mod state;
 
-pub(crate) use results::PaletteDiagnosticDetail;
-#[cfg(test)]
-use results::rank_results;
-pub use results::{
-    Availability, PaletteCommandId, PaletteResult, PaletteResultId, app_palette_results,
-    label_match_ranges,
+pub(crate) use commands::prompt_command_arguments;
+pub use results::{PaletteCommandId, PaletteResult, PaletteResultId, app_palette_results};
+pub(crate) use results::{apply_keymap_shortcuts, label_match_ranges};
+use rows::PaletteResults;
+use state::{PaletteEffect, PaletteKey, PaletteState};
+
+use gpui::{
+    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, InteractiveElement,
+    IntoElement, MouseButton, ParentElement, Render, Styled, Subscription, Task, Window,
+    WindowAppearance, div, px,
 };
-pub(crate) use results::{
-    append_prompt_command_diagnostics, append_prompt_command_retry, append_prompt_commands,
-    apply_keymap_shortcuts,
+use gpui_component::list::{List, ListEvent, ListState};
+
+use crate::runtime_data::RuntimeProjectData;
+use crate::theme::{
+    ActiveHullTheme as _, PALETTE_NOTICE_RESERVE_HEIGHT, SURFACE_RADIUS, effective_appearance,
 };
-use results::{cap_seat_results, visible_results};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PaletteKey {
-    Up,
-    Down,
-    PageUp,
-    PageDown,
-    Enter,
-    Escape,
+pub(crate) enum PaletteEvent {
+    /// Escape, or a click outside the panel.
+    Dismissed,
+    Execute {
+        id: PaletteResultId,
+        keyboard_navigation: bool,
+        query: String,
+    },
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum PaletteEffect {
-    Close,
-    Execute(PaletteResultId),
-    Unavailable(String),
-    DiagnosticsToggled,
-    CollapseDiagnostics,
+pub(crate) struct PaletteOpening {
+    pub items: Vec<PaletteResult>,
+    pub running_seats: Vec<String>,
+    pub runtime_data: Option<RuntimeProjectData>,
+    pub return_focus: FocusHandle,
 }
 
-pub struct PaletteState {
-    items: Vec<PaletteResult>,
-    results: Vec<PaletteResult>,
-    query: String,
-    cursor_char: usize,
-    selected_id: Option<PaletteResultId>,
-    recent_seats: Vec<String>,
-    seat_overflow: usize,
-    diagnostics_expanded: bool,
-    is_open: bool,
+pub(crate) struct CommandPalette {
+    list: Entity<ListState<PaletteResults>>,
+    notice: Option<String>,
+    base_items: Vec<PaletteResult>,
+    runtime_data: Option<RuntimeProjectData>,
+    return_focus: Option<FocusHandle>,
+    enter_latched: bool,
+    discovery: Task<()>,
+    _list_subscription: Subscription,
 }
 
-impl PaletteState {
-    pub fn new(items: Vec<PaletteResult>) -> Self {
-        let (results, seat_overflow) = cap_seat_results(visible_results(&items, "", &[]));
+impl EventEmitter<PaletteEvent> for CommandPalette {}
+
+impl CommandPalette {
+    pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let palette = cx.weak_entity();
+        let list = cx.new(|cx| {
+            ListState::new(
+                PaletteResults::new(PaletteState::new(Vec::new()), palette),
+                window,
+                cx,
+            )
+        });
+        let _list_subscription = cx.subscribe_in(&list, window, Self::on_list_event);
         Self {
-            items,
-            results,
-            query: String::new(),
-            cursor_char: 0,
-            selected_id: None,
-            recent_seats: Vec::new(),
-            seat_overflow,
-            diagnostics_expanded: false,
-            is_open: false,
+            list,
+            notice: None,
+            base_items: Vec::new(),
+            runtime_data: None,
+            return_focus: None,
+            enter_latched: false,
+            discovery: Task::ready(()),
+            _list_subscription,
         }
     }
 
-    pub fn open(&mut self) {
-        self.is_open = true;
-        self.diagnostics_expanded = false;
-        self.select_first_available();
+    pub(crate) fn is_open(&self, cx: &App) -> bool {
+        self.list.read(cx).delegate().state.is_open()
     }
 
-    pub fn close(&mut self) {
-        self.is_open = false;
-        self.query.clear();
-        self.cursor_char = 0;
-        self.diagnostics_expanded = false;
-        (self.results, self.seat_overflow) =
-            cap_seat_results(visible_results(&self.items, "", &self.recent_seats));
-        self.selected_id = None;
+    pub(crate) fn open(
+        &mut self,
+        opening: PaletteOpening,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.notice = None;
+        self.base_items = opening.items.clone();
+        self.runtime_data = opening.runtime_data;
+        self.return_focus = Some(opening.return_focus);
+        self.edit(window, cx, |state| {
+            state.replace_items(opening.items);
+            state.prioritize_running_seats(&opening.running_seats);
+            state.open();
+        });
+        self.refresh_commands(window, cx);
     }
 
-    pub fn is_open(&self) -> bool {
-        self.is_open
+    /// Closes the palette and hands back where focus should return.
+    pub(crate) fn close(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<FocusHandle> {
+        self.discovery = Task::ready(());
+        self.notice = None;
+        self.edit(window, cx, PaletteState::close);
+        self.return_focus.take()
     }
 
-    pub fn query(&self) -> &str {
-        &self.query
+    pub(crate) fn set_notice(&mut self, notice: String, cx: &mut Context<Self>) {
+        self.notice = Some(notice);
+        cx.notify();
     }
 
-    pub fn query_with_caret(&self) -> String {
-        let byte_index = self
-            .query
-            .char_indices()
-            .nth(self.cursor_char)
-            .map_or(self.query.len(), |(index, _)| index);
-        format!(
-            "{}│{}",
-            &self.query[..byte_index],
-            &self.query[byte_index..]
-        )
-    }
-
-    pub fn results(&self) -> &[PaletteResult] {
-        &self.results
-    }
-
-    pub fn selected_id(&self) -> Option<&PaletteResultId> {
-        self.selected_id.as_ref()
-    }
-
-    pub fn selected_result(&self) -> Option<&PaletteResult> {
-        self.selected_index()
-            .and_then(|index| self.results.get(index))
-    }
-
-    pub fn diagnostics_expanded(&self) -> bool {
-        self.diagnostics_expanded
-    }
-
-    pub fn collapse_diagnostics(&mut self) -> bool {
-        std::mem::replace(&mut self.diagnostics_expanded, false)
-    }
-
-    pub fn result_count(&self) -> usize {
-        self.results.len() + self.seat_overflow
-    }
-
-    pub fn seat_overflow_count(&self) -> usize {
-        self.seat_overflow
-    }
-
-    pub fn seat_overflow_message(&self) -> Option<String> {
-        (self.seat_overflow > 0)
-            .then(|| format!("{} more seats. Keep typing to narrow.", self.seat_overflow))
-    }
-
-    pub fn select_result(&mut self, id: &PaletteResultId) -> bool {
-        if self.results.iter().any(|result| &result.id == id) {
-            self.set_selected_id(Some(id.clone()));
-            true
+    /// Lets the shell swallow the key-repeat and key-up of the Enter that ran a command, so it
+    /// cannot press the next focused control.
+    pub(crate) fn swallow_enter_repeat(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &App,
+    ) -> bool {
+        if !event.keystroke.key.eq_ignore_ascii_case("enter") {
+            return false;
+        }
+        let open = self.is_open(cx);
+        let swallow = if event.is_held {
+            self.enter_latched
         } else {
+            self.enter_latched = open;
             false
-        }
-    }
-
-    pub fn remember_seat(&mut self, id: &str) {
-        self.recent_seats.retain(|recent| recent != id);
-        self.recent_seats.insert(0, id.to_owned());
-        self.recent_seats.truncate(5);
-        if self.query.is_empty() {
-            (self.results, self.seat_overflow) =
-                cap_seat_results(visible_results(&self.items, "", &self.recent_seats));
-        }
-    }
-
-    pub(crate) fn prioritize_running_seats(&mut self, seats: &[crate::fixtures::AppSeat]) {
-        for seat in seats
-            .iter()
-            .filter(|seat| seat.status == crate::fixtures::AppSeatStatus::Running)
-        {
-            self.remember_seat(&seat.id);
-        }
-    }
-
-    pub fn insert_text(&mut self, text: &str) {
-        let byte_index = self
-            .query
-            .char_indices()
-            .nth(self.cursor_char)
-            .map_or(self.query.len(), |(index, _)| index);
-        self.query.insert_str(byte_index, text);
-        self.cursor_char += text.chars().count();
-        self.refresh_results();
-    }
-
-    pub fn backspace(&mut self) {
-        if self.cursor_char == 0 {
-            return;
-        }
-        let byte_end = self
-            .query
-            .char_indices()
-            .nth(self.cursor_char)
-            .map_or(self.query.len(), |(index, _)| index);
-        let byte_start = self
-            .query
-            .char_indices()
-            .nth(self.cursor_char - 1)
-            .map_or(0, |(index, _)| index);
-        self.query.replace_range(byte_start..byte_end, "");
-        self.cursor_char -= 1;
-        self.refresh_results();
-    }
-
-    pub fn delete_forward(&mut self) {
-        let Some((byte_start, character)) = self.query.char_indices().nth(self.cursor_char) else {
-            return;
         };
-        self.query
-            .replace_range(byte_start..byte_start + character.len_utf8(), "");
-        self.refresh_results();
+        if open || swallow {
+            window.prevent_default();
+        }
+        swallow
     }
 
-    pub fn move_cursor(&mut self, delta: isize) {
-        self.cursor_char = self
-            .cursor_char
-            .saturating_add_signed(delta)
-            .min(self.query.chars().count());
+    pub(crate) fn consume_enter_key_up(&mut self, event: &gpui::KeyUpEvent) -> bool {
+        let consume = event.keystroke.key.eq_ignore_ascii_case("enter") && self.enter_latched;
+        if consume {
+            self.enter_latched = false;
+        }
+        consume
     }
 
-    pub fn move_cursor_to_end(&mut self) {
-        self.cursor_char = self.query.chars().count();
-    }
-
-    pub fn move_cursor_to_start(&mut self) {
-        self.cursor_char = 0;
-    }
-
-    fn refresh_results(&mut self) {
-        self.diagnostics_expanded = false;
-        (self.results, self.seat_overflow) = cap_seat_results(visible_results(
-            &self.items,
-            &self.query,
-            &self.recent_seats,
-        ));
-        self.select_first_result();
-    }
-
-    pub fn replace_items(&mut self, items: Vec<PaletteResult>) {
-        self.diagnostics_expanded = false;
-        let prior_selection = self.selected_id.clone();
-        let prior_index = prior_selection
-            .as_ref()
-            .and_then(|id| self.results.iter().position(|result| &result.id == id));
-        self.items = items;
-        (self.results, self.seat_overflow) = cap_seat_results(visible_results(
-            &self.items,
-            &self.query,
-            &self.recent_seats,
-        ));
-        if let Some(id) = prior_selection.filter(|id| self.results.iter().any(|r| &r.id == id)) {
-            self.set_selected_id(Some(id));
-        } else if let Some(index) = prior_index.filter(|_| !self.results.is_empty()) {
-            self.set_selected_id(Some(
-                self.results[index.min(self.results.len() - 1)].id.clone(),
-            ));
+    pub(crate) fn handle_key_down(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = event.keystroke.key.as_str();
+        let modifiers = event.keystroke.modifiers;
+        if modifiers.control && key.eq_ignore_ascii_case("p") {
+            self.move_selection(PaletteKey::Up, window, cx);
+        } else if modifiers.control && key.eq_ignore_ascii_case("n") {
+            self.move_selection(PaletteKey::Down, window, cx);
+        } else if !modifiers.control
+            && !modifiers.platform
+            && let Some(character) = event.keystroke.key_char.as_deref()
+            && !character.chars().any(char::is_control)
+        {
+            self.edit_query(window, cx, |state| state.insert_text(character));
         } else {
-            self.select_first_available();
+            self.handle_named_key(&key.to_ascii_lowercase(), event.is_held, window, cx);
         }
     }
 
-    pub fn handle_key(&mut self, key: PaletteKey) -> Option<PaletteEffect> {
-        if !self.is_open {
-            return None;
-        }
+    fn handle_named_key(
+        &mut self,
+        key: &str,
+        is_held: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match key {
-            PaletteKey::Up => {
-                self.move_selection(false);
-                None
-            }
-            PaletteKey::Down => {
-                self.move_selection(true);
-                None
-            }
-            PaletteKey::PageUp => {
-                self.move_selection_by(-8);
-                None
-            }
-            PaletteKey::PageDown => {
-                self.move_selection_by(8);
-                None
-            }
-            PaletteKey::Enter => self.activate_selected(),
-            PaletteKey::Escape => {
-                if self.collapse_diagnostics() {
-                    return Some(PaletteEffect::CollapseDiagnostics);
+            "up" => self.move_selection(PaletteKey::Up, window, cx),
+            "down" => self.move_selection(PaletteKey::Down, window, cx),
+            "pageup" => self.move_selection(PaletteKey::PageUp, window, cx),
+            "pagedown" => self.move_selection(PaletteKey::PageDown, window, cx),
+            "left" => self.edit(window, cx, |state| {
+                if !state.collapse_diagnostics() {
+                    state.move_cursor(-1);
                 }
-                self.close();
-                Some(PaletteEffect::Close)
+            }),
+            "right" => self.edit(window, cx, |state| state.move_cursor(1)),
+            "home" => self.edit(window, cx, PaletteState::move_cursor_to_start),
+            "end" => self.edit(window, cx, PaletteState::move_cursor_to_end),
+            "backspace" => self.edit_query(window, cx, PaletteState::backspace),
+            "delete" => self.edit_query(window, cx, PaletteState::delete_forward),
+            "enter" if !is_held => self.activate(true, window, cx),
+            "escape" => self.dismiss_if_closed(window, cx),
+            _ => {}
+        }
+    }
+
+    fn dismiss_if_closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.edit(window, cx, |state| state.handle_key(PaletteKey::Escape))
+            == Some(PaletteEffect::Close)
+        {
+            cx.emit(PaletteEvent::Dismissed);
+        }
+    }
+
+    fn move_selection(&mut self, key: PaletteKey, window: &mut Window, cx: &mut Context<Self>) {
+        self.notice = None;
+        self.edit(window, cx, |state| state.handle_key(key));
+    }
+
+    fn edit_query(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut PaletteState),
+    ) {
+        self.notice = None;
+        self.edit(window, cx, change);
+    }
+
+    fn hover(&mut self, id: &PaletteResultId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.edit(window, cx, |state| {
+            state.selected_id() != Some(id) && state.select_result(id)
+        }) {
+            self.notice = None;
+        }
+    }
+
+    fn retry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.notice = None;
+        self.refresh_commands(window, cx);
+    }
+
+    fn on_list_event(
+        &mut self,
+        _: &Entity<ListState<PaletteResults>>,
+        event: &ListEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The Retry row is activated by its own button, not by clicking the row.
+        if matches!(event, ListEvent::Confirm(_))
+            && self.list.read(cx).delegate().state.selected_id()
+                != Some(&PaletteResultId::PromptCommandRetry)
+        {
+            self.notice = None;
+            self.activate(false, window, cx);
+        }
+    }
+
+    fn activate(&mut self, keyboard_navigation: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let (effect, query) = self.edit(window, cx, |state| {
+            (
+                state.handle_key(PaletteKey::Enter),
+                state.query().to_owned(),
+            )
+        });
+        match effect {
+            Some(PaletteEffect::Unavailable(reason)) => self.notice = Some(reason),
+            Some(PaletteEffect::Execute(PaletteResultId::PromptCommandRetry)) => {
+                self.retry(window, cx);
             }
+            Some(PaletteEffect::Execute(
+                PaletteResultId::PromptCommandEmpty | PaletteResultId::PromptCommandDiagnostics,
+            )) => {}
+            Some(PaletteEffect::Execute(id)) => {
+                if let PaletteResultId::Seat(seat_id) = &id {
+                    self.edit(window, cx, |state| state.remember_seat(seat_id));
+                }
+                cx.emit(PaletteEvent::Execute {
+                    id,
+                    keyboard_navigation,
+                    query,
+                });
+            }
+            Some(
+                PaletteEffect::Close
+                | PaletteEffect::DiagnosticsToggled
+                | PaletteEffect::CollapseDiagnostics,
+            )
+            | None => {}
         }
+        cx.notify();
     }
 
-    fn move_selection(&mut self, forward: bool) {
-        let selected_index = self.selected_index();
-        self.set_selected_id(
-            crate::list_nav::step_wrapping(selected_index, self.results.len(), forward)
-                .map(|index| self.results[index].id.clone()),
-        );
-    }
-
-    fn move_selection_by(&mut self, delta: isize) {
-        // Page keys step from the first row when nothing is selected yet.
-        let current = Some(self.selected_index().unwrap_or(0));
-        self.set_selected_id(
-            crate::list_nav::step_clamped(current, self.results.len(), delta)
-                .map(|index| self.results[index].id.clone()),
-        );
-    }
-
-    fn set_selected_id(&mut self, selected_id: Option<PaletteResultId>) {
-        if self.selected_id != selected_id {
-            self.diagnostics_expanded = false;
-        }
-        self.selected_id = selected_id;
-    }
-
-    fn selected_index(&self) -> Option<usize> {
-        let selected_id = self.selected_id.as_ref()?;
-        self.results
-            .iter()
-            .position(|result| &result.id == selected_id)
-    }
-
-    fn activate_selected(&mut self) -> Option<PaletteEffect> {
-        if matches!(
-            self.selected_id.as_ref(),
-            Some(PaletteResultId::PromptCommandDiagnostics)
-        ) {
-            self.diagnostics_expanded = !self.diagnostics_expanded;
-            return Some(PaletteEffect::DiagnosticsToggled);
-        }
-        let result = self.selected_result()?;
-        match &result.availability {
-            Availability::Available => Some(PaletteEffect::Execute(result.id.clone())),
-            Availability::Unavailable(reason) => Some(PaletteEffect::Unavailable(reason.clone())),
-        }
-    }
-
-    fn select_first_available(&mut self) {
-        self.set_selected_id(
-            self.results
-                .iter()
-                .find(|result| result.availability.is_available())
-                .or_else(|| self.results.first())
-                .map(|result| result.id.clone()),
-        );
-    }
-
-    fn select_first_result(&mut self) {
-        self.set_selected_id(self.results.first().map(|result| result.id.clone()));
+    /// Applies a state change, then mirrors the selection into the list and scrolls to it.
+    fn edit<R>(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut PaletteState) -> R,
+    ) -> R {
+        let out = self.list.update(cx, |list, cx| {
+            let out = change(&mut list.delegate_mut().state);
+            let selected = list.delegate().selected_path();
+            list.set_selected_index(selected, window, cx);
+            list.scroll_to_selected_item(window, cx);
+            cx.notify();
+            out
+        });
+        cx.notify();
+        out
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{
-        Availability, PaletteCommandId, PaletteKey, PaletteResult, PaletteResultId, PaletteState,
-        app_palette_results, append_prompt_command_retry, append_prompt_commands, rank_results,
-        visible_results,
-    };
-    use crate::fixtures::{AppScreen, fixture_snapshot};
-    use hull_runtime::commands::{CommandEntry, CommandKind, CommandScope};
-
-    fn result(id: &str, label: &str, detail: &str, available: bool) -> PaletteResult {
-        PaletteResult::new(
-            PaletteResultId::Seat(id.to_owned()),
-            "Test",
-            label.to_owned(),
-            detail.to_owned(),
-            &[],
-            None,
-            if available {
-                Availability::Available
-            } else {
-                Availability::Unavailable("Unavailable in this fixture".to_owned())
-            },
-        )
-    }
-
-    fn diagnostic_result() -> PaletteResult {
-        PaletteResult::new(
-            PaletteResultId::PromptCommandDiagnostics,
-            "Commands and skills",
-            "2 definitions skipped".to_owned(),
-            "Check the command and skill definitions.".to_owned(),
-            &[],
-            None,
-            Availability::Unavailable("stored diagnostic details".to_owned()),
-        )
-    }
-
-    #[test]
-    fn skipped_definition_details_preserve_stored_paths_reasons_and_order() {
-        use hull_runtime::commands::{CommandDiagnostic, CommandDiagnosticKind};
-
-        let diagnostics = [
-            CommandDiagnostic {
-                source: ".agents/commands/Bad.md".into(),
-                message: "filename must be lowercase".to_owned(),
-                kind: CommandDiagnosticKind::Definition,
-            },
-            CommandDiagnostic {
-                source: ".claude/skills/duplicate/SKILL.md".into(),
-                message: "shadowed by a higher-priority definition".to_owned(),
-                kind: CommandDiagnosticKind::Definition,
-            },
-            CommandDiagnostic {
-                source: "project/.agents".into(),
-                message: "some files could not be scanned".to_owned(),
-                kind: CommandDiagnosticKind::IncompleteDiscovery,
-            },
-        ];
-        let mut results = Vec::new();
-
-        super::append_prompt_command_diagnostics(&mut results, &diagnostics);
-
-        assert_eq!(results.len(), 1);
-        assert_eq!(
-            results[0].diagnostic_details,
-            [
-                super::PaletteDiagnosticDetail {
-                    path: ".agents/commands/Bad.md".to_owned(),
-                    reason: "filename must be lowercase".to_owned(),
-                },
-                super::PaletteDiagnosticDetail {
-                    path: ".claude/skills/duplicate/SKILL.md".to_owned(),
-                    reason: "shadowed by a higher-priority definition".to_owned(),
-                },
-            ]
+impl Render for CommandPalette {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.hull_theme();
+        let (window_width, window_height) = (
+            window.bounds().size.width / px(1.0),
+            window.bounds().size.height / px(1.0),
         );
-    }
-
-    #[test]
-    fn skipped_definition_details_toggle_and_escape_collapses_before_close() {
-        let mut state = PaletteState::new(vec![diagnostic_result()]);
-        state.open();
-        assert!(state.select_result(&PaletteResultId::PromptCommandDiagnostics));
-
-        assert_eq!(
-            state.handle_key(PaletteKey::Enter),
-            Some(super::PaletteEffect::DiagnosticsToggled)
-        );
-        assert!(state.diagnostics_expanded());
-        assert_eq!(
-            state.handle_key(PaletteKey::Enter),
-            Some(super::PaletteEffect::DiagnosticsToggled)
-        );
-        assert!(!state.diagnostics_expanded());
-
-        state.handle_key(PaletteKey::Enter);
-        assert_eq!(
-            state.handle_key(PaletteKey::Escape),
-            Some(super::PaletteEffect::CollapseDiagnostics)
-        );
-        assert!(state.is_open());
-        assert!(!state.diagnostics_expanded());
-        assert_eq!(
-            state.handle_key(PaletteKey::Escape),
-            Some(super::PaletteEffect::Close)
-        );
-        assert!(!state.is_open());
-    }
-
-    #[test]
-    fn diagnostic_details_collapse_when_selection_moves() {
-        let mut state = PaletteState::new(vec![
-            result("before", "Before", "Before details", true),
-            diagnostic_result(),
-            result("after", "After", "After details", true),
-        ]);
-        state.open();
-        assert!(state.select_result(&PaletteResultId::PromptCommandDiagnostics));
-        state.handle_key(PaletteKey::Enter);
-        assert!(state.diagnostics_expanded());
-        state.handle_key(PaletteKey::Down);
-        assert!(!state.diagnostics_expanded());
-        assert_ne!(
-            state.selected_id(),
-            Some(&PaletteResultId::PromptCommandDiagnostics)
-        );
-    }
-
-    #[test]
-    fn fuzzy_search_is_case_insensitive_and_filters_nonmatches() {
-        let items = vec![
-            result("gapped", "Go to seats", "Open seat roster", true),
-            result("prefix", "Seats", "Go to seat roster", true),
-            result("miss", "Inbox", "Decision queue", true),
-        ];
-
-        let ranked = rank_results(&items, "seat");
-
-        assert_eq!(ranked.len(), 2);
-    }
-
-    #[test]
-    fn search_requires_each_word_to_match_label_detail_or_keywords() {
-        let mut item = result("one", "Open folder", "Selected seat", true);
-        item.keywords = vec!["agent".to_owned(), "handoff".to_owned()];
-
-        assert_eq!(rank_results(&[item.clone()], "open handoff").len(), 1);
-        assert_eq!(rank_results(&[item], "open nonexistent").as_slice(), &[]);
-    }
-
-    #[test]
-    fn no_match_search_has_no_action_and_can_be_edited_back_to_results() {
-        let mut palette = PaletteState::new(vec![
-            result("seat", "Open folder", "Selected project", true),
-            diagnostic_result(),
-        ]);
-        palette.open();
-        palette.insert_text("x");
-
-        assert_eq!(palette.results(), []);
-        assert_eq!(palette.result_count(), 0);
-        assert_eq!(palette.selected_id(), None);
-        assert_eq!(palette.selected_result(), None);
-        assert_eq!(palette.handle_key(PaletteKey::Enter), None);
-        assert!(palette.is_open());
-
-        palette.backspace();
-
-        assert_eq!(palette.query(), "");
-        assert!(palette.is_open());
-        assert_eq!(
-            palette.selected_id(),
-            Some(&PaletteResultId::Seat("seat".to_owned()))
-        );
-    }
-
-    #[test]
-    fn prompt_commands_show_source_description_and_accept_slash_arguments() {
-        let mut results = Vec::new();
-        append_prompt_commands(
-            &mut results,
-            &[
-                CommandEntry {
-                    name: "review".to_owned(),
-                    description: "Review the current change".to_owned(),
-                    source: Some(".agents/commands/review.md".into()),
-                    kind: CommandKind::Custom,
-                    scope: Some(CommandScope::Project),
-                    shadowed_sources: vec![".claude/commands/review.md".into()],
-                },
-                CommandEntry {
-                    name: "help".to_owned(),
-                    description: "Show available commands".to_owned(),
-                    source: None,
-                    kind: CommandKind::BuiltIn,
-                    scope: None,
-                    shadowed_sources: Vec::new(),
-                },
-            ],
-        );
-
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0].label, "/review");
-        assert_eq!(results[0].group, "Commands and skills");
-        assert!(results[0].detail.contains("Project command"));
-        assert!(results[0].detail.contains("Review the current change"));
-        assert!(results[0].detail.contains("Also defined in 1 other place"));
-        assert_eq!(rank_results(&results, "/review current diff").len(), 1);
-    }
-
-    #[test]
-    #[allow(
-        clippy::too_many_lines,
-        reason = "Keeps empty, retry, and diagnostic status cases under shared priority assertions."
-    )]
-    fn entering_the_retry_row_executes_retry_without_dismissing_palette() {
-        let mut results = Vec::new();
-        append_prompt_command_retry(&mut results, "registry unavailable");
-        let mut palette = PaletteState::new(results);
-        palette.open();
-
-        assert_eq!(
-            palette.handle_key(PaletteKey::Enter),
-            Some(super::PaletteEffect::Execute(
-                PaletteResultId::PromptCommandRetry
-            ))
-        );
-        assert!(palette.is_open());
-    }
-
-    #[test]
-    fn query_cursor_edits_unicode_without_splitting_utf8() {
-        let mut state = PaletteState::new(vec![result("one", "One", "", true)]);
-        state.insert_text("猫a");
-        state.move_cursor(-1);
-        state.insert_text("é");
-        assert_eq!(state.query(), "猫éa");
-        state.backspace();
-        assert_eq!(state.query(), "猫a");
-        state.move_cursor_to_start();
-        state.delete_forward();
-        assert_eq!(state.query(), "a");
-    }
-
-    #[test]
-    fn fixture_registry_uses_stable_seat_ids_and_current_command_shortcuts() {
-        let snapshot = fixture_snapshot(AppScreen::Populated);
-        let results = app_palette_results(&snapshot, None, Some("Open New work first"));
-        let seat = results
-            .iter()
-            .find(|item| item.label == "impl")
-            .expect("fixture seat should be searchable");
-        assert_eq!(seat.id, PaletteResultId::Seat("seat-impl-core".to_owned()));
-
-        assert!(!results
-            .iter()
-            .any(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat)));
-        assert!(results.iter().all(|item| {
-            item.shortcut.is_none()
-                || matches!(
-                    &item.id,
-                    PaletteResultId::Command(
-                        PaletteCommandId::ToggleSidebar
-                            | PaletteCommandId::OpenProjectSwitcher
-                            | PaletteCommandId::NewWork
-                            | PaletteCommandId::ScheduleWork
-                            | PaletteCommandId::StartWork
-                            | PaletteCommandId::OpenInbox
-                            | PaletteCommandId::OpenSettings
-                            | PaletteCommandId::OpenShortcuts
-                    )
-                )
-        }));
-    }
-
-    #[test]
-    fn open_folder_palette_action_is_executable() {
-        let snapshot = fixture_snapshot(AppScreen::Populated);
-        let mut palette = PaletteState::new(app_palette_results(&snapshot, None, None));
-        palette.insert_text("folder");
-        palette.open();
-
-        let open_project = palette
-            .results()
-            .iter()
-            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenProject))
-            .expect("Open folder remains discoverable");
-        assert_eq!(open_project.label, "Open folder");
-        assert_eq!(open_project.availability, Availability::Available);
-        assert_eq!(
-            palette.handle_key(PaletteKey::Enter),
-            Some(super::PaletteEffect::Execute(PaletteResultId::Command(
-                PaletteCommandId::OpenProject
-            )))
-        );
-    }
-
-    #[test]
-    fn fresh_store_keeps_open_folder_first_and_explains_project_bound_commands() {
-        const REASON: &str = "Open a project folder first.";
-
-        let results = app_palette_results(&fixture_snapshot(AppScreen::NoProject), None, None);
-        let open_folder = results
-            .iter()
-            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenProject))
-            .expect("Open folder remains registered without a project");
-        assert_eq!(open_folder.label, "Open folder");
-        assert_eq!(open_folder.availability, Availability::Available);
-
-        for command in [
-            PaletteCommandId::NewWork,
-            PaletteCommandId::ScheduleWork,
-            PaletteCommandId::StartWork,
-            PaletteCommandId::OpenRoutines,
-            PaletteCommandId::NextSeatNeedingYou,
-            PaletteCommandId::FocusSeatList,
-            PaletteCommandId::OpenSelectedSeat,
-            PaletteCommandId::StopWork,
-        ] {
-            let item = results
-                .iter()
-                .find(|item| item.id == PaletteResultId::Command(command))
-                .unwrap_or_else(|| panic!("{command:?} remains discoverable without a project"));
-            assert_eq!(item.detail, REASON, "{command:?} detail");
-            assert_eq!(
-                item.availability,
-                Availability::Unavailable(REASON.to_owned()),
-                "{command:?} availability"
-            );
+        let width = 560.0_f32.min((window_width - 32.0).max(0.0));
+        let top = window_height * 0.18;
+        let max_height = 420.0_f32.min((window_height - top - 16.0).max(0.0));
+        // The diagnostic gets its own wrapping row, so reserve enough of the palette's height for
+        // it while leaving results scrollable in short windows.
+        let notice_height = if self.notice.is_some() {
+            PALETTE_NOTICE_RESERVE_HEIGHT
+        } else {
+            0.0
+        };
+        let state = &self.list.read(cx).delegate().state;
+        // ponytail: List needs equal row heights, so wrapping diagnostic details and the seat
+        // overflow line sit under the list instead of between its rows.
+        let mut panel = div()
+            .absolute()
+            .top(px(top))
+            .left(px((window_width - width) / 2.0))
+            .w(px(width))
+            .max_h(px(max_height))
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .rounded(px(SURFACE_RADIUS))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.raised)
+            .child(rows::search_header(state, cx))
+            .child(
+                List::new(&self.list)
+                    .scrollbar_visible(false)
+                    .max_h(px((max_height - notice_height - 112.0).max(0.0))),
+            )
+            .children(rows::diagnostic_details(state, cx))
+            .children(
+                state
+                    .seat_overflow_message()
+                    .map(|message| rows::overflow_line(&message, cx)),
+            )
+            .children(
+                self.notice
+                    .as_deref()
+                    .map(|notice| rows::notice(notice, cx)),
+            )
+            .child(rows::footer(state, cx));
+        if matches!(
+            effective_appearance(window.appearance()),
+            WindowAppearance::Dark | WindowAppearance::VibrantDark
+        ) {
+            panel = panel.shadow_lg();
         }
-
-        let empty = visible_results(&results, "", &[]);
-        assert_eq!(empty.first().map(|item| &item.id), Some(&open_folder.id));
-        assert!(
-            empty
-                .first()
-                .is_some_and(|item| item.availability.is_available())
-        );
-
-        for query in ["folder", "open", "project", "new"] {
-            let visible = visible_results(&results, query, &[]);
-            let folder_index = visible
-                .iter()
-                .position(|item| item.id == open_folder.id)
-                .unwrap_or_else(|| panic!("Open folder matches {query:?}"));
-            if query == "new" {
-                let first_unavailable = visible
-                    .iter()
-                    .position(|item| !item.availability.is_available())
-                    .expect("New work stays listed as unavailable");
-                assert!(folder_index < first_unavailable);
-            }
-        }
-    }
-
-    #[test]
-    fn empty_palette_surfaces_running_seats_and_selected_seat_actions() {
-        let mut snapshot = fixture_snapshot(AppScreen::Populated);
-        let selected_id = snapshot.seats[0].id.clone();
-        snapshot.seats[0].status = crate::fixtures::AppSeatStatus::Running;
-
-        let items = app_palette_results(&snapshot, None, None);
-        let mut palette = PaletteState::new(items);
-        palette.prioritize_running_seats(&snapshot.seats);
-        palette.open();
-        assert!(palette.results().iter().any(|item| {
-            item.id == PaletteResultId::Seat(selected_id.clone()) && item.group == "Seats"
-        }));
-
-        let selected = app_palette_results(&snapshot, Some(&selected_id), None);
-        let palette = PaletteState::new(selected);
-        let open = palette
-            .results()
-            .iter()
-            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat))
-            .expect("Open selected seat stays discoverable");
-        assert_eq!(open.availability, Availability::Available);
-        assert_eq!(open.detail, snapshot.seats[0].name);
-    }
-
-    #[test]
-    fn new_work_is_searchable_and_start_explains_when_the_composer_is_closed() {
-        let results = app_palette_results(
-            &fixture_snapshot(AppScreen::Populated),
-            None,
-            Some("Open New work first"),
-        );
-        let new_work = results
-            .iter()
-            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::NewWork))
-            .expect("New work command is registered");
-        assert_eq!(new_work.availability, Availability::Available);
-        assert_eq!(rank_results(&results, "composer")[0].id, new_work.id);
-
-        let start = results
-            .iter()
-            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::StartWork))
-            .expect("Start command is registered");
-        assert_eq!(start.label, "Start");
-        assert_eq!(
-            start.availability,
-            Availability::Unavailable("Open New work first".to_owned())
-        );
-        assert_eq!(rank_results(&results, "start")[0].id, start.id);
-        let mut status_matches = results.clone();
-        for seat in status_matches
-            .iter_mut()
-            .filter(|item| matches!(&item.id, PaletteResultId::Seat(_)))
-        {
-            seat.detail = "Idle · Not started".to_owned();
-        }
-        assert_eq!(rank_results(&status_matches, "start")[0].id, start.id);
-
-        let valid = app_palette_results(&fixture_snapshot(AppScreen::Populated), None, None);
-        let valid_start = valid
-            .iter()
-            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::StartWork))
-            .expect("Start command remains registered");
-        assert_eq!(valid_start.availability, Availability::Available);
-    }
-
-    #[test]
-    fn selection_stays_on_identity_when_results_reorder() {
-        let first = result("first", "Alpha", "", true);
-        let second = result("second", "Beta", "", true);
-        let mut state = PaletteState::new(vec![first.clone(), second.clone()]);
-        state.open();
-        state.handle_key(PaletteKey::Down);
-        assert_eq!(state.selected_id(), Some(&second.id));
-
-        state.replace_items(vec![second.clone(), first]);
-
-        assert_eq!(state.selected_id(), Some(&second.id));
-    }
-
-    #[test]
-    fn movement_includes_unavailable_results_and_enter_explains_them() {
-        let available = result("available", "Available", "", true);
-        let unavailable = result("unavailable", "Unavailable", "", false);
-        let mut state = PaletteState::new(vec![available.clone(), unavailable]);
-        state.insert_text("able");
-        state.open();
-
-        state.handle_key(PaletteKey::Down);
-        assert_eq!(
-            state.selected_id(),
-            Some(&PaletteResultId::Seat("unavailable".to_owned()))
-        );
-        assert_eq!(
-            state.handle_key(PaletteKey::Enter),
-            Some(super::PaletteEffect::Unavailable(
-                "Unavailable in this fixture".to_owned()
-            ))
-        );
-    }
-
-    #[test]
-    fn escape_closes_without_executing() {
-        let mut state = PaletteState::new(vec![result("one", "One", "", true)]);
-        state.open();
-
-        assert_eq!(
-            state.handle_key(PaletteKey::Escape),
-            Some(super::PaletteEffect::Close)
-        );
-        assert!(!state.is_open());
-    }
-
-    #[test]
-    fn selected_seat_becoming_stale_cannot_execute_on_enter() {
-        let available = result("seat", "Seat Alpha", "Running", true);
-        let offline = result("seat", "Seat Alpha", "Stale", false);
-        let mut state = PaletteState::new(vec![available.clone()]);
-        state.insert_text("alpha");
-        state.open();
-        assert!(state.select_result(&available.id));
-
-        state.replace_items(vec![offline]);
-
-        assert_eq!(
-            state.handle_key(PaletteKey::Enter),
-            Some(super::PaletteEffect::Unavailable(
-                "Unavailable in this fixture".to_owned()
-            ))
-        );
+        div()
+            .absolute()
+            .top(px(0.0))
+            .left(px(0.0))
+            .size_full()
+            .occlude()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_, _, _, cx| {
+                    cx.emit(PaletteEvent::Dismissed);
+                    cx.stop_propagation();
+                }),
+            )
+            .child(panel.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
     }
 }

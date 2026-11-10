@@ -1,10 +1,9 @@
 use super::{
-    ActionId, AppDestination, AppShell, Context, KeymapState, PaletteEffect, PaletteFocusTarget,
-    PaletteKey, ProjectHomeRow, WideFocusTarget, WideSidebarVisibility, Window,
-    app_palette_results, apply_keymap_shortcuts, consume_palette_enter_key_up, focus_narrow_detail,
-    keymap, move_narrow_focus_for_tab, px, roster_handles_vertical_navigation,
+    ActionId, AppDestination, AppShell, Context, KeymapState, PaletteFocusTarget, ProjectHomeRow,
+    WideFocusTarget, WideSidebarVisibility, Window, focus_narrow_detail, keymap,
+    move_narrow_focus_for_tab, px, roster_handles_vertical_navigation,
     schedule_composer_on_next_frame, set_keyboard_navigation_active, sidebar_is_visible,
-    step_roster_index, step_wide_focus_target, swallow_held_palette_enter, toggle_sidebar_state,
+    step_roster_index, step_wide_focus_target, toggle_sidebar_state,
 };
 
 impl AppShell {
@@ -26,13 +25,13 @@ impl AppShell {
         {
             set_keyboard_navigation_active(&mut self.ui.roster, true);
         }
-        if self.swallow_palette_enter_repeat(event, window) {
+        if self.swallow_palette_enter_repeat(event, window, cx) {
             return;
         }
         if self.handle_named_shortcut(event, window, cx) {
             return;
         }
-        if self.palette.is_open() {
+        if self.palette_is_open(cx) {
             self.handle_palette_key_down(event, window, cx);
             return;
         }
@@ -149,30 +148,10 @@ impl AppShell {
             .try_global::<KeymapState>()
             .is_some_and(|state| keymap::matches_state(event, ActionId::OpenCommandPalette, state))
         {
-            if self.palette.is_open() {
+            if self.palette_is_open(cx) {
                 self.close_palette(window, cx);
             } else {
-                self.palette_notice = None;
-                self.remember_palette_focus(window, cx);
-                let selected_id = self
-                    .selected_index
-                    .and_then(|index| self.snapshot.seats.get(index))
-                    .map(|seat| seat.id.as_str());
-                let start_work_reason = self
-                    .new_work
-                    .as_ref()
-                    .map_or(Some("Open New work first"), |composer| {
-                        composer.read(cx).palette_start_reason()
-                    });
-                let mut items = app_palette_results(&self.snapshot, selected_id, start_work_reason);
-                if let Some(keymap) = cx.try_global::<KeymapState>() {
-                    apply_keymap_shortcuts(&mut items, keymap);
-                }
-                self.palette.replace_items(items);
-                self.palette.prioritize_running_seats(&self.snapshot.seats);
-                self.palette.open();
-                self.refresh_palette_commands(cx);
-                self.focus_handle.focus(window, cx);
+                self.open_palette(window, cx);
             }
             cx.notify();
             return true;
@@ -181,7 +160,7 @@ impl AppShell {
             .try_global::<KeymapState>()
             .is_some_and(|state| keymap::matches_state(event, ActionId::SwitchProject, state))
             && !event.is_held
-            && !self.palette.is_open()
+            && !self.palette_is_open(cx)
             && self
                 .new_work
                 .as_ref()
@@ -192,7 +171,7 @@ impl AppShell {
             cx.notify();
             return true;
         }
-        if !self.palette.is_open()
+        if !self.palette_is_open(cx)
             && cx
                 .try_global::<KeymapState>()
                 .is_some_and(|state| keymap::matches_state(event, ActionId::ToggleSidebar, state))
@@ -249,7 +228,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> bool {
         if self.destination != AppDestination::ProjectHome
-            || self.palette.is_open()
+            || self.palette_is_open(cx)
             || self
                 .new_work
                 .as_ref()
@@ -380,20 +359,13 @@ impl AppShell {
         &mut self,
         event: &gpui::KeyDownEvent,
         window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> bool {
-        if !event.keystroke.key.eq_ignore_ascii_case("enter") {
-            return false;
-        }
-        let palette_open = self.palette.is_open();
-        let swallow_repeat = swallow_held_palette_enter(
-            event.is_held,
-            palette_open,
-            &mut self.ui.palette_enter_latched,
-        );
-        if palette_open || swallow_repeat {
-            window.prevent_default();
-        }
-        swallow_repeat
+        self.palette.clone().is_some_and(|palette| {
+            palette.update(cx, |palette, cx| {
+                palette.swallow_enter_repeat(event, window, cx)
+            })
+        })
     }
 
     pub(super) fn handle_user_model_tab(
@@ -444,7 +416,7 @@ impl AppShell {
             return false;
         }
 
-        if self.palette.is_open() {
+        if self.palette_is_open(cx) {
             self.close_palette(window, cx);
         }
         if let Some(composer) = self.new_work.clone() {
@@ -459,10 +431,9 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if consume_palette_enter_key_up(
-            event.keystroke.key.eq_ignore_ascii_case("enter"),
-            &mut self.ui.palette_enter_latched,
-        ) {
+        if self.palette.clone().is_some_and(|palette| {
+            palette.update(cx, |palette, _| palette.consume_enter_key_up(event))
+        }) {
             window.prevent_default();
         }
         if matches!(
@@ -509,7 +480,6 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let key = event.keystroke.key.as_str();
         if !event.is_held
             && self
                 .new_work
@@ -535,89 +505,9 @@ impl AppShell {
             }
             return;
         }
-        if event.keystroke.modifiers.control && key.eq_ignore_ascii_case("p") {
-            self.palette.handle_key(PaletteKey::Up);
-            self.palette_notice = None;
-            cx.notify();
-            return;
+        if let Some(palette) = self.palette.clone() {
+            palette.update(cx, |palette, cx| palette.handle_key_down(event, window, cx));
         }
-        if event.keystroke.modifiers.control && key.eq_ignore_ascii_case("n") {
-            self.palette.handle_key(PaletteKey::Down);
-            self.palette_notice = None;
-            cx.notify();
-            return;
-        }
-        if !event.keystroke.modifiers.control
-            && !event.keystroke.modifiers.platform
-            && let Some(character) = event.keystroke.key_char.as_deref()
-            && !character.chars().any(char::is_control)
-        {
-            self.palette.insert_text(character);
-            self.palette_notice = None;
-            cx.notify();
-            return;
-        }
-        self.handle_palette_named_key(key, event.is_held, window, cx);
-    }
-
-    pub(super) fn handle_palette_named_key(
-        &mut self,
-        key: &str,
-        is_held: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match key.to_ascii_lowercase().as_str() {
-            "up" => self.move_palette_selection(PaletteKey::Up, cx),
-            "down" => self.move_palette_selection(PaletteKey::Down, cx),
-            "pageup" => self.move_palette_selection(PaletteKey::PageUp, cx),
-            "pagedown" => self.move_palette_selection(PaletteKey::PageDown, cx),
-            "left" => {
-                if !self.palette.collapse_diagnostics() {
-                    self.palette.move_cursor(-1);
-                }
-                cx.notify();
-            }
-            "right" => {
-                self.palette.move_cursor(1);
-                cx.notify();
-            }
-            "home" => {
-                self.palette.move_cursor_to_start();
-                cx.notify();
-            }
-            "end" => {
-                self.palette.move_cursor_to_end();
-                cx.notify();
-            }
-            "backspace" => {
-                self.palette.backspace();
-                self.palette_notice = None;
-                cx.notify();
-            }
-            "delete" => {
-                self.palette.delete_forward();
-                self.palette_notice = None;
-                cx.notify();
-            }
-            "enter" if !is_held => self.activate_palette_selection(window, cx, true),
-            "escape" => match self.palette.handle_key(PaletteKey::Escape) {
-                Some(PaletteEffect::Close) => {
-                    self.restore_palette_focus(window, cx);
-                    self.palette_notice = None;
-                    cx.notify();
-                }
-                Some(PaletteEffect::CollapseDiagnostics) => cx.notify(),
-                _ => {}
-            },
-            _ => {}
-        }
-    }
-
-    pub(super) fn move_palette_selection(&mut self, key: PaletteKey, cx: &mut Context<Self>) {
-        self.palette.handle_key(key);
-        self.palette_notice = None;
-        cx.notify();
     }
 
     pub(super) fn toggle_roster_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {

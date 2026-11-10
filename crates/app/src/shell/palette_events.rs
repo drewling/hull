@@ -1,67 +1,142 @@
-#[allow(clippy::wildcard_imports)]
-use super::*;
-
-fn prompt_command_arguments(query: &str, name: &str) -> String {
-    query
-        .trim()
-        .strip_prefix('/')
-        .and_then(|query| query.strip_prefix(name))
-        .filter(|suffix| suffix.is_empty() || suffix.starts_with(char::is_whitespace))
-        .map(str::trim_start)
-        .unwrap_or_default()
-        .to_owned()
-}
+use super::helpers::{
+    WideFocusTarget, focus_narrow_detail, schedule_composer_on_next_frame,
+    set_keyboard_navigation_active,
+};
+use super::{AppDestination, AppShell, selected_seat_unavailability};
+use crate::fixtures::AppSeatStatus;
+use crate::keymap::KeymapState;
+use crate::palette::{
+    CommandPalette, PaletteCommandId, PaletteEvent, PaletteOpening, PaletteResultId,
+    app_palette_results, apply_keymap_shortcuts, prompt_command_arguments,
+};
+use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Window};
 
 impl AppShell {
-    pub(super) fn activate_palette_selection(
+    pub(super) fn palette_is_open(&self, cx: &App) -> bool {
+        self.palette
+            .as_ref()
+            .is_some_and(|palette| palette.read(cx).is_open(cx))
+    }
+
+    pub(super) fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let return_focus = window.focused(cx).unwrap_or_else(|| {
+            if self.ui.roster.sidebar_overlay {
+                self.overlay_focus_handle.clone()
+            } else {
+                self.focus_handle.clone()
+            }
+        });
+        let selected_id = self
+            .selected_index
+            .and_then(|index| self.snapshot.seats.get(index))
+            .map(|seat| seat.id.as_str());
+        let start_work_reason = self
+            .new_work
+            .as_ref()
+            .map_or(Some("Open New work first"), |composer| {
+                composer.read(cx).palette_start_reason()
+            });
+        let mut items = app_palette_results(&self.snapshot, selected_id, start_work_reason);
+        if let Some(keymap) = cx.try_global::<KeymapState>() {
+            apply_keymap_shortcuts(&mut items, keymap);
+        }
+        let opening = PaletteOpening {
+            items,
+            running_seats: self
+                .snapshot
+                .seats
+                .iter()
+                .filter(|seat| seat.status == AppSeatStatus::Running)
+                .map(|seat| seat.id.clone())
+                .collect(),
+            runtime_data: self.runtime_data.clone(),
+            return_focus,
+        };
+        let palette = self.palette.clone().unwrap_or_else(|| {
+            let palette = cx.new(|cx| CommandPalette::new(window, cx));
+            cx.subscribe_in(&palette, window, Self::on_palette_event)
+                .detach();
+            self.palette = Some(palette.clone());
+            palette
+        });
+        palette.update(cx, |palette, cx| palette.open(opening, window, cx));
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Closes the palette and puts focus back where it was, or on the open composer.
+    pub(super) fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let return_focus = self.dismiss_palette(window, cx);
+        if let Some(composer) = &self.new_work
+            && composer.read(cx).is_open()
+        {
+            composer.update(cx, |composer, cx| composer.focus_editor(window, cx));
+        } else if let Some(focus_handle) = return_focus {
+            focus_handle.focus(window, cx);
+        } else {
+            self.focus_handle.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Closes the palette for callers that set focus themselves.
+    pub(super) fn dismiss_palette(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-        keyboard_navigation: bool,
+    ) -> Option<FocusHandle> {
+        let palette = self.palette.clone()?;
+        palette.update(cx, |palette, cx| palette.close(window, cx))
+    }
+
+    fn on_palette_event(
+        &mut self,
+        palette: &Entity<CommandPalette>,
+        event: &PaletteEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) {
-        if let Some(PaletteResultId::Seat(seat_id)) = self.palette.selected_id()
-            && let Some(reason) = selected_seat_unavailability(&self.snapshot, seat_id)
-        {
-            self.palette_notice = Some(reason.to_owned());
-            self.focus_handle.focus(window, cx);
-            cx.notify();
-            return;
-        }
-        let Some(effect) = self.palette.handle_key(PaletteKey::Enter) else {
-            return;
-        };
-        match effect {
-            PaletteEffect::Close => self.close_palette(window, cx),
-            PaletteEffect::DiagnosticsToggled | PaletteEffect::CollapseDiagnostics => {}
-            PaletteEffect::Unavailable(reason) => {
-                self.palette_notice = Some(reason);
-                self.focus_handle.focus(window, cx);
-            }
-            PaletteEffect::Execute(id) => {
-                self.execute_palette_result(id, window, cx, keyboard_navigation);
+        match event {
+            PaletteEvent::Dismissed => self.close_palette(window, cx),
+            PaletteEvent::Execute {
+                id,
+                keyboard_navigation,
+                query,
+            } => {
+                if let PaletteResultId::Seat(seat_id) = id
+                    && let Some(reason) = selected_seat_unavailability(&self.snapshot, seat_id)
+                {
+                    palette.update(cx, |palette, cx| palette.set_notice(reason.to_owned(), cx));
+                    return;
+                }
+                self.execute_palette_result(id.clone(), query, *keyboard_navigation, window, cx);
             }
         }
-        cx.notify();
+    }
+
+    fn set_palette_notice(&mut self, notice: &str, cx: &mut Context<Self>) {
+        if let Some(palette) = &self.palette {
+            palette.update(cx, |palette, cx| palette.set_notice(notice.to_owned(), cx));
+        }
     }
 
     fn execute_palette_result(
         &mut self,
         id: PaletteResultId,
+        query: &str,
+        keyboard_navigation: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-        keyboard_navigation: bool,
     ) {
         match id {
             PaletteResultId::PromptCommand(name) => {
-                self.execute_prompt_command(&name, window, cx);
+                self.execute_prompt_command(&name, query, window, cx);
             }
-            PaletteResultId::PromptCommandRetry => {
-                self.palette_notice = None;
-                self.refresh_palette_commands(cx);
-            }
-            PaletteResultId::PromptCommandEmpty | PaletteResultId::PromptCommandDiagnostics => {}
+            // The palette handles these itself.
+            PaletteResultId::PromptCommandRetry
+            | PaletteResultId::PromptCommandEmpty
+            | PaletteResultId::PromptCommandDiagnostics => {}
             PaletteResultId::Seat(seat_id) => {
-                self.palette.remember_seat(&seat_id);
                 self.started_seat_to_select = None;
                 self.selected_index = self
                     .snapshot
@@ -82,8 +157,7 @@ impl AppShell {
                 self.toggle_sidebar_overlay(window, keyboard_navigation, cx);
             }
             PaletteResultId::Command(PaletteCommandId::OpenProjectSwitcher) => {
-                self.palette.close();
-                self.palette_return_focus = None;
+                self.dismiss_palette(window, cx);
                 self.ui.switcher_open = true;
             }
             PaletteResultId::Command(PaletteCommandId::OpenProject) => {
@@ -143,13 +217,19 @@ impl AppShell {
                 self.close_palette(window, cx);
             }
             PaletteResultId::Command(_) => {
-                self.palette_notice = Some("This action is not available yet.".to_owned());
+                self.set_palette_notice("This action is not available yet.", cx);
             }
         }
     }
 
-    fn execute_prompt_command(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let arguments = prompt_command_arguments(self.palette.query(), name);
+    fn execute_prompt_command(
+        &mut self,
+        name: &str,
+        query: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let arguments = prompt_command_arguments(query, name);
         self.close_palette(window, cx);
         self.initialize_new_work(window, cx);
         if let (Some(data), Some(composer)) = (&self.runtime_data, &self.new_work) {
@@ -197,65 +277,5 @@ impl AppShell {
                 view.update(cx, |view, cx| view.focus_composer(window, cx));
             }
         });
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::prompt_command_arguments;
-    use crate::palette::{
-        PaletteEffect, PaletteKey, PaletteResultId, PaletteState, append_prompt_commands,
-    };
-    use hull_runtime::commands::CommandRegistry;
-    use hull_runtime::skills::SkillRegistry;
-    use std::path::Path;
-
-    #[test]
-    fn prompt_command_keeps_arguments_typed_after_palette_selection() {
-        assert_eq!(
-            prompt_command_arguments("/review-diff src/main.rs --base main", "review-diff"),
-            "src/main.rs --base main"
-        );
-        assert_eq!(
-            prompt_command_arguments("/review-diffish", "review-diff"),
-            ""
-        );
-    }
-
-    #[test]
-    fn shared_discovery_command_keeps_palette_to_new_work_invocation() {
-        let fixture =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime/tests/fixtures/skills");
-        let project = fixture.join("project");
-        let user = fixture.join("user");
-        let skills = SkillRegistry::discover(Some(&project), Some(&user));
-        let registry = CommandRegistry::discover(Some(&project), Some(&user), &skills);
-        let command = registry
-            .entries()
-            .iter()
-            .find(|entry| entry.name == "review-diff")
-            .expect("the shared discovery fixture defines review-diff");
-        let mut results = Vec::new();
-        append_prompt_commands(&mut results, std::slice::from_ref(command));
-        let mut palette = PaletteState::new(results);
-        palette.insert_text("/review-diff inspect src/main.rs");
-        palette.open();
-
-        assert_eq!(
-            palette.handle_key(PaletteKey::Enter),
-            Some(PaletteEffect::Execute(PaletteResultId::PromptCommand(
-                "review-diff".to_owned()
-            )))
-        );
-        assert_eq!(
-            prompt_command_arguments(palette.query(), "review-diff"),
-            "inspect src/main.rs"
-        );
-        assert!(
-            command
-                .source
-                .as_ref()
-                .is_some_and(|source| source.ends_with("project/.agents/commands/review-diff.md"))
-        );
     }
 }

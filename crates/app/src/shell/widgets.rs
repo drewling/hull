@@ -1,6 +1,7 @@
 use super::sidebar_rendering::project_list_rows;
 use super::*;
 use crate::components::{empty_state_note, page_title, section_heading};
+use crate::format::truncate_seat_name;
 use crate::theme::ActiveHullTheme as _;
 use gpui::StatefulInteractiveElement;
 
@@ -125,106 +126,6 @@ pub(super) fn sidebar_overlay(
             });
     }
     overlay.child(sidebar)
-}
-
-pub(super) fn palette_footer(palette: &PaletteState, cx: &gpui::App) -> impl IntoElement + use<> {
-    let theme = cx.hull_theme();
-    let enter_action = palette.selected_result().map(|result| {
-        let status = if matches!(&result.id, PaletteResultId::PromptCommandDiagnostics) {
-            if palette.diagnostics_expanded() {
-                "Hide"
-            } else {
-                "Details"
-            }
-        } else {
-            match &result.availability {
-                Availability::Unavailable(_) => "Unavailable",
-                Availability::Available => match &result.id {
-                    PaletteResultId::Seat(_)
-                    | PaletteResultId::Command(PaletteCommandId::OpenProject) => "Open",
-                    PaletteResultId::PromptCommand(_) => "Use",
-                    PaletteResultId::PromptCommandRetry => "Retry",
-                    PaletteResultId::PromptCommandEmpty
-                    | PaletteResultId::PromptCommandDiagnostics => "Unavailable",
-                    PaletteResultId::Command(_) => "Run",
-                },
-            }
-        };
-        h_flex()
-            .items_center()
-            .gap(px(spacing::XS))
-            .child(Kbd::new(
-                Keystroke::parse("enter").expect("valid enter key"),
-            ))
-            .child(status)
-    });
-    let result_count = palette.result_count();
-    let count_label = if result_count == 1 {
-        "1 result".to_owned()
-    } else {
-        format!("{result_count} results")
-    };
-    div()
-        .h(px(32.0))
-        .flex_shrink_0()
-        .w_full()
-        .px(px(11.0))
-        .flex()
-        .items_center()
-        .justify_between()
-        .border_t_1()
-        .border_color(theme.border)
-        .text_size(px(LABEL_SIZE))
-        .text_color(theme.text_faint)
-        .child(
-            h_flex()
-                .items_center()
-                .gap(px(12.0))
-                .child(Kbd::new(Keystroke::parse("up").expect("valid up key")))
-                .child(Kbd::new(Keystroke::parse("down").expect("valid down key")))
-                .child("Navigate")
-                .children(enter_action)
-                .child(Kbd::new(Keystroke::parse("esc").expect("valid escape key")))
-                .child("Close"),
-        )
-        .child(count_label)
-}
-
-pub(super) fn palette_notice(notice: &str, cx: &gpui::App) -> impl IntoElement + use<> {
-    let theme = cx.hull_theme();
-    div()
-        .w_full()
-        .flex_shrink_0()
-        .px(px(spacing::SM))
-        .py(px(spacing::XS))
-        .border_t_1()
-        .border_color(theme.border)
-        .text_size(px(LABEL_SIZE))
-        .text_color(theme.text_faint)
-        .whitespace_normal()
-        .child(notice.to_owned())
-}
-
-pub(super) fn swallow_held_palette_enter(
-    is_held: bool,
-    palette_open: bool,
-    latched: &mut bool,
-) -> bool {
-    if is_held {
-        *latched
-    } else {
-        *latched = palette_open;
-        false
-    }
-}
-
-pub(super) fn consume_palette_enter_key_up(is_enter: bool, latched: &mut bool) -> bool {
-    if is_enter && *latched {
-        *latched = false;
-        true
-    } else {
-        false
-    }
 }
 
 fn loading_main(
