@@ -1,70 +1,5 @@
 use super::*;
-
-struct ToolSendProvider(AtomicUsize);
-
-impl Provider for ToolSendProvider {
-    fn stream(
-        &self,
-        request: ProviderRequest,
-        _: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        let call_number = self.0.fetch_add(1, Ordering::SeqCst);
-        let has_list_tool = request
-            .tools()
-            .iter()
-            .any(|schema| schema.name == "project.list_dir");
-        let saw_successful_tool_result = request.messages().iter().any(|message| {
-            message.content().iter().any(|block| match block {
-                ContentBlock::ToolResult(result) => matches!(
-                    result.outcome(),
-                    hull_core::ToolOutcome::Success { content }
-                        if content.iter().any(|block| matches!(
-                            block,
-                            ContentBlock::Text { text } if text.contains("Cargo.toml")
-                        ))
-                ),
-                _ => false,
-            })
-        });
-        Box::pin(async move {
-            if call_number == 0 {
-                assert!(
-                    has_list_tool,
-                    "plain sends expose the registered project list tool"
-                );
-                let provider_call_id = ProviderCallId::new("plain-send-list-dir").unwrap();
-                let arguments = serde_json::json!({"path": "."});
-                Ok(Box::pin(stream::iter([
-                    Ok(ProviderEvent::ToolCallStarted {
-                        index: 0,
-                        provider_call_id: provider_call_id.clone(),
-                        name: "project.list_dir".into(),
-                    }),
-                    Ok(ProviderEvent::ToolCallArgumentsDelta {
-                        index: 0,
-                        fragment: serde_json::to_string(&arguments).unwrap(),
-                    }),
-                    Ok(ProviderEvent::ToolCallComplete {
-                        index: 0,
-                        provider_call_id,
-                        name: "project.list_dir".into(),
-                        arguments,
-                    }),
-                    Ok(ProviderEvent::Completed),
-                ])) as ProviderStream)
-            } else {
-                assert!(
-                    saw_successful_tool_result,
-                    "the final provider turn receives the successful directory listing"
-                );
-                Ok(Box::pin(stream::iter([
-                    Ok(ProviderEvent::TextDelta("directory listed".into())),
-                    Ok(ProviderEvent::Completed),
-                ])) as ProviderStream)
-            }
-        })
-    }
-}
+use hull_runtime::testing::{ScriptedProvider, text_turn, tool_turn};
 
 fn tool_send_route() -> Route {
     Route::new(
@@ -88,7 +23,14 @@ async fn plain_seat_send_completes_a_project_tool_call() {
     .unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
-    let provider = Arc::new(ToolSendProvider(AtomicUsize::new(0)));
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "plain-send-list-dir",
+            "project.list_dir",
+            serde_json::json!({"path": "."}),
+        ),
+        text_turn("directory listed"),
+    ]));
     let runtime = Runtime::new_with_tools(
         Store::open(directory.path().join("hull.sqlite")).unwrap(),
         directory.path().join("artifacts"),
@@ -150,6 +92,34 @@ async fn plain_seat_send_completes_a_project_tool_call() {
     .unwrap();
 
     assert_eq!(result["completed"], true);
-    assert_eq!(provider.0.load(Ordering::SeqCst), 2);
+    assert_tool_round_trip(&provider);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+fn assert_tool_round_trip(provider: &ScriptedProvider) {
+    provider.requests(|requests| {
+        assert_eq!(requests.len(), 2);
+        assert!(
+            requests[0]
+                .tools
+                .iter()
+                .any(|schema| schema.name == "project.list_dir")
+        );
+        assert!(
+            requests[1]
+                .messages
+                .iter()
+                .flat_map(Message::content)
+                .any(|block| {
+                    matches!(block, ContentBlock::ToolResult(result) if matches!(
+                        result.outcome(),
+                        hull_core::ToolOutcome::Success { content }
+                            if content.iter().any(|block| matches!(
+                                block,
+                                ContentBlock::Text { text } if text.contains("Cargo.toml")
+                            ))
+                    ))
+                })
+        );
+    });
 }

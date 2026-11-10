@@ -229,8 +229,8 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-08 Work: one tasks table**, high, rewrite, L
 - Merges: STORE-07, ARCH-04.
-- Evidence: work is spread over `tasks`, `queue_items` (a linked list with DEFERRABLE FKs), `work_intents`, `work_execution_inputs`, `work_evidence`, `work_outcomes`, `work_acceptances`, `work_cancellations` and `away_interval_blockers`, with about 11 events and about 20 errors, including "task does not have a W2a work intent". It totals about 2.4K to 6.8K LOC. `handoff_with_context` is production code (`lib.rs:700`, `tools/handoff.rs:104`).
-- How: one tasks table (section 2). Handoff is one transaction that closes the row, inserts the successor, and appends the handoff context as a pending message for the new seat. Edit GOAL.md item 19 ("task rows" instead of queues) in the same PR if it names the mechanism. Target about 1.5-2K LOC.
+- Evidence: work is spread over `tasks`, `queue_items` (with DEFERRABLE FKs), `work_intents`, `work_execution_inputs`, `work_evidence`, `work_outcomes`, `work_acceptances`, `work_cancellations` and `away_interval_blockers`, with about 11 events and about 20 errors, including "task does not have a W2a work intent". Delegation and handoff are already plain `send_message` (`project.handoff_work` and `project.delegate_work` are gone), so no queue successor, handoff context or handed-off state remains.
+- How: one tasks table (section 2): a task is what a seat tracks for itself, with no delegation or handoff transaction. Edit GOAL.md item 19 ("task rows" instead of queues) in the same PR if it names the mechanism. Target about 1.5-2K LOC.
 - Depends on: P2-07.
 
 **P2-09 Decisions: one mutable row per question**, high, rewrite, L
@@ -247,7 +247,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-11 Routines and the scheduler: one flat table and one loop owned by the runtime**, high, simplify, L
 - Merges: RT-25, STORE-12, STORE-13, ARCH-07, ARCH-18.
-- Evidence: runtime has `routines.rs` (771), `routine_scheduler.rs` (407), `routine_scheduler_task.rs` (292), `tools/routine.rs` (791) and `wake_runtime.rs` (656), about 2.9K. Store routines are about 3K, with 11 occurrence dispositions and 3 `json_extract` indexes. `wake_intents` has attempts, backoff and `attempts_exhausted`, with continuation_context carrying handoff and answer context. There are three loops: app `wake_consumer.rs` (5s poll, plus 792 test LOC), `cli/pipe.rs:332-356` (its own 30s retry), and the SchedulerClock task. `lib.rs:191` publicly exports the backoff policy.
+- Evidence: runtime has `routines.rs` (771), `routine_scheduler.rs` (407), `routine_scheduler_task.rs` (292), `tools/routine.rs` (791) and `wake_runtime.rs` (656), about 2.9K. Store routines are about 3K, with 11 occurrence dispositions and 3 `json_extract` indexes. `wake_intents` has attempts, backoff and `attempts_exhausted`, with continuation_context carrying answer context. There are three loops: app `wake_consumer.rs` (5s poll, plus 792 test LOC), `cli/pipe.rs:332-356` (its own 30s retry), and the SchedulerClock task. `lib.rs:191` publicly exports the backoff policy.
 - How: use `routines(id, project_id, seat_id, prompt, schedule, tz, paused, next_due_at, last_run_id, deleted_at)` plus `runs.routine_id`. One runtime scheduler started by `Runtime::start` on the handle it is given, driven by Notify plus `sleep_until`. On each tick, in one transaction: create a task for each due routine (missed occurrences collapse into one run), advance `next_due_at`, dispatch tasks whose `wake_at` has passed, and compute "due" seats with one query. Wake context becomes `pending_messages`. Keep the DST rules. Delete `wake_intents`, `occurrence_*`, `wake_consumer.rs`, the CLI loop, the public backoff API and SchedulerClock. About 900 LOC runtime and about 500 store.
 - Depends on: P2-08, P2-13.
 
@@ -368,10 +368,10 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 #### 2c. Tests
 
-**P2-36 One scripted fake provider**, high, rewrite, M
+**P2-36 One scripted fake provider (part b)**, high, rewrite, S
 - Merges: TC-11.
-- Evidence: there are 51 `impl .*Provider for`, and only three of them are real. Examples: `runtime/src/tests.rs` 6 and `route_fallback.rs` 5, with app fakes such as ParallelSeatProvider, AppToolFlowProvider and BlockingSeatProvider. There is no test-support feature.
-- How: `hull_providers::testing::ScriptedProvider` (turns, recorded requests, an optional Notify gate) behind `test-support`, re-exported as `hull_runtime::testing`. Migrate file by file and keep bespoke fakes only where needed. About -2K LOC.
+- Evidence: `hull_runtime::testing::ScriptedProvider` exists and the runtime's simple fakes use it. Runtime keeps nine bespoke fakes that need request-dependent behaviour (token counts, edits built from earlier tool results, a stream that never ends). The app still has its own fakes, such as ParallelSeatProvider, AppToolFlowProvider and BlockingSeatProvider.
+- How: move the app fakes to ScriptedProvider and keep bespoke ones only where it cannot express them. About -1K LOC.
 - Depends on: none.
 
 **P2-37 Deterministic tests instead of wall-clock polling**, medium, rewrite, L

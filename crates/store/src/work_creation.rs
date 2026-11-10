@@ -74,7 +74,6 @@ pub(super) fn persist_create_work(
             task: input.task,
             item: input.first_obligation,
             owner: input.owner,
-            predecessor: None,
         },
     )?;
     let last = append_event(
@@ -338,7 +337,6 @@ impl Store {
                     task,
                     item: queue_item,
                     owner,
-                    predecessor: None,
                 },
             )?;
             let receipt = CommitReceipt {
@@ -422,7 +420,6 @@ impl Store {
                         task,
                         item: queue_item,
                         owner,
-                        predecessor: None,
                     },
                 )?;
             }

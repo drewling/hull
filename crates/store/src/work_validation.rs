@@ -76,42 +76,6 @@ pub(super) fn work_scope(transaction: &Transaction<'_>, task: TaskId) -> Result<
     .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
 }
 
-pub(super) fn task_event_scope(
-    transaction: &Transaction<'_>,
-    task: TaskId,
-    project: ProjectId,
-) -> Result<Scope, StoreError> {
-    match work_scope(transaction, task) {
-        Ok(scope) if scope.project() == project => Ok(scope),
-        Ok(_) => Err(StoreError::ProjectNotFound),
-        Err(StoreError::WorkNotFound) => Scope::new(project, None, None)
-            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source)),
-        Err(error) => Err(error),
-    }
-}
-
-pub(super) fn validate_handoff_target_membership(
-    transaction: &Transaction<'_>,
-    project: ProjectId,
-    task: TaskId,
-    seat: SeatId,
-) -> Result<(), StoreError> {
-    let is_w2a_work: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM work_intents WHERE task_id=?1)",
-        [task.to_string()],
-        |row| row.get(0),
-    )?;
-    let seat_is_registered: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM seats WHERE id=?1)",
-        [seat.to_string()],
-        |row| row.get(0),
-    )?;
-    if is_w2a_work || seat_is_registered {
-        validate_seat_membership(transaction, project, seat)?;
-    }
-    Ok(())
-}
-
 pub(super) fn validate_work_revision(
     transaction: &Transaction<'_>,
     task: TaskId,
@@ -297,7 +261,6 @@ pub(super) fn parse_queue_item_state(value: &str) -> Result<QueueItemState, Stor
         "pending" => Ok(QueueItemState::Pending),
         "completed" => Ok(QueueItemState::Completed),
         "cancelled" => Ok(QueueItemState::Cancelled),
-        "handed_off" => Ok(QueueItemState::HandedOff),
         _ => Err(StoreError::MalformedRecord),
     }
 }
