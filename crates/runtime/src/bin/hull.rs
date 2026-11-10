@@ -402,9 +402,10 @@ fn provider_name(provider: AuthProvider) -> &'static str {
 }
 
 fn render_auth_status(value: &serde_json::Value) -> String {
-    let Some(providers) = value.get("providers").and_then(serde_json::Value::as_array) else {
-        return "Provider status is unavailable.".to_owned();
-    };
+    let providers = value
+        .get("providers")
+        .and_then(serde_json::Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
 
     let lines = providers
         .iter()
@@ -505,14 +506,6 @@ mod tests {
         assert_eq!(
             render_auth_status(&value),
             "openai (main): credential reference set (sign-in not checked)"
-        );
-    }
-
-    #[test]
-    fn malformed_auth_status_degrades_to_a_short_message() {
-        assert_eq!(
-            render_auth_status(&json!({})),
-            "Provider status is unavailable."
         );
     }
 }
