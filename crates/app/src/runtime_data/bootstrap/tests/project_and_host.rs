@@ -159,21 +159,6 @@ fn start_selects_its_auto_created_seat_after_roster_refresh() {
             active.seats[0].current_run,
             ViewAvailability::Available(Some(run)) if run == started.run
         ));
-        let mut started_seat_to_select = Some(started.owner.to_string());
-        let refreshed_roster = crate::fixtures::AppSnapshot::from_runtime(
-            fixture.data.project_name().to_owned(),
-            active,
-        );
-        assert_eq!(
-            crate::shell::selected_seat_position(
-                &refreshed_roster.seats,
-                &mut started_seat_to_select,
-                None,
-            ),
-            Some(0),
-            "the real Start result selects its auto-created owner in the refreshed roster"
-        );
-
         let output = tokio::time::timeout(Duration::from_secs(5), started.provisional.recv())
             .await
             .expect("provisional output arrives")

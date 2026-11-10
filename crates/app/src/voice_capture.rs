@@ -15,7 +15,7 @@ use hull_core::{VoiceCancellation, VoiceSessionId, VoiceTarget, VoiceUpdate};
 
 use crate::{
     keymap::{self, ActionId, KeymapState},
-    shell::runtime_data::{RuntimeProjectData, VoiceTaskError},
+    runtime_data::{RuntimeProjectData, VoiceTaskError},
     voice_controls::{
         DictateKeyPhase, HOLD_TO_TALK_THRESHOLD, VoiceControlState, capture_fixture_state,
         voice_error_message,

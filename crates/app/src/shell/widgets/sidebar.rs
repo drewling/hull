@@ -213,7 +213,7 @@ pub(in crate::shell) fn settings_sidebar_row(
         .h(px(36.))
         .w_full()
         .items_center()
-        .px(px(crate::sidebar::ROW_PAD_X))
+        .px(px(crate::theme::SIDEBAR_ROW_PAD_X))
         .text_size(px(BODY_SIZE))
         .accessibility_label("Settings and shortcuts")
         .on_click(move |_, window, cx| {
@@ -224,10 +224,10 @@ pub(in crate::shell) fn settings_sidebar_row(
         .child(
             h_flex()
                 .h(px(28.))
-                .gap(px(crate::sidebar::STATUS_GAP))
+                .gap(px(crate::theme::SIDEBAR_STATUS_GAP))
                 .child(
                     div()
-                        .w(px(crate::sidebar::STATUS_SLOT))
+                        .w(px(crate::theme::SIDEBAR_STATUS_SLOT))
                         .flex()
                         .justify_center()
                         .child(settings_sidebar_icon(
@@ -405,7 +405,7 @@ pub(in crate::shell) fn inbox_row(
         .h(px(crate::theme::SIDEBAR_NAV_ROW_HEIGHT))
         .w_full()
         .items_center()
-        .px(px(crate::sidebar::ROW_PAD_X))
+        .px(px(crate::theme::SIDEBAR_ROW_PAD_X))
         .py_0()
         .text_size(px(BODY_SIZE))
         .accessibility_label(if inbox_count_is_unknown(count) {
@@ -419,10 +419,10 @@ pub(in crate::shell) fn inbox_row(
         .child(
             h_flex()
                 .h(px(crate::theme::SIDEBAR_NAV_ROW_HEIGHT))
-                .gap(px(crate::sidebar::STATUS_GAP))
+                .gap(px(crate::theme::SIDEBAR_STATUS_GAP))
                 .child(
                     div()
-                        .w(px(crate::sidebar::STATUS_SLOT))
+                        .w(px(crate::theme::SIDEBAR_STATUS_SLOT))
                         .flex()
                         .justify_center()
                         .child(
@@ -543,7 +543,7 @@ pub(in crate::shell) fn narrow_sidebar(
             HullRow::new("rail-settings", &theme)
                 .selected(destination == AppDestination::Settings)
                 .focusable()
-                .size(px(crate::sidebar::RAIL_BUTTON))
+                .size(px(crate::theme::SIDEBAR_RAIL_BUTTON))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -630,7 +630,7 @@ pub(in crate::shell) fn rail_seat_row(
     HullRow::new(("seat-rail", index), &theme)
         .selected(selected || keyboard_focused)
         .focusable()
-        .size(px(crate::sidebar::RAIL_BUTTON))
+        .size(px(crate::theme::SIDEBAR_RAIL_BUTTON))
         .flex()
         .items_center()
         .justify_center()
@@ -645,7 +645,7 @@ pub(in crate::shell) fn rail_seat_row(
                 .justify_center()
                 .child(
                     div()
-                        .size(px(crate::sidebar::RAIL_AVATAR_SIZE))
+                        .size(px(crate::theme::SIDEBAR_RAIL_AVATAR_SIZE))
                         .relative()
                         .flex()
                         .items_center()
@@ -714,7 +714,7 @@ pub(in crate::shell) fn rail_destination_button(
             )
             .selected(active)
             .focusable()
-            .size(px(crate::sidebar::RAIL_BUTTON))
+            .size(px(crate::theme::SIDEBAR_RAIL_BUTTON))
             .flex()
             .items_center()
             .justify_center()
@@ -750,7 +750,7 @@ pub(in crate::shell) fn rail_inbox_button(theme: &Theme, active: bool) -> impl I
             HullRow::new("rail-inbox", &theme)
                 .selected(active)
                 .focusable()
-                .size(px(crate::sidebar::RAIL_BUTTON))
+                .size(px(crate::theme::SIDEBAR_RAIL_BUTTON))
                 .flex()
                 .items_center()
                 .justify_center()

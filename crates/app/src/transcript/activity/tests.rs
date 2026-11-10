@@ -1,5 +1,5 @@
 use super::{RunId, SeatViewTarget, ToolActivityPhase, ToolActivitySnapshot, TranscriptView};
-use crate::shell::runtime_data::RuntimeProjectData;
+use crate::runtime_data::RuntimeProjectData;
 use hull_core::{AttemptId, CommandId, ProjectId, SeatId};
 use hull_runtime::{Runtime, RuntimeCommand, Store};
 

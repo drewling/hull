@@ -8,7 +8,7 @@ use super::DecisionsView;
 use crate::{
     composer_pill::Listener,
     keymap::{ActionId, KeymapState},
-    shell::runtime_data::RuntimeProjectData,
+    runtime_data::RuntimeProjectData,
     theme::Theme,
     voice_capture::{VoiceCapture, VoiceHost, VoiceState},
     voice_controls::{VoiceControlHandlers, VoiceControlState, render_voice_controls},
@@ -236,7 +236,7 @@ mod tests {
     fn mounted_inbox_rejects_stale_completion_and_inserts_current_transcript(
         test_cx: &mut gpui::TestAppContext,
     ) {
-        use crate::shell::runtime_data::RuntimeProjectData;
+        use crate::runtime_data::RuntimeProjectData;
         use gpui::AppContext;
         use hull_core::{
             CommandId, ProjectId, TranscriptText, VoiceCancellation, VoiceTarget, VoiceUpdate,
@@ -368,7 +368,7 @@ mod tests {
         });
 
         completion_tx
-            .send(Err(crate::shell::runtime_data::VoiceTaskError::Operation(
+            .send(Err(crate::runtime_data::VoiceTaskError::Operation(
                 hull_runtime::VoiceOperationError::Cancelled,
             )))
             .expect("delayed completion receiver remains alive");

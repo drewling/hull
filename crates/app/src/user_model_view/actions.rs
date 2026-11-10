@@ -5,7 +5,7 @@ use super::interaction::{
     model_controls_enabled, model_update_state_reason, update_disabled_reason, update_key_action,
 };
 use super::{UserModelView, user_model_update_error_capture_fixture};
-use crate::shell::runtime_data::ProjectSelection;
+use crate::runtime_data::ProjectSelection;
 use gpui::{Context, Window};
 use hull_core::{CommandId, LearningControls, ModelScope};
 

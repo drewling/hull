@@ -35,8 +35,7 @@ impl NewWorkComposer {
         self.status.progress = None;
         self.submit_attempted = false;
         let data = self.data.clone();
-        let selection =
-            crate::shell::runtime_data::ProjectSelection::new(project, CommandId::new());
+        let selection = crate::runtime_data::ProjectSelection::new(project, CommandId::new());
         self.status.seat_selection = Some(selection);
         self.status.submitting = false;
         self.status.selected_project = Some(project);
@@ -68,7 +67,7 @@ impl NewWorkComposer {
 
     fn load_project_seats(
         data: super::RuntimeProjectData,
-        selection: crate::shell::runtime_data::ProjectSelection,
+        selection: crate::runtime_data::ProjectSelection,
         cx: &mut Context<Self>,
     ) {
         cx.spawn(async move |this, cx| {

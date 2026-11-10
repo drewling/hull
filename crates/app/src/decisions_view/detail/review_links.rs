@@ -380,7 +380,7 @@ impl DecisionsView {
         link: hull_core::ReviewLink,
         result: Result<
             Option<hull_runtime::ReviewLinkActivation>,
-            crate::shell::runtime_data::ProjectLoadError,
+            crate::runtime_data::ProjectLoadError,
         >,
         cx: &mut Context<Self>,
     ) {
@@ -397,39 +397,13 @@ impl DecisionsView {
                     self.set_review_link_notice(decision, link, ReviewLinkNoticeKind::CouldNotOpen);
                 }
             }
-            Ok(Some(hull_runtime::ReviewLinkActivation::FinderReveal {
-                path,
-                device,
-                inode,
-            })) => {
+            Ok(Some(hull_runtime::ReviewLinkActivation::FinderReveal { path, .. })) => {
                 if matches!(link, hull_core::ReviewLink::Url { .. }) {
                     self.set_review_link_notice(decision, link, ReviewLinkNoticeKind::CouldNotOpen);
+                } else if crate::platform::reveal_file_in_file_manager(&path).is_ok() {
+                    self.review_link_notice = None;
                 } else {
-                    match reveal_review_file_if_current(
-                        &path,
-                        device,
-                        inode,
-                        crate::shortcuts_view::reveal_file_in_file_manager,
-                    ) {
-                        Ok(()) => self.review_link_notice = None,
-                        Err(ReviewFileRevealError::Missing) => self.set_review_link_notice(
-                            decision,
-                            link,
-                            ReviewLinkNoticeKind::FileNotFound,
-                        ),
-                        Err(ReviewFileRevealError::Changed) => self.set_review_link_notice(
-                            decision,
-                            link,
-                            ReviewLinkNoticeKind::CouldNotOpen,
-                        ),
-                        Err(ReviewFileRevealError::Launch) => {
-                            self.set_review_link_notice(
-                                decision,
-                                link,
-                                ReviewLinkNoticeKind::Retry,
-                            );
-                        }
-                    }
+                    self.set_review_link_notice(decision, link, ReviewLinkNoticeKind::Retry);
                 }
             }
             Ok(Some(hull_runtime::ReviewLinkActivation::Unavailable(reason))) => {
@@ -548,7 +522,7 @@ mod review_link_display_tests {
     fn url_requires_confirmation_and_late_result_after_resize_is_discarded(
         test_cx: &mut gpui::TestAppContext,
     ) {
-        use crate::shell::runtime_data::RuntimeProjectData;
+        use crate::runtime_data::RuntimeProjectData;
         use gpui::{px, size};
         use hull_core::{CommandId, ProjectId, ReviewLink, Scope};
         use hull_runtime::{Runtime, RuntimeCommand, Store};
@@ -642,7 +616,7 @@ mod review_link_display_tests {
         });
         let url_result = |target: &str| -> Result<
             Option<hull_runtime::ReviewLinkActivation>,
-            crate::shell::runtime_data::ProjectLoadError,
+            crate::runtime_data::ProjectLoadError,
         > {
             Ok(Some(hull_runtime::ReviewLinkActivation::ExternalUrl(
                 url::Url::parse(target).expect("valid test URL"),
@@ -721,88 +695,5 @@ mod review_link_display_tests {
         assert_eq!(kind, "Artifact");
         assert_eq!(target, "build.zip");
         assert!(!target.contains(&ContentHash::sha256(b"build").to_string()));
-    }
-}
-
-#[derive(Debug)]
-enum ReviewFileRevealError {
-    Missing,
-    Changed,
-    Launch,
-}
-
-/// Recheck file identity immediately before dispatch. Finder can still resolve a replacement after dispatch.
-fn reveal_review_file_if_current(
-    path: &std::path::Path,
-    device: u64,
-    inode: u64,
-    dispatch: impl FnOnce(&std::path::Path) -> Result<(), String>,
-) -> Result<(), ReviewFileRevealError> {
-    let metadata = match std::fs::symlink_metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Err(ReviewFileRevealError::Missing);
-        }
-        Err(_) => return Err(ReviewFileRevealError::Changed),
-    };
-    if !metadata.is_file() || !review_file_identity_matches(&metadata, device, inode) {
-        return Err(ReviewFileRevealError::Changed);
-    }
-    dispatch(path).map_err(|_| ReviewFileRevealError::Launch)
-}
-
-#[cfg(unix)]
-fn review_file_identity_matches(metadata: &std::fs::Metadata, device: u64, inode: u64) -> bool {
-    use std::os::unix::fs::MetadataExt;
-
-    metadata.dev() == device && metadata.ino() == inode
-}
-
-#[cfg(not(unix))]
-fn review_file_identity_matches(_metadata: &std::fs::Metadata, _device: u64, _inode: u64) -> bool {
-    false
-}
-
-#[cfg(all(test, unix))]
-mod review_file_reveal_tests {
-    use super::{ReviewFileRevealError, reveal_review_file_if_current};
-    use std::{fs, os::unix::fs::MetadataExt};
-
-    #[test]
-    fn changed_review_file_identity_suppresses_finder_dispatch() {
-        let directory = tempfile::tempdir().expect("temporary review file directory");
-        let path = directory.path().join("review.txt");
-        let replacement = directory.path().join("replacement.txt");
-        fs::write(&path, b"target bytes are never read").expect("create original file");
-        fs::write(&replacement, b"replacement bytes are never read")
-            .expect("create replacement file");
-
-        let original = fs::File::open(&path)
-            .expect("open original for metadata only")
-            .metadata()
-            .expect("read original metadata");
-        let replacement_metadata = fs::File::open(&replacement)
-            .expect("open replacement for metadata only")
-            .metadata()
-            .expect("read replacement metadata");
-        assert_ne!(
-            (original.dev(), original.ino()),
-            (replacement_metadata.dev(), replacement_metadata.ino())
-        );
-
-        fs::remove_file(&path).expect("remove original path");
-        fs::rename(&replacement, &path).expect("replace original path");
-        let mut dispatched = false;
-        let result =
-            reveal_review_file_if_current(&path, original.dev() as u64, original.ino(), |_| {
-                dispatched = true;
-                Ok(())
-            });
-
-        assert!(matches!(result, Err(ReviewFileRevealError::Changed)));
-        assert!(
-            !dispatched,
-            "Finder dispatch must be suppressed on identity mismatch"
-        );
     }
 }

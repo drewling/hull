@@ -49,7 +49,7 @@ fn map_import_error(error: &ProjectFolderImportError) -> PortableProjectFolderOu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shell::runtime_data::RuntimeProjectData;
+    use crate::runtime_data::RuntimeProjectData;
     use hull_core::{ProjectId, SeatId};
 
     #[test]
