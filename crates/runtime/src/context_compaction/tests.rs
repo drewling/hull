@@ -12,7 +12,7 @@ use hull_providers::{
     ProviderId, ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
 };
 use serde_json::json;
-use std::{collections::BTreeSet, sync::Arc};
+use std::sync::Arc;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
@@ -68,8 +68,8 @@ fn count_route() -> Route {
         "fake-model",
         None,
         RouteCapabilities {
-            required: BTreeSet::from([Capability::Streaming]).into(),
-            available: BTreeSet::from([Capability::Streaming]).into(),
+            required: [Capability::Streaming].into_iter().collect(),
+            available: [Capability::Streaming].into_iter().collect(),
         },
     )
 }
