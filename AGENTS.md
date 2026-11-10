@@ -38,7 +38,7 @@ choreography are team operations; they live in the OpenRig rig spec, not in this
 
 - `cargo fmt --all` and `cargo clippy --workspace --all-targets -- -D warnings`.
 - `cargo nextest run -p <crate>` for each crate you touched, before pushing.
-- `scripts/check --fast` before pushing. CI runs `scripts/check` in full plus `scripts/pr-rules`.
+- `scripts/check --fast` before pushing. CI runs `scripts/check` in full.
 - Target dir and sccache are per-machine settings in `~/.cargo/config.toml`, never committed.
 - Tests and captures use `--data-dir <scratch>`. Real data only when the owner asks.
 - Screenshots: `scripts/ui-capture/dev.sh shot <out-dir> <scenario> [light|dark]`, out of git.
@@ -70,17 +70,16 @@ choreography are team operations; they live in the OpenRig rig spec, not in this
 - Before adding, find what to delete. A replacement deletes the old code, UI, tests and docs in the same PR.
 - Delete outright; git is the backup. No archive folders, commented-out code or `legacy` paths.
 - Deleting machinery deletes the tests that guard it, in the same PR.
-- Deletion PRs have no size cap. New behaviour aims for about 300 changed lines; more than +400 net
-  production lines needs the owner's `large-change` label.
-- Ratchets only go down. After lowering a count, run `scripts/check --update` and commit the
-  baseline. Raising one needs the owner's `ratchet-raise` label.
+- Deletion PRs have no size cap. New behaviour aims for about 300 changed lines.
+- Counts in `scripts/check.baseline` only go down. After lowering one, run `scripts/check --update`
+  and commit it. Raising one is a visible baseline diff the PR explains.
 
 ## Pull requests
 
 - Open PRs against `staging`; green `staging` promotes to `main`. No stacks.
 - Title: conventional-commit prefix, then what the user can now do, in plain English.
 - Body follows `.github/pull_request_template.md`. `## Deleted` is required.
-- Merge when CI is green (fmt, clippy, nextest, `scripts/check`, `scripts/pr-rules`) and, for a PR
+- Merge when CI is green (fmt, clippy, nextest, `scripts/check`) and, for a PR
   that adds or restructures a screen, the cold rubric score is 9+. The owner merges. Review is advisory.
 - If staging goes red, revert the change and its tests. Every pushed branch ends merged or deleted.
 
