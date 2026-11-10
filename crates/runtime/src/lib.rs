@@ -193,7 +193,7 @@ pub use tools::{
     ProcessLimits, RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration,
     ToolRegistrationError,
 };
-pub use wake_backoff::{WakeBackoffPolicy, WakeRetryDecision, decide_wake_retry};
+pub use wake_backoff::WakeRetryDecision;
 pub use wake_runtime::{WakeDispatchInput, WakeDispatchOutcome, WakeUnavailableReason};
 
 #[cfg(test)]

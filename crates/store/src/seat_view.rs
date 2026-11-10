@@ -90,8 +90,7 @@ fn project_seat_view(
     seat: SeatId,
     display_name: String,
 ) -> Result<SeatView, StoreError> {
-    let (execution, last_activity) = execution_and_last_activity(transaction, project, seat)?;
-    let (attention, current_run, current_task, route_label) =
+    let (attention, current_run, current_task, route_label, execution, last_activity) =
         run_projection(transaction, project, seat)?;
     let (usage, _) = aggregate_usage(transaction, project, seat, false)?;
     Ok(SeatView {
@@ -107,50 +106,6 @@ fn project_seat_view(
         last_activity,
         usage: ViewAvailability::Available(usage),
     })
-}
-
-/// A seat is running while any of its runs runs, interrupted when its newest run was, else idle.
-/// Last activity is when the newest run began: run IDs are UUIDv7 and carry their creation time.
-fn execution_and_last_activity(
-    transaction: &Transaction<'_>,
-    project: ProjectId,
-    seat: SeatId,
-) -> Result<(ExecutionState, LastActivity), StoreError> {
-    let running: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM runs WHERE project_id=?1 AND owner_seat=?2 AND state='running')",
-        params![project.to_string(), seat.to_string()],
-        |row| row.get(0),
-    )?;
-    let latest: Option<(String, String)> = transaction
-        .query_row(
-            "SELECT id,state FROM runs WHERE project_id=?1 AND owner_seat=?2 ORDER BY id DESC LIMIT 1",
-            params![project.to_string(), seat.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    let Some((latest_run, latest_state)) = latest else {
-        return Ok((ExecutionState::Idle, LastActivity::NeverActive));
-    };
-    let execution = if running {
-        ExecutionState::Running
-    } else if latest_state == "interrupted" {
-        ExecutionState::Interrupted
-    } else {
-        ExecutionState::Idle
-    };
-    let started_at = parse_id::<RunId>(&latest_run)?
-        .as_uuid()
-        .get_timestamp()
-        .and_then(|timestamp| {
-            let (seconds, nanos) = timestamp.to_unix();
-            i64::try_from(seconds)
-                .ok()
-                .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, nanos))
-        })
-        .map_or(LastActivity::Unknown, |at| {
-            LastActivity::At(Timestamp::from_utc(at))
-        });
-    Ok((execution, started_at))
 }
 
 fn seat_view_snapshot_in_transaction(
@@ -279,7 +234,15 @@ type RunProjection = (
     ViewAvailability<Option<RunId>>,
     ViewAvailability<Option<SeatTaskSummary>>,
     ViewAvailability<Option<String>>,
+    ExecutionState,
+    LastActivity,
 );
+
+/// Last activity is when the newest run began: run IDs are UUIDv7 and carry their creation time.
+fn run_started_at(run: &str) -> Result<LastActivity, StoreError> {
+    Ok(Timestamp::from_uuid_v7(parse_id::<RunId>(run)?.as_uuid())
+        .map_or(LastActivity::Unknown, LastActivity::At))
+}
 
 fn run_projection(
     transaction: &Transaction<'_>,
@@ -303,6 +266,11 @@ fn run_projection(
     for row in rows {
         runs.push(row?);
     }
+    let execution = if runs.is_empty() {
+        ExecutionState::Idle
+    } else {
+        ExecutionState::Running
+    };
     if runs.len() > 1 {
         return Ok((
             SeatAttention::NeedsAttention {
@@ -311,6 +279,8 @@ fn run_projection(
             ViewAvailability::Unknown,
             ViewAvailability::Unknown,
             ViewAvailability::Unknown,
+            execution,
+            run_started_at(&runs[0].0)?,
         ));
     }
     if let Some((run_text, task_text, _)) = runs.first() {
@@ -341,8 +311,19 @@ fn run_projection(
             route_label.map_or(ViewAvailability::Unknown, |label| {
                 ViewAvailability::Available(Some(label))
             }),
+            execution,
+            run_started_at(run_text)?,
         ));
     }
+    idle_projection(transaction, project, seat)
+}
+
+/// Projection for a seat with no running run: attention comes from its newest run.
+fn idle_projection(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    seat: SeatId,
+) -> Result<RunProjection, StoreError> {
     let mut statement = transaction.prepare(
         "SELECT id,task_id,state FROM runs WHERE project_id=?1 AND owner_seat=?2 ORDER BY id DESC LIMIT 1",
     )?;
@@ -369,10 +350,16 @@ fn run_projection(
             },
             _ => SeatAttention::None,
         });
+    let last_activity = match &latest {
+        Some((run, _, _)) => run_started_at(run)?,
+        None => LastActivity::NeverActive,
+    };
     Ok((
         attention,
         ViewAvailability::Available(None),
         ViewAvailability::Available(None),
         ViewAvailability::Available(None),
+        ExecutionState::Idle,
+        last_activity,
     ))
 }

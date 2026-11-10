@@ -420,17 +420,11 @@ fn project_seat_state_counts(
     if model.folder_issue.is_some() || model.recovery_issue.is_some() {
         return None;
     }
-    seat_state_counts(seats.iter().map(|seat| {
-        if matches!(
-            seat.view.current_run,
-            hull_core::ViewAvailability::Available(Some(_))
-        ) && seat.view.execution != hull_core::ExecutionState::Running
-        {
-            AppSeatStatus::Unknown
-        } else {
-            crate::fixtures::app_seat_status_for_view(&seat.view)
-        }
-    }))
+    seat_state_counts(
+        seats
+            .iter()
+            .map(|seat| crate::fixtures::app_seat_status_for_view(&seat.view)),
+    )
 }
 
 fn seat_state_counts(

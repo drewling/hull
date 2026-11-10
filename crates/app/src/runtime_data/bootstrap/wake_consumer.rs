@@ -1,8 +1,7 @@
 use super::{ProjectRuntimeContexts, Runtime, RuntimeError, StoreError};
 use hull_core::{CommandId, ProjectId, Timestamp, WakeId};
 use hull_runtime::{
-    MAX_DUE_WAKE_PAGE_SIZE, WakeBackoffPolicy, WakeDispatchInput, WakeDispatchOutcome, WakeFailure,
-    WakeRetryDecision,
+    MAX_DUE_WAKE_PAGE_SIZE, WakeDispatchInput, WakeDispatchOutcome, WakeFailure, WakeRetryDecision,
 };
 use std::time::Duration;
 use tokio::sync::oneshot;
@@ -181,12 +180,7 @@ async fn handle_dispatch_error(
 
     let failed_at = runtime.scheduler_now().unwrap_or_else(|_| Timestamp::now());
     match runtime
-        .defer_wake_failure(
-            wake.clone(),
-            WakeFailure::Transient,
-            failed_at,
-            WakeBackoffPolicy::default(),
-        )
+        .defer_wake_failure(wake.clone(), WakeFailure::Transient, failed_at)
         .await
     {
         Ok(WakeRetryDecision::RetryAt(next_attempt_at)) => report_wake_retry(

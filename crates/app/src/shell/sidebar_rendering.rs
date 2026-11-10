@@ -366,21 +366,7 @@ fn project_sidebar_tree(
     };
 
     let status_unconfirmed = home.folder_issue.is_some() || home.recovery_issue.is_some();
-    let unconfirmed_seat_ids = match &home.seats {
-        crate::project_home::ProjectHomeSection::Ready(seats) => seats
-            .iter()
-            .filter(|seat| {
-                matches!(
-                    seat.view.current_run,
-                    hull_core::ViewAvailability::Available(Some(_))
-                ) && seat.view.execution != hull_core::ExecutionState::Running
-            })
-            .map(|seat| seat.view.seat.to_string())
-            .collect::<Vec<_>>(),
-        _ => Vec::new(),
-    };
-    let sidebar_seats =
-        sidebar_seats_for_unconfirmed_status(seats, status_unconfirmed, &unconfirmed_seat_ids);
+    let sidebar_seats = sidebar_seats_for_unconfirmed_status(seats, status_unconfirmed);
 
     let root_status = project_root_sidebar_status(home, theme);
     div()
@@ -457,13 +443,12 @@ fn project_root_sidebar_copy(
 pub(super) fn sidebar_seats_for_unconfirmed_status(
     seats: &[AppSeat],
     status_unconfirmed: bool,
-    unconfirmed_seat_ids: &[String],
 ) -> Vec<AppSeat> {
     seats
         .iter()
         .cloned()
         .map(|mut seat| {
-            if status_unconfirmed || unconfirmed_seat_ids.iter().any(|id| id == &seat.id) {
+            if status_unconfirmed {
                 seat.status = AppSeatStatus::Unknown;
                 seat.age.clear();
                 "Live status unconfirmed".clone_into(&mut seat.activity_detail);

@@ -153,6 +153,14 @@ impl Timestamp {
         Self(chrono::Utc::now())
     }
 
+    /// Creation time embedded in a UUIDv7, or `None` for other versions.
+    #[must_use]
+    pub fn from_uuid_v7(value: Uuid) -> Option<Self> {
+        let (seconds, nanos) = value.get_timestamp()?.to_unix();
+        let seconds = i64::try_from(seconds).ok()?;
+        chrono::DateTime::from_timestamp(seconds, nanos).map(Self)
+    }
+
     #[must_use]
     pub const fn from_utc(value: chrono::DateTime<chrono::Utc>) -> Self {
         Self(value)

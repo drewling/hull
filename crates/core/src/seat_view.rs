@@ -83,7 +83,6 @@ pub struct SeatUsage {
 pub enum ExecutionState {
     Running,
     Idle,
-    Interrupted,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

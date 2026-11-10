@@ -171,7 +171,12 @@ fn seat_execution_is_derived_from_its_runs() -> Result<(), StoreError> {
 
     let run = begin_seat_run(&store, project, seat)?;
     store.transition_run(CommandId::new(), run, RunState::Interrupted, seat)?;
-    assert_eq!(view(&store)?.execution, ExecutionState::Interrupted);
+    let interrupted = view(&store)?;
+    assert_eq!(interrupted.execution, ExecutionState::Idle);
+    assert!(matches!(
+        interrupted.attention,
+        hull_core::SeatAttention::NeedsAttention { .. }
+    ));
     Ok(())
 }
 
