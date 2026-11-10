@@ -30,12 +30,6 @@ Shipped and correct, keep: the shared empty state with the Calendar icon, "No ro
 
 Up and Down move rows, Enter opens Edit, Cmd-N New routine, M or Shift-F10 opens the row menu, Esc closes dialogs and menus, Tab order header, list, Load more.
 
-## Evidence
-
-Window-only light and dark frames from the shared dev build: populated, empty, loading, error, long names, compact width, row menu open, delete confirm. Stills cannot prove hover or motion.
-
-Code: `crates/app/src/routines_view.rs`, `routines_view/presentation.rs`.
-
 ## Menu and delete confirm
 
 - **Row menu.** Show the shortcut hint beside the more button's tooltip ("More, M"), and show the shortcut next to an item only where one exists. The shipped menu lists Edit, Pause and Delete but not Run now, so the order above is the target, not what ships.
