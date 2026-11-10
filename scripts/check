@@ -50,6 +50,7 @@ metrics() {
   count const_max 'const MAX_' crates "${not_test[@]}"
   count legacy '(?i)\blegacy' crates --glob '*.rs'
   count process_code '\b[Ff][0-9]+[a-z]?[-_]|\b[Ss]lice ?0?[0-9]+|\bSLICE[0-9]|\bWP[0-9]+\b' crates --glob '*.rs'
+  count model_literals '"(gpt-[0-9]|claude-(haiku|sonnet|opus|fable|mythos)-[0-9])' crates "${not_test[@]}" --glob '!crates/providers/src/catalog.rs'
   count foreign_identity 'Claude Agent SDK|claude-code-[0-9]' crates
   count fake_provider 'impl\b.*\bProvider for\b' crates
   count tokio_runtime_builder 'tokio::runtime::Builder' crates "${not_test[@]}"
