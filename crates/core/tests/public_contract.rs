@@ -1,12 +1,42 @@
 use hull_core::{
-    Actor, AggregateId, AttemptRouteSnapshot, ContentBlock, ContentHash, CostAmount, CurrencyCode,
-    DomainEvent, EffectId, EventCursor, EventEnvelope, EventId, Generation, McpCall, Message,
-    MessageId, ProjectId, ProjectRelativePath, ProviderCallId, QueueItemCloseReason, QueueItemId,
-    Role, RunContext, RunId, Scope, SeatId, SourceRevision, TaskId, TerminalReason, Timestamp,
-    TokenUsage, ToolCall, ToolCallId, ToolOutcome, ToolResult, TranscriptRecord, UsageRecord,
-    UsageRoute, UsageStatus,
+    Actor, AggregateId, AttemptRouteSnapshot, BriefingItem, BriefingKind, ContentBlock,
+    ContentHash, CostAmount, CurrencyCode, DomainEvent, EffectId, EventCursor, EventEnvelope,
+    EventId, Generation, McpCall, Message, MessageId, ProjectId, ProjectRelativePath,
+    ProviderCallId, QueueItemCloseReason, QueueItemId, Role, RunContext, RunId, Scope, SeatId,
+    SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall, ToolCallId,
+    ToolOutcome, ToolResult, TranscriptRecord, UsageRecord, UsageRoute, UsageStatus,
 };
 use serde_json::json;
+
+#[test]
+fn away_briefing_details_default_when_absent() {
+    let item = BriefingItem {
+        event: EventId::new(),
+        cursor: EventCursor::ZERO,
+        project: ProjectId::new(),
+        kind: BriefingKind::WorkCompleted,
+        task: None,
+        decision: None,
+        run: None,
+        summary: Some("summary".into()),
+        detail: Some("detail".into()),
+        reason: Some("reason".into()),
+        evidence: Vec::new(),
+        tool_activity: Vec::new(),
+    };
+    let mut value = serde_json::to_value(item).unwrap();
+    let object = value.as_object_mut().unwrap();
+    object.remove("summary");
+    object.remove("detail");
+    object.remove("reason");
+    object.remove("tool_activity");
+
+    let decoded: BriefingItem = serde_json::from_value(value).unwrap();
+    assert_eq!(decoded.summary, None);
+    assert_eq!(decoded.detail, None);
+    assert_eq!(decoded.reason, None);
+    assert!(decoded.tool_activity.is_empty());
+}
 
 #[test]
 fn opaque_ids_are_distinct_and_json_round_trip() {
