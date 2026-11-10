@@ -12,7 +12,9 @@ where
     tokio::select! {
         biased;
         () = cancellation.cancelled() => ToolOutcome::Cancelled,
-        result = work => result.unwrap_or_else(|_| unavailable()),
+        result = work => result.unwrap_or_else(|_| {
+            unavailable_with_message("skill is unavailable or cannot be loaded")
+        }),
     }
 }
 
@@ -43,7 +45,7 @@ pub(super) fn load(
                 message: "Could not find this skill in the project. User-level skills are unavailable because HOME is not set; set HOME to enable them.".into(),
             }
         }
-        Err(_) => unavailable(),
+        Err(_) => unavailable_with_message("skill is unavailable or cannot be loaded"),
     }
 }
 
@@ -92,10 +94,6 @@ pub(super) fn list(
     ToolOutcome::Success {
         content: vec![ContentBlock::Text { text }],
     }
-}
-
-fn unavailable() -> ToolOutcome {
-    unavailable_with_message("skill is unavailable or cannot be loaded")
 }
 
 fn unavailable_with_message(message: &str) -> ToolOutcome {

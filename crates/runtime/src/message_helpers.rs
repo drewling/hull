@@ -49,16 +49,6 @@ pub(crate) const fn tool_outcome_class(outcome: &ToolOutcome) -> &'static str {
     }
 }
 
-pub(crate) const fn tool_call_activity_outcome(outcome: &ToolOutcome) -> ToolCallActivityOutcome {
-    match outcome {
-        ToolOutcome::Success { .. } => ToolCallActivityOutcome::Success,
-        ToolOutcome::Error { .. } => ToolCallActivityOutcome::Error,
-        ToolOutcome::Denied { .. } => ToolCallActivityOutcome::Denied,
-        ToolOutcome::Unknown { .. } => ToolCallActivityOutcome::Unknown,
-        ToolOutcome::Cancelled => ToolCallActivityOutcome::Cancelled,
-    }
-}
-
 pub(crate) async fn close_mcp_sessions(sessions: &[Arc<McpSession>]) -> Result<(), McpError> {
     let mut first_error = None;
     for session in sessions {
