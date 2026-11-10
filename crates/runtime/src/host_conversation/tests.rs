@@ -208,13 +208,11 @@ impl Provider for ScriptedToolProvider {
     }
 }
 
-fn delegate_tool_events(include_clarification: bool, project: Option<&str>) -> Vec<ProviderEvent> {
-    let mut arguments = serde_json::json!({
+fn delegate_tool_events(include_clarification: bool) -> Vec<ProviderEvent> {
+    let arguments = serde_json::json!({
+        "project": "Atlas",
         "title": "Review release readiness"
     });
-    if let Some(project) = project {
-        arguments["project"] = serde_json::Value::String(project.to_owned());
-    }
     let mut events = Vec::new();
     if include_clarification {
         events.push(ProviderEvent::TextDelta(
@@ -242,6 +240,28 @@ fn delegate_tool_events(include_clarification: bool, project: Option<&str>) -> V
     events
 }
 
+fn host_tool_events(name: &str, arguments: serde_json::Value) -> Vec<ProviderEvent> {
+    let call_id = "host-project-read-call";
+    vec![
+        ProviderEvent::ToolCallStarted {
+            index: 0,
+            provider_call_id: ProviderCallId::new(call_id).unwrap(),
+            name: name.into(),
+        },
+        ProviderEvent::ToolCallArgumentsDelta {
+            index: 0,
+            fragment: arguments.to_string(),
+        },
+        ProviderEvent::ToolCallComplete {
+            index: 0,
+            provider_call_id: ProviderCallId::new(call_id).unwrap(),
+            name: name.into(),
+            arguments,
+        },
+        ProviderEvent::Completed,
+    ]
+}
+
 fn host_delegation_fixture(
     directory: &tempfile::TempDir,
     events: Vec<ProviderEvent>,
@@ -266,26 +286,250 @@ fn host_delegation_fixture_with_project_events(
 }
 
 #[test]
-fn host_delegate_tool_schema_is_supported_and_rejects_extra_fields() {
+fn host_project_tool_schemas_are_supported_and_reject_invalid_arguments() {
+    let schemas = host_project_tool_schemas();
+    assert_eq!(schemas.len(), 4);
+    assert!(
+        schemas
+            .iter()
+            .all(|schema| crate::tool_schema::supported_host_tool_schema(&schema.schema))
+    );
     let schema = host_delegation_tool_schema();
-    assert!(crate::tool_schema::supported_host_tool_schema(
-        &schema.schema
-    ));
-    assert!(crate::tool_schema::tool_arguments_match(
-        &schema.schema,
-        &serde_json::json!({ "title": "Review release readiness" })
-    ));
     assert!(crate::tool_schema::tool_arguments_match(
         &schema.schema,
         &serde_json::json!({
-            "title": "Review release readiness",
-            "project": "Atlas Project"
+            "project": "Atlas",
+            "title": "Review release readiness"
         })
     ));
     assert!(!crate::tool_schema::tool_arguments_match(
         &schema.schema,
-        &serde_json::json!({ "title": "" })
+        &serde_json::json!({
+            "project": "Atlas",
+            "title": "Review release readiness",
+            "extra": true
+        })
     ));
+    assert!(!crate::tool_schema::tool_arguments_match(
+        &schema.schema,
+        &serde_json::json!({ "project": "Atlas", "title": "" })
+    ));
+}
+
+#[tokio::test]
+async fn host_project_listing_marks_ambiguous_short_names_and_requires_a_literal_match() {
+    let directory = tempfile::tempdir().unwrap();
+    let project = hull_core::ProjectId::new();
+    let exact_short_name_project = hull_core::ProjectId::new();
+    let store = hull_store::Store::open(directory.path().join("store.sqlite")).unwrap();
+    store
+        .create_project(CommandId::new(), project, "Atlas Project")
+        .unwrap();
+    store
+        .create_project(CommandId::new(), exact_short_name_project, "Atlas")
+        .unwrap();
+    store
+        .create_project(
+            CommandId::new(),
+            hull_core::ProjectId::new(),
+            "Atlas Workspace",
+        )
+        .unwrap();
+    store
+        .create_project(
+            CommandId::new(),
+            hull_core::ProjectId::new(),
+            "Birch Project",
+        )
+        .unwrap();
+    drop(store);
+
+    let (runtime, _, _) = host_delegation_fixture(
+        &directory,
+        host_tool_events(HOST_PROJECT_LIST_TOOL_NAME, serde_json::json!({})),
+    );
+    let listing = runtime
+        .send_host_conversation_message(
+            CommandId::new(),
+            "List active projects".into(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(listing.turn.state, HostConversationTurnState::Completed);
+    let listing = listing.turn.assistant_text.as_deref().unwrap();
+    assert!(listing.contains("Atlas Project (short name Atlas is ambiguous; use the full name)"));
+    assert!(listing.contains("Atlas Workspace (short name Atlas is ambiguous; use the full name)"));
+    assert!(listing.contains("Birch Project (short name: Birch)"));
+    assert_eq!(
+        runtime
+            .resolve_host_project_target("Atlas", "Show me Atlas seats")
+            .await
+            .unwrap()
+            .unwrap()
+            .project,
+        exact_short_name_project
+    );
+    assert_eq!(
+        runtime
+            .resolve_host_project_target("Atlas Project", "Show me Atlas Project seats")
+            .await
+            .unwrap()
+            .unwrap()
+            .project,
+        project
+    );
+    assert_eq!(
+        runtime
+            .resolve_host_project_target(
+                "atlas project",
+                "Ask the atlas project lead to review the release"
+            )
+            .await
+            .unwrap()
+            .unwrap()
+            .project,
+        project
+    );
+    assert_eq!(
+        runtime
+            .resolve_host_project_target("atlas", "Show me atlas seats")
+            .await
+            .unwrap()
+            .unwrap()
+            .project,
+        exact_short_name_project
+    );
+    assert!(
+        runtime
+            .resolve_host_project_target("Birch", "Show me project seats")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn host_project_resolution_does_not_match_short_names_inside_hyphenated_names() {
+    let directory = tempfile::tempdir().unwrap();
+    let atlas_project = hull_core::ProjectId::new();
+    let atlas_other_project = hull_core::ProjectId::new();
+    let store = hull_store::Store::open(directory.path().join("store.sqlite")).unwrap();
+    store
+        .create_project(CommandId::new(), atlas_project, "Atlas Project")
+        .unwrap();
+    store
+        .create_project(CommandId::new(), atlas_other_project, "Atlas-Other Project")
+        .unwrap();
+    drop(store);
+
+    let (runtime, _, _) = host_delegation_fixture(&directory, Vec::new());
+    let user_text = "Ask the Atlas-Other project lead to review the release";
+    assert!(
+        runtime
+            .resolve_host_project_target("Atlas", user_text)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        runtime
+            .resolve_host_project_target("Atlas-Other Project", user_text)
+            .await
+            .unwrap()
+            .unwrap()
+            .project,
+        atlas_other_project
+    );
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn host_project_read_tools_return_live_seats_and_active_work() {
+    let directory = tempfile::tempdir().unwrap();
+    let project = hull_core::ProjectId::new();
+    let seat = hull_core::SeatId::new();
+    let task = hull_core::TaskId::new();
+    let store = hull_store::Store::open(directory.path().join("store.sqlite")).unwrap();
+    store
+        .create_project(CommandId::new(), project, "Birch Project")
+        .unwrap();
+    store
+        .create_seat(CommandId::new(), project, seat, "Builder", "worker")
+        .unwrap();
+    drop(store);
+
+    let (runtime, calls, _) = host_delegation_fixture_with_project_events(
+        &directory,
+        host_tool_events(
+            HOST_PROJECT_SEATS_TOOL_NAME,
+            serde_json::json!({ "project": "Birch" }),
+        ),
+        Some(host_tool_events(
+            HOST_PROJECT_ACTIVE_WORK_TOOL_NAME,
+            serde_json::json!({ "project": "Birch" }),
+        )),
+    );
+    runtime
+        .submit(crate::RuntimeCommand::CreateWork {
+            input: crate::CreateWorkInput {
+                command_id: CommandId::new(),
+                task,
+                scope: hull_core::Scope::new(project, None, None).unwrap(),
+                title: "Review release readiness".into(),
+                outcome: "A reviewed release plan".into(),
+                done_condition: "The release plan is reviewed".into(),
+                first_obligation: hull_core::QueueItemId::new(),
+                owner: seat,
+                source_revision: None,
+            },
+        })
+        .await
+        .unwrap();
+
+    let seats = runtime
+        .send_host_conversation_message(
+            CommandId::new(),
+            "List seats in Birch".into(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        seats
+            .turn
+            .assistant_text
+            .as_deref()
+            .unwrap()
+            .contains("Builder")
+    );
+    assert!(
+        seats
+            .turn
+            .assistant_text
+            .as_deref()
+            .unwrap()
+            .contains("Birch Project")
+    );
+
+    let work = runtime
+        .send_host_conversation_message(
+            CommandId::new(),
+            "Show active work in Birch".into(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        work.turn
+            .assistant_text
+            .as_deref()
+            .unwrap()
+            .contains("Review release readiness")
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
 
 async fn leave_missing_lead_history_input(
@@ -459,9 +703,9 @@ async fn host_delegation_returns_lead_reply_despite_unrelated_missing_input() {
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     {
         let tools = registered_tools.lock().unwrap();
-        assert_eq!(tools.len(), 1);
-        assert_eq!(tools[0].name, HOST_DELEGATION_TOOL_NAME);
-        assert_eq!(tools[0].schema["properties"].as_object().unwrap().len(), 2);
+        assert_eq!(tools.len(), 4);
+        assert_eq!(tools[3].name, HOST_DELEGATION_TOOL_NAME);
+        assert_eq!(tools[3].schema["properties"].as_object().unwrap().len(), 2);
     }
 
     let (snapshot, wakes) = runtime
