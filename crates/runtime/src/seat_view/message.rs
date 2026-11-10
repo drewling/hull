@@ -44,35 +44,23 @@ pub enum SeatMessageDelivery {
 }
 
 impl Runtime {
-    /// Submits a user message through the ordinary Generate admission path.
+    /// Sends a user message through the shared seat loop, using the saved model for project seats.
     ///
-    /// Runtime owns the sender identity. Callers cannot submit a seat/system actor label through
-    /// this host API. Messages sent during an active run wait in process memory and are admitted
-    /// through Generate after that run completes.
+    /// Subscribe to run admission before calling this method. Submitted returns after generation;
+    /// queued sends retain their admission and completion receivers.
     ///
     /// # Errors
-    /// Returns an error for invalid message content, an unavailable execution route, or a
-    /// Store/Generate admission failure.
-    pub async fn deliver_seat_message(
+    /// Returns an error for an invalid scope, message, route, or admission failure.
+    pub async fn send_to_seat(
         &self,
         input: DeliverSeatMessageInput,
     ) -> Result<SeatMessageDelivery, RuntimeError> {
-        self.deliver_seat_message_inner(input, false).await
-    }
-
-    /// Submits a user message using the seat's saved model selection.
-    ///
-    /// Unlike [`Runtime::deliver_seat_message`], the route pins supplied in `execution` are
-    /// replaced by the current or pending seat selection during Runtime admission.
-    ///
-    /// # Errors
-    /// Returns the same errors as [`Runtime::deliver_seat_message`], including when the selected
-    /// seat route is unavailable.
-    pub async fn deliver_seat_message_with_seat_model_selection(
-        &self,
-        input: DeliverSeatMessageInput,
-    ) -> Result<SeatMessageDelivery, RuntimeError> {
-        self.deliver_seat_message_inner(input, true).await
+        let project = input.project();
+        if project.is_none() != (input.seat == SeatId::HULL_LEAD) {
+            return Err(RuntimeError::InvalidSeatMessage);
+        }
+        self.deliver_seat_message_inner(input, project.is_some())
+            .await
     }
 
     pub(super) async fn deliver_seat_message_inner(

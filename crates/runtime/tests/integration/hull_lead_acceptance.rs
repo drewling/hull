@@ -1,11 +1,11 @@
 use hull_core::{
-    CommandId, ContentBlock, ContentHash, Message, ProjectId, ProjectRelativePath, Role, SeatId,
-    SeatModelRoute, SeatModelTarget, SourceRevision,
+    CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath, Role,
+    RunId, SeatId, SeatModelRoute, SeatModelTarget, SourceRevision,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
-    HostProviderRouteSettings, ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode,
-    ToolRegistration,
+    DeliverSeatMessageInput, HostProviderRouteSettings, ProviderRegistration, Runtime,
+    RuntimeCommand, SeatMessageExecution, ShutdownMode, ToolRegistration,
     testing::{ScriptedProvider, text_turn, tool_turn},
 };
 use hull_store::Store;
@@ -159,11 +159,53 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
         lead_provider,
     } = garden(root.path()).await;
 
+    assert!(runtime.seat_run_state(None, lead).await.is_err());
+    assert!(
+        runtime
+            .seat_run_state(Some(project), SeatId::HULL_LEAD)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        runtime
+            .seat_run_state(None, SeatId::HULL_LEAD)
+            .await
+            .unwrap(),
+        None
+    );
+
     let mut admitted = runtime.subscribe_run_admitted();
     runtime
-        .send_to_seat(SeatId::HULL_LEAD, "Get the garden planted".into())
+        .send_to_seat(DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            seat: SeatId::HULL_LEAD,
+            message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Get the garden planted".into(),
+                }],
+            ),
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: None,
+                route: RouteId::from("hull-route"),
+                route_source: SourceRevision::new(
+                    ProjectRelativePath::new("route.toml").unwrap(),
+                    ContentHash::sha256(b"route"),
+                ),
+                max_output_tokens: None,
+            },
+        })
         .await
         .unwrap();
+    assert!(
+        runtime
+            .seat_run_state(None, SeatId::HULL_LEAD)
+            .await
+            .unwrap()
+            .is_some()
+    );
     let mut hull_runs = 0;
     while hull_runs < 2 {
         let event = admitted.recv().await.unwrap();
