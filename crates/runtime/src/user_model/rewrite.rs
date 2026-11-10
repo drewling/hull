@@ -183,8 +183,8 @@ impl Runtime {
         self.generate(
             input.command_id,
             input.run,
-            input.task,
-            project_scope,
+            Some(input.task),
+            Some(project_scope),
             input.owner,
             input.route.clone(),
             input.route_source.clone(),

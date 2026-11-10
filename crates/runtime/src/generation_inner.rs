@@ -24,8 +24,8 @@ impl Runtime {
         skip_all,
         fields(
             run_id = %input.run,
-            task_id = %input.task,
-            project_id = %input.scope.project(),
+            task_id = ?input.task,
+            project_id = ?input.project(),
             seat_id = %input.owner,
             route_id = %input.route_id.as_str(),
         )
@@ -66,9 +66,7 @@ impl Runtime {
             _active_guard,
         } = activation;
 
-        let task = context
-            .task()
-            .ok_or(RuntimeError::Store(hull_store::StoreError::TaskNotFound))?;
+        let task = context.task();
         let mut attempt = first_attempt;
         let mut max_turns_stop_requested = false;
         for (route_index, (route, provider)) in candidate_routes.iter().enumerate() {
@@ -77,7 +75,7 @@ impl Runtime {
             let provider_name = provider.name.clone();
             let model_name = route.model.clone();
 
-            let project = scope.project();
+            let project = context.project();
             let mut pre_dispatch_error = pre_dispatch_error.take();
             let tool_schemas = setup::prepare_tool_schemas(
                 self,
@@ -169,12 +167,15 @@ impl Runtime {
                         && !todo_nudge_sent
                         && !cancellation.is_cancelled()
                     {
-                        let nudge = self
-                            .unfinished_todo_nudge(project, owner)
-                            .await
-                            .map_err(|error| {
-                                RuntimeError::SavedPlanRefreshFailed(Box::new(error))
-                            })?;
+                        let nudge = match project {
+                            Some(project) => self
+                                .unfinished_todo_nudge(project, owner)
+                                .await
+                                .map_err(|error| {
+                                    RuntimeError::SavedPlanRefreshFailed(Box::new(error))
+                                })?,
+                            None => None,
+                        };
                         if !cancellation.is_cancelled()
                             && let Some(nudge) = nudge
                         {
@@ -465,7 +466,7 @@ impl Runtime {
                                 call_kind,
                                 completed_work_landing_turn,
                                 tool_dispatch,
-                                scope_project: scope.project(),
+                                scope_project: scope.as_ref().map(hull_core::Scope::project),
                                 run,
                                 attempt,
                                 context: &context,
@@ -567,33 +568,36 @@ impl Runtime {
                     .then_some(tokens)
                     .flatten()
                     .and_then(|usage| calculate_usage_cost(&provider.name, &route.model, usage));
-                let usage = UsageRecord {
-                    report_key: format!("provider-attempt-{route_index}"),
-                    run,
-                    attempt,
-                    scope,
-                    seat: owner,
-                    route: UsageRoute {
-                        provider: provider.name.clone(),
-                        model: route.model.clone(),
-                        price_catalog_revision: Some(PRICE_CATALOG_REVISION.to_owned()),
-                    },
-                    tokens,
-                    cost,
-                    status: if tokens.is_some() {
-                        UsageStatus::ProviderReported
-                    } else {
-                        UsageStatus::Unknown
-                    },
-                    terminal_reason: TerminalReason::Failed,
-                };
-                match self
-                    .store_call(move |store| store.record_usage(CommandId::new(), usage, owner))
-                    .await
-                {
-                    Ok(_) => fallback_usage_recorded = true,
-                    Err(error) => {
-                        finalization_error.get_or_insert(error);
+                // ponytail: the Hull lead has no project to charge, so its runs record no usage; add a host scope to UsageRecord when its cost matters
+                if let Some(scope) = scope {
+                    let usage = UsageRecord {
+                        report_key: format!("provider-attempt-{route_index}"),
+                        run,
+                        attempt,
+                        scope,
+                        seat: owner,
+                        route: UsageRoute {
+                            provider: provider.name.clone(),
+                            model: route.model.clone(),
+                            price_catalog_revision: Some(PRICE_CATALOG_REVISION.to_owned()),
+                        },
+                        tokens,
+                        cost,
+                        status: if tokens.is_some() {
+                            UsageStatus::ProviderReported
+                        } else {
+                            UsageStatus::Unknown
+                        },
+                        terminal_reason: TerminalReason::Failed,
+                    };
+                    match self
+                        .store_call(move |store| store.record_usage(CommandId::new(), usage, owner))
+                        .await
+                    {
+                        Ok(_) => fallback_usage_recorded = true,
+                        Err(error) => {
+                            finalization_error.get_or_insert(error);
+                        }
                     }
                 }
                 if finalization_error.is_none() && !cancellation.is_cancelled() {
@@ -656,7 +660,7 @@ impl Runtime {
             } else {
                 TerminalReason::Failed
             };
-            if !fallback_usage_recorded {
+            if let (false, Some(scope)) = (fallback_usage_recorded, scope) {
                 let cost = (!usage_aggregation_overflowed && every_provider_turn_reported_usage)
                     .then_some(tokens)
                     .flatten()
@@ -699,6 +703,7 @@ impl Runtime {
                 && !awaiting_user_answer
                 && !cancellation.is_cancelled()
                 && let Some(message) = final_assistant_message
+                && let (Some(project), Some(task)) = (project, task)
             {
                 match generation_finalization::source_work_to_complete(
                     self, project, task, run, attempt, owner,
@@ -727,6 +732,7 @@ impl Runtime {
                 && !awaiting_user_answer
                 && !was_cancelled
                 && !cancellation_committed
+                && let Some(scope) = scope
             {
                 let stop = loop_stop::max_turns(scope, run, attempt, owner);
                 match self
@@ -781,6 +787,7 @@ impl Runtime {
                 && !awaiting_user_answer
                 && !cancellation.is_cancelled()
                 && let Some((item, evidence)) = source_work_item
+                && let (Some(project), Some(task)) = (project, task)
                 && let Err(error) = generation_finalization::complete_source_work(
                     self, project, task, item, owner, evidence,
                 )

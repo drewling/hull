@@ -81,8 +81,8 @@ impl Runtime {
         Ok(generation_payload::GenerateInnerInput {
             command_id: request.command_id,
             run,
-            task,
-            scope: Scope::of_project(request.project),
+            task: Some(task),
+            scope: Some(Scope::of_project(request.project)),
             owner: context.owner,
             route_id,
             route_source,

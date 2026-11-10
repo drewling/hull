@@ -1,13 +1,13 @@
 use crate::{RouteRegistry, RuntimeError, ToolDispatchMode, UserModelRewriteDispatchPin};
-use hull_core::{Message, RunId, Scope, SeatId, SourceRevision, TaskId};
+use hull_core::{Message, ProjectId, RunId, RunTarget, Scope, SeatId, SourceRevision, TaskId};
 use hull_providers::{ProviderEffort, RouteId};
 use hull_store::{SeatModelAdmission, WakeGenerateAdmission};
 
 pub(super) struct GenerateInnerInput {
     pub(super) command_id: hull_core::CommandId,
     pub(super) run: RunId,
-    pub(super) task: TaskId,
-    pub(super) scope: Scope,
+    pub(super) task: Option<TaskId>,
+    pub(super) scope: Option<Scope>,
     pub(super) owner: SeatId,
     pub(super) route_id: RouteId,
     pub(super) route_source: SourceRevision,
@@ -27,7 +27,33 @@ pub(super) struct GenerateInnerInput {
     pub(super) persist_user_turn: bool,
 }
 
+impl GenerateInnerInput {
+    pub(super) fn project(&self) -> Option<ProjectId> {
+        self.scope.as_ref().map(Scope::project)
+    }
+
+    /// Project runs carry a scope and a task, Hull lead runs carry neither; `validate` rejects
+    /// anything in between.
+    pub(super) fn target(&self) -> RunTarget {
+        match (self.scope, self.task) {
+            (Some(scope), Some(task)) => RunTarget::Project {
+                project: scope.project(),
+                task,
+            },
+            _ => RunTarget::Host,
+        }
+    }
+}
+
 pub(super) fn validate(input: &GenerateInnerInput) -> Result<(), RuntimeError> {
+    if input.scope.is_some() != input.task.is_some()
+        || (input.scope.is_none()
+            && (input.retry_interrupted
+                || input.use_seat_model_selection
+                || input.wake_admission.is_some()))
+    {
+        return Err(RuntimeError::InvalidSeatMessage);
+    }
     if let Some(pin) = input.decision_retry.as_ref()
         && (!input.retry_interrupted
             || pin.run != input.run

@@ -57,7 +57,14 @@ impl Runtime {
         native_search: Option<NativeSearchContext>,
     ) -> Result<(ToolCall, hull_core::ToolResult), RuntimeError> {
         let call_id = call.id();
-        let project = crate::tools::project_of(context)?;
+        let Some(project) = context.project() else {
+            let context = ToolExecutionContext {
+                run: context.clone(),
+                attempt,
+            };
+            let outcome = crate::tools::host::dispatch(self, context, &call).await;
+            return not_dispatched(&call, outcome);
+        };
         let pending_mutation_snapshots = self
             .store_call(move |store| store.project_has_pending_mutation_snapshots(project))
             .await?;

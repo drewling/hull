@@ -790,7 +790,7 @@ impl RuntimeProjectData {
         loop {
             tokio::select! {
                 event = admitted.recv() => match event {
-                    Ok(event) if event.project == project && event.task == task && event.run == run && event.attempt == attempt && event.owner == owner => {
+                    Ok(event) if event.project == Some(project) && event.task == Some(task) && event.run == run && event.attempt == attempt && event.owner == owner => {
                         return Ok(StartedRun { project, task, owner, run, attempt, tool_activity, provisional, completion });
                     }
                     Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {},
@@ -871,8 +871,8 @@ fn has_matching_admission(
     loop {
         match receiver.try_recv() {
             Ok(event)
-                if event.project == project
-                    && event.task == task
+                if event.project == Some(project)
+                    && event.task == Some(task)
                     && event.run == run
                     && event.attempt == attempt
                     && event.owner == owner =>

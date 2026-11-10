@@ -14,7 +14,7 @@ pub(super) struct ProviderCallInput<'a> {
     pub(super) max_output_tokens: Option<u32>,
     pub(super) effort: Option<ProviderEffort>,
     pub(super) cancellation: &'a CancellationToken,
-    pub(super) project: ProjectId,
+    pub(super) project: Option<ProjectId>,
     pub(super) owner: SeatId,
     pub(super) call_kind: super::turn_loop::CallKind,
     pub(super) completed_landing: bool,

@@ -10,7 +10,10 @@ async fn prepare_session_start(
 ) -> Result<(), RuntimeError> {
     let prior_hook_calls = hook_runtime::hook_audit_call_ids(&activation.transcript_history);
     let hooks_already_ran = !prior_hook_calls.is_empty();
-    if let Some(paths) = runtime.hook_paths_for_project(activation.scope.project())
+    if let Some(paths) = activation
+        .context
+        .project()
+        .and_then(|project| runtime.hook_paths_for_project(project))
         && !hooks_already_ran
     {
         let event_matcher = if activation.retry_interrupted {
@@ -59,7 +62,11 @@ pub(super) async fn prepare(
 
     let mut prompt_veto = None;
     let mut pre_dispatch_error = None;
-    if let Some(paths) = runtime.hook_paths_for_project(activation.scope.project()) {
+    if let Some(paths) = activation
+        .context
+        .project()
+        .and_then(|project| runtime.hook_paths_for_project(project))
+    {
         let prompt = latest_user_prompt(&activation.messages);
         if let Some(prompt) = prompt {
             match runtime
@@ -109,12 +116,19 @@ pub(super) async fn prepare(
 
 pub(super) async fn prepare_tool_schemas(
     runtime: &Runtime,
-    project: ProjectId,
+    project: Option<ProjectId>,
     run: RunId,
     has_tools: bool,
     dispatch_ready: bool,
     owner: SeatId,
 ) -> Result<Vec<ToolSchema>, RuntimeError> {
+    let Some(project) = project else {
+        return Ok(if has_tools {
+            crate::tools::host::tool_schemas()
+        } else {
+            Vec::new()
+        });
+    };
     let has_project_team_tools = has_tools
         && (runtime
             .inner

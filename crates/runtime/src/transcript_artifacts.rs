@@ -23,19 +23,25 @@ impl Runtime {
         let entries = self
             .store_call(move |store| store.completed_chat_history(project, seat, current_task))
             .await?;
-        self.chat_history_messages(project, entries).await
+        self.chat_history_messages(Some(project), entries).await
+    }
+
+    /// The Hull lead's earlier completed turns, which form one continuous conversation.
+    pub(super) async fn load_host_chat_history(&self) -> Result<Vec<Message>, RuntimeError> {
+        let entries = self.store_call(|store| store.host_chat_history()).await?;
+        self.chat_history_messages(None, entries).await
     }
 
     pub(super) async fn chat_history_messages(
         &self,
-        project: ProjectId,
+        project: Option<ProjectId>,
         entries: Vec<ChatHistory>,
     ) -> Result<Vec<Message>, RuntimeError> {
         let artifact_root = self.inner.artifact_root.clone();
         self.blocking_call(move || {
             let mut history = Vec::new();
             for (input, transcripts) in entries {
-                if let Some(input) = input {
+                if let (Some(input), Some(project)) = (input, project) {
                     history.extend(
                         crate::workflows::read_work_execution_input(
                             &artifact_root,

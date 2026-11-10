@@ -54,9 +54,7 @@ pub(crate) async fn send_message(
     if arguments.text.trim().is_empty() {
         return tool_error("invalid_message", "`text` must not be empty.");
     }
-    let Some(project) = context.run.project() else {
-        return super::no_project();
-    };
+    let project = context.run.project();
     match runtime
         .send_seat_message(project, context.run.owner, &arguments.to, arguments.text)
         .await
@@ -68,10 +66,17 @@ pub(crate) async fn send_message(
         },
         Ok(false) => tool_error(
             "unknown_recipient",
-            format!(
-                "No seat named `{}` in this project, or the name matches more than one.",
-                arguments.to
-            ),
+            if project.is_some() {
+                format!(
+                    "No seat named `{}` in this project, or the name matches more than one.",
+                    arguments.to
+                )
+            } else {
+                format!(
+                    "No project lead matches `{}`. Use list_projects and address `<project name> lead`.",
+                    arguments.to
+                )
+            },
         ),
         Err(_) => tool_error("send_failed", "The message could not be saved."),
     }
@@ -79,38 +84,59 @@ pub(crate) async fn send_message(
 
 /// Names the sender so the receiver can act on the message and reply with `send_message`.
 fn framed_text(sender: &str, text: &str) -> String {
-    format!("Message from {sender} (a teammate on this project):\n\n{text}")
+    format!("Message from {sender}:\n\n{text}")
+}
+
+/// Whether `to` addresses the Hull lead, which every project seat can message.
+fn names_hull_lead(to: &str) -> bool {
+    to.trim().eq_ignore_ascii_case("hull")
 }
 
 impl Runtime {
     /// Saves a message for the seat named `to` and starts its delivery in the background.
-    /// Returns `false` when `to` is not exactly one seat in the project.
+    /// Returns `false` when `to` is not exactly one seat the sender can reach: a seat in the
+    /// sender's project (or "hull"), or, for the Hull lead, a project's lead.
     pub(crate) async fn send_seat_message(
         &self,
-        project: ProjectId,
+        project: Option<ProjectId>,
         from_seat: SeatId,
         to: &str,
         text: String,
     ) -> Result<bool, RuntimeError> {
-        let seats = self.seat_view_snapshot(project, 500).await?.seats;
-        let mut matches = seats
-            .iter()
-            .filter(|seat| seat.display_name.eq_ignore_ascii_case(to.trim()));
-        let (Some(target), None) = (matches.next(), matches.next()) else {
+        let recipient = match project {
+            _ if names_hull_lead(to) && from_seat != SeatId::HULL_LEAD => {
+                Some((None, SeatId::HULL_LEAD))
+            }
+            Some(project) => {
+                let seats = self.seat_view_snapshot(project, 500).await?.seats;
+                let mut matches = seats
+                    .iter()
+                    .filter(|seat| seat.display_name.eq_ignore_ascii_case(to.trim()));
+                match (matches.next(), matches.next()) {
+                    (Some(target), None) => Some((Some(project), target.seat)),
+                    _ => None,
+                }
+            }
+            None => self
+                .project_lead_named(to)
+                .await?
+                .map(|(project, seat)| (Some(project), seat)),
+        };
+        let Some((project, seat)) = recipient else {
             return Ok(false);
         };
         let message = PendingMessage {
             id: MessageId::new(),
             project,
-            seat: target.seat,
-            task: TaskId::new(),
+            seat,
+            task: project.map(|_| TaskId::new()),
             from_seat,
             text,
             created_at: Timestamp::now(),
         };
         let work = message_work(&message)?;
         let stored = message.clone();
-        self.store_call(move |store| store.insert_pending_message(&stored, &work))
+        self.store_call(move |store| store.insert_pending_message(&stored, work.as_ref()))
             .await?;
         self.spawn_delivery(message);
         Ok(true)
@@ -133,11 +159,12 @@ impl Runtime {
                 tracing::warn!(%project, %error, "project with pending messages could not be opened");
             }
         }
+        self.deliver_pending_messages(None);
         Ok(())
     }
 
     /// Delivers every message that was saved but never handed to a seat's turn.
-    pub(crate) fn deliver_pending_messages(&self, project: ProjectId) {
+    pub(crate) fn deliver_pending_messages(&self, project: Option<ProjectId>) {
         let runtime = self.clone();
         tokio::spawn(async move {
             match runtime
@@ -173,19 +200,27 @@ impl Runtime {
             text,
             ..
         } = message;
-        let seats = self.seat_view_snapshot(project, 500).await?.seats;
-        let sender = seats
-            .iter()
-            .find(|candidate| candidate.seat == from_seat)
-            .map_or_else(
-                || from_seat.to_string(),
-                |sender| sender.display_name.clone(),
-            );
-        let scope =
-            Scope::new(project, None, None).map_err(|_| RuntimeError::InvalidSeatMessage)?;
+        let sender = self.sender_label(project, from_seat).await?;
         let framed = framed_text(&sender, &text);
         let run = RunId::new();
-        let (route, route_source) = crate::generation_commands::seat_selection_placeholder_route()?;
+        let execution = match (project, task) {
+            (Some(project), Some(task)) => {
+                let (route, route_source) =
+                    crate::generation_commands::seat_selection_placeholder_route()?;
+                SeatMessageExecution {
+                    run,
+                    task: Some(task),
+                    scope: Some(
+                        Scope::new(project, None, None)
+                            .map_err(|_| RuntimeError::InvalidSeatMessage)?,
+                    ),
+                    route,
+                    route_source,
+                    max_output_tokens: None,
+                }
+            }
+            _ => self.hull_lead_execution(run)?,
+        };
         let input = DeliverSeatMessageInput {
             command_id: CommandId::from_uuid(uuid::Uuid::new_v5(&id.as_uuid(), b"deliver")),
             project,
@@ -195,18 +230,41 @@ impl Runtime {
                 Role::User,
                 vec![ContentBlock::Text { text: framed }],
             ),
-            execution: SeatMessageExecution {
-                run,
-                task,
-                scope,
-                route,
-                route_source,
-                max_output_tokens: None,
-            },
+            execution,
         };
         self.wait_for_handoff(input, run).await?;
         self.store_call(move |store| store.delete_pending_message(id))
             .await
+    }
+
+    /// Who a message is from, in words the receiving seat can answer.
+    async fn sender_label(
+        &self,
+        recipient_project: Option<ProjectId>,
+        from_seat: SeatId,
+    ) -> Result<String, RuntimeError> {
+        if from_seat == SeatId::HULL_LEAD {
+            return Ok("Hull, the Hull lead".to_owned());
+        }
+        if let Some(project) = recipient_project {
+            let seats = self.seat_view_snapshot(project, 500).await?.seats;
+            let name = seats
+                .iter()
+                .find(|candidate| candidate.seat == from_seat)
+                .map_or_else(
+                    || from_seat.to_string(),
+                    |sender| sender.display_name.clone(),
+                );
+            return Ok(format!("{name} (a teammate on this project)"));
+        }
+        let label = self
+            .store_call(move |store| store.seat_label(from_seat))
+            .await?;
+        Ok(match label {
+            Some((name, Some(project))) => format!("{name}, the lead of {project}"),
+            Some((name, None)) => name,
+            None => from_seat.to_string(),
+        })
     }
 
     /// Starts the seat's turn and returns once the message is part of it.
@@ -218,9 +276,13 @@ impl Runtime {
         let mut admitted = self.subscribe_run_admitted();
         let runtime = self.clone();
         let mut delivery = tokio::spawn(async move {
-            runtime
-                .deliver_seat_message_with_seat_model_selection(input)
-                .await
+            if input.project.is_some() {
+                runtime
+                    .deliver_seat_message_with_seat_model_selection(input)
+                    .await
+            } else {
+                runtime.deliver_seat_message(input).await
+            }
         });
         loop {
             tokio::select! {
@@ -244,13 +306,16 @@ impl Runtime {
     }
 }
 
-/// The task that receives a message, created together with the saved message.
-fn message_work(message: &PendingMessage) -> Result<CreateWorkInput, RuntimeError> {
-    Ok(CreateWorkInput {
+/// The task that receives a message, created together with the saved message. The Hull lead
+/// has no tasks.
+fn message_work(message: &PendingMessage) -> Result<Option<CreateWorkInput>, RuntimeError> {
+    let (Some(project), Some(task)) = (message.project, message.task) else {
+        return Ok(None);
+    };
+    Ok(Some(CreateWorkInput {
         command_id: CommandId::from_uuid(message.id.as_uuid()),
-        task: message.task,
-        scope: Scope::new(message.project, None, None)
-            .map_err(|_| RuntimeError::InvalidSeatMessage)?,
+        task,
+        scope: Scope::new(project, None, None).map_err(|_| RuntimeError::InvalidSeatMessage)?,
         title: message
             .text
             .lines()
@@ -264,5 +329,56 @@ fn message_work(message: &PendingMessage) -> Result<CreateWorkInput, RuntimeErro
         first_obligation: QueueItemId::new(),
         owner: message.seat,
         source_revision: None,
-    })
+    }))
+}
+
+impl Runtime {
+    /// A message from the user to the Hull lead. It runs through the same seat loop as every
+    /// seat, as a Host run with no project and no task, and waits its turn when the Hull lead is
+    /// busy.
+    ///
+    /// # Errors
+    /// Returns an error if `seat` is not the Hull lead, `text` is empty, no default route is
+    /// configured, or admission fails.
+    pub async fn send_to_seat(
+        &self,
+        seat: SeatId,
+        text: String,
+    ) -> Result<SeatMessageDelivery, RuntimeError> {
+        if seat != SeatId::HULL_LEAD {
+            return Err(RuntimeError::InvalidSeatMessage);
+        }
+        let input = DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            project: None,
+            seat,
+            message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text { text }],
+            ),
+            execution: self.hull_lead_execution(RunId::new())?,
+        };
+        self.deliver_seat_message(input).await
+    }
+
+    /// The Hull lead has no saved model selection, so it runs on the host's default route.
+    fn hull_lead_execution(&self, run: RunId) -> Result<SeatMessageExecution, RuntimeError> {
+        let registry = self.route_registry_snapshot()?;
+        let settings = registry
+            .host_settings
+            .ok_or(RuntimeError::SeatModelRouteUnavailable)?;
+        let (Some(route), Some(route_source)) = (settings.default_route, settings.route_source)
+        else {
+            return Err(RuntimeError::SeatModelRouteUnavailable);
+        };
+        Ok(SeatMessageExecution {
+            run,
+            task: None,
+            scope: None,
+            route,
+            route_source,
+            max_output_tokens: None,
+        })
+    }
 }

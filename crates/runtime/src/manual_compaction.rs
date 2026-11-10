@@ -73,7 +73,7 @@ impl Runtime {
                 what_to_keep: input.what_to_keep,
                 cancellation: input.cancellation.clone(),
                 dispatch_context: crate::provider_dispatch::ProviderDispatchContext::Store {
-                    project: input.project,
+                    project: Some(input.project),
                     owner: input.seat,
                 },
             })
@@ -127,7 +127,7 @@ impl Runtime {
                 .await?;
             entries.push((None, records));
         }
-        let history = self.chat_history_messages(project, entries).await?;
+        let history = self.chat_history_messages(Some(project), entries).await?;
         if history.is_empty() {
             return Err(RuntimeError::ContextCompactionUnavailable);
         }
