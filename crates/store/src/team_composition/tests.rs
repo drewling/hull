@@ -136,13 +136,23 @@ fn pod_membership_commands_persist_project_local_assignments() {
         actor: Actor::Seat(seat),
     };
     store.set_seat_pod(assignment).unwrap();
-    let unchanged_assignment = store
+    let event_count_before = store
+        .events_after(project, hull_core::EventCursor::ZERO, 100)
+        .unwrap()
+        .events
+        .len();
+    store
         .set_seat_pod(SetSeatPodInput {
             command_id: CommandId::new(),
             ..assignment
         })
         .unwrap();
-    assert!(unchanged_assignment.first_cursor.is_none());
+    let event_count_after = store
+        .events_after(project, hull_core::EventCursor::ZERO, 100)
+        .unwrap()
+        .events
+        .len();
+    assert_eq!(event_count_after, event_count_before);
     assert_eq!(
         store.project_roster(project, 10).unwrap().seats[0].pod,
         Some(first_pod)

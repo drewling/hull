@@ -79,7 +79,6 @@ impl Store {
             if scope.project() != project {
                 return Err(StoreError::ProjectNotFound);
             }
-            let mut first_cursor = None;
             let mut last_cursor = None;
             if old_reason != reason {
                 transaction.execute(
@@ -118,14 +117,10 @@ impl Store {
                         ],
                     )?;
                 }
-                first_cursor = Some(cursor);
                 last_cursor = Some(cursor);
             }
             let receipt = CommitReceipt {
-                first_cursor,
                 last_cursor,
-                task: Some(task),
-                queue_item: Some(item),
             };
             transaction.commit()?;
             Ok(receipt)
@@ -164,10 +159,7 @@ impl Store {
             )?;
             increment_work_revision(&transaction, task, expected_work_revision)?;
             let receipt = CommitReceipt {
-                first_cursor: Some(cursor),
                 last_cursor: Some(cursor),
-                task: Some(task),
-                queue_item: Some(item),
             };
             transaction.commit()?;
             Ok(receipt)
@@ -198,9 +190,8 @@ impl Store {
             validate_work_not_cancelled(&transaction, task)?;
             validate_evidence_obligation(&transaction, task, item, owner)?;
             let scope = work_scope(&transaction, task)?;
-            let mut first_cursor = None;
             for artifact in &evidence {
-                let cursor = insert_work_evidence(
+                insert_work_evidence(
                     &transaction,
                     &scope,
                     command_id,
@@ -209,7 +200,6 @@ impl Store {
                     artifact,
                     Actor::Seat(owner),
                 )?;
-                first_cursor.get_or_insert(cursor);
             }
             increment_work_revision(&transaction, task, expected_work_revision)?;
             let changed = transaction.execute(
@@ -238,12 +228,8 @@ impl Store {
                     successor: None,
                 },
             )?;
-            first_cursor.get_or_insert(close_cursor);
             let receipt = CommitReceipt {
-                first_cursor,
                 last_cursor: Some(close_cursor),
-                task: Some(task),
-                queue_item: Some(item),
             };
             transaction.commit()?;
             Ok(receipt)
@@ -342,10 +328,7 @@ impl Store {
                 },
             )?;
             let receipt = CommitReceipt {
-                first_cursor: Some(cursor),
                 last_cursor: Some(cursor),
-                task: Some(task),
-                queue_item: None,
             };
             transaction.commit()?;
             Ok(receipt)
@@ -456,10 +439,7 @@ impl Store {
                 },
             )?;
             let receipt = CommitReceipt {
-                first_cursor: Some(cursor),
                 last_cursor: Some(cursor),
-                task: Some(task),
-                queue_item: None,
             };
             transaction.commit()?;
             Ok(receipt)
@@ -544,10 +524,7 @@ impl Store {
                 },
             )?;
             let receipt = CommitReceipt {
-                first_cursor: Some(cursor),
                 last_cursor: Some(cursor),
-                task: Some(task),
-                queue_item: Some(item),
             };
             transaction.commit()?;
             Ok(receipt)

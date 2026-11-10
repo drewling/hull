@@ -159,10 +159,7 @@ impl Store {
                 ],
             )?;
             let receipt = CommitReceipt {
-                first_cursor: Some(cursor),
                 last_cursor: Some(cursor),
-                task: None,
-                queue_item: None,
             };
             transaction.commit()?;
             Ok(SeatTodoPlanCommit { receipt, plan })

@@ -274,12 +274,7 @@ async fn prepare_retry_admission(
         .await?;
     let prior_transcript_sequence = transcript_snapshot;
     let admission = hull_store::GenerateAdmission {
-        receipt: CommitReceipt {
-            first_cursor: None,
-            last_cursor: None,
-            task: Some(input.task),
-            queue_item: None,
-        },
+        receipt: CommitReceipt { last_cursor: None },
         context: run_record.context.clone(),
     };
 
