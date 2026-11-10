@@ -158,10 +158,10 @@ impl Store {
     }
 
     /// Captures the latest completed source and related chat history for plain summarization.
-    /// Seat-control and idle-seat admission are checked in the same read snapshot.
+    /// The seat's active-run check runs in the same read snapshot.
     ///
     /// # Errors
-    /// Returns an error when the seat is controlled, has an active run, has no completed source,
+    /// Returns an error when the seat has an active run, has no completed source,
     /// or persisted records cannot be read.
     pub fn manual_compaction_source(
         &self,
@@ -172,7 +172,6 @@ impl Store {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             validate_project_seat(&transaction, project, seat)?;
-            super::seat_view::ensure_automatic_admission(&transaction, project, seat)?;
             if seat_has_active_run(&transaction, project, seat)? {
                 return Err(StoreError::InvalidTransition);
             }

@@ -1,4 +1,4 @@
-use hull_core::{CommandId, ProjectId, SeatId, Timestamp};
+use hull_core::{CommandId, ProjectId, SeatId};
 use hull_store::{Store, StoreError};
 use tempfile::TempDir;
 
@@ -12,33 +12,6 @@ fn ensure_test_seat(store: &Store, project: ProjectId, seat: SeatId) -> Result<(
         store.create_seat(CommandId::new(), project, seat, "Test worker", "worker")?;
     }
     Ok(())
-}
-
-#[allow(clippy::too_many_arguments)]
-fn test_set_seat_lifecycle(
-    store: &Store,
-    command_id: CommandId,
-    project: ProjectId,
-    seat: SeatId,
-    expected_revision: u64,
-    state: hull_core::SeatLifecycleState,
-    last_activity_utc: Timestamp,
-    source_revision: hull_core::SourceRevision,
-) -> Result<(), StoreError> {
-    let snapshot = store.startup_snapshot(project, 500)?;
-    store.set_seat_lifecycle_checked(
-        command_id,
-        project,
-        seat,
-        expected_revision,
-        state,
-        last_activity_utc,
-        source_revision,
-        hull_store::LifecyclePreconditions {
-            expected_snapshot_cursor: snapshot.cursor,
-            now: Timestamp::now(),
-        },
-    )
 }
 
 #[test]

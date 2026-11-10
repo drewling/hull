@@ -1,9 +1,9 @@
 use crate::{
-    ArtifactRef, AttemptId, AwayPolicyEvent, CommandId, ControlHolderId, DecisionAnswer,
-    DecisionId, DecisionRequest, EffectId, EventCursor, EventId, Message, ProjectId,
-    ProjectRelativePath, QueueItemId, RoutineDefinition, RoutineId, RoutineRevision, RunId, Scope,
-    SeatId, TaskId, Timestamp, TodoPlan, ToolActivityCategory, ToolCallId,
-    ToolCallNoDispatchOutcome, UserModelChange, UserModelId,
+    ArtifactRef, AttemptId, AwayPolicyEvent, CommandId, DecisionAnswer, DecisionId,
+    DecisionRequest, EffectId, EventCursor, EventId, Message, ProjectId, ProjectRelativePath,
+    QueueItemId, RoutineDefinition, RoutineId, RoutineRevision, RunId, Scope, SeatId, TaskId,
+    Timestamp, TodoPlan, ToolActivityCategory, ToolCallId, ToolCallNoDispatchOutcome,
+    UserModelChange, UserModelId,
 };
 use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -163,7 +163,6 @@ pub enum AggregateId {
     SeatTodoPlan(SeatId),
     Pod(crate::PodId),
     Task(crate::TaskId),
-    SeatDeliveryControl(SeatId),
     QueueItem(crate::QueueItemId),
     Run(RunId),
     Attempt(AttemptId),
@@ -264,14 +263,6 @@ pub enum DomainEvent {
         seat: SeatId,
         revision: u64,
         path: Option<ProjectRelativePath>,
-    },
-    SeatControlChanged {
-        seat: SeatId,
-        request: CommandId,
-        control_revision: u64,
-        holder: Option<ControlHolderId>,
-        outcome: crate::SeatControlOutcome,
-        reason: Option<crate::SeatControlReason>,
     },
     TaskCreated {
         task: crate::TaskId,
@@ -411,9 +402,6 @@ pub enum DomainEvent {
         usage: crate::UsageRecord,
         #[serde(default = "initial_usage_revision")]
         revision: u32,
-    },
-    DormancyChanged {
-        dormant: bool,
     },
     WakeRequested {
         wake: crate::WakeId,

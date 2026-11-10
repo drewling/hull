@@ -70,11 +70,6 @@ impl Store {
             if parse_id::<ProjectId>(&project_text)? != project {
                 return Err(StoreError::ProjectNotFound);
             }
-            super::seat_view::ensure_automatic_admission(
-                &transaction,
-                project,
-                context.owner,
-            )?;
             let source_queue_item = execution_source_queue_item_id(
                 &transaction,
                 task,
@@ -146,7 +141,6 @@ impl Store {
             if context.owner != SeatId::HULL_LEAD {
                 return Err(StoreError::WrongOwner);
             }
-            super::lifecycle::validate_hull_lead_seat(&transaction)?;
             let existing: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM runs WHERE id=?1)",
                 [context.run.to_string()],

@@ -52,7 +52,6 @@ opaque_id!(
     ToolCallId,
     MessageId,
     WakeId,
-    ControlHolderId,
     DecisionId,
     DecisionOptionId,
     RoutineId,
@@ -152,6 +151,14 @@ impl Timestamp {
     #[must_use]
     pub fn now() -> Self {
         Self(chrono::Utc::now())
+    }
+
+    /// Creation time embedded in a UUIDv7, or `None` for other versions.
+    #[must_use]
+    pub fn from_uuid_v7(value: Uuid) -> Option<Self> {
+        let (seconds, nanos) = value.get_timestamp()?.to_unix();
+        let seconds = i64::try_from(seconds).ok()?;
+        chrono::DateTime::from_timestamp(seconds, nanos).map(Self)
     }
 
     #[must_use]

@@ -1,11 +1,10 @@
 //! Startup snapshot row loaders: the SQL reads behind each snapshot section.
 use super::super::{
-    AttemptRecord, ContentHash, EffectRecord, EffectState, ProjectId, QueueItemSnapshot,
-    RunContext, RunId, RunRecord, SeatLifecycleRecord, StoreError, load_unsettled_effects,
-    parse_attempt_state, parse_effect_state, parse_id, parse_run_state, parse_seat_lifecycle_state,
-    parse_timestamp,
+    AttemptRecord, ContentHash, EffectRecord, EffectState, QueueItemSnapshot, RunContext, RunId,
+    RunRecord, StoreError, load_unsettled_effects, parse_attempt_state, parse_effect_state,
+    parse_id, parse_run_state,
 };
-use super::{check_projection_limit, parse_unsigned};
+use super::check_projection_limit;
 use rusqlite::{Transaction, params};
 use std::collections::HashSet;
 
@@ -253,42 +252,6 @@ pub(super) fn load_obligations(
             state,
             predecessor: predecessor.map(|value| parse_id(&value)).transpose()?,
             successor: successor.map(|value| parse_id(&value)).transpose()?,
-        });
-        check_projection_limit(records.len(), max_records)?;
-    }
-    Ok(records)
-}
-
-pub(super) fn load_seats(
-    transaction: &Transaction<'_>,
-    project: ProjectId,
-    project_text: &str,
-    query_limit: i64,
-    max_records: usize,
-) -> Result<Vec<SeatLifecycleRecord>, StoreError> {
-    let mut statement = transaction.prepare(
-        "SELECT seat_id,state,last_activity_utc,source_revision,revision
-         FROM seat_lifecycle WHERE project_id=?1 ORDER BY seat_id LIMIT ?2",
-    )?;
-    let rows = statement.query_map(params![project_text, query_limit], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, String>(3)?,
-            row.get::<_, i64>(4)?,
-        ))
-    })?;
-    let mut records = Vec::new();
-    for row in rows {
-        let (seat, state, activity, source_revision, revision) = row?;
-        records.push(SeatLifecycleRecord {
-            project,
-            seat: parse_id(&seat)?,
-            state: parse_seat_lifecycle_state(&state)?,
-            last_activity_utc: parse_timestamp(&activity)?,
-            source_revision: serde_json::from_str(&source_revision)?,
-            revision: parse_unsigned(revision)?,
         });
         check_projection_limit(records.len(), max_records)?;
     }

@@ -42,7 +42,7 @@ impl Store {
                 .map(|seat| parse_id::<SeatId>(&seat))
                 .transpose()?;
             if input.explicitly_selected.is_some() && selected.is_none() {
-                return Err(StoreError::LifecycleBlocked);
+                return Err(StoreError::OwnerBusy);
             }
             let seat = if let Some(seat) = selected {
                 seat
