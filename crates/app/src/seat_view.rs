@@ -16,7 +16,6 @@ use hull_core::{CommandId, RunId, RunState, SeatView as RuntimeSeatView, ViewAva
 use crate::{
     composer_pill::{ComposerPillFocusHandles, Listener},
     runtime_data::RuntimeProjectData,
-    theme::Theme,
 };
 
 const DRAFT_LOAD_ERROR: &str = "Couldn't load the saved draft. The composer started empty.";
@@ -46,7 +45,6 @@ fn load_seat_composer_draft(
 pub(crate) struct SeatViewTarget {
     pub project: hull_core::ProjectId,
     pub seat: hull_core::SeatId,
-    pub epoch: u64,
 }
 
 #[derive(Clone)]
@@ -99,10 +97,13 @@ pub(crate) struct SeatView {
     provider_recovery_busy: bool,
     provider_recovery_task: Option<Task<()>>,
     composer_notice: Option<String>,
-    theme: Theme,
 }
 
 impl SeatView {
+    pub(crate) fn seat(&self) -> &RuntimeSeatView {
+        &self.seat
+    }
+
     pub(crate) fn composer_contains_focus(&self, window: &Window, cx: &gpui::App) -> bool {
         let editor_focus = self.editor.read(cx).focus_handle(cx);
         let handles = &self.composer_focus_handles;
@@ -167,7 +168,6 @@ impl SeatView {
         refresh_project_home: Option<Listener>,
         target: SeatViewTarget,
         seat: RuntimeSeatView,
-        theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -176,7 +176,6 @@ impl SeatView {
             refresh_project_home,
             target,
             seat,
-            theme,
             crate::voice_preferences::preferences_path(),
             window,
             cx,
@@ -189,7 +188,6 @@ impl SeatView {
         refresh_project_home: Option<Listener>,
         target: SeatViewTarget,
         seat: RuntimeSeatView,
-        theme: &Theme,
         draft_preferences_path: PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -209,13 +207,7 @@ impl SeatView {
             )
         });
         let todo_view = cx.new(|cx| {
-            crate::seat_todo_view::SeatTodoView::new(
-                data.clone(),
-                target,
-                seat.attention,
-                theme,
-                cx,
-            )
+            crate::seat_todo_view::SeatTodoView::new(data.clone(), target, seat.attention, cx)
         });
         let editor = cx.new(|cx| {
             let mut editor = TextareaState::new(window, cx)
@@ -314,7 +306,6 @@ impl SeatView {
             provider_recovery_busy: false,
             provider_recovery_task: None,
             composer_notice: None,
-            theme: *theme,
         }
     }
 
@@ -465,17 +456,6 @@ impl SeatView {
         }
         self.transcript.update(cx, |transcript, cx| {
             transcript.attach_started_run(started, authored_message, cx);
-        });
-        cx.notify();
-    }
-
-    pub(crate) fn set_theme(&mut self, theme: &Theme, cx: &mut Context<Self>) {
-        self.theme = *theme;
-        self.transcript.update(cx, |transcript, cx| {
-            transcript.set_theme(theme, cx);
-        });
-        self.todo_view.update(cx, |todo_view, cx| {
-            todo_view.set_theme(theme, cx);
         });
         cx.notify();
     }

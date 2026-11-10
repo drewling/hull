@@ -86,8 +86,6 @@ pub(super) fn validate_tool_backend(
     | ToolBackend::ProjectSetSeatPod { project }
     | ToolBackend::ProjectUpdateLeadSeatInstructions { project, .. }
     | ToolBackend::ProjectSetWorkingDirectory { project, .. }
-    | ToolBackend::ProjectDelegateWork { project }
-    | ToolBackend::ProjectHandoffWork { project }
     | ToolBackend::ProjectSendMessage { project }
     | ToolBackend::ProjectCompleteWork { project }
     | ToolBackend::ProjectCancelWork { project }
@@ -147,8 +145,6 @@ pub(super) fn validate_tool_backend(
         | ToolBackend::ProjectSetSeatPod { .. }
         | ToolBackend::ProjectUpdateLeadSeatInstructions { .. }
         | ToolBackend::ProjectSetWorkingDirectory { .. }
-        | ToolBackend::ProjectDelegateWork { .. }
-        | ToolBackend::ProjectHandoffWork { .. }
         | ToolBackend::ProjectSendMessage { .. }
         | ToolBackend::ProjectCompleteWork { .. }
         | ToolBackend::ProjectCancelWork { .. }

@@ -6,7 +6,7 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
     test_cx: &mut gpui::TestAppContext,
 ) {
     test_cx.executor().allow_parking();
-    test_cx.update(gpui_kit::init);
+    test_cx.update(crate::theme::init_test_app);
     let directory = TempDir::new().unwrap();
     let runtime = Runtime::new(
         Store::open(directory.path().join("hull.sqlite")).unwrap(),
@@ -24,7 +24,6 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
     let target = SeatViewTarget {
         project,
         seat: seat_id,
-        epoch: 1,
     };
     let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
         runtime.clone(),
@@ -38,7 +37,6 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
     seat.seat = seat_id;
     // Enable the latest-run history lookup for the seat.
     seat.current_run = ViewAvailability::Available(None);
-    let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
     let preferences_path = directory.path().join("preferences.json");
     assert!(!preferences_path.exists());
     // This local preview prefix persists through real typing without requesting seat control.
@@ -50,7 +48,6 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
             None,
             target,
             seat.clone(),
-            &theme,
             preferences_path.clone(),
             window,
             cx,
@@ -117,7 +114,6 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
             None,
             target,
             reopened_seat.clone(),
-            &theme,
             preferences_path.clone(),
             window,
             cx,
@@ -137,7 +133,7 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
 #[gpui::test]
 fn seat_composer_reports_draft_persistence_failures(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
-    test_cx.update(gpui_kit::init);
+    test_cx.update(crate::theme::init_test_app);
     let directory = TempDir::new().unwrap();
     let runtime = Runtime::new(
         Store::open(directory.path().join("hull.sqlite")).unwrap(),
@@ -155,7 +151,6 @@ fn seat_composer_reports_draft_persistence_failures(test_cx: &mut gpui::TestAppC
     let target = SeatViewTarget {
         project,
         seat: seat_id,
-        epoch: 1,
     };
     let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
         runtime.clone(),
@@ -167,7 +162,6 @@ fn seat_composer_reports_draft_persistence_failures(test_cx: &mut gpui::TestAppC
     let mut seat = seat_view_with_route(ViewAvailability::Available(None));
     seat.project = project;
     seat.seat = seat_id;
-    let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
     let preferences_path = directory.path().join("preferences.json");
     std::fs::create_dir(&preferences_path).unwrap();
 
@@ -177,7 +171,6 @@ fn seat_composer_reports_draft_persistence_failures(test_cx: &mut gpui::TestAppC
             None,
             target,
             seat,
-            &theme,
             preferences_path,
             window,
             cx,
@@ -229,7 +222,7 @@ fn seat_composer_reports_draft_persistence_failures(test_cx: &mut gpui::TestAppC
 )]
 fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
-    test_cx.update(gpui_kit::init);
+    test_cx.update(crate::theme::init_test_app);
     let root = TempDir::new().unwrap();
     let first_data_dir = root.path().join("scratch-one");
     let second_data_dir = root.path().join("scratch-two");
@@ -258,7 +251,6 @@ fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::TestAp
     let target = SeatViewTarget {
         project,
         seat: seat_id,
-        epoch: 1,
     };
     let first_data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
         first_runtime.clone(),
@@ -277,7 +269,6 @@ fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::TestAp
     let mut seat = seat_view_with_route(ViewAvailability::Available(None));
     seat.project = project;
     seat.seat = seat_id;
-    let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
     let preferences_path = root.path().join("shared-preferences/preferences.json");
     let draft_text = "only in scratch one";
 
@@ -287,7 +278,6 @@ fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::TestAp
             None,
             target,
             seat.clone(),
-            &theme,
             preferences_path.clone(),
             window,
             cx,
@@ -323,7 +313,6 @@ fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::TestAp
             None,
             target,
             seat.clone(),
-            &theme,
             preferences_path.clone(),
             window,
             cx,

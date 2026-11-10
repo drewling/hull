@@ -10,7 +10,7 @@ use hull_runtime::{Runtime, RuntimeCommand, Store};
 )]
 fn activity_consumer_clears_terminal_unknown_and_mismatched_work(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
-    cx.update(gpui_kit::init);
+    cx.update(crate::theme::init_test_app);
     let scratch = tempfile::tempdir().expect("scratch directory");
     let runtime = Runtime::new(
         Store::open(scratch.path().join("activity.sqlite")).expect("scratch store"),
@@ -56,7 +56,6 @@ fn activity_consumer_clears_terminal_unknown_and_mismatched_work(cx: &mut gpui::
     let target = SeatViewTarget {
         project,
         seat: seat_id,
-        epoch: 1,
     };
     let (view, window) =
         cx.add_window_view(move |window, cx| TranscriptView::new(data, target, seat, window, cx));

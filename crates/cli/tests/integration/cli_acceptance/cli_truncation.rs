@@ -1,32 +1,20 @@
 use super::*;
-
-struct TruncatedReplyProvider;
-
-impl Provider for TruncatedReplyProvider {
-    fn stream(
-        &self,
-        request: ProviderRequest,
-        _: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        assert_eq!(request.max_output_tokens(), Some(16));
-        let max_output_tokens = request.max_output_tokens().unwrap_or_default();
-        Box::pin(async move {
-            Ok(Box::pin(stream::iter([
-                Ok(ProviderEvent::TextDelta("unfinished response".into())),
-                Ok(ProviderEvent::Usage(hull_core::TokenUsage {
-                    input: 7,
-                    output: 16,
-                    ..Default::default()
-                })),
-                Err(ProviderError::MaxTokens { max_output_tokens }),
-            ])) as ProviderStream)
-        })
-    }
-}
+use hull_runtime::testing::ScriptedProvider;
 
 #[tokio::test]
 async fn cli_send_reports_output_limit_without_publishing_partial_answer() {
     let directory = TempDir::new().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![vec![
+        Ok(ProviderEvent::TextDelta("unfinished response".into())),
+        Ok(ProviderEvent::Usage(hull_core::TokenUsage {
+            input: 7,
+            output: 16,
+            ..Default::default()
+        })),
+        Err(ProviderError::MaxTokens {
+            max_output_tokens: 16,
+        }),
+    ]]));
     let runtime = Runtime::new(
         Store::open(directory.path().join("hull.sqlite")).unwrap(),
         directory.path().join("artifacts"),
@@ -34,7 +22,7 @@ async fn cli_send_reports_output_limit_without_publishing_partial_answer() {
         vec![ProviderRegistration {
             id: ProviderId::from("cli-test-provider"),
             name: "Truncation fixture".into(),
-            adapter: Arc::new(TruncatedReplyProvider),
+            adapter: provider.clone(),
         }],
     )
     .unwrap();
@@ -82,6 +70,10 @@ async fn cli_send_reports_output_limit_without_publishing_partial_answer() {
     .await
     .unwrap_err()
     .to_string();
+    assert_eq!(
+        provider.requests(|requests| requests[0].max_output_tokens),
+        Some(16)
+    );
     assert!(error.contains("was created with the full request saved"));
     assert!(error.contains(
         "execution outcome is unknown: provider operation failed: The response reached its 16-token limit. Increase the output limit or ask for a shorter response."

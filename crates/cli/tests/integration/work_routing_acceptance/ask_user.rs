@@ -6,7 +6,7 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
     let directory = TempDir::new().unwrap();
     let artifacts = directory.path().join("artifacts");
     let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
-    let calls = Arc::new(AtomicUsize::new(0));
+    let provider = ask_user_provider();
     let provider_id = ProviderId::from("ask-user-generate-provider");
     let route_id = RouteId::from("ask-user-generate-route");
     let route = Route::new(
@@ -23,7 +23,7 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
         vec![ProviderRegistration {
             id: provider_id,
             name: "Ask User fake provider".into(),
-            adapter: Arc::new(AskUserProvider(calls.clone())),
+            adapter: provider.clone(),
         }],
     )
     .unwrap();
@@ -123,7 +123,7 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
         max_output_tokens: Some(64),
     };
     runtime.submit(generate()).await.unwrap();
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(provider.request_count(), 1);
 
     let inbox = store
         .decision_inbox_page(
@@ -218,7 +218,7 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
             .unwrap(),
         [] as [hull_runtime::WakeIntent; 0]
     );
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(provider.request_count(), 2);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -228,7 +228,7 @@ async fn cli_answer_to_queue_less_ask_user_wakes_owner_and_continues() {
     let directory = TempDir::new().unwrap();
     let artifacts = directory.path().join("artifacts");
     let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
-    let calls = Arc::new(AtomicUsize::new(0));
+    let provider = ask_user_provider();
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
@@ -249,7 +249,7 @@ async fn cli_answer_to_queue_less_ask_user_wakes_owner_and_continues() {
         vec![hull_runtime::ProviderRegistration {
             id: provider_id.clone(),
             name: "Ask User queue-less fake provider".into(),
-            adapter: Arc::new(AskUserProvider(calls.clone())),
+            adapter: provider.clone(),
         }],
     )
     .unwrap();
@@ -382,7 +382,7 @@ async fn cli_answer_to_queue_less_ask_user_wakes_owner_and_continues() {
             .len(),
         0
     );
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(provider.request_count(), 2);
     let transcript = cli::execute(
         &runtime,
         project,

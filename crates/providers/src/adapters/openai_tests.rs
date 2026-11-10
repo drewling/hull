@@ -46,7 +46,7 @@ fn only_explicit_context_length_code_maps_to_context_window_error() {
         }
     });
     assert!(matches!(
-        super::map_api_error(&nested_code),
+        super::stream::map_api_error(&nested_code),
         ProviderError::ContextWindowExceeded
     ));
 
@@ -54,7 +54,7 @@ fn only_explicit_context_length_code_maps_to_context_window_error() {
         "error": { "code": "context_length_exceeded" }
     });
     assert!(matches!(
-        super::map_api_error(&top_level_code),
+        super::stream::map_api_error(&top_level_code),
         ProviderError::ContextWindowExceeded
     ));
 
@@ -67,7 +67,7 @@ fn only_explicit_context_length_code_maps_to_context_window_error() {
         }
     });
     assert!(matches!(
-        super::map_api_error(&generic_invalid_request),
+        super::stream::map_api_error(&generic_invalid_request),
         ProviderError::InvalidRequest
     ));
 
@@ -78,7 +78,7 @@ fn only_explicit_context_length_code_maps_to_context_window_error() {
         }
     });
     assert!(matches!(
-        super::map_api_error(&status_without_code),
+        super::stream::map_api_error(&status_without_code),
         ProviderError::Protocol
     ));
 }

@@ -6,7 +6,7 @@ use super::{
     DomainEvent, ProjectId, QueueItemId, RunContext, RunId, RunState, Store, StoreError, Timestamp,
     append_event, append_event_with_scope, load_run_context, next_aggregate_version,
     parse_attempt_state, parse_id, run_state_text, validate_completed_outcome_attempt_owner,
-    validate_run_attempt_owner, validate_run_recovery_owner, validate_run_terminal_owner,
+    validate_run_attempt_owner, validate_run_terminal_owner,
 };
 use hull_core::{HostRunContext, JournalScope, SeatId};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -224,9 +224,7 @@ impl Store {
         owner: SeatId,
     ) -> Result<CommitReceipt, StoreError> {
         self.ensure_run_exists(run)?;
-        self.transition_attempt_for_project(
-            command_id, run, attempt, state, owner, None, None, false,
-        )
+        self.transition_attempt_inner(command_id, run, attempt, state, owner, None)
     }
 
     /// Applies a failed attempt transition with a pre-sanitized provider diagnostic.
@@ -245,62 +243,17 @@ impl Store {
         owner: SeatId,
     ) -> Result<CommitReceipt, StoreError> {
         self.ensure_run_exists(run)?;
-        self.transition_attempt_for_project(
+        self.transition_attempt_inner(
             command_id,
             run,
             attempt,
             AttemptState::Failed,
             owner,
             Some(failure_detail),
-            None,
-            false,
         )
     }
 
-    /// Applies a recovery-owned terminal attempt transition while project admission is closed.
-    ///
-    /// This is only for the Runtime startup reconciler. It records an existing interrupted
-    /// attempt and does not grant ordinary operation admission.
-    ///
-    /// # Errors
-    ///
-    /// Returns a recovery-lease error when no live recovery is registered for the project, or the
-    /// same transition, owner, and persistence errors as [`Store::transition_attempt`].
-    #[doc(hidden)]
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "This recovery-only transition keeps the existing persisted receipt and owner inputs explicit."
-    )]
-    pub fn transition_attempt_during_recovery(
-        &self,
-        command_id: CommandId,
-        project: ProjectId,
-        run: RunId,
-        attempt: AttemptId,
-        state: AttemptState,
-        owner: SeatId,
-    ) -> Result<CommitReceipt, StoreError> {
-        if state != AttemptState::Interrupted {
-            return Err(StoreError::InvalidTransition);
-        }
-        self.ensure_run_exists(run)?;
-        self.transition_attempt_for_project(
-            command_id,
-            run,
-            attempt,
-            state,
-            owner,
-            None,
-            Some(project),
-            true,
-        )
-    }
-
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "This shared transition helper keeps the authorization mode and durable transition inputs explicit."
-    )]
-    fn transition_attempt_for_project(
+    fn transition_attempt_inner(
         &self,
         command_id: CommandId,
         run: RunId,
@@ -308,34 +261,25 @@ impl Store {
         state: AttemptState,
         owner: SeatId,
         failure_detail: Option<String>,
-        expected_project: Option<ProjectId>,
-        recovery_authorized: bool,
     ) -> Result<CommitReceipt, StoreError> {
         if failure_detail.is_some() && state != AttemptState::Failed {
             return Err(StoreError::InvalidTransition);
         }
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if recovery_authorized {
-                let _ = validate_run_recovery_owner(&transaction, run, Some(attempt), owner)?;
-            } else {
-                match validate_run_attempt_owner(&transaction, run, attempt, owner) {
-                    Ok(_) => {}
-                    Err(StoreError::WrongOwner) if state != AttemptState::Running => {
-                        let _ = validate_completed_outcome_attempt_owner(
-                            &transaction,
-                            run,
-                            attempt,
-                            owner,
-                        )?;
-                    }
-                    Err(error) => return Err(error),
+            match validate_run_attempt_owner(&transaction, run, attempt, owner) {
+                Ok(_) => {}
+                Err(StoreError::WrongOwner) if state != AttemptState::Running => {
+                    let _ = validate_completed_outcome_attempt_owner(
+                        &transaction,
+                        run,
+                        attempt,
+                        owner,
+                    )?;
                 }
+                Err(error) => return Err(error),
             }
             let context = load_run_context(&transaction, run)?;
-            if expected_project.is_some_and(|project| project != context.scope.project()) {
-                return Err(StoreError::ProjectNotFound);
-            }
             let current: Option<(String, String)> = transaction
                 .query_row(
                     "SELECT state,owner_seat FROM attempts WHERE run_id=?1 AND attempt_id=?2",
@@ -488,64 +432,12 @@ impl Store {
         owner: SeatId,
     ) -> Result<CommitReceipt, StoreError> {
         self.ensure_run_exists(run)?;
-        self.transition_run_for_project(command_id, run, state, owner, None, false)
-    }
-
-    /// Applies a recovery-owned terminal run transition while project admission is closed.
-    ///
-    /// This is only for Runtime startup reconciliation after the corresponding attempt has been
-    /// durably interrupted. It does not grant ordinary operation admission.
-    ///
-    /// # Errors
-    ///
-    /// Returns a recovery-lease error when no live recovery is registered for the project, or the
-    /// same transition, owner, and persistence errors as [`Store::transition_run`].
-    #[doc(hidden)]
-    pub fn transition_run_during_recovery(
-        &self,
-        command_id: CommandId,
-        project: ProjectId,
-        run: RunId,
-        state: RunState,
-        owner: SeatId,
-    ) -> Result<CommitReceipt, StoreError> {
-        if state != RunState::Interrupted {
-            return Err(StoreError::InvalidTransition);
-        }
-        self.ensure_run_exists(run)?;
-        self.transition_run_for_project(command_id, run, state, owner, Some(project), true)
-    }
-
-    fn transition_run_for_project(
-        &self,
-        command_id: CommandId,
-        run: RunId,
-        state: RunState,
-        owner: SeatId,
-        expected_project: Option<ProjectId>,
-        recovery_authorized: bool,
-    ) -> Result<CommitReceipt, StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let handed_off_source = if recovery_authorized {
-                let _ = validate_run_recovery_owner(&transaction, run, None, owner)?;
-                false
-            } else {
-                validate_run_terminal_owner(&transaction, run, owner)?.1
-            };
+            validate_run_terminal_owner(&transaction, run, owner)?;
             if matches!(state, RunState::Running) {
                 return Err(StoreError::InvalidTransition);
-            }
-            if handed_off_source {
-                let has_running_attempt: bool = transaction.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND state='running')",
-                    [run.to_string()],
-                    |row| row.get(0),
-                )?;
-                if has_running_attempt {
-                    return Err(StoreError::InvalidTransition);
-                }
             }
             if state == RunState::Interrupted {
                 let has_running_attempt: bool = transaction.query_row(
@@ -563,9 +455,6 @@ impl Store {
                 }
             }
             let context = load_run_context(&transaction, run)?;
-            if expected_project.is_some_and(|project| project != context.scope.project()) {
-                return Err(StoreError::ProjectNotFound);
-            }
             if state == RunState::Cancelled {
                 let has_running_attempt: bool = transaction.query_row(
                     "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND state='running')",

@@ -122,7 +122,6 @@ mod project_mutation;
 mod project_roster;
 mod project_tree;
 mod restart_recovery;
-mod seat_lifecycle;
 mod seat_start;
 mod seat_todo;
 mod seat_view_acceptance;

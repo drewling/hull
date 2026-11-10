@@ -49,23 +49,21 @@ fn send_test_fixture(
     let target = SeatViewTarget {
         project,
         seat: seat_id,
-        epoch: 1,
     };
     (runtime, data, target, seat)
 }
 
 #[gpui::test]
 fn focusing_a_seat_opens_keyboard_focus_in_the_composer(test_cx: &mut gpui::TestAppContext) {
-    test_cx.update(gpui_kit::init);
+    test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().expect("test data directory");
     let executor = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("test executor starts");
     let (runtime, data, target, seat) = send_test_fixture(root.path(), &executor);
-    let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
     let (harness, window) = test_cx.add_window_view(|window, cx| {
-        let view = cx.new(|cx| SeatView::new(data, None, target, seat, &theme, window, cx));
+        let view = cx.new(|cx| SeatView::new(data, None, target, seat, window, cx));
         SeatViewFocusHarness { view }
     });
     let view = window.update(|_, cx| harness.read(cx).view.clone());
@@ -97,7 +95,7 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
     test_cx: &mut gpui::TestAppContext,
 ) {
     test_cx.executor().allow_parking();
-    test_cx.update(gpui_kit::init);
+    test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
     let executor = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -105,10 +103,8 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
         .build()
         .unwrap();
     let (runtime, data, target, seat) = send_test_fixture(root.path(), &executor);
-    let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
     let (harness, window) = test_cx.add_window_view(|window, cx| {
-        let view = cx
-            .new(|cx| SeatView::new(data.clone(), None, target, seat.clone(), &theme, window, cx));
+        let view = cx.new(|cx| SeatView::new(data.clone(), None, target, seat.clone(), window, cx));
         SeatViewFocusHarness { view }
     });
     let view = window.update(|_, cx| harness.read(cx).view.clone());
@@ -249,7 +245,7 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
 #[gpui::test]
 fn unknown_run_blocks_send_and_preserves_the_draft(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
-    test_cx.update(gpui_kit::init);
+    test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
     let executor = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -257,10 +253,8 @@ fn unknown_run_blocks_send_and_preserves_the_draft(test_cx: &mut gpui::TestAppCo
         .build()
         .unwrap();
     let (runtime, data, target, seat) = send_test_fixture(root.path(), &executor);
-    let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
     let (harness, window) = test_cx.add_window_view(|window, cx| {
-        let view = cx
-            .new(|cx| SeatView::new(data.clone(), None, target, seat.clone(), &theme, window, cx));
+        let view = cx.new(|cx| SeatView::new(data.clone(), None, target, seat.clone(), window, cx));
         SeatViewFocusHarness { view }
     });
     let view = window.update(|_, cx| harness.read(cx).view.clone());
@@ -287,7 +281,7 @@ fn unknown_run_blocks_send_and_preserves_the_draft(test_cx: &mut gpui::TestAppCo
 #[gpui::test]
 fn seat_send_waits_for_initial_model_selection(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
-    test_cx.update(gpui_kit::init);
+    test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
     let executor = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -295,10 +289,8 @@ fn seat_send_waits_for_initial_model_selection(test_cx: &mut gpui::TestAppContex
         .build()
         .unwrap();
     let (runtime, data, target, seat) = send_test_fixture(root.path(), &executor);
-    let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
     let (harness, window) = test_cx.add_window_view(|window, cx| {
-        let view = cx
-            .new(|cx| SeatView::new(data.clone(), None, target, seat.clone(), &theme, window, cx));
+        let view = cx.new(|cx| SeatView::new(data.clone(), None, target, seat.clone(), window, cx));
         SeatViewFocusHarness { view }
     });
     let view = window.update(|_, cx| harness.read(cx).view.clone());
@@ -395,7 +387,7 @@ fn seat_stop_test_route() -> Route {
 )]
 async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
-    test_cx.update(gpui_kit::init);
+    test_cx.update(crate::theme::init_test_app);
     let directory = TempDir::new().unwrap();
     let artifact_root = directory.path().join("artifacts");
     let database = directory.path().join("hull.sqlite3");
@@ -493,7 +485,6 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
     let target = SeatViewTarget {
         project,
         seat: seat_id,
-        epoch: 1,
     };
     let data = RuntimeProjectData::for_test(
         runtime.clone(),
@@ -501,9 +492,8 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
         project,
         "Seat stop test",
     );
-    let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
     let (harness, window) = test_cx.add_window_view(|window, cx| {
-        let view = cx.new(|cx| SeatView::new(data, None, target, seat, &theme, window, cx));
+        let view = cx.new(|cx| SeatView::new(data, None, target, seat, window, cx));
         SeatViewFocusHarness { view }
     });
     let view = window.update(|_, cx| harness.read(cx).view.clone());

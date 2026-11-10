@@ -3,7 +3,6 @@ use super::{
     FrequencyChange, RoutinePagingState, command_submission_allowed, edited_recurring_recurrence,
     parse_clock, run_now_blocked_reason, unchanged_one_off,
 };
-use gpui::AppContext as _;
 use hull_core::{Recurrence, Timestamp};
 
 fn wait_for_routine_view_idle(
@@ -165,7 +164,7 @@ fn later_routine_page_loads_after_the_initial_page(test_cx: &mut gpui::TestAppCo
     use hull_runtime::{CreateRoutineInput, Runtime, RuntimeCommand, Store};
 
     test_cx.executor().allow_parking();
-    test_cx.update(gpui_kit::init);
+    test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
 
     let root = tempfile::tempdir().expect("test data directory");
@@ -240,22 +239,9 @@ fn later_routine_page_loads_after_the_initial_page(test_cx: &mut gpui::TestAppCo
         "Routine pagination test",
     );
     let (view, window) = test_cx.add_window_view(move |window, cx| {
-        let shell = cx.new(|cx| {
-            crate::shell::AppShell::new(
-                window,
-                cx,
-                crate::launch::AppLaunch {
-                    data_dir: None,
-                    fixture: Some(crate::fixtures::AppSnapshot::loading(
-                        "Routine pagination test".to_owned(),
-                    )),
-                },
-            )
-        });
         super::RoutinesView::new(
             data,
             HashMap::from([(seat, "Worker".to_owned())]),
-            shell.downgrade(),
             window,
             cx,
         )
@@ -293,7 +279,7 @@ fn creating_the_first_routine_on_a_fresh_store_finishes(test_cx: &mut gpui::Test
     use hull_runtime::{Runtime, RuntimeCommand, Store};
 
     test_cx.executor().allow_parking();
-    test_cx.update(gpui_kit::init);
+    test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
 
     let root = tempfile::tempdir().expect("test data directory");
@@ -335,22 +321,9 @@ fn creating_the_first_routine_on_a_fresh_store_finishes(test_cx: &mut gpui::Test
         "Fresh routine test",
     );
     let (view, window) = test_cx.add_window_view(move |window, cx| {
-        let shell = cx.new(|cx| {
-            crate::shell::AppShell::new(
-                window,
-                cx,
-                crate::launch::AppLaunch {
-                    data_dir: None,
-                    fixture: Some(crate::fixtures::AppSnapshot::loading(
-                        "Fresh routine test".to_owned(),
-                    )),
-                },
-            )
-        });
         super::RoutinesView::new(
             data,
             HashMap::from([(seat, "Worker".to_owned())]),
-            shell.downgrade(),
             window,
             cx,
         )
@@ -401,7 +374,7 @@ fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui::Test
     use hull_runtime::{CreateRoutineInput, EditRoutineInput, Runtime, RuntimeCommand, Store};
 
     test_cx.executor().allow_parking();
-    test_cx.update(gpui_kit::init);
+    test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
 
     let root = tempfile::tempdir().expect("test data directory");
@@ -493,22 +466,9 @@ fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui::Test
         "Routine conflict test",
     );
     let (view, window) = test_cx.add_window_view(move |window, cx| {
-        let shell = cx.new(|cx| {
-            crate::shell::AppShell::new(
-                window,
-                cx,
-                crate::launch::AppLaunch {
-                    data_dir: None,
-                    fixture: Some(crate::fixtures::AppSnapshot::loading(
-                        "Routine conflict test".to_owned(),
-                    )),
-                },
-            )
-        });
         super::RoutinesView::new(
             data,
             HashMap::from([(seat, "Worker".to_owned())]),
-            shell.downgrade(),
             window,
             cx,
         )

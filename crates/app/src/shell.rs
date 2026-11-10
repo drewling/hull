@@ -38,7 +38,7 @@ use crate::{
         PROJECT_HOME_ROW_HEIGHT, PROJECT_HOME_SECTION_GAP, PROJECT_LIST_ROW_HEIGHT,
         SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, SURFACE_RADIUS, TITLE_SIZE,
         TITLEBAR_CONTENT_LEADING_INSET, TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT,
-        TITLEBAR_TOP_PAD, TITLEBAR_WINDOWED_LEADING_INSET, Theme, spacing,
+        TITLEBAR_TOP_PAD, TITLEBAR_WINDOWED_LEADING_INSET, spacing,
     },
 };
 
@@ -59,6 +59,7 @@ mod helpers;
 mod hull_conversation_sidebar;
 mod key_handling;
 mod render;
+mod seat_selection;
 mod widgets;
 use helpers::{
     DetailLayout, FocusVisibility, PaletteFocusTarget, ShellLayout, WideFocusTarget,
@@ -169,11 +170,13 @@ pub struct AppShell {
     inbox: Option<gpui::Entity<crate::decisions_view::DecisionsView>>,
     inbox_subscription: Option<Subscription>,
     routines_view: Option<gpui::Entity<RoutinesView>>,
+    routines_subscription: Option<gpui::Subscription>,
     hull_conversation: Option<gpui::Entity<HullConversationView>>,
     hull_conversation_subscription: Option<Subscription>,
     hull_conversation_unread: bool,
     user_model_view: Option<gpui::Entity<UserModelView>>,
     settings_view: Option<gpui::Entity<crate::settings_view::SettingsView>>,
+    settings_subscription: Option<gpui::Subscription>,
     pub(crate) new_work: Option<gpui::Entity<NewWorkComposer>>,
     #[cfg(feature = "offscreen-capture")]
     capture_new_work_recording:
@@ -217,9 +220,6 @@ pub struct AppShell {
     started_seat_to_select: Option<String>,
     seat_view: Option<gpui::Entity<SeatViewEntity>>,
     seat_view_target: Option<SeatViewTarget>,
-    seat_view_dto: Option<hull_core::SeatView>,
-    seat_view_theme_key: Option<(bool, bool)>,
-    seat_view_epoch: u64,
     runtime_bootstrap_task: Option<Task<()>>,
     selection_epochs: ProjectSelectionEpoch,
     load_in_flight: bool,
@@ -338,8 +338,8 @@ impl AppShell {
                     vec![hull_runtime::ProjectListItem {
                         id: ProjectId::new(),
                         name: name.clone(),
-                        root: None,
-                        created_at: None,
+                        root: std::path::PathBuf::new(),
+                        created_at: hull_core::Timestamp::now(),
                         order: 0,
                         archived_at: None,
                     }]
@@ -352,7 +352,7 @@ impl AppShell {
         let project_items = Vec::new();
         let destination = initial_destination(&launch);
         let appearance_subscription =
-            cx.observe_window_appearance(window, |_this, _window, cx| cx.notify());
+            cx.observe_window_appearance(window, |shell, _window, cx| shell.apply_theme(cx));
         let activation_subscription = cx.observe_window_activation(window, |shell, window, cx| {
             if window.is_window_active() {
                 return;
@@ -419,11 +419,13 @@ impl AppShell {
             inbox: None,
             inbox_subscription: None,
             routines_view: None,
+            routines_subscription: None,
             hull_conversation: None,
             hull_conversation_subscription: None,
             hull_conversation_unread: false,
             user_model_view: None,
             settings_view: None,
+            settings_subscription: None,
             new_work: None,
             #[cfg(feature = "offscreen-capture")]
             capture_new_work_recording,
@@ -466,9 +468,6 @@ impl AppShell {
             started_seat_to_select: None,
             seat_view: None,
             seat_view_target: None,
-            seat_view_dto: None,
-            seat_view_theme_key: None,
-            seat_view_epoch: 0,
             runtime_bootstrap_task: None,
             selection_epochs: ProjectSelectionEpoch::default(),
             load_in_flight: false,
@@ -515,6 +514,16 @@ impl AppShell {
         if !shell.capture_mode {
             shell.start_runtime_host(cx);
         }
+        cx.observe_in(&cx.entity(), window, |shell, _, window, cx| {
+            // Runs after every shell state change and before render, so `render` only reads.
+            let settings_title = shell.destination == AppDestination::Settings;
+            if shell.window_title_is_settings != settings_title {
+                window.set_window_title(if settings_title { "Settings" } else { "Hull" });
+                shell.window_title_is_settings = settings_title;
+            }
+            shell.sync_seat_view(window, cx);
+        })
+        .detach();
         shell
     }
 

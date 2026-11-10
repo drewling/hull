@@ -2,11 +2,11 @@ use super::project_home_rendering::{
     project_home_error_section, project_home_loading_section, project_home_raised_group,
 };
 use super::{
-    AppShell, BODY_SIZE, META_SIZE, ProjectHomeModel, ProjectHomeSection, SURFACE_RADIUS, Theme,
-    spacing,
+    AppShell, BODY_SIZE, META_SIZE, ProjectHomeModel, ProjectHomeSection, SURFACE_RADIUS, spacing,
 };
 use crate::components::empty_state_note;
 use crate::components::section_heading;
+use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::FluentBuilder;
 use gpui::{IntoElement, ParentElement, Styled, div, px};
 use gpui_component::button::{Button, ButtonVariants};
@@ -14,21 +14,21 @@ use gpui_component::{Sizable, h_flex};
 
 pub(super) fn project_home_active_work(
     model: &ProjectHomeModel,
-    theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
+    cx: &gpui::App,
 ) -> gpui::AnyElement {
     match &model.active_work {
         ProjectHomeSection::Loading => {
-            project_home_loading_section("Active work", theme, 3).into_any_element()
+            project_home_loading_section("Active work", 3, cx).into_any_element()
         }
         ProjectHomeSection::Failed(_) => {
-            project_home_error_section("Active work", theme, shell).into_any_element()
+            project_home_error_section("Active work", shell, cx).into_any_element()
         }
         ProjectHomeSection::Ready(snapshot) => {
             let content = if snapshot.items.is_empty() {
-                empty_state_note("Nothing running here yet", theme).into_any_element()
+                empty_state_note("Nothing running here yet", cx).into_any_element()
             } else {
-                project_home_active_work_rows(snapshot, model, theme, shell).into_any_element()
+                project_home_active_work_rows(snapshot, model, shell, cx).into_any_element()
             };
             let scopes_unavailable = snapshot.items.iter().any(|item| {
                 matches!(
@@ -40,7 +40,7 @@ pub(super) fn project_home_active_work(
                 active_work_heading(snapshot.items.len(), false),
                 content,
                 scopes_unavailable,
-                theme,
+                cx,
             )
             .into_any_element()
         }
@@ -50,9 +50,9 @@ pub(super) fn project_home_active_work(
 fn project_home_active_work_rows(
     snapshot: &hull_runtime::ProjectActiveWorkSnapshot,
     model: &ProjectHomeModel,
-    theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
-) -> impl IntoElement {
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
     let mut list = div().w_full().flex().flex_col();
     let visible_count = if model.active_work_expanded {
         snapshot.items.len()
@@ -60,14 +60,14 @@ fn project_home_active_work_rows(
         snapshot.items.len().min(8)
     };
     for (index, item) in snapshot.items.iter().take(visible_count).enumerate() {
-        list = list.child(project_home_active_work_row(index, item, model, theme));
+        list = list.child(project_home_active_work_row(index, item, model, cx));
     }
     let mut content = div()
         .w_full()
         .flex()
         .flex_col()
         .gap(px(spacing::XS))
-        .child(project_home_raised_group(list, theme));
+        .child(project_home_raised_group(list, cx));
     if snapshot.items.len() > 8 {
         let weak = shell.clone();
         let label = if model.active_work_expanded {
@@ -97,13 +97,14 @@ fn active_work_section(
     title: String,
     content: impl IntoElement,
     scopes_unavailable: bool,
-    theme: &Theme,
+    cx: &gpui::App,
 ) -> impl IntoElement {
+    let theme = cx.hull_theme();
     let heading = h_flex()
         .w_full()
         .items_center()
         .justify_between()
-        .child(section_heading(title, None, theme))
+        .child(section_heading(title, None, cx))
         .when(scopes_unavailable, |heading| {
             heading.child(
                 div()
@@ -129,8 +130,9 @@ fn project_home_active_work_row(
     index: usize,
     item: &hull_runtime::ProjectActiveWorkItem,
     model: &ProjectHomeModel,
-    theme: &Theme,
-) -> impl IntoElement {
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     let scope = active_work_scope_label(item, model);
     let pending = pending_obligations_label(&item.pending_obligations);
     let status_unconfirmed = model.folder_issue.is_some() || model.recovery_issue.is_some();
@@ -151,7 +153,7 @@ fn project_home_active_work_row(
         last_seen_age.as_deref(),
     );
     let cancellation_declaration = cancellation_declaration_label(item.cancellation.as_ref());
-    let status_color = active_work_status_color(item, recovery_issue, status_unconfirmed, theme);
+    let status_color = active_work_status_color(item, recovery_issue, status_unconfirmed, cx);
     let title = item.title.clone();
 
     h_flex()
@@ -353,8 +355,9 @@ fn active_work_status_color(
     item: &hull_runtime::ProjectActiveWorkItem,
     recovery_issue: Option<crate::runtime_data::ProjectRecoveryIssue>,
     status_unconfirmed: bool,
-    theme: &Theme,
+    cx: &gpui::App,
 ) -> gpui::Rgba {
+    let theme = cx.hull_theme();
     if matches!(
         &item.observed_active_seat_ids,
         hull_core::ViewAvailability::Available(seats) if !seats.is_empty()
@@ -604,38 +607,46 @@ mod tests {
         );
     }
 
-    #[test]
-    fn active_work_colors_confirmed_statuses_and_mutes_stale_or_unknown_ones() {
-        let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
-        let pending = pending_item(ViewAvailability::Available(Vec::new()));
-        let running = pending_item(ViewAvailability::Available(vec![SeatId::new()]));
-        let paused = Some(ProjectRecoveryIssue::MissingRoot);
-        let recorded_only = hull_runtime::ProjectActiveWorkItem {
-            recorded_running_seat_ids: ViewAvailability::Available(vec![SeatId::new()]),
-            ..pending_item(ViewAvailability::Available(Vec::new()))
-        };
-        let unknown = pending_item(ViewAvailability::Unknown);
+    #[gpui::test]
+    fn active_work_colors_confirmed_statuses_and_mutes_stale_or_unknown_ones(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            cx.set_global(crate::theme::Theme::for_appearance(
+                gpui::WindowAppearance::Light,
+                false,
+            ));
+            let theme = cx.hull_theme();
+            let pending = pending_item(ViewAvailability::Available(Vec::new()));
+            let running = pending_item(ViewAvailability::Available(vec![SeatId::new()]));
+            let paused = Some(ProjectRecoveryIssue::MissingRoot);
+            let recorded_only = hull_runtime::ProjectActiveWorkItem {
+                recorded_running_seat_ids: ViewAvailability::Available(vec![SeatId::new()]),
+                ..pending_item(ViewAvailability::Available(Vec::new()))
+            };
+            let unknown = pending_item(ViewAvailability::Unknown);
 
-        assert_eq!(
-            active_work_status_color(&running, None, false, &theme),
-            theme.status_running
-        );
-        assert_eq!(
-            active_work_status_color(&pending, None, false, &theme),
-            theme.status_waiting
-        );
-        assert_eq!(
-            active_work_status_color(&pending, paused, false, &theme),
-            theme.status_waiting
-        );
-        assert_eq!(
-            active_work_status_color(&recorded_only, None, false, &theme),
-            theme.text_muted
-        );
-        assert_eq!(
-            active_work_status_color(&unknown, None, false, &theme),
-            theme.text_muted
-        );
+            assert_eq!(
+                active_work_status_color(&running, None, false, cx),
+                theme.status_running
+            );
+            assert_eq!(
+                active_work_status_color(&pending, None, false, cx),
+                theme.status_waiting
+            );
+            assert_eq!(
+                active_work_status_color(&pending, paused, false, cx),
+                theme.status_waiting
+            );
+            assert_eq!(
+                active_work_status_color(&recorded_only, None, false, cx),
+                theme.text_muted
+            );
+            assert_eq!(
+                active_work_status_color(&unknown, None, false, cx),
+                theme.text_muted
+            );
+        });
     }
 
     #[test]

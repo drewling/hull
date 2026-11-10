@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+test-support = ["hull-providers/test-support"]
+
 [dependencies]
 hull-core = { path = "../core" }
 hull-store = { path = "../store" }
@@ -41,6 +44,7 @@ security-framework.workspace = true
 security-framework-sys.workspace = true
 
 [dev-dependencies]
+hull-runtime = { path = ".", features = ["test-support"] }
 rusqlite.workspace = true
 tracing-subscriber.workspace = true
 

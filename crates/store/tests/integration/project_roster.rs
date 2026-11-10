@@ -1,6 +1,5 @@
 use hull_core::{CommandId, EventCursor, ProjectId, SeatId};
 use hull_store::{Store, StoreError};
-use rusqlite::Connection;
 use tempfile::TempDir;
 
 fn open_store(directory: &TempDir) -> Store {
@@ -199,7 +198,7 @@ fn roster_read_is_bounded_and_has_deterministic_order() {
 }
 
 #[test]
-fn roster_pages_finish_the_initial_roster_without_repeating_later_seats() {
+fn roster_pages_cover_every_seat_once() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let project = ProjectId::new();
@@ -233,40 +232,6 @@ fn roster_pages_finish_the_initial_roster_without_repeating_later_seats() {
         .next_cursor
         .clone()
         .expect("501st seat has another page");
-    let mut future_cursor = cursor.clone();
-    future_cursor.high_water = i64::MAX;
-    assert!(matches!(
-        store.project_seat_page(project, Some(&future_cursor), 500),
-        Err(StoreError::InvalidProjectRosterCursor)
-    ));
-
-    let mission = hull_core::MissionId::new();
-    store
-        .create_mission(hull_store::CreateMissionInput {
-            command_id: CommandId::new(),
-            project,
-            mission,
-            name: "Unrelated project activity".into(),
-            goal: None,
-            done_condition: None,
-        })
-        .unwrap();
-    let later_seat = loop {
-        let candidate = SeatId::new();
-        store
-            .create_seat(CommandId::new(), project, candidate, "Later seat", "worker")
-            .unwrap();
-        if candidate.to_string() > cursor.seat.to_string() {
-            break candidate;
-        }
-    };
-    Connection::open(directory.path().join("hull.sqlite3"))
-        .unwrap()
-        .execute(
-            "UPDATE seats SET created_at=?1 WHERE id=?2",
-            rusqlite::params![cursor.created_at, later_seat.to_string()],
-        )
-        .unwrap();
     let second = store
         .project_seat_page(project, Some(&cursor), 500)
         .unwrap();
@@ -279,7 +244,6 @@ fn roster_pages_finish_the_initial_roster_without_repeating_later_seats() {
         .map(|seat| seat.id)
         .collect::<std::collections::HashSet<_>>();
     assert_eq!(all_seats.len(), 501);
-    assert!(!all_seats.contains(&later_seat));
 }
 
 #[test]

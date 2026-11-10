@@ -13,7 +13,7 @@ use std::time::Duration;
     reason = "Exercises both rendered copy actions and their feedback lifetime."
 )]
 fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppContext) {
-    test_cx.update(gpui_kit::init);
+    test_cx.update(crate::theme::init_test_app);
     let directory = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let seat_id = SeatId::new();
@@ -53,7 +53,6 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
     let target = SeatViewTarget {
         project: ProjectId::new(),
         seat: seat_id,
-        epoch: 1,
     };
     let body = "Before\n```rust\nlet value = 42;\n```\nAfter";
     let clock = test_cx.executor();

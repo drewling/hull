@@ -10,6 +10,7 @@ use hull_core::{
     TaskId, Timestamp, ToolCallId, ToolOutcome, UsageRecord, UsageStatus, WakeId,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+pub use seat_context::ChatHistory;
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -25,8 +26,8 @@ mod effect_outbox;
 mod events;
 mod execution;
 mod generation_admission;
+mod generation_retry;
 mod host_conversation;
-mod manual_context_compaction;
 mod mission_usage;
 mod pending_messages;
 mod persistence;
@@ -40,13 +41,14 @@ mod project_paths;
 mod project_reads;
 mod project_tree;
 mod project_work;
+mod restart_interrupt;
 mod routine;
 mod run_state;
+mod seat_context;
 mod seat_model;
 mod seat_turn;
 mod seat_view;
 mod seat_working_directory;
-mod startup_snapshot;
 mod team_composition;
 mod todo;
 mod tool_activity;
@@ -76,7 +78,6 @@ pub use host_conversation::{
     HostConversationDraft, HostConversationTurn, HostConversationTurnState,
     MAX_HOST_CONVERSATION_TEXT_BYTES,
 };
-pub use manual_context_compaction::{ChatHistorySource, ManualCompactionSource};
 /// Complete project-scoped Active-work candidates and their durable read cursor.
 pub use pending_messages::PendingMessage;
 pub use project_active_work::{
@@ -96,16 +97,15 @@ pub use project_mutation::{
     atomic_replace_project_file,
 };
 pub(crate) use run_state::{
-    attempt_state_text, is_queue_less_execution_task, load_run_context, load_unsettled_effects,
-    parse_attempt_state, parse_effect_state, parse_run_state, run_state_text,
-    validate_completed_outcome_attempt_owner, validate_run_attempt_owner, validate_run_owner,
-    validate_run_recovery_owner, validate_run_terminal_owner,
+    attempt_state_text, is_queue_less_execution_task, load_run_context, parse_attempt_state,
+    parse_run_state, run_state_text, validate_completed_outcome_attempt_owner,
+    validate_run_attempt_owner, validate_run_owner, validate_run_terminal_owner,
 };
 pub(crate) use work_validation::{
     increment_work_revision, insert_work_evidence, load_work_artifacts, parse_queue_item_state,
-    task_event_scope, validate_evidence_obligation, validate_handoff_target_membership,
-    validate_scope_parents, validate_seat_membership, validate_unblocked_pending_obligation,
-    validate_work_not_cancelled, validate_work_revision, work_scope,
+    validate_evidence_obligation, validate_scope_parents, validate_seat_membership,
+    validate_unblocked_pending_obligation, validate_work_not_cancelled, validate_work_revision,
+    work_scope,
 };
 // Stable read DTOs for the project mission and slice tree.
 pub use project_tree::{ProjectMission, ProjectMissionSnapshot, ProjectSlice};
@@ -114,7 +114,7 @@ pub use project_work::{
     CreateMissionInput, CreateSliceInput, CreateWorkInput, PodRecord, ProjectListItem,
     ProjectListPage, ProjectListSnapshot, ProjectRecord, ProjectRoster, ProjectSeatCursor,
     ProjectSeatPage, QueueItemState, SeatRecord, WorkAcceptanceRecord, WorkCancellationRecord,
-    WorkEvidenceRecord, WorkHandoffRecord, WorkObligationRecord, WorkOutcomeRecord, WorkSnapshot,
+    WorkEvidenceRecord, WorkObligationRecord, WorkOutcomeRecord, WorkSnapshot,
 };
 pub use routine::{
     AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, CreateRoutineInput,
@@ -145,14 +145,12 @@ pub use work_outcome::{MAX_WORK_OUTCOME_BYTES, MAX_WORK_OUTCOME_EVIDENCE_REFS};
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 69;
+pub const CURRENT_SCHEMA_VERSION: i64 = 71;
 /// SQLite `application_id` stamped on every Hull database ("HULL" in ASCII).
 const HULL_APPLICATION_ID: i64 = 0x4855_4C4C;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
-
-type HandoffQueueRow = (String, String, String, Option<String>, Option<String>);
 
 #[derive(Debug, Error)]
 pub enum StoreError {
@@ -192,10 +190,6 @@ pub enum StoreError {
     InvalidProjectName,
     #[error("project root must be an absolute UTF-8 path")]
     InvalidProjectRoot,
-    #[error("handoff context is invalid or exceeds its limits")]
-    InvalidHandoffContext,
-    #[error("selected handoff evidence is not attached to the source obligation")]
-    InvalidHandoffEvidence,
     #[error("portable project definition conflicts with the local project or existing IDs")]
     ProjectDefinitionConflict,
     #[error("portable source reference changed since it was read")]
@@ -282,12 +276,6 @@ pub enum StoreError {
     StaleFence,
     #[error("seat already has an active owner")]
     OwnerBusy,
-    #[error("handoff source and successor must differ")]
-    SelfHandoff,
-    #[error("handoff must transfer to a different seat")]
-    SameOwnerHandoff,
-    #[error("close reason and successor do not agree")]
-    InvalidCloseSuccessor,
     #[error("snapshot or event query exceeded the configured limit")]
     LimitExceeded,
     #[error("due-wake cursor does not belong to the requested project")]
@@ -417,15 +405,6 @@ pub struct Store {
     inner: Arc<StoreInner>,
 }
 
-/// Progress from one bounded pass settling abandoned effects for project startup recovery.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct EffectSettlementProgress {
-    /// Number of effect rows examined in this pass.
-    pub scanned: usize,
-    /// Unsettled effects remaining for running project runs when the pass finished.
-    pub remaining: usize,
-}
-
 struct StoreInner {
     connection: Mutex<Connection>,
     moved_aside_as: Option<String>,
@@ -443,8 +422,6 @@ pub struct QueueItemSnapshot {
     pub task: TaskId,
     pub owner: SeatId,
     pub state: String,
-    pub predecessor: Option<QueueItemId>,
-    pub successor: Option<QueueItemId>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -521,43 +498,15 @@ pub enum EffectState {
     Unknown,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct StartupSnapshot {
-    pub project: ProjectId,
-    pub cursor: EventCursor,
-    pub runs: Vec<RunRecord>,
-    pub attempts: Vec<AttemptRecord>,
-    pub unsettled_effects: Vec<EffectRecord>,
-    pub obligations: Vec<QueueItemSnapshot>,
-    pub wakes: Vec<WakeIntent>,
-}
-
 /// Retry-only state needed to distinguish a new generation from a replay or interrupted run.
 ///
-/// Unlike [`StartupSnapshot`], this reads only the requested run, the requested attempt if it
-/// exists, and that run's latest attempt. It is not a project-wide startup or recovery snapshot.
+/// Reads only the requested run, the requested attempt if it exists, and that run's latest
+/// attempt.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GenerationRetrySnapshot {
     pub run: Option<RunRecord>,
     pub requested_attempt: Option<AttemptRecord>,
     pub latest_attempt: Option<AttemptRecord>,
-}
-
-/// Complete startup-recovery inputs collected from one SQLite read transaction.
-///
-/// Runs and attempts contain only active recovery candidates. Every run and attempt row is still
-/// parsed while scanning, so malformed persisted state fails the complete read rather than being
-/// hidden by filtering. Unsettled intents, dispatches, and unknown effect states are represented by
-/// their run IDs so recovery does not interrupt those runs. A terminal `ToolOutcome::Unknown` is
-/// stored as a settled outcome and remains in effect history for same-run replay protection, but
-/// does not block recovery or new project work. Pending mutation snapshots are summarized
-/// separately so Runtime can fail closed before changing run state.
-#[derive(Clone, Debug)]
-pub struct StartupRecoverySnapshot {
-    pub runs: Vec<RunRecord>,
-    pub attempts: Vec<AttemptRecord>,
-    pub unsettled_effect_runs: std::collections::HashSet<RunId>,
-    pub pending_project_mutation_snapshots: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -633,7 +582,7 @@ fn next_aggregate_version(
     id: &str,
 ) -> Result<u64, StoreError> {
     let version: Option<i64> = transaction.query_row(
-        "SELECT MAX(json_extract(payload,'$.aggregate_version')) FROM events WHERE json_extract(payload,'$.aggregate.kind')=?1 AND json_extract(payload,'$.aggregate.id')=?2",
+        "SELECT MAX(json_extract(payload,'$.aggregate_version')) FROM events WHERE aggregate_kind=?1 AND aggregate_id=?2",
         params![kind, id],
         |row| row.get(0),
     )?;

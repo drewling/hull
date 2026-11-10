@@ -1,19 +1,16 @@
 mod interrupted;
 
-use futures_util::stream;
 use hull_core::{
     AttemptId, CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId,
-    ProjectRelativePath, ProviderCallId, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision,
-    TaskId, TokenUsage, ToolOutcome,
+    ProjectRelativePath, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId,
+    ToolOutcome,
 };
 use hull_mcp::StdioServer;
-use hull_providers::{
-    Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
-    ProviderStream, Route, RouteId,
-};
+use hull_providers::{ProviderError, ProviderId, Route, RouteId};
 use hull_runtime::{
     McpServerRegistration, ProviderRegistration, Runtime, RuntimeCommand, RuntimeError,
     ShutdownMode,
+    testing::{RecordedRequest, ScriptedProvider, text_turn, tool_turn, with_usage},
 };
 use hull_store::Store;
 use std::{
@@ -21,23 +18,18 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::Arc,
     time::Duration,
 };
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
     process::Command,
 };
-use tokio_util::sync::CancellationToken;
 
 const PROVIDER_CALL_ID: &str = "qa-mcp-call-1";
 const ROUTE: &str = "qa-mcp-route";
 const TOOL_TEXT: &str = "fixture round trip";
 
-#[derive(Default)]
 struct NextRequestObservation {
     saw_tool_schema: bool,
     schema_pattern: Option<String>,
@@ -45,112 +37,80 @@ struct NextRequestObservation {
     saw_denied_result: bool,
 }
 
-struct McpProvider {
-    requests: AtomicUsize,
-    observation: Arc<Mutex<Option<NextRequestObservation>>>,
-    observed_schemas: Arc<Mutex<Vec<Vec<String>>>>,
-    call_text: String,
-    propose_call: bool,
+/// Proposes an `echo` call on every other request and answers once it sees the result.
+fn mcp_provider(call_text: &str) -> Arc<ScriptedProvider> {
+    let call = || {
+        with_usage(
+            tool_turn(
+                PROVIDER_CALL_ID,
+                "echo",
+                serde_json::json!({"text": call_text}),
+            ),
+            7,
+            3,
+        )
+    };
+    let turns = (0..4).flat_map(|_| [call(), text_turn("tool result observed")]);
+    Arc::new(ScriptedProvider::new(turns.collect()))
 }
 
-impl Provider for McpProvider {
-    fn stream(
-        &self,
-        request: ProviderRequest,
-        _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        let index = self.requests.fetch_add(1, Ordering::SeqCst);
-        let schemas = request
-            .tools()
-            .iter()
-            .map(|schema| schema.name.clone())
+/// A provider that never proposes a call.
+fn idle_mcp_provider() -> Arc<ScriptedProvider> {
+    Arc::new(ScriptedProvider::new(vec![
+        text_turn("no project-scoped tools available"),
+        text_turn("tool result observed"),
+    ]))
+}
+
+fn tool_names(request: &RecordedRequest) -> Vec<&str> {
+    request
+        .tools
+        .iter()
+        .map(|schema| schema.name.as_str())
+        .collect()
+}
+
+fn observe_second_request(provider: &ScriptedProvider) -> NextRequestObservation {
+    provider.requests(|requests| {
+        let request = &requests[1];
+        let blocks = request.messages.iter().flat_map(Message::content);
+        let calls = blocks
+            .clone()
+            .filter_map(|block| match block {
+                ContentBlock::ToolCall(call) => Some(call),
+                _ => None,
+            })
             .collect::<Vec<_>>();
-        let schema_pattern = request
-            .tools()
-            .iter()
-            .find(|schema| schema.name == "echo")
-            .and_then(|schema| schema.schema["properties"]["text"]["pattern"].as_str())
-            .map(str::to_owned);
-        let observation = self.observation.clone();
-        self.observed_schemas.lock().unwrap().push(schemas.clone());
-        let text = self.call_text.clone();
-        let propose_call = self.propose_call;
-        Box::pin(async move {
-            if index & 1 == 0 {
-                if !propose_call {
-                    return Ok(Box::pin(stream::iter(vec![
-                        Ok(ProviderEvent::TextDelta(
-                            "no project-scoped tools available".into(),
-                        )),
-                        Ok(ProviderEvent::Completed),
-                    ])) as ProviderStream);
-                }
-                let provider_call_id = ProviderCallId::new(PROVIDER_CALL_ID).unwrap();
-                let arguments = serde_json::json!({"text": text});
-                Ok(Box::pin(stream::iter(vec![
-                    Ok(ProviderEvent::ToolCallStarted {
-                        index: 0,
-                        provider_call_id: provider_call_id.clone(),
-                        name: "echo".into(),
-                    }),
-                    Ok(ProviderEvent::ToolCallArgumentsDelta {
-                        index: 0,
-                        fragment: serde_json::to_string(&arguments).unwrap(),
-                    }),
-                    Ok(ProviderEvent::ToolCallComplete {
-                        index: 0,
-                        provider_call_id,
-                        name: "echo".into(),
-                        arguments,
-                    }),
-                    Ok(ProviderEvent::Usage(TokenUsage {
-                        input: 7,
-                        output: 3,
-                        cache_read: Some(0),
-                        cache_write: Some(0),
-                        cache_write_details: None,
-                    })),
-                    Ok(ProviderEvent::Completed),
-                ])) as ProviderStream)
-            } else {
-                let mut calls = Vec::new();
-                let mut results = Vec::new();
-                for message in request.messages() {
-                    for block in message.content() {
-                        match block {
-                            ContentBlock::ToolCall(call) => calls.push(call),
-                            ContentBlock::ToolResult(result) => results.push(result),
-                            _ => {}
-                        }
-                    }
-                }
-                let correlated = calls.iter().any(|call| {
-                    call.provider_call_id()
-                        .is_some_and(|id| id.as_str() == PROVIDER_CALL_ID)
-                        && results.iter().any(|result| {
-                            result.call_id() == call.id()
-                                && matches!(result.outcome(), ToolOutcome::Success { content }
-                                if content.iter().any(|block| matches!(block,
-                                    ContentBlock::Text { text } if text == TOOL_TEXT
-                                )))
-                        })
-                });
-                let denied = results
-                    .iter()
-                    .any(|result| matches!(result.outcome(), ToolOutcome::Denied { .. }));
-                *observation.lock().unwrap() = Some(NextRequestObservation {
-                    saw_tool_schema: schemas.iter().any(|name| name == "echo"),
-                    schema_pattern,
-                    saw_correlated_success: correlated,
-                    saw_denied_result: denied,
-                });
-                Ok(Box::pin(stream::iter(vec![
-                    Ok(ProviderEvent::TextDelta("tool result observed".into())),
-                    Ok(ProviderEvent::Completed),
-                ])) as ProviderStream)
-            }
-        })
-    }
+        let results = blocks
+            .filter_map(|block| match block {
+                ContentBlock::ToolResult(result) => Some(result),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        NextRequestObservation {
+            saw_tool_schema: tool_names(request).contains(&"echo"),
+            schema_pattern: request
+                .tools
+                .iter()
+                .find(|schema| schema.name == "echo")
+                .and_then(|schema| schema.schema["properties"]["text"]["pattern"].as_str())
+                .map(str::to_owned),
+            saw_correlated_success: calls.iter().any(|call| {
+                call.provider_call_id()
+                    .is_some_and(|id| id.as_str() == PROVIDER_CALL_ID)
+                    && results.iter().any(|result| {
+                        result.call_id() == call.id()
+                            && matches!(result.outcome(), ToolOutcome::Success { content }
+                            if content.iter().any(|block| matches!(block,
+                                ContentBlock::Text { text } if text == TOOL_TEXT
+                            )))
+                    })
+            }),
+            saw_denied_result: results
+                .iter()
+                .any(|result| matches!(result.outcome(), ToolOutcome::Denied { .. })),
+        }
+    })
 }
 
 fn fixture() -> PathBuf {
@@ -165,7 +125,7 @@ fn call_log_lines(path: &Path) -> usize {
         .count()
 }
 
-fn route_and_provider(provider: Arc<McpProvider>) -> (Route, ProviderRegistration, RouteId) {
+fn route_and_provider(provider: Arc<ScriptedProvider>) -> (Route, ProviderRegistration, RouteId) {
     let route_id = RouteId::from(ROUTE);
     let provider_id = ProviderId::from("qa-mcp-scripted-provider");
     let route = Route::new(
@@ -344,14 +304,7 @@ async fn exercise_successful_transport(
     call_log: &Path,
 ) {
     let temp = tempfile::tempdir().unwrap();
-    let observation = Arc::new(Mutex::new(None));
-    let provider = Arc::new(McpProvider {
-        requests: AtomicUsize::new(0),
-        observation: observation.clone(),
-        observed_schemas: Arc::new(Mutex::new(Vec::new())),
-        call_text: TOOL_TEXT.into(),
-        propose_call: true,
-    });
+    let provider = mcp_provider(TOOL_TEXT);
     let (route, provider_registration, _) = route_and_provider(provider.clone());
     let store = Store::open(temp.path().join("store.sqlite")).unwrap();
     let runtime = Runtime::new_with_mcp_servers(
@@ -370,15 +323,11 @@ async fn exercise_successful_transport(
         .await
         .unwrap();
     assert_eq!(
-        provider.requests.load(Ordering::SeqCst),
+        provider.request_count(),
         2,
         "tool result must be sent in a second provider request"
     );
-    let observed = observation
-        .lock()
-        .unwrap()
-        .take()
-        .expect("second provider request observation");
+    let observed = observe_second_request(&provider);
     assert!(
         observed.saw_tool_schema,
         "discovered MCP schema should be offered to provider"
@@ -551,14 +500,7 @@ async fn runtime_excludes_foreign_schema_and_denies_forced_call_without_server_i
         &root.path().join("exit"),
     );
     let temp = tempfile::tempdir().unwrap();
-    let observation = Arc::new(Mutex::new(None));
-    let provider = Arc::new(McpProvider {
-        requests: AtomicUsize::new(0),
-        observation: observation.clone(),
-        observed_schemas: Arc::new(Mutex::new(Vec::new())),
-        call_text: "denied".into(),
-        propose_call: true,
-    });
+    let provider = mcp_provider("denied");
     let (route, provider_registration, _) = route_and_provider(provider.clone());
     let runtime = Runtime::new_with_mcp_servers(
         Store::open(temp.path().join("store.sqlite")).unwrap(),
@@ -587,18 +529,10 @@ async fn runtime_excludes_foreign_schema_and_denies_forced_call_without_server_i
         "scope mismatch should be durably returned as a denied ToolResult, got {:?}",
         result.as_ref().err()
     );
-    assert_eq!(provider.requests.load(Ordering::SeqCst), 2);
+    assert_eq!(provider.request_count(), 2);
+    assert!(observe_second_request(&provider).saw_denied_result);
     assert!(
-        observation
-            .lock()
-            .unwrap()
-            .as_ref()
-            .is_some_and(|seen| seen.saw_denied_result)
-    );
-    assert!(
-        provider.observed_schemas.lock().unwrap()[0]
-            .iter()
-            .all(|name| name != "echo"),
+        provider.requests(|requests| !tool_names(&requests[0]).contains(&"echo")),
         "foreign-project tool schema must not be sent to the provider"
     );
     assert_eq!(
@@ -630,14 +564,7 @@ async fn identical_tool_names_are_isolated_and_dispatched_by_project() {
     let server_a = stdio_registration(project_a, &project_root, &log_a, &exit_a);
     let server_b = stdio_registration(project_b, &project_root, &log_b, &exit_b);
     let runtime_dir = tempfile::tempdir().unwrap();
-    let observation = Arc::new(Mutex::new(None));
-    let provider = Arc::new(McpProvider {
-        requests: AtomicUsize::new(0),
-        observation,
-        observed_schemas: Arc::new(Mutex::new(Vec::new())),
-        call_text: TOOL_TEXT.into(),
-        propose_call: true,
-    });
+    let provider = mcp_provider(TOOL_TEXT);
     let (route, provider_registration, _) = route_and_provider(provider);
     let runtime = Runtime::new_with_mcp_servers(
         Store::open(runtime_dir.path().join("store.sqlite")).unwrap(),

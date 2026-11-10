@@ -79,7 +79,7 @@ fn validate_landing_binding(
     }
 
     let source_valid: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM queue_items WHERE id=?1 AND task_id=?2 AND owner=?3 AND state='completed' AND successor IS NULL)",
+        "SELECT EXISTS(SELECT 1 FROM queue_items WHERE id=?1 AND task_id=?2 AND owner=?3 AND state='completed')",
         params![item.to_string(), task.to_string(), input.owner.to_string()],
         |row| row.get(0),
     )?;

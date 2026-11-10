@@ -4,6 +4,7 @@ mod input;
 #[cfg(test)]
 mod project_selection_tests;
 use super::model_picker;
+use crate::theme::ActiveHullTheme as _;
 mod read;
 #[cfg(target_os = "macos")]
 mod voice;
@@ -41,7 +42,7 @@ use crate::{
     keymap::KeymapState,
     runtime_data::{RuntimeProjectData, StartedRun, WorkStartPlan},
     shell::AppShell,
-    theme::{COMPOSER_MAX_WIDTH, TITLE_SIZE, Theme, spacing},
+    theme::{COMPOSER_MAX_WIDTH, TITLE_SIZE, spacing},
 };
 
 const PROJECT_PAGE_SIZE: usize = 500;
@@ -685,7 +686,7 @@ impl NewWorkComposer {
         }
     }
 
-    fn composer_pill(&mut self, theme: &Theme, cx: &mut Context<Self>) -> ComposerPill {
+    fn composer_pill(&mut self, cx: &mut Context<Self>) -> ComposerPill {
         let seat = self.model_picker_seat();
         let preview_seat_name = seat
             .as_ref()
@@ -760,7 +761,6 @@ impl NewWorkComposer {
             editor_disabled: self.status.submitting,
             progress: presentation.progress,
             sending: self.status.submitting,
-            theme: *theme,
             schedule_focus: self.schedule_focus.clone(),
             routine_focus: self.routine_focus.clone(),
             focus_handles: self.focus_handles.clone(),
@@ -805,11 +805,8 @@ impl Render for NewWorkComposer {
         if !self.open {
             return div().into_any_element();
         }
-        let theme = Theme::for_appearance(
-            crate::theme::effective_appearance(window.appearance()),
-            false,
-        );
-        let (header, pill) = self.composer_pill(&theme, cx).split_title(window, &theme);
+        let theme = cx.hull_theme();
+        let (header, pill) = self.composer_pill(cx).split_title(window, cx);
         let focus_group = self.focus_group.clone();
         let close_focus = self.focus_handles.close.clone();
         let viewport = window.viewport_size();
@@ -944,7 +941,7 @@ mod tests {
     fn missing_default_route_reason_waits_for_authoritative_empty_roster(
         test_cx: &mut gpui::TestAppContext,
     ) {
-        test_cx.update(gpui_kit::init);
+        test_cx.update(crate::theme::init_test_app);
         test_cx.update(|cx| cx.set_global(KeymapState::default()));
         let (_root, _executor, data) = close_test_data();
         let project = data.project();
@@ -1029,7 +1026,7 @@ mod tests {
     fn loaded_empty_projects_reject_the_fallback_project_before_submission(
         test_cx: &mut gpui::TestAppContext,
     ) {
-        test_cx.update(gpui_kit::init);
+        test_cx.update(crate::theme::init_test_app);
         test_cx.update(|cx| cx.set_global(KeymapState::default()));
         let (_root, _executor, data) = close_test_data();
         let fallback_project = data.project();
@@ -1139,7 +1136,7 @@ mod tests {
         test_cx: &mut gpui::TestAppContext,
     ) {
         test_cx.executor().allow_parking();
-        test_cx.update(gpui_kit::init);
+        test_cx.update(crate::theme::init_test_app);
         test_cx.update(|cx| cx.set_global(KeymapState::default()));
         let (_root, _executor, data) = close_test_data();
         let project = data.project();
@@ -1184,7 +1181,7 @@ mod tests {
 
     #[gpui::test]
     fn escape_closes_composer_and_restores_shell_focus(test_cx: &mut gpui::TestAppContext) {
-        test_cx.update(gpui_kit::init);
+        test_cx.update(crate::theme::init_test_app);
         test_cx.update(|cx| cx.set_global(KeymapState::default()));
         let (_root, _executor, data) = close_test_data();
         let (harness, window) = close_test_harness(test_cx, &data);
@@ -1206,7 +1203,7 @@ mod tests {
 
     #[gpui::test]
     fn example_fills_the_selected_project_draft(test_cx: &mut gpui::TestAppContext) {
-        test_cx.update(gpui_kit::init);
+        test_cx.update(crate::theme::init_test_app);
         let (_root, _executor, data) = close_test_data();
         let project = data.project();
         let (harness, window) = close_test_harness(test_cx, &data);
@@ -1241,7 +1238,7 @@ mod tests {
         use hull_runtime::{Runtime, Store};
 
         test_cx.executor().allow_parking();
-        test_cx.update(gpui_kit::init);
+        test_cx.update(crate::theme::init_test_app);
         test_cx.update(|cx| {
             cx.set_global(KeymapState::default());
             cx.set_global(crate::voice_preferences::VoicePreferences {
@@ -1293,7 +1290,7 @@ mod tests {
     fn model_picker_retry_reopens_picker_without_submitting_work(
         test_cx: &mut gpui::TestAppContext,
     ) {
-        test_cx.update(gpui_kit::init);
+        test_cx.update(crate::theme::init_test_app);
         test_cx.update(|cx| cx.set_global(KeymapState::default()));
         let (_root, _executor, data) = close_test_data();
         let (harness, window) = close_test_harness(test_cx, &data);
@@ -1337,7 +1334,7 @@ mod tests {
     fn tab_traverses_composer_controls_and_escape_restores_shell_focus(
         test_cx: &mut gpui::TestAppContext,
     ) {
-        test_cx.update(gpui_kit::init);
+        test_cx.update(crate::theme::init_test_app);
         test_cx.update(|cx| cx.set_global(KeymapState::default()));
         let (_root, _executor, data) = close_test_data();
         let (harness, window) = close_test_harness(test_cx, &data);
@@ -1412,7 +1409,7 @@ mod tests {
     fn tab_on_an_empty_draft_moves_to_project_without_inserting_indentation(
         test_cx: &mut gpui::TestAppContext,
     ) {
-        test_cx.update(gpui_kit::init);
+        test_cx.update(crate::theme::init_test_app);
         test_cx.update(|cx| cx.set_global(KeymapState::default()));
         let (_root, _executor, data) = close_test_data();
         let (harness, window) = close_test_harness(test_cx, &data);
@@ -1441,7 +1438,7 @@ mod tests {
     fn routine_toggle_space_preserves_the_prompt_and_toggles_mode(
         test_cx: &mut gpui::TestAppContext,
     ) {
-        test_cx.update(gpui_kit::init);
+        test_cx.update(crate::theme::init_test_app);
         test_cx.update(|cx| cx.set_global(KeymapState::default()));
         let (_root, _executor, data) = close_test_data();
         let project = data.project();
@@ -1520,7 +1517,7 @@ mod tests {
     fn shift_tab_reaches_external_close_and_tab_returns_to_editor(
         test_cx: &mut gpui::TestAppContext,
     ) {
-        test_cx.update(gpui_kit::init);
+        test_cx.update(crate::theme::init_test_app);
         test_cx.update(|cx| cx.set_global(KeymapState::default()));
         let (_root, _executor, data) = close_test_data();
         let (harness, window) = close_test_harness(test_cx, &data);
@@ -1551,7 +1548,7 @@ mod tests {
     fn start_work_uses_the_custom_binding_instead_of_the_old_default(
         test_cx: &mut gpui::TestAppContext,
     ) {
-        test_cx.update(gpui_kit::init);
+        test_cx.update(crate::theme::init_test_app);
         let keymap_dir = tempfile::tempdir().expect("isolated keymap directory");
         let mut keymap = KeymapState::with_path(keymap_dir.path().join("keymap.json"));
         keymap
@@ -1591,7 +1588,7 @@ mod tests {
 
     #[gpui::test]
     fn unbinding_start_work_disables_the_old_default_chord(test_cx: &mut gpui::TestAppContext) {
-        test_cx.update(gpui_kit::init);
+        test_cx.update(crate::theme::init_test_app);
         let keymap_dir = tempfile::tempdir().expect("isolated keymap directory");
         let mut keymap = KeymapState::with_path(keymap_dir.path().join("keymap.json"));
         keymap
@@ -1622,7 +1619,7 @@ mod tests {
 
     #[gpui::test]
     fn successful_submit_completion_restores_shell_focus(test_cx: &mut gpui::TestAppContext) {
-        test_cx.update(gpui_kit::init);
+        test_cx.update(crate::theme::init_test_app);
         let (_root, _executor, data) = close_test_data();
         let (harness, window) = close_test_harness(test_cx, &data);
 
@@ -1666,7 +1663,7 @@ mod tests {
     fn clicking_outside_composer_closes_it_and_restores_shell_focus(
         test_cx: &mut gpui::TestAppContext,
     ) {
-        test_cx.update(gpui_kit::init);
+        test_cx.update(crate::theme::init_test_app);
         let (_root, _executor, data) = close_test_data();
         let (harness, window) = close_test_harness(test_cx, &data);
 
@@ -1779,7 +1776,7 @@ mod tests {
     fn default_start_work_binding_submits_while_plain_enter_inserts_a_newline(
         test_cx: &mut gpui::TestAppContext,
     ) {
-        test_cx.update(gpui_kit::init);
+        test_cx.update(crate::theme::init_test_app);
         let (_root, _executor, data) = close_test_data();
         let (harness, window) = close_test_harness(test_cx, &data);
         window.update(|window, cx| {

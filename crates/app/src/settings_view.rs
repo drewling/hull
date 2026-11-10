@@ -12,10 +12,11 @@ use gpui_component::{
 };
 
 use crate::components::{page_title, settings_section, settings_section_heading};
+use crate::theme::ActiveHullTheme as _;
 use crate::{
     keymap::{self, ActionBinding, ActionId, KeymapState},
     theme::{
-        BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, CONTROL_HEIGHT_SM, META_SIZE, SHORTCUT_ROW_HEIGHT, Theme,
+        BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, CONTROL_HEIGHT_SM, META_SIZE, SHORTCUT_ROW_HEIGHT,
         spacing,
     },
 };
@@ -23,6 +24,13 @@ use std::collections::HashMap;
 
 mod navigation;
 mod providers;
+
+pub(crate) enum SettingsEvent {
+    RetryRuntime,
+    ReturnToContext,
+}
+
+impl gpui::EventEmitter<SettingsEvent> for SettingsView {}
 
 pub(crate) struct SettingsView {
     filter: gpui::Entity<InputState>,
@@ -35,16 +43,11 @@ pub(crate) struct SettingsView {
     notice: Option<(ActionId, String)>,
     provider_profiles: providers::ProviderProfiles,
     window_handle: gpui::AnyWindowHandle,
-    shell: gpui::WeakEntity<crate::shell::AppShell>,
     runtime_starting: bool,
 }
 
 impl SettingsView {
-    pub(crate) fn new(
-        shell: gpui::WeakEntity<crate::shell::AppShell>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let window_handle = window.window_handle();
         let filter =
             cx.new(|cx| InputState::new(window, cx).placeholder("Filter by action or key"));
@@ -76,7 +79,6 @@ impl SettingsView {
             notice: None,
             provider_profiles: providers::ProviderProfiles::default(),
             window_handle,
-            shell,
             runtime_starting: false,
         }
     }
@@ -92,9 +94,7 @@ impl SettingsView {
     }
 
     pub(super) fn retry_runtime(&mut self, cx: &mut Context<Self>) {
-        let _ = self
-            .shell
-            .update(cx, crate::shell::AppShell::retry_runtime_host);
+        cx.emit(SettingsEvent::RetryRuntime);
     }
 
     fn start_recording(&mut self, id: ActionId, window: &mut Window, cx: &mut Context<Self>) {
@@ -362,14 +362,11 @@ fn normalize_query(value: &str) -> String {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = Theme::for_appearance(
-            crate::theme::effective_appearance(window.appearance()),
-            false,
-        );
+        let theme = cx.hull_theme();
         let keymap = cx.try_global::<KeymapState>().cloned().unwrap_or_default();
         let weak = cx.entity().downgrade();
         let conflicts = keymap.conflicts();
-        let groups = render_shortcut_groups(self, &keymap, &theme, &weak, window, cx, &conflicts);
+        let groups = render_shortcut_groups(self, &keymap, &weak, window, cx, &conflicts);
         let no_results = groups.is_empty();
         let trailing = keymap
             .file_error_line
@@ -382,10 +379,10 @@ impl Render for SettingsView {
             .gap(px(spacing::MD))
             .child(Input::new(&self.filter).w_full())
             .when_some(keymap.file_error_line, |content, line| {
-                content.child(render_keymap_file_error(line, &theme, cx))
+                content.child(render_keymap_file_error(line, cx))
             })
             .when(no_results, |content| {
-                content.child(render_no_shortcut_matches(&self.filter, &theme, cx))
+                content.child(render_no_shortcut_matches(&self.filter, cx))
             })
             .child(
                 div()
@@ -419,29 +416,27 @@ impl Render for SettingsView {
                     .flex_col()
                     .gap(px(spacing::MD))
                     .child(page_title("Settings").text_color(theme.text))
-                    .child(
-                        self.provider_profiles
-                            .render(&theme, self.runtime_starting, cx),
-                    )
+                    .child(self.provider_profiles.render(self.runtime_starting, cx))
                     .child(settings_section(
                         "Shortcuts",
                         "Select a shortcut, then press the new keys.",
                         trailing,
                         shortcut_content,
-                        &theme,
+                        cx,
                     ))
-                    .child(render_voice_section(&theme, cx))
+                    .child(render_voice_section(cx))
                     .when(keymap.customized(), |page| {
                         page.child(render_restore_defaults(cx))
                     })
                     .when_some(self.notice.clone(), |page, (id, text)| {
-                        page.child(render_shortcut_notice(id, text, &theme))
+                        page.child(render_shortcut_notice(id, text, cx))
                     }),
             )
     }
 }
 
-fn render_voice_preference(theme: &Theme, cx: &mut Context<SettingsView>) -> impl IntoElement {
+fn render_voice_preference(cx: &mut Context<SettingsView>) -> impl IntoElement {
+    let theme = cx.hull_theme();
     let enabled = cx
         .try_global::<crate::voice_preferences::VoicePreferences>()
         .is_none_or(|preferences| preferences.hold_to_talk);
@@ -492,7 +487,6 @@ fn render_voice_preference(theme: &Theme, cx: &mut Context<SettingsView>) -> imp
 fn render_shortcut_groups(
     view: &SettingsView,
     keymap: &KeymapState,
-    theme: &Theme,
     weak: &gpui::WeakEntity<SettingsView>,
     window: &Window,
     cx: &Context<SettingsView>,
@@ -550,18 +544,18 @@ fn render_shortcut_groups(
                         separator_before,
                     },
                     keymap,
-                    theme,
                     weak,
                     &ChipFocus {
                         window,
                         chip: view.chip_focus.get(&binding.id),
                     },
+                    cx,
                 )
                 .into_any_element(),
             );
         }
         if !rows.is_empty() {
-            groups.push(render_group(section, rows, theme));
+            groups.push(render_group(section, rows, cx));
         }
     }
     groups
@@ -593,7 +587,8 @@ fn open_keymap_file_button(cx: &mut Context<SettingsView>, id: &'static str) -> 
         .on_click(cx.listener(|this, _, _, cx| this.reveal_keymap_file(cx)))
 }
 
-fn render_voice_section(theme: &Theme, cx: &mut Context<SettingsView>) -> impl IntoElement {
+fn render_voice_section(cx: &mut Context<SettingsView>) -> impl IntoElement {
+    let theme = cx.hull_theme();
     div()
         .w_full()
         .pt(px(spacing::SM))
@@ -602,15 +597,12 @@ fn render_voice_section(theme: &Theme, cx: &mut Context<SettingsView>) -> impl I
         .flex()
         .flex_col()
         .gap(px(spacing::SM))
-        .child(settings_section_heading("Voice", None, theme))
-        .child(render_voice_preference(theme, cx))
+        .child(settings_section_heading("Voice", None, cx))
+        .child(render_voice_preference(cx))
 }
 
-fn render_keymap_file_error(
-    line: usize,
-    theme: &Theme,
-    cx: &mut Context<SettingsView>,
-) -> impl IntoElement {
+fn render_keymap_file_error(line: usize, cx: &mut Context<SettingsView>) -> impl IntoElement {
+    let theme = cx.hull_theme();
     div()
         .flex()
         .items_center()
@@ -628,9 +620,9 @@ fn render_keymap_file_error(
 
 fn render_no_shortcut_matches(
     filter: &gpui::Entity<InputState>,
-    theme: &Theme,
     cx: &mut Context<SettingsView>,
 ) -> impl IntoElement {
+    let theme = cx.hull_theme();
     let query = filter.read(cx).value();
     let filter = filter.clone();
     div()
@@ -663,14 +655,16 @@ fn render_restore_defaults(cx: &mut Context<SettingsView>) -> impl IntoElement {
         }))
 }
 
-fn render_shortcut_notice(id: ActionId, text: String, theme: &Theme) -> impl IntoElement {
+fn render_shortcut_notice(id: ActionId, text: String, cx: &gpui::App) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     div()
         .text_color(theme.text)
         .child(text)
         .id(format!("shortcut-notice-{}", id.key()))
 }
 
-fn render_group(title: &str, rows: Vec<gpui::AnyElement>, theme: &Theme) -> gpui::Div {
+fn render_group(title: &str, rows: Vec<gpui::AnyElement>, cx: &gpui::App) -> gpui::Div {
+    let theme = cx.hull_theme();
     div()
         .flex()
         .flex_col()
@@ -700,10 +694,11 @@ struct ShortcutRow<'a> {
 fn render_row(
     row: ShortcutRow<'_>,
     state: &KeymapState,
-    theme: &Theme,
     weak: &gpui::WeakEntity<SettingsView>,
     focus: &ChipFocus<'_>,
-) -> impl IntoElement {
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     let ShortcutRow {
         binding,
         display,
@@ -738,7 +733,7 @@ fn render_row(
         selected,
     );
     if keyboard_focus == Some(id) {
-        row = row.shadow(vec![crate::hull_row::keyboard_focus_ring(theme)]);
+        row = row.shadow(vec![crate::hull_row::keyboard_focus_ring(cx)]);
     }
     let row = if let Some((first, second)) = conflict {
         let other = if id == first { second } else { first };
@@ -748,7 +743,7 @@ fn render_row(
     } else {
         row
     };
-    let mut result = row.child(render_row_description(binding, id, conflict, notice, theme));
+    let mut result = row.child(render_row_description(binding, id, conflict, notice, cx));
     if customized && !recording {
         let weak = (*weak).clone();
         result = result.child(
@@ -771,9 +766,9 @@ fn render_row(
         &display,
         keystroke.as_ref(),
         recording,
-        theme,
         weak,
         focus,
+        cx,
     ));
     if conflict.is_some() {
         result = result.child(div().text_color(theme.status_error).child("Conflict"));
@@ -786,8 +781,9 @@ fn render_row_description(
     id: ActionId,
     conflict: Option<(ActionId, ActionId)>,
     notice: Option<&str>,
-    theme: &Theme,
+    cx: &gpui::App,
 ) -> gpui::Div {
+    let theme = cx.hull_theme();
     div()
         .flex_1()
         .flex()
@@ -803,7 +799,7 @@ fn render_row_description(
             )
         })
         .when_some(conflict, |this, (first, second)| {
-            this.child(render_conflict_detail(id, first, second, theme))
+            this.child(render_conflict_detail(id, first, second, cx))
         })
         .when_some(notice, |this, notice| {
             this.child(
@@ -824,8 +820,9 @@ fn render_conflict_detail(
     id: ActionId,
     first: ActionId,
     second: ActionId,
-    theme: &Theme,
+    cx: &gpui::App,
 ) -> gpui::Div {
+    let theme = cx.hull_theme();
     let winner = keymap::binding(first).map_or("Unknown action", |binding| binding.label);
     let other = if id == first { second } else { first };
     let other_label = keymap::binding(other).map_or("Unknown action", |binding| binding.label);
@@ -840,10 +837,11 @@ fn render_shortcut_chip(
     display: &str,
     keystroke: Option<&Keystroke>,
     recording: bool,
-    theme: &Theme,
     weak: &gpui::WeakEntity<SettingsView>,
     focus: &ChipFocus<'_>,
-) -> impl IntoElement {
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     let id = binding.id;
     let label = recording.then_some("Type shortcut");
     let click = {
@@ -879,7 +877,7 @@ fn render_shortcut_chip(
         button.ghost().on_click(click)
     };
     let button = if let Some(chip_focus) = focus.chip {
-        crate::theme::focus_ring(button, chip_focus, focus.window, theme).into_any_element()
+        crate::theme::focus_ring(button, chip_focus, focus.window, cx).into_any_element()
     } else {
         button.into_any_element()
     };

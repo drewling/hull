@@ -1,12 +1,14 @@
 use super::*;
 use crate::components::empty_state_note;
+use crate::theme::ActiveHullTheme as _;
 
 pub(super) fn project_scope_slices(
     model: Option<&ProjectHomeModel>,
     scope: hull_core::Scope,
-    theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
+    cx: &gpui::App,
 ) -> Option<gpui::AnyElement> {
+    let theme = cx.hull_theme();
     let model = model.filter(|model| model.project == scope.project())?;
     let ProjectHomeSection::Ready(snapshot) = &model.mission_tree else {
         return None;
@@ -23,7 +25,7 @@ pub(super) fn project_scope_slices(
     let mut rows = div().w_full().flex().flex_col().gap(px(spacing::XXS));
 
     if mission.slices.is_empty() {
-        rows = rows.child(empty_state_note("No slices in this mission.", theme));
+        rows = rows.child(empty_state_note("No slices in this mission.", cx));
     } else {
         for slice in &mission.slices {
             let Ok(slice_scope) =
@@ -87,8 +89,5 @@ pub(super) fn project_scope_slices(
         }
     }
 
-    Some(
-        super::project_home_rendering::project_home_section("Slices", rows, theme)
-            .into_any_element(),
-    )
+    Some(super::project_home_rendering::project_home_section("Slices", rows, cx).into_any_element())
 }

@@ -1,3 +1,4 @@
+use crate::theme::ActiveHullTheme as _;
 use std::collections::HashMap;
 
 use gpui::prelude::FluentBuilder;
@@ -9,7 +10,7 @@ use super::SettingsView;
 use crate::{
     components::settings_section,
     runtime_data::RuntimeHostData,
-    theme::{BODY_SIZE, LABEL_SIZE, META_SIZE, SHORTCUT_ROW_HEIGHT, Theme, spacing},
+    theme::{BODY_SIZE, LABEL_SIZE, META_SIZE, SHORTCUT_ROW_HEIGHT, spacing},
 };
 use hull_runtime::{
     ProviderConnectionError, ProviderConnectionOption, ProviderReconnectOutcome,
@@ -59,7 +60,6 @@ struct ProviderActionContext {
     restore_focus: FocusHandle,
     parent_focus: FocusHandle,
     window_handle: gpui::AnyWindowHandle,
-    shell: gpui::WeakEntity<crate::shell::AppShell>,
 }
 
 #[derive(Clone, Copy)]
@@ -183,10 +183,10 @@ impl ProviderProfiles {
     }
 
     fn render_runtime_unavailable(
-        theme: &Theme,
         runtime_starting: bool,
         cx: &mut Context<SettingsView>,
     ) -> impl gpui::IntoElement {
+        let theme = cx.hull_theme();
         h_flex()
             .items_center()
             .gap(px(spacing::SM))
@@ -217,18 +217,14 @@ impl ProviderProfiles {
 
     pub(super) fn render(
         &self,
-        theme: &Theme,
         runtime_starting: bool,
         cx: &mut Context<SettingsView>,
     ) -> impl gpui::IntoElement {
+        let theme = cx.hull_theme();
         let mut content = div().w_full().flex().flex_col().gap(px(spacing::SM));
 
         if self.data.is_none() {
-            content = content.child(Self::render_runtime_unavailable(
-                theme,
-                runtime_starting,
-                cx,
-            ));
+            content = content.child(Self::render_runtime_unavailable(runtime_starting, cx));
         } else if self.load_error {
             content = content.child(
                 div()
@@ -267,7 +263,7 @@ impl ProviderProfiles {
                     .iter()
                     .enumerate()
                     .filter(|(_, row)| row.option.provider == provider)
-                    .map(|(index, row)| render_profile_row(index, row, theme, cx))
+                    .map(|(index, row)| render_profile_row(index, row, cx))
                     .collect::<Vec<_>>();
                 if !rows.is_empty() {
                     groups.push(
@@ -295,7 +291,7 @@ impl ProviderProfiles {
             "Sign in to use your subscription.",
             None,
             content,
-            theme,
+            cx,
         )
     }
 
@@ -374,7 +370,6 @@ impl ProviderProfiles {
             restore_focus,
             parent_focus,
             window_handle,
-            shell,
         } = context;
         let Some(data) = self.data.clone() else {
             return;
@@ -387,10 +382,6 @@ impl ProviderProfiles {
         }
         let route_id = row.option.route_id.clone();
         let route_retry_focus = row.route_retry_focus.clone();
-        let Ok(settings_generation) = shell.update(cx, |shell, _| shell.destination_generation())
-        else {
-            return;
-        };
         let Some(action_id) = self.begin_action(route_id.as_str()) else {
             return;
         };
@@ -434,21 +425,15 @@ impl ProviderProfiles {
                 } else {
                     &restore_focus
                 };
-                let _ = window_handle.update(cx, |_, window, cx| {
-                    let did_return = return_to_context
-                        && shell
-                            .update(cx, |shell, cx| {
-                                shell.return_from_settings_if_current(
-                                    settings_generation,
-                                    window,
-                                    cx,
-                                )
-                            })
-                            .unwrap_or(false);
-                    if !did_return && parent_focus.contains_focused(window, cx) {
-                        window.focus(focus, cx);
-                    }
-                });
+                if return_to_context {
+                    let _ = this.update(cx, |_, cx| cx.emit(super::SettingsEvent::ReturnToContext));
+                } else {
+                    let _ = window_handle.update(cx, |_, window, cx| {
+                        if parent_focus.contains_focused(window, cx) {
+                            window.focus(focus, cx);
+                        }
+                    });
+                }
             }
         })
         .detach();
@@ -517,14 +502,14 @@ async fn complete_profile_action(
 fn render_profile_row(
     index: usize,
     row: &ProviderProfileRow,
-    theme: &Theme,
     cx: &mut Context<SettingsView>,
 ) -> gpui::AnyElement {
+    let theme = cx.hull_theme();
     let row_id = format!("settings-provider-profile-{index}");
     let action_focus = row.action_focus.clone();
     let route_retry_focus = row.route_retry_focus.clone();
     let is_saved = has_saved_session(row.status);
-    let status_line = render_profile_status_line(row, is_saved, theme);
+    let status_line = render_profile_status_line(row, is_saved, cx);
     let action = render_profile_action(index, &row_id, row, &action_focus, cx);
     let actions = h_flex()
         .items_center()
@@ -719,7 +704,6 @@ fn provider_action_context(
         restore_focus,
         parent_focus,
         window_handle: view.window_handle,
-        shell: view.shell.clone(),
     }
 }
 
@@ -733,8 +717,9 @@ fn has_saved_session(status: ProfileStatus) -> bool {
 fn render_profile_status_line(
     row: &ProviderProfileRow,
     is_saved: bool,
-    theme: &Theme,
+    cx: &gpui::App,
 ) -> gpui::AnyElement {
+    let theme = cx.hull_theme();
     if matches!(row.status, ProfileStatus::Checking) && !row.busy {
         return div()
             .h(px(META_SIZE))
@@ -781,8 +766,8 @@ fn render_profile_status_line(
     if row.busy {
         line = line.child(crate::hull_spinner::hull_spinner(
             crate::theme::HULL_SPINNER_INLINE_SIZE,
-            theme,
             false,
+            cx,
         ));
     }
     line.child(label).into_any_element()

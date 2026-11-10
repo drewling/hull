@@ -5,6 +5,8 @@ mod provider;
 mod rate_limit;
 mod route;
 mod sse;
+#[cfg(feature = "test-support")]
+mod test_support;
 
 pub mod adapters;
 
@@ -12,18 +14,18 @@ pub use catalog::{
     DEFAULT_ANTHROPIC_MODEL, DEFAULT_OPENAI_MODEL, ModelInfo, PRICE_CATALOG_REVISION,
     calculate_usage_cost, model_info, model_info_for,
 };
-pub(crate) use provider::{
-    AnthropicToolIdShape, AnthropicToolIndexShape, AnthropicToolNameMatch,
-    AnthropicToolUseStartDiagnostic, ProviderProtocolDiagnostic, SafeProviderHttpErrorMessage,
-};
 pub use provider::{
-    Provider, ProviderEffort, ProviderError, ProviderErrorClass, ProviderEvent, ProviderFuture,
+    Provider, ProviderEffort, ProviderError, ProviderEvent, ProviderFuture,
     ProviderRateLimitWindow, ProviderRequest, ProviderSearchResult, ProviderStream,
     RateLimitWindowKind,
 };
 pub(crate) use route::parse_retry_after;
 pub use route::{CredentialRef, FailureKind, ProviderId, Route, RouteId};
 pub(crate) use sse::SseDecoder;
+#[cfg(feature = "test-support")]
+pub mod testing {
+    pub use crate::test_support::*;
+}
 
 #[cfg(test)]
 mod tests {

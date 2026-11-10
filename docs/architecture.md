@@ -65,7 +65,7 @@ Numbers are the requirement numbers in GOAL.md.
 | 7 Routines | `runtime/routines/`, `runtime/routine_scheduler.rs`, `store/routine/` |
 | 8 User model | `core/user_model/`, `store/user_model/`, `app/user_model_view/` |
 | 10 Away, briefing | `core/away.rs`, `store/away.rs`, `store/briefing/` |
-| 11 Restart, idle shutdown | `runtime/startup_reconciliation.rs`, `runtime/lifecycle.rs`, `store/startup_snapshot/` |
+| 11 Restart, idle shutdown | `store/restart_interrupt.rs`, `runtime/lifecycle.rs` |
 | 12 Voice | `voice`, `app/voice_capture/`, `core/voice.rs` |
 | 13 Light footprint | `cli/examples/footprint.rs`, `mcp` session keys |
 | 14 Harness and tools | `runtime/generation_*.rs`, `runtime/tool_dispatch/`, `runtime/project_*.rs`, `runtime/cli/`, `runtime/todo/` |

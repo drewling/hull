@@ -7,7 +7,6 @@ use hull_store::{Store, StoreError};
 use tempfile::TempDir;
 
 mod host_run;
-mod queue_handoffs;
 mod run_cancellation;
 mod run_effects;
 mod run_records;

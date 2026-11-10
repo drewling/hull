@@ -73,17 +73,15 @@ pub struct ProjectRoster {
     pub has_more: bool,
 }
 
-/// Continuation bounded to seats whose creation events existed on the first page.
+/// Continuation after the last seat of the previous page.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectSeatCursor {
     pub project: ProjectId,
-    /// Highest project event cursor observed on the first page.
-    pub high_water: i64,
     pub created_at: String,
     pub seat: SeatId,
 }
 
-/// One page from the roster frozen at the first page's project event high-water.
+/// One page of the project roster.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectSeatPage {
     pub seats: Vec<SeatRecord>,
@@ -127,7 +125,6 @@ pub enum QueueItemState {
     Pending,
     Completed,
     Cancelled,
-    HandedOff,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -136,23 +133,7 @@ pub struct WorkObligationRecord {
     pub owner: SeatId,
     pub state: QueueItemState,
     pub queue_version: u64,
-    pub predecessor: Option<QueueItemId>,
-    pub successor: Option<QueueItemId>,
     pub blocked_reason: Option<String>,
-    /// Durable predecessor context, present only on obligations created by contextual handoff.
-    #[serde(default)]
-    pub handoff: Option<WorkHandoffRecord>,
-}
-
-/// Context and immutable chain attribution for a handed-off successor obligation.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct WorkHandoffRecord {
-    pub task: TaskId,
-    pub source: QueueItemId,
-    pub successor: QueueItemId,
-    pub from_owner: SeatId,
-    pub to_owner: SeatId,
-    pub context: hull_core::WorkHandoffContext,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

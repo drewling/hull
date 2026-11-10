@@ -109,7 +109,6 @@ fn append_routine_work_events(
             task,
             item: obligation,
             owner: definition.target,
-            predecessor: None,
         },
     )?;
     append_event(

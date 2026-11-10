@@ -1,7 +1,7 @@
 use super::{
-    Actor, AggregateId, AttemptId, AttemptState, CommandId, DomainEvent, Message, RunId, RunState,
-    SeatId, Store, StoreError, Timestamp, TranscriptRecord, append_event, load_run_context,
-    next_aggregate_version, run_state_text,
+    Actor, AggregateId, AttemptId, AttemptState, CommandId, DomainEvent, Message, RunContext,
+    RunId, RunState, SeatId, Store, StoreError, Timestamp, TranscriptRecord, append_event,
+    load_run_context, next_aggregate_version, run_state_text,
 };
 use hull_core::{ContentBlock, Role};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
@@ -33,36 +33,12 @@ impl Store {
                 message.covered_up_to().is_some(),
                 message.role() == Role::Tool
                     && !message.content().is_empty()
-                    && message.content().iter().all(|block| matches!(block, ContentBlock::ToolResult(_))),
+                    && message
+                        .content()
+                        .iter()
+                        .all(|block| matches!(block, ContentBlock::ToolResult(_))),
             )?;
-            let sequence: Option<i64> = transaction.query_row(
-                "SELECT MAX(sequence) FROM transcripts WHERE run_id=?1",
-                [run.to_string()],
-                |row| row.get(0),
-            )?;
-            let sequence = sequence
-                .map_or(Some(0), |sequence| sequence.checked_add(1))
-                .ok_or(StoreError::LimitExceeded)?;
-            let sequence_u64 = u64::try_from(sequence)
-                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
-            transaction.execute(
-                "INSERT INTO transcripts(run_id,sequence,attempt_id,message_json) VALUES(?1,?2,?3,?4)",
-                params![
-                    run.to_string(),
-                    sequence,
-                    attempt.to_string(),
-                    serde_json::to_string(&message)?,
-                ],
-            )?;
-            append_event(
-                &transaction,
-                &context.scope,
-                AggregateId::Run(run),
-                next_aggregate_version(&transaction, "run", &run.to_string())?,
-                CommandId::new(),
-                Actor::Seat(context.owner),
-                DomainEvent::TranscriptCommitted { run, message, sequence: sequence_u64 },
-            )?;
+            insert_transcript(&transaction, &context, attempt, message)?;
             transaction.commit()?;
             Ok(())
         })
@@ -73,42 +49,85 @@ impl Store {
     /// # Errors
     /// Returns a database or serialization error if persisted rows cannot be read.
     pub fn transcripts_for_run(&self, run: RunId) -> Result<Vec<TranscriptRecord>, StoreError> {
-        self.with_connection(|connection| {
-            let mut statement = connection.prepare(
-                "SELECT sequence,message_json FROM transcripts WHERE run_id=?1 ORDER BY sequence",
-            )?;
-            statement
-                .query_map([run.to_string()], |row| {
-                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-                })?
-                .map(|row| {
-                    let (sequence, message) = row?;
-                    Ok(TranscriptRecord {
-                        run,
-                        sequence: u64::try_from(sequence).map_err(|source| {
-                            StoreError::caused(StoreError::MalformedRecord, source)
-                        })?,
-                        message: serde_json::from_str(&message)?,
-                        committed_at: None,
-                    })
-                })
-                .collect()
-        })
+        self.with_connection(|connection| load_transcripts(connection, run, 0))
     }
 }
 
-pub(crate) fn parse_transcript_committed_at(
-    value: Option<String>,
-) -> Result<Option<Timestamp>, StoreError> {
-    value
-        .map(|value| {
-            chrono::DateTime::parse_from_rfc3339(&value)
-                .map(|timestamp| Timestamp::from_utc(timestamp.with_timezone(&chrono::Utc)))
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
+/// Reads a run's messages with `id >= from_id`, in sequence order.
+pub(crate) fn load_transcripts(
+    connection: &rusqlite::Connection,
+    run: RunId,
+    from_id: i64,
+) -> Result<Vec<TranscriptRecord>, StoreError> {
+    let mut statement = connection.prepare(
+        "SELECT sequence,message_json,created_at FROM transcripts
+          WHERE run_id=?1 AND id>=?2 ORDER BY sequence",
+    )?;
+    statement
+        .query_map(params![run.to_string(), from_id], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?
+        .map(|row| {
+            let (sequence, message, created_at) = row?;
+            Ok(TranscriptRecord {
+                run,
+                sequence: u64::try_from(sequence)
+                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                message: serde_json::from_str(&message)?,
+                committed_at: Some(crate::parse_timestamp(&created_at)?),
+            })
         })
-        .transpose()
+        .collect()
 }
 
+/// Appends one message at the next sequence and emits its transcript event. Callers validate.
+pub(crate) fn insert_transcript(
+    transaction: &Transaction<'_>,
+    context: &RunContext,
+    attempt: AttemptId,
+    message: Message,
+) -> Result<(), StoreError> {
+    let run = context.run;
+    let sequence: Option<i64> = transaction.query_row(
+        "SELECT MAX(sequence) FROM transcripts WHERE run_id=?1",
+        [run.to_string()],
+        |row| row.get(0),
+    )?;
+    let sequence = sequence
+        .map_or(Some(0), |sequence| sequence.checked_add(1))
+        .ok_or(StoreError::LimitExceeded)?;
+    let sequence_u64 = u64::try_from(sequence)
+        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+    transaction.execute(
+        "INSERT INTO transcripts(run_id,sequence,attempt_id,created_at,message_json)
+         VALUES(?1,?2,?3,?4,?5)",
+        params![
+            run.to_string(),
+            sequence,
+            attempt.to_string(),
+            crate::seat_view::timestamp_text(Timestamp::now()),
+            serde_json::to_string(&message)?,
+        ],
+    )?;
+    append_event(
+        transaction,
+        &context.scope,
+        AggregateId::Run(run),
+        next_aggregate_version(transaction, "run", &run.to_string())?,
+        CommandId::new(),
+        Actor::Seat(context.owner),
+        DomainEvent::TranscriptCommitted {
+            run,
+            message,
+            sequence: sequence_u64,
+        },
+    )?;
+    Ok(())
+}
 pub(crate) fn validate_transcript_attempt(
     transaction: &Transaction<'_>,
     run: RunId,

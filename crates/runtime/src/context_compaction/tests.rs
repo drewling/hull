@@ -16,6 +16,7 @@ use std::sync::Arc;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
+// Bespoke: counts input tokens from the request text or stalls inside the count.
 struct CountingProvider {
     started: Option<Arc<Notify>>,
 }

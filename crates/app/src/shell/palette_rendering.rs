@@ -1,15 +1,16 @@
 use super::palette_rows::{palette_results_rows, palette_search_header};
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use crate::theme::ActiveHullTheme as _;
 
 pub(super) fn app_shell_palette_overlay(
     palette: &PaletteState,
     notice: Option<&str>,
     window: &Window,
-    theme: &Theme,
     shell: gpui::WeakEntity<AppShell>,
     scroll_handle: &ScrollHandle,
-) -> impl IntoElement {
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
     command_palette_overlay(
         palette,
         notice,
@@ -17,13 +18,13 @@ pub(super) fn app_shell_palette_overlay(
             window.bounds().size.width / px(1.0),
             window.bounds().size.height / px(1.0),
         ),
-        theme,
         matches!(
             crate::theme::effective_appearance(window.appearance()),
             WindowAppearance::Dark | WindowAppearance::VibrantDark
         ),
         shell,
         scroll_handle,
+        cx,
     )
 }
 
@@ -31,11 +32,12 @@ fn command_palette_overlay(
     palette: &PaletteState,
     notice: Option<&str>,
     window_size: (f32, f32),
-    theme: &Theme,
     dark_appearance: bool,
     shell: gpui::WeakEntity<AppShell>,
     scroll_handle: &ScrollHandle,
-) -> impl IntoElement {
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     let (window_width, window_height) = window_size;
     let width = 560.0_f32.min((window_width - 32.0).max(0.0));
     let top = window_height * 0.18;
@@ -50,10 +52,10 @@ fn command_palette_overlay(
     };
     let rows = palette_results_rows(
         palette,
-        theme,
         &shell,
         max_height - notice_height,
         scroll_handle,
+        cx,
     );
     let mut palette_panel = div()
         .absolute()
@@ -68,12 +70,12 @@ fn command_palette_overlay(
         .border_1()
         .border_color(theme.border)
         .bg(theme.raised)
-        .child(palette_search_header(palette, theme))
+        .child(palette_search_header(palette, cx))
         .child(rows);
     if let Some(notice) = notice {
-        palette_panel = palette_panel.child(palette_notice(notice, theme));
+        palette_panel = palette_panel.child(palette_notice(notice, cx));
     }
-    palette_panel = palette_panel.child(palette_footer(palette, theme));
+    palette_panel = palette_panel.child(palette_footer(palette, cx));
     if dark_appearance {
         palette_panel = palette_panel.shadow_lg();
     }

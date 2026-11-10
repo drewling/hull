@@ -1,4 +1,7 @@
 use super::*;
+use crate::testing::{
+    RecordedRequest, ScriptedProvider, Turn, text_turn, tool_calls_turn, tool_turn, with_usage,
+};
 use futures_util::stream;
 use hull_core::{
     ContentHash, MessageId, ProjectRelativePath, ProviderCallId, Role, ToolOutcome, ToolSchema,
@@ -26,8 +29,6 @@ mod hooks_acceptance;
 mod messaging;
 #[path = "tests/project_file_tools.rs"]
 mod project_file_tools;
-#[path = "tests/provider_impls.rs"]
-mod provider_impls;
 #[path = "tests/routine_cancellation.rs"]
 mod routine_cancellation;
 #[path = "tests/tool_effects.rs"]
@@ -41,10 +42,10 @@ async fn failed_pending_route_keeps_the_current_route_available_for_next_generat
     let root = tempfile::tempdir().unwrap();
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
-    let provider = Arc::new(SeatModelRouteGateProvider {
-        started: started.clone(),
-        release: release.clone(),
-    });
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![vec![Ok(ProviderEvent::Completed)]])
+            .with_gate(started.clone(), release.clone()),
+    );
     let runtime = test_runtime_with(root.path(), provider);
     let project = ProjectId::new();
     let seat = SeatId::new();
@@ -173,94 +174,13 @@ async fn failed_pending_route_keeps_the_current_route_available_for_next_generat
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
-struct SeatModelRouteGateProvider {
-    started: Arc<Notify>,
-    release: Arc<Notify>,
-}
-
-impl Provider for SeatModelRouteGateProvider {
-    fn stream(
-        &self,
-        _request: ProviderRequest,
-        _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        let started = self.started.clone();
-        let release = self.release.clone();
-        Box::pin(async move {
-            started.notify_one();
-            let events = stream::once(async move {
-                release.notified().await;
-                Ok(ProviderEvent::Completed)
-            });
-            Ok(Box::pin(events) as ProviderStream)
-        })
-    }
-}
-
-struct ScriptedProvider {
-    calls: Option<Arc<AtomicUsize>>,
-}
-
-struct ConfigurableToolProvider {
-    calls: Arc<AtomicUsize>,
-    saw_tool_result: Arc<AtomicBool>,
-    tool_name: &'static str,
-    arguments: serde_json::Value,
-    fragment: String,
-}
-
+// Bespoke: builds each edit from the previous tool result and changes the file between turns.
 struct ProjectReadThenEditProvider {
     calls: Arc<AtomicUsize>,
     saw_read_result: Arc<AtomicBool>,
     change_file_before_edit: Option<std::path::PathBuf>,
     saw_changed_file_error: Arc<AtomicBool>,
     large_page_edit: bool,
-}
-
-struct PromptCaptureProvider {
-    requests: Arc<Mutex<Vec<Vec<Message>>>>,
-}
-
-struct StopContinuationProvider {
-    calls: Arc<AtomicUsize>,
-    saw_reason: Arc<AtomicBool>,
-}
-
-struct DuplicateNativeIdProvider {
-    calls: Arc<AtomicUsize>,
-}
-
-impl Provider for DuplicateNativeIdProvider {
-    fn stream(
-        &self,
-        _request: ProviderRequest,
-        _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
-        Box::pin(async {
-            let native_id = ProviderCallId::new("same-native-call").unwrap();
-            let events = (0..2)
-                .flat_map(|index| {
-                    let native_id = native_id.clone();
-                    [
-                        Ok(ProviderEvent::ToolCallStarted {
-                            index,
-                            provider_call_id: native_id.clone(),
-                            name: "echo".into(),
-                        }),
-                        Ok(ProviderEvent::ToolCallComplete {
-                            index,
-                            provider_call_id: native_id,
-                            name: "echo".into(),
-                            arguments: serde_json::json!({"text": "hello"}),
-                        }),
-                    ]
-                })
-                .chain([Ok(ProviderEvent::Completed)])
-                .collect::<Vec<Result<ProviderEvent, ProviderError>>>();
-            Ok(Box::pin(stream::iter(events)) as ProviderStream)
-        })
-    }
 }
 
 fn project_read_page_version(request: &ProviderRequest) -> Option<String> {
@@ -404,68 +324,6 @@ impl Provider for ProjectReadThenEditProvider {
     }
 }
 
-impl Provider for ConfigurableToolProvider {
-    fn stream(
-        &self,
-        request: ProviderRequest,
-        _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        let calls = self.calls.clone();
-        let saw_tool_result = self.saw_tool_result.clone();
-        let arguments = self.arguments.clone();
-        let fragment = self.fragment.clone();
-        Box::pin(async move {
-            let invocation = calls.fetch_add(1, Ordering::SeqCst);
-            if invocation > 0 {
-                saw_tool_result.store(
-                    request.messages().iter().any(|message| {
-                        message
-                            .content()
-                            .iter()
-                            .any(|block| matches!(block, ContentBlock::ToolResult(_)))
-                    }),
-                    Ordering::SeqCst,
-                );
-                return Ok(Box::pin(stream::iter(vec![
-                    Ok(ProviderEvent::TextDelta("done".into())),
-                    Ok(ProviderEvent::Completed),
-                ])) as ProviderStream);
-            }
-            let provider_call_id = ProviderCallId::new("file-call-1").unwrap();
-            let Some(name) = request
-                .tools()
-                .iter()
-                .find(|tool| tool.name == self.tool_name)
-                .map(|tool| tool.name.clone())
-            else {
-                return Err(ProviderError::Transient);
-            };
-            Ok(Box::pin(stream::iter(vec![
-                Ok(ProviderEvent::ToolCallStarted {
-                    index: 0,
-                    provider_call_id: provider_call_id.clone(),
-                    name: name.clone(),
-                }),
-                Ok(ProviderEvent::ToolCallArgumentsDelta { index: 0, fragment }),
-                Ok(ProviderEvent::ToolCallComplete {
-                    index: 0,
-                    provider_call_id,
-                    name,
-                    arguments,
-                }),
-                Ok(ProviderEvent::Usage(TokenUsage {
-                    input: 5,
-                    output: 2,
-                    cache_read: Some(0),
-                    cache_write: Some(0),
-                    cache_write_details: None,
-                })),
-                Ok(ProviderEvent::Completed),
-            ])) as ProviderStream)
-        })
-    }
-}
-
 struct EchoTool {
     schema: ToolSchema,
     calls: Arc<AtomicUsize>,
@@ -514,45 +372,38 @@ impl RuntimeTool for CancelledTool {
     }
 }
 
-struct FailingProvider;
-
-impl Provider for FailingProvider {
-    fn stream(
-        &self,
-        _request: ProviderRequest,
-        _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        Box::pin(async {
-            Ok(Box::pin(stream::iter(vec![Err(ProviderError::Transient)])) as ProviderStream)
-        })
-    }
+pub(crate) fn durable_answer() -> Turn {
+    with_usage(
+        vec![
+            Ok(ProviderEvent::TextDelta("durable answer".into())),
+            Ok(ProviderEvent::Completed),
+        ],
+        4,
+        2,
+    )
 }
 
-struct IncompleteProvider;
+/// A provider that proposes one tool call, then answers "done" once it sees the result.
+fn tool_then_done(name: &str, arguments: serde_json::Value) -> Arc<ScriptedProvider> {
+    Arc::new(ScriptedProvider::new(vec![
+        with_usage(tool_turn("file-call-1", name, arguments), 5, 2),
+        text_turn("done"),
+    ]))
+}
 
-impl Provider for IncompleteProvider {
-    fn stream(
-        &self,
-        _request: ProviderRequest,
-        _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        Box::pin(async {
-            Ok(Box::pin(stream::iter(vec![
-                Ok(ProviderEvent::Usage(TokenUsage {
-                    input: 7,
-                    output: 3,
-                    cache_read: Some(0),
-                    cache_write: Some(0),
-                    cache_write_details: None,
-                })),
-                Ok(ProviderEvent::Incomplete),
-            ])) as ProviderStream)
-        })
-    }
+fn has_tool_result(request: &RecordedRequest) -> bool {
+    request
+        .messages
+        .iter()
+        .flat_map(Message::content)
+        .any(|block| matches!(block, ContentBlock::ToolResult(_)))
 }
 
 pub(crate) fn test_runtime(root: &Path) -> Runtime {
-    test_runtime_with(root, Arc::new(ScriptedProvider { calls: None }))
+    test_runtime_with(
+        root,
+        Arc::new(ScriptedProvider::new(vec![durable_answer()])),
+    )
 }
 
 fn test_runtime_with(root: &Path, adapter: Arc<dyn Provider>) -> Runtime {
