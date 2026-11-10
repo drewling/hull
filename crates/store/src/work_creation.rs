@@ -17,7 +17,7 @@ pub struct CreateTaskWithInput {
     pub input: ArtifactRef,
 }
 
-fn persist_create_work(
+pub(super) fn persist_create_work(
     transaction: &rusqlite::Transaction<'_>,
     input: &CreateWorkInput,
 ) -> Result<CommitReceipt, StoreError> {
