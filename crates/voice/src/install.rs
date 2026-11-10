@@ -199,7 +199,7 @@ fn extract_archive(
     let archive_file = File::open(archive_path)?;
     let mut archive = Archive::new(BzDecoder::new(archive_file));
     let entries = archive.entries().map_err(|_| VoiceError::InvalidArchive)?;
-    let mut found = [false; MODEL_FILES.len()];
+    let mut found: Vec<&str> = Vec::with_capacity(MODEL_FILES.len());
 
     for entry in entries {
         if cancellation.is_cancelled() {
@@ -221,14 +221,14 @@ fn extract_archive(
         if components.next().is_some() {
             continue;
         }
-        let Some(index) = MODEL_FILES.iter().position(|expected| name == *expected) else {
+        let Some(&output_name) = MODEL_FILES.iter().find(|expected| name == **expected) else {
             continue;
         };
-        if !entry.header().entry_type().is_file() || found[index] {
+        if !entry.header().entry_type().is_file() || found.contains(&output_name) {
             return Err(VoiceError::InvalidArchive);
         }
 
-        let output_path: PathBuf = destination.join(MODEL_FILES[index]);
+        let output_path: PathBuf = destination.join(output_name);
         let mut output = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -239,9 +239,9 @@ fn extract_archive(
         }
         output.flush()?;
         output.sync_all()?;
-        found[index] = true;
+        found.push(output_name);
     }
-    if found.iter().all(|found| *found) {
+    if MODEL_FILES.iter().all(|expected| found.contains(expected)) {
         Ok(())
     } else {
         Err(VoiceError::InvalidArchive)
@@ -272,7 +272,8 @@ fn verify_archive_digest(
         if size > expected_size {
             return Err(VoiceError::ChecksumMismatch);
         }
-        hasher.update(&buffer[..count]);
+        let chunk = buffer.get(..count).ok_or(VoiceError::ChecksumMismatch)?;
+        hasher.update(chunk);
     }
     if size == expected_size && digest_hex(hasher.finalize()) == expected_digest {
         Ok(())
@@ -296,7 +297,8 @@ fn copy_cancellable(
         if count == 0 {
             return Ok(copied);
         }
-        writer.write_all(&buffer[..count])?;
+        let chunk = buffer.get(..count).ok_or(VoiceError::InvalidArchive)?;
+        writer.write_all(chunk)?;
         copied = copied
             .checked_add(u64::try_from(count).map_err(|_| VoiceError::InvalidArchive)?)
             .ok_or(VoiceError::InvalidArchive)?;
@@ -304,13 +306,11 @@ fn copy_cancellable(
 }
 
 fn digest_hex(digest: impl AsRef<[u8]>) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(digest.as_ref().len() * 2);
-    for byte in digest.as_ref() {
-        output.push(char::from(HEX[usize::from(byte >> 4)]));
-        output.push(char::from(HEX[usize::from(byte & 0x0f)]));
-    }
-    output
+    digest
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 #[cfg(test)]
