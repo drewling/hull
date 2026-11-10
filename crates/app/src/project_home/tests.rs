@@ -296,8 +296,6 @@ fn home_outcome(
         needs_you: Err(ProjectLoadError::Busy),
         folder_issue: None,
         folder_health_confirmed: false,
-        legacy_rootless_fallback_path: None,
-        legacy_rootless_fallback_verified: false,
         recovery_issue: None,
         observed_at: hull_core::Timestamp::now(),
     }

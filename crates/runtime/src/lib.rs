@@ -231,7 +231,6 @@ use tools::ToolBackend;
 
 const STORE_CONCURRENCY: usize = 4;
 const PROVISIONAL_CAPACITY: usize = 128;
-const LEGACY_SEAT_SYSTEM_PROMPT: &str = "Never do any of these without asking the user first: spend money, send anything client-facing, do irreversible harm outside the project, or send data to providers or sources the user did not configure.";
 const DEFAULT_SEAT_SYSTEM_PROMPT: &str = "Avoid irreversible harm outside the project and think twice before anything that cannot be undone.";
 
 fn is_route_fallback_error(error: &RuntimeError) -> bool {
@@ -879,12 +878,8 @@ impl Runtime {
         let project_root = roster.project.root;
         let user_root = user_root.map(Path::to_path_buf);
         tokio::task::spawn_blocking(move || {
-            let skills = SkillRegistry::discover(project_root.as_deref(), user_root.as_deref());
-            commands::CommandRegistry::discover(
-                project_root.as_deref(),
-                user_root.as_deref(),
-                &skills,
-            )
+            let skills = SkillRegistry::discover(Some(&project_root), user_root.as_deref());
+            commands::CommandRegistry::discover(Some(&project_root), user_root.as_deref(), &skills)
         })
         .await
         .map_err(RuntimeError::CommandDiscoveryWorkerFailedCause)

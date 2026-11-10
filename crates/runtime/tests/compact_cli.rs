@@ -106,7 +106,7 @@ async fn cli_compact_runs_the_normal_compaction_command() {
             command_id: CommandId::new(),
             project,
             name: "Compact CLI acceptance".into(),
-            root: Some(directory.path().to_path_buf()),
+            root: directory.path().to_path_buf(),
         })
         .await
         .unwrap();

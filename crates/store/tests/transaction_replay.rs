@@ -20,7 +20,12 @@ use super::open_store;
 fn create_project(store: &Store) -> ProjectId {
     let project = ProjectId::new();
     store
-        .create_project(CommandId::new(), project, "Replay project")
+        .create_project(
+            CommandId::new(),
+            project,
+            "Replay project",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     project
 }

@@ -135,7 +135,7 @@ async fn public_runtime_rejects_unscoped_or_unverified_work_artifacts_without_mu
             command_id: CommandId::new(),
             project,
             name: "Artifact safety project".into(),
-            root: Some(std::env::temp_dir()),
+            root: std::env::temp_dir(),
         })
         .await
         .unwrap();
@@ -203,7 +203,7 @@ async fn public_runtime_rejects_unscoped_or_unverified_work_artifacts_without_mu
             command_id: CommandId::new(),
             project: foreign_project,
             name: "Foreign evidence hint".into(),
-            root: Some(std::env::temp_dir()),
+            root: std::env::temp_dir(),
         })
         .await
         .unwrap();

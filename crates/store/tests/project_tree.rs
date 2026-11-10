@@ -64,7 +64,12 @@ fn create_tree(
     second_slice: SliceId,
 ) {
     store
-        .create_project(CommandId::new(), project, "Sidebar project")
+        .create_project(
+            CommandId::new(),
+            project,
+            "Sidebar project",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     store
         .create_seat(CommandId::new(), project, seat, "Builder", "implementer")

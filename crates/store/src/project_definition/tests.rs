@@ -104,7 +104,7 @@ fn portable_import_metadata_survives_store_reopen() {
             .expect("read portable metadata after reopen")
             .expect("portable metadata remains")
             .manifest_hash,
-        Some(input.manifest_hash)
+        input.manifest_hash
     );
 }
 
@@ -188,7 +188,12 @@ fn imported_ids_colliding_with_another_project_are_rejected_atomically() {
     let existing_project = ProjectId::new();
     let colliding_seat = SeatId::new();
     store
-        .create_project(CommandId::new(), existing_project, "Existing")
+        .create_project(
+            CommandId::new(),
+            existing_project,
+            "Existing",
+            std::path::Path::new("/project"),
+        )
         .expect("create unrelated project");
     store
         .create_seat(

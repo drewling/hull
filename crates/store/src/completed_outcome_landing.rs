@@ -192,7 +192,12 @@ mod tests {
         let item = QueueItemId::new();
         let scope = Scope::new(project, None, None).unwrap();
         store
-            .create_project(CommandId::new(), project, "Landing test")
+            .create_project(
+                CommandId::new(),
+                project,
+                "Landing test",
+                std::path::Path::new("/project"),
+            )
             .unwrap();
         store
             .create_seat(CommandId::new(), project, seat, "Worker", "worker")

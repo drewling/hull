@@ -335,7 +335,7 @@ async fn run_first_child(root: &Path, ids: Identity) {
             command_id: CommandId::new(),
             project: ids.project,
             name: "F5c interrupted Runtime acceptance".to_owned(),
-            root: Some(std::env::temp_dir()),
+            root: std::env::temp_dir(),
         })
         .await
         .unwrap();

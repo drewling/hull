@@ -12,7 +12,7 @@ async fn acquired_control_keeps_seat_awake_until_handback() {
             command_id: CommandId::new(),
             project,
             name: "control-lifecycle-fixture".into(),
-            root: Some(std::env::temp_dir()),
+            root: std::env::temp_dir(),
         })
         .await
         .unwrap();

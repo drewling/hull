@@ -108,7 +108,7 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            let project_row: Option<(String, Option<String>, Option<String>)> = transaction
+            let project_row: Option<(String, String, String)> = transaction
                 .query_row(
                     "SELECT name,created_at,root FROM projects WHERE id=?1",
                     [project.to_string()],
@@ -121,11 +121,8 @@ impl Store {
             let project_record = ProjectRecord {
                 id: project,
                 name,
-                root: root.map(PathBuf::from),
-                created_at: created_at
-                    .as_deref()
-                    .map(parse_timestamp)
-                    .transpose()?,
+                root: PathBuf::from(root),
+                created_at: parse_timestamp(&created_at)?,
             };
             let mut statement = transaction.prepare(
                 "SELECT id,name,role,created_at,pod_id FROM seats WHERE project_id=?1 ORDER BY created_at,id LIMIT ?2",

@@ -303,7 +303,12 @@ mod tests {
         let worker = SeatId::new();
         let lead_task = TaskId::new();
         store
-            .create_project(CommandId::new(), project, "Lead work")
+            .create_project(
+                CommandId::new(),
+                project,
+                "Lead work",
+                std::path::Path::new("/project"),
+            )
             .unwrap();
         store
             .ensure_project_lead(CommandId::new(), project, lead)
@@ -396,13 +401,23 @@ mod tests {
         let source_text = "Please ask the project lead to review release readiness.";
         let command_id = CommandId::new();
         store
-            .create_project(CommandId::new(), project, "Atlas Project")
+            .create_project(
+                CommandId::new(),
+                project,
+                "Atlas Project",
+                std::path::Path::new("/project"),
+            )
             .unwrap();
         store
             .ensure_project_lead(CommandId::new(), project, lead)
             .unwrap();
         store
-            .create_project(CommandId::new(), other_project, "Other Project")
+            .create_project(
+                CommandId::new(),
+                other_project,
+                "Other Project",
+                std::path::Path::new("/project"),
+            )
             .unwrap();
         store
             .ensure_project_lead(CommandId::new(), other_project, other_lead)

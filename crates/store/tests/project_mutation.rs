@@ -11,7 +11,12 @@ use tempfile::TempDir;
 
 fn create_project_and_run(store: &Store, owner: SeatId, project: ProjectId) -> RunContext {
     store
-        .create_project(CommandId::new(), project, "Mutation snapshots")
+        .create_project(
+            CommandId::new(),
+            project,
+            "Mutation snapshots",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     store
         .create_seat(CommandId::new(), project, owner, "Builder", "builder")

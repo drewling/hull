@@ -332,7 +332,7 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
             command_id: CommandId::new(),
             project,
             name: "App tool flow".into(),
-            root: Some(project_root.clone()),
+            root: project_root.clone(),
         })
         .await
         .unwrap();
@@ -555,7 +555,7 @@ async fn different_seats_start_while_a_long_shell_tool_is_running() {
             command_id: CommandId::new(),
             project,
             name: "Parallel seat test".into(),
-            root: Some(project_root.clone()),
+            root: project_root.clone(),
         })
         .await
         .unwrap();
@@ -688,7 +688,7 @@ fn app_runtime_host_records_prompt_hook_veto_without_dispatching_provider_reques
     let project = ProjectId::new();
     let store = Store::open(data_dir.join("hull.sqlite")).unwrap();
     store
-        .create_project_with_root(CommandId::new(), project, "App hook proof", &project_root)
+        .create_project(CommandId::new(), project, "App hook proof", &project_root)
         .unwrap();
     drop(store);
     fs::write(data_dir.join("project-id"), project.as_uuid().to_string()).unwrap();

@@ -77,8 +77,7 @@ pub enum PortableDefinitionEntity {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct PortableProjectDefinitionSources {
     pub source_hash: ContentHash,
-    /// `None` only for portable definitions imported before manifest hashes were persisted.
-    pub manifest_hash: Option<ContentHash>,
+    pub manifest_hash: ContentHash,
     pub references: Vec<PortableSourceReference>,
 }
 
@@ -144,7 +143,7 @@ impl Store {
         project: ProjectId,
     ) -> Result<Option<PortableProjectDefinitionSources>, StoreError> {
         self.with_connection(|connection| {
-            let hashes: Option<(String, Option<String>)> = connection
+            let hashes: Option<(String, String)> = connection
                 .query_row(
                     "SELECT source_hash,manifest_hash FROM portable_project_definitions WHERE project_id=?1",
                     [project.to_string()],
@@ -181,9 +180,7 @@ impl Store {
             Ok(Some(PortableProjectDefinitionSources {
                 source_hash: ContentHash::new(source_hash)
                     .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-                manifest_hash: manifest_hash
-                    .map(ContentHash::new)
-                    .transpose()
+                manifest_hash: ContentHash::new(manifest_hash)
                     .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                 references,
             }))
@@ -295,7 +292,7 @@ fn project_matches(
     normalized_name: &str,
     root: &str,
 ) -> Result<bool, StoreError> {
-    let project: Option<(String, Option<String>, String, Option<String>)> = transaction
+    let project: Option<(String, String, String, Option<String>)> = transaction
         .query_row(
             "SELECT name,root,lead_state,lead_seat_id FROM projects WHERE id=?1",
             [input.project.to_string()],
@@ -306,24 +303,23 @@ fn project_matches(
         return Ok(false);
     };
     if name != normalized_name
-        || local_root.as_deref() != Some(root)
+        || local_root != root
         || lead_state != "designated"
         || lead_id.as_deref() != Some(input.project_lead_seat_id.to_string().as_str())
     {
         return Ok(false);
     }
-    let stored_hash: Option<(String, Option<String>)> = transaction
+    let stored_hash: Option<(String, String)> = transaction
         .query_row(
             "SELECT source_hash,manifest_hash FROM portable_project_definitions WHERE project_id=?1",
             [input.project.to_string()],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
         )
         .optional()?;
     if stored_hash.as_ref().map(|(hash, _)| hash.as_str()) != Some(input.source_hash.as_str())
         || stored_hash
             .as_ref()
-            .and_then(|(_, hash)| hash.as_deref())
-            .is_some_and(|hash| hash != input.manifest_hash.as_str())
+            .is_some_and(|(_, hash)| hash != input.manifest_hash.as_str())
     {
         return Ok(false);
     }
@@ -530,7 +526,7 @@ fn insert_project(
         Actor::User,
         DomainEvent::ProjectCreated {
             name: name.to_owned(),
-            root: Some(input.root.clone()),
+            root: input.root.clone(),
         },
     )
 }

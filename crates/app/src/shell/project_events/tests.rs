@@ -48,7 +48,7 @@ fn open_test_project(
             command_id: CommandId::new(),
             project,
             name: name.to_owned(),
-            root: Some(root.to_path_buf()),
+            root: root.to_path_buf(),
         }))
         .expect("project is created in the Runtime");
     let cursor = executor
@@ -543,6 +543,7 @@ fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
                 CommandId::new(),
                 ProjectId::new(),
                 &format!("Filler {index:03}"),
+                std::path::Path::new("/project"),
             )
             .expect("filler project is persisted");
     }

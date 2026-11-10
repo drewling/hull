@@ -28,7 +28,7 @@ async fn project_context_registration_and_startup_preserve_file_errors() {
             command_id: CommandId::new(),
             project,
             name: "Project context registration".into(),
-            root: Some(project_root.clone()),
+            root: project_root.clone(),
         })
         .await
         .unwrap();
@@ -128,7 +128,7 @@ async fn concurrent_project_context_registration_starts_one_mcp_child() {
             command_id: CommandId::new(),
             project,
             name: "Concurrent MCP registration".into(),
-            root: Some(project_root),
+            root: project_root,
         })
         .await
         .unwrap();
@@ -251,56 +251,6 @@ async fn host_runtime_preserves_invalid_route_config_and_releases_store_lock() {
 }
 
 #[tokio::test]
-async fn host_runtime_uses_fallback_root_when_project_has_no_root() {
-    let directory = tempfile::tempdir().unwrap();
-    let data_dir = directory.path().join("data");
-    let project_root = directory.path().join("project");
-    fs::create_dir_all(&data_dir).unwrap();
-    fs::create_dir_all(&project_root).unwrap();
-    let project = ProjectId::new();
-    let runtime = crate::Runtime::new(
-        hull_store::Store::open(data_dir.join("hull.sqlite")).unwrap(),
-        data_dir.join("artifacts"),
-        Vec::new(),
-        Vec::new(),
-    )
-    .unwrap();
-    runtime
-        .submit(crate::RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
-            project,
-            name: "Fallback root startup".into(),
-            root: None,
-        })
-        .await
-        .unwrap();
-    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
-
-    let opened = super::open_host_runtime(&data_dir, project, &project_root)
-        .await
-        .unwrap();
-    let configured_root = opened
-        .runtime
-        .inner
-        .hook_config_paths
-        .as_ref()
-        .map(|paths| paths.project_root.as_path());
-
-    assert_eq!(
-        configured_root
-            .map(std::fs::canonicalize)
-            .transpose()
-            .unwrap(),
-        Some(std::fs::canonicalize(&project_root).unwrap())
-    );
-    opened
-        .runtime
-        .shutdown(crate::ShutdownMode::Drain)
-        .await
-        .unwrap();
-}
-
-#[tokio::test]
 async fn project_host_context_includes_web_tools_in_provider_catalog() {
     let directory = tempfile::tempdir().unwrap();
     let data_dir = directory.path().join("data");
@@ -320,7 +270,7 @@ async fn project_host_context_includes_web_tools_in_provider_catalog() {
             command_id: CommandId::new(),
             project,
             name: "Web tool catalog".into(),
-            root: Some(project_root),
+            root: project_root,
         })
         .await
         .unwrap();

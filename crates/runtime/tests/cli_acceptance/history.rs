@@ -44,7 +44,7 @@ async fn successive_queue_less_cli_sends_include_prior_chat_turns() {
             command_id: CommandId::new(),
             project,
             name: "History test".into(),
-            root: None,
+            root: std::env::temp_dir(),
         })
         .await
         .unwrap();

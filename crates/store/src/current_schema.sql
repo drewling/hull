@@ -84,7 +84,7 @@ CREATE TABLE portable_project_definitions(
     project_id TEXT PRIMARY KEY REFERENCES projects(id),
     source_hash TEXT NOT NULL,
     manifest_version INTEGER NOT NULL CHECK(manifest_version=1),
-    manifest_hash TEXT
+    manifest_hash TEXT NOT NULL
 );
 CREATE TABLE project_mutation_rounds(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -112,8 +112,8 @@ CREATE TABLE project_mutation_snapshots(
 CREATE TABLE projects(
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
-    created_at TEXT,
-    root TEXT,
+    created_at TEXT NOT NULL,
+    root TEXT NOT NULL,
     sort_order INTEGER NOT NULL DEFAULT 0 CHECK(sort_order >= 0),
     archived_at TEXT,
     lead_state TEXT NOT NULL DEFAULT 'uninitialized' CHECK(lead_state IN ('uninitialized','designated','revoked')),

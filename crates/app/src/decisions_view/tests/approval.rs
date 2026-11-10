@@ -40,7 +40,7 @@ fn focused_row_enter_shows_approval_confirmation_before_submission(
             command_id: CommandId::new(),
             project,
             name: "Inbox approval test".into(),
-            root: Some(root.path().to_owned()),
+            root: root.path().to_owned(),
         }))
         .expect("test project");
     let data = RuntimeProjectData::for_test(
@@ -267,7 +267,7 @@ fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
             command_id: CommandId::new(),
             project,
             name: "Inbox choice test".into(),
-            root: Some(root.path().to_owned()),
+            root: root.path().to_owned(),
         }))
         .expect("test project");
     let data = RuntimeProjectData::for_test(

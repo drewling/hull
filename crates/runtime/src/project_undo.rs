@@ -1,7 +1,6 @@
 use crate::{Runtime, RuntimeError};
 use hull_core::{ProjectId, ProjectRelativePath, RunId, SeatId};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
 
 /// A project path that was not restored because it no longer matches the saved after-image.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -37,12 +36,11 @@ impl Runtime {
         &self,
         project: ProjectId,
         seat: SeatId,
-        fallback_root: PathBuf,
     ) -> Result<ProjectUndoResult, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let _admission = self.project_write_admission_gate(project).await;
         let roster = self.project_roster(project, 1).await?;
-        let root = roster.project.root.unwrap_or(fallback_root);
+        let root = roster.project.root;
         let rounds = self
             .store_call(move |store| store.project_mutation_rounds_for_undo(project, seat))
             .await?;

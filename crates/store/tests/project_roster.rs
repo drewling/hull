@@ -18,7 +18,12 @@ fn project_and_seat_roster_persists_events_after_reopen() {
 
     let store = Store::open(&database).unwrap();
     store
-        .create_project(create_project, project, "Hull")
+        .create_project(
+            create_project,
+            project,
+            "Hull",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     store
         .create_seat(create_seat, project, seat, "Builder", "implementer")
@@ -26,7 +31,6 @@ fn project_and_seat_roster_persists_events_after_reopen() {
     let initial = store.project_roster(project, 10).unwrap();
     assert_eq!(initial.project.id, project);
     assert_eq!(initial.project.name, "Hull");
-    assert!(initial.project.created_at.is_some());
     assert_eq!(initial.seats.len(), 1);
     assert_eq!(initial.seats[0].id, seat);
     assert_eq!(initial.seats[0].project, project);
@@ -76,7 +80,12 @@ fn roster_rejects_invalid_role_and_missing_project_without_events() {
     let store = open_store(&directory);
     let project = ProjectId::new();
     store
-        .create_project(CommandId::new(), project, "Hull")
+        .create_project(
+            CommandId::new(),
+            project,
+            "Hull",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
 
     let seat = SeatId::new();
@@ -120,7 +129,12 @@ fn roster_rejects_invalid_role_and_missing_project_without_events() {
     ));
     let other_project = ProjectId::new();
     store
-        .create_project(CommandId::new(), other_project, "Other")
+        .create_project(
+            CommandId::new(),
+            other_project,
+            "Other",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     assert!(matches!(
         store.create_seat(
@@ -159,7 +173,12 @@ fn roster_read_is_bounded_and_has_deterministic_order() {
     let store = open_store(&directory);
     let project = ProjectId::new();
     store
-        .create_project(CommandId::new(), project, "Hull")
+        .create_project(
+            CommandId::new(),
+            project,
+            "Hull",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     for index in 0..3 {
         store
@@ -194,7 +213,12 @@ fn roster_pages_finish_the_initial_roster_without_repeating_later_seats() {
     let store = open_store(&directory);
     let project = ProjectId::new();
     store
-        .create_project(CommandId::new(), project, "Hull")
+        .create_project(
+            CommandId::new(),
+            project,
+            "Hull",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     for index in 0..501 {
         store
@@ -280,13 +304,18 @@ fn project_list_persists_roots_and_mutations() {
     let third = ProjectId::new();
     let store = Store::open(&database).unwrap();
     store
-        .create_project_with_root(CommandId::new(), first, "First", &root_a)
+        .create_project(CommandId::new(), first, "First", &root_a)
         .unwrap();
     store
-        .create_project_with_root(CommandId::new(), second, "Second", &root_b)
+        .create_project(CommandId::new(), second, "Second", &root_b)
         .unwrap();
     store
-        .create_project(CommandId::new(), third, "Legacy")
+        .create_project(
+            CommandId::new(),
+            third,
+            "Third",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
 
     store
@@ -305,7 +334,7 @@ fn project_list_persists_roots_and_mutations() {
     assert_eq!(page.projects[0].id, third);
     assert_eq!(page.projects[1].id, first);
     assert_eq!(page.projects[1].name, "Renamed");
-    assert_eq!(page.projects[1].root.as_deref(), Some(root_a.as_path()));
+    assert_eq!(page.projects[1].root, root_a);
     assert_eq!(page.next_offset, Some(2));
     let tail = store.list_projects(2, 2).unwrap();
     assert_eq!(tail.projects.len(), 1);
@@ -316,10 +345,6 @@ fn project_list_persists_roots_and_mutations() {
 
     let reopened = Store::open(&database).unwrap();
     let persisted = reopened.list_projects(0, 10).unwrap();
-    assert_eq!(
-        persisted.projects[1].root.as_deref(),
-        Some(root_a.as_path())
-    );
+    assert_eq!(persisted.projects[1].root, root_a);
     assert_eq!(persisted.projects[0].id, third);
-    assert_eq!(persisted.projects[0].root, None);
 }

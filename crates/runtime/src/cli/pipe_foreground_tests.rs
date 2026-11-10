@@ -116,7 +116,7 @@ async fn foreground_fixture(directory: &Path) -> ForegroundFixture {
             command_id: CommandId::new(),
             project,
             name: "Foreground routine wake test".into(),
-            root: Some(directory.to_path_buf()),
+            root: directory.to_path_buf(),
         })
         .await
         .expect("create project");
@@ -403,7 +403,7 @@ async fn create_abandoned_foreground(directory: &Path) -> AbandonedForeground {
             command_id: CommandId::new(),
             project,
             name: "Foreground recovery fixture".into(),
-            root: Some(directory.to_path_buf()),
+            root: directory.to_path_buf(),
         })
         .await
         .expect("create project");

@@ -8,7 +8,12 @@ fn empty_project_start_provisions_one_native_seat() {
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
     let project = ProjectId::new();
     store
-        .create_project(CommandId::new(), project, "First project")
+        .create_project(
+            CommandId::new(),
+            project,
+            "First project",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     let candidate = SeatId::new();
     let seat = store
@@ -37,7 +42,12 @@ fn a_second_auto_start_reuses_the_newly_created_idle_seat() {
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
     let project = ProjectId::new();
     store
-        .create_project(CommandId::new(), project, "First project")
+        .create_project(
+            CommandId::new(),
+            project,
+            "First project",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     let first = store
         .ensure_native_seat_for_start(EnsureNativeSeatInput {
@@ -69,7 +79,12 @@ fn native_seat_start_returns_the_explicitly_selected_seat() {
     let project = ProjectId::new();
     let seat = SeatId::new();
     store
-        .create_project(CommandId::new(), project, "Ordinary seat")
+        .create_project(
+            CommandId::new(),
+            project,
+            "Ordinary seat",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     store
         .create_seat(CommandId::new(), project, seat, "Builder", "assistant")

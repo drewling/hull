@@ -414,7 +414,7 @@ async fn host_delegation_returns_lead_reply_despite_unrelated_missing_input() {
     let lead = hull_core::SeatId::new();
     let store = hull_store::Store::open(directory.path().join("store.sqlite")).unwrap();
     store
-        .create_project(CommandId::new(), project, "Atlas Project")
+        .create_project(CommandId::new(), project, "Atlas Project", directory.path())
         .unwrap();
     store
         .ensure_project_lead(CommandId::new(), project, lead)
@@ -513,7 +513,12 @@ async fn host_clarification_settles_turn_without_creating_delegated_work() {
     let lead = hull_core::SeatId::new();
     let store = hull_store::Store::open(directory.path().join("store.sqlite")).unwrap();
     store
-        .create_project(CommandId::new(), project, "Atlas Project")
+        .create_project(
+            CommandId::new(),
+            project,
+            "Atlas Project",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     store
         .ensure_project_lead(CommandId::new(), project, lead)
@@ -553,10 +558,20 @@ async fn host_tool_call_without_project_argument_is_ambiguous_when_multiple_proj
     let lead = hull_core::SeatId::new();
     let store = hull_store::Store::open(directory.path().join("store.sqlite")).unwrap();
     store
-        .create_project(CommandId::new(), project, "Atlas Project")
+        .create_project(
+            CommandId::new(),
+            project,
+            "Atlas Project",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     store
-        .create_project(CommandId::new(), hull_core::ProjectId::new(), "Borealis")
+        .create_project(
+            CommandId::new(),
+            hull_core::ProjectId::new(),
+            "Borealis",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     store
         .ensure_project_lead(CommandId::new(), project, lead)

@@ -186,7 +186,12 @@ fn assert_generation_retry_snapshot_selection(fixture: &RecoveryFixture) {
     let foreign_project = ProjectId::new();
     fixture
         .store
-        .create_project(CommandId::new(), foreign_project, "another project")
+        .create_project(
+            CommandId::new(),
+            foreign_project,
+            "another project",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     let retry_snapshot = fixture
         .store
@@ -208,7 +213,12 @@ fn recovery_fixture() -> RecoveryFixture {
     let seat = SeatId::new();
     let task = TaskId::new();
     store
-        .create_project(CommandId::new(), project, "paged recovery")
+        .create_project(
+            CommandId::new(),
+            project,
+            "paged recovery",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     store
         .create_seat(CommandId::new(), project, seat, "Worker", "worker")

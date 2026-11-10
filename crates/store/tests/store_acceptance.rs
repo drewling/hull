@@ -48,17 +48,32 @@ fn project_list_snapshot_reflects_cross_project_updates() {
     let first = ProjectId::new();
     let second = ProjectId::new();
     store
-        .create_project(CommandId::new(), first, "First")
+        .create_project(
+            CommandId::new(),
+            first,
+            "First",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     store
-        .create_project(CommandId::new(), second, "Second")
+        .create_project(
+            CommandId::new(),
+            second,
+            "Second",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     let baseline = store.project_list_snapshot(0, 10).unwrap();
     assert_eq!(baseline.page.projects.len(), 2);
 
     let third = ProjectId::new();
     store
-        .create_project(CommandId::new(), third, "Third")
+        .create_project(
+            CommandId::new(),
+            third,
+            "Third",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     store
         .create_seat(
@@ -87,7 +102,12 @@ fn project_list_snapshot_reflects_cross_project_updates() {
     assert!(changes.has_more);
     let fourth = ProjectId::new();
     store
-        .create_project(CommandId::new(), fourth, "Beyond captured horizon")
+        .create_project(
+            CommandId::new(),
+            fourth,
+            "Beyond captured horizon",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     let second_page = store
         .project_list_changes_through(changes.next_cursor, changes.high_water, 2)

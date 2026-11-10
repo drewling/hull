@@ -352,7 +352,12 @@ mod tests {
         let store = Store::open(directory.path().join("store.sqlite")).expect("open Store");
         let project = ProjectId::new();
         store
-            .create_project(CommandId::new(), project, "Project")
+            .create_project(
+                CommandId::new(),
+                project,
+                "Project",
+                std::path::Path::new("/project"),
+            )
             .expect("create project");
         let worker = SeatId::new();
         store

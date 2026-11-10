@@ -211,7 +211,6 @@ impl RuntimeProjectData {
         host.project_contexts = Arc::new(ProjectRuntimeContexts::new(
             data_dir,
             Some(project),
-            None,
             runtime,
             route_settings,
         ));

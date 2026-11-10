@@ -211,7 +211,7 @@ async fn host_consumer_pages_and_executes_lead_delegations() {
             command_id: CommandId::new(),
             project,
             name: "Lead wake acceptance".into(),
-            root: Some(project_root.clone()),
+            root: project_root.clone(),
         })
         .await
         .unwrap();
@@ -472,7 +472,7 @@ async fn restarted_host_discovers_and_delivers_secondary_project_wakes() {
             command_id: CommandId::new(),
             project: startup_project,
             name: "Startup project".into(),
-            root: Some(startup_root.clone()),
+            root: startup_root.clone(),
         })
         .await
         .unwrap();
@@ -481,7 +481,7 @@ async fn restarted_host_discovers_and_delivers_secondary_project_wakes() {
             command_id: CommandId::new(),
             project: secondary_project,
             name: "Secondary project".into(),
-            root: Some(secondary_root.clone()),
+            root: secondary_root.clone(),
         })
         .await
         .unwrap();
@@ -522,7 +522,6 @@ async fn restarted_host_discovers_and_delivers_secondary_project_wakes() {
     let contexts = Arc::new(ProjectRuntimeContexts::new(
         data_dir.clone(),
         Some(startup_project),
-        None,
         startup_runtime.clone(),
         route_settings.clone(),
     ));
@@ -672,7 +671,6 @@ async fn restarted_host_discovers_and_delivers_secondary_project_wakes() {
     let contexts = Arc::new(ProjectRuntimeContexts::new(
         data_dir.clone(),
         Some(startup_project),
-        None,
         restarted_runtime.clone(),
         route_settings.clone(),
     ));

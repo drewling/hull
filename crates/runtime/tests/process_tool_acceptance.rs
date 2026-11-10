@@ -242,7 +242,7 @@ async fn harness(
             command_id: CommandId::new(),
             project,
             name: "process acceptance project".into(),
-            root: Some(std::env::temp_dir()),
+            root: std::env::temp_dir(),
         })
         .await
         .unwrap();

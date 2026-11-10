@@ -350,7 +350,7 @@ mod tests {
                 command_id: CommandId::new(),
                 project,
                 name: "Active work".to_owned(),
-                root: None,
+                root: std::env::temp_dir(),
             })
             .await
             .unwrap();
@@ -423,7 +423,12 @@ mod tests {
         let project = ProjectId::new();
         let store = Store::open(root.path().join("store.sqlite")).unwrap();
         store
-            .create_project(CommandId::new(), project, "Active work")
+            .create_project(
+                CommandId::new(),
+                project,
+                "Active work",
+                std::path::Path::new("/project"),
+            )
             .unwrap();
         let owner = SeatId::new();
         for index in 0..=ACTIVE_WORK_SEAT_LIMIT {

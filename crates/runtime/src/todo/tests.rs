@@ -397,7 +397,7 @@ async fn create_todo_work(runtime: &Runtime, project: ProjectId, seat: SeatId, t
             command_id: CommandId::new(),
             project,
             name: "Todo test".into(),
-            root: Some(std::env::temp_dir()),
+            root: std::env::temp_dir(),
         })
         .await
         .unwrap();

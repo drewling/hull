@@ -23,7 +23,7 @@ fn send_test_fixture(
             command_id: CommandId::new(),
             project,
             name: "Seat view test project".into(),
-            root: Some(root.to_owned()),
+            root: root.to_owned(),
         }))
         .unwrap();
     executor
@@ -437,7 +437,7 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
             command_id: CommandId::new(),
             project,
             name: "Seat stop test".into(),
-            root: Some(directory.path().to_owned()),
+            root: directory.path().to_owned(),
         }))
         .unwrap();
     tokio_runtime

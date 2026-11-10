@@ -11,7 +11,12 @@ fn wake_delivery_state_survives_store_reopen() {
     {
         let store = Store::open(&database).unwrap();
         store
-            .create_project(CommandId::new(), project, "Project")
+            .create_project(
+                CommandId::new(),
+                project,
+                "Project",
+                std::path::Path::new("/project"),
+            )
             .unwrap();
         store
             .create_task(CommandId::new(), project, task, "Task", source, owner)

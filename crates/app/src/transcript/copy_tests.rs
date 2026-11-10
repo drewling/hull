@@ -28,7 +28,7 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
             command_id: CommandId::new(),
             project,
             name: "Copy test".into(),
-            root: None,
+            root: std::env::temp_dir(),
         }))
         .unwrap();
     executor
