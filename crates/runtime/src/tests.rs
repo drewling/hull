@@ -151,7 +151,11 @@ async fn failed_pending_route_keeps_the_current_route_available_for_next_generat
     tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
         .await
         .expect("the next generation should start on the current route");
-    let admitted = runtime.run_record(project, run).await.unwrap().unwrap();
+    let admitted = runtime
+        .run_record(Some(project), run)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(admitted.route_id, current_route.as_str());
     release.notify_one();
     next_generation.await.unwrap().unwrap();

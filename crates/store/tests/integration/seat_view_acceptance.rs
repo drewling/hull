@@ -277,7 +277,9 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
             .unwrap();
     }
 
-    let first = store.transcript_page(project, run, None, 1, 4096).unwrap();
+    let first = store
+        .transcript_page(Some(project), run, None, 1, 4096)
+        .unwrap();
     assert_eq!(first.high_water_sequence, Some(1));
     assert!(first.records[0].committed_at.is_some());
     assert_eq!(
@@ -297,7 +299,7 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
 
     let reopened = Store::open(&database).unwrap();
     let second = reopened
-        .transcript_page(project, run, Some(cursor), 1, 4096)
+        .transcript_page(Some(project), run, Some(cursor), 1, 4096)
         .unwrap();
     assert_eq!(second.snapshot_cursor, first.snapshot_cursor);
     assert_eq!(second.high_water_sequence, Some(1));
@@ -311,11 +313,11 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
     );
     assert!(second.next_cursor.is_none());
     assert!(matches!(
-        reopened.transcript_page(other_project, run, Some(cursor), 1, 4096),
+        reopened.transcript_page(Some(other_project), run, Some(cursor), 1, 4096),
         Err(StoreError::InvalidTranscriptCursor)
     ));
     let rewind_cursor = TranscriptCursor::new(
-        project,
+        Some(project),
         run,
         None,
         first
@@ -324,11 +326,11 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
         first.snapshot_cursor,
     );
     assert!(matches!(
-        reopened.transcript_page(project, run, Some(rewind_cursor), 1, 4096),
+        reopened.transcript_page(Some(project), run, Some(rewind_cursor), 1, 4096),
         Err(StoreError::InvalidTranscriptCursor)
     ));
     assert!(matches!(
-        reopened.transcript_page(project, run, None, 1, 1),
+        reopened.transcript_page(Some(project), run, None, 1, 1),
         Err(StoreError::LimitExceeded)
     ));
 }

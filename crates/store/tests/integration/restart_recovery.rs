@@ -76,7 +76,7 @@ fn restart_mid_tool_appends_interrupted_result_and_never_reruns_tool() {
     drop(store);
 
     let store = Store::open(&database).unwrap();
-    let record = store.run_record(project, run).unwrap().unwrap();
+    let record = store.run_record(Some(project), run).unwrap().unwrap();
     assert_eq!(record.state, RunState::Interrupted);
     assert_eq!(record.attempt, attempt);
     let transcript = store.transcripts_for_run(run).unwrap();

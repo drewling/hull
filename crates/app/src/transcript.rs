@@ -354,7 +354,7 @@ fn run_metadata_with_authored_message(
 ) -> SeatTranscriptRun {
     SeatTranscriptRun {
         run,
-        task,
+        task: Some(task),
         user_messages: authored_message
             .filter(|message| message.role() == Role::User)
             .into_iter()

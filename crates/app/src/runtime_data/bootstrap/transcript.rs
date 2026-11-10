@@ -16,7 +16,7 @@ impl RuntimeProjectData {
             return Err(ProjectLoadError::ExecutorStopped);
         };
         let runtime = self.runtime.clone();
-        let project = self.project;
+        let project = (seat != SeatId::HULL_LEAD).then_some(self.project);
         self.executor
             .spawn(async move {
                 let _guard = guard;
@@ -27,13 +27,15 @@ impl RuntimeProjectData {
             .map_err(ProjectLoadError::from)
     }
 
-    /// Load one bounded page of verified transcript content for this project's run.
+    /// Load one bounded page of verified transcript content for this seat's run.
     pub(crate) async fn load_transcript_content_page(
         &self,
+        seat: SeatId,
         run: RunId,
         after: Option<TranscriptCursor>,
     ) -> Result<TranscriptContentPage, ProjectLoadError> {
-        if after.is_some_and(|cursor| cursor.project() != self.project || cursor.run() != run) {
+        let project = (seat != SeatId::HULL_LEAD).then_some(self.project);
+        if after.is_some_and(|cursor| cursor.project() != project || cursor.run() != run) {
             return Err(ProjectLoadError::from(RuntimeError::InvalidProjectCommand));
         }
         let guard = match self.tracker.begin() {
@@ -42,7 +44,6 @@ impl RuntimeProjectData {
             ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped),
         };
         let runtime = self.runtime.clone();
-        let project = self.project;
         self.executor
             .spawn(async move {
                 let _guard = guard;

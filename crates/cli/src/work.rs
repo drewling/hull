@@ -290,7 +290,7 @@ async fn start_created_work(
                 "Could not confirm whether work {task} started (run {run}). Check `hull work status {task}` before trying again: {error}"
             ))
         })?;
-    let run_record = runtime.run_record(project, run).await?;
+    let run_record = runtime.run_record(Some(project), run).await?;
     let Some(run_record) = run_record else {
         return Ok((run, "unknown", "queued"));
     };

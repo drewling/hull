@@ -233,7 +233,7 @@ fn blocker_gates_run_admission() {
         admission_events
     );
     assert!(matches!(
-        store.transcript_page(project, run, None, 1, 1024),
+        store.transcript_page(Some(project), run, None, 1, 1024),
         Err(StoreError::RunNotFound)
     ));
 

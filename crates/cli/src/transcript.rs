@@ -26,7 +26,7 @@ pub(super) async fn transcript(
     };
     let run = match active_run {
         Some(run) => Some(run),
-        None => runtime.latest_run_for_seat(project, seat_id).await?,
+        None => runtime.latest_run_for_seat(Some(project), seat_id).await?,
     };
     let Some(run) = run else {
         if initial_cursor.is_some() {
@@ -53,7 +53,7 @@ pub(super) async fn transcript(
         |cursor| async move {
             runtime
                 .transcript_content_page(
-                    project,
+                    Some(project),
                     run,
                     cursor,
                     TRANSCRIPT_PAGE_LIMIT,
@@ -117,7 +117,7 @@ fn transcript_start_sequence(
     let Some(cursor) = cursor else {
         return Ok(None);
     };
-    if cursor.project() != project {
+    if cursor.project() != Some(project) {
         return Err(CliError(
             "transcript cursor belongs to another project".into(),
         ));
@@ -250,7 +250,7 @@ pub(super) async fn pipe_assistant_transcript(
         |cursor| async move {
             runtime
                 .transcript_content_page(
-                    project,
+                    Some(project),
                     run,
                     cursor,
                     TRANSCRIPT_PAGE_LIMIT,
@@ -342,14 +342,14 @@ mod tests {
                     );
                     let sequence = index + 1;
                     Ok(hull_runtime::TranscriptContentPage {
-                        project,
+                        project: Some(project),
                         run,
                         snapshot_cursor,
                         high_water_sequence: Some(high_water),
                         blocks: vec![transcript_block(sequence)],
                         next_cursor: (sequence < high_water).then(|| {
                             TranscriptCursor::new(
-                                project,
+                                Some(project),
                                 run,
                                 Some(sequence),
                                 high_water,
@@ -395,13 +395,13 @@ mod tests {
                         return std::future::pending().await;
                     }
                     Ok(hull_runtime::TranscriptContentPage {
-                        project,
+                        project: Some(project),
                         run,
                         snapshot_cursor,
                         high_water_sequence: Some(2),
                         blocks: vec![transcript_block(1)],
                         next_cursor: Some(TranscriptCursor::new(
-                            project,
+                            Some(project),
                             run,
                             Some(1),
                             2,
@@ -428,7 +428,7 @@ mod tests {
         assert_eq!(
             scan.next_cursor,
             Some(TranscriptCursor::new(
-                project,
+                Some(project),
                 run,
                 Some(1),
                 2,

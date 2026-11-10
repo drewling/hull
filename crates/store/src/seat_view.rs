@@ -20,7 +20,7 @@ mod start;
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SeatTranscriptRunSource {
     pub run: RunId,
-    pub task: TaskId,
+    pub task: Option<TaskId>,
     pub input: Option<ArtifactRef>,
 }
 
@@ -63,13 +63,25 @@ pub(super) fn validate_project_seat(
     Ok(())
 }
 
+fn validate_seat_scope(
+    transaction: &Transaction<'_>,
+    project: Option<ProjectId>,
+    seat: SeatId,
+) -> Result<(), StoreError> {
+    match project {
+        Some(project) => validate_project_seat(transaction, project, seat),
+        None if seat == SeatId::HULL_LEAD => Ok(()),
+        None => Err(StoreError::SeatNotFound),
+    }
+}
+
 fn current_event_cursor(
     transaction: &Transaction<'_>,
-    project: ProjectId,
+    project: Option<ProjectId>,
 ) -> Result<EventCursor, StoreError> {
     let cursor: i64 = transaction.query_row(
-        "SELECT COALESCE(MAX(cursor),0) FROM events WHERE project_id=?1",
-        [project.to_string()],
+        "SELECT COALESCE(MAX(cursor),0) FROM events WHERE project_id IS ?1",
+        [project.map(|project| project.to_string())],
         |row| row.get(0),
     )?;
     Ok(EventCursor::new(u64::try_from(cursor).map_err(
@@ -123,7 +135,7 @@ fn seat_view_snapshot_in_transaction(
     if !project_exists {
         return Err(StoreError::ProjectNotFound);
     }
-    let cursor = current_event_cursor(transaction, project)?;
+    let cursor = current_event_cursor(transaction, Some(project))?;
     let count: i64 = transaction.query_row(
         "SELECT COUNT(*) FROM seats WHERE project_id=?1",
         [project.to_string()],
