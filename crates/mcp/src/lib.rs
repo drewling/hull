@@ -507,7 +507,7 @@ impl McpSession {
             .to_std()
             .map_err(|source| McpError::caused(McpError::DeadlineBeforeDispatch, source))?;
         let deadline = tokio::time::Instant::now() + timeout;
-        if call.context.scope.project() != self.key.project {
+        if call.context.project() != Some(self.key.project) {
             return Err(McpError::ScopeMismatch);
         }
         let service = tokio::select! {

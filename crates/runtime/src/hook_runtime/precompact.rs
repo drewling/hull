@@ -29,7 +29,10 @@ impl AutomaticCompactionHooks {
         if let Some(context) = self.contexts.get(&source_hash) {
             return Ok(context.clone());
         }
-        let Some(paths) = runtime.hook_paths_for_project(context.scope.project()) else {
+        let Some(paths) = context
+            .project()
+            .and_then(|project| runtime.hook_paths_for_project(project))
+        else {
             return Ok(None);
         };
         // Read once before any handler: edits made by a handler affect only a later event.

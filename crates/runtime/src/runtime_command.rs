@@ -1,5 +1,5 @@
 use crate::{
-    Actor, AdvanceDecisionRouteInput, AnswerDecisionInput, ArtifactRef, AttemptId, CommandId,
+    Actor, AdvanceDecisionRouteInput, AnswerDecisionInput, ArtifactRef, CommandId,
     CreateDecisionInput, CreateWorkInput, ProjectId, RunId, TaskId,
 };
 use hull_core::{Message, QueueItemId, Scope, SeatId, SourceRevision};
@@ -79,7 +79,6 @@ pub enum RuntimeCommand {
     Generate {
         command_id: CommandId,
         run: RunId,
-        attempt: AttemptId,
         task: TaskId,
         scope: Scope,
         owner: SeatId,

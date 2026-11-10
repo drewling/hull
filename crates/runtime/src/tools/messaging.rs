@@ -4,8 +4,8 @@ use crate::{
     SeatMessageExecution, ToolExecutionContext,
 };
 use hull_core::{
-    AttemptId, Message, MessageId, ProjectId, QueueItemId, Role, RunId, Scope, SeatId, TaskId,
-    Timestamp, ToolCall, ToolOutcome,
+    Message, MessageId, ProjectId, QueueItemId, Role, RunId, Scope, SeatId, TaskId, Timestamp,
+    ToolCall, ToolOutcome,
 };
 use hull_store::{CreateWorkInput, PendingMessage};
 use serde::Deserialize;
@@ -54,7 +54,9 @@ pub(crate) async fn send_message(
     if arguments.text.trim().is_empty() {
         return tool_error("invalid_message", "`text` must not be empty.");
     }
-    let project = context.run.scope.project();
+    let Some(project) = context.run.project() else {
+        return super::no_project();
+    };
     match runtime
         .send_seat_message(project, context.run.owner, &arguments.to, arguments.text)
         .await
@@ -195,7 +197,6 @@ impl Runtime {
             ),
             execution: SeatMessageExecution {
                 run,
-                attempt: AttemptId::new(),
                 task,
                 scope,
                 route,

@@ -163,7 +163,6 @@ pub enum AggregateId {
     Task(crate::TaskId),
     QueueItem(crate::QueueItemId),
     Run(RunId),
-    Attempt(AttemptId),
     Decision(DecisionId),
     Routine(RoutineId),
     AwayPolicy,
@@ -341,13 +340,6 @@ pub enum DomainEvent {
         run: RunId,
         attempt: AttemptId,
         reason: RunStopReason,
-    },
-    AttemptTransitioned {
-        run: RunId,
-        attempt: AttemptId,
-        state: AttemptState,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        failure_detail: Option<String>,
     },
     TranscriptCommitted {
         run: RunId,
@@ -527,14 +519,4 @@ pub enum RunState {
     Completed,
     Failed,
     Cancelled,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AttemptState {
-    Running,
-    Completed,
-    Failed,
-    Cancelled,
-    Interrupted,
 }

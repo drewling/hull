@@ -42,9 +42,8 @@ mod tests {
     use super::super::tests::block_on_without_tokio;
     use super::*;
     use hull_core::{
-        Actor, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId, ContentHash,
-        ProjectRelativePath, RunContext, RunId, RunState, Scope, SourceRevision, TaskId, TodoItem,
-        TodoItemId, TodoPlanContent, TodoStatus,
+        Actor, CommandId, RunId, RunState, TaskId, TodoItem, TodoItemId, TodoPlanContent,
+        TodoStatus,
     };
     use hull_runtime::{ReplaceSeatTodoPlanInput, Store};
     use std::{fs, path::PathBuf};
@@ -79,33 +78,14 @@ mod tests {
             )
             .unwrap();
         let run = RunId::new();
-        let attempt = AttemptId::new();
-        let source_revision = SourceRevision::new(
-            ProjectRelativePath::new("plan.md").unwrap(),
-            ContentHash::sha256(b"saved plan"),
-        );
         store
-            .begin_run(RunContext::new(
-                run,
-                task,
-                Scope::new(project, None, None).unwrap(),
+            .begin_run(hull_runtime::NewRun {
+                id: run,
+                target: hull_core::RunTarget::Project { project, task },
                 seat,
-                vec![source_revision.clone()],
-            ))
-            .unwrap();
-        store
-            .start_attempt(
-                run,
-                attempt,
-                AttemptRouteSnapshot {
-                    provider: "fixture".into(),
-                    route: "fixture-route".into(),
-                    model: "test-model".into(),
-                    source_revision,
-                    credential_ref: None,
-                },
-                None,
-            )
+                route_id: "route".to_owned(),
+                model: "model".to_owned(),
+            })
             .unwrap();
         let items = vec![
             TodoItem {
@@ -137,16 +117,7 @@ mod tests {
             .unwrap()
             .plan;
         store
-            .transition_attempt(
-                CommandId::new(),
-                run,
-                attempt,
-                AttemptState::Completed,
-                seat,
-            )
-            .unwrap();
-        store
-            .transition_run(CommandId::new(), run, RunState::Completed, seat)
+            .finish_run(CommandId::new(), run, RunState::Completed, seat, None)
             .unwrap();
         drop(store);
 

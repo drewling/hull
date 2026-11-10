@@ -3,11 +3,11 @@ pub use hull_core::SeatModelTarget;
 pub use hull_core::SeatWorkingDirectory;
 pub use hull_core::TranscriptRecord;
 use hull_core::{
-    Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId,
-    ContentHash, DomainEvent, EventCursor, EventEnvelope, Message, MissionId, ProjectId,
-    ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext, RunId, RunState, Scope,
-    SeatId, SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome, SliceId, SourceRevision,
-    TaskId, Timestamp, UsageRecord, UsageStatus, WakeId,
+    Actor, AggregateId, ArtifactRef, AttemptId, CommandId, ContentHash, DomainEvent, EventCursor,
+    EventEnvelope, Message, MissionId, ProjectId, ProjectRelativePath, QueueItemCloseReason,
+    QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SeatModelRoute, SeatModelSelection,
+    SeatModelSelectionOutcome, SliceId, SourceRevision, TaskId, Timestamp, UsageRecord,
+    UsageStatus, WakeId,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 pub use seat_context::ChatHistory;
@@ -17,14 +17,11 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use thiserror::Error;
 
-mod attempt_start;
 mod away;
 mod briefing;
 mod decision;
 mod events;
-mod execution;
 mod generation_admission;
-mod generation_retry;
 mod host_conversation;
 mod mission_usage;
 mod pending_messages;
@@ -41,7 +38,7 @@ mod project_tree;
 mod project_work;
 mod restart_interrupt;
 mod routine;
-mod run_state;
+mod runs;
 mod seat_context;
 mod seat_model;
 mod seat_turn;
@@ -92,10 +89,10 @@ pub use project_mutation::{
     ProjectMutationSnapshot, ProjectMutationSnapshotState, ReplaceLeadSeatInstruction,
     atomic_replace_project_file,
 };
-pub(crate) use run_state::{
-    attempt_state_text, is_queue_less_execution_task, load_run_context, parse_attempt_state,
-    parse_run_state, run_state_text, validate_completed_outcome_attempt_owner,
-    validate_run_attempt_owner, validate_run_owner, validate_run_terminal_owner,
+pub use runs::NewRun;
+pub(crate) use runs::{
+    RUN_COLUMNS, append_run_event, is_queue_less_execution_task, load_run, load_run_context,
+    parse_run, raw_run, validate_run_attempt_owner, validate_run_owner,
 };
 pub(crate) use work_validation::{
     increment_work_revision, insert_work_evidence, load_work_artifacts, parse_queue_item_state,
@@ -140,7 +137,7 @@ pub use work_outcome::{MAX_WORK_OUTCOME_BYTES, MAX_WORK_OUTCOME_EVIDENCE_REFS};
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 72;
+pub const CURRENT_SCHEMA_VERSION: i64 = 73;
 /// SQLite `application_id` stamped on every Hull database ("HULL" in ASCII).
 const HULL_APPLICATION_ID: i64 = 0x4855_4C4C;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -452,26 +449,10 @@ pub struct WakeIntent {
 pub struct RunRecord {
     pub context: RunContext,
     pub state: RunState,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct AttemptRecord {
-    pub run: RunId,
     pub attempt: AttemptId,
-    pub state: AttemptState,
-    pub route: AttemptRouteSnapshot,
-    pub owner: SeatId,
-}
-
-/// Retry-only state needed to distinguish a new generation from a replay or interrupted run.
-///
-/// Reads only the requested run, the requested attempt if it exists, and that run's latest
-/// attempt.
-#[derive(Clone, Debug, PartialEq)]
-pub struct GenerationRetrySnapshot {
-    pub run: Option<RunRecord>,
-    pub requested_attempt: Option<AttemptRecord>,
-    pub latest_attempt: Option<AttemptRecord>,
+    pub route_id: String,
+    pub model: String,
+    pub error: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

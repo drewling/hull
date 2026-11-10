@@ -28,7 +28,7 @@ impl Store {
                        AND (?2 IS NULL OR id=?2)
                        AND NOT EXISTS (
                            SELECT 1 FROM runs
-                           WHERE project_id=?1 AND owner_seat=seats.id AND state='running'
+                           WHERE project_id=?1 AND seat_id=seats.id AND state='running'
                        )
                      ORDER BY created_at,id
                      LIMIT 1",
@@ -132,8 +132,8 @@ mod tests {
             .unwrap();
         transaction
             .execute(
-                "INSERT INTO runs(id,project_id,task_id,context_json,state,owner_seat)
-                 VALUES(?1,?2,?3,'{}','running',?4)",
+                "INSERT INTO runs(id,project_id,task_id,seat_id,state,route_id,model,started_at)
+                 VALUES(?1,?2,?3,?4,'running','route','model','2026-01-01T00:00:00Z')",
                 params![
                     run.to_string(),
                     project.to_string(),

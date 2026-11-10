@@ -26,7 +26,7 @@ pub(super) async fn grep(
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
-    if context.scope.project() != project {
+    if context.project() != Some(project) {
         return denied();
     }
     if cancellation.is_cancelled() {
@@ -92,7 +92,7 @@ pub(super) async fn glob(
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
-    if context.scope.project() != project {
+    if context.project() != Some(project) {
         return denied();
     }
     if cancellation.is_cancelled() {

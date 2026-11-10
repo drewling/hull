@@ -1,8 +1,7 @@
 use super::{
-    AttemptId, CommandId, DueWakePage, HostProviderRouteSettings, ProjectId, ProviderEffort,
-    RouteId, RunId, Runtime, RuntimeError, SourceRevision, StoreError, Timestamp, ToolDispatchMode,
-    WakeFailure, WakeId, WakeIntent, WakeRetryDecision, WakeState, WakeStopReason, wake_backoff,
-    workflows,
+    CommandId, DueWakePage, HostProviderRouteSettings, ProjectId, ProviderEffort, RouteId, RunId,
+    Runtime, RuntimeError, SourceRevision, StoreError, Timestamp, ToolDispatchMode, WakeFailure,
+    WakeId, WakeIntent, WakeRetryDecision, WakeState, WakeStopReason, wake_backoff, workflows,
 };
 use hull_core::{ContentBlock, Message, MessageId, Role};
 use hull_store::QueueItemState;
@@ -365,7 +364,6 @@ impl Runtime {
         self.generate(
             input.generate_command_id,
             RunId::new(),
-            AttemptId::new(),
             task,
             scope,
             input.wake.target,

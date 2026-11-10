@@ -1,5 +1,5 @@
 use super::*;
-use hull_core::{EventCursor, RunId, RunStopReason};
+use hull_core::{AttemptId, EventCursor, RunId, RunStopReason};
 use hull_runtime::{Runtime, ShutdownMode, Store};
 
 #[gpui::test]
@@ -48,7 +48,7 @@ fn rejected_run_retry_preserves_exact_request_and_unanswered_draft(cx: &mut gpui
                 InterruptedRunDecisionLink {
                     decision,
                     run: RunId::new(),
-                    attempt: AttemptId::new(),
+                    attempt: AttemptId::FIRST,
                     reason: RunStopReason::MaxTurns,
                     command_id: CommandId::new(),
                     decision_created_cursor: EventCursor::new(4),
@@ -83,7 +83,6 @@ fn rejected_run_retry_preserves_exact_request_and_unanswered_draft(cx: &mut gpui
         let state = view.read(cx);
         let retained = &state.loop_stop_retry.requests[&decision];
         assert_eq!(retained.command_id, original.command_id);
-        assert_eq!(retained.attempt, original.attempt);
         assert_eq!(retained.pin, original.pin);
         assert!(state.state.pending_answer.is_none());
         assert_eq!(state.state.draft, "Keep my answer draft");

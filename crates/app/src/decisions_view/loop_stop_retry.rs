@@ -1,7 +1,6 @@
 //! Explicit run retry, separate from answering a decision or retrying an uncertain answer.
 use super::*;
 use crate::theme::ActiveHullTheme as _;
-use hull_core::AttemptId;
 use hull_runtime::{InterruptedRunDecisionLink, RetryStoppedDecision};
 
 #[cfg(test)]
@@ -96,7 +95,6 @@ impl DecisionsView {
                 command_id: CommandId::new(),
                 project,
                 pin,
-                attempt: AttemptId::new(),
                 // Runtime restores the interrupted run's durable transcript. Inbox drafts are
                 // answer text, not a new model prompt, and must remain untouched.
                 messages: Vec::new(),

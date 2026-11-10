@@ -1,7 +1,6 @@
 use hull_core::{
-    AttemptId, AttemptRouteSnapshot, CacheWriteDetails, CommandId, ContentBlock, ContentHash,
-    CostAmount, CurrencyCode, EventCursor, Message, MessageId, ProjectId, ProjectRelativePath,
-    QueueItemId, Role, RunContext, RunId, Scope, SeatId, SourceRevision, TaskId, TerminalReason,
+    AttemptId, CacheWriteDetails, CommandId, ContentBlock, CostAmount, CurrencyCode, EventCursor,
+    Message, MessageId, ProjectId, QueueItemId, Role, RunId, Scope, SeatId, TaskId, TerminalReason,
     TokenUsage, TranscriptCursor, UsageRecord, UsageRoute, UsageStatus, ViewAvailability,
 };
 use hull_store::{Store, StoreError};
@@ -38,35 +37,17 @@ fn start_usage_attempt(store: &Store, project: ProjectId, seat: SeatId) -> (RunI
             seat,
         )
         .unwrap();
-    let source = SourceRevision::new(
-        ProjectRelativePath::new("instructions.md").unwrap(),
-        ContentHash::sha256(b"usage projection instructions"),
-    );
     let run = RunId::new();
     store
-        .begin_run(RunContext::new(
-            run,
-            task,
-            Scope::new(project, None, None).unwrap(),
+        .begin_run(hull_store::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Project { project, task },
             seat,
-            vec![source.clone()],
-        ))
+            route_id: "route".to_owned(),
+            model: "fixture-model".to_owned(),
+        })
         .unwrap();
-    let attempt = AttemptId::new();
-    store
-        .start_attempt(
-            run,
-            attempt,
-            AttemptRouteSnapshot {
-                provider: "anthropic".into(),
-                route: "usage-test".into(),
-                model: "fixture-model".into(),
-                source_revision: source,
-                credential_ref: None,
-            },
-            None,
-        )
-        .unwrap();
+    let attempt = AttemptId::FIRST;
     (run, attempt)
 }
 
@@ -132,20 +113,13 @@ fn begin_seat_run(store: &Store, project: ProjectId, seat: SeatId) -> Result<Run
         seat,
     )?;
     let run = RunId::new();
-    let instructions = ProjectRelativePath::new("instructions.md")
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-    let scope = Scope::new(project, None, None)
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-    store.begin_run(RunContext::new(
-        run,
-        task,
-        scope,
+    store.begin_run(hull_store::NewRun {
+        id: run,
+        target: hull_core::RunTarget::Project { project, task },
         seat,
-        vec![SourceRevision::new(
-            instructions,
-            ContentHash::sha256(b"execution state instructions"),
-        )],
-    ))?;
+        route_id: "route".to_owned(),
+        model: "model".to_owned(),
+    })?;
     Ok(run)
 }
 
@@ -169,11 +143,11 @@ fn seat_execution_is_derived_from_its_runs() -> Result<(), StoreError> {
     assert_eq!(running.execution, ExecutionState::Running);
     assert!(matches!(running.last_activity, LastActivity::At(_)));
 
-    store.transition_run(CommandId::new(), run, RunState::Completed, seat)?;
+    store.finish_run(CommandId::new(), run, RunState::Completed, seat, None)?;
     assert_eq!(view(&store)?.execution, ExecutionState::Idle);
 
     let run = begin_seat_run(&store, project, seat)?;
-    store.transition_run(CommandId::new(), run, RunState::Interrupted, seat)?;
+    store.finish_run(CommandId::new(), run, RunState::Interrupted, seat, None)?;
     let interrupted = view(&store)?;
     assert_eq!(interrupted.execution, ExecutionState::Idle);
     assert!(matches!(
@@ -225,6 +199,15 @@ fn usage_projection_keeps_partial_coverage_currencies_revisions_and_cache_detail
             terminal_reason: TerminalReason::Completed,
         };
         store.record_usage(CommandId::new(), usage, seat).unwrap();
+        store
+            .finish_run(
+                CommandId::new(),
+                run,
+                hull_core::RunState::Completed,
+                seat,
+                None,
+            )
+            .unwrap();
     }
     let complete_usage = store
         .seat_view_snapshot(project, 10)

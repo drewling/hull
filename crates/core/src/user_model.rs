@@ -172,7 +172,7 @@ mod tests {
             beliefs: dimensions.into_iter().map(belief).collect(),
             insufficient_dimensions: Vec::new(),
             generation_run: RunId::new(),
-            generation_attempt: AttemptId::new(),
+            generation_attempt: AttemptId::FIRST,
             schema_version: 1,
             counting_revision: 1,
             committed_at: Timestamp::now(),

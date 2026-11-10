@@ -157,7 +157,6 @@ async fn seat_message_wakes_idle_seat_and_its_reply_reaches_the_sender() {
         .submit(generate_command(
             CommandId::new(),
             RunId::new(),
-            AttemptId::new(),
             task,
             Scope::new(project, None, None).unwrap(),
             alpha,

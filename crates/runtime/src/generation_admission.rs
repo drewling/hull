@@ -3,10 +3,7 @@ use crate::{
     generation_payload::{self, GenerateInnerInput},
     generation_setup::{PreparedGenerationRoutes, RoutePreparationInput},
 };
-use hull_core::{
-    AttemptId, AttemptRouteSnapshot, ContentBlock, Message, MessageId, Role, RunContext, RunState,
-    SourceRevision,
-};
+use hull_core::{ContentBlock, Message, MessageId, Role, RunState, RunTarget, SourceRevision};
 use hull_store::{CommitReceipt, ProjectLeadState};
 
 const OPERATOR_INSTRUCTIONS: &str = "You are Hull's project operator and staffing agent, represented by the project's designated Lead seat. Use project.list_seats and project.list_active_work to inspect the current roster and active work before deciding whether another seat is useful. The active-work view reports work state, not worker output or proof of completion; do not infer a result from an item disappearing. Delegate work to a seat with send_message; the seat replies with a message, and you report only what it actually reported or what you observed. When useful, create and instruct a seat with a clear role and bounded outcome first. Repair actionable project problems with the existing tools, stay within the current project's boundaries, and report evidence honestly. Do not claim or attempt second-process Store access or app-restart support; those capabilities are not available in this single-host setup.";
@@ -17,14 +14,6 @@ fn stable_synthetic_message_id(kind: &str, identity: &str) -> MessageId {
         &uuid::Uuid::NAMESPACE_URL,
         name.as_bytes(),
     ))
-}
-
-fn portable_instruction_source_is_pinned(source: &SourceRevision, context: &RunContext) -> bool {
-    let mut same_path = context
-        .sources
-        .iter()
-        .filter(|pinned| pinned.path == source.path);
-    matches!((same_path.next(), same_path.next()), (Some(pinned), None) if pinned == source)
 }
 
 pub(super) struct PreparedGenerationAdmission {
@@ -69,7 +58,8 @@ struct AdmissionState {
 struct FirstAdmissionInput {
     command_id: hull_core::CommandId,
     run: hull_core::RunId,
-    attempt: AttemptId,
+    route_id: String,
+    model: String,
     task: hull_core::TaskId,
     scope: hull_core::Scope,
     route_source: crate::SourceRevision,
@@ -137,7 +127,6 @@ pub(super) async fn prepare(
 
     let routes = runtime
         .prepare_generation_routes(RoutePreparationInput {
-            attempt: input.attempt,
             scope: &input.scope,
             route_id: &input.route_id,
             route_source: &input.route_source,
@@ -158,7 +147,7 @@ pub(super) async fn prepare(
     let state = if input.retry_interrupted {
         prepare_retry_admission(runtime, &input, &routes).await?
     } else {
-        prepare_first_admission(runtime, &input, wake_admission).await?
+        prepare_first_admission(runtime, &input, &routes, wake_admission).await?
     };
 
     Ok(Box::new(PreparedGenerationAdmission {
@@ -233,49 +222,29 @@ async fn prepare_retry_admission(
 ) -> Result<AdmissionState, RuntimeError> {
     let project = input.scope.project();
     let run = input.run;
-    let attempt = input.attempt;
-    let snapshot = runtime
-        .store_call(move |store| store.generation_retry_snapshot(project, run, attempt))
-        .await?;
-    let run_record = snapshot
-        .run
-        .as_ref()
+    let record = runtime
+        .store_call(move |store| store.run_record(project, run))
+        .await?
         .ok_or(RuntimeError::StartupReconciliationRequired)?;
-    if run_record.state != RunState::Interrupted
-        || run_record.context.task != input.task
-        || run_record.context.scope != input.scope
-        || run_record.context.owner != input.owner
-    {
-        return Err(RuntimeError::StartupReconciliationRequired);
-    }
-    if let Some(source) = input.portable_instruction_source.as_ref()
-        && !portable_instruction_source_is_pinned(source, &run_record.context)
-    {
-        return Err(RuntimeError::ContextSourceUnavailable);
-    }
-
-    let route_snapshot = AttemptRouteSnapshot {
-        provider: routes.provider.name.clone(),
-        route: routes.route.id.as_str().to_owned(),
-        model: routes.route.model.clone(),
-        source_revision: input.route_source.clone(),
-        credential_ref: None,
+    let target = RunTarget::Project {
+        project,
+        task: input.task,
     };
-    let prior_attempt = snapshot
-        .latest_attempt
-        .as_ref()
-        .ok_or(RuntimeError::StartupReconciliationRequired)?;
-    if prior_attempt.route != route_snapshot {
+    if record.state != RunState::Interrupted
+        || record.context.target != target
+        || record.context.owner != input.owner
+        || record.route_id != routes.route.id.as_str()
+        || record.model != routes.route.model
+    {
         return Err(RuntimeError::StartupReconciliationRequired);
     }
 
-    let (transcript_history, transcript_snapshot) = runtime
+    let (transcript_history, prior_transcript_sequence) = runtime
         .load_transcript_history_with_snapshot(input.run)
         .await?;
-    let prior_transcript_sequence = transcript_snapshot;
     let admission = hull_store::GenerateAdmission {
         receipt: CommitReceipt { last_cursor: None },
-        context: run_record.context.clone(),
+        context: record.context,
     };
 
     Ok(AdmissionState {
@@ -288,6 +257,7 @@ async fn prepare_retry_admission(
 async fn prepare_first_admission(
     runtime: &Runtime,
     input: &GenerateInnerInput,
+    routes: &PreparedGenerationRoutes,
     wake_admission: Option<hull_store::WakeGenerateAdmission>,
 ) -> Result<AdmissionState, RuntimeError> {
     let initial_user_turn_message = if input.persist_user_turn {
@@ -304,7 +274,8 @@ async fn prepare_first_admission(
     let admission_input = FirstAdmissionInput {
         command_id: input.command_id,
         run: input.run,
-        attempt: input.attempt,
+        route_id: routes.route.id.as_str().to_owned(),
+        model: routes.route.model.clone(),
         task: input.task,
         scope: input.scope,
         route_source: input.route_source.clone(),
@@ -333,7 +304,8 @@ fn admit_first_generate(
     let FirstAdmissionInput {
         command_id,
         run,
-        attempt,
+        route_id,
+        model,
         task,
         scope,
         route_source,
@@ -355,12 +327,17 @@ fn admit_first_generate(
     }
     store.admit_generate(
         command_id,
-        run,
-        attempt,
-        task,
-        &scope,
+        &hull_store::NewRun {
+            id: run,
+            target: RunTarget::Project {
+                project: scope.project(),
+                task,
+            },
+            seat: owner,
+            route_id,
+            model,
+        },
         sources,
-        owner,
         hull_store::GenerateAdmissionOptions {
             selection: seat_model_admission.as_ref(),
             wake: wake_admission.as_ref(),

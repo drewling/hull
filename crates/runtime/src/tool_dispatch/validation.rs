@@ -58,7 +58,7 @@ pub(super) fn validate_tool_backend(
             }
             _ => false,
         };
-        return if context.scope.project() == project && path_is_valid && valid {
+        return if context.project() == Some(project) && path_is_valid && valid {
             Ok(())
         } else {
             Err(RuntimeError::InvalidToolArguments)
@@ -71,7 +71,7 @@ pub(super) fn validate_tool_backend(
     } = backend
     {
         let input = call.arguments()["input"].as_str();
-        return if context.scope.project() == *project
+        return if context.project() == Some(*project)
             && input.is_some_and(|value| value.len() <= *max_input_bytes)
         {
             Ok(())
@@ -101,14 +101,14 @@ pub(super) fn validate_tool_backend(
     | ToolBackend::ProjectListOwnRoutines { project }
     | ToolBackend::ProjectCancelOwnRoutine { project } = backend
     {
-        return if context.scope.project() == *project {
+        return if context.project() == Some(*project) {
             Ok(())
         } else {
             Err(RuntimeError::InvalidToolArguments)
         };
     }
     if let ToolBackend::ProjectApplyPatch { project, root } = backend {
-        return if context.scope.project() == *project
+        return if context.project() == Some(*project)
             && root.is_dir()
             && call
                 .arguments()
@@ -125,7 +125,7 @@ pub(super) fn validate_tool_backend(
         ToolBackend::Host(_) | ToolBackend::Skill { .. } => return Ok(()),
         ToolBackend::ProjectShell => return validate_project_shell_arguments(call.arguments()),
         ToolBackend::Mcp { project, .. } => {
-            return if context.scope.project() == *project {
+            return if context.project() == Some(*project) {
                 Ok(())
             } else {
                 Err(RuntimeError::InvalidToolArguments)
@@ -163,7 +163,7 @@ pub(super) fn validate_tool_backend(
             return Err(RuntimeError::InvalidToolArguments);
         }
     };
-    if context.scope.project() != project
+    if context.project() != Some(project)
         || ProjectRelativePath::new(
             call.arguments()["path"]
                 .as_str()
@@ -206,20 +206,21 @@ pub(super) fn validate_tool_backend(
 #[cfg(test)]
 mod validation_tests {
     use super::*;
-    use hull_core::{ProjectId, RunId, Scope, SeatId, TaskId, ToolCallId};
+    use hull_core::{ProjectId, RunId, SeatId, TaskId, ToolCallId};
     use serde_json::json;
     use std::path::PathBuf;
 
     #[test]
     fn project_edit_accepts_old_and_new_strings_above_one_mebibyte() {
         let project = ProjectId::new();
-        let context = RunContext::new(
-            RunId::new(),
-            TaskId::new(),
-            Scope::new(project, None, None).expect("valid project scope"),
-            SeatId::new(),
-            Vec::new(),
-        );
+        let context = RunContext {
+            run: RunId::new(),
+            owner: SeatId::new(),
+            target: hull_core::RunTarget::Project {
+                project,
+                task: TaskId::new(),
+            },
+        };
         let large_text = "x".repeat(1024 * 1024 + 1);
         let call = ToolCall::new(
             ToolCallId::new(),
@@ -242,26 +243,28 @@ mod validation_tests {
     #[test]
     fn own_routine_backend_is_scoped_to_its_project() {
         let project = ProjectId::new();
-        let context = RunContext::new(
-            RunId::new(),
-            TaskId::new(),
-            Scope::new(project, None, None).expect("valid project scope"),
-            SeatId::new(),
-            Vec::new(),
-        );
+        let context = RunContext {
+            run: RunId::new(),
+            owner: SeatId::new(),
+            target: hull_core::RunTarget::Project {
+                project,
+                task: TaskId::new(),
+            },
+        };
         let call = ToolCall::new(ToolCallId::new(), "project.create_own_routine", json!({}))
             .expect("valid own-routine tool call");
         let backend = ToolBackend::ProjectCreateOwnRoutine { project };
 
         assert!(validate_tool_backend(&backend, &context, &call).is_ok());
 
-        let foreign_context = RunContext::new(
-            RunId::new(),
-            TaskId::new(),
-            Scope::new(ProjectId::new(), None, None).expect("valid foreign project scope"),
-            SeatId::new(),
-            Vec::new(),
-        );
+        let foreign_context = RunContext {
+            run: RunId::new(),
+            owner: SeatId::new(),
+            target: hull_core::RunTarget::Project {
+                project: ProjectId::new(),
+                task: TaskId::new(),
+            },
+        };
         assert!(matches!(
             validate_tool_backend(&backend, &foreign_context, &call),
             Err(RuntimeError::InvalidToolArguments)
@@ -271,13 +274,14 @@ mod validation_tests {
     #[test]
     fn task_result_backend_is_scoped_to_its_project() {
         let project = ProjectId::new();
-        let context = RunContext::new(
-            RunId::new(),
-            TaskId::new(),
-            Scope::new(project, None, None).expect("valid project scope"),
-            SeatId::new(),
-            Vec::new(),
-        );
+        let context = RunContext {
+            run: RunId::new(),
+            owner: SeatId::new(),
+            target: hull_core::RunTarget::Project {
+                project,
+                task: TaskId::new(),
+            },
+        };
         let call = ToolCall::new(
             ToolCallId::new(),
             "project.read_task_result",
@@ -288,13 +292,14 @@ mod validation_tests {
 
         assert!(validate_tool_backend(&backend, &context, &call).is_ok());
 
-        let foreign_context = RunContext::new(
-            RunId::new(),
-            TaskId::new(),
-            Scope::new(ProjectId::new(), None, None).expect("valid foreign project scope"),
-            SeatId::new(),
-            Vec::new(),
-        );
+        let foreign_context = RunContext {
+            run: RunId::new(),
+            owner: SeatId::new(),
+            target: hull_core::RunTarget::Project {
+                project: ProjectId::new(),
+                task: TaskId::new(),
+            },
+        };
         assert!(matches!(
             validate_tool_backend(&backend, &foreign_context, &call),
             Err(RuntimeError::InvalidToolArguments)

@@ -2,9 +2,8 @@ use crate::{
     Runtime, RuntimeCommand, ShutdownMode, ToolExecutionContext, ToolFuture, ToolRegistration,
 };
 use hull_core::{
-    AttemptId, CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId,
-    ProjectRelativePath, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId,
-    ToolSchema,
+    CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath,
+    QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId, ToolSchema,
 };
 use hull_core::{ToolCall, ToolOutcome};
 use hull_providers::CredentialRef;
@@ -251,7 +250,6 @@ async fn configured_openrouter_responses_route_executes_an_inert_tool_locally() 
         .submit(RuntimeCommand::Generate {
             command_id: CommandId::new(),
             run: RunId::new(),
-            attempt: AttemptId::new(),
             task,
             scope: Scope::new(project, None, None).unwrap(),
             owner: seat,

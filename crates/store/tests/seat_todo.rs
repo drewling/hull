@@ -1,6 +1,6 @@
 use hull_core::{
-    Actor, CommandId, ContentHash, ProjectId, ProjectRelativePath, QueueItemId, RunContext, RunId,
-    Scope, SeatId, SourceRevision, TaskId, TodoItem, TodoItemId, TodoPlanContent, TodoStatus,
+    Actor, CommandId, ProjectId, QueueItemId, RunId, SeatId, TaskId, TodoItem, TodoItemId,
+    TodoPlanContent, TodoStatus,
 };
 use hull_store::{ReplaceSeatTodoPlanInput, Store, StoreError};
 
@@ -18,16 +18,16 @@ fn active_run(store: &Store, project: ProjectId, seat: SeatId) -> RunId {
         .unwrap();
     let run = RunId::new();
     store
-        .begin_run(RunContext::new(
-            run,
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            vec![SourceRevision::new(
-                ProjectRelativePath::new("instructions.md").unwrap(),
-                ContentHash::sha256(b"instructions"),
-            )],
-        ))
+        .begin_run(hull_store::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Project {
+                project: project,
+                task: task,
+            },
+            seat: seat,
+            route_id: "route".to_owned(),
+            model: "model".to_owned(),
+        })
         .unwrap();
     run
 }

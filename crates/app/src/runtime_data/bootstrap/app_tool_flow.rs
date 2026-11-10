@@ -1,9 +1,9 @@
 use super::{RuntimeHost, RuntimeProjectData, WorkStartPlan};
 use futures_util::stream;
 use hull_core::{
-    AttemptId, CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId,
-    ProjectRelativePath, ProviderCallId, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision,
-    TaskId, TodoItem, TodoItemId, TodoStatus, ToolCall, ToolOutcome, ToolSchema,
+    CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath,
+    ProviderCallId, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId, TodoItem,
+    TodoItemId, TodoStatus, ToolCall, ToolOutcome, ToolSchema,
 };
 use hull_runtime::{
     ConfiguredRouteSummary, HostProviderRouteSettings, ProviderRegistration, Runtime,
@@ -369,7 +369,6 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
             ),
             pin_command: CommandId::new(),
             run,
-            attempt: AttemptId::new(),
         })
         .await
         .unwrap();
@@ -595,7 +594,6 @@ async fn different_seats_start_while_a_long_shell_tool_is_running() {
             ),
             pin_command: CommandId::new(),
             run: RunId::new(),
-            attempt: AttemptId::new(),
         }
     };
 
@@ -787,7 +785,6 @@ fn app_hook_work_plan(project: ProjectId, title: &str, prompt: &str) -> WorkStar
         ),
         pin_command: CommandId::new(),
         run: RunId::new(),
-        attempt: AttemptId::new(),
     }
 }
 

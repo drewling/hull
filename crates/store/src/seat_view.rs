@@ -1,7 +1,7 @@
 use super::{
-    Actor, AggregateId, ArtifactRef, AttemptRouteSnapshot, CommandId, Deserialize, DomainEvent,
-    EventCursor, OptionalExtension, ProjectId, RunId, Scope, SeatId, Serialize, Store, StoreError,
-    TaskId, Timestamp, Transaction, TransactionBehavior, append_event, params, parse_id,
+    Actor, AggregateId, ArtifactRef, CommandId, Deserialize, DomainEvent, EventCursor,
+    OptionalExtension, ProjectId, RunId, Scope, SeatId, Serialize, Store, StoreError, TaskId,
+    Timestamp, Transaction, TransactionBehavior, append_event, params, parse_id,
 };
 use hull_core::{
     ExecutionState, LastActivity, SeatAttention, SeatTaskSummary, SeatView, SeatViewSnapshot,
@@ -250,10 +250,10 @@ fn run_projection(
     seat: SeatId,
 ) -> Result<RunProjection, StoreError> {
     let mut statement = transaction.prepare(
-        // RunId and AttemptId are UUIDv7 (`Uuid::now_v7`), so their timestamp prefix provides
+        // RunId is UUIDv7 (`Uuid::now_v7`), so their timestamp prefix provides
         // best-effort recency ordering for this display projection. Equal-timestamp ties are
         // arbitrary; this ordering is not used for authority or lifecycle decisions.
-        "SELECT id,task_id,state FROM runs WHERE project_id=?1 AND owner_seat=?2 AND state='running' ORDER BY id DESC LIMIT 2",
+        "SELECT id,task_id,state FROM runs WHERE project_id=?1 AND seat_id=?2 AND state='running' ORDER BY id DESC LIMIT 2",
     )?;
     let rows = statement.query_map(params![project.to_string(), seat.to_string()], |row| {
         Ok((
@@ -291,19 +291,12 @@ fn run_projection(
             params![task.to_string(), project.to_string()],
             |row| row.get(0),
         )?;
-        let route_json: Option<String> = transaction
-            .query_row(
-                "SELECT route_json FROM attempts WHERE run_id=?1 AND state='running' ORDER BY attempt_id DESC LIMIT 1",
-                [run.to_string()],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let route_label = route_json
-            .map(|json| -> Result<String, StoreError> {
-                let route: AttemptRouteSnapshot = serde_json::from_str(&json)?;
-                Ok(format!("{} / {}", route.provider, route.model))
-            })
-            .transpose()?;
+        let (route_id, model): (String, String) = transaction.query_row(
+            "SELECT route_id,model FROM runs WHERE id=?1",
+            [run.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let route_label = Some(format!("{route_id} / {model}"));
         return Ok((
             SeatAttention::None,
             ViewAvailability::Available(Some(run)),
@@ -325,7 +318,7 @@ fn idle_projection(
     seat: SeatId,
 ) -> Result<RunProjection, StoreError> {
     let mut statement = transaction.prepare(
-        "SELECT id,task_id,state FROM runs WHERE project_id=?1 AND owner_seat=?2 ORDER BY id DESC LIMIT 1",
+        "SELECT id,task_id,state FROM runs WHERE project_id=?1 AND seat_id=?2 ORDER BY id DESC LIMIT 1",
     )?;
     let latest = statement
         .query_row(params![project.to_string(), seat.to_string()], |row| {

@@ -1,9 +1,6 @@
 use super::open_store;
-use hull_core::{
-    CommandId, ContentHash, EventCursor, HostRunContext, ProjectId, ProjectRelativePath,
-    QueueItemId, RunContext, RunId, Scope, SeatId, SourceRevision, TaskId,
-};
-use hull_store::{Store, StoreError};
+use hull_core::{CommandId, EventCursor, ProjectId, QueueItemId, RunId, RunTarget, SeatId, TaskId};
+use hull_store::{NewRun, Store, StoreError};
 use tempfile::TempDir;
 
 #[path = "transactions/host_run.rs"]
@@ -26,7 +23,7 @@ fn create_project(store: &Store) -> ProjectId {
     project
 }
 
-fn create_run(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, SeatId, RunContext) {
+fn create_run(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, SeatId, NewRun) {
     let task = TaskId::new();
     super::ensure_test_seat(store, project, owner).unwrap();
     store
@@ -39,15 +36,12 @@ fn create_run(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, Seat
             owner,
         )
         .unwrap();
-    let context = RunContext::new(
-        RunId::new(),
-        task,
-        Scope::new(project, None, None).unwrap(),
-        owner,
-        vec![SourceRevision::new(
-            ProjectRelativePath::new("instructions.md").unwrap(),
-            ContentHash::sha256(b"pinned instructions"),
-        )],
-    );
-    (task, owner, context)
+    let run = NewRun {
+        id: RunId::new(),
+        target: RunTarget::Project { project, task },
+        seat: owner,
+        route_id: "route".to_owned(),
+        model: "model".to_owned(),
+    };
+    (task, owner, run)
 }

@@ -8,17 +8,9 @@ fn transcript_messages_survive_reopen_in_order() {
     let project = create_project(&store);
     let owner = SeatId::new();
     let (_, _, context) = create_run(&store, project, owner);
-    let run = context.run;
-    let route = hull_core::AttemptRouteSnapshot {
-        provider: "test-provider".to_owned(),
-        route: "test-route".to_owned(),
-        model: "test-model".to_owned(),
-        source_revision: context.sources[0].clone(),
-        credential_ref: None,
-    };
+    let run = context.id;
     store.begin_run(context).unwrap();
-    let attempt = hull_core::AttemptId::new();
-    store.start_attempt(run, attempt, route, None).unwrap();
+    let attempt = hull_core::AttemptId::FIRST;
     let first = hull_core::Message::new(
         hull_core::MessageId::new(),
         hull_core::Role::Assistant,
@@ -30,16 +22,13 @@ fn transcript_messages_survive_reopen_in_order() {
         .append_transcript(run, attempt, first.clone())
         .unwrap();
     store
-        .transition_attempt(
+        .finish_run(
             CommandId::new(),
             run,
-            attempt,
-            hull_core::AttemptState::Completed,
+            hull_core::RunState::Completed,
             owner,
+            None,
         )
-        .unwrap();
-    store
-        .transition_run(CommandId::new(), run, hull_core::RunState::Completed, owner)
         .unwrap();
     let summary = hull_core::Message::new(
         hull_core::MessageId::new(),

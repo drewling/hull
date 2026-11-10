@@ -1,5 +1,5 @@
 use crate::{Runtime, RuntimeError, ToolDispatchMode, generation_payload};
-use hull_core::{AttemptId, CommandId, DecisionId, Message, ProjectId, RunState};
+use hull_core::{CommandId, DecisionId, Message, ProjectId, RunState, RunTarget, Scope};
 use hull_providers::{ProviderEffort, RouteId};
 use hull_store::StoreError;
 
@@ -11,7 +11,6 @@ pub struct RetryStoppedDecision {
     pub command_id: CommandId,
     pub project: ProjectId,
     pub pin: InterruptedRunDecisionLink,
-    pub attempt: AttemptId,
     pub messages: Vec<Message>,
     pub max_output_tokens: Option<u32>,
     pub effort: Option<ProviderEffort>,
@@ -58,26 +57,35 @@ impl Runtime {
         let project = request.project;
         let run = request.pin.run;
         let prior_attempt = request.pin.attempt;
-        let snapshot = self
-            .store_call(move |store| store.generation_retry_snapshot(project, run, prior_attempt))
-            .await?;
-        let record = snapshot.run.ok_or(StoreError::InvalidTransition)?;
-        let prior = snapshot
-            .latest_attempt
+        let record = self
+            .store_call(move |store| store.run_record(project, run))
+            .await?
             .ok_or(StoreError::InvalidTransition)?;
-        if record.state != RunState::Interrupted || prior.attempt != prior_attempt {
+        if record.state != RunState::Interrupted || record.attempt != prior_attempt {
             return Err(StoreError::InvalidTransition.into());
         }
+        let route_id = RouteId::from(record.route_id.as_str());
+        let RunTarget::Project { task, .. } = record.context.target else {
+            return Err(StoreError::InvalidTransition.into());
+        };
         let context = record.context;
+        // A retry runs on the route settings in force now, not the ones the run started with.
+        let route_source = match self
+            .route_registry_snapshot()?
+            .host_settings
+            .and_then(|settings| settings.route_source)
+        {
+            Some(source) => source,
+            None => crate::generation_commands::seat_selection_placeholder_route()?.1,
+        };
         Ok(generation_payload::GenerateInnerInput {
             command_id: request.command_id,
             run,
-            attempt: request.attempt,
-            task: context.task,
-            scope: context.scope,
+            task,
+            scope: Scope::of_project(request.project),
             owner: context.owner,
-            route_id: RouteId::from(prior.route.route.as_str()),
-            route_source: prior.route.source_revision,
+            route_id,
+            route_source,
             messages: request.messages,
             portable_instruction_source: None,
             max_output_tokens: request.max_output_tokens,

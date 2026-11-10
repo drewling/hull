@@ -1,8 +1,8 @@
 use hull_core::{
-    Actor, AggregateId, AttemptRouteSnapshot, ContentBlock, ContentHash, CostAmount, CurrencyCode,
-    DomainEvent, EventCursor, EventEnvelope, EventId, McpCall, Message, MessageId, ProjectId,
-    ProjectRelativePath, ProviderCallId, Role, RunContext, RunId, Scope, SeatId, SourceRevision,
-    TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall, ToolCallId, ToolOutcome, ToolResult,
+    Actor, AggregateId, ContentBlock, ContentHash, CostAmount, CurrencyCode, DomainEvent,
+    EventCursor, EventEnvelope, EventId, McpCall, Message, MessageId, ProjectId,
+    ProjectRelativePath, ProviderCallId, Role, RunContext, RunId, RunTarget, Scope, SeatId, TaskId,
+    TerminalReason, Timestamp, TokenUsage, ToolCall, ToolCallId, ToolOutcome, ToolResult,
     TranscriptRecord, UsageRecord, UsageRoute, UsageStatus,
 };
 use serde_json::json;
@@ -159,23 +159,27 @@ fn content_hash_computes_canonical_sha256_for_schema_bytes() {
 fn event_cursor_checks_overflow_and_run_context_round_trips() {
     assert!(EventCursor::new(u64::MAX).next().is_none());
 
-    let scope = Scope::new(ProjectId::new(), None, None).unwrap();
-    let context = RunContext::new(
-        RunId::new(),
-        TaskId::new(),
-        scope,
-        SeatId::new(),
-        vec![hull_core::SourceRevision::new(
-            ProjectRelativePath::new("README.md").unwrap(),
-            ContentHash::new("a".repeat(64)).unwrap(),
-        )],
-    );
+    let context = RunContext {
+        run: RunId::new(),
+        owner: SeatId::new(),
+        target: RunTarget::Project {
+            project: ProjectId::new(),
+            task: TaskId::new(),
+        },
+    };
     let encoded = serde_json::to_string(&context).unwrap();
     let value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
     assert!(value["owner"].is_string());
     let decoded: RunContext = serde_json::from_str(&encoded).unwrap();
 
     assert_eq!(decoded, context);
+    let host = RunContext {
+        target: RunTarget::Host,
+        ..context
+    };
+    let value = serde_json::to_value(host).unwrap();
+    assert_eq!(value["target"]["kind"], "host");
+    assert_eq!(serde_json::from_value::<RunContext>(value).unwrap(), host);
 }
 
 #[test]
@@ -205,31 +209,15 @@ fn event_envelope_round_trips_with_cursor_and_correlation() {
 }
 
 #[test]
-fn attempt_route_snapshot_pins_the_configuration_source_without_endpoint_or_secret() {
-    let source_revision = SourceRevision::new(
-        ProjectRelativePath::new(".hull/routes.json").unwrap(),
-        ContentHash::new("c".repeat(64)).unwrap(),
-    );
-    let snapshot = AttemptRouteSnapshot {
-        provider: "provider-x".into(),
-        route: "primary".into(),
-        model: "model-y".into(),
-        source_revision,
-        credential_ref: Some("credential-ref".into()),
-    };
-
-    let encoded = serde_json::to_string(&snapshot).unwrap();
-    let decoded: AttemptRouteSnapshot = serde_json::from_str(&encoded).unwrap();
-
-    assert_eq!(decoded, snapshot);
-    assert!(!encoded.contains("endpoint"));
-    assert!(!encoded.contains("secret"));
-}
-
-#[test]
 fn mcp_call_is_serializable_request_data_with_effect_and_schema_revisions() {
-    let scope = Scope::new(ProjectId::new(), None, None).unwrap();
-    let context = RunContext::new(RunId::new(), TaskId::new(), scope, SeatId::new(), vec![]);
+    let context = RunContext {
+        run: RunId::new(),
+        owner: SeatId::new(),
+        target: RunTarget::Project {
+            project: ProjectId::new(),
+            task: TaskId::new(),
+        },
+    };
     let call_id = ToolCallId::new();
     let mcp_call = McpCall::new(
         context,
@@ -251,7 +239,7 @@ fn usage_record_keeps_unknowns_explicit_and_costs_exact() {
     let usage = UsageRecord {
         report_key: "provider-response-1".into(),
         run: RunId::new(),
-        attempt: hull_core::AttemptId::new(),
+        attempt: hull_core::AttemptId::FIRST,
         scope: Scope::new(project, None, None).unwrap(),
         seat: SeatId::new(),
         route: UsageRoute {

@@ -62,8 +62,7 @@ impl RuntimeProjectData {
         let guard = self.tracker.begin_operation().ok_or_else(|| {
             "Hull is shutting down. Reopen the project to send a message.".to_owned()
         })?;
-        let attempt = AttemptId::new();
-        let tool_activity = self.runtime.prepare_tool_activity(run, attempt).ok();
+        let tool_activity = self.runtime.prepare_tool_activity(run).ok();
         let provisional = self.runtime.subscribe_provisional();
         let runtime = self.runtime.clone();
         let input = DeliverSeatMessageInput {
@@ -77,7 +76,6 @@ impl RuntimeProjectData {
             ),
             execution: SeatMessageExecution {
                 run,
-                attempt,
                 task: task_id,
                 scope: work.scope,
                 route: route.route,
@@ -100,7 +98,7 @@ impl RuntimeProjectData {
             SeatMessageDelivery::Submitted { run, .. } => {
                 let (completion_tx, completion) = oneshot::channel();
                 let _ = completion_tx.send(Ok(()));
-                (run, attempt, completion)
+                (run, AttemptId::FIRST, completion)
             }
             SeatMessageDelivery::Queued {
                 started,

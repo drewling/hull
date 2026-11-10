@@ -199,21 +199,15 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-05 Hull chat becomes a seat on the shared harness**, blocker, rewrite, L
 - Merges: RT-01, STORE-14, ARCH-01, UX-02, APP-16.
-- Evidence: `host_conversation.rs:1-4` says the path "never creates project runs, events, transcripts, tools". It has its own prompts (`:22-23`) and a single action, `hull_delegate_project_lead`. It has its own tables `host_conversation_turns` and `host_conversation_draft` (`current_schema.sql:41-59`, text only, with an "uncertain" state) and its own broadcast (`runtime_builder.rs:228`). The app side has its own renderer (`hull_conversation/render.rs:523-663`: prompt, reply and status only, with no tool, delegation or question rows), its own find and copy, and 4 generation counters. It totals about 4.8K LOC. `begin_host_run` and `load_host_run_context` exist but nothing calls them. GOAL.md:38 says Hull chat is "never a separate chat-only system". The delegation strings in `hull.md` have zero matches in code.
-- How: run Hull chat as `SeatId::HULL_LEAD` through `agent_loop` using `begin_host_run` and the normal transcripts. Give it host tools: `list_projects`, `delegate_to_lead`, `ask_lead`, `read_task_result`, plus the inbox and operator tools. Carry over the "never claim a task was recorded unless the action succeeds" rule into the lead prompt. Render it with TranscriptView in a no-chrome mode. Delegation is the delegate tool's row in `tool_calls.rs`, with a seat link and live status. Move `find.rs` into `transcript/` so both chats get Cmd-F. Keep per-command retry as a row adapter until `send_tests.rs` passes. Replace the draft table with `drafts(seat_id PK, text, revision)`. Delete `host_conversation*`, its tables, HostConversationStreamEvent and `render_turn`. About -3.5K LOC, with hull_conversation at about 900.
-- Depends on: P2-07, P2-10.
-
-**P2-07 Runs: one table with real columns, no attempts aggregate**, high, simplify, L
-- Merges: STORE-06.
-- Evidence: `runs.context_json` has an 18-line json CHECK with the lead UUID (`current_schema.sql:174-191`). Runs have no timestamps. `execution.rs` (803), `run_state.rs` (639), `attempt_start.rs`, `generation_admission.rs` and `completed_outcome_landing.rs` add up to about 2.3K LOC.
-- How: use the runs columns from section 2, with fallback incrementing `attempt` and updating `model`. Add a partial unique index for one running run per seat. Repoint usage and transcripts to `run_id` plus an attempt integer. Target about 500 LOC.
-- Depends on: none.
+- Evidence: `host_conversation.rs:1-4` says the path "never creates project runs, events, transcripts, tools". It has its own prompts (`:22-23`) and a single action, `hull_delegate_project_lead`. It has its own tables `host_conversation_turns` and `host_conversation_draft` (`current_schema.sql:41-59`, text only, with an "uncertain" state) and its own broadcast (`runtime_builder.rs:228`). The app side has its own renderer (`hull_conversation/render.rs:523-663`: prompt, reply and status only, with no tool, delegation or question rows), its own find and copy, and 4 generation counters. It totals about 4.8K LOC. `RunTarget::Host` exists, but nothing starts a run with it. GOAL.md:38 says Hull chat is "never a separate chat-only system". The delegation strings in `hull.md` have zero matches in code.
+- How: run Hull chat as `SeatId::HULL_LEAD` through `agent_loop` using `begin_run` with `RunTarget::Host` and the normal transcripts. Give it host tools: `list_projects`, `delegate_to_lead`, `ask_lead`, `read_task_result`, plus the inbox and operator tools. Carry over the "never claim a task was recorded unless the action succeeds" rule into the lead prompt. Render it with TranscriptView in a no-chrome mode. Delegation is the delegate tool's row in `tool_calls.rs`, with a seat link and live status. Move `find.rs` into `transcript/` so both chats get Cmd-F. Keep per-command retry as a row adapter until `send_tests.rs` passes. Replace the draft table with `drafts(seat_id PK, text, revision)`. Delete `host_conversation*`, its tables, HostConversationStreamEvent and `render_turn`. About -3.5K LOC, with hull_conversation at about 900.
+- Depends on: P2-10.
 
 **P2-08 Work: one tasks table**, high, rewrite, L
 - Merges: STORE-07, ARCH-04.
 - Evidence: work is spread over `tasks`, `queue_items` (with DEFERRABLE FKs), `work_intents`, `work_execution_inputs`, `work_evidence`, `work_outcomes`, `work_acceptances`, `work_cancellations` and `away_interval_blockers`, with about 11 events and about 20 errors, including "task does not have a W2a work intent". Delegation and handoff are already plain `send_message` (`project.handoff_work` and `project.delegate_work` are gone), so no queue successor, handoff context or handed-off state remains.
 - How: one tasks table (section 2): a task is what a seat tracks for itself, with no delegation or handoff transaction. Edit GOAL.md item 19 ("task rows" instead of queues) in the same PR if it names the mechanism. Target about 1.5-2K LOC.
-- Depends on: P2-07.
+- Depends on: none.
 
 **P2-09 Decisions: one mutable row per question**, high, rewrite, L
 - Merges: STORE-08, ARCH-19.
@@ -289,9 +283,9 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-21 Usage: one row per response, and wire per-seat cost**, high, fix, M
 - Merges: STORE-17, STORE-M3.
-- Evidence: `usage_records` uses report_key and revision with cursor paging (`usage.rs`, `usage_read.rs`, `mission_usage.rs`, 315 LOC). `mission_usage.rs:30,47` filters by `json_extract(context_json)` and sums JSON in Rust. `seat_usage_page` is the only per-seat read and nothing calls it in production. The app has no cache hit rate or seat cost (GOAL 3 and 14).
+- Evidence: `usage_records` uses report_key and revision with cursor paging (`usage.rs`, `usage_read.rs`, `mission_usage.rs`, 315 LOC). `mission_usage.rs` filters by `json_extract(payload_json)` and sums JSON in Rust. `seat_usage_page` is the only per-seat read and nothing calls it in production. The app has no cache hit rate or seat cost (GOAL 3 and 14).
 - How: `usage(run_id, attempt, seat_id, mission_id, model, input, output, cache_read, cache_write, cost_usd, at)`, written once per provider response. Add `usage_totals(project, Seat|Mission)` as SQL `SUM ... GROUP BY`, wire it through the Runtime into the seat view and roster, and show "tokens only" when the price is unknown.
-- Depends on: P2-07.
+- Depends on: none.
 
 #### 2b. Harness engine
 
@@ -311,7 +305,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: RT-13.
 - Evidence: 113 SourceRevision references in production. Placeholder hashes: `sha256(b"pending route resolution")` (`generation_commands.rs:42-45`), `b"hull-cli-lifecycle-v1"` (`cli/pipe.rs:421`) and `b"project-mcp-config-v1"` (`project_mcp_config.rs:81`).
 - How: record `route_id` and `model` on the run. Read AGENTS.md and instructions fresh each turn. Delete SourceRevision from the Generate, routine and CLI signatures and from `portable_instruction_update` pinning. About -300 LOC in runtime, more in core and store.
-- Depends on: P2-07.
+- Depends on: none.
 
 **P2-26 Hook results as a typed transcript entry, not fake tool calls**, medium, simplify, S
 - Merges: RT-17.
@@ -339,8 +333,8 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-33 Core types and one time library**, low, simplify, L
 - Merges: CORE-05, CORE-06, ARCH-17.
-- Evidence: HostRunContext has a hand-written Serialize and Deserialize (`context.rs:62,79`). `ViewAvailability<T>` has 4 states with 121 uses. chrono is a dependency of all 7 crates, and jiff of core, runtime and app.
-- How: one RunContext with a tagged `RunTarget`. Replace ViewAvailability with Option or Result (ToolOutcome::Unknown is gone). Change Timestamp to `jiff::Timestamp` and remove chrono one crate at a time, checking with cargo-tree.
+- Evidence: `ViewAvailability<T>` has 4 states with 121 uses. chrono is a dependency of all 7 crates, and jiff of core, runtime and app.
+- How: replace ViewAvailability with Option or Result (ToolOutcome::Unknown is gone). Change Timestamp to `jiff::Timestamp` and remove chrono one crate at a time, checking with cargo-tree.
 - Depends on: none.
 
 **P2-34 MCP: concurrent calls, a small session key, simpler checks, catalog freshness, one connect helper**, high, fix, S

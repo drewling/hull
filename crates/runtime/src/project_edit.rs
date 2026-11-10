@@ -156,7 +156,7 @@ pub(super) async fn edit(
             message: "edit was admitted but did not start".into(),
         };
     }
-    if run.scope.project() != project {
+    if run.project() != Some(project) {
         return ToolOutcome::Denied {
             reason: "project edit is outside the authorized project".into(),
         };

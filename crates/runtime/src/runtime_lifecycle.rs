@@ -269,14 +269,9 @@ impl Runtime {
         active: &ActiveRun,
     ) -> Result<CommitReceipt, RuntimeError> {
         let owner = active.owner;
-        let attempt = active.attempt;
         let receipt = self
             .store_call(move |store| {
-                if let Some(attempt) = attempt {
-                    store.cancel_run_attempt(command_id, run, attempt, owner)
-                } else {
-                    store.transition_run(command_id, run, RunState::Cancelled, owner)
-                }
+                store.finish_run(command_id, run, RunState::Cancelled, owner, None)
             })
             .await?;
         *active

@@ -245,13 +245,16 @@ async fn leave_missing_lead_history_input(
     let scope = hull_core::Scope::new(project, None, None).unwrap();
     runtime
         .store_call(move |store| {
-            store.begin_run(hull_core::RunContext::new(
-                run,
-                task,
-                scope,
-                lead,
-                Vec::new(),
-            ))?;
+            store.begin_run(hull_store::NewRun {
+                id: run,
+                target: hull_core::RunTarget::Project {
+                    project: scope.project(),
+                    task,
+                },
+                seat: lead,
+                route_id: "route".to_owned(),
+                model: "model".to_owned(),
+            })?;
             Ok(())
         })
         .await
@@ -299,7 +302,6 @@ async fn complete_delegated_project_run(
     runtime
         .generate_with_seat_model_selection(
             hull_core::RunId::new(),
-            hull_core::AttemptId::new(),
             task,
             hull_core::Scope::new(project, None, None).unwrap(),
             lead,

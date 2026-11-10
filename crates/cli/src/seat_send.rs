@@ -1,9 +1,9 @@
 //! Seat-send requests and slash-command message expansion for the CLI.
 
 use super::{
-    AttemptId, CliError, CommandId, ContentBlock, ContentHash, Message, MessageId, Path, PathBuf,
-    ProjectId, ProjectRelativePath, ProviderEffort, ProviderRequestDefaults, ROSTER_LIMIT, Role,
-    RunId, Runtime, RuntimeCommand, Scope, SeatId, SeatModelRoute, SeatModelTarget, SourceRevision,
+    CliError, CommandId, ContentBlock, ContentHash, Message, MessageId, Path, PathBuf, ProjectId,
+    ProjectRelativePath, ProviderEffort, ProviderRequestDefaults, ROSTER_LIMIT, Role, RunId,
+    Runtime, RuntimeCommand, Scope, SeatId, SeatModelRoute, SeatModelTarget, SourceRevision,
     TaskId, parse_id, undo,
 };
 use serde_json::{Value, json};
@@ -226,7 +226,6 @@ pub(super) async fn send(
             .submit(RuntimeCommand::Generate {
                 command_id: generate_command,
                 run,
-                attempt: AttemptId::new(),
                 task,
                 scope,
                 owner: seat_id,
@@ -242,7 +241,6 @@ pub(super) async fn send(
         runtime
             .generate_with_seat_model_selection(
                 run,
-                AttemptId::new(),
                 task,
                 scope,
                 seat_id,

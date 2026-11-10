@@ -30,7 +30,6 @@ async fn traversal_project_write_is_rejected_without_changing_files() {
         .submit(generate_command(
             CommandId::new(),
             run,
-            AttemptId::new(),
             task,
             Scope::new(project, None, None).unwrap(),
             seat,
@@ -93,7 +92,6 @@ async fn malformed_tool_argument_fragments_never_dispatch_the_tool() {
         .submit(generate_command(
             CommandId::new(),
             run,
-            AttemptId::new(),
             task,
             Scope::new(project, None, None).unwrap(),
             seat,
@@ -138,13 +136,11 @@ async fn tool_schema_min_length_is_enforced_before_dispatch() {
     let seat = SeatId::new();
     let task = TaskId::new();
     let run = RunId::new();
-    let attempt = AttemptId::new();
     create_project_and_task(&runtime, project, seat, task).await;
     let result = runtime
         .submit(generate_command(
             CommandId::new(),
             run,
-            attempt,
             task,
             Scope::new(project, None, None).unwrap(),
             seat,
@@ -195,14 +191,12 @@ async fn unknown_tool_call_returns_error_and_continues() {
     let seat = SeatId::new();
     let task = TaskId::new();
     let run = RunId::new();
-    let attempt = AttemptId::new();
     create_project_and_task(&runtime, project, seat, task).await;
 
     let result = runtime
         .submit(generate_command(
             CommandId::new(),
             run,
-            attempt,
             task,
             Scope::new(project, None, None).unwrap(),
             seat,
@@ -269,7 +263,6 @@ async fn duplicate_provider_call_ids_reject_the_complete_proposal_set_before_dis
         .submit(generate_command(
             CommandId::new(),
             run,
-            AttemptId::new(),
             task,
             Scope::new(project, None, None).unwrap(),
             seat,
@@ -317,7 +310,6 @@ async fn cancelled_tool_cancels_the_run() {
         .submit(generate_command(
             CommandId::new(),
             run,
-            AttemptId::new(),
             task,
             Scope::new(project, None, None).unwrap(),
             seat,
@@ -356,7 +348,6 @@ async fn failed_start_attempt_is_terminalized_releases_owner_and_keeps_seat() {
     create_project_and_task(&runtime, project, seat, task).await;
     let scope = Scope::new(project, None, None).unwrap();
     let failed_run = RunId::new();
-    let failed_attempt = AttemptId::new();
     let source = SourceRevision::new(
         ProjectRelativePath::new("route.toml").unwrap(),
         ContentHash::sha256(b"route"),
@@ -365,12 +356,17 @@ async fn failed_start_attempt_is_terminalized_releases_owner_and_keeps_seat() {
         .store_call(move |store| {
             store.admit_generate(
                 CommandId::new(),
-                failed_run,
-                failed_attempt,
-                task,
-                &scope,
+                &hull_store::NewRun {
+                    id: failed_run,
+                    target: hull_core::RunTarget::Project {
+                        project: scope.project(),
+                        task,
+                    },
+                    seat,
+                    route_id: "route".to_owned(),
+                    model: "model".to_owned(),
+                },
                 vec![source],
-                seat,
                 hull_store::GenerateAdmissionOptions::default(),
             )
         })
@@ -378,12 +374,7 @@ async fn failed_start_attempt_is_terminalized_releases_owner_and_keeps_seat() {
     let admission = admission.unwrap();
 
     runtime
-        .cleanup_failed_attempt_admission(
-            project,
-            failed_run,
-            failed_attempt,
-            admission.context.owner,
-        )
+        .cleanup_failed_attempt_admission(project, failed_run, admission.context.owner)
         .await
         .unwrap();
 
@@ -411,7 +402,6 @@ async fn failed_start_attempt_is_terminalized_releases_owner_and_keeps_seat() {
         .submit(generate_command(
             CommandId::new(),
             RunId::new(),
-            AttemptId::new(),
             task,
             Scope::new(project, None, None).unwrap(),
             seat,

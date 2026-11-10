@@ -1,7 +1,6 @@
 use hull_core::{
-    AttemptId, AttemptRouteSnapshot, AttemptState, CommandId, ContentHash, ProjectId,
-    ProjectRelativePath, QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SourceRevision,
-    TaskId,
+    CommandId, ContentHash, ProjectId, ProjectRelativePath, QueueItemId, RunContext, RunId,
+    RunState, RunTarget, SeatId, TaskId,
 };
 use hull_store::{
     ProjectFileWriteError, ProjectMutationAfterImage, ProjectMutationSnapshotState, Store,
@@ -67,18 +66,18 @@ fn create_project_and_run(store: &Store, owner: SeatId, project: ProjectId) -> R
             owner,
         )
         .unwrap();
-    let run = RunContext::new(
-        RunId::new(),
-        task,
-        Scope::new(project, None, None).unwrap(),
-        owner,
-        vec![SourceRevision::new(
-            ProjectRelativePath::new("instructions.md").unwrap(),
-            ContentHash::sha256(b"instructions"),
-        )],
-    );
-    store.begin_run(run.clone()).unwrap();
-    run
+    let target = RunTarget::Project { project, task };
+    let run = RunId::new();
+    store
+        .begin_run(hull_store::NewRun {
+            id: run,
+            target,
+            seat: owner,
+            route_id: "route".to_owned(),
+            model: "model".to_owned(),
+        })
+        .unwrap();
+    RunContext { run, owner, target }
 }
 
 fn assert_no_round_snapshots(
@@ -97,38 +96,14 @@ fn assert_no_round_snapshots(
 }
 
 fn complete_test_run(store: &Store, run: &RunContext, owner: SeatId) {
-    let attempt = AttemptId::new();
     store
-        .start_attempt(
-            run.run,
-            attempt,
-            AttemptRouteSnapshot {
-                provider: "fixture".into(),
-                route: "fixture-route".into(),
-                model: "fixture-model".into(),
-                source_revision: run.sources[0].clone(),
-                credential_ref: None,
-            },
-            None,
-        )
-        .unwrap();
-    store
-        .transition_attempt(
-            CommandId::new(),
-            run.run,
-            attempt,
-            AttemptState::Completed,
-            owner,
-        )
-        .unwrap();
-    store
-        .transition_run(CommandId::new(), run.run, RunState::Completed, owner)
+        .finish_run(CommandId::new(), run.run, RunState::Completed, owner, None)
         .unwrap();
 }
 
 fn finish_run_without_attempt(store: &Store, run: RunId, owner: SeatId) {
     store
-        .transition_run(CommandId::new(), run, RunState::Completed, owner)
+        .finish_run(CommandId::new(), run, RunState::Completed, owner, None)
         .unwrap();
 }
 
@@ -630,7 +605,7 @@ fn undo_history_lists_newest_installed_rounds_and_reads_completed_runs() {
         std::fs::write(project_root.join("notes.txt"), after).unwrap();
     }
     store
-        .transition_run(CommandId::new(), run.run, RunState::Completed, owner)
+        .finish_run(CommandId::new(), run.run, RunState::Completed, owner, None)
         .unwrap();
 
     let rounds = store

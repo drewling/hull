@@ -1,7 +1,6 @@
 use super::*;
 use crate::{
-    AttemptState, CommandId, ContentHash, CreateTaskWithInput, ProjectRelativePath, RunContext,
-    RunState, Scope, SourceRevision,
+    AttemptId, CommandId, ContentHash, CreateTaskWithInput, ProjectRelativePath, RunState,
 };
 use hull_core::{ContentBlock, Message, MessageId, Role};
 use tempfile::TempDir;
@@ -81,35 +80,20 @@ fn source_fixture(completed: bool) -> SourceFixture {
         task,
         input,
     } = source_fixture_base();
-    let source_revision = SourceRevision::new(
-        ProjectRelativePath::new("instructions.md").unwrap(),
-        ContentHash::sha256(b"instructions"),
-    );
     let run = RunId::new();
     store
-        .begin_run(RunContext::new(
-            run,
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            vec![source_revision.clone()],
-        ))
-        .unwrap();
-    let attempt = AttemptId::new();
-    store
-        .start_attempt(
-            run,
-            attempt,
-            AttemptRouteSnapshot {
-                provider: "fixture".to_owned(),
-                route: "fixture-route".to_owned(),
-                model: "fixture-model".to_owned(),
-                source_revision,
-                credential_ref: None,
+        .begin_run(crate::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Project {
+                project: project,
+                task: task,
             },
-            None,
-        )
+            seat: seat,
+            route_id: "route".to_owned(),
+            model: "model".to_owned(),
+        })
         .unwrap();
+    let attempt = AttemptId::FIRST;
 
     let messages = vec![
         Message::new(
@@ -135,16 +119,7 @@ fn source_fixture(completed: bool) -> SourceFixture {
 
     if completed {
         store
-            .transition_attempt(
-                CommandId::new(),
-                run,
-                attempt,
-                AttemptState::Completed,
-                seat,
-            )
-            .unwrap();
-        store
-            .transition_run(CommandId::new(), run, RunState::Completed, seat)
+            .finish_run(CommandId::new(), run, RunState::Completed, seat, None)
             .unwrap();
     }
 
@@ -197,11 +172,14 @@ fn chat_history_returns_input_and_messages_until_context_is_cleared() {
             .is_empty()
     );
 
-    let (run, attempt, _) = fixture
+    let target = fixture
         .store
         .manual_compaction_target(fixture.project, fixture.seat)
         .unwrap();
-    assert_eq!((run, attempt), (fixture.run, fixture.attempt));
+    assert_eq!(
+        (target.context.run, target.attempt),
+        (fixture.run, fixture.attempt)
+    );
 }
 
 #[test]

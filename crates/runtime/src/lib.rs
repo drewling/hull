@@ -172,7 +172,7 @@ pub use hull_store::{
     DecisionNotificationKind, DecisionOutboxCursor, DecisionOutboxPage, DeleteRoutineInput,
     DueWakePage, EditRoutineInput, EventPage, EvidenceEpisodePage, EvidencePageCursor,
     HostConversationDraft, HostConversationTurn, HostConversationTurnState, MAX_DUE_WAKE_PAGE_SIZE,
-    MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, ModelSourcePage, ModelSourcePageCursor,
+    MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, ModelSourcePage, ModelSourcePageCursor, NewRun,
     PendingWorkObligations, PodRecord, ProjectActiveWorkCandidate, ProjectActiveWorkPage,
     ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState, ProjectListChangePage,
     ProjectListItem, ProjectListPage, ProjectListSnapshot, ProjectMissionSnapshot, ProjectRecord,
@@ -197,10 +197,10 @@ use hull_core::QueueItemId;
 #[cfg(test)]
 use hull_core::Scope;
 use hull_core::{
-    Actor, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, ContentBlock, ContentHash,
-    DecisionId, Message, MessageId, ProjectId, Role, RunContext, RunId, RunState, SeatId,
-    SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall, ToolCallId,
-    ToolOutcome, ToolResult, UsageRecord, UsageRoute, UsageStatus, WakeId,
+    Actor, ArtifactRef, AttemptId, ContentBlock, ContentHash, DecisionId, Message, MessageId,
+    ProjectId, Role, RunContext, RunId, RunState, SeatId, SourceRevision, TaskId, TerminalReason,
+    Timestamp, TokenUsage, ToolCall, ToolCallId, ToolOutcome, ToolResult, UsageRecord, UsageRoute,
+    UsageStatus, WakeId,
 };
 use hull_mcp::{McpError, McpSession};
 use hull_providers::{PRICE_CATALOG_REVISION, ProviderRateLimitWindow, calculate_usage_cost};
@@ -310,7 +310,6 @@ struct ActiveRun {
     cancellation: CancellationToken,
     owner: SeatId,
     project: ProjectId,
-    attempt: Option<AttemptId>,
     cancellation_committed: Arc<AtomicBool>,
     cancellation_receipt: Arc<Mutex<Option<CommitReceipt>>>,
     terminal_persisted: Arc<AtomicBool>,
@@ -463,11 +462,10 @@ impl Runtime {
     pub fn prepare_tool_activity(
         &self,
         run: RunId,
-        attempt: AttemptId,
     ) -> Result<ToolActivitySubscription, RuntimeError> {
         self.inner
             .tool_activity
-            .prepare(run, attempt)
+            .prepare(run)
             .ok_or(RuntimeError::ToolActivityAlreadyObserved)
     }
 }
@@ -661,7 +659,6 @@ impl Runtime {
             RuntimeCommand::Generate {
                 command_id,
                 run,
-                attempt,
                 task,
                 scope,
                 owner,
@@ -674,7 +671,6 @@ impl Runtime {
                 .generate(
                     command_id,
                     run,
-                    attempt,
                     task,
                     scope,
                     owner,
@@ -728,32 +724,14 @@ impl Runtime {
         &self,
         project: ProjectId,
         run: RunId,
-        attempt: AttemptId,
         owner: SeatId,
     ) -> Result<(), RuntimeError> {
-        let snapshot = self
-            .store_call(move |store| store.generation_retry_snapshot(project, run, attempt))
+        let record = self
+            .store_call(move |store| store.run_record(project, run))
             .await?;
-        let Some(run_record) = snapshot.run else {
-            return Ok(());
-        };
-        if let Some(attempt_record) = snapshot.requested_attempt
-            && attempt_record.state == AttemptState::Running
-        {
+        if record.is_some_and(|record| record.state == RunState::Running) {
             self.store_call(move |store| {
-                store.transition_attempt(
-                    CommandId::new(),
-                    run,
-                    attempt,
-                    AttemptState::Failed,
-                    owner,
-                )
-            })
-            .await?;
-        }
-        if run_record.state == RunState::Running {
-            self.store_call(move |store| {
-                store.transition_run(CommandId::new(), run, RunState::Failed, owner)
+                store.finish_run(CommandId::new(), run, RunState::Failed, owner, None)
             })
             .await?;
         }

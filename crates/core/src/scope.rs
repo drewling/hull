@@ -42,6 +42,16 @@ impl Scope {
         })
     }
 
+    /// Project-wide scope with no mission or slice.
+    #[must_use]
+    pub const fn of_project(project: ProjectId) -> Self {
+        Self {
+            project,
+            mission: None,
+            slice: None,
+        }
+    }
+
     #[must_use]
     pub const fn project(&self) -> ProjectId {
         self.project

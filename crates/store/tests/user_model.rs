@@ -4,14 +4,14 @@ mod lifecycle;
 mod privacy;
 
 use hull_core::{
-    Actor, AttemptId, AttemptRouteSnapshot, AttemptState, BeliefUncertainty, CommandId,
-    ConditionalBelief, ConditionalBeliefInput, ContentHash, DecisionHopState, DecisionOption,
-    DecisionOptionId, DecisionRequest, DecisionResponseKind, DecisionUrgency, EventCursor,
-    EvidenceCursor, EvidenceEpisode, EvidenceEpisodeId, EvidenceEpisodeInput, EvidenceTrust,
-    LearningControls, ModelDimension, ModelRevision, ModelScope, ModelSource, ModelSourceId,
-    ModelStateRevision, ProjectId, ProjectRelativePath, RunContext, RunId, RunState, Scope, SeatId,
-    SourcePermissions, SourceRevision, SourceStatus, Timestamp, UserModelId, UserModelRevision,
-    UserModelRevisionId, UserModelRevisionInput,
+    Actor, AttemptId, BeliefUncertainty, CommandId, ConditionalBelief, ConditionalBeliefInput,
+    ContentHash, DecisionHopState, DecisionOption, DecisionOptionId, DecisionRequest,
+    DecisionResponseKind, DecisionUrgency, EventCursor, EvidenceCursor, EvidenceEpisode,
+    EvidenceEpisodeId, EvidenceEpisodeInput, EvidenceTrust, LearningControls, ModelDimension,
+    ModelRevision, ModelScope, ModelSource, ModelSourceId, ModelStateRevision, ProjectId,
+    ProjectRelativePath, RunId, RunState, Scope, SeatId, SourcePermissions, SourceRevision,
+    SourceStatus, Timestamp, UserModelId, UserModelRevision, UserModelRevisionId,
+    UserModelRevisionInput,
 };
 use hull_store::{
     AdvanceDecisionRouteInput, AdvanceUserBehaviorCursorInput, AnswerDecisionInput,
@@ -554,49 +554,20 @@ fn completed_generation_for_seat(fixture: &Fixture, seat: SeatId) -> (RunId, Att
         )
         .unwrap();
     let run = RunId::new();
-    let source_revision = SourceRevision::new(
-        ProjectRelativePath::new("generation/instructions.md").unwrap(),
-        ContentHash::sha256(b"generation instructions"),
-    );
     fixture
         .store
-        .begin_run(RunContext::new(
-            run,
-            task,
-            Scope::new(project, None, None).unwrap(),
+        .begin_run(hull_store::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Project { project, task },
             seat,
-            vec![source_revision.clone()],
-        ))
+            route_id: "route".to_owned(),
+            model: "model".to_owned(),
+        })
         .unwrap();
-    let attempt = AttemptId::new();
+    let attempt = AttemptId::FIRST;
     fixture
         .store
-        .start_attempt(
-            run,
-            attempt,
-            AttemptRouteSnapshot {
-                provider: "fixture".to_owned(),
-                route: "m1-test".to_owned(),
-                model: "fixture-model".to_owned(),
-                source_revision,
-                credential_ref: None,
-            },
-            None,
-        )
-        .unwrap();
-    fixture
-        .store
-        .transition_attempt(
-            CommandId::new(),
-            run,
-            attempt,
-            AttemptState::Completed,
-            seat,
-        )
-        .unwrap();
-    fixture
-        .store
-        .transition_run(CommandId::new(), run, RunState::Completed, seat)
+        .finish_run(CommandId::new(), run, RunState::Completed, seat, None)
         .unwrap();
     (run, attempt)
 }
@@ -606,7 +577,7 @@ fn completed_attempt_event_for_seat(fixture: &Fixture, seat: SeatId) -> hull_cor
         ModelScope::Project(project) => *project,
         ModelScope::OwnerGlobal => unreachable!("fixture uses a project scope"),
     };
-    let (run, attempt) = completed_generation_for_seat(fixture, seat);
+    let (run, _) = completed_generation_for_seat(fixture, seat);
     fixture
         .store
         .events_after(project, EventCursor::new(0), 100)
@@ -617,12 +588,10 @@ fn completed_attempt_event_for_seat(fixture: &Fixture, seat: SeatId) -> hull_cor
             event.actor == Actor::Seat(seat)
                 && matches!(
                     &event.event,
-                    hull_core::DomainEvent::AttemptTransitioned {
+                    hull_core::DomainEvent::RunTransitioned {
                         run: event_run,
-                        attempt: event_attempt,
-                        state: AttemptState::Completed,
-                        ..
-                    } if *event_run == run && *event_attempt == attempt
+                        state: RunState::Completed,
+                    } if *event_run == run
                 )
         })
         .expect("completed seat attempt event is persisted")

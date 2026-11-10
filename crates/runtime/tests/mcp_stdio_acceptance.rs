@@ -2,9 +2,8 @@
 mod interrupted;
 
 use hull_core::{
-    AttemptId, CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId,
-    ProjectRelativePath, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId,
-    ToolOutcome,
+    CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath,
+    QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId, ToolOutcome,
 };
 use hull_mcp::StdioServer;
 use hull_providers::{ProviderError, ProviderId, Route, RouteId};
@@ -218,7 +217,6 @@ fn generate_command(project: ProjectId, task: TaskId, owner: SeatId) -> RuntimeC
     RuntimeCommand::Generate {
         command_id: CommandId::new(),
         run: RunId::new(),
-        attempt: AttemptId::new(),
         task,
         scope: Scope::new(project, None, None).unwrap(),
         owner,

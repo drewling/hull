@@ -2,8 +2,8 @@ use super::*;
 
 #[test]
 fn provisional_output_resets_text_and_sequence_on_attempt_change() {
-    let earlier = AttemptId::new();
-    let current = AttemptId::new();
+    let earlier = AttemptId::FIRST;
+    let current = AttemptId::FIRST;
 
     let mut text = "superseded output".to_owned();
     let mut displayed_attempt = Some(earlier);
@@ -53,8 +53,8 @@ fn provisional_output_resets_text_and_sequence_on_attempt_change() {
 
 #[test]
 fn activity_attempt_change_resets_sequence_before_new_stream_output() {
-    let earlier = AttemptId::new();
-    let current = AttemptId::new();
+    let earlier = AttemptId::FIRST;
+    let current = AttemptId::FIRST;
     let mut text = "superseded output".to_owned();
     let mut displayed_attempt = Some(earlier);
     let mut last_sequence = 4;
@@ -86,7 +86,7 @@ fn activity_attempt_change_resets_sequence_before_new_stream_output() {
 
 #[test]
 fn provisional_output_accepts_restarted_sequence_within_same_attempt() {
-    let attempt = AttemptId::new();
+    let attempt = AttemptId::FIRST;
 
     let mut text = "first call".to_owned();
     let mut displayed_attempt = Some(attempt);
