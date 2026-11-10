@@ -1,45 +1,6 @@
 use super::*;
 
 impl AppShell {
-    pub(super) fn request_project_list(&mut self, cx: &mut Context<Self>) {
-        self.request_project_page(0, cx);
-    }
-
-    pub(super) fn request_more_projects(&mut self, cx: &mut Context<Self>) {
-        if let Some(offset) = self.project_list_next_offset {
-            self.request_project_page(offset, cx);
-        }
-    }
-
-    pub(super) fn retry_project_list(&mut self, cx: &mut Context<Self>) {
-        if self.project_list_next_offset.is_some() && !self.project_items.is_empty() {
-            self.request_more_projects(cx);
-        } else {
-            self.request_project_list(cx);
-        }
-    }
-
-    pub(super) fn request_project_page(&mut self, offset: usize, cx: &mut Context<Self>) {
-        if self.project_list_task.is_some() || self.project_list_refreshing {
-            return;
-        }
-        let Some(data) = self.host_runtime_data() else {
-            return;
-        };
-        self.inbox_count_epoch = self.inbox_count_epoch.wrapping_add(1);
-        self.inbox_count = crate::decisions::InboxCountState::Loading;
-        self.project_list_loading = true;
-        self.project_list_error = false;
-        let task = cx.spawn(async move |this, cx| {
-            let outcome = data
-                .load_project_list_snapshot(offset, PROJECT_PAGE_SIZE)
-                .await;
-            let _ = this.update(cx, |shell, cx| shell.finish_project_list_load(outcome, cx));
-        });
-        self.project_list_task = Some(task);
-        cx.notify();
-    }
-
     pub(super) fn create_project_from_picker(&mut self, cx: &mut Context<Self>) {
         if self.project_picker_task.is_some() {
             return;
@@ -263,15 +224,11 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(item) = self.project_items.iter().find(|item| item.id == project) else {
-            return;
-        };
-        let name = item.name.clone();
+        let name = self.project_name(project, cx);
         self.rename_input.update(cx, |input, cx| {
             input.set_value(name, window, cx);
         });
         self.rename_project = Some(project);
-        self.project_menu = None;
         cx.notify();
     }
 
@@ -339,43 +296,6 @@ impl AppShell {
             });
         });
         self.project_command_task = Some(task);
-        cx.notify();
-    }
-
-    pub(super) fn finish_project_list_load(
-        &mut self,
-        outcome: ProjectListSnapshotLoadOutcome,
-        cx: &mut Context<Self>,
-    ) {
-        self.project_list_loading = false;
-        let mut should_refresh_inbox_count = false;
-        let mut snapshot_cursor = None;
-        if let Ok(snapshot) = outcome.result {
-            if outcome.offset == 0 {
-                snapshot_cursor = Some(snapshot.cursor);
-            }
-            let page = snapshot.page;
-            if outcome.offset == 0 {
-                self.project_items = page.projects;
-            } else if outcome.offset == self.project_items.len() {
-                self.project_items.extend(page.projects);
-            }
-            self.project_list_next_offset = page.next_offset;
-            self.project_list_error = false;
-            should_refresh_inbox_count = outcome.offset == 0;
-        } else {
-            self.project_list_error = true;
-            self.inbox_count = crate::decisions::InboxCountState::Failed;
-        }
-        drop(self.project_list_task.take());
-        if should_refresh_inbox_count {
-            self.refresh_inbox_count(cx);
-        }
-        if let (Some(cursor), Some(data)) = (snapshot_cursor, self.host_runtime_data())
-            && self.project_list_event_task.is_none()
-        {
-            self.start_project_list_event_consumer(data, cursor, cx);
-        }
         cx.notify();
     }
 
