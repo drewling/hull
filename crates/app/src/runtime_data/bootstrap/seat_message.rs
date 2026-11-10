@@ -190,7 +190,8 @@ impl super::RuntimeHostData {
                             loop {
                                 match cancellation_admitted.recv().await {
                                     Ok(event) if event.run == run => break,
-                                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {},
+                                    Ok(_) => {},
+                                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => break,
                                     Err(tokio::sync::broadcast::error::RecvError::Closed) => return Ok(()),
                                 }
                             }

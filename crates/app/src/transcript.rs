@@ -505,12 +505,12 @@ impl TranscriptView {
         cx: &mut Context<Self>,
     ) {
         if self.target == target {
-            self.find = None;
             self.data = data;
             self.seat_name = seat_name;
             return;
         }
 
+        self.find = None;
         self.request_generation = self.request_generation.wrapping_add(1);
         self.load_task = None;
         self.copied_target = None;
