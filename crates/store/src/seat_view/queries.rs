@@ -134,21 +134,13 @@ impl Store {
             };
 
             let mut statement = transaction.prepare(
-                "SELECT t.sequence,t.message_json,
-                        (SELECT json_extract(e.payload,'$.occurred_at')
-                         FROM events e
-                         WHERE e.project_id=?1
-                           AND json_extract(e.payload,'$.event.kind')='transcript_committed'
-                           AND json_extract(e.payload,'$.event.data.run')=t.run_id
-                           AND json_extract(e.payload,'$.event.data.sequence')=t.sequence
-                         ORDER BY e.cursor DESC LIMIT 1)
+                "SELECT t.sequence,t.message_json,t.created_at
                  FROM transcripts t
-                 WHERE t.run_id=?2 AND (?3 IS NULL OR t.sequence>?3) AND t.sequence<=?4
-                 ORDER BY t.sequence LIMIT ?5",
+                 WHERE t.run_id=?1 AND (?2 IS NULL OR t.sequence>?2) AND t.sequence<=?3
+                 ORDER BY t.sequence LIMIT ?4",
             )?;
             let rows = statement.query_map(
                 params![
-                    project.to_string(),
                     run.to_string(),
                     after_sequence,
                     high_water,
@@ -159,7 +151,7 @@ impl Store {
                     Ok((
                         row.get::<_, i64>(0)?,
                         row.get::<_, String>(1)?,
-                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, String>(2)?,
                     ))
                 },
             )?;
@@ -202,7 +194,7 @@ impl Store {
                         StoreError::caused(StoreError::MalformedRecord, source)
                     })?,
                     message: serde_json::from_str(&message_json)?,
-                    committed_at: crate::transcript::parse_transcript_committed_at(committed_at)?,
+                    committed_at: Some(crate::parse_timestamp(&committed_at)?),
                 });
             }
             let last_sequence = records

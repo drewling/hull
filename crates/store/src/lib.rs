@@ -10,6 +10,7 @@ use hull_core::{
     TaskId, Timestamp, ToolCallId, ToolOutcome, UsageRecord, UsageStatus, WakeId,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+pub use seat_context::ChatHistory;
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -26,7 +27,6 @@ mod events;
 mod execution;
 mod generation_admission;
 mod host_conversation;
-mod manual_context_compaction;
 mod mission_usage;
 mod pending_messages;
 mod persistence;
@@ -42,6 +42,7 @@ mod project_tree;
 mod project_work;
 mod routine;
 mod run_state;
+mod seat_context;
 mod seat_model;
 mod seat_turn;
 mod seat_view;
@@ -76,7 +77,6 @@ pub use host_conversation::{
     HostConversationDraft, HostConversationTurn, HostConversationTurnState,
     MAX_HOST_CONVERSATION_TEXT_BYTES,
 };
-pub use manual_context_compaction::{ChatHistorySource, ManualCompactionSource};
 /// Complete project-scoped Active-work candidates and their durable read cursor.
 pub use pending_messages::PendingMessage;
 pub use project_active_work::{
@@ -145,7 +145,7 @@ pub use work_outcome::{MAX_WORK_OUTCOME_BYTES, MAX_WORK_OUTCOME_EVIDENCE_REFS};
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 69;
+pub const CURRENT_SCHEMA_VERSION: i64 = 70;
 /// SQLite `application_id` stamped on every Hull database ("HULL" in ASCII).
 const HULL_APPLICATION_ID: i64 = 0x4855_4C4C;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -633,7 +633,7 @@ fn next_aggregate_version(
     id: &str,
 ) -> Result<u64, StoreError> {
     let version: Option<i64> = transaction.query_row(
-        "SELECT MAX(json_extract(payload,'$.aggregate_version')) FROM events WHERE json_extract(payload,'$.aggregate.kind')=?1 AND json_extract(payload,'$.aggregate.id')=?2",
+        "SELECT MAX(json_extract(payload,'$.aggregate_version')) FROM events WHERE aggregate_kind=?1 AND aggregate_id=?2",
         params![kind, id],
         |row| row.get(0),
     )?;

@@ -188,8 +188,16 @@ impl Store {
             let sequence_sql = i64::try_from(sequence)
                 .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
             transaction.execute(
-                "INSERT INTO transcripts (run_id, sequence, attempt_id, message_json) VALUES (?1, ?2, ?3, ?4)",
-                params![run.to_string(), sequence_sql, attempt.to_string(), serde_json::to_string(message)?],
+                "INSERT INTO transcripts(run_id,sequence,attempt_id,seat_id,created_at,message_json)
+                 VALUES(?1,?2,?3,?4,?5,?6)",
+                params![
+                    run.to_string(),
+                    sequence_sql,
+                    attempt.to_string(),
+                    owner.to_string(),
+                    crate::seat_view::timestamp_text(hull_core::Timestamp::now()),
+                    serde_json::to_string(message)?,
+                ],
             )?;
             last_cursor = append_event(
                 &transaction,

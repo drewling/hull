@@ -161,48 +161,62 @@ fn source_fixture(completed: bool) -> SourceFixture {
 }
 
 #[test]
-fn manual_compaction_source_returns_completed_messages_and_queue_less_chat_history() {
+fn chat_history_returns_input_and_messages_until_context_is_cleared() {
     let fixture = source_fixture(true);
-
-    let source = fixture
+    let history = fixture
         .store
-        .manual_compaction_source(fixture.project, fixture.seat)
+        .completed_chat_history(fixture.project, fixture.seat, None)
         .unwrap();
-
-    assert_eq!(source.source_run(), fixture.run);
-    assert_eq!(source.source_attempt(), fixture.attempt);
-    let transcript_messages = source
-        .transcript_records()
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].0.as_ref(), Some(&fixture.input));
+    let messages = history[0]
+        .1
         .iter()
         .map(|record| &record.message)
         .collect::<Vec<_>>();
-    assert_eq!(
-        transcript_messages,
-        fixture.messages.iter().collect::<Vec<_>>()
+    assert_eq!(messages, fixture.messages.iter().collect::<Vec<_>>());
+
+    fixture
+        .store
+        .clear_transcript_context(fixture.project, fixture.seat)
+        .unwrap();
+    let cleared = fixture
+        .store
+        .completed_chat_history(fixture.project, fixture.seat, None)
+        .unwrap();
+    assert!(
+        cleared
+            .iter()
+            .all(|(input, records)| input.is_none() && records.is_empty())
+    );
+    assert!(
+        fixture
+            .store
+            .context_transcripts(fixture.seat, fixture.run)
+            .unwrap()
+            .is_empty()
     );
 
-    let chat_history = source.chat_history_sources();
-    assert_eq!(chat_history.len(), 1);
-    assert_eq!(chat_history[0].input(), &fixture.input);
-    let history_messages = chat_history[0]
-        .transcripts()
-        .iter()
-        .map(|record| &record.message)
-        .collect::<Vec<_>>();
-    assert_eq!(
-        history_messages,
-        fixture.messages.iter().collect::<Vec<_>>()
-    );
+    let (run, attempt, _) = fixture
+        .store
+        .manual_compaction_target(fixture.project, fixture.seat)
+        .unwrap();
+    assert_eq!((run, attempt), (fixture.run, fixture.attempt));
 }
 
 #[test]
-fn manual_compaction_source_rejects_an_active_run() {
+fn clearing_or_compacting_waits_for_an_active_run() {
     let fixture = source_fixture(false);
-
     assert!(matches!(
         fixture
             .store
-            .manual_compaction_source(fixture.project, fixture.seat),
+            .manual_compaction_target(fixture.project, fixture.seat),
+        Err(StoreError::InvalidTransition)
+    ));
+    assert!(matches!(
+        fixture
+            .store
+            .clear_transcript_context(fixture.project, fixture.seat),
         Err(StoreError::InvalidTransition)
     ));
 }

@@ -162,7 +162,7 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         .unwrap();
     assert_eq!(
         runtime
-            .clear_transcript_context(project, seat, CommandId::new())
+            .clear_transcript_context(project, seat)
             .await
             .unwrap_err()
             .to_string(),
@@ -267,7 +267,7 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         "manual compaction appends one transcript summary"
     );
     let history = runtime
-        .load_completed_chat_history(project, seat, task)
+        .load_completed_chat_history(project, seat, Some(task))
         .await
         .unwrap();
     for turn in [
@@ -392,12 +392,12 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
     }
     let durable_transcript = runtime.load_transcript_history(run).await.unwrap();
     runtime
-        .clear_transcript_context(project, seat, CommandId::new())
+        .clear_transcript_context(project, seat)
         .await
         .unwrap();
     assert_eq!(
         runtime
-            .load_completed_chat_history(project, seat, task)
+            .load_completed_chat_history(project, seat, Some(task))
             .await
             .unwrap(),
         Vec::new()

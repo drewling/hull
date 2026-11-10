@@ -185,21 +185,9 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 #### 2a. Store hot paths and store replacement
 
-**P2-01 Transcript timestamps without scanning the event journal**, blocker, fix, S
-- Merges: STORE-M1.
-- Evidence: `seat_view/queries.rs:136-147` runs a correlated `json_extract` scan of every project event for every message row on a page, because transcripts have no time column (`current_schema.sql:272-278`). The same pattern appears in the roster (`project_work/roster.rs:234-243`) and decision history (`decision/queries.rs:269,363`). It holds the single store mutex, so every write blocks behind it.
-- How: add `created_at` to transcripts, write it at insert (`transcript.rs:49`) and select it directly. Page the roster by `(created_at, id)`. Add a CI check that `json_extract(` never runs on `events` in store src.
-- Depends on: none.
-
-**P2-02 Chat turns and compaction without replaying the whole journal**, blocker, fix, S
-- Merges: STORE-M2, STORE-23.
-- Evidence: `runtime transcript_artifacts.rs:41-60` deserialises every project event from cursor 0 to find the last TranscriptContextCleared. It runs on every chat turn admission (`generation_admission.rs:154`) and on manual compaction (`manual_compaction.rs:123`). `manual_context_compaction.rs` is 298 LOC with its own source types.
-- How: add `seats.context_start_seq`. Compaction inserts a summary message and advances it in one transaction, and history loads `WHERE seq >= context_start_seq`. Delete TranscriptContextCleared, the journal scan and the ChatHistorySource and ManualCompactionSource types. About -500 LOC.
-- Depends on: none.
-
 **P2-03 Away policy as two plain tables, and delete aggregate versioning**, high, rewrite, S
 - Merges: STORE-04, STORE-02.
-- Evidence: `away.rs:138-200` replays every owner-global event on every decision command (`load_presence`). `next_aggregate_version` (`lib.rs:669-686`) runs an unindexed `json_extract` MAX over events in 34 call expressions, including every transcript message and usage report. That measured about 90ms per scan at 50k events. Nothing outside the store reads the value, and only `away.rs:204,237` reads it inside.
+- Evidence: `away.rs:138-200` replays every owner-global event on every decision command (`load_presence`). `next_aggregate_version` (`lib.rs:669-686`) runs a MAX over events in 34 call expressions, including every transcript message and usage report. The scan is now an index lookup on `events.aggregate_kind` and `aggregate_id`, so only the versioning itself remains to delete. Nothing outside the store reads the value, and only `away.rs:204,237` reads it inside.
 - How: add a `settings` singleton (away, current interval, revision) and `away_intervals(id, started_at, ended_at)`. Derive blockers at briefing time. Then delete `next_aggregate_version` and the envelope fields aggregate, aggregate_version, correlation, causation and schema_version. `away.rs` and its tests go from about 730 to about 150 LOC.
 - Depends on: none.
 
@@ -207,7 +195,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: STORE-03, STORE-19, STORE-22, STORE-30, STORE-M6, ARCH-02.
 - Evidence: there are 41 tables, 54 DomainEvent variants and 130 `append_event` sites. Full Message and outcome payloads are duplicated into events (`transcript.rs:49-63`, EffectSettled, UsageRecorded). CHECK constraints `json_extract` scope and actor and hardcode the lead UUID (`current_schema.sql:31-45`, `:174-191`, `:240`, `:271`). The briefing replays payload JSON (`briefing.rs:81-113`, `projection.rs:343`). One Mutex<Connection> serialises O(history) reads ahead of every write.
 - How: replace one table group at a time behind the Runtime API, in the order effects/runs, work, decisions, routines, user model. Each PR moves the data its readers borrow from events into columns, then removes its event variants. End state: the roughly 19 tables in section 2, plus `activity(id, at, project_id, seat_id, kind, ref_id, summary_json)` for briefing and history only. The briefing is three queries (activity in the window, decisions the lead answered, open items). Identify the Hull lead by `project_id IS NULL AND role='lead'` with a partial unique index. Lower the mutex-hold warning to 100ms in debug, and add one 50k-event test asserting that `transcript_page`, `away_policy` and history load in under 20ms. Gate with the CREATE TABLE ratchet.
-- Depends on: P2-01, P2-02, P2-03. The table-group items below run inside this.
+- Depends on: P2-03. The table-group items below run inside this.
 
 **P2-05 Hull chat becomes a seat on the shared harness**, blocker, rewrite, L
 - Merges: RT-01, STORE-14, ARCH-01, UX-02, APP-16.
@@ -652,7 +640,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **Performance budgets** (targets in architecture.md, measured by the footprint example and a 50k-event store test)
 - [ ] Cold launch to first usable frame within the ADR-0007 target, measured by a tracing span.
 - [ ] Per-seat RSS is no worse than the baseline of about 267 KiB per added seat plus 20%. Idle CPU is near zero, with no 250ms polling (P2-13).
-- [ ] `transcript_page`, away state and chat history load in under 20ms at 50k events. No store call holds the mutex over 100ms in debug (P2-01 to P2-04).
+- [ ] `transcript_page`, away state and chat history load in under 20ms at 50k events. No store call holds the mutex over 100ms in debug (P2-03, P2-04).
 - [ ] Per-tool-call overhead has no extra DB round trips (P2-06, P2-18).
 
 **Capabilities (GOAL acceptance)**
