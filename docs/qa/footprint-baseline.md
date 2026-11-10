@@ -1,6 +1,6 @@
 # GOAL 13 footprint evidence
 
-The accepted 1/5/20-seat production-host baseline and historical split-path observations are recorded in [Slice 13 progress](../../missions/hull-v1/slices/13-emergency-stabilise/PROGRESS.md) and this document's git history; the current 1/10-seat runner does not reproduce them. No absolute memory budget is set; a 20% change is an investigation trigger, not a pass/fail threshold. Same-host cross-project isolation remains unproven.
+The accepted 1/5/20-seat production-host baseline and historical split-path observations are recorded in Slice 13 progress and this document's git history; the current 1/10-seat runner does not reproduce them. No absolute memory budget is set; a 20% change is an investigation trigger, not a pass/fail threshold. Same-host cross-project isolation remains unproven.
 
 ## Current desktop measurement
 

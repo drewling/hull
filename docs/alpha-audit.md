@@ -136,11 +136,6 @@ Do these first. Most are small, and several stop real damage now.
 - How: this is an owner decision (see Q1). Recommended: remove the identity and the beta header, and support Claude through an API key or Console credits. Drop the unused scopes. Record the outcome as one true DECISIONS line and inject anything that remains in a single helper (P2-28).
 - Depends on: owner decision.
 
-**P0-07 CI correctness: fixtures in missions/ and the docs-only filter**, high, fix, S
-- Merges: TC-M1, DOC-M1, DOC-15.
-- Evidence: `ci.yml:92` treats `missions/*` as docs-only and skips fmt, clippy and tests, yet tests read fixtures from `missions/hull-v2/slices/{01,03}/fixtures` (`web_fetch/tests.rs:118,168`, `commands/tests.rs:40,380`, `app shell/palette_interactions.rs:228`). `ci.yml:139` "Run tests" ignores `docs_only`, and when the "Install Rust" step is skipped, CARGO_TARGET_DIR is never set.
-- How: move the fixtures to `crates/runtime/tests/fixtures/{web,skills}` and point the app test at them through `CARGO_MANIFEST_DIR`. Narrow the filter to `*.md|docs/*`. Add `&& steps.scope.outputs.docs_only != 'true'` to the tests step, and set CARGO_TARGET_DIR in the job-level `env:`.
-- Depends on: none. This blocks every deletion of `missions/`.
 
 **P0-08 MCP and shell tools must see the user's real PATH**, blocker, fix, S
 - Merges: MCP-01, HE-M2.
@@ -166,17 +161,15 @@ Do these first. Most are small, and several stop real damage now.
 - How: rewrite AGENTS.md at 89 lines or fewer (a net shrink, per its own `:81`). State the merge flow once. Rewrite `:21` as "crates/app never names hull_store types, including through hull_runtime re-exports". Add at most 15 lines of GPUI traps in our own words (`cx.notify` after state changes, no blocking on the UI thread, actions through keymap.rs, theme tokens only). Any rule enforced by a lint gets a one-line pointer instead of prose. Write "the owner" instead of the name, "cheapest configured route at low effort" instead of model names, and remove machine paths. Prune DECISIONS.md to about 20 rules that still bind. Move seat roles, the scoring rota and branch choreography to the OpenRig rig spec outside the repo.
 - Depends on: none.
 
-**P0-18 Delete process artifacts and move open work to issues**, high, delete, M
-- Merges: DOC-04, DOC-14, DOC-16, DOC-20, DOC-24, DOC-25 (SPEC part), DOC-M4, ARCH-21.
-- Evidence: 3,425 of 8,989 commits touch `missions/`. Slice 14 PROGRESS.md has 389 lines and 371 ticked micro-items across 1,296 commits, while its own top box ("remove protective machinery") is still unchecked. NOTES.md:19 claims there is no turn-limit CLI, but `cli/args.rs:124-132` implements one. `.agents/skills/{development,orchestration,review}-team` would be loaded as product skills when Hull runs on its own repo (`skills.rs:125,149`). Fifteen doc links point into `missions/` (`screens/away.md:5`, `ia.md:78`, `voice/README.md:7`, `usage.md`, `AGENTS.md:17-18`). The PR template has a PROGRESS checkbox.
-- How, in order: (1) P0-07 moves the fixtures. (2) Open boxes become GitHub issues with area labels, and AGENTS.md:35 and :74 point at issues. (3) Lift the behaviour that docs delegate to `missions/` into GOAL or the screen specs, and make the PR fail if `grep -rn 'missions/'` over docs and READMEs is non-empty. (4) Remove the template checkbox. (5) Delete all PROGRESS, NOTES, SPEC, mission.yaml and slice.yaml files and `.agents/skills/`. Leave `project.yaml` unless the owner confirms OpenRig no longer needs it. (6) Optionally add a three-line CI allowlist of markdown paths. Re-scope slice 14 to the structural deletions in Phase 2, measured by table count and production LOC.
-- Depends on: P0-07, P0-19.
-
-**P0-19 Merge product intent into one GOAL.md**, high, simplify, M
-- Merges: DOC-05, DOC-11, DOC-12, DOC-13, DOC-22, UX-23.
-- Evidence: intent is spread over five layers: GOAL (64 lines), GOAL-V2 (86), PRODUCT (29, which calls itself "a summary"), two mission SPECs and 21 slice SPECs. GOAL.md:13 contains `/Users/light/Downloads/...`, and `:51-58` is build process. GOAL-V2.md:41 specifies a hook-timeout result cache, and `:9`, `:69` and `:71` are history. README.md:117 shows a "future suggestions" edge and DECISIONS.md:33-34 an import and holdout, both against GOAL.md:36-37. The UX bar names Zed, Zeron and Mobbin, while the owner's stated bar is Claude Code desktop, ChatGPT desktop and t3code. AGENTS.md:47 says "compare with those, not other apps", while slice 11's SPEC names ChatGPT and Claude Code. GOAL req 4 says to use Mobbin.
-- How: write one GOAL.md of at most 150 lines: the alpha bar, numbered capabilities (V1 1-14 plus V2), and 1 to 3 observable acceptance lines each, with send, persistence and secret-safety terms copied verbatim. Hooks reduce to the event table, exit 0 continues, exit 2 blocks, a timeout is a visible error, and hooks cancel with the run. Set the UX bar in one line. Keep Mobbin and add captured Claude Code desktop, ChatGPT desktop and t3code references to `docs/design/references/`. The owner approves it in one PR. In a follow-up, delete PRODUCT.md, GOAL-V2.md and the SPECs. Remove the README suggestions edge and DECISIONS.md:33's import clause and :34.
+**P0-18 Remove project.yaml's missions root**, low, delete, S
+- Evidence: `missions/` and `.agents/` are gone, but `project.yaml` still names `missions: root: missions`. The owner has not confirmed OpenRig is done with the file.
+- How: once the owner confirms, delete the `missions:` block, or the file.
 - Depends on: owner sign-off.
+
+**P0-19 Reference captures for the UX bar**, low, doc, S
+- Evidence: GOAL.md names Claude Code desktop, ChatGPT desktop and t3code as the UX bar, but `docs/design/references/` holds only Mobbin captures. Tracked in issue 3007.
+- How: add captured references for the three apps and point `ia.md` at them.
+- Depends on: none.
 
 **P0-20 Replace ADRs and stale READMEs with one architecture.md**, medium, doc, M
 - Merges: DOC-07, DOC-08, DOC-09, DOC-10, ARCH-22, ARCH-M3, RT-26, STORE-29, APP-27.
@@ -188,7 +181,7 @@ Do these first. Most are small, and several stop real damage now.
 - Merges: UX-24, UX-25, DOC-17, DOC-18.
 - Evidence: `docs/design` is 19,969 words. `seat-view.md` has 2,927 words and `inbox.md` 2,402, with file:line references and numbered fix tickets. `ia.md:78` points at a "Screen fixes" list that does not exist. Status prose appears in specs (`seat-view.md:24`, `hull.md:66`). Slice 11 PROGRESS is 7,746 words. There are two rubrics: `ui-review-rubric.md` (10 criteria, a 9+ gate on every touched screen) and slice 11 "How to judge" (6 criteria). `usage.md` is 193 lines of hedges and adapter internals.
 - How: cap each screen spec at 40 lines (job, primary action, layout sketch, states table, keys), with no file:line references, tickets or status. Cut `ia.md` to about 50 lines and merge `patterns.md` into it. Keep one rubric with 5 criteria, and gate only new or restructured screens (small fixes need a before/after screenshot). Rewrite `usage.md` as about 110 lines of tasks. Add a CI check that fails on spec length and on `:[0-9]+` references in docs/design.
-- Depends on: P0-18.
+- Depends on: none.
 
 **P0-22 Name the trust boundaries and safety invariants in code**, medium, rule, S
 - Merges: RT-M06, UX-M5.
@@ -315,7 +308,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P2-08 Work: one tasks table**, high, rewrite, L
 - Merges: STORE-07, ARCH-04.
 - Evidence: work is spread over `tasks`, `queue_items` (a linked list with DEFERRABLE FKs), `work_intents`, `work_execution_inputs`, `work_evidence`, `work_outcomes`, `work_acceptances`, `work_cancellations` and `away_interval_blockers`, with about 11 events and about 20 errors, including "task does not have a W2a work intent". It totals about 2.4K to 6.8K LOC. `handoff_with_context` is production code (`lib.rs:700`, `tools/handoff.rs:104`).
-- How: one tasks table (section 2). Handoff is one transaction that closes the row, inserts the successor, and appends the handoff context as a pending message for the new seat. Edit GOAL-V2.md:65 ("task rows" instead of "QueueItem events") in the same PR. Target about 1.5-2K LOC.
+- How: one tasks table (section 2). Handoff is one transaction that closes the row, inserts the successor, and appends the handoff context as a pending message for the new seat. Edit GOAL.md item 19 ("task rows" instead of queues) in the same PR if it names the mechanism. Target about 1.5-2K LOC.
 - Depends on: P2-07.
 
 **P2-09 Decisions: one mutable row per question**, high, rewrite, L
@@ -455,7 +448,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P2-31 Move the CLI into its own crate and trim subcommands**, high, split, M
 - Merges: ARCH-08, RT-28.
 - Evidence: runtime declares `[[bin]] hull`. `cli/` is about 4.5K LOC plus 624 for bin. `auth.rs` parses CLI arguments. Runtime depends on tracing-subscriber and dotenvy. `args.rs` (322) and `help.rs` (176) are hand-written. `seat_send.rs:136-150` re-hashes route files.
-- How: create `crates/cli` (hull-cli, bin `hull`) and move `cli/`, `bin/`, auth argument parsing, startup_env and tracing init into it. Grep `missions/`, `.agents` and `scripts/` for each subcommand, keep every one that is referenced, and fold the rest into `hull -p` flags. Use clap derive. Runtime is about -5.5K LOC and cli about 3K.
+- How: create `crates/cli` (hull-cli, bin `hull`) and move `cli/`, `bin/`, auth argument parsing, startup_env and tracing init into it. Grep `scripts/` and the docs for each subcommand, keep every one that is referenced, and fold the rest into `hull -p` flags. Use clap derive. Runtime is about -5.5K LOC and cli about 3K.
 - Depends on: none. Do it early in Phase 2.
 
 **P2-32 Voice: a plain transcribe function behind a feature, and a trimmed fork**, medium, simplify, M
@@ -672,7 +665,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P4-02 Default web search must not impersonate a browser**, medium, fix, S
 - Merges: RT-M03.
-- Evidence: `web_search.rs:31-32,498` scrapes `html.duckduckgo.com` with a Chrome/120 user agent. GOAL-V2.md:51 specifies Exa and Tavily.
+- Evidence: `web_search.rs:31-32,498` scrapes `html.duckduckgo.com` with a Chrome/120 user agent. GOAL.md item 17 specifies Exa and Tavily.
 - How: use an honest `Hull/<version>` user agent, or drop DuckDuckGo and return "configure Exa or Tavily, or use a model with native search". Keyless search only behind an opt-in (Q10). About -150 LOC.
 - Depends on: none.
 
