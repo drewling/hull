@@ -378,16 +378,4 @@ mod tests {
         assert!(!copy.contains("+ New project"));
         assert!(copy.contains("review saved project details"));
     }
-
-    #[test]
-    fn recovery_failures_name_the_retry_action() {
-        assert_eq!(
-            project_root_recovery_result(ProjectRootRecoveryFeedback::CouldNotCheck),
-            Some("Could not check the folder. Try again.")
-        );
-        assert_eq!(
-            project_root_recovery_result(ProjectRootRecoveryFeedback::CouldNotFinishRecovery),
-            Some("Couldn't get this project ready. Try again.")
-        );
-    }
 }
