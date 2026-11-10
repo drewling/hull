@@ -76,12 +76,12 @@ choreography are team operations; they live in the OpenRig rig spec, not in this
 
 ## Pull requests
 
-- Open PRs against `staging`; green `staging` promotes to `main`. No stacks.
+- Open PRs against `main`. No stacks.
 - Title: conventional-commit prefix, then what the user can now do, in plain English.
 - Body follows `.github/pull_request_template.md`. `## Deleted` is required.
 - Merge when CI is green (fmt, clippy, nextest, `scripts/check`) and, for a PR
   that adds or restructures a screen, the cold rubric score is 9+. The owner merges. Review is advisory.
-- If staging goes red, revert the change and its tests. Every pushed branch ends merged or deleted.
+- If main goes red, revert the change and its tests. Every pushed branch ends merged or deleted.
 
 ## Tests
 
