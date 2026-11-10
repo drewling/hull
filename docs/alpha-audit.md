@@ -471,7 +471,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P4-03 Pre-release real-model smoke and the footprint check**, medium, fix, S
 - Merges: none (release gate from the TC-09 revision and the keep list).
-- Evidence: `smoke.sh` covers skills, commands, hooks, web, MCP, undo and ask_user and is never run. `examples/footprint.rs` measures about 267 KiB per seat.
+- Evidence: `smoke.sh` covers skills, commands, hooks, web, MCP and ask_user using API-key routes in a scratch store. The fixture verifies failed exits and answer results; the real-model run remains. `examples/footprint.rs` measures about 267 KiB per seat.
 - How: both run as manual pre-release steps in the checklist, or from release.yml on the integrate runner. Fail if per-seat RSS regresses more than 20% against `architecture.md`.
 - Depends on: issue #3000 (Developer ID).
 
