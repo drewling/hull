@@ -13,7 +13,7 @@ Live calls that still shape the build. Older history is in git. Add new entries 
 
 ## Providers and auth
 
-- **2026-10-22 Hull owns its auth.** OpenAI via Sign in with ChatGPT and Claude via the subscription OAuth flow, both in Hull's code, tokens in Hull's own Keychain entry. API keys in Keychain are the fallback. Hull never reads other tools' files, env or binaries and never sends their identity.
+- **2026-11-09 Claude auth (Tayo, replaces 2026-10-22).** Claude by API key or Console credits, keys in Keychain. Subscription use runs the user's own installed `claude` CLI as an optional provider, off by default (openhuman's approach). Hull never sends another product's identity, billing marker or beta header; the spoofed OAuth path is deleted. OpenAI keeps Sign in with ChatGPT in Hull's code.
 - **2026-10-22 One working provider is enough** to keep moving. OpenAI is proven live.
 
 ## Runtime and store
@@ -41,8 +41,8 @@ Live calls that still shape the build. Older history is in git. Add new entries 
 
 ## Process
 
-- **2026-10-23 Reset.** Build, fmt, clippy, test, one review, merge to main. No status files, proof folders, ADRs or grade PRs. Lessons are in AGENTS.md.
-- **2026-10-22 No one-off CI checks or tests (Tayo).** CI is fmt, clippy, test and doctest. Keep tests that cover real product behaviour.
+- **2026-11-09 Flow (Tayo, replaces 2026-10-23).** Feature branch, PR to main with required checks, one review, merge. dev and staging are collapsed. No status files, proof folders, ADRs or grade PRs.
+- **2026-11-09 Quality gates (Tayo, replaces 2026-10-22).** CI is fmt, clippy, tests, `scripts/check` (counts may only go down) and `scripts/pr-rules`. Keep tests that cover real product behaviour.
 - **2026-10-21 CI runs on the self-hosted Mac runner** (`hull-local`) because GitHub Actions billing is capped. The temporary runner uses GitHub's stock runner application; see [Adding self-hosted runners](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/add-runners) for its install and registration flow. REVISIT if billing is restored.
 - **2026-10-21 One GitHub account**, so the reviewer's written OK on the PR is the approval of record.
-- **2026-10-21 Licence:** none yet, repo private. Never copy Zed app code (GPL). REVISIT before any public release.
+- **2026-11-09 Licence: Apache-2.0; notarisation later** (Tayo). Add LICENSE and third-party notices before the first public tag. Builds stay local until a Developer ID is bought. Never copy GPL code (Zed app, openhuman).
