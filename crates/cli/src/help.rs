@@ -46,7 +46,7 @@ pub async fn open_help_runtime(data_dir: &Path) -> Result<(Runtime, ProjectId), 
                     command_id: CommandId::new(),
                     project,
                     name: "My workspace".into(),
-                    root: Some(root),
+                    root,
                 })
                 .await?;
         }

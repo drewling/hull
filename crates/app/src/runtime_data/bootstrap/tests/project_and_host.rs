@@ -234,7 +234,7 @@ fn project_adapter_lists_creates_and_rebinds_without_another_host() {
         command_id: CommandId::new(),
         project,
         name: "Selected workspace".into(),
-        root: Some(workspace.clone()),
+        root: workspace.clone(),
     };
     block_on_without_tokio(data.submit_project_command(command))
         .expect("project creation succeeds");
@@ -243,10 +243,7 @@ fn project_adapter_lists_creates_and_rebinds_without_another_host() {
         .projects;
     let selected_item = projects.iter().find(|item| item.id == project).unwrap();
     assert_eq!(projects.len(), 1);
-    assert_eq!(
-        selected_item.root.as_deref(),
-        Some(fs::canonicalize(&workspace).unwrap().as_path())
-    );
+    assert_eq!(selected_item.root, fs::canonicalize(&workspace).unwrap());
 
     let selected = data.for_project(project, selected_item.name.clone());
     assert_eq!(selected.project(), project);

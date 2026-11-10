@@ -1,6 +1,6 @@
 use crate::{
-    Capability, DEFAULT_STARTUP_RECOVERY_LIMIT, ProviderRegistration, Route, RouteId,
-    RouteRegistry, Runtime, RuntimeError, ToolDispatchMode,
+    DEFAULT_STARTUP_RECOVERY_LIMIT, ProviderRegistration, Route, RouteId, RouteRegistry, Runtime,
+    RuntimeError, ToolDispatchMode,
 };
 use hull_core::{AttemptId, Scope};
 use std::collections::HashSet;
@@ -95,7 +95,6 @@ fn resolve_primary_route(
         .cloned()
         .ok_or(RuntimeError::UnknownRoute)?;
     let has_tools = input.tool_dispatch == ToolDispatchMode::Enabled
-        && route.available_capabilities.contains(Capability::ToolCalls)
         && (runtime
             .inner
             .tools
@@ -112,28 +111,11 @@ fn resolve_primary_route(
                 .project_host_contexts
                 .read()
                 .is_ok_and(|contexts| contexts.contains_key(&input.scope.project())));
-    if !route
-        .available_capabilities
-        .supports(&route.required_capabilities)
-        || !route.available_capabilities.contains(Capability::Streaming)
-        || (route.required_capabilities.contains(Capability::ToolCalls) && !has_tools)
-        || (has_tools && !route.available_capabilities.contains(Capability::ToolCalls))
-    {
-        return Err(RuntimeError::UnsupportedCapability);
-    }
     let provider = registry
         .providers
         .get(&route.provider)
         .cloned()
         .ok_or(RuntimeError::UnknownRoute)?;
-    let adapter_capabilities = provider.adapter.capabilities(&route);
-    if !adapter_capabilities.supports(&route.required_capabilities)
-        || !adapter_capabilities.contains(Capability::Streaming)
-        || (has_tools && !adapter_capabilities.contains(Capability::ToolCalls))
-    {
-        return Err(RuntimeError::UnsupportedCapability);
-    }
-
     Ok(PrimaryRoute {
         route,
         provider,
@@ -161,35 +143,11 @@ fn resolve_candidate_routes(
             .get(candidate_id)
             .cloned()
             .ok_or(RuntimeError::UnknownRoute)?;
-        if !candidate_route
-            .available_capabilities
-            .supports(&candidate_route.required_capabilities)
-            || !candidate_route
-                .available_capabilities
-                .contains(Capability::Streaming)
-            || (candidate_route
-                .required_capabilities
-                .contains(Capability::ToolCalls)
-                && !primary.has_tools)
-            || (primary.has_tools
-                && !candidate_route
-                    .available_capabilities
-                    .contains(Capability::ToolCalls))
-        {
-            return Err(RuntimeError::UnsupportedCapability);
-        }
         let candidate_provider = registry
             .providers
             .get(&candidate_route.provider)
             .cloned()
             .ok_or(RuntimeError::UnknownRoute)?;
-        let capabilities = candidate_provider.adapter.capabilities(&candidate_route);
-        if !capabilities.supports(&candidate_route.required_capabilities)
-            || !capabilities.contains(Capability::Streaming)
-            || (primary.has_tools && !capabilities.contains(Capability::ToolCalls))
-        {
-            return Err(RuntimeError::UnsupportedCapability);
-        }
         candidate_routes.push((*candidate_attempt, candidate_route, candidate_provider));
     }
     Ok(candidate_routes)

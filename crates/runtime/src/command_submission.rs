@@ -432,26 +432,19 @@ impl Runtime {
         command_id: CommandId,
         project: ProjectId,
         name: String,
-        root: Option<PathBuf>,
+        root: PathBuf,
     ) -> Result<CommitReceipt, RuntimeError> {
-        let root = match root {
-            Some(path) => Some(
-                self.blocking_call(move || {
-                    let canonical =
-                        fs::canonicalize(path).map_err(|_| RuntimeError::InvalidProjectRoot)?;
-                    if !canonical.is_dir() || canonical.to_str().is_none() {
-                        return Err(RuntimeError::InvalidProjectRoot);
-                    }
-                    Ok(canonical)
-                })
-                .await?,
-            ),
-            None => None,
-        };
-        self.store_call(move |store| match root {
-            Some(root) => store.create_project_with_root(command_id, project, &name, &root),
-            None => store.create_project(command_id, project, &name),
-        })
-        .await
+        let root = self
+            .blocking_call(move || {
+                let canonical =
+                    fs::canonicalize(root).map_err(|_| RuntimeError::InvalidProjectRoot)?;
+                if !canonical.is_dir() || canonical.to_str().is_none() {
+                    return Err(RuntimeError::InvalidProjectRoot);
+                }
+                Ok(canonical)
+            })
+            .await?;
+        self.store_call(move |store| store.create_project(command_id, project, &name, &root))
+            .await
     }
 }

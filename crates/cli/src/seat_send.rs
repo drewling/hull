@@ -38,7 +38,7 @@ pub(super) async fn send(
         if text.trim() != "/undo" {
             return Err(CliError("/undo takes no arguments".into()));
         }
-        return undo(runtime, project, artifact_root, seat_id).await;
+        return undo(runtime, project, seat_id).await;
     }
     // Keep malformed /model forms on this path so they report selection errors instead of reaching
     // generation.

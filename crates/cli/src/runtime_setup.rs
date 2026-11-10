@@ -94,7 +94,7 @@ async fn open_runtime_inner(
                     command_id: CommandId::new(),
                     project,
                     name: "My workspace".to_owned(),
-                    root: Some(launch_root),
+                    root: launch_root,
                 })
                 .await?;
         }

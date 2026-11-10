@@ -11,7 +11,12 @@ fn create_project_with_seat(
     let project = ProjectId::new();
     let seat = SeatId::new();
     store
-        .create_project(CommandId::new(), project, project_name)
+        .create_project(
+            CommandId::new(),
+            project,
+            project_name,
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     store
         .create_seat(CommandId::new(), project, seat, seat_name, role)
@@ -63,10 +68,20 @@ fn pod_membership_commands_persist_project_local_assignments() {
     let project = ProjectId::new();
     let other_project = ProjectId::new();
     store
-        .create_project(CommandId::new(), project, "Team project")
+        .create_project(
+            CommandId::new(),
+            project,
+            "Team project",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     store
-        .create_project(CommandId::new(), other_project, "Other project")
+        .create_project(
+            CommandId::new(),
+            other_project,
+            "Other project",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     let seat = SeatId::new();
     let other_seat = SeatId::new();

@@ -7,10 +7,6 @@ struct GatedFailure {
 }
 
 impl hull_providers::Provider for GatedFailure {
-    fn capabilities(&self, _: &Route) -> hull_providers::CapabilityAvailability {
-        [Capability::Streaming].into_iter().collect()
-    }
-
     fn stream(
         &self,
         _: ProviderRequest,
@@ -27,10 +23,6 @@ impl hull_providers::Provider for GatedFailure {
 struct PendingProvider;
 
 impl hull_providers::Provider for PendingProvider {
-    fn capabilities(&self, _: &Route) -> hull_providers::CapabilityAvailability {
-        [Capability::Streaming].into_iter().collect()
-    }
-
     fn stream(
         &self,
         _: ProviderRequest,
@@ -58,10 +50,6 @@ async fn shutdown_cancel_active_reloads_attempt_after_fallback_lock_wait() {
                 "https://example.invalid",
                 "fixture",
                 None,
-                hull_providers::RouteCapabilities {
-                    required: [Capability::Streaming].into_iter().collect(),
-                    available: [Capability::Streaming].into_iter().collect(),
-                },
             )
         })
         .collect();
@@ -95,7 +83,7 @@ async fn shutdown_cancel_active_reloads_attempt_after_fallback_lock_wait() {
             command_id: CommandId::new(),
             project,
             name: "shutdown-fallback-race".into(),
-            root: Some(std::env::temp_dir()),
+            root: std::env::temp_dir(),
         })
         .await
         .unwrap();

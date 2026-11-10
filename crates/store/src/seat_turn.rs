@@ -118,7 +118,12 @@ mod tests {
         {
             let store = Store::open(&database).unwrap();
             store
-                .create_project(CommandId::new(), project, "Turn limits")
+                .create_project(
+                    CommandId::new(),
+                    project,
+                    "Turn limits",
+                    std::path::Path::new("/project"),
+                )
                 .unwrap();
             store
                 .create_seat(CommandId::new(), project, limited_seat, "Limited", "worker")

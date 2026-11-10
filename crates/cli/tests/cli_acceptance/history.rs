@@ -3,10 +3,6 @@ use super::*;
 struct HistoryProvider(Arc<Mutex<Vec<Vec<Message>>>>);
 
 impl Provider for HistoryProvider {
-    fn capabilities(&self, _: &Route) -> CapabilityAvailability {
-        [Capability::Streaming].into_iter().collect()
-    }
-
     fn stream(
         &self,
         request: ProviderRequest,
@@ -44,7 +40,7 @@ async fn successive_queue_less_cli_sends_include_prior_chat_turns() {
             command_id: CommandId::new(),
             project,
             name: "History test".into(),
-            root: None,
+            root: std::env::temp_dir(),
         })
         .await
         .unwrap();

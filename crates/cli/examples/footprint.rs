@@ -94,7 +94,7 @@ async fn seed(data: &Path, seat_count: usize) -> Result<(), Box<dyn Error>> {
             command_id: CommandId::new(),
             project,
             name: "Footprint sample".into(),
-            root: Some(workspace),
+            root: workspace,
         })
         .await?;
     runtime.shutdown(ShutdownMode::Drain).await?;

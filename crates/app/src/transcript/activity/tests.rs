@@ -30,7 +30,7 @@ fn activity_consumer_clears_terminal_unknown_and_mismatched_work(cx: &mut gpui::
             command_id: CommandId::new(),
             project,
             name: "Activity".into(),
-            root: Some(scratch.path().to_owned()),
+            root: scratch.path().to_owned(),
         },
         RuntimeCommand::CreateSeat {
             command_id: CommandId::new(),

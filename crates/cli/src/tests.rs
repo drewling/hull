@@ -109,7 +109,7 @@ async fn undo_rejects_a_missing_seat() {
     let (runtime, project) = open_runtime(directory.path()).await.unwrap();
     let missing_seat = SeatId::new().to_string();
 
-    let error = undo(&runtime, project, directory.path(), &missing_seat)
+    let error = undo(&runtime, project, &missing_seat)
         .await
         .expect_err("undo for a missing seat must fail");
 
@@ -200,10 +200,7 @@ async fn cli_workspace_uses_the_launch_directory_as_its_project_root() {
     let launch_directory = env::current_dir().unwrap();
     let (runtime, project) = open_runtime(data_dir.path()).await.unwrap();
     let roster = runtime.project_roster(project, 1).await.unwrap();
-    assert_eq!(
-        roster.project.root.as_deref(),
-        Some(launch_directory.as_path())
-    );
+    assert_eq!(roster.project.root, launch_directory);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -284,7 +281,7 @@ async fn cli_slash_send_uses_runtime_discovery_and_keeps_the_original_message() 
             command_id: CommandId::new(),
             project,
             name: "Command fixture".to_owned(),
-            root: Some(workspace.path().to_path_buf()),
+            root: workspace.path().to_path_buf(),
         })
         .await
         .unwrap();
@@ -326,7 +323,7 @@ async fn cli_seat_send_reports_command_errors_before_creating_task() {
             command_id: CommandId::new(),
             project,
             name: "Malformed command fixture".to_owned(),
-            root: Some(workspace.path().to_path_buf()),
+            root: workspace.path().to_path_buf(),
         })
         .await
         .unwrap();

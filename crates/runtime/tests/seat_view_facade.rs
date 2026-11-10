@@ -23,7 +23,7 @@ async fn create_project_and_seat(runtime: &Runtime, project: ProjectId, seat: Se
             command_id: CommandId::new(),
             project,
             name: "Seat view acceptance".into(),
-            root: Some(std::env::temp_dir()),
+            root: std::env::temp_dir(),
         })
         .await
         .unwrap();

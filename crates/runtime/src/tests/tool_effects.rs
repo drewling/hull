@@ -225,12 +225,6 @@ struct UnknownToolProvider {
 }
 
 impl Provider for UnknownToolProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming, Capability::ToolCalls]
-            .into_iter()
-            .collect()
-    }
-
     fn stream(
         &self,
         request: ProviderRequest,

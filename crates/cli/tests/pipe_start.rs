@@ -20,7 +20,7 @@ async fn pipe_start_without_a_default_route_does_not_create_a_seat() {
             command_id: CommandId::new(),
             project,
             name: "Fresh project".into(),
-            root: None,
+            root: std::env::temp_dir(),
         })
         .await
         .unwrap();

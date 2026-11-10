@@ -191,7 +191,7 @@ async fn project_patch_installs_files_and_undo_restores_previous_contents() {
             command_id: CommandId::new(),
             project,
             name: "fixture".into(),
-            root: Some(project_root.clone()),
+            root: project_root.clone(),
         })
         .await
         .unwrap();
@@ -228,7 +228,7 @@ async fn project_patch_installs_files_and_undo_restores_previous_contents() {
     assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
     assert!(saw_result.load(Ordering::SeqCst));
     let undo = runtime
-        .undo_latest_project_turn(project, seat, project_root.clone())
+        .undo_latest_project_turn(project, seat)
         .await
         .unwrap();
     assert_eq!(undo.restored_paths.len(), 2, "undo result: {undo:?}");

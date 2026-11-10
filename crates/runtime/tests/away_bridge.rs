@@ -19,7 +19,7 @@ async fn runtime_presence_and_briefing_facade_uses_local_user_scope() {
             command_id: CommandId::new(),
             project,
             name: "Briefing fixture".into(),
-            root: Some(std::env::temp_dir()),
+            root: std::env::temp_dir(),
         })
         .await
         .unwrap();
@@ -81,7 +81,7 @@ async fn get_decision_returns_none_for_missing_or_unauthorized_items() {
             command_id: CommandId::new(),
             project,
             name: "Decision lookup fixture".into(),
-            root: Some(std::env::temp_dir()),
+            root: std::env::temp_dir(),
         })
         .await
         .unwrap();

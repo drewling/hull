@@ -78,10 +78,7 @@ pub async fn open_host_runtime(
     let (store, project_root) = tokio::task::spawn_blocking(move || {
         let store = Store::open(store_path).map_err(OpenHostRuntimeError::Store)?;
         let project_root = match store.project_roster(project, 1) {
-            Ok(roster) => roster
-                .project
-                .root
-                .unwrap_or_else(|| fallback_project_root.clone()),
+            Ok(roster) => roster.project.root,
             Err(hull_store::StoreError::ProjectNotFound) => fallback_project_root,
             Err(error) => return Err(OpenHostRuntimeError::Store(error)),
         };
@@ -219,7 +216,7 @@ mod tests {
                 command_id: CommandId::new(),
                 project,
                 name: "Broken project".into(),
-                root: Some(project_root.clone()),
+                root: project_root.clone(),
             })
             .await
             .unwrap();

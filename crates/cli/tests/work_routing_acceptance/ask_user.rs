@@ -15,16 +15,6 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
         "https://example.invalid",
         "ask-user-generate-model",
         None,
-        RouteCapabilities {
-            required: CapabilityRequirements::from_iter([
-                Capability::Streaming,
-                Capability::ToolCalls,
-            ]),
-            available: CapabilityAvailability::from_iter([
-                Capability::Streaming,
-                Capability::ToolCalls,
-            ]),
-        },
     );
     let runtime = Runtime::new(
         store.clone(),
@@ -47,7 +37,7 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
             command_id: CommandId::new(),
             project,
             name: "Ask User Generate proof".into(),
-            root: Some(project_root),
+            root: project_root,
         })
         .await
         .unwrap();
@@ -251,16 +241,6 @@ async fn cli_answer_to_queue_less_ask_user_wakes_owner_and_continues() {
         "https://example.invalid",
         "ask-user-queue-less-model",
         None,
-        RouteCapabilities {
-            required: CapabilityRequirements::from_iter([
-                Capability::Streaming,
-                Capability::ToolCalls,
-            ]),
-            available: CapabilityAvailability::from_iter([
-                Capability::Streaming,
-                Capability::ToolCalls,
-            ]),
-        },
     );
     let runtime = Runtime::new(
         store.clone(),
@@ -278,7 +258,7 @@ async fn cli_answer_to_queue_less_ask_user_wakes_owner_and_continues() {
             command_id: CommandId::new(),
             project,
             name: "Queue-less ask_user continuation".into(),
-            root: None,
+            root: std::env::temp_dir(),
         })
         .await
         .unwrap();

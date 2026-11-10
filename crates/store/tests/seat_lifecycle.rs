@@ -46,7 +46,12 @@ fn deferred_wake_survives_reopen_and_rejects_stale_revision() {
     let wake = {
         let store = Store::open(&database).unwrap();
         store
-            .create_project(CommandId::new(), project, "Project")
+            .create_project(
+                CommandId::new(),
+                project,
+                "Project",
+                std::path::Path::new("/project"),
+            )
             .unwrap();
         let (task, source) = task_with_owner(&store, project, from);
         store
@@ -89,7 +94,12 @@ fn startup_snapshot_is_project_scoped_bounded_and_survives_reopen() {
     {
         let store = Store::open(&database).unwrap();
         store
-            .create_project(CommandId::new(), project, "snapshot")
+            .create_project(
+                CommandId::new(),
+                project,
+                "snapshot",
+                std::path::Path::new("/project"),
+            )
             .unwrap();
         super::ensure_test_seat(&store, project, seat).unwrap();
         let (task, _) = task_with_owner(&store, project, seat);

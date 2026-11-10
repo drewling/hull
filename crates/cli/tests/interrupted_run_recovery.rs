@@ -5,9 +5,8 @@ use hull_core::{
     TaskId, TokenUsage, ToolCall, ToolOutcome, ToolSchema,
 };
 use hull_providers::{
-    Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderError,
-    ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route,
-    RouteCapabilities, RouteId,
+    Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
+    ProviderStream, Route, RouteId,
 };
 use hull_runtime::{
     ProviderRegistration, Runtime, RuntimeCommand, RuntimeError, RuntimeTool, ShutdownMode,
@@ -60,12 +59,6 @@ struct InterruptedProvider {
 }
 
 impl Provider for InterruptedProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming, Capability::ToolCalls]
-            .into_iter()
-            .collect()
-    }
-
     fn stream(
         &self,
         request: ProviderRequest,
@@ -184,16 +177,6 @@ fn route() -> Route {
         "https://example.invalid",
         "f5c-qa-model",
         None,
-        RouteCapabilities {
-            required: CapabilityRequirements::from_iter([
-                Capability::Streaming,
-                Capability::ToolCalls,
-            ]),
-            available: CapabilityAvailability::from_iter([
-                Capability::Streaming,
-                Capability::ToolCalls,
-            ]),
-        },
     )
 }
 
@@ -335,7 +318,7 @@ async fn run_first_child(root: &Path, ids: Identity) {
             command_id: CommandId::new(),
             project: ids.project,
             name: "F5c interrupted Runtime acceptance".to_owned(),
-            root: Some(std::env::temp_dir()),
+            root: std::env::temp_dir(),
         })
         .await
         .unwrap();
