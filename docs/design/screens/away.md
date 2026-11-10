@@ -26,7 +26,7 @@ Centred column, 720 max. Rows are newest first, one list, no paging, one scroll 
 | Failed, nothing loaded | "Could not load what happened while you were away." with Retry. Never looks like empty. |
 | Refresh failed | Keep loaded rows; after them "Some items could not be loaded." with Retry. |
 | Status unknown | One line naming the known cause in plain words, never a raw error. |
-| Row kinds | Kind labels: "Work completed", "Decision answered", "A failure was recorded", "Work is blocked", "Waiting for a response", "Outcome uncertain". Failure shows an error mark, blocked and uncertain a waiting mark; their text is full strength, completed and answered muted with no mark. Never call an uncertain or failed item successful. |
+| Row kinds | Kind labels: "Work completed", "Decision answered", "A failure was recorded", "Work is blocked", "Waiting for a response", "Interrupted by a restart". Failure shows an error mark, blocked and interrupted a waiting mark; their text is full strength, completed and answered muted with no mark. Never call an interrupted or failed item successful. |
 | Row detail | Line 1 is the recorded summary, else the kind label (then no second line). "Why" only if recorded, never inferred. References joined with " · ", one line, truncating. Rows with no target have no hover and are not tab stops. |
 | Long content | Summary and reason wrap to two lines at most; references truncate. At about 700 wide the title may wrap before Done does. Fifty rows scroll inside the page. |
 

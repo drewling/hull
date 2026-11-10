@@ -228,10 +228,7 @@ pub(crate) async fn read_project_task_result(
         (RunState::Completed, false) => Some(
             "The worker run completed without a final text reply. Check project.list_active_work before reporting a result.",
         ),
-        (
-            RunState::Interrupted | RunState::Failed | RunState::Cancelled | RunState::Uncertain,
-            _,
-        ) => Some(
+        (RunState::Interrupted | RunState::Failed | RunState::Cancelled, _) => Some(
             "No completed worker result is available. Check project.list_active_work before deciding whether to retry or reassign the work.",
         ),
     };

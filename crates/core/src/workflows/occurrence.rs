@@ -112,7 +112,6 @@ pub enum OccurrenceFailureReason {
     AuthorizationDenied,
     CredentialUnavailable,
     AdmissionRejected,
-    EffectUncertain,
     ExecutionFailed,
 }
 

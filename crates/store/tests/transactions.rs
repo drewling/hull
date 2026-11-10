@@ -10,8 +10,6 @@ use tempfile::TempDir;
 mod host_run;
 #[path = "transactions/run_cancellation.rs"]
 mod run_cancellation;
-#[path = "transactions/run_effects.rs"]
-mod run_effects;
 #[path = "transactions/run_records.rs"]
 mod run_records;
 

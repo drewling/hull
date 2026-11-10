@@ -1,46 +1,18 @@
 use crate::{Runtime, RuntimeError};
-use hull_core::{Message, ProjectId, RunId, SeatId, TaskId};
-use hull_store::CompletedOutcomeLandingInput;
+use hull_core::{Message, ProjectId, SeatId};
 
 #[derive(Clone)]
 pub(super) enum ProviderDispatchContext {
-    Store {
-        project: ProjectId,
-        owner: SeatId,
-        completed_landing: Option<u64>,
-    },
-}
-
-pub(super) async fn completed_work_outcome_revision(
-    runtime: &Runtime,
-    project: ProjectId,
-    task: TaskId,
-    seat: SeatId,
-) -> Result<Option<u64>, RuntimeError> {
-    let snapshot = runtime
-        .store_call(move |store| store.work_snapshot(project, task, 16))
-        .await?;
-    Ok(snapshot
-        .completion
-        .filter(|completion| completion.current && completion.actor == hull_core::Actor::Seat(seat))
-        .map(|completion| completion.revision))
+    Store { project: ProjectId, owner: SeatId },
 }
 
 pub(super) async fn prepare_dispatch(
     runtime: &Runtime,
-    run: RunId,
-    attempt: hull_core::AttemptId,
     messages: Vec<Message>,
     context: &ProviderDispatchContext,
     include_plan: bool,
 ) -> Result<Vec<Message>, RuntimeError> {
-    let (project, owner, completed_landing) = match context {
-        ProviderDispatchContext::Store {
-            project,
-            owner,
-            completed_landing,
-        } => (project, owner, completed_landing),
-    };
+    let ProviderDispatchContext::Store { project, owner } = context;
 
     let nudge = if include_plan {
         runtime
@@ -58,18 +30,6 @@ pub(super) async fn prepare_dispatch(
         }
     } else {
         messages.retain(|message| !crate::todo_nudge::is_saved_plan_nudge(message));
-    }
-
-    if let Some(outcome_revision) = completed_landing {
-        let input = CompletedOutcomeLandingInput {
-            run,
-            attempt,
-            owner: *owner,
-            outcome_revision: *outcome_revision,
-        };
-        runtime
-            .store_call(move |store| store.validate_completed_outcome_landing(&input))
-            .await?;
     }
 
     Ok(messages)

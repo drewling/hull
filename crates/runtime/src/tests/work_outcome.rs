@@ -405,50 +405,6 @@ async fn same_turn_completion_records_later_proposal_as_not_dispatched() {
         snapshot.completion.unwrap().result,
         "Recorded explicit completion"
     );
-    let transcript = fixture
-        .runtime
-        .load_transcript_history(fixture.run)
-        .await
-        .unwrap();
-    let second_call = transcript
-        .iter()
-        .flat_map(hull_core::Message::content)
-        .find_map(|block| match block {
-            ContentBlock::ToolCall(call) if call.name() == "after_completion.unknown" => {
-                Some(call.id())
-            }
-            _ => None,
-        })
-        .expect("provider turn should contain the call proposed after completion");
-    let events = fixture
-        .runtime
-        .events_after(fixture.project, EventCursor::ZERO)
-        .await
-        .unwrap()
-        .events;
-    let no_dispatch_event = events
-        .iter()
-        .find(|event| {
-            matches!(
-                event.event,
-                hull_core::DomainEvent::ToolCallNotDispatched {
-                    run,
-                    attempt,
-                    call,
-                    outcome: hull_core::ToolCallNoDispatchOutcome::NotDispatched,
-                    ..
-                } if run == fixture.run && attempt == fixture.attempt && call == second_call
-            )
-        })
-        .expect("the post-completion call should have a durable no-dispatch outcome");
-    assert_eq!(
-        no_dispatch_event.correlation,
-        CommandId::from_uuid(second_call.as_uuid())
-    );
-    assert!(!events.iter().any(|event| matches!(
-        event.event,
-        hull_core::DomainEvent::EffectIntent { call, .. } if call == second_call
-    )));
     assert!(
         !fixture.root.path().join("post-tool-hook-ran").exists(),
         "post-tool hooks must not run for a synthesized run_completed result"

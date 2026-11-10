@@ -44,7 +44,6 @@ pub(crate) const fn tool_outcome_class(outcome: &ToolOutcome) -> &'static str {
         ToolOutcome::Success { .. } => "success",
         ToolOutcome::Error { .. } => "error",
         ToolOutcome::Denied { .. } => "denied",
-        ToolOutcome::Unknown { .. } => "unknown",
         ToolOutcome::Cancelled => "cancelled",
     }
 }

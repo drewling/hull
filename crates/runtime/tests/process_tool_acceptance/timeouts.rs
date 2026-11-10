@@ -38,26 +38,17 @@ async fn public_runtime_process_timeout_is_unknown_and_returns_promptly() {
         "timeout must terminate promptly"
     );
     assert!(
-        matches!(result, Err(RuntimeError::EffectOutcomeUncertain)),
-        "an uncertain timed-out effect must not be reported as successful generation"
+        result.is_ok(),
+        "a timeout is returned to the model as a tool result"
     );
-    let events = h
-        .runtime
-        .events_after(h.project, EventCursor::ZERO)
-        .await
-        .unwrap()
-        .events;
-    assert!(events.iter().any(|event| matches!(
-        &event.event,
-        hull_core::DomainEvent::EffectSettled {
-            outcome: ToolOutcome::Unknown { .. },
-            ..
-        }
-    )));
+    assert!(matches!(
+        h.provider.observed_result.lock().unwrap().as_ref(),
+        Some(ToolOutcome::Error { code, .. }) if code == "process_timeout"
+    ));
 }
 
 #[tokio::test]
-async fn public_runtime_timeout_kills_same_group_grandchild_and_persists_unknown() {
+async fn public_runtime_timeout_kills_same_group_grandchild_and_reports_an_error() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let project_root = root.path().join("project");
@@ -101,31 +92,25 @@ async fn public_runtime_timeout_kills_same_group_grandchild_and_persists_unknown
         .await
         .expect("timeout should terminate the whole process group promptly")
         .unwrap();
-    assert!(result.is_err(), "timed-out effect must not return success");
+    assert!(
+        result.is_ok(),
+        "a timeout is returned to the model as a tool result"
+    );
+    assert!(matches!(
+        h.provider.observed_result.lock().unwrap().as_ref(),
+        Some(ToolOutcome::Error { code, .. }) if code == "process_timeout"
+    ));
     assert!(started.elapsed() < Duration::from_secs(30));
     let grandchild_pid: u32 = fs::read_to_string(&grandchild_pid_path)
         .unwrap()
         .parse()
         .unwrap();
     wait_for_process_exit(grandchild_pid).await;
-    let events = h
-        .runtime
-        .events_after(project, EventCursor::ZERO)
-        .await
-        .unwrap()
-        .events;
-    assert!(events.iter().any(|event| matches!(
-        &event.event,
-        hull_core::DomainEvent::EffectSettled {
-            outcome: ToolOutcome::Unknown { .. },
-            ..
-        }
-    )));
     drop(cleanup);
 }
 
 #[tokio::test]
-async fn public_runtime_process_drain_deadline_marks_detached_descendant_unknown() {
+async fn public_runtime_process_drain_deadline_reports_detached_descendant_as_an_error() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let project_root = root.path().join("project");
@@ -205,21 +190,12 @@ async fn public_runtime_process_drain_deadline_marks_detached_descendant_unknown
         .unwrap();
     assert!(started.elapsed() < Duration::from_secs(20));
     assert!(
-        matches!(result, Err(RuntimeError::EffectOutcomeUncertain)),
-        "unfinished descendant pipes must not be a success"
+        result.is_ok(),
+        "unfinished descendant pipes are returned as a tool result"
     );
-    let events = h
-        .runtime
-        .events_after(project, EventCursor::ZERO)
-        .await
-        .unwrap()
-        .events;
-    assert!(events.iter().any(|event| matches!(
-        &event.event,
-        hull_core::DomainEvent::EffectSettled {
-            outcome: ToolOutcome::Unknown { .. },
-            ..
-        }
-    )));
+    assert!(matches!(
+        h.provider.observed_result.lock().unwrap().as_ref(),
+        Some(ToolOutcome::Error { .. })
+    ));
     drop(cleanup);
 }

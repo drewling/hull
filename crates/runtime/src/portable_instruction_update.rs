@@ -23,7 +23,7 @@ pub(super) async fn update(
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
-    let _admission = runtime.project_write_admission_gate(project).await;
+    let _admission = runtime.project_write_lock(project).await;
     let run = &mutation.run;
     let seat = run.owner;
     let validated =
@@ -49,8 +49,9 @@ pub(super) async fn update(
         runtime
             .discard_capture_if_new(project, mutation, &source_path, capture.newly_captured)
             .await;
-        return ToolOutcome::Unknown {
-            reason: "seat instruction update was admitted but did not start".into(),
+        return ToolOutcome::Error {
+            code: "outcome_unknown".into(),
+            message: "seat instruction update was admitted but did not start".into(),
         };
     }
 
@@ -91,8 +92,9 @@ pub(super) async fn update(
                 "seat instruction source changed before installation; newer workspace intent was preserved",
             )
         }
-        Err(_) => ToolOutcome::Unknown {
-            reason:
+        Err(_) => ToolOutcome::Error {
+            code: "outcome_unknown".into(),
+            message:
                 "seat instruction update may have been installed; read the file before retrying"
                     .into(),
         },
@@ -115,8 +117,9 @@ async fn validate_update(
         ));
     }
     if cancellation.is_cancelled() {
-        return Err(ToolOutcome::Unknown {
-            reason: "seat instruction update was admitted but did not start".into(),
+        return Err(ToolOutcome::Error {
+            code: "outcome_unknown".into(),
+            message: "seat instruction update was admitted but did not start".into(),
         });
     }
 

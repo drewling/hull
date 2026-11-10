@@ -69,7 +69,6 @@ impl Runtime {
             _active_guard,
         } = activation;
 
-        let mut pre_tool_use_retries = hook_runtime::PreToolUseRetryState::default();
         let mut max_turns_stop_requested = false;
         for (route_index, (attempt, route, provider)) in candidate_routes.iter().enumerate() {
             let attempt = *attempt;
@@ -122,10 +121,11 @@ impl Runtime {
             let mut context_window_retry_pending = false;
             let mut context_window_retry_original = None;
             let mut retry_call_kind = None;
-            let mut completed_work_landing = None;
+            let mut completed_work_landing = false;
             let mut generation_activity_started = false;
             let mut generation_tool_activity_started = false;
             let mut committed_turn = false;
+            let mut tool_dispatched = false;
             let mut stop_continuation_used = false;
             let mut awaiting_user_answer = false;
             let mut todo_nudge_sent = false;
@@ -151,9 +151,8 @@ impl Runtime {
                     return Ok(());
                 }
                 'generation_turns: loop {
-                    let completed_landing = completed_work_landing.take();
-                    let completed_work_landing_turn = completed_landing.is_some();
-                    let call_kind = if completed_landing.is_some() {
+                    let completed_work_landing_turn = std::mem::take(&mut completed_work_landing);
+                    let call_kind = if completed_work_landing_turn {
                         turn_loop::CallKind::Landing
                     } else {
                         retry_call_kind
@@ -308,7 +307,6 @@ impl Runtime {
                                     dispatch_context: crate::provider_dispatch::ProviderDispatchContext::Store {
                                         project,
                                         owner,
-                                        completed_landing: None,
                                     },
                                 })
                                 .await;
@@ -432,7 +430,7 @@ impl Runtime {
                             project,
                             owner,
                             call_kind,
-                            completed_landing,
+                            completed_landing: completed_work_landing_turn,
                         },
                         model_call::ProviderCallState {
                             final_text: &mut final_text,
@@ -497,11 +495,9 @@ impl Runtime {
                         tool_turn::ToolTurnInput {
                             turn,
                             tool_dispatch,
-                            project,
                             run,
                             attempt,
                             context: &context,
-                            owner,
                             provider_adapter: &provider.adapter,
                             route: &route,
                             request_tool_names: &request_tool_names,
@@ -518,7 +514,7 @@ impl Runtime {
                             final_text: &mut final_text,
                             protected_context: &mut protected_context,
                             turn_loop: &mut turn_loop,
-                            pre_tool_use_retries: &mut pre_tool_use_retries,
+                            tool_dispatched: &mut tool_dispatched,
                         },
                     )
                     .await?;
@@ -545,8 +541,6 @@ impl Runtime {
 
             let cancelled = cancellation.is_cancelled();
             let cancellation_committed = active_run.cancellation_committed.load(Ordering::Acquire);
-            let effect_uncertain =
-                matches!(provider_error, Some(RuntimeError::EffectOutcomeUncertain));
             let predispatch_failure = provider_error
                 .as_ref()
                 .is_some_and(|error| matches!(error, RuntimeError::SavedPlanRefreshFailed(_)));
@@ -563,7 +557,7 @@ impl Runtime {
             let may_fallback = route_index + 1 < candidate_routes.len()
                 && !was_cancelled
                 && !cancellation_committed
-                && !effect_uncertain
+                && !tool_dispatched
                 && !committed_turn
                 && (!generation_activity_started || max_tokens_text_fallback)
                 && provider_error.as_ref().is_some_and(is_route_fallback_error);
@@ -710,7 +704,7 @@ impl Runtime {
 
             let terminal_reason = if was_cancelled {
                 TerminalReason::Cancelled
-            } else if effect_uncertain || predispatch_failure {
+            } else if predispatch_failure {
                 TerminalReason::Interrupted
             } else if completed {
                 TerminalReason::Completed
@@ -755,7 +749,6 @@ impl Runtime {
                 && finalization_error.is_none()
                 && !was_cancelled
                 && !cancellation_committed
-                && !effect_uncertain
                 && !max_turns_stop_requested
                 && !predispatch_failure
                 && !awaiting_user_answer
@@ -794,7 +787,6 @@ impl Runtime {
                 && !awaiting_user_answer
                 && !was_cancelled
                 && !cancellation_committed
-                && !effect_uncertain
             {
                 let stop = loop_stop::max_turns(scope, run, attempt, owner);
                 match self
@@ -818,8 +810,6 @@ impl Runtime {
                         generation_finalization::TerminalTransition::FallbackSettled(
                             if was_cancelled {
                                 RunState::Cancelled
-                            } else if effect_uncertain {
-                                RunState::Uncertain
                             } else {
                                 RunState::Failed
                             },
@@ -827,7 +817,7 @@ impl Runtime {
                     } else {
                         let attempt = if was_cancelled {
                             AttemptState::Cancelled
-                        } else if effect_uncertain || predispatch_failure {
+                        } else if predispatch_failure {
                             AttemptState::Interrupted
                         } else if completed {
                             AttemptState::Completed
@@ -845,8 +835,6 @@ impl Runtime {
                             attempt,
                             run: if was_cancelled {
                                 RunState::Cancelled
-                            } else if effect_uncertain {
-                                RunState::Uncertain
                             } else if predispatch_failure {
                                 RunState::Interrupted
                             } else if completed && finalization_error.is_none() {
@@ -869,7 +857,6 @@ impl Runtime {
                 && finalization_error.is_none()
                 && !was_cancelled
                 && !cancellation_committed
-                && !effect_uncertain
                 && !max_turns_stop_requested
                 && !predispatch_failure
                 && !awaiting_user_answer

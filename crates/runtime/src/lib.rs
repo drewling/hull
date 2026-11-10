@@ -198,7 +198,7 @@ use hull_core::QueueItemId;
 use hull_core::Scope;
 use hull_core::{
     Actor, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, ContentBlock, ContentHash,
-    DecisionId, EffectId, Message, MessageId, ProjectId, Role, RunContext, RunId, RunState, SeatId,
+    DecisionId, Message, MessageId, ProjectId, Role, RunContext, RunId, RunState, SeatId,
     SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall, ToolCallId,
     ToolOutcome, ToolResult, UsageRecord, UsageRoute, UsageStatus, WakeId,
 };
@@ -403,7 +403,7 @@ struct RuntimeInner {
     project_context_registration_gates: AsyncMutex<
         HashMap<ProjectId, std::sync::Weak<host_config::ProjectContextRegistrationGate>>,
     >,
-    project_write_admission_gates: AsyncMutex<HashMap<ProjectId, std::sync::Weak<AsyncMutex<()>>>>,
+    project_write_locks: Mutex<HashMap<ProjectId, Arc<AsyncMutex<()>>>>,
     project_file_reads: Mutex<project_edit::ReadLedger>,
     mcp_sessions: Vec<Arc<McpSession>>,
     store_workers: Arc<store_workers::StoreWorkerPool>,
@@ -487,7 +487,6 @@ struct PreToolUseSpec<'a> {
     schema: &'a serde_json::Value,
     call: ToolCall,
     cancellation: CancellationToken,
-    retry_state: &'a mut hook_runtime::PreToolUseRetryState,
 }
 
 struct UserModelRewriteDispatchPin {

@@ -8,6 +8,6 @@ Provider transport, credentials, normalized streaming, route types, pricing.
   literals live only there and in tests.
 - Allowed deps: `hull-core`.
 - Requests carry their own run, attempt, route, messages and tools; no global current model.
-- Runtime alone admits effects after a complete tool proposal; Runtime picks and persists fallback routes.
-- Trap: a provider timeout does not prove a tool did not run. Retry generation, never replay an
-  effect. Missing usage or price is unknown, not zero.
+- Runtime alone dispatches tools after a complete tool proposal; Runtime picks and persists fallback routes.
+- Trap: a provider timeout does not prove a tool did not run. Retry generation, never replay a
+  tool. Missing usage or price is unknown, not zero.

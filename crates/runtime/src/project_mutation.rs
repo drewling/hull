@@ -4,25 +4,21 @@ use hull_store::{ProjectFileWriteError, ProjectMutationAfterImage, atomic_replac
 use std::{
     io::{Cursor, Read, Seek},
     path::PathBuf,
-    sync::Arc,
 };
 use tokio_util::sync::CancellationToken;
 
 impl Runtime {
-    pub(crate) async fn project_write_admission_gate(
+    pub(crate) async fn project_write_lock(
         &self,
         project: ProjectId,
     ) -> tokio::sync::OwnedMutexGuard<()> {
         let gate = {
-            let mut gates = self.inner.project_write_admission_gates.lock().await;
-            gates.retain(|_, gate| gate.strong_count() > 0);
-            if let Some(gate) = gates.get(&project).and_then(std::sync::Weak::upgrade) {
-                gate
-            } else {
-                let gate = Arc::new(tokio::sync::Mutex::new(()));
-                gates.insert(project, Arc::downgrade(&gate));
-                gate
-            }
+            let mut gates = self
+                .inner
+                .project_write_locks
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            gates.entry(project).or_default().clone()
         };
         gate.lock_owned().await
     }
@@ -111,7 +107,7 @@ impl Runtime {
     where
         R: Read + Seek + Send + 'static,
     {
-        let _admission = self.project_write_admission_gate(project).await;
+        let _admission = self.project_write_lock(project).await;
         if cancellation.is_cancelled() {
             return Err(ProjectMutationWriteError::Runtime(RuntimeError::Provider(
                 hull_providers::ProviderError::Cancelled,
@@ -163,7 +159,7 @@ impl Runtime {
             )
         })
         .await
-        .map_err(|_| ProjectMutationWriteError::Runtime(RuntimeError::EffectOutcomeUncertain))?;
+        .map_err(|_| ProjectMutationWriteError::Io)?;
 
         let Some(new_hash) = (match installed {
             Ok(hash) => hash,
@@ -200,18 +196,12 @@ impl Runtime {
                     std::slice::from_ref(&image),
                 )
             })
-            .await
-            .map_err(|_| {
-                ProjectMutationWriteError::Runtime(RuntimeError::EffectOutcomeUncertain)
-            })?;
+            .await?;
         } else if capture.undo_unavailable_on_install {
             self.store_call(move |store| {
                 store.mark_project_mutation_undo_unavailable(project, run, seat, tool_round)
             })
-            .await
-            .map_err(|_| {
-                ProjectMutationWriteError::Runtime(RuntimeError::EffectOutcomeUncertain)
-            })?;
+            .await?;
         }
 
         Ok(Some(ProjectMutationWriteResult {

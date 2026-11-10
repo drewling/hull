@@ -1,9 +1,9 @@
 use hull_core::{
     Actor, AggregateId, AttemptRouteSnapshot, ContentBlock, ContentHash, CostAmount, CurrencyCode,
-    DomainEvent, EffectId, EventCursor, EventEnvelope, EventId, McpCall, Message, MessageId,
-    ProjectId, ProjectRelativePath, ProviderCallId, Role, RunContext, RunId, Scope, SeatId,
-    SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall, ToolCallId,
-    ToolOutcome, ToolResult, TranscriptRecord, UsageRecord, UsageRoute, UsageStatus,
+    DomainEvent, EventCursor, EventEnvelope, EventId, McpCall, Message, MessageId, ProjectId,
+    ProjectRelativePath, ProviderCallId, Role, RunContext, RunId, Scope, SeatId, SourceRevision,
+    TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall, ToolCallId, ToolOutcome, ToolResult,
+    TranscriptRecord, UsageRecord, UsageRoute, UsageStatus,
 };
 use serde_json::json;
 
@@ -63,13 +63,11 @@ fn transcript_records_serialize_the_message_directly() {
 }
 
 #[test]
-fn messages_and_tool_results_preserve_call_and_effect_correlation() {
+fn messages_and_tool_results_preserve_call_correlation() {
     let call_id = ToolCallId::new();
-    let effect_id = EffectId::new();
     let call = ToolCall::new(call_id, "write_file", json!({"path":"notes.txt"})).unwrap();
     let result = ToolResult::new(
         call_id,
-        Some(effect_id),
         ToolOutcome::Success {
             content: vec![ContentBlock::Text {
                 text: "written".into(),
@@ -94,7 +92,6 @@ fn messages_and_tool_results_preserve_call_and_effect_correlation() {
         panic!("second block should be a tool result");
     };
     assert_eq!(call.id(), result.call_id());
-    assert_eq!(result.effect_id(), Some(effect_id));
 }
 
 #[test]
@@ -236,7 +233,6 @@ fn mcp_call_is_serializable_request_data_with_effect_and_schema_revisions() {
     let call_id = ToolCallId::new();
     let mcp_call = McpCall::new(
         context,
-        EffectId::new(),
         ToolCall::new(call_id, "read_file", json!({"path":"README.md"})).unwrap(),
         ContentHash::new("a".repeat(64)).unwrap(),
         ContentHash::new("b".repeat(64)).unwrap(),

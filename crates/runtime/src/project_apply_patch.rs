@@ -128,7 +128,7 @@ pub(crate) async fn restore_project_mutation_snapshots(
             .1
             .map_err(|outcome| match outcome {
                 ToolOutcome::Error { message, .. } => message,
-                ToolOutcome::Denied { reason } | ToolOutcome::Unknown { reason } => reason,
+                ToolOutcome::Denied { reason } => reason,
                 ToolOutcome::Cancelled => "undo was cancelled".to_owned(),
                 ToolOutcome::Success { .. } => "undo did not complete".to_owned(),
             })?;
@@ -172,7 +172,7 @@ impl Runtime {
             return patch_error("cancelled", "patch was cancelled before any files changed");
         }
 
-        let _admission = self.project_write_admission_gate(project).await;
+        let _admission = self.project_write_lock(project).await;
         let captures = match self
             .capture_patch_snapshots(project, &root, context, &planned)
             .await
@@ -268,8 +268,9 @@ impl Runtime {
             if completion.is_err() {
                 self.discard_patch_captures(project, context, &captures[index..])
                     .await;
-                return ToolOutcome::Unknown {
-                    reason: partial_patch_message(
+                return ToolOutcome::Error {
+                    code: "outcome_unknown".into(),
+                    message: partial_patch_message(
                         &format!(
                             "{} changed, but its undo snapshot could not be completed",
                             change.path

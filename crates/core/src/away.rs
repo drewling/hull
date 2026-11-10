@@ -87,7 +87,7 @@ pub enum BriefingKind {
     Failure,
     Blocked,
     Waiting,
-    Uncertain,
+    Interrupted,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -106,8 +106,6 @@ pub struct BriefingItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     pub evidence: Vec<ArtifactRef>,
-    #[serde(default)]
-    pub tool_activity: Vec<crate::ToolActivitySummary>,
 }
 
 #[cfg(test)]

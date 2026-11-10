@@ -25,7 +25,6 @@ struct Candidate {
     detail: Option<String>,
     reason: Option<String>,
     evidence: Vec<ArtifactRef>,
-    tool_activity: Vec<hull_core::ToolActivitySummary>,
 }
 
 const MAX_BRIEFING_TEXT_CHARS: usize = 512;
@@ -126,14 +125,7 @@ impl Store {
                     projection.push(&transaction, envelope)?;
                 }
             }
-            let mut candidates = projection.finish();
-            projection::attach_tool_activity(
-                &transaction,
-                &projects,
-                start,
-                high_water,
-                &mut candidates,
-            )?;
+            let candidates = projection.finish();
             let items = candidates.into_iter().map(|candidate| {
                 let project = candidate.envelope.scope.project().ok_or(StoreError::MalformedRecord)?;
                 Ok(BriefingItem {
@@ -148,7 +140,6 @@ impl Store {
                     detail: candidate.detail,
                     reason: candidate.reason,
                     evidence: candidate.evidence,
-                    tool_activity: candidate.tool_activity,
                 })
             }).collect::<Result<Vec<_>, StoreError>>()?;
             transaction.commit()?;
@@ -257,7 +248,6 @@ fn candidate(
         detail: None,
         reason: None,
         evidence,
-        tool_activity: Vec::new(),
     }
 }
 

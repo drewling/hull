@@ -1,4 +1,4 @@
-use crate::{ArtifactRef, ContentHash, EffectId, MessageId, ProviderCallId, ToolCallId};
+use crate::{ArtifactRef, ContentHash, MessageId, ProviderCallId, ToolCallId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 
@@ -116,40 +116,24 @@ pub enum ToolOutcome {
     Success { content: Vec<ContentBlock> },
     Error { code: String, message: String },
     Denied { reason: String },
-    Unknown { reason: String },
     Cancelled,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ToolResult {
     call_id: ToolCallId,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    effect_id: Option<EffectId>,
     outcome: ToolOutcome,
 }
 
 impl ToolResult {
     #[must_use]
-    pub const fn new(
-        call_id: ToolCallId,
-        effect_id: Option<EffectId>,
-        outcome: ToolOutcome,
-    ) -> Self {
-        Self {
-            call_id,
-            effect_id,
-            outcome,
-        }
+    pub const fn new(call_id: ToolCallId, outcome: ToolOutcome) -> Self {
+        Self { call_id, outcome }
     }
 
     #[must_use]
     pub const fn call_id(&self) -> ToolCallId {
         self.call_id
-    }
-
-    #[must_use]
-    pub const fn effect_id(&self) -> Option<EffectId> {
-        self.effect_id
     }
 
     #[must_use]

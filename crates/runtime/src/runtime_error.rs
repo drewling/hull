@@ -95,8 +95,6 @@ pub enum RuntimeError {
     PromptInstructionSourceLimit(std::path::PathBuf),
     #[error("seat turn limit must be greater than zero")]
     InvalidSeatTurnLimit,
-    #[error("tool execution outcome is uncertain and requires reconciliation")]
-    EffectOutcomeUncertain,
     #[error("provider stream output could not be durably written")]
     ArtifactWrite,
     #[error("provider stream output could not be durably written")]

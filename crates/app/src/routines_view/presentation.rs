@@ -179,8 +179,7 @@ impl RoutinesView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let theme = cx.hull_theme();
-        let uncertain = detail.last_run.state == hull_runtime::RoutineLastRunState::Uncertain;
-        let body = self.render_declared_result_body(routine, detail, uncertain, cx);
+        let body = self.render_declared_result_body(routine, detail, cx);
         div()
             .id(format!("routine-result-detail-{routine}"))
             .w_full()
@@ -191,24 +190,11 @@ impl RoutinesView {
             .py(px(spacing::SM))
             .bg(theme.surface)
             .child(
-                h_flex()
-                    .items_center()
-                    .gap(px(spacing::SM))
-                    .child(
-                        div()
-                            .text_size(px(META_SIZE))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(theme.text_muted)
-                            .child("Result"),
-                    )
-                    .when(uncertain, |header| {
-                        header.child(
-                            div()
-                                .text_size(px(META_SIZE))
-                                .text_color(theme.status_waiting)
-                                .child("Outcome uncertain"),
-                        )
-                    }),
+                div()
+                    .text_size(px(META_SIZE))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(theme.text_muted)
+                    .child("Result"),
             )
             .child(body)
     }
@@ -217,7 +203,6 @@ impl RoutinesView {
         &self,
         routine: RoutineId,
         detail: &DeclaredResultDetail,
-        uncertain: bool,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let theme = cx.hull_theme();
@@ -262,30 +247,11 @@ impl RoutinesView {
                     snapshot.task,
                     completion,
                 ) {
-                    DeclaredResultValue::Text(result) => {
-                        let result = div()
-                            .text_size(px(BODY_SIZE))
-                            .text_color(theme.text)
-                            .child(result);
-                        if uncertain {
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(spacing::XS))
-                                .child(
-                                    div()
-                                        .text_size(px(META_SIZE))
-                                        .text_color(theme.text_muted)
-                                        .child(
-                                            "Run may be unfinished. This is the declared result.",
-                                        ),
-                                )
-                                .child(result)
-                                .into_any_element()
-                        } else {
-                            result.into_any_element()
-                        }
-                    }
+                    DeclaredResultValue::Text(result) => div()
+                        .text_size(px(BODY_SIZE))
+                        .text_color(theme.text)
+                        .child(result)
+                        .into_any_element(),
                     DeclaredResultValue::NoDeclaration => {
                         empty_state_note("No declared result for this run.", cx).into_any_element()
                     }

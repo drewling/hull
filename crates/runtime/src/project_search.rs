@@ -30,8 +30,9 @@ pub(super) async fn grep(
         return denied();
     }
     if cancellation.is_cancelled() {
-        return ToolOutcome::Unknown {
-            reason: "project search was admitted but did not start".into(),
+        return ToolOutcome::Error {
+            code: "outcome_unknown".into(),
+            message: "project search was admitted but did not start".into(),
         };
     }
     let args = call.arguments();
@@ -95,8 +96,9 @@ pub(super) async fn glob(
         return denied();
     }
     if cancellation.is_cancelled() {
-        return ToolOutcome::Unknown {
-            reason: "project search was admitted but did not start".into(),
+        return ToolOutcome::Error {
+            code: "outcome_unknown".into(),
+            message: "project search was admitted but did not start".into(),
         };
     }
     let args = call.arguments();
