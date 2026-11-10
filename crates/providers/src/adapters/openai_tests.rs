@@ -1,6 +1,5 @@
 use crate::{
-    Capability, Provider, ProviderError, ProviderEvent, ProviderId, ProviderRequest, Route,
-    RouteCapabilities, RouteId,
+    Provider, ProviderError, ProviderEvent, ProviderId, ProviderRequest, Route, RouteId,
     adapters::{AuthError, CredentialSource, OpenAiAdapter, Secret},
 };
 use futures_util::StreamExt;
@@ -32,12 +31,6 @@ fn route(endpoint: String, provider: &str) -> Route {
         endpoint,
         "gpt-test",
         Some(crate::CredentialRef::from("fixture")),
-        RouteCapabilities {
-            required: [Capability::Streaming].into_iter().collect(),
-            available: [Capability::Streaming, Capability::ToolCalls]
-                .into_iter()
-                .collect(),
-        },
     )
 }
 

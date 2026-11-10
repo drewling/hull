@@ -19,7 +19,6 @@ use tokio_util::sync::CancellationToken;
 mod stream;
 pub use stream::{HostConversationStreamEvent, HostConversationStreamUpdate};
 
-const HOST_CHAT_SYSTEM_PROMPT: &str = "You are Hull, the app-wide assistant. You can have a general conversation, but you cannot access projects, files, or seats from this conversation. Do not claim to have taken project actions.";
 const HOST_DELEGATION_SYSTEM_PROMPT: &str = "You are Hull, the app-wide assistant. You may chat normally and have one optional action: hull_delegate_project_lead. Interpret the current message in plain language. Call the action only when the user clearly asks Hull to send a specific task to the lead of an active project. Do not treat questions about whether or how to delegate, hypotheticals, conditions, negations, retractions, or incidental project mentions as a request. If delegation intent is unclear, ask one short question and do not call the action. Use the active project names provided below. If the user names a project, pass its name in the project argument. If no project is named, omit project only when the complete list contains exactly one active project. The action records a concise task title. Never claim a task was recorded unless the action succeeds. Hull will report the actual task and project after success.";
 const HOST_DELEGATION_TOOL_NAME: &str = "hull_delegate_project_lead";
 const NO_PROVIDER_FAILURE: &str =
@@ -189,50 +188,19 @@ impl Runtime {
                 .await?;
             return Ok(failed);
         };
-        let adapter_capabilities = provider.adapter.capabilities(&route);
-        if !route
-            .available_capabilities
-            .contains(crate::Capability::Streaming)
-            || !adapter_capabilities.contains(crate::Capability::Streaming)
-            || !adapter_capabilities.supports(&route.required_capabilities)
-        {
-            let failure = NO_PROVIDER_FAILURE.to_owned();
-            let failed = self
-                .store_call(move |store| store.fail_host_conversation_turn(command_id, &failure))
-                .await?;
-            return Ok(failed);
-        }
-
-        let supports_delegation = route
-            .available_capabilities
-            .contains(crate::Capability::ToolCalls)
-            && adapter_capabilities.contains(crate::Capability::ToolCalls);
-
         let history = self
             .store_call(|store| store.host_conversation_history())
             .await?;
-        let active_projects = if supports_delegation {
-            self.list_projects(0, 500)
-                .await?
-                .projects
-                .into_iter()
-                .filter(|project| project.archived_at.is_none())
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let messages = host_messages(
-            history,
-            command_id,
-            text.clone(),
-            supports_delegation,
-            &active_projects,
-        );
-
-        let tools = supports_delegation
-            .then(host_delegation_tool_schema)
+        let active_projects: Vec<_> = self
+            .list_projects(0, 500)
+            .await?
+            .projects
             .into_iter()
+            .filter(|project| project.archived_at.is_none())
             .collect();
+        let messages = host_messages(history, command_id, text.clone(), &active_projects);
+
+        let tools = vec![host_delegation_tool_schema()];
         let request = ProviderRequest::new(route, messages, tools, None);
         if cancellation.is_cancelled() {
             return mark_uncertain_and_load(self, command_id).await;
@@ -243,10 +211,7 @@ impl Runtime {
         }) else {
             return mark_uncertain_and_load(self, command_id).await;
         };
-        let Some(response) =
-            completed_host_response(stream, &cancellation, self, command_id, supports_delegation)
-                .await
-        else {
+        let Some(response) = completed_host_response(stream, &cancellation).await else {
             return mark_uncertain_and_load(self, command_id).await;
         };
         if cancellation.is_cancelled() {
@@ -404,21 +369,16 @@ fn host_messages(
     history: Vec<HostConversationTurn>,
     command_id: CommandId,
     text: String,
-    supports_delegation: bool,
     active_projects: &[ProjectListItem],
 ) -> Vec<Message> {
-    let system_prompt = if supports_delegation {
-        format!(
-            "{HOST_DELEGATION_SYSTEM_PROMPT}\n\nActive projects:\n{}",
-            active_projects
-                .iter()
-                .map(|project| project.name.as_str())
-                .collect::<Vec<_>>()
-                .join("\n")
-        )
-    } else {
-        HOST_CHAT_SYSTEM_PROMPT.to_owned()
-    };
+    let system_prompt = format!(
+        "{HOST_DELEGATION_SYSTEM_PROMPT}\n\nActive projects:\n{}",
+        active_projects
+            .iter()
+            .map(|project| project.name.as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
     let mut messages = vec![text_message(Role::System, system_prompt)];
     for prior in history {
         if prior.command_id == command_id {
@@ -438,9 +398,6 @@ fn host_messages(
 async fn completed_host_response(
     mut stream: crate::ProviderStream,
     cancellation: &CancellationToken,
-    runtime: &Runtime,
-    command_id: CommandId,
-    supports_delegation: bool,
 ) -> Option<HostProviderResponse> {
     let mut response = String::new();
     let mut tool_call: Option<StartedHostToolCall> = None;
@@ -455,11 +412,6 @@ async fn completed_host_response(
                 provider_call_id,
                 name,
             }) => {
-                if !supports_delegation {
-                    return Some(HostProviderResponse::Failure(
-                        HOST_DELEGATION_ACTION_UNAVAILABLE_FAILURE,
-                    ));
-                }
                 if name.trim().is_empty() || tool_call.is_some() {
                     return None;
                 }
@@ -524,15 +476,6 @@ async fn completed_host_response(
             }
             Ok(ProviderEvent::Completed) => {
                 let completed = completed_host_provider_response(response, tool_call)?;
-                if !supports_delegation
-                    && let HostProviderResponse::Text(text) = &completed
-                    && !text.trim().is_empty()
-                {
-                    runtime.publish_host_conversation_update(
-                        command_id,
-                        HostConversationStreamUpdate::TextDelta(text.trim().to_owned()),
-                    );
-                }
                 return Some(completed);
             }
             // Host conversation intentionally has no tool dispatch path.

@@ -337,7 +337,12 @@ fn owner_global_model_bootstrap_uses_global_journal_without_project_scope() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("owner-global.sqlite3")).unwrap();
     store
-        .create_project(CommandId::new(), ProjectId::new(), "Cursor high-water")
+        .create_project(
+            CommandId::new(),
+            ProjectId::new(),
+            "Cursor high-water",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     let model = UserModelId::new();
     let scope = ModelScope::OwnerGlobal;

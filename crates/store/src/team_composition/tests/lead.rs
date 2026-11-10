@@ -51,7 +51,12 @@ fn lead_run_authority(store: &Store, project: ProjectId, lead: SeatId) -> LeadRu
 
 fn create_lead_project(store: &Store, project: ProjectId, lead: SeatId) {
     store
-        .create_project(CommandId::new(), project, "Lead authority test")
+        .create_project(
+            CommandId::new(),
+            project,
+            "Lead authority test",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     store
         .ensure_project_lead(CommandId::new(), project, lead)
@@ -200,7 +205,12 @@ fn lead_slice_creation_checks_run_owner_and_seat_attribution() {
     let lead = SeatId::new();
     create_lead_project(&store, project, lead);
     store
-        .create_project(CommandId::new(), other_project, "Other project")
+        .create_project(
+            CommandId::new(),
+            other_project,
+            "Other project",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     let mission = hull_core::MissionId::new();
     let other_mission = hull_core::MissionId::new();
@@ -272,7 +282,12 @@ fn lead_slice_creation_rejects_mission_from_another_project() {
     let lead = SeatId::new();
     create_lead_project(&store, project, lead);
     store
-        .create_project(CommandId::new(), other_project, "Other project")
+        .create_project(
+            CommandId::new(),
+            other_project,
+            "Other project",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     let other_mission = hull_core::MissionId::new();
     store

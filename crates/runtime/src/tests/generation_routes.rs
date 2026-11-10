@@ -18,10 +18,6 @@ struct PartialTextThenMaxTokensProvider {
 }
 
 impl Provider for PartialTextThenMaxTokensProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming].into_iter().collect()
-    }
-
     fn stream(
         &self,
         request: ProviderRequest,
@@ -66,10 +62,6 @@ async fn text_only_max_tokens_failure_falls_back_without_committing_partial_outp
             "https://example.invalid",
             "test-model",
             None,
-            RouteCapabilities {
-                required: BTreeSet::from([Capability::Streaming]).into(),
-                available: BTreeSet::from([Capability::Streaming]).into(),
-            },
         )
     };
     let primary_route = RouteId::from("primary-route");

@@ -8,11 +8,11 @@ use hull_core::{
     ContentBlock, EffectId, Message, MessageId, Role, ToolCall, ToolOutcome, ToolResult,
 };
 use hull_providers::{
-    Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
-    ProviderId, ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
+    Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
+    ProviderStream, Route, RouteId,
 };
 use serde_json::json;
-use std::{collections::BTreeSet, sync::Arc};
+use std::sync::Arc;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
@@ -21,10 +21,6 @@ struct CountingProvider {
 }
 
 impl Provider for CountingProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming].into_iter().collect()
-    }
-
     fn count_input_tokens(
         &self,
         request: ProviderRequest,
@@ -67,10 +63,6 @@ fn count_route() -> Route {
         "https://count.example/v1",
         "fake-model",
         None,
-        RouteCapabilities {
-            required: BTreeSet::from([Capability::Streaming]).into(),
-            available: BTreeSet::from([Capability::Streaming]).into(),
-        },
     )
 }
 

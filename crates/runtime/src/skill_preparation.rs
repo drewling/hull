@@ -48,7 +48,7 @@ impl Runtime {
         let ToolBackend::Skill { user_root, .. } = registration.backend else {
             return None;
         };
-        let root = self.project_roster(project, 1).await.ok()?.project.root?;
+        let root = self.project_roster(project, 1).await.ok()?.project.root;
         self.blocking_call(move || {
             Ok(std::fs::canonicalize(root)
                 .ok()
@@ -71,11 +71,10 @@ impl Runtime {
         let roster = self.project_roster(project, 1).await.ok()?;
         let project_root = registered_project_root
             .filter(|(registered_project, _)| *registered_project == project)
-            .map(|(_, root)| root)
-            .or(roster.project.root);
+            .map_or(roster.project.root, |(_, root)| root);
         self.blocking_call(move || {
             let mut index =
-                SkillRegistry::discover(project_root.as_deref(), user_root.as_deref()).model_index();
+                SkillRegistry::discover(Some(&project_root), user_root.as_deref()).model_index();
             if user_root.is_none() {
                 index.push_str(
                     "\nUser-level skills are unavailable because HOME is not set. Set HOME to enable them.\n",

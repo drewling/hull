@@ -191,7 +191,7 @@ async fn project_patch_installs_files_and_undo_restores_previous_contents() {
             command_id: CommandId::new(),
             project,
             name: "fixture".into(),
-            root: Some(project_root.clone()),
+            root: project_root.clone(),
         })
         .await
         .unwrap();

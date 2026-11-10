@@ -1,8 +1,8 @@
 use super::{
-    AttemptId, Capability, CommandId, DueWakePage, HostProviderRouteSettings, ProjectId,
-    ProviderEffort, RouteId, RunId, Runtime, RuntimeError, SourceRevision, StoreError, Timestamp,
-    ToolDispatchMode, WakeFailure, WakeId, WakeIntent, WakeRetryDecision, WakeState,
-    WakeStopReason, wake_backoff, workflows,
+    AttemptId, CommandId, DueWakePage, HostProviderRouteSettings, ProjectId, ProviderEffort,
+    RouteId, RunId, Runtime, RuntimeError, SourceRevision, StoreError, Timestamp, ToolDispatchMode,
+    WakeFailure, WakeId, WakeIntent, WakeRetryDecision, WakeState, WakeStopReason, wake_backoff,
+    workflows,
 };
 use hull_core::{ContentBlock, Message, MessageId, Role};
 use hull_store::QueueItemState;
@@ -304,9 +304,8 @@ impl Runtime {
             Err(error) => return Err(error),
         };
         let selected_route_id = RouteId::from(selected_route.route_id.as_str());
-        if !self.wake_route_ready(
+        if !Self::wake_route_ready(
             &route_registry,
-            input.project,
             &selected_route_id,
             &selected_route.source_revision,
         ) {
@@ -527,9 +526,7 @@ impl Runtime {
     }
 
     fn wake_route_ready(
-        &self,
         registry: &super::RouteRegistry,
-        project: ProjectId,
         route_id: &RouteId,
         route_source: &hull_core::SourceRevision,
     ) -> bool {
@@ -540,38 +537,10 @@ impl Runtime {
         {
             return false;
         }
-        let Some(route) = registry.routes.get(route_id).cloned() else {
-            return false;
-        };
-        let Some(provider) = registry.providers.get(&route.provider).cloned() else {
-            return false;
-        };
-        let route_supports_tools = route.available_capabilities.contains(Capability::ToolCalls);
-        let has_project_context_tools =
-            self.inner
-                .project_host_contexts
-                .read()
-                .is_ok_and(|contexts| {
-                    contexts
-                        .get(&project)
-                        .is_some_and(|context| !context.tools.is_empty())
-                });
-        let has_tools = route_supports_tools
-            && (has_project_context_tools
-                || self.inner.tools.keys().any(|(tool_project, _)| {
-                    tool_project.is_none() || *tool_project == Some(project)
-                }));
-        let adapter_capabilities = provider.adapter.capabilities(&route);
-        let tools_required = route.required_capabilities.contains(Capability::ToolCalls);
-        let adapter_supports_tools = adapter_capabilities.contains(Capability::ToolCalls);
-        route
-            .available_capabilities
-            .supports(&route.required_capabilities)
-            && route.available_capabilities.contains(Capability::Streaming)
-            && (!tools_required || has_tools)
-            && adapter_capabilities.supports(&route.required_capabilities)
-            && adapter_capabilities.contains(Capability::Streaming)
-            && (!has_tools || adapter_supports_tools)
+        registry
+            .routes
+            .get(route_id)
+            .is_some_and(|route| registry.providers.contains_key(&route.provider))
     }
 
     /// Marks a wake delivered after its external notification succeeds.

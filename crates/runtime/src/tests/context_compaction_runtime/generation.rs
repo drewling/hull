@@ -21,7 +21,7 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
             command_id: CommandId::new(),
             project,
             name: "automatic-compaction-history".into(),
-            root: Some(root.path().to_path_buf()),
+            root: root.path().to_path_buf(),
         })
         .await
         .unwrap();

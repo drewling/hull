@@ -5,9 +5,8 @@ use hull_core::{
     SourceRevision, TaskId, TokenUsage,
 };
 use hull_providers::{
-    Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderError,
-    ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route,
-    RouteCapabilities, RouteId,
+    Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
+    ProviderStream, Route, RouteId,
 };
 use hull_runtime::{ProviderRegistration, Runtime, RuntimeCommand, RuntimeError, ShutdownMode};
 use hull_store::Store;
@@ -42,12 +41,6 @@ struct MultiTurnUsageProvider {
 }
 
 impl Provider for MultiTurnUsageProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming, Capability::ToolCalls]
-            .into_iter()
-            .collect()
-    }
-
     fn stream(
         &self,
         _request: ProviderRequest,
@@ -111,10 +104,6 @@ impl Provider for MultiTurnUsageProvider {
 }
 
 impl Provider for WaitingProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming].into_iter().collect()
-    }
-
     fn stream(
         &self,
         _request: ProviderRequest,
@@ -130,12 +119,6 @@ impl Provider for WaitingProvider {
 }
 
 impl Provider for ToolThenTransientProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming, Capability::ToolCalls]
-            .into_iter()
-            .collect()
-    }
-
     fn stream(
         &self,
         _request: ProviderRequest,
@@ -174,10 +157,6 @@ impl Provider for ToolThenTransientProvider {
 }
 
 impl Provider for AuthenticationFailureProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming].into_iter().collect()
-    }
-
     fn stream(
         &self,
         _request: ProviderRequest,
@@ -189,12 +168,6 @@ impl Provider for AuthenticationFailureProvider {
 }
 
 impl Provider for FallbackProvider {
-    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
-        [Capability::Streaming, Capability::ToolCalls]
-            .into_iter()
-            .collect()
-    }
-
     fn stream(
         &self,
         _request: ProviderRequest,
@@ -238,10 +211,6 @@ fn route(route: &str, provider: &str, model: &str) -> Route {
         "https://example.invalid",
         model,
         None,
-        RouteCapabilities {
-            required: CapabilityRequirements::from_iter([Capability::Streaming]),
-            available: CapabilityAvailability::from_iter([Capability::Streaming]),
-        },
     )
 }
 
@@ -252,16 +221,6 @@ fn tool_route(route: &str, provider: &str, model: &str) -> Route {
         "https://example.invalid",
         model,
         None,
-        RouteCapabilities {
-            required: CapabilityRequirements::from_iter([
-                Capability::Streaming,
-                Capability::ToolCalls,
-            ]),
-            available: CapabilityAvailability::from_iter([
-                Capability::Streaming,
-                Capability::ToolCalls,
-            ]),
-        },
     )
 }
 
@@ -299,7 +258,7 @@ async fn setup_runtime(
             command_id: CommandId::new(),
             project,
             name: "Fallback behavior project".to_owned(),
-            root: Some(std::env::temp_dir()),
+            root: std::env::temp_dir(),
         })
         .await
         .unwrap();
@@ -447,7 +406,7 @@ async fn create_project_and_task(
             command_id: CommandId::new(),
             project,
             name: project_name.to_owned(),
-            root: Some(std::env::temp_dir()),
+            root: std::env::temp_dir(),
         })
         .await
         .unwrap();

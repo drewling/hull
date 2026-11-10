@@ -282,20 +282,13 @@ async fn status(runtime: &Runtime, project: ProjectId) -> Result<Value, CliError
     }))
 }
 
-async fn undo(
-    runtime: &Runtime,
-    project: ProjectId,
-    fallback_root: &Path,
-    seat: &str,
-) -> Result<Value, CliError> {
+async fn undo(runtime: &Runtime, project: ProjectId, seat: &str) -> Result<Value, CliError> {
     let seat = parse_id::<SeatId>(seat, "seat")?;
     runtime
         .store_call(move |store| store.project_seat(project, seat))
         .await
         .map_err(project_seat_cli_error)?;
-    let result = runtime
-        .undo_latest_project_turn(project, seat, fallback_root.to_path_buf())
-        .await?;
+    let result = runtime.undo_latest_project_turn(project, seat).await?;
     serde_json::to_value(result).map_err(json_error)
 }
 

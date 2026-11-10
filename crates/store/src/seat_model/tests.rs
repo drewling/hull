@@ -30,7 +30,12 @@ fn repeating_current_idle_selection_is_applied_and_persists() {
     let target = route("fast");
     let store = Store::open(&database).unwrap();
     store
-        .create_project(CommandId::new(), project, "Selection test")
+        .create_project(
+            CommandId::new(),
+            project,
+            "Selection test",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     store
         .create_seat(CommandId::new(), project, seat, "Worker", "worker")
@@ -83,7 +88,12 @@ fn selecting_current_route_clears_pending_route() {
     let project = ProjectId::new();
     let seat = SeatId::new();
     store
-        .create_project(CommandId::new(), project, "Clear pending model")
+        .create_project(
+            CommandId::new(),
+            project,
+            "Clear pending model",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     store
         .create_seat(CommandId::new(), project, seat, "Worker", "worker")
@@ -126,7 +136,12 @@ fn pending_reset_to_host_default_is_applied_by_fresh_admission() {
     let project = ProjectId::new();
     let seat = SeatId::new();
     store
-        .create_project(CommandId::new(), project, "Pending reset")
+        .create_project(
+            CommandId::new(),
+            project,
+            "Pending reset",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     store
         .create_seat(CommandId::new(), project, seat, "Worker", "worker")
@@ -225,7 +240,12 @@ fn terminal_run_keeps_pending_route_for_validated_admission() {
     let project = ProjectId::new();
     let seat = SeatId::new();
     store
-        .create_project(CommandId::new(), project, "Release pending route")
+        .create_project(
+            CommandId::new(),
+            project,
+            "Release pending route",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
     store
         .create_seat(CommandId::new(), project, seat, "Worker", "worker")

@@ -4,9 +4,8 @@ use super::{
     shared::{tool_result_text, wire_tool_name, wire_tool_names},
 };
 use crate::{
-    Capability, CapabilityAvailability, Provider, ProviderError, ProviderErrorClass,
-    ProviderFuture, ProviderId, ProviderRequest, ProviderSearchResult, ProviderStream,
-    RateLimitWindowKind, Route, SafeProviderHttpErrorMessage,
+    Provider, ProviderError, ProviderErrorClass, ProviderFuture, ProviderId, ProviderRequest,
+    ProviderSearchResult, ProviderStream, RateLimitWindowKind, Route, SafeProviderHttpErrorMessage,
 };
 use hull_core::{ContentBlock, Role, ToolOutcome};
 use reqwest::Client;
@@ -167,12 +166,6 @@ impl AnthropicAdapter {
 }
 
 impl Provider for AnthropicAdapter {
-    fn capabilities(&self, _route: &crate::Route) -> CapabilityAvailability {
-        [Capability::Streaming, Capability::ToolCalls]
-            .into_iter()
-            .collect()
-    }
-
     fn native_web_search_provider(&self, route: &Route) -> Option<&'static str> {
         (route.provider == self.provider_id
             && route.endpoint().trim_end_matches('/') == self.base_url

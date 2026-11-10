@@ -8,7 +8,12 @@ fn owner_global_event_round_trips_in_shared_log_and_is_hidden_from_project_reads
     let project = ProjectId::new();
     let store = Store::open(&path).unwrap();
     store
-        .create_project(CommandId::new(), project, "Journal scope test")
+        .create_project(
+            CommandId::new(),
+            project,
+            "Journal scope test",
+            std::path::Path::new("/project"),
+        )
         .unwrap();
 
     let revision = AwayPolicyRevision::new(2).unwrap();

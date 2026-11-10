@@ -10,7 +10,12 @@ use tempfile::TempDir;
 fn create_project(store: &Store, name: &str) -> ProjectId {
     let project = ProjectId::new();
     store
-        .create_project(CommandId::new(), project, name)
+        .create_project(
+            CommandId::new(),
+            project,
+            name,
+            std::path::Path::new("/project"),
+        )
         .expect("public Store project creation succeeds");
     project
 }

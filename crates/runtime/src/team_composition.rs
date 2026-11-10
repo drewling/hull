@@ -280,7 +280,7 @@ async fn project_root_for_seat_creation(
             message: "the requested pod was not found in this project".into(),
         });
     }
-    Ok(roster.project.root)
+    Ok(Some(roster.project.root))
 }
 
 async fn resolve_seat_instructions(

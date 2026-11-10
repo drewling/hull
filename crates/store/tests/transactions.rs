@@ -22,7 +22,12 @@ mod run_records;
 fn create_project(store: &Store) -> ProjectId {
     let project = ProjectId::new();
     store
-        .create_project(CommandId::new(), project, "Transaction project")
+        .create_project(
+            CommandId::new(),
+            project,
+            "Transaction project",
+            std::path::Path::new("/project"),
+        )
         .expect("project should be created");
     project
 }

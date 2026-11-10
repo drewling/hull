@@ -17,7 +17,6 @@ pub struct HostConversationStreamEvent {
 /// text rather than appending to it, because the persisted answer is trimmed and authoritative.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum HostConversationStreamUpdate {
-    TextDelta(String),
     TurnSettled(HostConversationTurn),
     ReconcileRequired,
 }
