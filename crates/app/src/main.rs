@@ -7,6 +7,7 @@ mod components;
 mod composer_pill;
 mod decisions;
 mod decisions_view;
+mod dictation;
 mod fixtures;
 #[cfg(test)]
 mod focus_test_support;
@@ -35,7 +36,6 @@ mod shell;
 mod theme;
 mod transcript;
 mod user_model_view;
-mod voice_capture;
 mod voice_controls;
 mod voice_preferences;
 

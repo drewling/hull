@@ -10,13 +10,11 @@ use hull_core::{SeatUsage, UsageCoverage, ViewAvailability};
 use crate::{
     composer_pill::{
         Composer, ComposerEvent, ComposerRecoveryNotice, ComposerStatus, ModelChipState,
-        VoiceAction,
     },
     theme::{META_SIZE, TITLE_SIZE, spacing},
 };
 
 use super::{RuntimeSeatView, SeatView};
-use crate::voice_capture::VoiceHost;
 
 fn header_role(role: &str) -> String {
     if role.eq_ignore_ascii_case("operator") || role.eq_ignore_ascii_case("lead") {
@@ -146,34 +144,6 @@ impl SeatView {
 }
 
 impl SeatView {
-    pub(crate) fn handle_voice_key_up(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
-        crate::voice_capture::is_dictate_key_release(key) && self.dictate_key_up(cx)
-    }
-
-    fn handle_voice_key_down(
-        &mut self,
-        event: &gpui::KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.dictate_key_down(event, window, cx) {
-            return;
-        }
-        if !event.is_held
-            && (self.voice.state.is_active() || self.voice.hold_pending())
-            && event.keystroke.key.eq_ignore_ascii_case("escape")
-        {
-            if self.voice.state.is_active() {
-                self.composer_notice = Some("Dictation discarded".to_owned());
-                self.cancel_voice_capture(cx);
-            } else {
-                self.cancel_pending_hold();
-            }
-            window.prevent_default();
-            cx.stop_propagation();
-        }
-    }
-
     fn active_stop_error(&self) -> Option<String> {
         self.stop_error
             .as_ref()
@@ -203,7 +173,6 @@ impl SeatView {
 
     fn sync_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let is_run_unknown = super::unknown_run_blocks_send(&self.seat.current_run);
-        let (voice_state, voice_status) = self.voice_presentation(cx);
         self.model_picker.update(cx, |picker, cx| {
             picker.set_target(self.data.clone(), Some(self.target.seat), cx);
         });
@@ -243,9 +212,6 @@ impl SeatView {
                     .flatten()
             }),
             sending: self.composer_sending,
-            voice_state,
-            voice_status,
-            voice_model_missing: self.voice_model_availability.is_missing(),
             ..ComposerStatus::default()
         };
         self.composer
@@ -268,14 +234,6 @@ impl SeatView {
                 .model_picker
                 .update(cx, |picker, cx| picker.select(target.clone(), cx)),
             ComposerEvent::RecoveryAction(index) => self.run_recovery_action(*index, window, cx),
-            ComposerEvent::Voice(action) => match action {
-                VoiceAction::Record => self.begin_voice_capture(cx),
-                VoiceAction::Stop => self.stop_voice_capture(cx),
-                VoiceAction::Cancel => self.cancel_voice_capture(cx),
-                VoiceAction::Discard => self.discard_voice_draft(window, cx),
-                VoiceAction::HoldPress => self.hold_press(cx),
-                VoiceAction::HoldRelease => self.hold_button_release(cx),
-            },
             _ => {}
         }
     }
@@ -309,11 +267,6 @@ impl Render for SeatView {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .capture_key_down(cx.listener(
-                        |this, event: &gpui::KeyDownEvent, window, cx| {
-                            this.handle_voice_key_down(event, window, cx);
-                        },
-                    ))
                     .px(px(spacing::MD))
                     .py(px(spacing::SM))
                     .child(self.composer.clone()),

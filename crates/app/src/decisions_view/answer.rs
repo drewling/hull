@@ -10,6 +10,81 @@ use super::{
 pub(super) const CHOOSE_ANSWER_HINT: &str = "Choose an answer";
 
 impl DecisionsView {
+    pub(super) fn cancel_answer_recording(&mut self, cx: &mut Context<Self>) {
+        self.dictation
+            .update(cx, |dictation, cx| dictation.cancel(cx));
+    }
+
+    pub(super) fn render_answer_voice_controls(
+        &self,
+        window: &gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use crate::{
+            composer_pill::Listener,
+            dictation::{Dictation, hold_to_talk_enabled},
+            keymap::{self, ActionId, KeymapState},
+            voice_controls::{
+                RecordingCancelVisibility, VoiceControlHandlers, VoiceControlPreview,
+                VoiceControlProps, VoiceControlState, VoiceStatusSource, render_voice_controls,
+            },
+        };
+        use gpui::{ClickEvent, IntoElement as _, ParentElement as _, Styled as _, div};
+        use std::rc::Rc;
+
+        let dictation = self.dictation.clone();
+        let voice = |act: fn(&mut Dictation, &mut gpui::Window, &mut Context<Dictation>)| {
+            let dictation = dictation.clone();
+            Rc::new(
+                move |_: &ClickEvent, window: &mut gpui::Window, cx: &mut gpui::App| {
+                    dictation.update(cx, |dictation, cx| act(dictation, window, cx));
+                },
+            ) as Listener
+        };
+        let handlers = VoiceControlHandlers {
+            record: Some(voice(|dictation, _, cx| dictation.begin(cx))),
+            stop: Some(voice(|dictation, _, cx| dictation.stop(cx))),
+            cancel: Some(voice(|dictation, _, cx| dictation.cancel(cx))),
+            discard: Some(voice(Dictation::discard)),
+            hold_press: hold_to_talk_enabled(cx)
+                .then(|| voice(|dictation, _, cx| dictation.hold_press(cx))),
+            hold_release: Some(voice(|dictation, _, cx| dictation.hold_button_release(cx))),
+        };
+        let can_record = self.state.can_answer() && self.editor_decision == self.state.selected;
+        let state = self.dictation.read(cx).control_state(cx);
+        let status = match state {
+            VoiceControlState::Draft | VoiceControlState::DraftEdited => Some(
+                "Transcript added to the editable answer. Review it before answering.".to_owned(),
+            ),
+            _ => self.dictation.read(cx).status_line(cx),
+        };
+        let shortcut = cx
+            .try_global::<KeymapState>()
+            .and_then(|keymap| keymap::display_state_chord(ActionId::Dictate, keymap));
+        div().flex().items_center().flex_shrink_0().child(
+            render_voice_controls(&VoiceControlProps {
+                id_prefix: "inbox",
+                state,
+                preview: VoiceControlPreview::Live,
+                status_source: VoiceStatusSource::Fixture,
+                recording_cancel_visibility: RecordingCancelVisibility::Visible,
+                status,
+                new_work_recording_presentation: false,
+                disabled_reason: (!can_record)
+                    .then(|| "Voice input is unavailable for this question".to_owned()),
+                shortcut,
+                handlers: &handlers,
+                record_enabled: can_record && !self.dictation.read(cx).model_missing(),
+                focus_handles: None,
+                action_focus: Some(&self.voice_focus_handle),
+                stop_focus: Some(&self.voice_stop_focus_handle),
+                cx,
+                window: Some(window),
+            })
+            .unwrap_or_else(|| div().into_any_element()),
+        )
+    }
+
     pub(super) fn choose(
         &mut self,
         option: DecisionOptionId,

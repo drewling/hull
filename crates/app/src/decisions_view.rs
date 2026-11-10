@@ -12,8 +12,7 @@ mod keyboard;
 mod loading;
 mod loop_stop_retry;
 pub(crate) mod presentation;
-mod voice;
-use crate::voice_capture::VoiceHost;
+use crate::dictation::Dictation;
 use keyboard::{
     InboxActionAvailability, InboxChoiceKey, InboxFocusStop, InboxKeyAction, InboxKeyInputState,
     InboxKeyRoute, InboxKeyRoutingContext, inbox_choice_key, inbox_key_route,
@@ -102,8 +101,7 @@ pub(crate) struct DecisionsView {
     scope_reload_after_answer_pending: bool,
     editor: Entity<TextareaState>,
     editor_decision: Option<DecisionId>,
-    window_handle: gpui::AnyWindowHandle,
-    inbox_voice: voice::InboxVoice,
+    dictation: Entity<Dictation>,
     _editor_key_interceptor: Subscription,
     history: Vec<String>,
     history_for: Option<DecisionId>,
@@ -213,7 +211,6 @@ impl DecisionsView {
         self.direct_decision_target = None;
         self.direct_decision_projects.clear();
         self.direct_decision_loading = None;
-        self.inbox_voice = voice::InboxVoice::default();
         self.editor_decision = None;
         self.history.clear();
         self.history_for = None;
@@ -258,7 +255,6 @@ impl DecisionsView {
         cx: &mut Context<Self>,
     ) -> Self {
         let focus_handle = cx.focus_handle();
-        let window_handle = window.window_handle();
         let row_focus_handle = cx.focus_handle().tab_stop(true);
         let choice_focus_handle = cx.focus_handle().tab_stop(true);
         let voice_focus_handle = cx.focus_handle();
@@ -300,10 +296,12 @@ impl DecisionsView {
                 if this.state.answer_status.as_deref() == Some(answer::CHOOSE_ANSWER_HINT) {
                     this.state.answer_status = None;
                 }
-                this.invalidate_answer_voice(cx);
+                this.dictation
+                    .update(cx, |dictation, cx| dictation.editor_changed(cx));
                 cx.notify();
             }
         });
+        let dictation = cx.new(|cx| Dictation::new(editor.clone(), &data, window, cx));
         let clock = Self::start_clock(cx);
         let mut view = Self {
             focus_handle,
@@ -325,8 +323,7 @@ impl DecisionsView {
             scope_reload_after_answer_pending: false,
             editor,
             editor_decision: None,
-            window_handle,
-            inbox_voice: voice::InboxVoice::default(),
+            dictation,
             _editor_key_interceptor: editor_key_interceptor,
             history: Vec::new(),
             history_for: None,
@@ -570,7 +567,6 @@ impl DecisionsView {
             self.direct_decision_projects.clear();
             self.direct_decision_loading = None;
             self.cancel_answer_recording(cx);
-            self.inbox_voice = voice::InboxVoice::default();
             self.choice_selection = None;
             self.detail_open = true;
             self.editor_decision = Some(id);
@@ -603,7 +599,6 @@ impl DecisionsView {
             self.direct_decision_projects.clear();
             self.direct_decision_loading = None;
             self.cancel_answer_recording(cx);
-            self.inbox_voice = voice::InboxVoice::default();
             self.state.select(Some(id));
             self.detail_open = true;
             self.editor_decision = None;
@@ -613,7 +608,6 @@ impl DecisionsView {
             self.direct_decision_target = Some((project, id));
             self.direct_decision_projects.clear();
             self.cancel_answer_recording(cx);
-            self.inbox_voice = voice::InboxVoice::default();
             self.detail_open = true;
             self.editor_decision = None;
             self.confirmation = None;

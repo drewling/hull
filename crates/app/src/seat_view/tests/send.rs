@@ -89,7 +89,7 @@ fn focusing_a_seat_opens_keyboard_focus_in_the_composer(test_cx: &mut gpui::Test
 #[gpui::test]
 #[allow(
     clippy::too_many_lines,
-    reason = "This verifies cleanup and preservation across sequential send outcomes and newer composer or voice work."
+    reason = "This verifies cleanup and preservation across sequential send outcomes and newer composer work."
 )]
 fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
     test_cx: &mut gpui::TestAppContext,
@@ -116,9 +116,6 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
                 editor.set_value("spoken words", window, editor_cx);
             });
             view.composer_sending = true;
-            view.voice.state = crate::voice_capture::VoiceState::Draft;
-            view.voice.previous_text = Some("prior draft".to_owned());
-            view.voice.inserted_text = Some("spoken words".to_owned());
         });
     });
     window.run_until_parked();
@@ -126,13 +123,7 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
         view.update(cx, |view, cx| {
             view.record_pending_sent_draft(target, failed_run, "spoken words".to_owned());
             view.apply_send_result(Err("temporary send failure".to_owned()), failed_run, cx);
-            assert!(matches!(
-                view.voice.state,
-                crate::voice_capture::VoiceState::Draft
-            ));
             assert_eq!(view.editor.read(cx).value(), "spoken words");
-            assert_eq!(view.voice.previous_text.as_deref(), Some("prior draft"));
-            assert_eq!(view.voice.inserted_text.as_deref(), Some("spoken words"));
 
             view.composer_sending = true;
             view.apply_send_result(
@@ -143,13 +134,6 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
 
             assert_eq!(view.editor.read(cx).value(), "spoken words");
             assert!(!view.composer_sending);
-            assert!(matches!(
-                view.voice.state,
-                crate::voice_capture::VoiceState::Draft
-            ));
-            assert_eq!(view.voice.previous_text.as_deref(), Some("prior draft"));
-            assert_eq!(view.voice.inserted_text.as_deref(), Some("spoken words"));
-            assert!(view.voice.context.is_none());
 
             let completed_run = RunId::new();
             view.record_pending_sent_draft(target, completed_run, "spoken words".to_owned());
@@ -162,13 +146,6 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
             assert_eq!(view.editor.read(cx).value(), "");
-            assert!(matches!(
-                view.voice.state,
-                crate::voice_capture::VoiceState::Idle
-            ));
-            assert!(view.voice.previous_text.is_none());
-            assert!(view.voice.inserted_text.is_none());
-            assert!(view.voice.context.is_none());
         });
     });
 
@@ -199,41 +176,6 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
             assert_eq!(view.editor.read(cx).value(), "newer draft");
-        });
-    });
-
-    let voice_run = RunId::new();
-    window.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.editor.update(cx, |editor, editor_cx| {
-                editor.set_value("submitted before capture", window, editor_cx);
-            });
-        });
-    });
-    window.run_until_parked();
-    window.update(|_, cx| {
-        view.update(cx, |view, _| {
-            view.record_pending_sent_draft(
-                target,
-                voice_run,
-                "submitted before capture".to_owned(),
-            );
-        });
-    });
-    window.update(|_, cx| {
-        view.update(cx, |view, cx| {
-            view.apply_run_transition(target, voice_run, RunState::Completed, cx);
-            view.voice.state = crate::voice_capture::VoiceState::Starting;
-        });
-    });
-    window.run_until_parked();
-    window.update(|_, cx| {
-        view.update(cx, |view, cx| {
-            assert_eq!(view.editor.read(cx).value(), "submitted before capture");
-            assert!(matches!(
-                view.voice.state,
-                crate::voice_capture::VoiceState::Starting
-            ));
         });
     });
 
